@@ -12,7 +12,7 @@ from google.cloud import firestore
 
 from ._client import get_firestore_client, run_transactional
 from .conversation_revisions import ensure_timezone_aware, firestore_revision_datetime
-from .conversations import conversations_collection
+from .conversations import conversations_collection, is_soft_deleted
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 
 _RECEIPTS_COLLECTION = 'mutation_receipts'
@@ -143,7 +143,7 @@ def apply_conversation_sync_mutation(
         # Before the receipt: an earlier answer holds the title too.
         if conversation_markers.deleted_in(transaction, owner, conversation_id, current.get('id')):
             raise ConversationMutationNotFoundError(conversation_id)
-        if current.get('deleted') or is_pre_pairing_quarantined(current):
+        if is_soft_deleted(current) or is_pre_pairing_quarantined(current):
             raise ConversationMutationNotFoundError(conversation_id)
 
         if getattr(receipt_snapshot, 'exists', False):
