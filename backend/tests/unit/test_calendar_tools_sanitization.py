@@ -176,6 +176,10 @@ def _calendar_module():
             str(BACKEND_DIR / "utils" / "conversations" / "datetime_utils.py"),
         )
         load_module_fresh(
+            "utils.conversations.calendar_utils",
+            str(BACKEND_DIR / "utils" / "conversations" / "calendar_utils.py"),
+        )
+        load_module_fresh(
             "utils.retrieval.tools.calendar_render",
             str(BACKEND_DIR / "utils" / "retrieval" / "tools" / "calendar_render.py"),
         )
