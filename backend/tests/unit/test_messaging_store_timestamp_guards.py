@@ -2,12 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 import json
-import sys
-from types import ModuleType
 from unittest.mock import MagicMock
-
-if 'stripe' not in sys.modules:
-    sys.modules['stripe'] = ModuleType('stripe')
 
 from database import messaging, messaging_albums
 from utils import encryption
@@ -25,7 +20,9 @@ def test_age_coerces_naive_and_iso_timestamps_and_guards_missing_created_at():
 def test_claim_handles_explicit_null_album_ready_at_and_naive_timestamps(monkeypatch):
     """MessagingStore._claim() should not raise TypeError when album_ready_at is explicitly None or created_at is naive."""
     monkeypatch.setattr(messaging.firestore, 'transactional', lambda fn: fn)
-    monkeypatch.setattr(messaging, 'run_with_transaction_contention_retry', lambda tx_fn, apply, **kw: apply(MagicMock()))
+    monkeypatch.setattr(
+        messaging, 'run_with_transaction_contention_retry', lambda tx_fn, apply, **kw: apply(MagicMock())
+    )
 
     now = datetime(2026, 4, 21, 12, 0, 0, tzinfo=timezone.utc)
     raw_payload = {'text': 'hello', 'media_group_id': None}
@@ -53,7 +50,9 @@ def test_claim_handles_explicit_null_album_ready_at_and_naive_timestamps(monkeyp
 def test_notice_allowed_and_seal_album_handle_naive_and_iso_timestamps(monkeypatch):
     """notice_allowed() and seal_album() should coerce naive/ISO timestamps and guard null attachments."""
     monkeypatch.setattr(messaging.firestore, 'transactional', lambda fn: fn)
-    monkeypatch.setattr(messaging, 'run_with_transaction_contention_retry', lambda tx_fn, apply, **kw: apply(MagicMock()))
+    monkeypatch.setattr(
+        messaging, 'run_with_transaction_contention_retry', lambda tx_fn, apply, **kw: apply(MagicMock())
+    )
     monkeypatch.setattr(messaging_albums.firestore, 'transactional', lambda fn: fn)
     monkeypatch.setattr(
         messaging_albums, 'run_with_transaction_contention_retry', lambda tx_fn, apply, **kw: apply(MagicMock())
