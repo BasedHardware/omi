@@ -384,6 +384,11 @@ checks:
     triggers: ["backend/utils/retrieval/tools/conversation_tools.py", "backend/tests/unit/test_conversation_tools_sanitization.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Conversation chat tools must safely handle date parsing and formatting exceptions and never leak internal traces to LLM context"
+  - id: app-tools-sanitization-tests
+    command: ["python3", "backend/tests/unit/test_app_tools_sanitization.py"]
+    triggers: ["backend/utils/retrieval/tools/app_tools.py", "backend/tests/unit/test_app_tools_sanitization.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "Installed app chat tools must safely handle unexpected execution exceptions without leaking internal exception traces"
   - id: go-device-sdk-tests
     command: ["go", "-C", "sdks/device/go", "test", "-race", "./..."]
     triggers: ["sdks/device/go/**"]
