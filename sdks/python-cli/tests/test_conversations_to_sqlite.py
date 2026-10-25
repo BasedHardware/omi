@@ -402,6 +402,71 @@ class TestConversationsToSqlite(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_transcript_segments_extracted_to_sqlite(self):
+        """Verify transcript_segments with integer and string speakers are extracted into SQLite."""
+        record = {
+            "id": "conv_segments",
+            "structured": {"title": "Segment Test"},
+            "transcript_segments": [
+                {"speaker": 0, "text": "Hello there"},
+                {"speaker": 1, "text": "General Kenobi"},
+                {"speaker_label": "Advisor", "text": "May the Force be with you"},
+            ],
+        }
+        json_file = self.dir_path / "segments.json"
+        json_file.write_text(json.dumps([record]), encoding="utf-8")
+
+        load(str(self.db_path), [str(json_file)])
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            row = conn.execute("SELECT transcript FROM conversations WHERE id = 'conv_segments'").fetchone()
+            self.assertIsNotNone(row)
+            expected = "Speaker 0: Hello there\nSpeaker 1: General Kenobi\nAdvisor: May the Force be with you"
+            self.assertEqual(row[0], expected)
+        finally:
+            conn.close()
+
+    def test_top_level_transcript_string_fallback(self):
+        """Verify plain top-level transcript string is preserved when present."""
+        record = {
+            "id": "conv_plain_transcript",
+            "structured": {"title": "Plain Transcript"},
+            "transcript": "Direct transcript text",
+        }
+        json_file = self.dir_path / "plain_transcript.json"
+        json_file.write_text(json.dumps([record]), encoding="utf-8")
+
+        load(str(self.db_path), [str(json_file)])
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            row = conn.execute("SELECT transcript FROM conversations WHERE id = 'conv_plain_transcript'").fetchone()
+            self.assertIsNotNone(row)
+            self.assertEqual(row[0], "Direct transcript text")
+        finally:
+            conn.close()
+
+    def test_all_segments_empty_text_falls_back_to_text_path(self):
+        """Verify records whose segments all have empty text fall back to the previous text() coercion."""
+        record = {
+            "id": "conv_empty_segments",
+            "structured": {"title": "Empty Segments"},
+            "transcript_segments": [
+                {"speaker": 0, "text": ""},
+                {"speaker": 1, "text": "   "},
+            ],
+        }
+        json_file = self.dir_path / "empty_segments.json"
+        json_file.write_text(json.dumps([record]), encoding="utf-8")
+
+        load(str(self.db_path), [str(json_file)])
+        conn = sqlite3.connect(str(self.db_path))
+        try:
+            row = conn.execute("SELECT transcript FROM conversations WHERE id = 'conv_empty_segments'").fetchone()
+            self.assertIsNotNone(row)
+            self.assertIsNone(row[0])
+        finally:
+            conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()
