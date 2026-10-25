@@ -642,14 +642,39 @@ class FirestoreEnrichmentOutbox:
         """Pull: claim up to ``n`` due, unleased rows by their stored wake token.
 
         A pull claim was not delivered by a wake, so ``Claim.wake_token`` is '' (contract (a)).
+        The pass refills while rows retire (privacy fence, settled Go receipt) so a retired
+        prefix cannot consume the claim budget, and stays bounded: each due row is probed at
+        most once per pull, at most ``4 * n + 100`` rows are probed in total (main's
+        4-per-claim pass plus one bounded candidate page of refill slack), and a pass with no
+        claim or retirement ends the pull — it may return fewer than ``n`` claims.
         """
         claims: list[Claim] = []
-        for row_id, row in _outbox().due_rows(now=now, limit=n * 4, client=self._bound_client):
-            claimed = self.claim_key(row_id, row['task_token'], lease_seconds, now=now)
-            if isinstance(claimed, Claim):
-                claims.append(dataclasses.replace(claimed, wake_token=''))
-                if len(claims) >= n:
-                    break
+        outbox = _outbox()
+        probed: set[str] = set()
+        attempts_budget = 4 * n + 100
+        attempts = 0
+        while len(claims) < n and attempts < attempts_budget:
+            needed = n - len(claims)
+            candidates = outbox.due_rows(now=now, limit=needed * 4, client=self._bound_client)
+            if not candidates:
+                break
+            retired_or_claimed = 0
+            for row_id, row in candidates:
+                if row_id in probed or attempts >= attempts_budget:
+                    continue  # a DEFERRED/STALE/BUSY answer is final for this pull: do not re-probe
+                probed.add(row_id)
+                attempts += 1
+                claimed = self.claim_key(row_id, row['task_token'], lease_seconds, now=now)
+                if isinstance(claimed, Claim):
+                    claims.append(dataclasses.replace(claimed, wake_token=''))
+                    retired_or_claimed += 1
+                    if len(claims) >= n:
+                        break
+                elif claimed in (Outcome.DISCARDED, Outcome.DONE):
+                    # Privacy-fenced rows and settled Go receipts retire without consuming the budget.
+                    retired_or_claimed += 1
+            if retired_or_claimed == 0:
+                break  # no progress: re-querying the same due rows would re-probe the same answers
         return claims
 
     def heartbeat(self, claim: Claim, lease_seconds: float, *, now: float) -> bool:
