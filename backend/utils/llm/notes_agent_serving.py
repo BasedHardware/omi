@@ -98,6 +98,7 @@ def agentic_notes_steps(
     kwargs: dict[str, Any],
 ) -> Steps[Optional[dict[str, Any]]]:
     """A validated ``submit_notes`` payload, or None to keep the one-shot path."""
+    faster_summary = kwargs.get('summary_arm') == 'cohort'
     roster = kwargs.get('roster')
     transport_skip = transport_skip_reason(uid, model)
     decision = plan_notes_agent(
@@ -108,6 +109,7 @@ def agentic_notes_steps(
         has_call_screen=bool(frames) or bool(kwargs.get('desktop_meeting_capture')),
         capture_sources=len(kwargs.get('capture_sources') or ()) or 1,
         transport_ready=transport_skip is None,
+        faster_summary=faster_summary,
     )
     record_decision(decision.reason)
     if decision.reason == 'transport':
@@ -173,7 +175,9 @@ def agentic_notes_steps(
         )
         # Per-user routing key over the stable bytes only; the gateway scopes it to the owner again.
         cache_key = (
-            prefix_cache_key(version_for_run(), cache_key_material(owner), owner_uid=uid) if explicit_cache else None
+            prefix_cache_key(version_for_run(faster_summary=faster_summary), cache_key_material(owner), owner_uid=uid)
+            if explicit_cache
+            else None
         )
 
         async def invoke():
@@ -200,6 +204,7 @@ def agentic_notes_steps(
                     contract_v2=serving_for('NOTES_PACKET_V2_MODE', uid),
                     transcript_segment_ids=prefix.transcript_segment_ids,
                     identity=identity,
+                    faster_summary=faster_summary,
                 )
 
         result = yield AsyncStep(invoke)

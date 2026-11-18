@@ -12308,5 +12308,6 @@
     "storageClearDone": "Обрисано {duration}",
     "storageClearPartial": "Обрисано {deleted}. {remaining} није могло да се обрише.",
     "storageClearOmiUnreachable": "{duration} је још увек на вашем Omi. Повежите га и покушајте поново.",
-    "storageClearFailed": "Није могуће обрисати. Покушајте поново."
+    "storageClearFailed": "Није могуће обрисати. Покушајте поново.",
+    "quickSummaryWritingFullSummary": "Пише се цео резиме…"
 }

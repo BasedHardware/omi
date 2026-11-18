@@ -4787,5 +4787,6 @@
     "storageClearDone": "Ištrinta {duration}",
     "storageClearPartial": "Ištrinta {deleted}. {remaining} ištrinti nepavyko.",
     "storageClearOmiUnreachable": "{duration} vis dar yra jūsų Omi įrenginyje. Prijunkite jį ir bandykite dar kartą.",
-    "storageClearFailed": "Nepavyko ištrinti. Bandykite dar kartą."
+    "storageClearFailed": "Nepavyko ištrinti. Bandykite dar kartą.",
+    "quickSummaryWritingFullSummary": "Rašoma visa santrauka…"
 }

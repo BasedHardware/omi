@@ -15973,4 +15973,7 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'ಅಳಿಸಲು ಸಾಧ್ಯವಾಗಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'ಪೂರ್ಣ ಸಾರಾಂಶವನ್ನು ಬರೆಯಲಾಗುತ್ತಿದೆ…';
 }

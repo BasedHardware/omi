@@ -4822,5 +4822,6 @@
     "storageClearDone": "Usunięto {duration}",
     "storageClearPartial": "Usunięto {deleted}. {remaining} nie udało się usunąć.",
     "storageClearOmiUnreachable": "{duration} wciąż znajduje się na Twoim Omi. Podłącz urządzenie i spróbuj ponownie.",
-    "storageClearFailed": "Nie udało się usunąć. Spróbuj ponownie."
+    "storageClearFailed": "Nie udało się usunąć. Spróbuj ponownie.",
+    "quickSummaryWritingFullSummary": "Trwa pisanie pełnego podsumowania…"
 }

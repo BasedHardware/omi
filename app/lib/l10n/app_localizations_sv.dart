@@ -15929,4 +15929,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Kunde inte radera. Försök igen.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'Skriver hela sammanfattningen…';
 }

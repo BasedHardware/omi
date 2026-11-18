@@ -15926,4 +15926,7 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Kunne ikke slette. Prøv igjen.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'Skriver hele sammendraget…';
 }

@@ -4787,5 +4787,6 @@
     "storageClearDone": "{duration} gelöscht",
     "storageClearPartial": "{deleted} gelöscht. {remaining} konnten nicht gelöscht werden.",
     "storageClearOmiUnreachable": "{duration} ist noch auf deinem Omi-Gerät. Verbinde es und versuche es erneut.",
-    "storageClearFailed": "Löschen fehlgeschlagen. Versuche es erneut."
+    "storageClearFailed": "Löschen fehlgeschlagen. Versuche es erneut.",
+    "quickSummaryWritingFullSummary": "Vollständige Zusammenfassung wird geschrieben…"
 }

@@ -4787,5 +4787,6 @@
     "storageClearDone": "ลบแล้ว {duration}",
     "storageClearPartial": "ลบแล้ว {deleted} แต่ {remaining} ลบไม่สำเร็จ",
     "storageClearOmiUnreachable": "{duration} ยังอยู่ใน Omi ของคุณ เชื่อมต่อแล้วลองอีกครั้ง",
-    "storageClearFailed": "ลบไม่สำเร็จ กรุณาลองใหม่"
+    "storageClearFailed": "ลบไม่สำเร็จ กรุณาลองใหม่",
+    "quickSummaryWritingFullSummary": "กำลังเขียนสรุปฉบับเต็ม…"
 }

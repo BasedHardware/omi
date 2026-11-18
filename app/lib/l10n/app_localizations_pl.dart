@@ -15967,4 +15967,7 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Nie udało się usunąć. Spróbuj ponownie.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'Trwa pisanie pełnego podsumowania…';
 }

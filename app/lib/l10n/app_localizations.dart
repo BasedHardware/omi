@@ -27914,6 +27914,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Couldn\'t delete. Try again.'**
   String get storageClearFailed;
+
+  /// Conversation summary tab: a short Quick Summary is shown and the full summary is still being generated
+  ///
+  /// In en, this message translates to:
+  /// **'Writing the full summary…'**
+  String get quickSummaryWritingFullSummary;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

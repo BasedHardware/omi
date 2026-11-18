@@ -4787,5 +4787,6 @@
     "storageClearDone": "تم حذف {duration}",
     "storageClearPartial": "تم حذف {deleted}. تعذر حذف {remaining}.",
     "storageClearOmiUnreachable": "لا يزال {duration} موجودًا على جهاز Omi الخاص بك. وصّل الجهاز وحاول مرة أخرى.",
-    "storageClearFailed": "تعذر الحذف. حاول مرة أخرى."
+    "storageClearFailed": "تعذر الحذف. حاول مرة أخرى.",
+    "quickSummaryWritingFullSummary": "جارٍ كتابة الملخص الكامل…"
 }

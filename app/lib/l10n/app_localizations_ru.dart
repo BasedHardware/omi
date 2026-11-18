@@ -15974,4 +15974,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Не удалось удалить. Попробуйте снова.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'Пишется полное резюме…';
 }

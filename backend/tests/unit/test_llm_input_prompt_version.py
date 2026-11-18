@@ -80,6 +80,7 @@ PINNED: dict[str, dict[str, str]] = {
         # The async notes runner changes scheduling while keeping the same prompt inputs and output schema.
         # SCA-4146 refreshes the digest for deadline classification only. Keep completed checkpoints reusable.
         'notes-11': '88fbaf7d9ae28853f51a704135e4323af32384a175aa2e32d142b357eb6bb544',
+        'notes-12': '56a24751ed567829fb132e35836c9d4d71e593f714854c911c4dee3d136eba98',
     },
     'l1': {'l1-1': '0ad51076315481003b05af2a90ce18797539846e35f4970680dff906c00b7d70'},
 }

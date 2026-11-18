@@ -16050,4 +16050,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Hindi natanggal. Subukan ulit.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'Isinusulat ang buong buod…';
 }

@@ -15974,4 +15974,7 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Изтриването не успя. Опитайте отново.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'Пише се пълното резюме…';
 }

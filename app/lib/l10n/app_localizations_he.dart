@@ -15806,4 +15806,7 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'המחיקה נכשלה. נסה שוב.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'כותב את הסיכום המלא…';
 }

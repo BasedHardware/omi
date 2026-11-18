@@ -15986,4 +15986,7 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'తొలగించడం సాధ్యం కాలేదు. మళ్లీ ప్రయత్నించండి.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'పూర్తి సారాంశం రాస్తోంది…';
 }

@@ -12308,5 +12308,6 @@
     "storageClearDone": "{duration} ಅಳಿಸಲಾಗಿದೆ",
     "storageClearPartial": "{deleted} ಅಳಿಸಲಾಗಿದೆ. {remaining} ಅಳಿಸಲು ಸಾಧ್ಯವಾಗಿಲ್ಲ.",
     "storageClearOmiUnreachable": "{duration} ಇನ್ನೂ ನಿಮ್ಮ Omi ನಲ್ಲಿದೆ. ಸಂಪರ್ಕಿಸಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
-    "storageClearFailed": "ಅಳಿಸಲು ಸಾಧ್ಯವಾಗಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ."
+    "storageClearFailed": "ಅಳಿಸಲು ಸಾಧ್ಯವಾಗಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
+    "quickSummaryWritingFullSummary": "ಪೂರ್ಣ ಸಾರಾಂಶವನ್ನು ಬರೆಯಲಾಗುತ್ತಿದೆ…"
 }

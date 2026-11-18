@@ -54,6 +54,7 @@ Future<FinishOutcome> finishLiveCapture(
   EpisodeProvider? episodes,
   bool retry = false,
   String? liveConversationId,
+  VoidCallback? onProcessNow,
 }) async {
   final v3Feedback = context.read<ConversationsV3Provider?>()?.finishFeedbackEnabled ?? false;
   final preview = provider.livePreview;
@@ -88,6 +89,7 @@ Future<FinishOutcome> finishLiveCapture(
     final thisFinish = provider.lastClientFinish;
     FinishOutcome outcome;
     try {
+      onProcessNow?.call();
       // Ending the capture fires the shared finalize hook, which closes the episode.
       final answer = await provider.finishCaptureWithOutcome(liveConversationId: liveConversationId);
       if (v3Feedback && answer.absence == ProcessAbsence.notFound) {

@@ -15846,4 +15846,7 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'ลบไม่สำเร็จ กรุณาลองใหม่';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'กำลังเขียนสรุปฉบับเต็ม…';
 }

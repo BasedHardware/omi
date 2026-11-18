@@ -4787,5 +4787,6 @@
     "storageClearDone": "Διαγράφηκε {duration}",
     "storageClearPartial": "Διαγράφηκε {deleted}. Δεν ήταν δυνατή η διαγραφή των {remaining}.",
     "storageClearOmiUnreachable": "{duration} βρίσκεται ακόμη στο Omi σας. Συνδέστε το και δοκιμάστε ξανά.",
-    "storageClearFailed": "Δεν ήταν δυνατή η διαγραφή. Δοκιμάστε ξανά."
+    "storageClearFailed": "Δεν ήταν δυνατή η διαγραφή. Δοκιμάστε ξανά.",
+    "quickSummaryWritingFullSummary": "Γράφεται η πλήρης σύνοψη…"
 }

@@ -12308,5 +12308,6 @@
     "storageClearDone": "{duration} நீக்கப்பட்டது",
     "storageClearPartial": "{deleted} நீக்கப்பட்டது. {remaining} நீக்க முடியவில்லை.",
     "storageClearOmiUnreachable": "{duration} இன்னும் உங்கள் Omi இல் உள்ளது. அதை இணைத்து மீண்டும் முயலுங்கள்.",
-    "storageClearFailed": "நீக்க முடியவில்லை. மீண்டும் முயலுங்கள்."
+    "storageClearFailed": "நீக்க முடியவில்லை. மீண்டும் முயலுங்கள்.",
+    "quickSummaryWritingFullSummary": "முழு சுருக்கம் எழுதப்படுகிறது…"
 }

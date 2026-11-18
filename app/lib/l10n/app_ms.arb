@@ -4787,5 +4787,6 @@
     "storageClearDone": "Dipadam {duration}",
     "storageClearPartial": "Dipadam {deleted}. {remaining} tidak dapat dipadam.",
     "storageClearOmiUnreachable": "{duration} masih pada Omi anda. Sambungkan ia dan cuba lagi.",
-    "storageClearFailed": "Tidak dapat memadam. Cuba lagi."
+    "storageClearFailed": "Tidak dapat memadam. Cuba lagi.",
+    "quickSummaryWritingFullSummary": "Menulis ringkasan penuh…"
 }

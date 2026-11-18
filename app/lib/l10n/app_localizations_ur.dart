@@ -15933,4 +15933,7 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'حذف نہیں ہو سکا۔ دوبارہ کوشش کریں۔';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'مکمل خلاصہ لکھا جا رہا ہے…';
 }

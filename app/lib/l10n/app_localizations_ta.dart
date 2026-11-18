@@ -16031,4 +16031,7 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'நீக்க முடியவில்லை. மீண்டும் முயலுங்கள்.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'முழு சுருக்கம் எழுதப்படுகிறது…';
 }

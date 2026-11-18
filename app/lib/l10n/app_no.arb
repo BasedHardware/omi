@@ -4787,5 +4787,6 @@
     "storageClearDone": "Slettet {duration}",
     "storageClearPartial": "Slettet {deleted}. {remaining} kunne ikke slettes.",
     "storageClearOmiUnreachable": "{duration} er fortsatt på Omi-en din. Koble den til og prøv igjen.",
-    "storageClearFailed": "Kunne ikke slette. Prøv igjen."
+    "storageClearFailed": "Kunne ikke slette. Prøv igjen.",
+    "quickSummaryWritingFullSummary": "Skriver hele sammendraget…"
 }

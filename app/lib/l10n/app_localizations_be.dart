@@ -15957,4 +15957,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Не атрымалася выдаліць. Паспрабуйце яшчэ раз.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'Пішацца поўнае рэзюмэ…';
 }

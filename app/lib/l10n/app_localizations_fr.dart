@@ -16054,4 +16054,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Suppression impossible. Réessayez.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'Rédaction du résumé complet…';
 }

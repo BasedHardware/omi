@@ -4822,5 +4822,6 @@
     "storageClearDone": "{duration} silindi",
     "storageClearPartial": "{deleted} silindi. {remaining} silinemedi.",
     "storageClearOmiUnreachable": "{duration} hâlâ Omi'nizde. Cihazı bağlayıp tekrar deneyin.",
-    "storageClearFailed": "Silinemedi. Tekrar deneyin."
+    "storageClearFailed": "Silinemedi. Tekrar deneyin.",
+    "quickSummaryWritingFullSummary": "Tam özet yazılıyor…"
 }

@@ -4787,5 +4787,6 @@
     "storageClearDone": "Se eliminó {duration}",
     "storageClearPartial": "Se eliminó {deleted}. No se pudo eliminar {remaining}.",
     "storageClearOmiUnreachable": "{duration} sigue en tu Omi. Conéctalo e inténtalo de nuevo.",
-    "storageClearFailed": "No se pudo eliminar. Inténtalo de nuevo."
+    "storageClearFailed": "No se pudo eliminar. Inténtalo de nuevo.",
+    "quickSummaryWritingFullSummary": "Escribiendo el resumen completo…"
 }

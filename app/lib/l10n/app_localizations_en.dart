@@ -15903,4 +15903,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Couldn\'t delete. Try again.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'Writing the full summary…';
 }

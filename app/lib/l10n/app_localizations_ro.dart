@@ -15988,4 +15988,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Nu s-a putut șterge. Încearcă din nou.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'Se scrie rezumatul complet…';
 }

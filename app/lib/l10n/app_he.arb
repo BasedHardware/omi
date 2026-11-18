@@ -12308,5 +12308,6 @@
     "storageClearDone": "נמחקו {duration}",
     "storageClearPartial": "נמחקו {deleted}. לא ניתן היה למחוק {remaining}.",
     "storageClearOmiUnreachable": "{duration} עדיין נמצא ב-Omi שלך. חבר אותו ונסה שוב.",
-    "storageClearFailed": "המחיקה נכשלה. נסה שוב."
+    "storageClearFailed": "המחיקה נכשלה. נסה שוב.",
+    "quickSummaryWritingFullSummary": "כותב את הסיכום המלא…"
 }

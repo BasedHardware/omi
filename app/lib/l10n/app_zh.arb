@@ -4787,5 +4787,6 @@
     "storageClearDone": "已删除 {duration}",
     "storageClearPartial": "已删除 {deleted}。{remaining} 无法删除。",
     "storageClearOmiUnreachable": "{duration} 仍在你的 Omi 上。请连接后重试。",
-    "storageClearFailed": "删除失败，请重试。"
+    "storageClearFailed": "删除失败，请重试。",
+    "quickSummaryWritingFullSummary": "正在撰写完整摘要…"
 }

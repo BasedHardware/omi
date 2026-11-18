@@ -4787,5 +4787,6 @@
     "storageClearDone": "Poistettiin {duration}",
     "storageClearPartial": "Poistettiin {deleted}. {remaining} ei voitu poistaa.",
     "storageClearOmiUnreachable": "{duration} on vielä Omi-laitteessasi. Yhdistä se ja yritä uudelleen.",
-    "storageClearFailed": "Poisto ei onnistunut. Yritä uudelleen."
+    "storageClearFailed": "Poisto ei onnistunut. Yritä uudelleen.",
+    "quickSummaryWritingFullSummary": "Kirjoitetaan koko yhteenvetoa…"
 }

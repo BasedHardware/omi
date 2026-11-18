@@ -131,6 +131,20 @@ BEFORE SUBMITTING
 - Check that details sit in nested sub-bullets, that no section lists action items, and that the note fits LENGTH."""
 )
 
+FASTER_OPENING = """Your job is notes the owner would want to keep: what was discussed and decided, and what was committed to.
+Attribute a point or commitment to a person only when EVIDENCE below identifies that speaker; otherwise write
+it neutrally ("one participant proposed…", "the vendor agreed to…"). Read-only tools reach the owner's own Omi
+data: screen activity from their Mac, screenshots taken during this conversation, their calendar, people they
+know, their memories, earlier meetings and their tasks. The EVIDENCE PACKET (calendar overlap, screen windows,
+screenshot ids, listed participants, likely related past meetings) is a set of leads, not answers:
+- Use `people_on_screen`, `listed_participants`, the calendar and search_people to spell names correctly. They
+  settle spelling, never which voice said what.
+- Check an uncertain company, product, project or term against people, memories, screen activity or earlier
+  meetings.
+- When the meeting continues earlier work, open the related past meeting and note what changed.
+Look something up only when the packet and transcript leave it uncertain; independent lookups go in one turn.
+Your first submission is final, so write it complete: finish by calling submit_notes exactly once."""
+
 
 def _fn(name: str, description: str, properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
     return {
@@ -261,7 +275,9 @@ TOOL_SCHEMAS: tuple[dict[str, Any], ...] = (*READ_TOOL_SCHEMAS, SUBMIT_SCHEMA)
 READ_TOOL_NAMES = frozenset(schema['function']['name'] for schema in READ_TOOL_SCHEMAS)
 
 
-def instructions_for_run() -> str:
+def instructions_for_run(*, faster_summary: bool = False) -> str:
+    if faster_summary:
+        return _faster_instructions()
     if not lookup_efficiency_enabled():
         return INSTRUCTIONS
     return INSTRUCTIONS.replace(
@@ -274,6 +290,25 @@ def instructions_for_run() -> str:
         'in one search_people(names=[...]) call. Make only lookups that resolve a specific remaining uncertainty; '
         'prefetched evidence counts toward investigation. Independent lookups can go in one turn. '
         'Stay within the lookup budget, then finish by calling submit_notes exactly once.',
+    )
+
+
+def _faster_instructions() -> str:
+    start = INSTRUCTIONS.index('Your job is')
+    end = INSTRUCTIONS.index('\nEVIDENCE\n', start)
+    instructions = INSTRUCTIONS[:start] + FASTER_OPENING + '\n' + INSTRUCTIONS[end:]
+    if not lookup_efficiency_enabled():
+        return instructions
+    return instructions.replace(
+        'the calendar and search_people to spell names correctly.',
+        'the calendar, the packet’s matched_people records or batched search_people(names=[...]) to spell names\n'
+        '  correctly.',
+    ).replace(
+        'Look something up only when the packet and transcript leave it uncertain; independent lookups go in one turn.',
+        'The packet already includes calendar_overlap, screen_activity and matched_people when available. '
+        'Use that evidence directly; do not fetch the same window or person again. Batch all unresolved names '
+        'in one search_people(names=[...]) call. Look something up only when the packet and transcript leave it '
+        'uncertain; independent lookups go in one turn.',
     )
 
 
@@ -293,8 +328,11 @@ def tools_for_run() -> tuple[dict[str, Any], ...]:
     return tools
 
 
-def version_for_run() -> str:
-    return PROMPT_VERSION if lookup_efficiency_enabled() else LEGACY_PROMPT_VERSION
+def version_for_run(*, faster_summary: bool = False) -> str:
+    efficient = lookup_efficiency_enabled()
+    if faster_summary:
+        return 'notes-agent-v10' if efficient else 'notes-agent-v10-legacy'
+    return PROMPT_VERSION if efficient else LEGACY_PROMPT_VERSION
 
 
 def _with_breakpoint(text: str) -> list[dict[str, Any]]:

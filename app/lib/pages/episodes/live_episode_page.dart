@@ -9,10 +9,13 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/episode.dart';
 import 'package:omi/backend/schema/person.dart';
+import 'package:omi/backend/schema/structured.dart';
+import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/pages/conversation_capturing/capture_recovery_status.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_detail_chip.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_detail_tabs.dart';
+import 'package:omi/pages/conversation_detail/widgets/quick_summary_card.dart';
 import 'package:omi/pages/conversations/capture_state_labels.dart';
 import 'package:omi/pages/conversations/home_rows.dart';
 import 'package:omi/pages/conversations/widgets/live_conversation_pause_button.dart';
@@ -27,7 +30,9 @@ import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/episode_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/people_provider.dart';
+import 'package:omi/services/capture/finish_outcome.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
+import 'package:omi/services/experiments/quick_summary_gate.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/ui/ui.dart';
@@ -44,6 +49,30 @@ import 'package:omi/widgets/top_bar_glass.dart';
 /// the user lands there with no flash of the previous page.
 void switchHomeToConversationsTab(BuildContext context) {
   context.read<HomeProvider>().setIndex(HomeProvider.homeTab);
+}
+
+/// With Quick Summary, the page Finish opens before Process Now answers: the conversation being
+/// processed, carrying the transcript heard so far (a batch pendant's is the on-device preview), so
+/// its Quick Summary streams while the server writes the full one. Null without an id to open; the
+/// answer then decides, as without Quick Summary.
+ConversationDetailPage? quickSummaryFinishPage({
+  required String? conversationId,
+  DateTime? createdAt,
+  DateTime? startedAt,
+  required List<TranscriptSegment> segments,
+  required List<LivePreviewLine> previewLines,
+}) {
+  if (conversationId == null || conversationId.isEmpty) return null;
+  return ConversationDetailPage(
+    conversation: ServerConversation(
+      id: conversationId,
+      createdAt: createdAt ?? DateTime.now(),
+      startedAt: startedAt,
+      structured: Structured('', ''),
+      transcriptSegments: segments.isNotEmpty ? List.of(segments) : transcriptFromPreview(previewLines),
+      status: ConversationStatus.processing,
+    ),
+  );
 }
 
 enum LiveEpisodeTab { summary, transcript }
@@ -208,6 +237,11 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
               ? before
               : (segments: [...before.segments, ...now.segments], photos: [...before.photos, ...now.photos]);
     });
+    final early = _quickSummaryPage(provider, now);
+    final liveRoute = ModalRoute.of(context);
+    final navigator = Navigator.of(context);
+    Route<void>? previewRoute;
+    ListenClientState? listenState;
     var stays = false;
     try {
       final outcome = await finishLiveCapture(
@@ -216,8 +250,25 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
         episodes: _episodes,
         retry: _retryPending,
         liveConversationId: ownedLiveFinishId(context, provider),
+        onProcessNow: early == null
+            ? null
+            : () {
+                if (liveRoute?.isCurrent != true) return;
+                // Keep the live page underneath so a failed Finish can show its transcript and Retry.
+                listenState = ListenClientState.instance..capturePageOpened();
+                previewRoute = omiPageRoute<void>(builder: (_) => early);
+                unawaited(navigator.push(previewRoute!));
+              },
       );
       if (!mounted) return;
+      if (previewRoute?.isCurrent == true) {
+        if (outcome is FinishOpened && outcome.conversation.id == early?.conversation.id) {
+          context.read<HomeProvider?>()?.showNewestOnHome();
+          navigator.removeRoute(liveRoute!);
+          return;
+        }
+        navigator.pop();
+      }
       stays = presentFinishOutcome(
         context,
         outcome,
@@ -226,6 +277,7 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
       );
       _retryPending = stays;
     } finally {
+      listenState?.capturePageClosed();
       if (mounted) {
         setState(() {
           _finishing = false;
@@ -244,6 +296,22 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
       capture.photos.isNotEmpty;
 
   // One group for the page's frosted controls, top bar and footer: one read of the page for all.
+  ConversationDetailPage? _quickSummaryPage(CaptureProvider provider, HeldCapture? held) {
+    if (!QuickSummaryGate.isEnabled) return null;
+    final live = provider.speakerAssignmentConversation;
+    final preview = provider.livePreview;
+    final sessionLines = preview?.sessionLines ?? const <LivePreviewLine>[];
+    final previewLines = sessionLines.isNotEmpty ? sessionLines : preview?.lines ?? const <LivePreviewLine>[];
+    if ((held?.segments.isEmpty ?? true) && previewLines.isEmpty) return null;
+    return quickSummaryFinishPage(
+      conversationId: live?.id ?? provider.activeRecordingId,
+      createdAt: live?.createdAt,
+      startedAt: live?.startedAt,
+      segments: held?.segments ?? const [],
+      previewLines: previewLines,
+    );
+  }
+
   @override
   Widget build(BuildContext context) => FooterGlassGroup(child: _page(context));
 

@@ -15903,4 +15903,7 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'हटाया नहीं जा सका। पुनः प्रयास करें।';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'पूरा सारांश लिखा जा रहा है…';
 }

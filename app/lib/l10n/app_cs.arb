@@ -4787,5 +4787,6 @@
     "storageClearDone": "Smazáno {duration}",
     "storageClearPartial": "Smazáno {deleted}. {remaining} se nepodařilo smazat.",
     "storageClearOmiUnreachable": "{duration} je stále na vašem Omi. Připojte jej a zkuste to znovu.",
-    "storageClearFailed": "Smazání se nepodařilo. Zkuste to znovu."
+    "storageClearFailed": "Smazání se nepodařilo. Zkuste to znovu.",
+    "quickSummaryWritingFullSummary": "Píše se úplné shrnutí…"
 }

@@ -4787,5 +4787,6 @@
     "storageClearDone": "Izdzēsts {duration}",
     "storageClearPartial": "Izdzēsts {deleted}. {remaining} nevarēja izdzēst.",
     "storageClearOmiUnreachable": "{duration} joprojām ir jūsu Omi ierīcē. Savienojiet to un mēģiniet vēlreiz.",
-    "storageClearFailed": "Nevarēja izdzēst. Mēģiniet vēlreiz."
+    "storageClearFailed": "Nevarēja izdzēst. Mēģiniet vēlreiz.",
+    "quickSummaryWritingFullSummary": "Tiek rakstīts pilnais kopsavilkums…"
 }

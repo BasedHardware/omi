@@ -15924,4 +15924,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Không thể xóa. Vui lòng thử lại.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'Đang viết bản tóm tắt đầy đủ…';
 }

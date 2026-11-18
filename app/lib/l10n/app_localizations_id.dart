@@ -15937,4 +15937,7 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Gagal menghapus. Coba lagi.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'Menulis ringkasan lengkap…';
 }

@@ -4787,5 +4787,6 @@
     "storageClearDone": "{duration} verwijderd",
     "storageClearPartial": "{deleted} verwijderd. {remaining} kon niet worden verwijderd.",
     "storageClearOmiUnreachable": "{duration} staat nog op je Omi. Sluit de Omi aan en probeer het opnieuw.",
-    "storageClearFailed": "Verwijderen is niet gelukt. Probeer het opnieuw."
+    "storageClearFailed": "Verwijderen is niet gelukt. Probeer het opnieuw.",
+    "quickSummaryWritingFullSummary": "Volledige samenvatting wordt geschreven…"
 }

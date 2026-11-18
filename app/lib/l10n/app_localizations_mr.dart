@@ -15929,4 +15929,7 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'हटवता आले नाही. पुन्हा प्रयत्न करा.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'संपूर्ण सारांश लिहिला जात आहे…';
 }

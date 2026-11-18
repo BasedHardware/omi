@@ -15915,4 +15915,7 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'মোছা যায়নি। আবার চেষ্টা করুন।';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'পূর্ণ সারাংশ লেখা হচ্ছে…';
 }

@@ -4822,5 +4822,6 @@
     "storageClearDone": "{duration} supprimés",
     "storageClearPartial": "{deleted} supprimés. {remaining} n'ont pas pu être supprimés.",
     "storageClearOmiUnreachable": "{duration} est toujours sur votre Omi. Connectez-le et réessayez.",
-    "storageClearFailed": "Suppression impossible. Réessayez."
+    "storageClearFailed": "Suppression impossible. Réessayez.",
+    "quickSummaryWritingFullSummary": "Rédaction du résumé complet…"
 }

@@ -12308,5 +12308,6 @@
     "storageClearDone": "{duration} حذف شد",
     "storageClearPartial": "{deleted} حذف شد. {remaining} قابل حذف نبود.",
     "storageClearOmiUnreachable": "{duration} هنوز روی Omi شما است. آن را متصل کنید و دوباره تلاش کنید.",
-    "storageClearFailed": "حذف انجام نشد. دوباره تلاش کنید."
+    "storageClearFailed": "حذف انجام نشد. دوباره تلاش کنید.",
+    "quickSummaryWritingFullSummary": "در حال نوشتن خلاصهٔ کامل…"
 }

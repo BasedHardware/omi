@@ -16001,4 +16001,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'No s\'ha pogut eliminar. Torneu-ho a provar.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'S\'està escrivint el resum complet…';
 }

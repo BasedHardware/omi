@@ -12308,5 +12308,6 @@
     "storageClearDone": "Избришано {duration}",
     "storageClearPartial": "Избришано {deleted}. {remaining} не можеше да се избрише.",
     "storageClearOmiUnreachable": "{duration} сè уште е на вашиот Omi. Поврзете го и обидете се повторно.",
-    "storageClearFailed": "Не можеше да се избрише. Обидете се повторно."
+    "storageClearFailed": "Не можеше да се избрише. Обидете се повторно.",
+    "quickSummaryWritingFullSummary": "Се пишува целосното резиме…"
 }

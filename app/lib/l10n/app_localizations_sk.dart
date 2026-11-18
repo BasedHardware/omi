@@ -15916,4 +15916,7 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Nepodarilo sa odstrániť. Skúste to znova.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'Píše sa úplné zhrnutie…';
 }

@@ -15663,4 +15663,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get storageClearFailed => '删除失败，请重试。';
+
+  @override
+  String get quickSummaryWritingFullSummary => '正在撰写完整摘要…';
 }

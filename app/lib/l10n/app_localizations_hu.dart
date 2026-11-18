@@ -15980,4 +15980,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'A törlés nem sikerült. Próbáld újra.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'A teljes összefoglaló készül…';
 }

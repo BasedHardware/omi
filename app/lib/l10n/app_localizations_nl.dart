@@ -15963,4 +15963,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Verwijderen is niet gelukt. Probeer het opnieuw.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'Volledige samenvatting wordt geschreven…';
 }

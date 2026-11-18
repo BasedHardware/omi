@@ -19499,5 +19499,9 @@
     "storageClearFailed": "Couldn't delete. Try again.",
     "@storageClearFailed": {
         "description": "Error toast when nothing could be deleted."
+    },
+    "quickSummaryWritingFullSummary": "Writing the full summary…",
+    "@quickSummaryWritingFullSummary": {
+        "description": "Conversation summary tab: a short Quick Summary is shown and the full summary is still being generated"
     }
 }

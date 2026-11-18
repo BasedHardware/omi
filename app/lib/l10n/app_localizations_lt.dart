@@ -15947,4 +15947,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Nepavyko ištrinti. Bandykite dar kartą.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'Rašoma visa santrauka…';
 }

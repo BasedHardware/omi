@@ -4787,5 +4787,6 @@
     "storageClearDone": "Kustutati {duration}",
     "storageClearPartial": "Kustutati {deleted}. {remaining} ei õnnestunud kustutada.",
     "storageClearOmiUnreachable": "{duration} asub veel teie Omis. Ühendage see ja proovige uuesti.",
-    "storageClearFailed": "Kustutamine ei õnnestunud. Proovige uuesti."
+    "storageClearFailed": "Kustutamine ei õnnestunud. Proovige uuesti.",
+    "quickSummaryWritingFullSummary": "Täielikku kokkuvõtet kirjutatakse…"
 }

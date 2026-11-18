@@ -15912,4 +15912,7 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Kunne ikke slette. Prøv igen.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'Skriver det fulde resumé…';
 }

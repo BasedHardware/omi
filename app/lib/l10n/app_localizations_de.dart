@@ -16040,4 +16040,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Löschen fehlgeschlagen. Versuche es erneut.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'Vollständige Zusammenfassung wird geschrieben…';
 }

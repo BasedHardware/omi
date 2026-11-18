@@ -4787,5 +4787,6 @@
     "storageClearDone": "{duration} हटा दिया गया",
     "storageClearPartial": "{deleted} हटा दिया गया। {remaining} हटाया नहीं जा सका।",
     "storageClearOmiUnreachable": "{duration} अभी भी आपके Omi पर है। इसे कनेक्ट करें और पुनः प्रयास करें।",
-    "storageClearFailed": "हटाया नहीं जा सका। पुनः प्रयास करें।"
+    "storageClearFailed": "हटाया नहीं जा सका। पुनः प्रयास करें।",
+    "quickSummaryWritingFullSummary": "पूरा सारांश लिखा जा रहा है…"
 }

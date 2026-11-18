@@ -15687,4 +15687,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get storageClearFailed => '削除できませんでした。もう一度お試しください。';
+
+  @override
+  String get quickSummaryWritingFullSummary => '完全な要約を作成中…';
 }

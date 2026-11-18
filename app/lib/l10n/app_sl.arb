@@ -12308,5 +12308,6 @@
     "storageClearDone": "Izbrisano {duration}",
     "storageClearPartial": "Izbrisano {deleted}. {remaining} ni bilo mogoče izbrisati.",
     "storageClearOmiUnreachable": "{duration} je še vedno na vašem Omi. Povežite ga in poskusite znova.",
-    "storageClearFailed": "Brisanje ni uspelo. Poskusite znova."
+    "storageClearFailed": "Brisanje ni uspelo. Poskusite znova.",
+    "quickSummaryWritingFullSummary": "Pišem celoten povzetek…"
 }

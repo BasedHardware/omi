@@ -15951,4 +15951,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Não foi possível excluir. Tente novamente.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'Escrevendo o resumo completo…';
 }

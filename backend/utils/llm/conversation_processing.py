@@ -83,6 +83,7 @@ from utils.other.request_deadline import (
 )
 from utils.llm.notes_identity import notes_identity, screen_speaker_bindings
 from utils.llm.notes_output import NotesOutput, OpenLoopNotesOutput
+from utils.llm.segment_aliases import SegmentAliases
 from utils.llm.notes_observability import current_run, notes_observation, observe_notes_output
 from utils.conversations.processing_steps import AsyncStep, Steps, run_inline
 from utils.llm.notes_effort import bind_notes_effort
@@ -507,7 +508,10 @@ def conversation_notes_steps(prefix: ConversationPromptPrefix, *, uid: Optional[
 
 
 def _observed_notes_steps(prefix: ConversationPromptPrefix, **kwargs: Any) -> Steps[Structured]:
-    with notes_observation() as run:
+    arm = kwargs.get('summary_arm')
+    lane = 'v3' if v3_models.active() else 'legacy'
+    aliases = kwargs.pop('summary_aliases', None)
+    with notes_observation(rollout_arm=arm, rollout_lane=lane) as run:
         try:
             result = yield from _shaped_conversation_notes_steps(prefix, **kwargs)
         except DeadlineExceeded as error:
@@ -520,6 +524,8 @@ def _observed_notes_steps(prefix: ConversationPromptPrefix, **kwargs: Any) -> St
             if not isinstance(error, RequestDeadlineExceeded) and request_deadline_exceeded():
                 raise RequestDeadlineExceeded('notes exhausted its processing budget') from error
             raise
+        if aliases:
+            SegmentAliases(aliases).restore_structured(result)
         observe_notes_output(run, result)
         return result
 

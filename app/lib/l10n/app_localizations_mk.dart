@@ -15987,4 +15987,7 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Не можеше да се избрише. Обидете се повторно.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'Се пишува целосното резиме…';
 }

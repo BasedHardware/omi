@@ -15913,4 +15913,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Kustutamine ei õnnestunud. Proovige uuesti.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'Täielikku kokkuvõtet kirjutatakse…';
 }

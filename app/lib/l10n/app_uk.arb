@@ -4787,5 +4787,6 @@
     "storageClearDone": "Видалено {duration}",
     "storageClearPartial": "Видалено {deleted}. {remaining} не вдалося видалити.",
     "storageClearOmiUnreachable": "{duration} досі на вашому Omi. Підключіть його та спробуйте ще раз.",
-    "storageClearFailed": "Не вдалося видалити. Спробуйте ще раз."
+    "storageClearFailed": "Не вдалося видалити. Спробуйте ще раз.",
+    "quickSummaryWritingFullSummary": "Пишеться повне резюме…"
 }

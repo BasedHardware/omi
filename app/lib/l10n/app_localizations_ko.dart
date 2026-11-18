@@ -15693,4 +15693,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get storageClearFailed => '삭제하지 못했습니다. 다시 시도해 주세요.';
+
+  @override
+  String get quickSummaryWritingFullSummary => '전체 요약을 작성하는 중…';
 }

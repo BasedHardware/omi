@@ -4787,5 +4787,6 @@
     "storageClearDone": "Đã xóa {duration}",
     "storageClearPartial": "Đã xóa {deleted}. Không thể xóa {remaining}.",
     "storageClearOmiUnreachable": "{duration} vẫn còn trên Omi của bạn. Hãy kết nối và thử lại.",
-    "storageClearFailed": "Không thể xóa. Vui lòng thử lại."
+    "storageClearFailed": "Không thể xóa. Vui lòng thử lại.",
+    "quickSummaryWritingFullSummary": "Đang viết bản tóm tắt đầy đủ…"
 }

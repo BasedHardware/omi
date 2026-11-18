@@ -15930,4 +15930,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Silinemedi. Tekrar deneyin.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'Tam özet yazılıyor…';
 }

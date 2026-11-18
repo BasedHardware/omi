@@ -4883,5 +4883,6 @@
     "storageClearDone": "{duration} törölve",
     "storageClearPartial": "{deleted} törölve. {remaining} törlése nem sikerült.",
     "storageClearOmiUnreachable": "{duration} még az Omi eszközödön van. Csatlakoztasd, és próbáld újra.",
-    "storageClearFailed": "A törlés nem sikerült. Próbáld újra."
+    "storageClearFailed": "A törlés nem sikerült. Próbáld újra.",
+    "quickSummaryWritingFullSummary": "A teljes összefoglaló készül…"
 }

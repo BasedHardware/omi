@@ -15956,4 +15956,7 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Brisanje nije uspjelo. Pokušajte ponovno.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'Piše se puni sažetak…';
 }

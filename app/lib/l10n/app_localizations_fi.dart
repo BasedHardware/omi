@@ -15926,4 +15926,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Poisto ei onnistunut. Yritä uudelleen.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'Kirjoitetaan koko yhteenvetoa…';
 }

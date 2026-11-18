@@ -4829,5 +4829,6 @@
     "storageClearDone": "Slettede {duration}",
     "storageClearPartial": "Slettede {deleted}. {remaining} kunne ikke slettes.",
     "storageClearOmiUnreachable": "{duration} er stadig på din Omi. Tilslut den, og prøv igen.",
-    "storageClearFailed": "Kunne ikke slette. Prøv igen."
+    "storageClearFailed": "Kunne ikke slette. Prøv igen.",
+    "quickSummaryWritingFullSummary": "Skriver det fulde resumé…"
 }

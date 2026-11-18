@@ -4787,5 +4787,6 @@
     "storageClearDone": "S-au șters {duration}",
     "storageClearPartial": "S-au șters {deleted}. {remaining} nu au putut fi șterse.",
     "storageClearOmiUnreachable": "{duration} este încă pe Omi-ul tău. Conectează-l și încearcă din nou.",
-    "storageClearFailed": "Nu s-a putut șterge. Încearcă din nou."
+    "storageClearFailed": "Nu s-a putut șterge. Încearcă din nou.",
+    "quickSummaryWritingFullSummary": "Se scrie rezumatul complet…"
 }

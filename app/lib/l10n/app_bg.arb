@@ -4787,5 +4787,6 @@
     "storageClearDone": "Изтрито {duration}",
     "storageClearPartial": "Изтрито {deleted}. {remaining} не можа да бъде изтрито.",
     "storageClearOmiUnreachable": "{duration} все още е на вашия Omi. Свържете го и опитайте отново.",
-    "storageClearFailed": "Изтриването не успя. Опитайте отново."
+    "storageClearFailed": "Изтриването не успя. Опитайте отново.",
+    "quickSummaryWritingFullSummary": "Пише се пълното резюме…"
 }

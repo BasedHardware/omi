@@ -4787,5 +4787,6 @@
     "storageClearDone": "{duration}を削除しました",
     "storageClearPartial": "{deleted}を削除しました。{remaining}は削除できませんでした。",
     "storageClearOmiUnreachable": "{duration}はまだOmi上にあります。接続してからもう一度お試しください。",
-    "storageClearFailed": "削除できませんでした。もう一度お試しください。"
+    "storageClearFailed": "削除できませんでした。もう一度お試しください。",
+    "quickSummaryWritingFullSummary": "完全な要約を作成中…"
 }

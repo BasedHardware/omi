@@ -16028,4 +16028,7 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Δεν ήταν δυνατή η διαγραφή. Δοκιμάστε ξανά.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'Γράφεται η πλήρης σύνοψη…';
 }

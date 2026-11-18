@@ -4822,5 +4822,6 @@
     "storageClearDone": "Terhapus {duration}",
     "storageClearPartial": "Terhapus {deleted}. {remaining} tidak bisa dihapus.",
     "storageClearOmiUnreachable": "{duration} masih di Omi Anda. Hubungkan dan coba lagi.",
-    "storageClearFailed": "Gagal menghapus. Coba lagi."
+    "storageClearFailed": "Gagal menghapus. Coba lagi.",
+    "quickSummaryWritingFullSummary": "Menulis ringkasan lengkap…"
 }

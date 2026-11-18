@@ -15914,4 +15914,7 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'حذف انجام نشد. دوباره تلاش کنید.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'در حال نوشتن خلاصهٔ کامل…';
 }

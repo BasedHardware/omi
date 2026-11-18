@@ -4787,5 +4787,6 @@
     "storageClearDone": "S'ha eliminat {duration}",
     "storageClearPartial": "S'ha eliminat {deleted}. {remaining} no s'ha pogut eliminar.",
     "storageClearOmiUnreachable": "{duration} encara és al vostre Omi. Connecteu-lo i torneu-ho a provar.",
-    "storageClearFailed": "No s'ha pogut eliminar. Torneu-ho a provar."
+    "storageClearFailed": "No s'ha pogut eliminar. Torneu-ho a provar.",
+    "quickSummaryWritingFullSummary": "S'està escrivint el resum complet…"
 }

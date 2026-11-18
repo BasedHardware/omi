@@ -15949,4 +15949,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Brisanje ni uspelo. Poskusite znova.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'Pišem celoten povzetek…';
 }

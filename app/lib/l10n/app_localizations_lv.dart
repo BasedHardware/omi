@@ -15955,4 +15955,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Nevarēja izdzēst. Mēģiniet vēlreiz.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'Tiek rakstīts pilnais kopsavilkums…';
 }

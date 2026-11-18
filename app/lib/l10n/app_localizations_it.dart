@@ -16001,4 +16001,7 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Impossibile eliminare. Riprova.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'Scrittura del riepilogo completo…';
 }

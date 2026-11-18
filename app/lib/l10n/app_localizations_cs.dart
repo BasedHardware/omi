@@ -15919,4 +15919,7 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Smazání se nepodařilo. Zkuste to znovu.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'Píše se úplné shrnutí…';
 }

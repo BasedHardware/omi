@@ -12308,5 +12308,6 @@
     "storageClearDone": "Выдалена {duration}",
     "storageClearPartial": "Выдалена {deleted}. Не атрымалася выдаліць {remaining}.",
     "storageClearOmiUnreachable": "{duration} ўсё яшчэ на вашым Omi. Падключыце яго і паспрабуйце яшчэ раз.",
-    "storageClearFailed": "Не атрымалася выдаліць. Паспрабуйце яшчэ раз."
+    "storageClearFailed": "Не атрымалася выдаліць. Паспрабуйце яшчэ раз.",
+    "quickSummaryWritingFullSummary": "Пішацца поўнае рэзюмэ…"
 }

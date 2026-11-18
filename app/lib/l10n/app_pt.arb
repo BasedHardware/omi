@@ -4822,5 +4822,6 @@
     "storageClearDone": "Excluídos {duration}",
     "storageClearPartial": "Excluídos {deleted}. {remaining} não puderam ser excluídos.",
     "storageClearOmiUnreachable": "{duration} ainda está no seu Omi. Conecte o dispositivo e tente novamente.",
-    "storageClearFailed": "Não foi possível excluir. Tente novamente."
+    "storageClearFailed": "Não foi possível excluir. Tente novamente.",
+    "quickSummaryWritingFullSummary": "Escrevendo o resumo completo…"
 }

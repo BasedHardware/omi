@@ -15960,4 +15960,7 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Tidak dapat memadam. Cuba lagi.';
+
+  @override
+  String get quickSummaryWritingFullSummary => 'Menulis ringkasan penuh…';
 }
