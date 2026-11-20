@@ -67,10 +67,9 @@ private struct CoachCardView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: OmiSpacing.sm) {
       Text(card.kind == .reply ? "You could say" : "You could ask")
-        .font(.system(size: OmiType.caption, weight: .semibold))
+        .scaledFont(size: OmiType.caption, weight: .semibold)
         .foregroundStyle(Ink.secondary)
-      Text(card.text)
-        .font(.system(size: OmiType.subheading))
+      Text(card.text).scaledFont(size: OmiType.subheading)
         .foregroundStyle(Ink.primary)
         .fixedSize(horizontal: false, vertical: true)
       HStack {
@@ -81,7 +80,7 @@ private struct CoachCardView: View {
     }
     .padding(OmiSpacing.lg)
     .frame(width: 340, alignment: .leading)
-    .background(RoundedRectangle(cornerRadius: 14).fill(Ink.surface))
-    .overlay(RoundedRectangle(cornerRadius: 14).stroke(Ink.hairline))
+    .background(RoundedRectangle(cornerRadius: OmiChrome.chipRadius).fill(Ink.surface))
+    .overlay(RoundedRectangle(cornerRadius: OmiChrome.chipRadius).stroke(Ink.hairline))
   }
 }

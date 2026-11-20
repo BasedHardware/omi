@@ -1,5 +1,8 @@
 import Foundation
 
+// Owns live coaching cards for the private coach: asks the on-device model about recent turns.
+// A card is shown only when it cites turns the model saw, with a cooldown between cards.
+
 enum CoachCardKind: String, Sendable {
   case reply
   case question

@@ -1,6 +1,9 @@
 import FluidAudio
 import Foundation
 
+// Owns on-device speech model preparation for the private coach.
+// Models download only on explicit Prepare; recording loads them from disk only.
+
 enum CoachSpeechModelError: Error, Equatable {
   case unsupportedLanguage
   /// The model was never prepared. Recording refuses to start rather than downloading.

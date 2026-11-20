@@ -2,6 +2,9 @@ import AppKit
 import OmiTheme
 import SwiftUI
 
+// Owns the private coach window: session, review, tasks, chat, share and settings tabs.
+// Views only call CoachWorkspace; none reads the store or talks to a model directly.
+
 struct CoachRootView: View {
   @ObservedObject var workspace: CoachWorkspace
 
@@ -34,7 +37,7 @@ private struct CoachBanner: View {
 
   var body: some View {
     HStack {
-      Text(text).font(.system(size: OmiType.body)).foregroundStyle(Ink.primary)
+      Text(text).scaledFont(size: OmiType.body).foregroundStyle(Ink.primary)
       Spacer()
       Button(action.0, action: action.1).buttonStyle(OmiButtonStyle(.secondary, size: .compact))
     }
@@ -49,7 +52,7 @@ private struct CoachSection<Content: View>: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: OmiSpacing.sm) {
-      Text(title).font(.system(size: OmiType.subheading, weight: .semibold)).foregroundStyle(Ink.primary)
+      Text(title).scaledFont(size: OmiType.subheading, weight: .semibold).foregroundStyle(Ink.primary)
       content
     }
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -68,15 +71,13 @@ private struct CoachTurnRow: View {
     switch segment.kind {
     case .speech:
       VStack(alignment: .leading, spacing: OmiSpacing.xxs) {
-        Text("\(segment.channel.title) · \(coachTime(segment.startOffset))")
-          .font(.system(size: OmiType.caption)).foregroundStyle(Ink.secondary)
-        Text(segment.text).font(.system(size: OmiType.body)).foregroundStyle(Ink.primary).textSelection(.enabled)
+        Text("\(segment.channel.title) · \(coachTime(segment.startOffset))").scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
+        Text(segment.text).scaledFont(size: OmiType.body).foregroundStyle(Ink.primary).textSelection(.enabled)
       }
     case .gap:
       Text(
         "Missing \(segment.channel.title.lowercased()) audio \(coachTime(segment.startOffset))–\(coachTime(segment.endOffset))"
-      )
-      .font(.system(size: OmiType.caption)).foregroundStyle(Ink.errorRed)
+      ).scaledFont(size: OmiType.caption).foregroundStyle(Ink.errorRed)
     }
   }
 }
@@ -122,8 +123,7 @@ private struct CoachSessionTab: View {
   private var setup: some View {
     CoachSection(title: "New session") {
       if workspace.interruptedCount > 0 {
-        Text("\(workspace.interruptedCount) session(s) ended unexpectedly. Their saved turns are kept below.")
-          .font(.system(size: OmiType.caption)).foregroundStyle(Ink.secondary)
+        Text("\(workspace.interruptedCount) session(s) ended unexpectedly. Their saved turns are kept below.").scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
       }
       Picker("Type", selection: $style) {
         ForEach(CoachSessionStyle.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -131,7 +131,7 @@ private struct CoachSessionTab: View {
       .pickerStyle(.segmented)
       .frame(maxWidth: 260)
       TextField("Goal, for example: agree on the launch date", text: $goal)
-      Text("Examples of how you like to sound (optional)").font(.system(size: OmiType.caption))
+      Text("Examples of how you like to sound (optional)").scaledFont(size: OmiType.caption)
         .foregroundStyle(Ink.secondary)
       TextEditor(text: $examples).frame(height: 70).border(Ink.hairline)
       Toggle("Microphone", isOn: $microphone)
@@ -139,8 +139,7 @@ private struct CoachSessionTab: View {
       speechModel
       Text(
         "Audio is transcribed on this Mac and never saved. If Omi or Omi Beta is also running, it may record this meeting separately under its own settings."
-      )
-      .font(.system(size: OmiType.caption)).foregroundStyle(Ink.secondary)
+      ).scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
       Button(workspace.session == .starting ? "Starting…" : "Start") {
         workspace.startSession(
           style: style, goal: goal, examples: examples, microphone: microphone, systemAudio: systemAudio)
@@ -153,18 +152,17 @@ private struct CoachSessionTab: View {
   @ViewBuilder private var speechModel: some View {
     switch workspace.speech {
     case .ready:
-      Text("On-device speech model ready.").font(.system(size: OmiType.caption)).foregroundStyle(Ink.secondary)
+      Text("On-device speech model ready.").scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
     case .preparing:
-      Text("Downloading the speech model…").font(.system(size: OmiType.caption)).foregroundStyle(Ink.secondary)
+      Text("Downloading the speech model…").scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
     case .missing, .failed:
       HStack {
         if case .failed(let message) = workspace.speech {
-          Text(message).font(.system(size: OmiType.caption)).foregroundStyle(Ink.errorRed)
+          Text(message).scaledFont(size: OmiType.caption).foregroundStyle(Ink.errorRed)
         }
         Button("Prepare Speech Model", action: workspace.prepareSpeechModel)
           .buttonStyle(OmiButtonStyle(.secondary, size: .compact))
-        Text("One-time download of the Parakeet model from Hugging Face, several hundred MB.")
-          .font(.system(size: OmiType.caption)).foregroundStyle(Ink.secondary)
+        Text("One-time download of the Parakeet model from Hugging Face, several hundred MB.").scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
       }
     }
   }
@@ -198,9 +196,9 @@ private struct CoachSessionTab: View {
         VStack(alignment: .leading, spacing: OmiSpacing.xs) {
           HStack {
             Button(meeting.title) { expanded = expanded == meeting.id ? nil : meeting.id }
-              .buttonStyle(.plain).font(.system(size: OmiType.body, weight: .medium))
+              .buttonStyle(.plain).scaledFont(size: OmiType.body, weight: .medium)
             if meeting.state == .interrupted {
-              Text("Interrupted").font(.system(size: OmiType.caption)).foregroundStyle(Ink.secondary)
+              Text("Interrupted").scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
             }
             Spacer()
             extraction(meeting)
@@ -217,11 +215,11 @@ private struct CoachSessionTab: View {
 
   @ViewBuilder private func extraction(_ meeting: CoachMeeting) -> some View {
     if workspace.extracting.contains(meeting.id) {
-      Text("Finding tasks…").font(.system(size: OmiType.caption)).foregroundStyle(Ink.secondary)
+      Text("Finding tasks…").scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
     } else {
       switch meeting.extraction {
       case .processed:
-        Text("Tasks found").font(.system(size: OmiType.caption)).foregroundStyle(Ink.secondary)
+        Text("Tasks found").scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
       case .notProcessed, .failed:
         Button(meeting.extraction == .failed ? "Retry Finding Tasks" : "Find Tasks") {
           workspace.extract(meetingId: meeting.id)
@@ -260,8 +258,7 @@ private struct CoachReviewTab: View {
     CoachSection(title: "Chat window") {
       Text(
         "Reads only the one window you choose, every few seconds, while watching is on. Screenshots are not kept."
-      )
-      .font(.system(size: OmiType.caption)).foregroundStyle(Ink.secondary)
+      ).scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
       if let source = observer.source, observer.status == .watching {
         HStack {
           Text("Watching \(source.label)")
@@ -285,7 +282,7 @@ private struct CoachReviewTab: View {
         .task { await loadWindows() }
       }
       if let message = observer.status.message ?? windowError {
-        Text(message).font(.system(size: OmiType.caption)).foregroundStyle(Ink.errorRed)
+        Text(message).scaledFont(size: OmiType.caption).foregroundStyle(Ink.errorRed)
       }
     }
   }
@@ -319,8 +316,8 @@ private struct CoachCandidateRow: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: OmiSpacing.xs) {
-      Text("“\(candidate.quote)”").font(.system(size: OmiType.body)).italic().foregroundStyle(Ink.secondary)
-      Text(candidate.sourceLabel).font(.system(size: OmiType.caption)).foregroundStyle(Ink.secondary)
+      Text("“\(candidate.quote)”").scaledFont(size: OmiType.body).italic().foregroundStyle(Ink.secondary)
+      Text(candidate.sourceLabel).scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
       TextField("Task", text: $title)
       HStack {
         TextField("Owner", text: $owner).frame(maxWidth: 160)
@@ -400,8 +397,7 @@ private struct CoachTaskRow: View {
           } else if let label = task.sourceLabel {
             Text(label).help(task.sourceQuote ?? "")
           }
-        }
-        .font(.system(size: OmiType.caption)).foregroundStyle(Ink.secondary)
+        }.scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
       }
       Spacer()
       Button("Delete") { workspace.delete(task) }.buttonStyle(OmiButtonStyle(.secondary, size: .compact))
@@ -417,17 +413,16 @@ private struct CoachChatTab: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: OmiSpacing.md) {
-      Text("Answers come from Apple Intelligence on this Mac, using only your sessions, chat proposals, and tasks.")
-        .font(.system(size: OmiType.caption)).foregroundStyle(Ink.secondary)
+      Text("Answers come from Apple Intelligence on this Mac, using only your sessions, chat proposals, and tasks.").scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
       ScrollView {
         VStack(alignment: .leading, spacing: OmiSpacing.md) {
           ForEach(workspace.chat) { message in
             VStack(alignment: .leading, spacing: OmiSpacing.xxs) {
-              Text(message.role == .user ? "You" : "Coach").font(.system(size: OmiType.caption, weight: .semibold))
+              Text(message.role == .user ? "You" : "Coach").scaledFont(size: OmiType.caption, weight: .semibold)
                 .foregroundStyle(Ink.secondary)
               Text(message.text).textSelection(.enabled)
               ForEach(message.citationIDs, id: \.self) { id in
-                Text(workspace.citationLabel(id)).font(.system(size: OmiType.caption)).foregroundStyle(Ink.secondary)
+                Text(workspace.citationLabel(id)).scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
                   .lineLimit(2)
               }
             }
@@ -451,9 +446,9 @@ private struct CoachChatTab: View {
     var after = proposal.before
     proposal.apply(to: &after, now: Date())
     return VStack(alignment: .leading, spacing: OmiSpacing.xs) {
-      Text("Suggested change").font(.system(size: OmiType.body, weight: .semibold))
-      Text("Before: \(CoachLocalAgent.describe(proposal.before))").font(.system(size: OmiType.caption))
-      Text("After: \(CoachLocalAgent.describe(after))").font(.system(size: OmiType.caption))
+      Text("Suggested change").scaledFont(size: OmiType.body, weight: .semibold)
+      Text("Before: \(CoachLocalAgent.describe(proposal.before))").scaledFont(size: OmiType.caption)
+      Text("After: \(CoachLocalAgent.describe(after))").scaledFont(size: OmiType.caption)
       HStack {
         Button("Apply", action: workspace.confirmProposal).buttonStyle(OmiButtonStyle(.primary, size: .compact))
         Button("Discard") { workspace.proposal = nil }.buttonStyle(OmiButtonStyle(.secondary, size: .compact))
@@ -480,8 +475,7 @@ private struct CoachShareTab: View {
       VStack(alignment: .leading, spacing: OmiSpacing.lg) {
         Text(
           "Nothing leaves this Mac unless you send it here. Exactly the text below is shared, and you can edit it first."
-        )
-        .font(.system(size: OmiType.caption)).foregroundStyle(Ink.secondary)
+        ).scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
         HStack {
           Menu("Fill From Session") {
             ForEach(workspace.meetings) { meeting in Button(meeting.title) { text = transcript(meeting) } }
@@ -492,8 +486,7 @@ private struct CoachShareTab: View {
         TextEditor(text: $text).frame(minHeight: 160).border(Ink.hairline)
         chatGPT
         CoachSection(title: "Claude") {
-          Text("Copies the text and opens Claude. Paste it there yourself.")
-            .font(.system(size: OmiType.caption)).foregroundStyle(Ink.secondary)
+          Text("Copies the text and opens Claude. Paste it there yourself.").scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
           Button("Copy and Open Claude") { CoachClaudeHandoff.handoff(text) }
             .buttonStyle(OmiButtonStyle(.secondary, size: .compact))
             .disabled(text.isEmpty)
@@ -505,8 +498,7 @@ private struct CoachShareTab: View {
 
   private var chatGPT: some View {
     CoachSection(title: "ChatGPT") {
-      Text("Uses your ChatGPT account through Codex, sandboxed with no access to your files.")
-        .font(.system(size: OmiType.caption)).foregroundStyle(Ink.secondary)
+      Text("Uses your ChatGPT account through Codex, sandboxed with no access to your files.").scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
       switch workspace.share {
       case .idle:
         Button("Connect", action: workspace.connectChatGPT).buttonStyle(OmiButtonStyle(.secondary, size: .compact))

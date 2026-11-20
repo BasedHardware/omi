@@ -1,5 +1,8 @@
 import Foundation
 
+// Owns the ChatGPT share path: JSONL to `codex app-server` running in the sandboxed share helper.
+// Every tool, command and file request from Codex is declined; only explicit user text is sent.
+
 enum CoachCodexError: LocalizedError, Equatable {
   case codexNotInstalled
   case helperMissing

@@ -1,5 +1,8 @@
 import Foundation
 
+// Owns task proposals from meetings and chat windows, produced by the on-device model.
+// A proposal survives only if its quote appears verbatim in the evidence it cites.
+
 struct CoachEvidence: Equatable, Sendable {
   let id: String
   let label: String

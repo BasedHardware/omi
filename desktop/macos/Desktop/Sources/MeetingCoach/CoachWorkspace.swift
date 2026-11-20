@@ -1,6 +1,9 @@
 import AppKit
 import Foundation
 
+// Owns the private coach's UI state and wires sessions, extraction, chat and sharing together.
+// Nothing here leaves the device unless the user presses a share action.
+
 enum CoachSpeechStatus: Equatable {
   case missing
   case preparing

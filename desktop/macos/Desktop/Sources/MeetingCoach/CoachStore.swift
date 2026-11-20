@@ -2,6 +2,9 @@ import Foundation
 import GRDB
 import OmiSupport
 
+// Owns the private coach's owner-only, backup-excluded SQLite store.
+// Accepting, linking and editing are idempotent and revision-checked; erase removes every file.
+
 enum CoachStoreError: Error, Equatable {
   case notFound
   case notPending
@@ -200,8 +203,7 @@ final class CoachStore: Sendable {
       id: UUID().uuidString, title: "\(style.title) \(formatter.string(from: now))", style: style, goal: goal,
       examples: examples, startedAt: now, endedAt: nil, state: .active, usesMicrophone: microphone,
       usesSystemAudio: systemAudio, extractionCursor: 0, extraction: .notProcessed)
-    try dbQueue.write { db in try meeting.insert(db) }
-    return meeting
+    return try dbQueue.write { db in try meeting.inserted(db) }
   }
 
   /// Sessions left `active` by a crash reopen as interrupted, with their saved text.
@@ -252,8 +254,7 @@ final class CoachStore: Sendable {
       let segment = CoachSegment(
         id: id, meetingId: meetingId, seq: seq, channel: channel, startOffset: start, endOffset: end, text: text,
         kind: kind, committedAt: now)
-      try segment.insert(db)
-      return segment
+      return try segment.inserted(db)
     }
   }
 
@@ -333,7 +334,7 @@ final class CoachStore: Sendable {
         db, sql: "SELECT EXISTS(SELECT 1 FROM candidate WHERE sourceKey = ? AND fingerprint = ?)",
         arguments: [candidate.sourceKey, candidate.fingerprint]) ?? false
     guard !exists else { return false }
-    try candidate.insert(db)
+    _ = try candidate.inserted(db)
     return true
   }
 
@@ -363,7 +364,7 @@ final class CoachStore: Sendable {
         updatedAt: now, revision: 1, sourceKind: candidate.sourceKind, meetingId: candidate.meetingId,
         evidenceId: candidate.evidenceId, sourceLabel: candidate.sourceLabel, sourceQuote: candidate.quote,
         sourceCapturedAt: candidate.capturedAt, sourceRemoved: false)
-      try task.insert(db)
+      _ = try task.inserted(db)
       candidate.state = .accepted
       candidate.taskId = task.id
       candidate.title = title
@@ -414,8 +415,7 @@ final class CoachStore: Sendable {
       id: UUID().uuidString, title: title, owner: owner, dueDate: dueDate, completedAt: nil, createdAt: now,
       updatedAt: now, revision: 1, sourceKind: nil, meetingId: nil, evidenceId: nil, sourceLabel: nil,
       sourceQuote: nil, sourceCapturedAt: nil, sourceRemoved: false)
-    try dbQueue.write { db in try task.insert(db) }
-    return task
+    return try dbQueue.write { db in try task.inserted(db) }
   }
 
   /// Applies `change` only if the task is still at `expectedRevision`.
@@ -445,7 +445,7 @@ final class CoachStore: Sendable {
   }
 
   func restoreTask(_ task: CoachTask) throws {
-    try dbQueue.write { db in try task.insert(db, onConflict: .ignore) }
+    try dbQueue.write { db in _ = try task.inserted(db, onConflict: .ignore) }
   }
 
   // MARK: - Evidence search
@@ -536,8 +536,7 @@ final class CoachStore: Sendable {
   {
     let message = CoachChatMessage(
       id: UUID().uuidString, role: role, text: text, citations: citations.joined(separator: "\n"), createdAt: now)
-    try dbQueue.write { db in try message.insert(db) }
-    return message
+    return try dbQueue.write { db in try message.inserted(db) }
   }
 
   func clearChat() throws {

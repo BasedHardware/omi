@@ -1,6 +1,9 @@
 import Foundation
 import GRDB
 
+// Owns the private coach's identity and persisted record types.
+// The coach runs only under its own bundle identifier and never shares main Omi records.
+
 enum PrivateCoachIdentity {
   static let bundleIdentifier = "com.omi.omi-coach"
 

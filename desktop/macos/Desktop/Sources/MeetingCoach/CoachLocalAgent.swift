@@ -1,5 +1,8 @@
 import Foundation
 
+// Owns the private chat agent: a bounded on-device loop over local evidence and tasks.
+// Reads are capped, citations must be evidence it read, and task edits are proposals only.
+
 struct CoachAgentStep: Decodable, Sendable {
   var action: String
   var terms: [String]

@@ -2,6 +2,9 @@ import AppKit
 import Foundation
 import ScreenCaptureKit
 
+// Owns chat-window task detection: OCR of one user-selected window, read only while selected.
+// Captures for a replaced or stopped window are fenced off, and unchanged frames are not re-read.
+
 struct CoachWindowSource: Identifiable, Equatable, Sendable {
   let windowID: CGWindowID
   let pid: pid_t
