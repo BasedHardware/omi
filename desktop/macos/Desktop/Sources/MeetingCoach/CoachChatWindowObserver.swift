@@ -48,7 +48,12 @@ final class CoachGenerationFence: @unchecked Sendable {
   private let lock = NSLock()
   private var value = 0
 
-  func advance() -> Int { lock.withLock { value += 1; return value } }
+  func advance() -> Int {
+    lock.withLock {
+      value += 1
+      return value
+    }
+  }
   func isCurrent(_ generation: Int) -> Bool { lock.withLock { value == generation } }
 }
 

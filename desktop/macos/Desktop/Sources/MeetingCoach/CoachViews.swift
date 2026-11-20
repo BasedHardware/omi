@@ -71,7 +71,8 @@ private struct CoachTurnRow: View {
     switch segment.kind {
     case .speech:
       VStack(alignment: .leading, spacing: OmiSpacing.xxs) {
-        Text("\(segment.channel.title) · \(coachTime(segment.startOffset))").scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
+        Text("\(segment.channel.title) · \(coachTime(segment.startOffset))").scaledFont(size: OmiType.caption)
+          .foregroundStyle(Ink.secondary)
         Text(segment.text).scaledFont(size: OmiType.body).foregroundStyle(Ink.primary).textSelection(.enabled)
       }
     case .gap:
@@ -123,7 +124,8 @@ private struct CoachSessionTab: View {
   private var setup: some View {
     CoachSection(title: "New session") {
       if workspace.interruptedCount > 0 {
-        Text("\(workspace.interruptedCount) session(s) ended unexpectedly. Their saved turns are kept below.").scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
+        Text("\(workspace.interruptedCount) session(s) ended unexpectedly. Their saved turns are kept below.")
+          .scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
       }
       Picker("Type", selection: $style) {
         ForEach(CoachSessionStyle.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -162,7 +164,9 @@ private struct CoachSessionTab: View {
         }
         Button("Prepare Speech Model", action: workspace.prepareSpeechModel)
           .buttonStyle(OmiButtonStyle(.secondary, size: .compact))
-        Text("One-time download of the Parakeet model from Hugging Face, several hundred MB.").scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
+        Text("One-time download of the Parakeet model from Hugging Face, several hundred MB.").scaledFont(
+          size: OmiType.caption
+        ).foregroundStyle(Ink.secondary)
       }
     }
   }
@@ -413,7 +417,8 @@ private struct CoachChatTab: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: OmiSpacing.md) {
-      Text("Answers come from Apple Intelligence on this Mac, using only your sessions, chat proposals, and tasks.").scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
+      Text("Answers come from Apple Intelligence on this Mac, using only your sessions, chat proposals, and tasks.")
+        .scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
       ScrollView {
         VStack(alignment: .leading, spacing: OmiSpacing.md) {
           ForEach(workspace.chat) { message in
@@ -486,7 +491,8 @@ private struct CoachShareTab: View {
         TextEditor(text: $text).frame(minHeight: 160).border(Ink.hairline)
         chatGPT
         CoachSection(title: "Claude") {
-          Text("Copies the text and opens Claude. Paste it there yourself.").scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
+          Text("Copies the text and opens Claude. Paste it there yourself.").scaledFont(size: OmiType.caption)
+            .foregroundStyle(Ink.secondary)
           Button("Copy and Open Claude") { CoachClaudeHandoff.handoff(text) }
             .buttonStyle(OmiButtonStyle(.secondary, size: .compact))
             .disabled(text.isEmpty)
@@ -498,7 +504,9 @@ private struct CoachShareTab: View {
 
   private var chatGPT: some View {
     CoachSection(title: "ChatGPT") {
-      Text("Uses your ChatGPT account through Codex, sandboxed with no access to your files.").scaledFont(size: OmiType.caption).foregroundStyle(Ink.secondary)
+      Text("Uses your ChatGPT account through Codex, sandboxed with no access to your files.").scaledFont(
+        size: OmiType.caption
+      ).foregroundStyle(Ink.secondary)
       switch workspace.share {
       case .idle:
         Button("Connect", action: workspace.connectChatGPT).buttonStyle(OmiButtonStyle(.secondary, size: .compact))
@@ -566,7 +574,9 @@ private struct CoachSettingsTab: View {
     .confirmationDialog("Erase everything in Omi Coach?", isPresented: $confirmErase) {
       Button("Erase and Quit", role: .destructive) { Task { await workspace.eraseEverything() } }
     } message: {
-      Text("Sessions, transcripts, tasks, chat, the speech model, and the ChatGPT sign-in are deleted. This cannot be undone.")
+      Text(
+        "Sessions, transcripts, tasks, chat, the speech model, and the ChatGPT sign-in are deleted. This cannot be undone."
+      )
     }
   }
 }

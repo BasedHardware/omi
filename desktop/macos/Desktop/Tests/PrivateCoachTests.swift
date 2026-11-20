@@ -31,20 +31,20 @@ private final class ScriptedCoachModel: CoachModel, @unchecked Sendable {
 }
 
 private func json(_ object: Any) -> String {
-  String(decoding: try! JSONSerialization.data(withJSONObject: object), as: UTF8.self)
+  String(decoding: (try? JSONSerialization.data(withJSONObject: object)) ?? Data(), as: UTF8.self)
 }
 
 final class PrivateCoachStoreTests: XCTestCase {
-  private var root: URL!
-  private var store: CoachStore!
+  private let root = FileManager.default.temporaryDirectory.appendingPathComponent("PrivateCoach-\(UUID().uuidString)")
+  private var opened: CoachStore?
+  private var store: CoachStore { get throws { try XCTUnwrap(opened) } }
 
   override func setUpWithError() throws {
-    root = FileManager.default.temporaryDirectory.appendingPathComponent("PrivateCoach-\(UUID().uuidString)")
-    store = try CoachStore(directory: root.appendingPathComponent("Private"))
+    opened = try CoachStore(directory: root.appendingPathComponent("Private"))
   }
 
   override func tearDownWithError() throws {
-    try store.close()
+    try opened?.close()
     try? FileManager.default.removeItem(at: root)
   }
 
@@ -66,7 +66,8 @@ final class PrivateCoachStoreTests: XCTestCase {
     XCTAssertEqual(mode, 0o700)
     let database = directory.appendingPathComponent(CoachStore.databaseFileName).path
     XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: database)[.posixPermissions] as? Int, 0o600)
-    XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPathComponent(".metadata_never_index").path))
+    XCTAssertTrue(
+      FileManager.default.fileExists(atPath: directory.appendingPathComponent(".metadata_never_index").path))
     XCTAssertEqual(try directory.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
   }
 
@@ -96,7 +97,8 @@ final class PrivateCoachStoreTests: XCTestCase {
   }
 
   func testDismissedChatProposalNeverReturnsAndKeepsNoText() throws {
-    let chat = CoachProposal(evidenceId: "capture-1", quote: "Can you review the PR?", title: "Review PR", owner: "me", dueDate: nil)
+    let chat = CoachProposal(
+      evidenceId: "capture-1", quote: "Can you review the PR?", title: "Review PR", owner: "me", dueDate: nil)
     _ = try store.insertChatProposals(
       appKey: "com.tinyspeck.slackmacgap", sourceLabel: "Slack", captureId: "capture-1", capturedAt: Date(),
       proposals: [chat])
@@ -154,7 +156,8 @@ final class PrivateCoachStoreTests: XCTestCase {
   func testDeletingMeetingKeepsTasksButRemovesTheirSource() throws {
     let (meeting, segment) = try meetingWithTurn("I'll file the expense report")
     _ = try store.commitMeetingBatch(
-      meetingId: meeting.id, cursor: 1, proposals: [proposal(segment, quote: "file the expense report", title: "File expenses")])
+      meetingId: meeting.id, cursor: 1,
+      proposals: [proposal(segment, quote: "file the expense report", title: "File expenses")])
     let candidate = try XCTUnwrap(store.candidates(state: .pending).first)
     let taskId = try store.accept(candidateId: candidate.id, title: "File expenses", owner: "me", dueDate: nil)
 
@@ -185,20 +188,24 @@ final class PrivateCoachStoreTests: XCTestCase {
       meetingId: meeting.id, id: "s2", channel: .system, start: 5, end: 9, text: "Please send the budget. " + filler,
       kind: .speech)
     let firstAnswer = json([
-      "items": [["evidenceId": first.id, "quote": "I will email Dana", "title": "Email Dana", "owner": "me", "dueDate": ""]]
+      "items": [
+        ["evidenceId": first.id, "quote": "I will email Dana", "title": "Email Dana", "owner": "me", "dueDate": ""]
+      ]
     ])
     let secondAnswer = json([
-      "items": [["evidenceId": "s2", "quote": "send the budget", "title": "Send budget", "owner": "me", "dueDate": "nope"]]
+      "items": [
+        ["evidenceId": "s2", "quote": "send the budget", "title": "Send budget", "owner": "me", "dueDate": "nope"]
+      ]
     ])
 
     let failing = ScriptedCoachModel([firstAnswer, nil])
-    let state = await CoachMeetingExtraction(store: store, extractor: CoachCommitmentExtractor(model: failing))
+    let state = try await CoachMeetingExtraction(store: store, extractor: CoachCommitmentExtractor(model: failing))
       .run(meetingId: meeting.id)
     XCTAssertEqual(state, .failed)
     XCTAssertEqual(try store.meeting(id: meeting.id)?.extractionCursor, 1)
 
     let retry = ScriptedCoachModel([secondAnswer])
-    let retried = await CoachMeetingExtraction(store: store, extractor: CoachCommitmentExtractor(model: retry))
+    let retried = try await CoachMeetingExtraction(store: store, extractor: CoachCommitmentExtractor(model: retry))
       .run(meetingId: meeting.id)
 
     XCTAssertEqual(retried, .processed)
@@ -219,11 +226,15 @@ final class PrivateCoachValidationTests: XCTestCase {
       .init(evidenceId: "e1", quote: "Send the contract", title: "Duplicate", owner: "me", dueDate: "2027-02-30"),
     ])
 
-    let proposals = CoachCommitmentExtractor.validate(draft, evidence: evidence, calendar: Calendar(identifier: .gregorian))
+    let proposals = CoachCommitmentExtractor.validate(
+      draft, evidence: evidence, calendar: Calendar(identifier: .gregorian))
 
     XCTAssertEqual(
       proposals,
-      [CoachProposal(evidenceId: "e1", quote: "send the contract", title: "Send contract", owner: "me", dueDate: "2027-03-01")])
+      [
+        CoachProposal(
+          evidenceId: "e1", quote: "send the contract", title: "Send contract", owner: "me", dueDate: "2027-03-01")
+      ])
   }
 
   func testCardMustCiteOnlyTurnsItWasShown() {
@@ -234,13 +245,17 @@ final class PrivateCoachValidationTests: XCTestCase {
     ]
     let now = Date()
     XCTAssertNil(
-      CoachCardEngine.validate(CoachCardDraft(kind: "reply", text: "Two weeks.", sourceIds: ["t1", "t7"]), shown: shown, at: now))
-    XCTAssertNil(CoachCardEngine.validate(CoachCardDraft(kind: "none", text: "x", sourceIds: ["t1"]), shown: shown, at: now))
+      CoachCardEngine.validate(
+        CoachCardDraft(kind: "reply", text: "Two weeks.", sourceIds: ["t1", "t7"]), shown: shown, at: now))
+    XCTAssertNil(
+      CoachCardEngine.validate(CoachCardDraft(kind: "none", text: "x", sourceIds: ["t1"]), shown: shown, at: now))
     XCTAssertNil(
       CoachCardEngine.validate(
-        CoachCardDraft(kind: "reply", text: String(repeating: "a", count: 281), sourceIds: ["t1"]), shown: shown, at: now))
+        CoachCardDraft(kind: "reply", text: String(repeating: "a", count: 281), sourceIds: ["t1"]), shown: shown,
+        at: now))
     let card = CoachCardEngine.validate(
-      CoachCardDraft(kind: "Question", text: " Which milestone matters most? ", sourceIds: ["t1"]), shown: shown, at: now)
+      CoachCardDraft(kind: "Question", text: " Which milestone matters most? ", sourceIds: ["t1"]), shown: shown,
+      at: now)
     XCTAssertEqual(card?.kind, .question)
     XCTAssertEqual(card?.text, "Which milestone matters most?")
   }
@@ -259,7 +274,8 @@ final class PrivateCoachCardEngineTests: XCTestCase {
     let answer = json(["kind": "question", "text": "Ask about pricing.", "sourceIds": ["a"]])
     let model = ScriptedCoachModel([answer, answer, answer])
     var cards: [CoachCard] = []
-    let engine = CoachCardEngine(model: model, style: .meeting, goal: "", examples: "", now: { now }) { cards.append($0) }
+    let engine = CoachCardEngine(
+      model: model, style: .meeting, goal: "", examples: "", now: { now }, onCard: { cards.append($0) })
 
     await engine.ingest(turn("a"))?.value
     XCTAssertEqual(cards.map(\.text), ["Ask about pricing."])
@@ -276,22 +292,23 @@ final class PrivateCoachCardEngineTests: XCTestCase {
 }
 
 final class PrivateCoachAgentTests: XCTestCase {
-  private var root: URL!
-  private var store: CoachStore!
+  private let root = FileManager.default.temporaryDirectory.appendingPathComponent("PrivateCoach-\(UUID().uuidString)")
+  private var opened: CoachStore?
+  private var store: CoachStore { get throws { try XCTUnwrap(opened) } }
 
   override func setUpWithError() throws {
-    root = FileManager.default.temporaryDirectory.appendingPathComponent("PrivateCoach-\(UUID().uuidString)")
-    store = try CoachStore(directory: root.appendingPathComponent("Private"))
+    opened = try CoachStore(directory: root.appendingPathComponent("Private"))
   }
 
   override func tearDownWithError() throws {
-    try store.close()
+    try opened?.close()
     try? FileManager.default.removeItem(at: root)
   }
 
-  private func step(_ action: String, terms: [String] = [], list: String = "", taskId: String = "", title: String = "",
-    dueDate: String = "", answer: String = "", citations: [String] = []) -> String
-  {
+  private func step(
+    _ action: String, terms: [String] = [], list: String = "", taskId: String = "", title: String = "",
+    dueDate: String = "", answer: String = "", citations: [String] = []
+  ) -> String {
     json([
       "action": action, "terms": terms, "list": list, "taskId": taskId, "title": title, "dueDate": dueDate,
       "completed": "", "answer": answer, "citations": citations,
@@ -323,7 +340,8 @@ final class PrivateCoachAgentTests: XCTestCase {
       step("propose_task_change", taskId: task.id, dueDate: "2027-04-02", answer: "Due April 2."),
     ])
 
-    let reply = try await CoachLocalAgent(model: model, store: store).respond(to: "Make flights due April 2", history: [])
+    let reply = try await CoachLocalAgent(model: model, store: store).respond(
+      to: "Make flights due April 2", history: [])
 
     let proposal = try XCTUnwrap(reply.proposal)
     XCTAssertEqual(proposal.taskId, task.id)
@@ -346,16 +364,16 @@ final class PrivateCoachAgentTests: XCTestCase {
 
 @MainActor
 final class PrivateCoachChatWindowTests: XCTestCase {
-  private var root: URL!
-  private var store: CoachStore!
+  private let root = FileManager.default.temporaryDirectory.appendingPathComponent("PrivateCoach-\(UUID().uuidString)")
+  private var opened: CoachStore?
+  private var store: CoachStore { get throws { try XCTUnwrap(opened) } }
 
   override func setUpWithError() throws {
-    root = FileManager.default.temporaryDirectory.appendingPathComponent("PrivateCoach-\(UUID().uuidString)")
-    store = try CoachStore(directory: root.appendingPathComponent("Private"))
+    opened = try CoachStore(directory: root.appendingPathComponent("Private"))
   }
 
   override func tearDownWithError() throws {
-    try store.close()
+    try opened?.close()
     try? FileManager.default.removeItem(at: root)
   }
 
@@ -365,10 +383,12 @@ final class PrivateCoachChatWindowTests: XCTestCase {
   func testIdenticalFrameIsNotReadTwiceAndClosedWindowStopsWatching() async throws {
     let frames = FrameQueue([.text("Dana: can you send the deck?"), .text("Dana: can you send the deck?"), .windowGone])
     let answer = json([
-      "items": [["evidenceId": "", "quote": "can you send the deck", "title": "Send deck", "owner": "me", "dueDate": ""]]
+      "items": [
+        ["evidenceId": "", "quote": "can you send the deck", "title": "Send deck", "owner": "me", "dueDate": ""]
+      ]
     ])
     let model = EvidenceEchoModel(answer: answer)
-    let observer = CoachChatWindowObserver(
+    let observer = try CoachChatWindowObserver(
       store: store, extractor: CoachCommitmentExtractor(model: model), capture: { _ in await frames.next() })
     let revoked = observer.select(source)
     let generation = observer.select(source)
@@ -385,9 +405,9 @@ final class PrivateCoachChatWindowTests: XCTestCase {
     XCTAssertEqual(observer.status, .windowGone)
   }
 
-  func testStoppedSourceIsNotCaptured() async {
+  func testStoppedSourceIsNotCaptured() async throws {
     let frames = FrameQueue([.text("anything")])
-    let observer = CoachChatWindowObserver(
+    let observer = try CoachChatWindowObserver(
       store: store, extractor: CoachCommitmentExtractor(model: ScriptedCoachModel([])),
       capture: { _ in await frames.next() })
     let generation = observer.select(source)

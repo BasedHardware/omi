@@ -249,7 +249,8 @@ final class CoachStore: Sendable {
   ) throws -> CoachSegment {
     try dbQueue.write { db in
       let seq =
-        try Int.fetchOne(db, sql: "SELECT COALESCE(MAX(seq), -1) + 1 FROM segment WHERE meetingId = ?", arguments: [meetingId])
+        try Int.fetchOne(
+          db, sql: "SELECT COALESCE(MAX(seq), -1) + 1 FROM segment WHERE meetingId = ?", arguments: [meetingId])
         ?? 0
       let segment = CoachSegment(
         id: id, meetingId: meetingId, seq: seq, channel: channel, startOffset: start, endOffset: end, text: text,
@@ -323,7 +324,9 @@ final class CoachStore: Sendable {
 
   func knownChatFingerprints(appKey: String) throws -> Set<String> {
     try dbQueue.read { db in
-      Set(try String.fetchAll(db, sql: "SELECT fingerprint FROM candidate WHERE sourceKey = ?", arguments: ["chat:\(appKey)"]))
+      Set(
+        try String.fetchAll(
+          db, sql: "SELECT fingerprint FROM candidate WHERE sourceKey = ?", arguments: ["chat:\(appKey)"]))
     }
   }
 

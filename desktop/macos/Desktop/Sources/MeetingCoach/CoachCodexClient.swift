@@ -106,13 +106,13 @@ actor CoachCodexClient {
     buffer = Data()
     let waiting = pending.values
     pending = [:]
-    waiting.forEach { $0.resume(throwing: error) }
+    for continuation in waiting { continuation.resume(throwing: error) }
     let logins = loginWaiters.values
     loginWaiters = [:]
-    logins.forEach { $0.resume(throwing: error) }
+    for continuation in logins { continuation.resume(throwing: error) }
     let turns = turnWaiters.values
     turnWaiters = [:]
-    turns.forEach { $0.resume(throwing: error) }
+    for continuation in turns { continuation.resume(throwing: error) }
   }
 
   // MARK: - Account
