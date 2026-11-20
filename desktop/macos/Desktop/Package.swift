@@ -96,6 +96,24 @@ let package = Package(
         .unsafeFlags(["-strict-concurrency=complete", "-warnings-as-errors"])
       ]
     ),
+    // Launches the official `codex app-server` inside this helper's App Sandbox for
+    // the private coach's explicit ChatGPT sharing. Signed separately by run.sh.
+    .executableTarget(
+      name: "OmiCoachShareHelper",
+      path: "OmiCoachShareHelper",
+      exclude: ["Info.plist"],
+      swiftSettings: [
+        .unsafeFlags(["-strict-concurrency=complete", "-warnings-as-errors"])
+      ],
+      // A sandboxed command-line tool needs an embedded CFBundleIdentifier, or
+      // libsecinit traps before main because it cannot name the container.
+      linkerSettings: [
+        .unsafeFlags([
+          "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist",
+          "-Xlinker", Context.packageDirectory + "/OmiCoachShareHelper/Info.plist",
+        ])
+      ]
+    ),
     .executableTarget(
       name: "Omi Computer",
       dependencies: [

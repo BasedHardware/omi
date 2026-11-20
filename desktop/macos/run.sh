@@ -226,6 +226,20 @@ fi
 LOCAL_PROFILE=false
 [ "${OMI_DESKTOP_LOCAL_PROFILE:-0}" = "1" ] && LOCAL_PROFILE=true
 
+# The private meeting coach (OMI_APP_NAME=omi-coach) has no Omi account: no
+# backend, tunnel, seeds, Firebase config, API keys, or automation bridge.
+PRIVATE_COACH=false
+if [ "$BUNDLE_ID" = "com.omi.omi-coach" ]; then
+    PRIVATE_COACH=true
+    if [ "$LOCAL_PROFILE" = true ] || [ "$YOLO_MODE" = "1" ]; then
+        echo "ERROR: omi-coach is private; it cannot use OMI_DESKTOP_LOCAL_PROFILE or --yolo." >&2
+        exit 2
+    fi
+    export OMI_SKIP_BACKEND=1 OMI_SKIP_TUNNEL=1 OMI_SKIP_AUTH_SEED=1 OMI_SKIP_SETTINGS_SEED=1 \
+        OMI_SKIP_REWIND_SEED=1 OMI_DISABLE_LOCAL_AUTOMATION=1
+    unset OMI_ENABLE_LOCAL_AUTOMATION OMI_DESKTOP_API_URL OMI_PYTHON_API_URL FIREBASE_API_KEY
+fi
+
 # A named QA bundle should exercise the shared development service unless its
 # launcher deliberately selects another profile.  Check variable *presence*,
 # not values: `OMI_SKIP_BACKEND=0` is an explicit local-launch request and
@@ -331,6 +345,9 @@ if [ "$AUTOMATION_UI_MODE" != "normal" ]; then
 fi
 if [ "${OMI_ENABLE_LOCAL_AUTOMATION:-0}" = "1" ]; then
     AUTOMATION_ARGS=(--automation-bridge "${AUTOMATION_ARGS[@]}")
+fi
+if [ "$PRIVATE_COACH" = true ]; then
+    AUTOMATION_ARGS=()
 fi
 
 # Backend configuration
@@ -706,7 +723,7 @@ fail_fast_only() {
 # clearing a build directory, starting a tunnel, or starting a backend. This
 # makes an ineligible fast launch safe to probe repeatedly.
 prepare_fast_only_configuration() {
-    if [ "$LOCAL_PROFILE" = false ] && [ -f "$BACKEND_DIR/.env" ]; then
+    if [ "$LOCAL_PROFILE" = false ] && [ "$PRIVATE_COACH" = false ] && [ -f "$BACKEND_DIR/.env" ]; then
         set -a
         # shellcheck disable=SC1090
         source "$BACKEND_DIR/.env"
@@ -871,9 +888,23 @@ sign_app_bundle() {
         rm -f "$profile_path"
     fi
 
+    local share_helper="$bundle/Contents/Helpers/OmiCoachShareHelper"
+    if [ -f "$share_helper" ]; then
+        substep "Signing sandboxed share helper"
+        omi_codesign --force --options runtime --identifier "$BUNDLE_ID.share-helper" \
+            --entitlements Desktop/OmiCoachShareHelper.entitlements --sign "$SIGN_IDENTITY" "$share_helper"
+    fi
+
     substep "Signing app bundle"
     omi_codesign --force --options runtime --entitlements "$effective_entitlements" --sign "$SIGN_IDENTITY" "$bundle"
     remember_signing_identity "$SIGN_IDENTITY"
+}
+
+# The private coach's ChatGPT sharing runs Codex inside this sandboxed helper.
+install_private_coach_helper() {
+    local bundle="$1"
+    mkdir -p "$bundle/Contents/Helpers"
+    cp -f "Desktop/.build/debug/OmiCoachShareHelper" "$bundle/Contents/Helpers/OmiCoachShareHelper"
 }
 
 update_app_desktop_api_url() {
@@ -1029,8 +1060,8 @@ fi
 # ─── Load .env and credentials ─────────────────────────────────────────
 cd "$BACKEND_DIR"
 
-if [ "$LOCAL_PROFILE" = true ]; then
-    substep "Omi Dev local harness: skipping backend/.env copy/source and google-credentials bootstrap"
+if [ "$LOCAL_PROFILE" = true ] || [ "$PRIVATE_COACH" = true ]; then
+    substep "Local harness or private coach: skipping backend/.env copy/source and google-credentials bootstrap"
 else
 if [ ! -f ".env" ] && [ "$YOLO_MODE" != "1" ] && [ "$NAMED_BUNDLE_DEFAULT_DEV_BACKEND" != true ] \
     && { [ "${OMI_SKIP_BACKEND:-0}" != "1" ] || [ -z "${OMI_DESKTOP_API_URL:-}" ]; }; then
@@ -1262,9 +1293,19 @@ if [ "$FAST_BUNDLE" = "1" ]; then
     install_name_tool -add_rpath "@executable_path/../Frameworks" "$PATCHED_BINARY" 2>/dev/null || true
     rewrite_bundled_dylib_load_path "$PATCHED_BINARY" "libwebp.7.dylib"
     mv -f "$PATCHED_BINARY" "$APP_PATH/Contents/MacOS/$BINARY_NAME"
-    step "Embedding App Intents metadata..."
-    ./scripts/embed-app-intents-metadata.sh Desktop "$APP_PATH" Debug "$(uname -m)"
-    if [ "$LOCAL_PROFILE" = true ]; then
+    if [ "$PRIVATE_COACH" = true ]; then
+        install_private_coach_helper "$APP_PATH"
+    fi
+    if [ "$PRIVATE_COACH" = true ]; then
+        # Shortcuts, Siri and Spotlight must never reach main-Omi intents in the coach process.
+        rm -rf "$APP_PATH/Contents/Resources/Metadata.appintents"
+    else
+        step "Embedding App Intents metadata..."
+        ./scripts/embed-app-intents-metadata.sh Desktop "$APP_PATH" Debug "$(uname -m)"
+    fi
+    if [ "$PRIVATE_COACH" = true ]; then
+        : > "$APP_PATH/Contents/Resources/.env"
+    elif [ "$LOCAL_PROFILE" = true ]; then
         EFFECTIVE_API_URL="$OMI_DESKTOP_API_URL"
         omi_write_local_profile_env "$APP_PATH/Contents/Resources/.env"
         substep "Refreshed local-profile bundle environment"
@@ -1321,8 +1362,15 @@ mkdir -p "$APP_BUNDLE/Contents/Frameworks"
 
 substep "Copying binary ($(du -h "Desktop/.build/debug/$BINARY_NAME" 2>/dev/null | cut -f1))"
 cp -f "Desktop/.build/debug/$BINARY_NAME" "$APP_BUNDLE/Contents/MacOS/$BINARY_NAME"
-substep "Embedding App Intents metadata"
-./scripts/embed-app-intents-metadata.sh Desktop "$APP_BUNDLE" Debug "$(uname -m)"
+if [ "$PRIVATE_COACH" = true ]; then
+    install_private_coach_helper "$APP_BUNDLE"
+fi
+if [ "$PRIVATE_COACH" = true ]; then
+    substep "Private coach: no App Intents metadata"
+else
+    substep "Embedding App Intents metadata"
+    ./scripts/embed-app-intents-metadata.sh Desktop "$APP_BUNDLE" Debug "$(uname -m)"
+fi
 
 substep "Adding rpath for Frameworks"
 install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP_BUNDLE/Contents/MacOS/$BINARY_NAME" 2>/dev/null || true
@@ -1370,15 +1418,21 @@ cp -f Desktop/Info.plist "$APP_BUNDLE/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleURLTypes:0:CFBundleURLSchemes:0 $URL_SCHEME" "$APP_BUNDLE/Contents/Info.plist"
 omi_stamp_desktop_build_identity "$SCRIPT_DIR" "$APP_BUNDLE/Contents/Info.plist"
 
-substep "Copying GoogleService-Info.plist"
-if [ "$LOCAL_PROFILE" = true ] && [ -f "Desktop/Sources/GoogleService-Info-Local.plist" ]; then
+if [ "$PRIVATE_COACH" = true ]; then
+    substep "Private coach: no GoogleService-Info.plist"
+elif [ "$LOCAL_PROFILE" = true ] && [ -f "Desktop/Sources/GoogleService-Info-Local.plist" ]; then
+    substep "Copying GoogleService-Info.plist"
     cp -f Desktop/Sources/GoogleService-Info-Local.plist "$APP_BUNDLE/Contents/Resources/GoogleService-Info.plist"
 elif [ -f "Desktop/Sources/GoogleService-Info-Dev.plist" ]; then
+    substep "Copying GoogleService-Info.plist"
     cp -f Desktop/Sources/GoogleService-Info-Dev.plist "$APP_BUNDLE/Contents/Resources/GoogleService-Info.plist"
 else
+    substep "Copying GoogleService-Info.plist"
     cp -f Desktop/Sources/GoogleService-Info.plist "$APP_BUNDLE/Contents/Resources/"
 fi
-/usr/libexec/PlistBuddy -c "Set :BUNDLE_ID $BUNDLE_ID" "$APP_BUNDLE/Contents/Resources/GoogleService-Info.plist" 2>/dev/null || true
+if [ "$PRIVATE_COACH" = false ]; then
+    /usr/libexec/PlistBuddy -c "Set :BUNDLE_ID $BUNDLE_ID" "$APP_BUNDLE/Contents/Resources/GoogleService-Info.plist" 2>/dev/null || true
+fi
 
 # Copy resource bundle (contains app assets like permissions.gif, herologo.png, etc.)
 RESOURCE_BUNDLE="$SWIFTPM_DEBUG_PRODUCTS_DIR/Omi Computer_Omi Computer.bundle"
@@ -1391,6 +1445,10 @@ if [ -d "$RESOURCE_BUNDLE" ]; then
     # package a second 200+ MiB copy.
     omi_normalize_packaged_resource_bundle \
         "$APP_BUNDLE/Contents/Resources/$(basename "$RESOURCE_BUNDLE")"
+    if [ "$PRIVATE_COACH" = true ]; then
+        rm -f "$APP_BUNDLE/Contents/Resources/$(basename "$RESOURCE_BUNDLE")/Contents/Resources/GoogleService-Info.plist" \
+            "$APP_BUNDLE/Contents/Resources/$(basename "$RESOURCE_BUNDLE")/GoogleService-Info.plist"
+    fi
 fi
 
 substep "Copying agent"
@@ -1436,7 +1494,10 @@ substep "Verifying agent runtime payload"
 omi_assert_agent_runtime_payload "$APP_BUNDLE" "bundle assembly"
 
 substep "Copying .env.app"
-if [ "$LOCAL_PROFILE" = true ]; then
+if [ "$PRIVATE_COACH" = true ]; then
+    : > "$APP_BUNDLE/Contents/Resources/.env"
+    substep "Private coach .env is empty"
+elif [ "$LOCAL_PROFILE" = true ]; then
     EFFECTIVE_API_URL="$OMI_DESKTOP_API_URL"
     omi_write_local_profile_env "$APP_BUNDLE/Contents/Resources/.env"
     substep "Omi Dev local harness .env contains localhost endpoints/Auth emulator bootstrap only"
