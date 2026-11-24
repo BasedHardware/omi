@@ -18,6 +18,7 @@ from config.batch_pipeline import (
 )
 
 from database import batch_privacy_projection_shadow as projection_shadow
+from database.privacy_check_metrics import BatchPrivacyPath, with_batch_privacy_path
 from database.batch_pipeline_privacy import (
     assert_batch_write_allowed,
     BatchPrivacyBlocked,
@@ -399,6 +400,7 @@ class ProjectionSession:
                 # it. Reconcile its receipt, while later input parts still owe
                 # their own assignments. Never authorize input deletion here.
 
+    @with_batch_privacy_path(BatchPrivacyPath.PROJECTION_PREPARE)
     def prepare(
         self,
         transaction,
