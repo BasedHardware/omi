@@ -312,6 +312,13 @@ final class ReprocessRateLimited extends ReprocessResult {
   final Duration? retryAfter;
 }
 
+/// The configured provider account needs attention (HTTP 429 with a BYOK code).
+final class ReprocessProviderAccountFailure extends ReprocessResult {
+  const ReprocessProviderAccountFailure({required this.message});
+
+  final String? message;
+}
+
 /// Anything else: transport failure, 5xx (502 `app_result_failed` when the selected template
 /// returned nothing), an app the server will not run, an unacknowledged speaker receipt, an
 /// undecodable body.
@@ -418,26 +425,31 @@ ReprocessResult reprocessResultFromResponse(
       // 409 is busy only with the structured `conversation_processing_in_progress` detail. The same
       // route answers 409 with a string detail when the selected app is disabled or not enabled:
       // that is the template failing, not the conversation being busy.
-      return switch (_detailCode(response.body)) {
+      return switch (_errorDetail(response.body)?['code']) {
         'conversation_processing_in_progress' => const ReprocessBusy(),
         'transcription_pending' => const ReprocessTranscriptionPending(),
         _ => const ReprocessFailed(statusCode: 409),
       };
     case 429:
+      final detail = _errorDetail(response.body);
+      if (const {'byok_quota', 'byok_rate_limit', 'byok_invalid_key'}.contains(detail?['code'])) {
+        final message = detail?['message'];
+        return ReprocessProviderAccountFailure(
+            message: message is String && message.trim().isNotEmpty ? message : null);
+      }
       return ReprocessRateLimited(retryAfter: parseApiRetryAfter(response, now));
     default:
       return ReprocessFailed(statusCode: response.statusCode);
   }
 }
 
-/// The `detail.code` of an error body (`{"detail": {"code": ..., "message": ...}}`), if any.
-String? _detailCode(String body) {
+/// The typed detail object of an error response, if present.
+Map<String, dynamic>? _errorDetail(String body) {
   try {
     // omi-perf-allow: history-json-on-ui -- a small error body, never a conversation list
     final decoded = jsonDecode(body);
     final detail = decoded is Map ? decoded['detail'] : null;
-    final code = detail is Map ? detail['code'] : null;
-    return code is String ? code : null;
+    return detail is Map<String, dynamic> ? detail : null;
   } catch (_) {
     return null;
   }
