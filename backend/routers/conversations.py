@@ -1038,7 +1038,10 @@ def get_conversation_finalization_status(
                 }
             },
         },
-        502: {'description': 'The selected app produced no summary (detail code app_result_failed)'},
+        502: {
+            'description': 'The selected app produced no summary (detail code app_result_failed with failure_class '
+            'empty_context or empty_model_output)'
+        },
         503: {
             'description': 'Transient provider failure or a refused processing write (stale source, lost lease, '
             'or another writer); the conversation is recoverable and may be retried',
