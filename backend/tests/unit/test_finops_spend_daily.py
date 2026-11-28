@@ -546,6 +546,7 @@ def test_spend_only_load_never_writes_unit_cost_or_plan_revenue(modules, monkeyp
 def test_margin_daily_view_is_replaced_after_every_spend_load(modules, monkeypatch, tmp_path):
     loader = modules.loader
     queries = []
+    monkeypatch.setattr(loader, '_view_query', lambda ref: None)
     monkeypatch.setattr(loader, 'bq', lambda args, stdin=None: queries.append(stdin) or '')
     loader.ensure_table('margin_daily')
     sql = queries[0]
@@ -559,6 +560,39 @@ def test_margin_daily_view_is_replaced_after_every_spend_load(modules, monkeypat
     ensured = []
     modules.loader.load_spend_daily(FIXTURE, tmp_path, 'run', 't', ensured.append, lambda *a, **kw: 0)
     assert ensured[-1] == 'margin_daily'
+
+
+def test_margin_daily_view_is_kept_when_its_definition_is_unchanged(modules, monkeypatch):
+    loader = modules.loader
+    ddl = loader.MARGIN_DAILY_VIEW.format(
+        p=loader.PROJECT, ds=loader.DATASET, v=loader.MARGIN_BASIS_VERSION, dpm=loader.MARGIN_DAYS_PER_MONTH
+    )
+    stored = ddl.split('\nAS\n', 1)[1].strip()  # BigQuery stores the body without the DDL wrapper
+    queries = []
+    monkeypatch.setattr(loader, 'bq', lambda args, stdin=None: queries.append(stdin) or '')
+    seen = []
+    monkeypatch.setattr(loader, '_view_query', lambda ref: seen.append(ref) or stored)
+    loader.ensure_table('margin_daily')
+    assert seen == ['based-hardware:omi_finops.margin_daily'] and queries == []  # grants on the view survive
+    monkeypatch.setattr(loader, '_view_query', lambda ref: stored.replace('2026-11-28.1', '2026-11-06.1'))
+    loader.ensure_table('margin_daily')
+    assert len(queries) == 1 and queries[0].lstrip().startswith('CREATE OR REPLACE VIEW')
+
+
+def test_view_query_reads_the_stored_sql_and_tolerates_absence(modules, monkeypatch):
+    loader = modules.loader
+    import subprocess
+
+    def run(cmd, **kw):
+        assert cmd[-3:] == ['show', '--format=json', 'p:d.v']
+        return subprocess.CompletedProcess(cmd, 0, stdout='{"view": {"query": "SELECT 1"}}', stderr='')
+
+    monkeypatch.setattr(loader.subprocess, 'run', run)
+    assert loader._view_query('p:d.v') == 'SELECT 1'
+    monkeypatch.setattr(
+        loader.subprocess, 'run', lambda cmd, **kw: subprocess.CompletedProcess(cmd, 2, stdout='', stderr='Not found')
+    )
+    assert loader._view_query('p:d.v') is None
 
 
 def test_spend_backfill_window_and_cli(modules, monkeypatch):
@@ -770,11 +804,54 @@ def test_saas_split_is_unavailable_when_the_one_time_list_exceeds_the_run_rate(m
 
 def test_margin_daily_never_sums_a_mixed_basis_day_and_needs_the_stripe_split(modules, monkeypatch):
     queries = []
+    monkeypatch.setattr(modules.loader, '_view_query', lambda ref: None)
     monkeypatch.setattr(modules.loader, 'bq', lambda args, stdin=None: queries.append(stdin) or '')
     modules.loader.ensure_table('margin_daily')
     sql = queries[0]
     assert "IF(LOGICAL_AND(basis_version = '2026-11-28.1'), SUM(IF(in_margin_basis, usd, 0)), NULL)" in sql
     assert "COUNTIF(line = 'stripe_fees_subscription') > 0 AS complete" in sql
+
+
+def test_spend_only_summary_prints_the_loaded_rows_and_keeps_crosschecks_out_of_memo(
+    modules, monkeypatch, tmp_path, capsys
+):
+    runner = load('run_unit_cost')
+    import subprocess
+    import sys
+    import types
+
+    def row(line, usd, cls, all_in, variable):
+        return dict(date='2026-11-26', line=line, usd=usd, basis_class=cls, in_all_in=all_in, in_margin_basis=variable)
+
+    first = [
+        row('saas_product_runtime', 40.0, 'fixed', True, False),
+        row('stt_modulate_modelled', 35.0, 'crosscheck', False, False),
+    ]
+    repriced = [
+        row('saas_product_runtime', 30.0, 'fixed', True, False),
+        row('saas_one_time', 5.0, 'memo', False, False),
+    ]
+    calls = []
+
+    def assemble(raw, derived, start, end, frontier, mercury_rates=None):
+        calls.append(mercury_rates)
+        rows = repriced if mercury_rates else first
+        return {'rows': rows, 'modelled_window': ['2026-11-26'], 'frontier': '2026-11-26'}
+
+    fake = types.ModuleType('assemble_spend_daily')
+    fake.assemble = assemble
+    fake.read = lambda derived, name: {'saas': 1} if name == 'mercury_run_rates.json' else None
+    monkeypatch.setitem(sys.modules, 'assemble_spend_daily', fake)
+    monkeypatch.setattr(
+        runner.subprocess,
+        'run',
+        lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout='{"spend_daily": 2}', stderr=''),
+    )
+    a = SimpleNamespace(load=True)
+    runner.spend_only(a, tmp_path, tmp_path, tmp_path, 'spend-only_x', '2026-11-26', '2026-11-26', '2026-11-26', 0.0)
+    out = capsys.readouterr().out
+    assert calls == [None, {'saas': 1}]  # the summary is re-priced exactly as the loader re-prices
+    assert 'all-in $30.00' in out and 'memo $5.00' in out
 
 
 def test_spend_only_cli_refuses_a_window_its_pulls_cannot_price(modules, monkeypatch, tmp_path):
