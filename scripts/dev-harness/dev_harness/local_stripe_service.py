@@ -27,12 +27,14 @@ logs ``unimplemented``, never a made-up success.
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import hmac
 import html
 import json
 import os
 import queue
+import re
 import secrets
 import threading
 import time
@@ -47,6 +49,24 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from . import local_stripe, local_stripe_prices, safety
 
+# Subscription update fields this stand-in models; anything else is a 400 that changes nothing.
+_MODIFIABLE = frozenset(
+    {
+        "metadata",
+        "cancel_at_period_end",
+        "cancellation_details",
+        "items",
+        "proration_behavior",
+        "payment_behavior",
+        "trial_end",
+        "billing_cycle_anchor",
+        "expand",
+    }
+)
+_SEARCH_FIELDS = {"subscriptions": frozenset({"status", "customer"}), "customers": frozenset({"email", "name"})}
+_SEARCH_CLAUSE = re.compile(
+    r"""^\s*(?:metadata\[['"](?P<key>[^'"]+)['"]\]|(?P<field>[a-z_]+))\s*:\s*['"](?P<value>[^'"]*)['"]\s*$"""
+)
 _BINDING_FIELDS = tuple(f.name for f in fields(local_stripe.PriceBinding))
 API_VERSION = "2024-06-20"
 _DAY = 86_400
@@ -337,12 +357,36 @@ class Store:
         return subscription
 
     def modify_subscription(self, subscription_id: str, params: Mapping[str, Any]) -> tuple[dict, dict]:
-        """Apply the fields this stand-in models; returns (subscription, previous_attributes)."""
+        """Stripe's subscription update for the fields the backend sends; returns (subscription, previous_attributes).
+
+        Everything is validated before anything changes. A field this stand-in does not model (``discounts``,
+        say) is a 400 that changes nothing, never a silent success the backend would report to the app.
+        """
         with self.lock:
             subscription = self.subscription(subscription_id)
-            previous: dict[str, Any] = {}
-            if subscription["status"] == "canceled" and set(params) - {"metadata", "cancellation_details"}:
+            unsupported = sorted(set(params) - _MODIFIABLE)
+            if unsupported:
+                raise StripeError(
+                    400,
+                    f"local-stripe does not model {', '.join(unsupported)} on a subscription update; nothing changed",
+                    param=unsupported[0],
+                )
+            if subscription["status"] == "canceled" and set(params) - {"metadata", "cancellation_details", "expand"}:
                 raise StripeError(400, "A canceled subscription can only update its cancellation_details and metadata.")
+            item = subscription["items"]["data"][0]
+            new_price = self._replacement_price(subscription, item, params.get("items"))
+            trial_end = params.get("trial_end")
+            if trial_end is not None and trial_end != "now":
+                if not str(trial_end).isdigit() or int(trial_end) != subscription.get("trial_end"):
+                    raise StripeError(
+                        400, "local-stripe models trial_end only as the current trial end or 'now'", param="trial_end"
+                    )
+            anchor = params.get("billing_cycle_anchor")
+            if anchor not in (None, "now", "unchanged"):
+                raise StripeError(400, f"Invalid billing_cycle_anchor: {anchor!r}", param="billing_cycle_anchor")
+
+            now = int(time.time())
+            previous: dict[str, Any] = {}
             if "metadata" in params:
                 previous["metadata"] = dict(subscription["metadata"])
                 subscription["metadata"].update(params["metadata"] or {})
@@ -352,12 +396,77 @@ class Store:
                     previous["cancel_at_period_end"] = subscription["cancel_at_period_end"]
                     subscription["cancel_at_period_end"] = value
                     subscription["cancel_at"] = subscription["current_period_end"] if value else None
-                    subscription["canceled_at"] = int(time.time()) if value else None
-            unsupported = sorted(set(params) - {"metadata", "cancel_at_period_end", "expand", "proration_behavior"})
-            if unsupported:
-                log(f"subscription modify ignored unsupported fields: {', '.join(unsupported)}")
+                    subscription["canceled_at"] = now if value else None
+            interval_changed = False
+            if new_price is not None and new_price["id"] != item["price"]["id"]:
+                previous["items"] = copy.deepcopy(subscription["items"])
+                interval_changed = new_price["recurring"]["interval"] != item["price"]["recurring"]["interval"]
+                item["price"] = new_price
+            ending_trial = trial_end == "now" and subscription["status"] == "trialing"
+            if ending_trial:
+                previous.update(status="trialing", trial_end=subscription["trial_end"])
+                subscription.update(status="active", trial_end=now)
+            # Stripe restarts the billing period when the trial ends, when asked to, or when the interval
+            # changes outside a trial. A trialing interval change keeps the trial end as the period end.
+            if ending_trial or anchor == "now" or (interval_changed and subscription["status"] != "trialing"):
+                previous.setdefault("current_period_start", subscription["current_period_start"])
+                previous.setdefault("current_period_end", subscription["current_period_end"])
+                end = now + _PERIOD_SECONDS[item["price"]["recurring"]["interval"]]
+                subscription.update(current_period_start=now, current_period_end=end, billing_cycle_anchor=now)
+                item.update(current_period_start=now, current_period_end=end)
             self.save()
             return dict(subscription), previous
+
+    def _replacement_price(
+        self, subscription: Mapping[str, Any], item: Mapping[str, Any], items: Any
+    ) -> dict[str, Any] | None:
+        """The price an ``items`` update moves the one subscription item to, validated; None without one."""
+        if items is None:
+            return None
+        if not isinstance(items, list) or len(items) != 1 or not isinstance(items[0], Mapping):
+            raise StripeError(400, "local-stripe models a single-item replacement", param="items")
+        update = items[0]
+        if set(update) - {"id", "price", "quantity"}:
+            raise StripeError(400, "local-stripe models only id, price and quantity on items", param="items[0]")
+        if update.get("id") != item["id"]:
+            raise StripeError(
+                400, f"No such subscription item: '{update.get('id')}'", code="resource_missing", param="items[0][id]"
+            )
+        if str(update.get("quantity", "1")) != "1":
+            raise StripeError(400, "local-stripe models quantity 1 only", param="items[0][quantity]")
+        if "price" not in update:
+            return None
+        try:
+            price = self.price(str(update["price"]))
+        except StripeError:
+            raise StripeError(
+                400, f"No such price: '{update['price']}'", code="resource_missing", param="items[0][price]"
+            ) from None
+        if price["currency"] != subscription["currency"]:
+            raise StripeError(400, "The price's currency must match the subscription's", param="items[0][price]")
+        return price
+
+    def search(self, kind: str, query: str) -> list[dict[str, Any]]:
+        """Stripe Search for subscriptions or customers: ``field:'v'`` and ``metadata['k']:'v'`` joined by AND."""
+        clauses = [clause for clause in re.split(r"\s+AND\s+", query.strip()) if clause]
+        if not clauses or re.search(r"\s+OR\s+", query):
+            raise StripeError(400, f"local-stripe search supports clauses joined by AND only: {query!r}", param="query")
+        fields = _SEARCH_FIELDS[kind]
+        matchers = []
+        for clause in clauses:
+            match = _SEARCH_CLAUSE.match(clause)
+            if match is None or (match["field"] and match["field"] not in fields):
+                raise StripeError(400, f"local-stripe cannot search {kind} by {clause!r}", param="query")
+            matchers.append(match)
+
+        def hit(row: Mapping[str, Any]) -> bool:
+            for match in matchers:
+                actual = (row.get("metadata") or {}).get(match["key"]) if match["key"] else row.get(match["field"])
+                if actual != match["value"]:
+                    return False
+            return True
+
+        return [row for row in self.data[kind].values() if hit(row)]
 
     def cancel_subscription(self, subscription_id: str) -> dict[str, Any]:
         with self.lock:
@@ -604,6 +713,11 @@ class StripeStandIn:
                 return store.create_session(params, self.public_url)
             case ("GET", ["checkout", "sessions", session_id]):
                 return store.session(session_id)
+            # Search before retrieve: /v1/subscriptions/search is not a subscription named "search".
+            case ("GET", ["subscriptions", "search"]):
+                return _search(store.search("subscriptions", str(params.get("query") or "")), path)
+            case ("GET", ["customers", "search"]):
+                return _search(store.search("customers", str(params.get("query") or "")), path)
             case ("GET", ["subscriptions", subscription_id]):
                 return store.subscription(subscription_id)
             case ("POST", ["subscriptions", subscription_id]):
@@ -619,10 +733,6 @@ class StripeStandIn:
                 return _list(store.list_subscriptions(params), path)
             case ("GET", ["customers", customer_id]):
                 return store.customer(customer_id)
-            case ("GET", ["customers", "search"]):
-                query = str(params.get("query") or "")
-                hits = [c for c in store.data["customers"].values() if c["metadata"].get("uid") and c["metadata"]["uid"] in query]
-                return _search(hits, path)
             case ("GET", ["customers"]):
                 return _list(list(store.data["customers"].values()), path)
             case ("GET", ["subscription_schedules"]) | ("GET", ["promotion_codes"]) | ("GET", ["invoices"]):

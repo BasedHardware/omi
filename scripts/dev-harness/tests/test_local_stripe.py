@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
+import subprocess
 import sys
 import threading
 import time
@@ -454,3 +456,168 @@ def test_trial_checkout_grants_through_signed_webhooks_before_returning_to_the_a
 def test_an_unimplemented_route_is_a_stripe_error_never_a_success(stand_in) -> None:
     with pytest.raises(stripe.error.InvalidRequestError, match="does not implement"):
         stripe.Invoice.upcoming(customer="cus_x")
+
+
+# Backend calls beyond checkout ------------------------------------------------------------------------------------
+
+BACKEND_PYTHON = REPO_ROOT / "backend" / ".venv" / "bin" / "python"
+
+
+def _subscribe(service, uid: str, price_id: str, *, trial_days: int | None = None, **metadata) -> dict:
+    """A completed Checkout for ``uid``: the subscription the stand-in now holds."""
+    subscription_data: dict = {"metadata": {"uid": uid, **metadata}}
+    if trial_days:
+        subscription_data["trial_period_days"] = trial_days
+    session = stripe.checkout.Session.create(
+        client_reference_id=uid,
+        line_items=[{"price": price_id, "quantity": 1}],
+        mode="subscription",
+        success_url="http://127.0.0.1:8000/s",
+        cancel_url="http://127.0.0.1:8000/c",
+        subscription_data=subscription_data,
+    )
+    completed, _ = service.complete_checkout(session.id)
+    return service.store.subscription(completed["subscription"])
+
+
+def test_subscription_search_answers_the_backends_uid_query_in_stripes_shape(stand_in) -> None:
+    _base, service, _backend = stand_in
+    pro = _subscribe(service, "alice", _omi_pro("month").price_id)
+    app = _subscribe(service, "alice", _omi_pro("month").price_id, app_id="app_1")
+    _subscribe(service, "bob", _omi_pro("month").price_id)
+
+    found = stripe.Subscription.search(query="metadata['uid']:'alice'")
+    assert found.object == "search_result" and found.has_more is False
+    assert sorted(s.id for s in found.auto_paging_iter()) == sorted([pro["id"], app["id"]])
+    assert stripe.Subscription.search(query="metadata['uid']:'nobody'").data == []
+    both = stripe.Subscription.search(query="metadata['uid']:'alice' AND metadata['app_id']:'app_1'")
+    assert [s.id for s in both.data] == [app["id"]]
+    assert [s.id for s in stripe.Subscription.search(query=f"customer:'{pro['customer']}' AND status:'active'").data] == [
+        pro["id"]
+    ]
+    with pytest.raises(stripe.error.InvalidRequestError, match="AND only"):
+        stripe.Subscription.search(query="metadata['uid']:'alice' OR metadata['uid']:'bob'")
+    customers = stripe.Customer.search(query="metadata['uid']:'bob'")
+    assert [c.metadata["uid"] for c in customers.data] == ["bob"]
+
+
+def _deletion_billing(base: str, uid: str, stored_subscription_id: str | None) -> subprocess.CompletedProcess:
+    """The backend's own account-deletion billing step, run against the stand-in like the local backend runs it."""
+    script = (
+        "import sys\n"
+        "from dev_harness import local_stripe\n"
+        "local_stripe.install_sdk()\n"
+        "import services.users.account_deletion as ad\n"
+        "stored = sys.argv[2] or None\n"
+        "row = type('Row', (), {'stripe_subscription_id': stored})()\n"
+        "ad.users_db.get_existing_user_subscription = lambda uid: row if stored else None\n"
+        "ad._cancel_stripe_for_account_deletion(sys.argv[1])\n"
+        "print('billing-step-ok')\n"
+    )
+    env = {
+        "PATH": os.environ.get("PATH", ""),
+        "HOME": os.environ.get("HOME", "/tmp"),
+        "PYTHONPATH": f"{REPO_ROOT / 'backend'}{os.pathsep}{REPO_ROOT / 'scripts' / 'dev-harness'}",
+        "STRIPE_API_KEY": local_stripe.API_KEY,
+        local_stripe.API_BASE_ENV: base,
+        # What the harness hands the backend; Firestore is never reached (the stored row is injected).
+        "ENCRYPTION_SECRET": "omi_local_dev_harness_32_byte_test_secret_not_prod",
+        "FIREBASE_PROJECT_ID": "demo-omi-local",
+        "GOOGLE_CLOUD_PROJECT": "demo-omi-local",
+        "FIRESTORE_EMULATOR_HOST": "127.0.0.1:1",
+    }
+    return subprocess.run(
+        [str(BACKEND_PYTHON), "-c", script, uid, stored_subscription_id or ""],
+        cwd=REPO_ROOT / "backend",
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+
+
+@pytest.mark.skipif(not BACKEND_PYTHON.is_file(), reason="needs the backend venv (make setup)")
+def test_the_backends_account_deletion_billing_step_succeeds_against_the_stand_in(stand_in) -> None:
+    base, service, _backend = stand_in
+    # A user who never bought: the step searched /v1/subscriptions/search and used to fail on a 404.
+    never_bought = _deletion_billing(base, "never-bought", None)
+    assert never_bought.returncode == 0, never_bought.stderr[-2000:]
+    assert "billing-step-ok" in never_bought.stdout
+
+    # A Pro subscriber with an app subscription: both are cancelled at once.
+    pro = _subscribe(service, "dora", _omi_pro("month").price_id, trial_days=7)
+    app = _subscribe(service, "dora", _omi_pro("month").price_id, app_id="app_1")
+    result = _deletion_billing(base, "dora", pro["id"])
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert service.store.subscription(pro["id"])["status"] == "canceled"
+    assert service.store.subscription(app["id"])["status"] == "canceled"
+
+
+def _modify_like_the_backends_trial_interval_change(subscription: dict, price_id: str, uid: str):
+    """backend/routers/payment.py's in-trial interval change, parameter for parameter."""
+    return stripe.Subscription.modify(
+        subscription["id"],
+        items=[{"id": subscription["items"]["data"][0]["id"], "price": price_id}],
+        proration_behavior="none",
+        payment_behavior="error_if_incomplete",
+        trial_end=subscription["trial_end"],
+        metadata={"uid": uid, "upgrade_type": "unlimited_v2_year"},
+        idempotency_key=f"omi-trial-interval-{subscription['id']}-None-{price_id}-{subscription['trial_end']}",
+    )
+
+
+def test_a_trial_interval_change_moves_the_price_keeps_the_trial_and_tells_the_backend(stand_in) -> None:
+    _base, service, backend = stand_in
+    monthly = _subscribe(service, "erin", _omi_pro("month").price_id, trial_days=7)
+    delivered = len(backend.events)
+
+    updated = _modify_like_the_backends_trial_interval_change(monthly, _omi_pro("year").price_id, "erin")
+
+    item = updated["items"]["data"][0]
+    assert item["price"]["id"] == _omi_pro("year").price_id and item["price"]["recurring"]["interval"] == "year"
+    assert updated.status == "trialing" and updated.trial_end == monthly["trial_end"]
+    assert updated.current_period_end == monthly["trial_end"], "the annual period starts when the trial ends"
+    assert service.store.subscription(monthly["id"])["items"]["data"][0]["price"]["id"] == _omi_pro("year").price_id
+    assert backend.wait_for(delivered + 1)[-1] == "customer.subscription.updated"
+    previous = backend.events[-1]["data"]["previous_attributes"]
+    assert previous["items"]["data"][0]["price"]["id"] == _omi_pro("month").price_id
+
+
+def test_an_interval_change_outside_a_trial_restarts_the_period_at_the_new_interval(stand_in) -> None:
+    _base, service, _backend = stand_in
+    monthly = _subscribe(service, "fred", _omi_pro("month").price_id)
+    updated = stripe.Subscription.modify(
+        monthly["id"],
+        items=[{"id": monthly["items"]["data"][0]["id"], "price": _omi_pro("year").price_id}],
+        proration_behavior="always_invoice",
+        payment_behavior="error_if_incomplete",
+        metadata={"uid": "fred", "sub_type": "unlimited_v2"},
+    )
+    assert updated.status == "active"
+    assert abs(updated.current_period_end - (time.time() + 365 * 86400)) < 60
+
+
+@pytest.mark.parametrize(
+    "params, param",
+    [
+        ({"discounts": [{"promotion_code": "promo_x"}]}, "discounts"),
+        ({"items": [{"id": "si_someone_else", "price": "PRICE"}]}, "items[0][id]"),
+        ({"items": [{"id": "ITEM", "price": "price_not_in_the_catalog"}]}, "items[0][price]"),
+        ({"trial_end": 1}, "trial_end"),
+    ],
+)
+def test_an_unmodelled_update_is_a_400_that_changes_nothing(stand_in, params: dict, param: str) -> None:
+    _base, service, backend = stand_in
+    subscription = _subscribe(service, "gail", _omi_pro("month").price_id, trial_days=7)
+    item_id = subscription["items"]["data"][0]["id"]
+    params = json.loads(
+        json.dumps(params).replace('"ITEM"', json.dumps(item_id)).replace('"PRICE"', json.dumps(_omi_pro("year").price_id))
+    )
+    before = json.dumps(service.store.subscription(subscription["id"]), sort_keys=True)
+    delivered = len(backend.events)
+    with pytest.raises(stripe.error.InvalidRequestError) as raised:
+        stripe.Subscription.modify(subscription["id"], metadata={"uid": "changed"}, **params)
+    assert raised.value.param == param
+    assert json.dumps(service.store.subscription(subscription["id"]), sort_keys=True) == before
+    time.sleep(0.5)
+    assert len(backend.events) == delivered
