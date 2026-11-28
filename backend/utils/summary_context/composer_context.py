@@ -15,7 +15,7 @@ from collections import Counter
 from typing import Any, Mapping, Sequence
 from types import SimpleNamespace
 
-from config.episodes import (
+from config.summary_context import (
     COMPOSER_MEMORY_TOKENS,
     COMPOSER_PROFILE_TOKENS,
     COMPOSER_MEMORY_QUERY_TOKENS,
@@ -254,7 +254,7 @@ def gather(
     fallback = json.dumps({'name': owner[:200], 'output_language': language[:100]})
 
     def load(deadline):
-        from utils.episodes import composer_context_io as sources
+        from utils.summary_context import composer_context_io as sources
         from utils.other.list_budget import ListReadBudget
 
         budget = ListReadBudget(
@@ -305,6 +305,6 @@ def gather(
             budget.check()
             raise
 
-    from utils.episodes.composer_default_context import gather_with_defaults
+    from utils.summary_context.composer_default_context import gather_with_defaults
 
     return gather_with_defaults(uid, members, load, fallback)

@@ -10,7 +10,7 @@ from models.boundary_evidence import BoundaryParticipant, BoundarySignal
 from utils.conversations.lifecycle_clocks import utc
 from utils.conversations.recorded_time import conversation_span
 from utils.conversations.lifecycle_metrics import observe
-from utils.episodes import boundary_store
+from utils.boundary_evidence import boundary_store
 
 
 def _safe(default):

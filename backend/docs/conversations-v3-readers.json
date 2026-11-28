@@ -931,7 +931,7 @@
     "policy": "conversations",
     "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
   },
-  "backend/utils/episodes/composer_default_context_io.py:collection": {
+  "backend/utils/summary_context/composer_default_context_io.py:collection": {
     "policy": "conversations",
     "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
   },

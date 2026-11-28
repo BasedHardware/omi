@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from config import episodes as config
+from config import output_language as output_language_config
 from database import episode_receipts
 from database import conversations as conversations_db
 from database import episodes as episodes_db
@@ -31,7 +32,7 @@ def _enabled(monkeypatch):
     monkeypatch.delenv(config.EPISODE_HARD_CAP_ACROSS_CONVERSATIONS_ENV, raising=False)
     monkeypatch.delenv(config.EPISODE_CARRY_ON_SESSION_END_ENV, raising=False)
     monkeypatch.delenv(config.EPISODE_MOMENT_OUTPUT_VALIDATOR_ENV, raising=False)
-    monkeypatch.setenv(config.EPISODE_OUTPUT_LANGUAGE_PIN_ENV, 'on')
+    monkeypatch.setenv(output_language_config.EPISODE_OUTPUT_LANGUAGE_PIN_ENV, 'on')
     monkeypatch.setenv('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
     # These tests exercise a user whose app shows episodes (test_episodes_client_gate covers the marker).
     monkeypatch.setattr(service.client_gate, 'client_seen', lambda uid: True)
@@ -2300,7 +2301,7 @@ def test_a_legacy_unstamped_vietnamese_state_is_detected_and_repaired(monkeypatc
 def test_the_language_pin_kill_switch_restores_the_legacy_prompt(monkeypatch):
     store = StrictFirestore()
     model = FakeModel({'bullets': ['A']})
-    monkeypatch.setenv(config.EPISODE_OUTPUT_LANGUAGE_PIN_ENV, 'off')
+    monkeypatch.setenv(output_language_config.EPISODE_OUTPUT_LANGUAGE_PIN_ENV, 'off')
     assert (
         service.record_moment(UID, _moment(), _collaborators(model, now=T0 + timedelta(minutes=1), store=store))
         == 'applied'

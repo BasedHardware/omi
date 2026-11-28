@@ -42,3 +42,12 @@ def failure_details(error: Exception) -> tuple[str, str]:
         exception_type = type(current).__name__
         current = current.__cause__
     return stage, exception_type
+
+
+# Summary background context bounds (moved from config.episodes, SCA-5535).
+# At most 4500 background tokens total; one bounded semantic-memory search per compose.
+COMPOSER_MEMORY_TOKENS = 3500
+COMPOSER_PROFILE_TOKENS = 1000
+COMPOSER_MEMORY_QUERY_TOKENS = 1000
+COMPOSER_CONTEXT_TIMEOUT_SECONDS = 8.0
+COMPOSER_CONTEXT_MAX_READS = 640

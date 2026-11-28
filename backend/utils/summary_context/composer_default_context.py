@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping, Sequence
 
-from utils.episodes.composer_context_budget import bounded_gather
+from utils.summary_context.composer_context_budget import bounded_gather
 
 logger = logging.getLogger(__name__)
 MAX_READS = 48
@@ -285,7 +285,7 @@ def gather_with_defaults(
             return result
         finally:
             # Composer task only; never reached by intake/seal/projection.
-            from utils.episodes import composer_default_context_io as sources
+            from utils.summary_context import composer_default_context_io as sources
 
             def publish(heading: str, rows: Sequence[Mapping[str, Any]]) -> None:
                 with lock:
