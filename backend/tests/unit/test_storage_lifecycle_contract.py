@@ -158,6 +158,17 @@ def test_prod_live_check_rejects_retention_drift_and_accepts_only_size_floor():
     live["lifecycle"]["rule"][1]["condition"]["sizeAboveBytes"] = "131072"
     expected_after = _load("prod.json")
     assert validate_against_live(expected_after, live, expect_applied=True) == []
+    apply_rules = _rules(expected_after)
+    assert validate_against_live(before, live, allow_rule_removal_of=apply_rules) == []
+    assert any(
+        "drops a rule that is live" in error
+        for error in validate_against_live(before, live, allow_rule_removal_of=_rules(before))
+    )
+    later_live = {**live, "lifecycle": {"rule": _rules(live) + [RETIRED_CHUNKS_DELETE]}}
+    assert any(
+        "drops a rule that is live" in error
+        for error in validate_against_live(before, later_live, allow_rule_removal_of=apply_rules)
+    )
     unexpected = {**expected_after, "lifecycle": {"rule": _rules(expected_after) + [RETIRED_CHUNKS_DELETE]}}
     assert validate_against_live(unexpected, live)
     live["lifecycle"]["rule"].pop()

@@ -206,7 +206,7 @@ def validate_against_live(
             errors.append(
                 "prod lifecycle may only change the reviewed Coldline size floor against the live ordered rules"
             )
-    elif not allow_rule_removal:
+    if allow_rule_removal_of is not None or (bucket != PROD_BUCKET and not allow_rule_removal):
         # Scoped removal (rollback): only rules the apply variant declared may
         # be dropped; a later live rule the apply never contained still blocks.
         droppable: Sequence[Any] = (
