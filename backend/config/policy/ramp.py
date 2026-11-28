@@ -32,10 +32,10 @@ def audio_span(payload):
 
 
 def owner_load(open_rows, pending_rows, now, *, incoming_audio_seconds=0):
-    """A bounded snapshot of recent open batch units plus waiting legacy uploads.
+    """A bounded snapshot of recent open batch units plus any waiting uploads.
 
-    Pending rows include the normalized sequencer active payload (deduplicated
-    by job id by the reader). All waiting/active uploads count regardless of age. Recently admitted completed
+    Since the legacy sync deletion (plan C C9-C11) the database reader passes no
+    pending rows; callers that still pass them count every one regardless of age. Recently admitted completed
     and quarantined batch units do not count. A saturated read cannot certify
     a light owner. Unknown pending durations cannot certify the audio budget.
     """

@@ -145,7 +145,6 @@ Never 503 (invariant 2). `omi_legacy_dark_ack_total{reason}` counts every fenced
 ## Signals
 
 - `omi_legacy_sync_mode{mode}`: the mode each process last served (1 for the active mode).
-- `omi_legacy_sync_mode_read_total{source}`: reads that fell back to `on` (`absent`, `error`, `malformed`). Non-zero during `draining`/`dark` means some processes are serving legacy.
 - `omi_legacy_sync_admissions_total{reason}`, `omi_legacy_dark_ack_total{reason}` as above.
 
 ## Evidence-based soak (6h floor) and the auto-proceed criteria
@@ -178,7 +177,7 @@ Any FAIL read fails the window (`SOAK_WINDOW_FAIL`, exit 1; `data_loss` when it 
 |---|---|---|---|
 | 1 | **Zero legacy traffic** | `sum(increase(omi_legacy_sync_admissions_total[30m]))` | `0` |
 | 1b | | `drain_census --env prod` (it gates on pending, sequencer owners, redrive and the four queue depths; cap holds are informational) | verdict `ZERO` |
-| 1c | | `sum(omi_legacy_sync_mode{mode="dark"}) == count(omi_legacy_sync_mode{mode="dark"})` and `sum(increase(omi_legacy_sync_mode_read_total{source=~"error\|malformed"}[30m]))` | every process serves `dark`; `0` fallbacks |
+| 1c | | `sum(omi_legacy_sync_mode{mode="dark"}) == count(omi_legacy_sync_mode{mode="dark"})` (the mode-read fallback counter was deleted with the read path: the mode is always `dark`) | every process serves `dark` |
 | 1d | | `sum(increase(omi_legacy_dark_ack_total{reason=~"legacy_active_in_dark\|admission_refused"}[30m]))` | `0` |
 | 2 | **Outcome SLOs held** | `fleet_gate.sh <T_dark> 20 30 100` (the workspace gate at 100%) | exit 0 (`GATE_PASS`) |
 | 2b | | first-summary dispatch: outbox `first_pending_at` → dispatch, the gate's `first_summary_*` tokens | 0 dispatches over 121s |

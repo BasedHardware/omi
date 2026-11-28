@@ -158,9 +158,9 @@ def legacy_admission_allowed(mode: Optional[LegacySyncMode] = None, *, uid: str 
 def mode_age_seconds(now: Optional[datetime] = None) -> Optional[float]:
     """Seconds since the served ramp document was last written; None when that is unknown.
 
-    A request that read ``on`` just before a flip keeps serving it for the rest
-    of that request (the mode is read once, from a 30s cache), so a caller that
-    must not race such a request waits this long after the write.
+    Before C10 a request that read ``on`` just before a flip kept serving it for
+    the rest of that request; the mode is now always ``dark``, so callers use this
+    age only as a conservative hold.
     """
     try:
         from utils.rollout import runtime_percent
