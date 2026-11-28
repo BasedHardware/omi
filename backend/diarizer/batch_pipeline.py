@@ -655,6 +655,7 @@ class PipelineWorker:
         recovery_records = []
         silence_records = []
         strict_measurements = {}
+        primary_spend: dict[str, list[tuple[list[str], int]]] = {}
         shapes = {item.segment_id: {'samples': -1, 'vad_spans': -1, 'windows': -1, 'asr_words': 0} for item in items}
 
         def spend_cohort(segment_id):
@@ -1015,7 +1016,7 @@ class PipelineWorker:
                 if not batch:
                     continue
                 try:
-                    with asr_spend.windows('primary', (spend_cohort(w.segment_id) for w in batch)):
+                    with asr_spend.windows('primary', (spend_cohort(w.segment_id) for w in batch)) as dispatch_outcomes:
                         hypotheses = self.timings.call('asr', self.words.transcribe_batch, [w.samples for w in batch])
                     for window in batch:
                         if not states[window.segment_id]['item'].shadow and cap_dispatch_enabled(
@@ -1028,7 +1029,9 @@ class PipelineWorker:
                     for window in batch:
                         fail(states[window.segment_id]['item'], exc, 'asr')
                     continue
-                for window, hypothesis in zip(batch, hypotheses):
+                for index, (window, hypothesis) in enumerate(zip(batch, hypotheses)):
+                    if len(dispatch_outcomes) == len(batch) and dispatch_outcomes[index] == 'words':
+                        primary_spend.setdefault(window.segment_id, []).append((dispatch_outcomes, index))
                     try:
                         checked_words = bounded_window_words(hypothesis, window.duration)
                         for word in checked_words:
@@ -1062,6 +1065,8 @@ class PipelineWorker:
                         # Punctuation/single-character debris is not sufficient
                         # recognition of a speech-bearing unit. Replace the whole
                         # hypothesis; never combine it with the retry.
+                        for outcomes, index in primary_spend.get(item.segment_id, ()):
+                            outcomes[index] = 'near_empty'
                         words = []
                     if not state['silence'] and not words and self.recover_words is not None:
                         # Retry this unit once, independently of the length-bucketed
@@ -1105,7 +1110,7 @@ class PipelineWorker:
                                     dispatch_hold.append(reason)
                                     return reason is None
 
-                                with asr_spend.windows('recovery', (spend_cohort(item.segment_id),)):
+                                with asr_spend.windows('recovery', (spend_cohort(item.segment_id),)) as retry_outcomes:
                                     recovered = self.timings.call(
                                         'asr_recovery',
                                         self.recover_words,
@@ -1129,7 +1134,7 @@ class PipelineWorker:
                                     results.append(HeldWork(item.segment_id, reason=hold_reason))
                                     continue
                             else:
-                                with asr_spend.windows('recovery', (spend_cohort(item.segment_id),)):
+                                with asr_spend.windows('recovery', (spend_cohort(item.segment_id),)) as retry_outcomes:
                                     recovered = self.timings.call(
                                         'asr_recovery',
                                         self.recover_words,
@@ -1149,7 +1154,9 @@ class PipelineWorker:
                                     if 0 <= (start + end) / 2 < duration:
                                         words.append({**word, 'timestamp': [max(0.0, start), min(duration, end)]})
                                 words = validate_words(words, duration)
-                                if safety and near_empty_words(words, state['speech_seconds']):
+                                if safety and words and near_empty_words(words, state['speech_seconds']):
+                                    if retry_outcomes == ['words']:
+                                        retry_outcomes[0] = 'near_empty'
                                     words = []
                                 state['padded_retry'] = 'recovered' if words else 'empty'
                                 state['padded_retry_empty'] = not words

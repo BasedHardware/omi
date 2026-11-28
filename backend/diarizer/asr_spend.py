@@ -11,7 +11,7 @@ from prometheus_client import Counter
 
 _Dispatch = tuple[str, tuple[str, ...], list[str], float, Any, Any]
 _current: ContextVar[list[_Dispatch] | None] = ContextVar('batch_asr_spend', default=None)
-_cohorts: ContextVar[tuple[str, tuple[str, ...]]] = ContextVar('batch_asr_cohorts', default=('unknown', ()))
+_windows: ContextVar[tuple[str, tuple[str, ...], list[str]] | None] = ContextVar('batch_asr_windows', default=None)
 
 
 def audio_cohort(speech_seconds: float | None, *, shadow: bool = False) -> str:
@@ -26,11 +26,13 @@ def audio_cohort(speech_seconds: float | None, *, shadow: bool = False) -> str:
 
 @contextmanager
 def windows(stage: str, cohorts: Iterable[str]):
-    token = _cohorts.set((stage, tuple(cohorts)))
+    """Bind one dispatch to its windows and expose its outcomes for pipeline disposition."""
+    outcomes: list[str] = []
+    token = _windows.set((stage, tuple(cohorts), outcomes))
     try:
-        yield
+        yield outcomes
     finally:
-        _cohorts.reset(token)
+        _windows.reset(token)
 
 
 class AsrSpend:
@@ -94,7 +96,8 @@ def measure(torch, model, size):
     if pending is None:
         yield None
         return
-    stage, cohorts = _cohorts.get()
+    scope = _windows.get()
+    stage, cohorts, outcomes = scope if scope is not None else ('unknown', (), [])
     if len(cohorts) != size:
         cohorts = ('unknown',) * size
     start = end = stream = None
@@ -104,7 +107,6 @@ def measure(torch, model, size):
         start.record(stream)
     except Exception:
         start = None
-    outcomes: list[str] = []
     started = perf_counter()
     try:
         yield outcomes

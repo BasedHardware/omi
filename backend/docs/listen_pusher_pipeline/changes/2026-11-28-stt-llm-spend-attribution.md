@@ -5,7 +5,9 @@ The counters ship with the batch worker, live STT hosts, conversation backend, a
 They use bounded labels and the existing scrape paths.
 
 - `omi_batch_asr_*` counts Parakeet model dispatches and windows, with CUDA stream elapsed time
-  allocated equally across the windows in each dispatch. Windows with unavailable GPU timing
+  allocated equally across the windows in each dispatch. Word-bearing windows from a primary unit
+  or retry rejected by the existing near-empty safety net use `outcome="near_empty"`.
+  Windows with unavailable GPU timing
   retain their counts and allocated wall time under `timing="unknown"`. Compare allocations with
   dedicated-pool charges and report fixed or idle capacity separately.
 - `omi_live_stt_spend_*` counts legs and submitted PCM seconds at transport close. Soniox also
