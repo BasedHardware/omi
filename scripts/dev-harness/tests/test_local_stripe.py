@@ -8,6 +8,7 @@ loopback "backend" that verifies webhook signatures with
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import sys
 import threading
@@ -21,7 +22,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from dev_harness import config, local_finalize, local_stripe, local_stripe_service, safety  # noqa: E402
+from dev_harness import config, local_finalize, local_stripe, local_stripe_prices, local_stripe_service, safety  # noqa: E402
 
 stripe = pytest.importorskip("stripe")
 yaml = pytest.importorskip("yaml")
@@ -41,8 +42,11 @@ def _cfg(tmp_path: Path, provider_mode: str = "offline", backend_port: int = 800
 
 
 @pytest.fixture(autouse=True)
-def _clean_env(monkeypatch):
+def _clean_env(monkeypatch, tmp_path: Path):
+    # Never the developer's real price cache.
+    monkeypatch.setenv(local_stripe_prices.CACHE_ENV, str(tmp_path / "cache" / "stripe-prices.json"))
     for name in (
+        local_stripe_prices.READ_KEY_ENV,
         local_stripe.ENV,
         local_stripe.PRICE_BOOK_ENV,
         local_stripe.PORT_ENV,
@@ -119,12 +123,58 @@ def test_an_overlay_without_plan_prices_is_refused(tmp_path: Path) -> None:
 # Price book -------------------------------------------------------------------------------------------------------
 
 
-def test_default_book_prices_omi_pro_and_leaves_unbooked_plans_unpriced() -> None:
-    rows = {(r["plan_id"], r["interval"]): r for r in local_stripe.served_prices(REPO_ROOT, {})}
-    assert rows[("unlimited_v2", "month")]["unit_amount"] > 0
-    assert rows[("unlimited_v2", "year")]["unit_amount"] > 0
-    unbooked = [key for key, row in rows.items() if key[0] != "unlimited_v2"]
-    assert all(rows[key]["unit_amount"] is None for key in unbooked)
+def _cache(path: Path, amounts: dict[str, int], fetched_at: str = "2026-11-28T12:00:00Z") -> Path:
+    """A cache as ``make dev-stripe-prices`` writes it, for the given price IDs (synthetic amounts)."""
+    rows = {b.price_id: b for b in local_stripe.production_price_bindings(REPO_ROOT)}
+    prices = [
+        {"id": pid, "unit_amount": amount, "currency": rows[pid].currency, "interval": rows[pid].interval,
+         "product_name": f"{rows[pid].display_name} from Stripe"}
+        for pid, amount in amounts.items()
+    ]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"schema_version": 1, "fetched_at": fetched_at, "prices": prices}))
+    return path
+
+
+def _cache_path() -> Path:
+    return local_stripe_prices.cache_path()
+
+
+def test_without_a_fetch_every_price_is_a_flagged_placeholder_and_status_says_how(tmp_path: Path) -> None:
+    rows = local_stripe.served_prices(REPO_ROOT)
+    assert rows and {r["amount_source"] for r in rows} == {"placeholder"}
+    assert all(r["unit_amount"] == local_stripe.PLACEHOLDER_AMOUNTS[r["interval"]] for r in rows)
+    status = local_stripe.status_line(_cfg(tmp_path))
+    assert "amounts: not fetched" in status and "PLACEHOLDER" in status
+    assert local_stripe_prices.FETCH_COMMAND in status
+    # The stack still composes and starts.
+    assert local_stripe.service_env(_cfg(tmp_path))[local_stripe_prices.CACHE_ENV] == str(_cache_path())
+
+
+def test_fetched_amounts_are_served_and_status_names_the_fetch_time(tmp_path: Path) -> None:
+    omi_pro = {b.price_id: 1000 + i for i, b in enumerate(local_stripe.production_price_bindings(REPO_ROOT))
+               if b.plan_id == "unlimited_v2"}
+    _cache(_cache_path(), omi_pro)
+    rows = {r["price_id"]: r for r in local_stripe.served_prices(REPO_ROOT)}
+    for pid, amount in omi_pro.items():
+        assert (rows[pid]["unit_amount"], rows[pid]["amount_source"]) == (amount, "stripe")
+        assert rows[pid]["product_name"] == "Omi Pro from Stripe"
+    assert {r["amount_source"] for pid, r in rows.items() if pid not in omi_pro} == {"placeholder"}
+    status = local_stripe.status_line(_cfg(tmp_path))
+    assert "amounts: Stripe, fetched 2026-11-28T12:00:00Z" in status and "PLACEHOLDER" in status
+
+
+def test_a_cache_that_disagrees_with_the_catalog_stops_dev_up() -> None:
+    binding = local_stripe.production_price_bindings(REPO_ROOT)[0]
+    path = _cache(_cache_path(), {binding.price_id: 500})
+    document = json.loads(path.read_text())
+    document["prices"][0]["interval"] = "year" if binding.interval == "month" else "month"
+    path.write_text(json.dumps(document))
+    with pytest.raises(safety.SafetyError, match="fetch again"):
+        local_stripe.served_prices(REPO_ROOT)
+    path.write_text(json.dumps({"schema_version": 1, "fetched_at": "x", "prices": [{"id": binding.price_id}]}))
+    with pytest.raises(safety.SafetyError, match="malformed entry"):
+        local_stripe.served_prices(REPO_ROOT)
 
 
 def _book(tmp_path: Path, plans: dict) -> Path:
@@ -133,11 +183,13 @@ def _book(tmp_path: Path, plans: dict) -> Path:
     return path
 
 
-def test_an_operator_book_outside_the_checkout_replaces_the_default(tmp_path: Path) -> None:
-    book = _book(tmp_path, {"plus": {"month": {"unit_amount": 1234, "currency": "usd"}}})
-    rows = {(r["plan_id"], r["interval"]): r for r in local_stripe.served_prices(REPO_ROOT, {local_stripe.PRICE_BOOK_ENV: str(book)})}
-    assert rows[("plus", "month")]["unit_amount"] == 1234
-    assert rows[("unlimited_v2", "month")]["unit_amount"] is None
+def test_an_explicit_book_overrides_the_cache(tmp_path: Path, monkeypatch) -> None:
+    _cache(_cache_path(), {b.price_id: 777 for b in local_stripe.production_price_bindings(REPO_ROOT)})
+    monkeypatch.setenv(local_stripe.PRICE_BOOK_ENV, str(_book(tmp_path, {"plus": {"month": {"unit_amount": 1234, "currency": "usd"}}})))
+    rows = {(r["plan_id"], r["interval"]): r for r in local_stripe.served_prices(REPO_ROOT)}
+    assert (rows[("plus", "month")]["unit_amount"], rows[("plus", "month")]["amount_source"]) == (1234, "book")
+    assert rows[("unlimited_v2", "month")]["amount_source"] == "placeholder"
+    assert f"amounts: {local_stripe.PRICE_BOOK_ENV}" in local_stripe.status_line(_cfg(tmp_path))
 
 
 @pytest.mark.parametrize(
@@ -150,9 +202,10 @@ def test_an_operator_book_outside_the_checkout_replaces_the_default(tmp_path: Pa
         ({"unlimited_v2": {"month": {"unit_amount": 100, "currency": "jpy"}}}, "catalog sells it in usd"),
     ],
 )
-def test_a_malformed_book_stops_dev_up(tmp_path: Path, plans: dict, message: str) -> None:
+def test_a_malformed_book_stops_dev_up(tmp_path: Path, plans: dict, message: str, monkeypatch) -> None:
+    monkeypatch.setenv(local_stripe.PRICE_BOOK_ENV, str(_book(tmp_path, plans)))
     with pytest.raises(safety.SafetyError, match=message):
-        local_stripe.served_prices(REPO_ROOT, {local_stripe.PRICE_BOOK_ENV: str(_book(tmp_path, plans))})
+        local_stripe.served_prices(REPO_ROOT)
 
 
 # Composition ------------------------------------------------------------------------------------------------------
@@ -268,7 +321,11 @@ class _Backend:
 def stand_in(tmp_path: Path):
     backend = _Backend()
     env = {
-        local_stripe.PRICES_ENV: json.dumps(local_stripe.served_prices(REPO_ROOT, {})),
+        local_stripe.PRICES_ENV: json.dumps(
+            [dataclasses.asdict(b) for b in local_stripe.production_price_bindings(REPO_ROOT)]
+        ),
+        local_stripe_prices.CACHE_ENV: str(_cache(tmp_path / "cache.json", {_omi_pro("month").price_id: 1111,
+                                                                            _omi_pro("year").price_id: 11110})),
         local_stripe.STATE_ENV: str(tmp_path / "stripe" / "state.json"),
         local_stripe.WEBHOOK_URL_ENV: backend.url,
         local_stripe.WEBHOOK_SECRET_ENV: local_stripe.WEBHOOK_SECRET,
@@ -303,14 +360,37 @@ def _omi_pro(interval: str) -> local_stripe.PriceBinding:
     )
 
 
-def test_prices_answer_like_stripe_and_an_unpriced_plan_is_resource_missing(stand_in) -> None:
+def test_prices_answer_like_stripe_from_the_cache_and_follow_a_new_fetch(stand_in, tmp_path: Path) -> None:
+    _base, service, _backend = stand_in
     price = stripe.Price.retrieve(_omi_pro("year").price_id)
     assert (price.currency, price.recurring.interval, price.recurring.interval_count) == ("usd", "year", 1)
-    assert type(price.unit_amount) is int and price.unit_amount > 0 and price.livemode is False
-    unpriced = next(b for b in local_stripe.production_price_bindings(REPO_ROOT) if b.plan_id != "unlimited_v2")
-    with pytest.raises(stripe.error.InvalidRequestError) as raised:
-        stripe.Price.retrieve(unpriced.price_id)
-    assert raised.value.code == "resource_missing"
+    assert price.unit_amount == 11110 and price.livemode is False
+    assert stripe.Product.retrieve(price.product).name == "Omi Pro from Stripe"
+    # An unfetched plan answers its placeholder, never resource_missing and never a made-up price.
+    unfetched = next(b for b in local_stripe.production_price_bindings(REPO_ROOT) if b.plan_id != "unlimited_v2")
+    assert stripe.Price.retrieve(unfetched.price_id).unit_amount == local_stripe.PLACEHOLDER_AMOUNTS[unfetched.interval]
+    # A fetch while the stand-in runs is used on the next request.
+    _cache(service.store.cache, {_omi_pro("month").price_id: 2222, _omi_pro("year").price_id: 22220})
+    assert stripe.Price.retrieve(_omi_pro("year").price_id).unit_amount == 22220
+
+
+def test_the_checkout_page_flags_placeholder_amounts(stand_in) -> None:
+    base, _service, _backend = stand_in
+    unfetched = next(b for b in local_stripe.production_price_bindings(REPO_ROOT) if b.plan_id != "unlimited_v2")
+    session = stripe.checkout.Session.create(
+        line_items=[{"price": unfetched.price_id, "quantity": 1}], mode="subscription",
+        success_url="http://127.0.0.1:8000/s", cancel_url="http://127.0.0.1:8000/c",
+    )
+    with urllib.request.urlopen(f"{base}{session.url.split(':0', 1)[1]}", timeout=10) as response:
+        page = response.read().decode()
+    assert "Prices not fetched" in page and "make dev-stripe-prices" in page
+    fetched = stripe.checkout.Session.create(
+        line_items=[{"price": _omi_pro("month").price_id, "quantity": 1}], mode="subscription",
+        success_url="http://127.0.0.1:8000/s", cancel_url="http://127.0.0.1:8000/c",
+    )
+    with urllib.request.urlopen(f"{base}{fetched.url.split(':0', 1)[1]}", timeout=10) as response:
+        page = response.read().decode()
+    assert "Prices not fetched" not in page and "Omi Pro from Stripe" in page
 
 
 def test_trial_checkout_grants_through_signed_webhooks_before_returning_to_the_app(stand_in) -> None:
@@ -367,7 +447,7 @@ def test_trial_checkout_grants_through_signed_webhooks_before_returning_to_the_a
     assert [s.id for s in listed.data] == [subscription.id]
 
     # State survives a restart of the stand-in.
-    reloaded = local_stripe_service.Store(service.store.path, list(service.store.prices.values()))
+    reloaded = local_stripe_service.Store(service.store.path, list(service.store.prices.values()), cache=service.store.cache)
     assert reloaded.subscription(subscription.id)["cancel_at_period_end"] is True
 
 

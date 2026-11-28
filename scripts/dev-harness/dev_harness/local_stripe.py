@@ -13,13 +13,13 @@ stand-in to serve it:
   each checked against the plan catalog's recognition ledger
   (``backend/config/plan_catalog.json``, environment ``prod``, same plan and
   interval). A mismatch stops ``dev-up``; nothing is invented.
-* Amounts are not in the repository: the catalog's ``authority.price_amount`` is
-  ``stripe_live``. The stand-in reads them from a price book keyed by plan and
-  interval: ``scripts/dev-harness/fixtures/stripe/price_book.json`` by default,
-  or ``OMI_LOCAL_STRIPE_PRICE_BOOK`` (a file outside the checkout, for example
-  one written from an authorized read of the Stripe dashboard). A price without
-  an amount answers ``resource_missing``, so its plan is left out of the sheet,
-  exactly as production treats a price Stripe cannot return.
+* Amounts are never in the repository: the catalog's ``authority.price_amount``
+  is ``stripe_live``. ``make dev-stripe-prices`` (``local_stripe_prices``) reads
+  production's Price objects from Stripe with a read key into a cache outside the
+  checkout; ``OMI_LOCAL_STRIPE_PRICE_BOOK`` names an explicit override file instead.
+  A price neither knows is served at ``PLACEHOLDER_AMOUNTS`` (a cent-scale marker),
+  flagged on the checkout page and in ``make dev-status``. There are no built-in
+  amounts.
 * ``local-stripe`` (``local_stripe_service.py``) answers the Stripe API calls the
   backend makes, on loopback. The backend's Stripe SDK is pointed at it by
   ``install_sdk`` in ``dev_harness.parity_service_app``; backend code is
@@ -70,7 +70,6 @@ PUBLIC_URL_ENV = "OMI_LOCAL_STRIPE_PUBLIC_URL"
 
 PROD_OVERLAY = Path("backend") / "deploy" / "runtime_env" / "prod.overlay.yaml"
 CATALOG = Path("backend") / "config" / "plan_catalog.json"
-DEFAULT_PRICE_BOOK = Path("scripts") / "dev-harness" / "fixtures" / "stripe" / "price_book.json"
 WEBHOOK_ROUTE = "/v1/stripe/webhook"
 
 _PRICE_ENV_RE = re.compile(r"^STRIPE_[A-Z0-9_]+_PRICE_ID$")
@@ -196,10 +195,15 @@ def production_price_bindings(repo_root: Path) -> list[PriceBinding]:
     return bindings
 
 
-def price_book_path(repo_root: Path, env: Mapping[str, str] | None = None) -> Path:
+# Minor units shown when no amount is known: a marker on screen (US$0.01 a month, US$0.12 a year),
+# never a price. The checkout page and ``make dev-status`` say the amounts were not fetched.
+PLACEHOLDER_AMOUNTS = {"month": 1, "year": 12}
+
+
+def price_book_path(env: Mapping[str, str] | None = None) -> Path | None:
     source = os.environ if env is None else env
     configured = source.get(PRICE_BOOK_ENV, "").strip()
-    return Path(configured).expanduser() if configured else repo_root / DEFAULT_PRICE_BOOK
+    return Path(configured).expanduser() if configured else None
 
 
 def load_price_book(path: Path) -> dict[tuple[str, str], dict[str, Any]]:
@@ -228,18 +232,53 @@ def load_price_book(path: Path) -> dict[tuple[str, str], dict[str, Any]]:
     return book
 
 
-def served_prices(repo_root: Path, env: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
-    """What the service answers for ``/v1/prices/{id}``: production identity plus the book's amount (or None)."""
-    book = load_price_book(price_book_path(repo_root, env))
+def resolve_prices(
+    bindings: list[PriceBinding], *, book: Path | None, cache: Path
+) -> tuple[list[dict[str, Any]], str | None]:
+    """Each binding with its amount and where it came from; plus the cache's fetch time.
+
+    ``OMI_LOCAL_STRIPE_PRICE_BOOK``, when set, is the only source. Otherwise the Stripe price cache
+    (``make dev-stripe-prices``). A price neither knows gets ``PLACEHOLDER_AMOUNTS`` and
+    ``amount_source: placeholder``; there is no other fallback.
+    """
+    from . import local_stripe_prices
+
+    book_entries = load_price_book(book) if book is not None else None
+    cached = None if book_entries is not None else local_stripe_prices.load_cache(cache)
     rows: list[dict[str, Any]] = []
-    for binding in production_price_bindings(repo_root):
-        entry = book.get((binding.plan_id, binding.interval))
+    for binding in bindings:
+        row = {**asdict(binding), "product_name": None}
+        if book_entries is not None:
+            entry = book_entries.get((binding.plan_id, binding.interval))
+            source = "book"
+        else:
+            entry = (cached or {}).get("prices", {}).get(binding.price_id)
+            source = "stripe"
+            if entry is not None and entry["interval"] != binding.interval:
+                raise safety.SafetyError(
+                    f"Stripe price cache: {binding.price_id} is {entry['interval']}ly, "
+                    f"the catalog sells it {binding.interval}ly; fetch again"
+                )
         if entry is not None and entry["currency"] != binding.currency:
             raise safety.SafetyError(
-                f"price book: {binding.plan_id}/{binding.interval} is {entry['currency']}, "
+                f"{source} amount for {binding.plan_id}/{binding.interval} is {entry['currency']}, "
                 f"the catalog sells it in {binding.currency}"
             )
-        rows.append({**asdict(binding), "unit_amount": entry["unit_amount"] if entry else None})
+        if entry is None:
+            row.update(unit_amount=PLACEHOLDER_AMOUNTS[binding.interval], amount_source="placeholder")
+        else:
+            row.update(unit_amount=entry["unit_amount"], amount_source=source, product_name=entry.get("product_name"))
+        rows.append(row)
+    return rows, (cached or {}).get("fetched_at")
+
+
+def served_prices(repo_root: Path, env: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
+    """What the service answers for ``/v1/prices/{id}``: production identity plus the resolved amount."""
+    from . import local_stripe_prices
+
+    rows, _ = resolve_prices(
+        production_price_bindings(repo_root), book=price_book_path(env), cache=local_stripe_prices.cache_path(env)
+    )
     return rows
 
 
@@ -264,14 +303,22 @@ def state_path(cfg: "HarnessConfig") -> Path:
 
 
 def service_env(cfg: "HarnessConfig", env: Mapping[str, str] | None = None) -> dict[str, str]:
+    from . import local_stripe_prices
+
+    served_prices(cfg.repo_root, env)  # a malformed book or cache stops dev-up here, not at first request
     extra = {
         "PYTHONUNBUFFERED": "1",
-        PRICES_ENV: json.dumps(served_prices(cfg.repo_root, env), sort_keys=True),
+        # Identity only; the service resolves amounts on every request, so a fetch needs no restart.
+        PRICES_ENV: json.dumps([asdict(b) for b in production_price_bindings(cfg.repo_root)], sort_keys=True),
+        local_stripe_prices.CACHE_ENV: str(local_stripe_prices.cache_path(env)),
         STATE_ENV: str(state_path(cfg)),
         WEBHOOK_URL_ENV: f"{cfg.backend_url}{WEBHOOK_ROUTE}",
         WEBHOOK_SECRET_ENV: WEBHOOK_SECRET,
         PUBLIC_URL_ENV: public_url(cfg, env),
     }
+    book = price_book_path(env)
+    if book is not None:
+        extra[PRICE_BOOK_ENV] = str(book.resolve())
     return safety.build_child_env(provider_mode=cfg.provider_mode, extra=extra)
 
 
@@ -290,20 +337,29 @@ def command(cfg: "HarnessConfig", env: Mapping[str, str] | None = None) -> list[
 def status_line(cfg: "HarnessConfig", env: Mapping[str, str] | None = None) -> str | None:
     if not enabled(env):
         return None
+    from . import local_stripe_prices
+
+    cache = local_stripe_prices.cache_path(env)
     try:
-        prices = served_prices(cfg.repo_root, env)
+        rows, fetched_at = resolve_prices(production_price_bindings(cfg.repo_root), book=price_book_path(env), cache=cache)
     except safety.SafetyError as exc:
         return f"billing: {SERVICE} unavailable ({exc})"
-    priced = sorted({f"{row['plan_id']}/{row['interval']}" for row in prices if row["unit_amount"]})
-    unpriced = sorted({f"{row['plan_id']}/{row['interval']}" for row in prices if not row["unit_amount"]})
-    book = price_book_path(cfg.repo_root, env)
-    line = (
-        f"billing: {SERVICE} at {url(cfg, env)} (production price IDs; amounts from {book}; "
-        f"priced {', '.join(priced) or 'none'}"
-    )
-    if unpriced:
-        line += f"; no amount for {', '.join(unpriced)}"
-    return line + "; checkout is local and moves no money)"
+    head = f"billing: {SERVICE} at {url(cfg, env)} (production price IDs; checkout is local and moves no money)"
+    placeholder = sorted(f"{r['plan_id']}/{r['interval']}" for r in rows if r["amount_source"] == "placeholder")
+    book = price_book_path(env)
+    if book is not None:
+        source = f"amounts: {PRICE_BOOK_ENV} {book}"
+    elif fetched_at:
+        source = f"amounts: Stripe, fetched {fetched_at} ({cache})"
+    else:
+        source = f"amounts: not fetched (no cache at {cache})"
+    lines = [head, f"  {source}"]
+    if placeholder:
+        lines.append(
+            f"  PLACEHOLDER amounts (US$0.01 a month, US$0.12 a year; not prices) for {', '.join(placeholder)}. "
+            f"Fetch production's: {local_stripe_prices.FETCH_COMMAND}"
+        )
+    return "\n".join(lines)
 
 
 def install_sdk(env: Mapping[str, str] | None = None) -> str | None:

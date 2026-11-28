@@ -105,6 +105,8 @@ _STRIPPED_EXACT_ENV_KEYS = {
     "GOOGLE_CLOUD_PROJECT",
     "GOOGLE_CLOUD_QUOTA_PROJECT",
     "GOOGLE_PROJECT_ID",
+    # A Stripe read key for `make dev-stripe-prices` only (dev_harness.local_stripe_prices); no child gets it.
+    "OMI_LOCAL_STRIPE_PRICE_READ_KEY",
 }
 _STRIPPED_ENV_PREFIXES = (
     "GOOGLE_SERVICE_ACCOUNT",

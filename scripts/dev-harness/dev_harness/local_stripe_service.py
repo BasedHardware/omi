@@ -1,8 +1,10 @@
 """The default stack's Stripe stand-in (``local-stripe``). See ``dev_harness.local_stripe``.
 
-Answers the Stripe API calls the backend's own SDK makes, on loopback, from the
-prices ``local_stripe.served_prices`` composed (production price IDs, local
-amounts). It also serves the two pages Stripe would host:
+Answers the Stripe API calls the backend's own SDK makes, on loopback, for
+production's price IDs. Amounts are resolved on every request
+(``local_stripe.resolve_prices``): the override book, else the cache
+``make dev-stripe-prices`` wrote from Stripe, else a cent-scale placeholder that
+the checkout page flags. It also serves the two pages Stripe would host:
 
 * ``/checkout/<session>``: the Checkout page the app's webview opens. It shows the
   plan, the amount, the trial terms the backend wrote into the session, and a
@@ -38,12 +40,14 @@ import urllib.error
 import urllib.request
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from dataclasses import asdict, fields
 from pathlib import Path
 from typing import Any, Mapping
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from . import local_stripe
+from . import local_stripe, local_stripe_prices, safety
 
+_BINDING_FIELDS = tuple(f.name for f in fields(local_stripe.PriceBinding))
 API_VERSION = "2024-06-20"
 _DAY = 86_400
 _PERIOD_SECONDS = {"month": 30 * _DAY, "year": 365 * _DAY}
@@ -113,10 +117,20 @@ def _missing(kind: str, object_id: str) -> StripeError:
 class Store:
     """Customers, Checkout Sessions and subscriptions, persisted as one JSON file."""
 
-    def __init__(self, path: Path | None, prices: list[Mapping[str, Any]]):
+    def __init__(
+        self,
+        path: Path | None,
+        prices: list[Mapping[str, Any]],
+        *,
+        cache: Path,
+        book: Path | None = None,
+    ):
         self.path = path
         self.lock = threading.RLock()
-        self.prices = {str(row["price_id"]): dict(row) for row in prices}
+        self.bindings = [local_stripe.PriceBinding(**{f: row[f] for f in _BINDING_FIELDS}) for row in prices]
+        self.prices = {binding.price_id: asdict(binding) for binding in self.bindings}
+        self.cache = cache
+        self.book = book
         self.data: dict[str, dict[str, Any]] = {"customers": {}, "sessions": {}, "subscriptions": {}}
         if path is not None and path.is_file():
             loaded = json.loads(path.read_text(encoding="utf-8"))
@@ -133,15 +147,18 @@ class Store:
 
     # Prices -----------------------------------------------------------------------------------------------------
 
+    def amounts(self) -> dict[str, dict[str, Any]]:
+        """Amounts as of now: the override book, else the Stripe price cache, else placeholders. Read per request."""
+        try:
+            rows, _ = local_stripe.resolve_prices(self.bindings, book=self.book, cache=self.cache)
+        except safety.SafetyError as exc:
+            log(f"price amounts unavailable: {exc}")
+            raise StripeError(500, f"local-stripe price amounts unavailable: {exc}") from exc
+        return {row["price_id"]: row for row in rows}
+
     def price(self, price_id: str) -> dict[str, Any]:
-        row = self.prices.get(price_id)
+        row = self.amounts().get(price_id)
         if row is None:
-            raise _missing("price", price_id)
-        if not row.get("unit_amount"):
-            log(
-                f"price {price_id} ({row['plan_id']}/{row['interval']}) has no local amount; add it to "
-                f"{local_stripe.PRICE_BOOK_ENV} to sell it here"
-            )
             raise _missing("price", price_id)
         return {
             "id": price_id,
@@ -174,13 +191,14 @@ class Store:
     def product(self, product_id: str) -> dict[str, Any]:
         for row in self.prices.values():
             if row["product_id"] == product_id:
+                names = [r["product_name"] for r in self.amounts().values() if r["product_id"] == product_id]
                 return {
                     "id": product_id,
                     "object": "product",
                     "active": True,
                     "livemode": False,
                     "metadata": {},
-                    "name": row["display_name"],
+                    "name": next((name for name in names if name), row["display_name"]),
                 }
         raise _missing("product", product_id)
 
@@ -490,11 +508,19 @@ _BANNER = (
 )
 
 
+_PLACEHOLDER_BANNER = (
+    "<div class='banner' id='placeholder' style='margin-top:10px;background:#fde7e9;color:#8c1d18;"
+    "border-color:#f2b8b5'><b>Prices not fetched.</b> These amounts are placeholders, not prices. "
+    f"Run <code>{html.escape(local_stripe_prices.FETCH_COMMAND)}</code>.</div>"
+)
+
+
 def checkout_page(
     store: Store, session: Mapping[str, Any], *, host: str | None = None, error: str | None = None
 ) -> bytes:
     price = store.price(session["price"])
-    row = store.prices[session["price"]]
+    row = store.amounts()[session["price"]]
+    name = row["product_name"] or row["display_name"]
     trial_days = session["subscription_data"].get("trial_period_days")
     recurring = f"{_money(price['unit_amount'], price['currency'])} / {price['recurring']['interval']}"
     message = ((session.get("custom_text") or {}).get("submit") or {}).get("message") or ""
@@ -506,8 +532,10 @@ def checkout_page(
     cta = "Start trial" if trial_days else "Subscribe"
     cancel = html.escape(device_url(session.get("cancel_url"), host) or "")
     body = (
-        _BANNER + "<div class='card'>"
-        f"<div class='muted'>Subscribe to</div><h1>{html.escape(row['display_name'])}</h1>"
+        _BANNER
+        + (_PLACEHOLDER_BANNER if row["amount_source"] == "placeholder" else "")
+        + "<div class='card'>"
+        f"<div class='muted'>Subscribe to</div><h1>{html.escape(name)}</h1>"
         f"<div class='amount'>{html.escape(headline)}</div>{then}"
         f"<div class='terms'>{html.escape(message)}</div>"
         f"<form method='post' action='{action}/pay'><button class='primary' id='pay'>{cta}</button></form>"
@@ -569,8 +597,7 @@ class StripeStandIn:
             case ("GET", ["prices", price_id]):
                 return store.price(price_id)
             case ("GET", ["prices"]):
-                ids = [pid for pid, row in store.prices.items() if row.get("unit_amount")]
-                return _list([store.price(pid) for pid in ids], path)
+                return _list([store.price(pid) for pid in store.prices], path)
             case ("GET", ["products", product_id]):
                 return store.product(product_id)
             case ("POST", ["checkout", "sessions"]):
@@ -717,7 +744,13 @@ def build(env: Mapping[str, str] | None = None) -> StripeStandIn:
     source = os.environ if env is None else env
     prices = json.loads(source[local_stripe.PRICES_ENV])
     state = source.get(local_stripe.STATE_ENV)
-    store = Store(Path(state) if state else None, prices)
+    book = source.get(local_stripe.PRICE_BOOK_ENV)
+    store = Store(
+        Path(state) if state else None,
+        prices,
+        cache=local_stripe_prices.cache_path(source),
+        book=Path(book) if book else None,
+    )
     webhooks = WebhookSender(source[local_stripe.WEBHOOK_URL_ENV], source[local_stripe.WEBHOOK_SECRET_ENV])
     return StripeStandIn(store, webhooks, source[local_stripe.PUBLIC_URL_ENV])
 
@@ -728,8 +761,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, required=True)
     args = parser.parse_args(argv)
     stand_in = build()
-    priced = sorted(f"{r['plan_id']}/{r['interval']}={r['price_id']}" for r in stand_in.store.prices.values() if r.get("unit_amount"))
-    log(f"serving {', '.join(priced) or 'no priced plans'} on {args.host}:{args.port}; pages at {stand_in.public_url}")
+    served = sorted(
+        f"{r['plan_id']}/{r['interval']}={r['price_id']} ({r['amount_source']})" for r in stand_in.store.amounts().values()
+    )
+    log(f"serving {', '.join(served)} on {args.host}:{args.port}; pages at {stand_in.public_url}")
     server = ThreadingHTTPServer((args.host, args.port), make_handler(stand_in))
     try:
         server.serve_forever()

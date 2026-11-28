@@ -134,11 +134,22 @@ it on loopback. The paywall then shows production's plan sheet: the price IDs ar
 prod ledger, and the backend's own catalog rules choose the plans (Omi Pro, with a 7-day trial for a first-time
 buyer). `make dev-status` prints the `billing:` line.
 
-- **Amounts** live in Stripe, not the repository. The stand-in reads them from
-  `scripts/dev-harness/fixtures/stripe/price_book.json`, which has Omi Pro only (US$29.99 a month, US$269.91 a
-  year, the amounts the code cites; not checked against Stripe). For exact amounts or another plan, point
-  `OMI_LOCAL_STRIPE_PRICE_BOOK` at a file of the same shape outside the checkout. A plan without an amount is
-  left out of the sheet.
+- **Amounts** live in Stripe and never in the repository. Read production's once (one `GET /v1/prices/<id>`
+  per production price ID, nothing else, no writes) with a Stripe key that can read Prices:
+
+  ```bash
+  read -rs OMI_LOCAL_STRIPE_PRICE_READ_KEY && export OMI_LOCAL_STRIPE_PRICE_READ_KEY  # paste the key; not echoed
+  make dev-stripe-prices; unset OMI_LOCAL_STRIPE_PRICE_READ_KEY
+  ```
+
+  The key goes only into the request's `Authorization` header: it is never printed or written, and no other
+  process gets it (every `make dev-*` wrapper unsets it). The cache, `~/.cache/omi-dev-harness/stripe-prices.json`
+  (`$XDG_CACHE_HOME` or `OMI_LOCAL_STRIPE_PRICE_CACHE` move it), keeps only each price's ID, amount, currency,
+  interval and product name, plus the fetch time. Every checkout and instance on the machine shares it, and a
+  running stack uses it on its next request. Without it, every plan shows **placeholder amounts** (US$0.01 a
+  month, US$0.12 a year), the checkout page says "Prices not fetched", and `make dev-status` prints the fetch
+  command. `OMI_LOCAL_STRIPE_PRICE_BOOK=<file>` (shape `{"plans": {"<plan>": {"month": {"unit_amount": …,
+  "currency": "usd"}}}}`) overrides both.
 - **Checkout** opens the stand-in's page in the app's checkout webview. It shows the trial terms the backend wrote,
   never asks for a card, and moves no money. **Start trial** creates a trialing subscription and sends the backend
   a signed `checkout.session.completed`, the event production grants Pro on. The app then shows the user as
