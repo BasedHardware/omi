@@ -90,4 +90,31 @@ void main() {
     expect(NativeBluetoothDiscoverer.lastScan.outcome, DeviceScanEmptyDiagnosisScanOutcome.failed);
     expect(NativeBluetoothDiscoverer.lastScan.peripheralsSeen, 0);
   });
+
+  test('a scan already in flight when the window opens reports its real outcome, not not_started', () async {
+    advertised = [peripheral('Headphones'), peripheral('Watch')];
+    ({int sequence, bool inFlight})? mark;
+    handle('startScan', () {
+      mark = NativeBluetoothDiscoverer.markScanWindow(); // Connect opens mid-scan.
+      advertised.forEach(BleBridge.instance.peripheralDiscoveredCallback!);
+      return null;
+    });
+
+    final result = await NativeBluetoothDiscoverer().discover(timeout: 1);
+
+    expect(result.devices, isEmpty);
+    final scan = NativeBluetoothDiscoverer.scanSince(mark!);
+    expect(scan.outcome, DeviceScanEmptyDiagnosisScanOutcome.completed);
+    expect(scan.peripheralsSeen, 2);
+  });
+
+  test('a scan that finished before the window opens is not reported for it', () async {
+    advertised = [peripheral('Headphones'), peripheral('Watch')];
+    await NativeBluetoothDiscoverer().discover(timeout: 1);
+
+    final scan = NativeBluetoothDiscoverer.scanSince(NativeBluetoothDiscoverer.markScanWindow());
+
+    expect(scan.outcome, DeviceScanEmptyDiagnosisScanOutcome.notStarted);
+    expect(scan.peripheralsSeen, 0);
+  });
 }

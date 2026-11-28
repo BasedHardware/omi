@@ -25,6 +25,17 @@ class NativeBluetoothDiscoverer extends DeviceDiscoverer {
   static ({DeviceScanEmptyDiagnosisScanOutcome outcome, int peripheralsSeen}) lastScan =
       (outcome: DeviceScanEmptyDiagnosisScanOutcome.notStarted, peripheralsSeen: 0);
 
+  /// Marks the start of a diagnosis window; a scan already in flight belongs to it.
+  static ({int sequence, bool inFlight}) markScanWindow() =>
+      (sequence: scanSequence, inFlight: lastScan.outcome == DeviceScanEmptyDiagnosisScanOutcome.unfinished);
+
+  /// The latest scan in the window, or not_started when only scans finished before it exist.
+  static ({DeviceScanEmptyDiagnosisScanOutcome outcome, int peripheralsSeen}) scanSince(
+          ({int sequence, bool inFlight}) mark) =>
+      scanSequence != mark.sequence || mark.inFlight
+          ? lastScan
+          : (outcome: DeviceScanEmptyDiagnosisScanOutcome.notStarted, peripheralsSeen: 0);
+
   @override
   String get name => 'NativeBluetooth';
 
