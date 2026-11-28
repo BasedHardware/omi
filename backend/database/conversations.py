@@ -11,16 +11,18 @@ backend/docs/storing-conversations.md).
 from utils.conversations import phase_shadow
 
 from database import conversation_visibility_counts, processing_backlog, speaker_auto_enroll, capture_group_notes
-from database import conversation_recorded_time, conversations_v3_backfill_runs
-from database import pipeline_ledger
-from utils.conversations import summary_delivery, lifecycle_clocks
+from database import conversation_recorded_time, conversations_v3_backfill_runs, conversations_v3_fence
+from database import home_visibility_index, pipeline_ledger
+from utils.conversations import summary_delivery, lifecycle_clocks, terminal_settled
 from utils.observability.delivery import summary_terminal_outcome
 from utils.sync import processing_hold, bridge_pending
 from config.refactor_modes import serving_for, shadow_or_serve
+from config.summary_guarantee import first_week_enabled, first_week_open
 import copy
 import hashlib
 import json
 import logging
+import math
 import os
 import uuid
 import zlib
@@ -29,12 +31,12 @@ from functools import partial, wraps
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Dict, Any, Callable, Literal, Tuple, overload
 from database import chat_edits
+from database import users as users_db
 from database.dream_dirty import after_write
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from google.api_core.exceptions import AlreadyExists, Conflict, FailedPrecondition, NotFound
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
-from google.cloud.firestore_v1.field_path import FieldPath
 from prometheus_client import Counter, REGISTRY
 from threading import Lock
 import utils.other.hume as hume
@@ -93,6 +95,7 @@ from database.transcript_pointer import (
     TranscriptSegmentsDecodeError,
     decode_stored_transcript as decode_transcript_segments_blob,
     run_preloaded_transactional,
+    run_preloaded_transaction_with_contention_retry,
 )
 
 from ._client import db, delete_collection_recursive, get_firestore_client, run_transactional
@@ -375,6 +378,49 @@ def update_owner_recognition_diagnostics(uid: str, conversation_id: str, diagnos
     return run_transactional(client, persist)
 
 
+def _first_week_created_epoch(data: Mapping[str, Any]) -> Optional[float]:
+    value = data.get('created_at') or data.get('started_at')
+    if isinstance(value, datetime):
+        return (value if value.tzinfo else value.replace(tzinfo=timezone.utc)).timestamp()
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+        return float(value)
+    return None
+
+
+def _first_week_for_write(
+    data: Dict[str, Any], uid: str, conversation_state: Optional[Mapping[str, Any]] = None
+) -> Optional[dict]:
+    """Resolve the paid-start window once per conversation write, outside the codec.
+
+    The codec is also reached by partial writes, so this only resolves for a write
+    that could stamp a first obligation. The subscription read is the existing
+    60 s cached one; a missing paid-start epoch returns None and leaves today's
+    deadline, lane and age gate in place (SCA-4790).
+    """
+    if 'first_week_summary' in data or not isinstance(data.get('structured'), dict):
+        return None
+    if data.get('processing_tier') == 'historical' or (
+        conversation_state is not None and conversation_state.get('processing_tier') == 'historical'
+    ):
+        return None
+    if not first_week_enabled():
+        return None
+    if conversation_state is not None:
+        existing_stamp = conversation_state.get('first_week_summary')
+        if isinstance(existing_stamp, dict):
+            return dict(existing_stamp)
+        created_from = conversation_state
+    else:
+        created_from = data
+    created_at = _first_week_created_epoch(created_from)
+    if created_at is None:
+        return None
+    stamp = users_db.first_week_stamp_for(uid, created_at)
+    if stamp and not first_week_open({'first_week_summary': stamp}, now=datetime.now(timezone.utc).timestamp()):
+        return None
+    return stamp
+
+
 def _prepare_conversation_for_write(
     data: Dict[str, Any],
     uid: str,
@@ -386,7 +432,11 @@ def _prepare_conversation_for_write(
     allow_offload: bool = True,
 ) -> Dict[str, Any]:
     data = copy.deepcopy(data)
+    data.pop(home_visibility_index.FIELD, None)
     data.pop('transcription_admission', None)  # Current authenticated read evidence, never persisted.
+    carried_first_week_stamp = isinstance(data.get('first_week_summary'), Mapping) or (
+        conversation_state is not None and isinstance(conversation_state.get('first_week_summary'), Mapping)
+    )
 
     # Partial writes cannot certify an entire legacy row. Explicit prepare
     # reconciles them; full creates/processing results get compact content now.
@@ -394,7 +444,30 @@ def _prepare_conversation_for_write(
         data.update(stamp_home_display(uid, data, 'conversation'))
     stamp_scope_index(data)
     conversation_recorded_time.stamp_for_write(data)
-    summary_delivery.prepare(data, uid)
+    first_week = _first_week_for_write(data, uid, conversation_state)
+    if conversation_state is not None:
+        stored_stamp = conversation_state.get('first_week_summary')
+        if isinstance(stored_stamp, Mapping):
+            data['first_week_summary'] = copy.deepcopy(dict(stored_stamp))
+        for field in ('first_week_outcome', 'first_week_outcome_at'):
+            stored_value = conversation_state.get(field)
+            if stored_value is not None:
+                data[field] = stored_value
+            elif carried_first_week_stamp:
+                # Close-out owns these fields. A stale processing snapshot with
+                # null cannot clear a result committed after that snapshot.
+                data.pop(field, None)
+        if 'created_at' not in data and 'created_at' in conversation_state:
+            data['created_at'] = conversation_state['created_at']
+    if isinstance(data.get('first_week_summary'), Mapping):
+        if not carried_first_week_stamp:
+            data.setdefault('first_week_outcome', None)
+        else:
+            if data.get('first_week_outcome') is None:
+                data.pop('first_week_outcome', None)
+            if data.get('first_week_outcome_at') is None:
+                data.pop('first_week_outcome_at', None)
+    summary_delivery.prepare(data, uid, first_week=first_week)
     if owner_diagnostics.FIELD in data:
         try:
             value = owner_diagnostics.normalize(data[owner_diagnostics.FIELD])
@@ -1081,11 +1154,12 @@ class _PageFill:
     would charge every full page one more read to save that rare request.
     """
 
-    def __init__(self, conversations_ref, *, limit, budget, visible, scout=None):
+    def __init__(self, conversations_ref, *, limit, budget, visible, scout=None, consume=None):
         self.conversations_ref = conversations_ref
         self.limit = limit
         self.budget = budget
         self.visible = visible
+        self.consume = consume
         # Lean refills (see :class:`_Scout`); None keeps full-document refills.
         self.scout = scout if scout is not None and hasattr(conversations_ref, 'select') else None
         # Hidden rows of the first, full window that the scout's flags alone would have caught.
@@ -1096,15 +1170,17 @@ class _PageFill:
         self.consumed = 0
         self.skipped = 0
         self.has_more = False
+        self._unconsumed_row_pending = False
         self.cap = _HIDDEN_ROW_PAGE_SKIP_CAP if budget is not None else _UNBUDGETED_HIDDEN_ROW_SKIP_CAP
 
     def run(self, query, batch_limit):
         try:
             self._run(query, batch_limit)
         except ListReadBudgetExhausted:
-            # With no row read there is no position to resume from, and an identical retry
-            # would stop at the same place, so only a page that advanced says more.
-            self.has_more = self.consumed > 0
+            # A fetched row whose preparation ran out of budget has not advanced
+            # the checkpoint. Keep that row retryable even when it is the first
+            # visible row; the next request gets a fresh budget.
+            self.has_more = self.consumed > 0 or self._unconsumed_row_pending
         return self
 
     def _run(self, query, batch_limit):
@@ -1113,10 +1189,19 @@ class _PageFill:
             fetched = 0
             for doc in budgeted_stream_iter(query, self.budget):
                 fetched += 1
+                conversation = document_data_with_revision(doc)
+                visible = conversation is not None and self.visible(conversation)
+                if self.consume is not None:
+                    try:
+                        self.budget.check()
+                        if visible:
+                            self.consume(conversation, doc, self.consumed + 1, self.skipped)
+                    except ListReadBudgetExhausted:
+                        self._unconsumed_row_pending = True
+                        raise
                 self.consumed += 1
                 self.last_doc = doc
-                conversation = document_data_with_revision(doc)
-                if conversation is None or not self.visible(conversation):
+                if not visible:
                     self.skipped += 1
                     if self.scout is not None and conversation is not None and self.scout.hidden(conversation):
                         self.scout_hits += 1
@@ -1172,7 +1257,10 @@ class _PageFill:
             try:
                 for doc in budgeted_stream_iter(scout_ref.start_after(self.last_doc).limit(batch_limit), self.budget):
                     fetched += 1
-                    if self.scout.hidden(doc.to_dict() or {}):
+                    hidden = self.scout.hidden(doc.to_dict() or {})
+                    if self.consume is not None:
+                        self.budget.check()
+                    if hidden:
                         self.consumed += 1
                         self.last_doc = doc
                         self.skipped += 1
@@ -1182,17 +1270,17 @@ class _PageFill:
                         continue
                     if rewind is None:
                         rewind = (self.consumed, self.last_doc)
+                    pending.append((doc, self.consumed, self.last_doc))
                     self.consumed += 1
                     self.last_doc = doc
-                    pending.append(doc)
                     if len(self.rows) + len(pending) >= self.limit:
                         stop = True
                         break
-                self._hydrate(pending)
             except ListReadBudgetExhausted:
                 if rewind is not None:
                     self.consumed, self.last_doc = rewind
                 raise
+            self._hydrate(pending)
             if len(self.rows) >= self.limit or self.skipped >= self.cap:
                 # A full page, or the hidden-row cap: more may follow.
                 self.has_more = True
@@ -1205,17 +1293,32 @@ class _PageFill:
     def _hydrate(self, pending):
         if not pending:
             return
-        snapshots = {
-            snapshot.id: snapshot
-            for snapshot in budgeted_get_all(
-                db, [doc.reference for doc in pending], self.budget, field_paths=self.scout.hydrate_fields
-            )
-        }
+        try:
+            snapshots = {
+                snapshot.id: snapshot
+                for snapshot in budgeted_get_all(
+                    db, [doc.reference for doc, _, _ in pending], self.budget, field_paths=self.scout.hydrate_fields
+                )
+            }
+        except ListReadBudgetExhausted:
+            _, self.consumed, self.last_doc = pending[0]
+            raise
         self.hydrated += len(pending)
-        for doc in pending:
-            snapshot = snapshots.get(doc.id)
-            conversation = document_data_with_revision(snapshot) if snapshot is not None else None
-            if conversation is None or not self.visible(conversation):
+        for doc, preceding_count, preceding_doc in pending:
+            try:
+                if self.consume is not None:
+                    self.budget.check()
+                snapshot = snapshots.get(doc.id)
+                conversation = document_data_with_revision(snapshot) if snapshot is not None else None
+                visible = conversation is not None and self.visible(conversation)
+                if self.consume is not None:
+                    self.budget.check()
+                    if visible:
+                        self.consume(conversation, doc, preceding_count + 1, self.skipped)
+            except ListReadBudgetExhausted:
+                self.consumed, self.last_doc = preceding_count, preceding_doc
+                raise
+            if not visible:
                 self.skipped += 1
                 continue
             self.rows.append(conversation)
@@ -1268,6 +1371,7 @@ def _collect_cursor_conversation_page(
     show_held=False,
     report=None,
     scout=None,
+    consume=None,
 ):
     """Bound the scan by page size plus the hidden-row allowance.
 
@@ -1286,6 +1390,7 @@ def _collect_cursor_conversation_page(
             show_held=show_held,
         ),
         scout=scout,
+        consume=consume,
     ).run(conversations_ref.start_after(bookmark).limit(limit), limit)
     if report is not None:
         report.update(storage_rows=fill.consumed, has_more=fill.has_more, hidden_rows=fill.skipped)
@@ -1310,6 +1415,8 @@ def _collect_visible_conversation_page(
     capture_only: bool = False,
     show_held: bool = False,
     hydrate_fields: Optional[List[str]] = None,
+    indexed_home: bool = False,
+    on_prepared=None,
 ) -> List[Dict[str, Any]]:
     """Page visible rows.
 
@@ -1326,12 +1433,13 @@ def _collect_visible_conversation_page(
     hidden run can cut a page short while more visible rows remain behind it.
     With the cursor lever on it also receives ``next_cursor``.
     """
-    cursor_enabled = _conversation_list_cursor_enabled(uid)
-    scope = (
-        query_scope(dict(uid=uid, sort_field=sort_field, include_discarded=include_discarded, **(cursor_filters or {})))
-        if cursor_enabled
-        else None
-    )
+    cursor_enabled = indexed_home or _conversation_list_cursor_enabled(uid)
+    scope = None
+    if cursor_enabled:
+        filters = dict(uid=uid, sort_field=sort_field, include_discarded=include_discarded, **(cursor_filters or {}))
+        if indexed_home:
+            filters[home_visibility_index.FIELD] = True
+        scope = query_scope(filters)
     visible = _visibility(
         include_discarded=include_discarded,
         presentation=presentation,
@@ -1368,6 +1476,24 @@ def _collect_visible_conversation_page(
                     logger.warning('conversation_list_cursor: ordering key unavailable; next cursor omitted')
         return rows
 
+    def consume(row, doc, storage_rows, hidden_rows):
+        budget.check()
+        try:
+            prepared = prepare_conversation_for_read(row, uid, read_budget=budget)
+        except ListReadBudgetExhausted as error:
+            budget.mark_exhausted(error.reason)
+            raise
+        budget.check()
+        checkpoint = dict(storage_rows=storage_rows, has_more=True, hidden_rows=hidden_rows)
+        if cursor_enabled:
+            try:
+                checkpoint['next_cursor'] = encode_cursor(row.get(sort_field), doc.id, scope)
+            except (ValueError, TypeError, AttributeError):
+                pass
+        on_prepared(prepared, checkpoint)
+
+    consume_row = consume if on_prepared is not None else None
+
     if cursor_enabled and cursor is not None:
         try:
             stamp, doc_id = decode_cursor(cursor, scope)
@@ -1398,6 +1524,7 @@ def _collect_visible_conversation_page(
                 show_held=show_held,
                 bookmark=BookmarkDict({sort_field: stamp, '__name__': doc_id}),
                 scout=scout,
+                consume=consume_row,
             )
             return finish(rows, last_doc, **report)
 
@@ -1406,22 +1533,39 @@ def _collect_visible_conversation_page(
         conversations: List[Dict[str, Any]] = []
         last_doc = None
         has_more = False
+        unconsumed_row_pending = False
         try:
             for doc in budgeted_stream_iter(conversations_ref, budget):
-                last_doc = doc
-                conversation = document_data_with_revision(doc)
-                if conversation is None or not visible(conversation):
-                    continue
-                if skipped_visible < offset:
-                    skipped_visible += 1
-                    continue
-                conversations.append(conversation)
-                if len(conversations) >= limit:
-                    has_more = True
-                    break
+                try:
+                    conversation = document_data_with_revision(doc)
+                    is_visible = conversation is not None and visible(conversation)
+                    if consume_row is not None:
+                        budget.check()
+                    if not is_visible:
+                        last_doc = doc
+                        continue
+                    if skipped_visible < offset:
+                        skipped_visible += 1
+                        last_doc = doc
+                        continue
+                    if consume_row is not None:
+                        consume_row(conversation, doc, len(conversations) + 1, 0)
+                    last_doc = doc
+                    conversations.append(conversation)
+                    if len(conversations) >= limit:
+                        has_more = True
+                        break
+                except ListReadBudgetExhausted:
+                    # Preparation can fail after the query yielded a row. Leave
+                    # its checkpoint untouched so the caller can retry this
+                    # page at the same visible offset.
+                    unconsumed_row_pending = True
+                    raise
         except ListReadBudgetExhausted:
-            # An empty page advances nothing, so saying more would invite the same request again.
-            has_more = bool(conversations)
+            # If a row was fetched but not prepared, the same offset is retryable.
+            # The client marks an empty truncated page as failed so load-more
+            # waits for an explicit retry instead of requesting this offset in a loop.
+            has_more = bool(conversations) or unconsumed_row_pending
         # This scan's offset counts visible rows, so the advance is the page size.
         return finish(conversations, last_doc, storage_rows=len(conversations), has_more=has_more)
 
@@ -1432,9 +1576,9 @@ def _collect_visible_conversation_page(
             # Nothing was read, so there is no position to resume from; a retry
             # would pay the same charge and stop here again.
             return finish([], None, storage_rows=0, has_more=False)
-    fill = _PageFill(conversations_ref, limit=limit, budget=budget, visible=visible, scout=scout).run(
-        conversations_ref.limit(limit).offset(offset), limit
-    )
+    fill = _PageFill(
+        conversations_ref, limit=limit, budget=budget, visible=visible, scout=scout, consume=consume_row
+    ).run(conversations_ref.limit(limit).offset(offset), limit)
     return finish(
         fill.rows, fill.last_doc, storage_rows=fill.consumed, has_more=fill.has_more, hidden_rows=fill.skipped
     )
@@ -1474,6 +1618,7 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
     summary_changed = False
     ledger_stages: tuple[str, ...] = ()
     source_revision = 0
+    settle_enabled = terminal_settled.serving(uid)
 
     @firestore.transactional
     def _write_processing_result(transaction):
@@ -1557,7 +1702,8 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
             summary_changed = processing_backlog.stage_transition(
                 transaction, uid, conversation_data['id'], existing, write_data, firestore_client=db
             )
-            transaction.set(conversation_ref, write_data, merge=True)
+            terminal_settled.stamp(existing, write_data, now=datetime.now(timezone.utc), enabled=settle_enabled)
+            transaction.set(conversation_ref, home_visibility_index.stamp(write_data, existing), merge=True)
             return
 
         write_data.setdefault('has_photos', False)
@@ -1572,7 +1718,8 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
         summary_changed = processing_backlog.stage_transition(
             transaction, uid, conversation_data['id'], {}, write_data, firestore_client=db
         )
-        transaction.set(conversation_ref, with_creation_scope_index(write_data))
+        terminal_settled.stamp({}, write_data, now=datetime.now(timezone.utc), enabled=settle_enabled)
+        transaction.set(conversation_ref, home_visibility_index.stamp(with_creation_scope_index(write_data)))
 
     run_preloaded_transactional(db, _write_processing_result)
     if ledger_stages:
@@ -1666,6 +1813,8 @@ def persist_processing_result_with_lifecycle(
     existing row onto ``completed``. It must not raise; the persist outcome is
     independent of observers.
     """
+    from database.conversations_v3_fence import permits, wake_repairs
+    from database.conversation_processing_result import stamp_native_visibility, update_fields
     from database.recurring_voice_privacy import filter_processing_write
 
     conversation_data.pop('updated_at', None)
@@ -1686,11 +1835,13 @@ def persist_processing_result_with_lifecycle(
     terminal_refusal = None
     ledger_stages: tuple[str, ...] = ()
     source_revision = 0
-    family_enabled = _terminal_family_serving(uid)
+    family_enabled = terminal_settled.serving(uid)
+    repairs = []
 
     @firestore.transactional
-    def _persist(transaction) -> bool:
+    def _persist(transaction) -> Literal['stored', 'fenced'] | conversations_v3_fence.PersistenceDecline:
         nonlocal stale_sync_revision, first_completed, summary_receipt, summary_changed, notes_refresh_state_write, delivery_outcome, terminal_refusal, ledger_stages, source_revision
+        repairs.clear()
         terminal_refusal = None
         summary_changed = False
         summary_receipt = None
@@ -1703,33 +1854,35 @@ def persist_processing_result_with_lifecycle(
         evidence_refresh = write_data.pop('_notes_evidence_reprocess', False)
         # Capture-group membership has one writer (database.capture_groups).
         write_data.pop(CAPTURE_GROUP_FIELD, None)
-        from database.conversations_v3_fence import permits
-
-        if not permits(transaction, db, uid, conversation_data['id']):
-            return False
         existing_snapshot = conversation_ref.get(transaction=transaction)
         source_revision = pipeline_ledger.source_revision(existing_snapshot)
+
+        def declined(reason: str, *, transient: bool = False):
+            return conversations_v3_fence.PersistenceDecline(
+                reason, getattr(existing_snapshot, 'update_time', None), transient
+            )
+
         if not getattr(existing_snapshot, 'exists', False):
             # A processor is never an authority to recreate a conversation.
             # Deleting one is a decision its owner made, and a merge write to a
             # missing document would create it, so a late processor could bring
             # back what they removed and emit derived side effects from it.
-            return False
+            return declined('missing')
 
         existing = existing_snapshot.to_dict() or {}
         if not python_owns_finalization(existing):
-            return False
+            return declined('foreign_owner')
         if existing.get('arrival_at'):
             write_data['arrival_at'] = existing['arrival_at']
         if expected_capture_group is not None:
             expected_group_id, expected_group_revision = expected_capture_group
             current_group = existing.get(CAPTURE_GROUP_FIELD) or {}
             if current_group.get('id') != expected_group_id or current_group.get('revision') != expected_group_revision:
-                return False
+                return declined('capture_group_changed')
         if capture_group_notes_refresh is not None:
             group_id, reservation_id = capture_group_notes_refresh
             if expected_capture_group is None or expected_capture_group[0] != group_id:
-                return False
+                return declined('capture_group_reservation')
             notes_refresh_state_write = capture_group_notes.read_success_write(
                 transaction,
                 uid,
@@ -1738,7 +1891,7 @@ def persist_processing_result_with_lifecycle(
                 firestore_client=db,
             )
             if notes_refresh_state_write is None:
-                return False
+                return declined('capture_group_reservation')
         preserve_duplicate_hint(write_data, existing)
         if existing.get('record_lane_owner'):
             write_data['record_lane_owner'] = existing['record_lane_owner']
@@ -1746,13 +1899,18 @@ def persist_processing_result_with_lifecycle(
             write_data['record_audio_partial'] = existing['record_audio_partial']
         else:
             write_data.pop('record_audio_partial', None)
-        if (
-            existing.get('deleted')
-            or summary_delivery.repair_fenced(existing)
-            or summary_delivery.processing_fenced(existing)
-            or (evidence_refresh and effective_user_title(existing.get('user_title')))
-        ):
-            return False
+        if existing.get('deleted'):
+            return declined('deleted')
+        if summary_delivery.repair_fenced(existing):
+            repair = summary_delivery.REPAIR_CONTEXT.get() or {}
+            if existing.get('sync_content_revision') != repair.get('summary_expected_revision'):
+                return declined('repair_superseded')
+            # Repair eligibility can change as another writer settles the row.
+            return declined('repair_ineligible', transient=True)
+        if summary_delivery.processing_fenced(existing):
+            return declined('processing_owner_changed', transient=True)
+        if evidence_refresh and effective_user_title(existing.get('user_title')):
+            return declined('manual_title')
         if smart_merge_refresh is not None:
             expected_revision, expected_owner = smart_merge_refresh
             merge_state = existing.get('smart_merge') or {}
@@ -1764,18 +1922,20 @@ def persist_processing_result_with_lifecycle(
                 or not isinstance(until, datetime)
                 or until <= datetime.now(timezone.utc)
             ):
-                return False
+                return declined('smart_merge_refused', transient=True)
+        if not permits(transaction, db, uid, conversation_data['id'], existing, repairs=repairs):
+            return 'fenced'
         # A processor that read before another sync append cannot replace that
         # transcript or publish a summary derived from an obsolete revision.
         if existing.get('sync_content_revision') is not None and (
             write_data.get('sync_content_revision') != existing['sync_content_revision']
         ):
             stale_sync_revision = True
-            return False
+            return 'fenced'
 
         if not _batch_identity_membership_current(uid, write_data, existing):
             stale_sync_revision = True
-            return False
+            return declined('identity_membership_changed', transient=True)
 
         if write_data.get('discarded') is True and recovery_discard_payload(write_data):
             from utils.conversations.recovery import (
@@ -1928,15 +2088,21 @@ def persist_processing_result_with_lifecycle(
                     'completed_status_regression',
                 )
 
+        else:
+            _settle_discarded_finalization_projection(existing, write_data)
+
         _offload_processing_transcript(uid, write_data, existing)
+        stamp_native_visibility(existing, write_data)
         summary_receipt = summary_delivery.merge_result(existing, write_data, uid)
         ledger_stages = pipeline_ledger.summary_stages(summary_receipt)
         delivery_outcome = summary_terminal_outcome(existing, write_data)
         summary_changed = processing_backlog.stage_transition(
             transaction, uid, conversation_data['id'], existing, write_data, firestore_client=db
         )
+        if any(flag in write_data for flag in home_visibility_index.FLAGS):
+            home_visibility_index.stamp(write_data, existing)
         if family_enabled:
-            transaction.update(conversation_ref, _processing_result_update_fields(write_data))
+            transaction.update(conversation_ref, update_fields(write_data))
         else:
             transaction.set(conversation_ref, write_data, merge=True)
         if notes_refresh_state_write is not None:
@@ -1948,12 +2114,28 @@ def persist_processing_result_with_lifecycle(
             ConversationStatus.completed,
             ConversationStatus.completed.value,
         ) and write_status in (ConversationStatus.completed, ConversationStatus.completed.value)
-        return True
+        return 'stored'
 
+    v3_processing = conversations_v3_fence.current() is not None
     try:
-        persisted = run_preloaded_transactional(db, _persist)
+        if v3_processing:
+            outcome = run_preloaded_transaction_with_contention_retry(db, _persist)
+        else:
+            outcome = run_preloaded_transactional(db, _persist)
     except (transcript_pointer.TranscriptBlobAbsent, transcript_pointer.TranscriptShredded):
         return False
+    if repairs:
+        wake_repairs(uid, repairs)
+        return False
+    if v3_processing:
+        if outcome == 'fenced':
+            raise conversations_v3_fence.ProcessingPersistenceFenced('v3_processing_not_completed')
+        conversations_v3_fence.record_persistence_outcome(
+            uid,
+            conversation_data['id'],
+            outcome if isinstance(outcome, conversations_v3_fence.PersistenceDecline) else None,
+        )
+    persisted = outcome == 'stored'
     if persisted and ledger_stages:
         # After the real commit, in the ledger's own fenced transaction.
         pipeline_ledger.record_summary(
@@ -2005,6 +2187,7 @@ def create_conversation_if_absent_with_lifecycle(uid: str, conversation_data: di
     conversation_ref = user_ref.collection(conversations_collection).document(conversation_data['id'])
     summary_receipt = summary_delivery.creation_result(conversation_data, uid)
     delivery_outcome = summary_terminal_outcome({}, conversation_data)
+    terminal_settled.stamp({}, conversation_data, now=datetime.now(timezone.utc), enabled=terminal_settled.serving(uid))
 
     def stage_create(transaction, data):
         if '_notes_identity' in data:
@@ -2494,6 +2677,9 @@ def get_conversations_without_photos(
     cursor: Optional[str] = None,
     page_envelope: bool = False,
     cursor_page: Optional[Dict[str, Any]] = None,
+    indexed_home: bool = False,
+    metadata_only: bool = False,
+    on_prepared=None,
 ):
     """
     Same as get_conversations but without loading photos.
@@ -2545,6 +2731,8 @@ def get_conversations_without_photos(
         hydrate_fields = sorted(fields)
     if not include_discarded:
         conversations_ref = conversations_ref.where(filter=FieldFilter('discarded', '==', False))
+    if indexed_home:
+        conversations_ref = conversations_ref.where(filter=FieldFilter(home_visibility_index.FIELD, '==', True))
     if sources:
         # Keep the paginated list semantically identical to the count query;
         # see `get_conversations_count` for why a singleton is equality.
@@ -2591,6 +2779,8 @@ def get_conversations_without_photos(
         cursor=cursor,
         cursor_page=cursor_page,
         hydrate_fields=hydrate_fields,
+        indexed_home=indexed_home,
+        on_prepared=on_prepared,
         cursor_filters=dict(
             statuses=statuses,
             sources=sources,
@@ -2740,11 +2930,14 @@ def update_conversation(
         update_data, uid, doc_level, conversation_id=conversation_id, conversation_state=doc_snapshot.to_dict()
     )
     guard_match_score_size(prepared_data, doc_snapshot.to_dict(), getattr(doc_ref, 'path', None))
+    changes_visibility = any(flag in prepared_data for flag in home_visibility_index.FLAGS)
+    if changes_visibility:
+        home_visibility_index.stamp(prepared_data, doc_snapshot.to_dict())
     try:
-        if expected_audio_files is None:
+        if expected_audio_files is None and not changes_visibility:
             doc_ref.update(prepared_data)
         else:
-            # Also fence a writer arriving after the read, including label edits.
+            # Fence the source flags and audio inventory against concurrent updates.
             doc_ref.update(
                 prepared_data, option=get_firestore_client().write_option(last_update_time=doc_snapshot.update_time)
             )
@@ -2925,6 +3118,8 @@ def update_conversation_summary(uid: str, conversation_id: str, app_id: Optional
         'app_result_not_found' if app_id given but no matching apps_results entry,
         'app_result_ambiguous' if multiple entries share that app_id.
     """
+    from database.conversation_processing_result import cleared_native_visibility
+
     user_ref = db.collection('users').document(uid)
     conversation_ref = user_ref.collection(conversations_collection).document(conversation_id)
 
@@ -2942,6 +3137,7 @@ def update_conversation_summary(uid: str, conversation_id: str, app_id: Optional
                     'structured.overview': content,
                     'structured.sections': firestore.DELETE_FIELD,
                     'updated_at': updated_at,
+                    **cleared_native_visibility(doc_snapshot.to_dict() or {}, has_notes=bool(content.strip())),
                 },
             )
             return 'ok'
@@ -3466,16 +3662,6 @@ def _record_terminal_claim_refusal(family: str, reason: str) -> None:
     ).inc()
 
 
-def _terminal_family_serving(uid: str) -> bool:
-    # The on|off operator surface maps on to the shared serve mode. The shared
-    # parser retains its cohort support for a later ramp without changing defaults.
-    from config.refactor_modes import default_on
-
-    return default_on('CONVERSATION_TERMINAL_FAMILY_MODE') and serving_for(
-        'CONVERSATION_TERMINAL_FAMILY_MODE', uid, default='serve'
-    )
-
-
 def _conversation_claim_matches(current, expected_status, expected_fields=None, *, allow_discarded=False):
     if not python_owns_finalization(current):
         return False
@@ -3485,6 +3671,22 @@ def _conversation_claim_matches(current, expected_status, expected_fields=None, 
         (bool(current.get(k)) if isinstance(v, bool) else current.get(k)) != v
         for k, v in (expected_fields or {}).items()
     )
+
+
+def _settle_discarded_finalization_projection(current: Mapping[str, Any], updates: dict) -> None:
+    if (
+        updates.get('status') == ConversationStatus.completed
+        and updates.get('discarded', current.get('discarded')) is True
+        and current.get('finalization_status') in ('queued', 'leased')
+        and updates.get('finalization_status', current.get('finalization_status')) in ('queued', 'leased')
+        and (job_id := current.get('finalization_job_id'))
+        and updates.get('finalization_job_id', job_id) == job_id
+        and updates.get('finalization_revision', current.get('finalization_revision'))
+        == current.get('finalization_revision')
+    ):
+        # A confirmed discard settles the row's capture projection. A separate
+        # worker still owns the bound job and decides its immutable receipt.
+        updates['finalization_status'] = 'completed'
 
 
 def claim_conversation_status_in_txn(
@@ -3519,27 +3721,8 @@ def claim_conversation_status_in_txn(
                 raise ValueError('terminal family requires its claim timestamp')
             updates['terminal_family'] = terminal_family
             updates['terminal_family_at'] = terminal_family_at
+        _settle_discarded_finalization_projection(current, updates)
     return updates
-
-
-def _processing_result_update_fields(data: Mapping[str, Any]) -> dict:
-    """Preserve set(merge=True)'s recursive leaf mask in one update of an existing row.
-
-    Empty maps replace that map; arrays and scalars are leaves. FieldPath quotes
-    literal dotted/backtick keys rather than treating them as update paths.
-    """
-    fields = {}
-
-    def visit(value, path):
-        if isinstance(value, dict) and value:
-            for key, child in value.items():
-                visit(child, (*path, key))
-        else:
-            fields[FieldPath(*path).to_api_repr()] = value
-
-    for key, value in data.items():
-        visit(value, (key,))
-    return fields
 
 
 def claim_conversation_status(
@@ -3582,7 +3765,7 @@ def claim_conversation_status(
             bound_updates = extra_updates_with_bound_client_processing(
                 uid, current, extra_updates, transcript_corrections=corrections
             )
-        family_enabled = _terminal_family_serving(uid)
+        family_enabled = terminal_settled.serving(uid)
         updates = claim_conversation_status_in_txn(
             current,
             expected_status=expected_status.value,

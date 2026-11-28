@@ -1,3 +1,8 @@
+# LIFECYCLE: one-time
+# DELETE-AFTER: https://github.com/BasedHardware/omi/issues/25578
+# RETIRING: legacy sync is dark in production (rollout_cohorts/_ramp legacy_sync=dark);
+# the batch pipeline serves every sync upload. Do not add behaviour or route work here.
+# Deletion is tracked in SCA-2965; tests/unit/test_sync_legacy_import_ratchet.py freezes it.
 """Sync local-files pipeline: decode → VAD → fair-use → STT → conversation merge.
 
 Extracted from routers/sync.py so the router stays thin and utils never imports routers.
@@ -2164,6 +2169,11 @@ def _reprocess_merged_conversations(
             if on_fenced:
                 on_fenced()
             logger.info('event=sync_conversation_reprocess outcome=fenced conversation_id=%s', conversation_id)
+        except SyncAssignmentSuperseded:
+            # User authority refused this conversation's pending bridge. Its
+            # speech already landed; skip only its reprocess and keep the rest
+            # of the batch (and the job) terminal instead of erroring.
+            logger.debug('event=sync_conversation_reprocess outcome=superseded')
         except Exception as e:
             if coalescing or user_selected or is_destructive_operation_in_progress(e):
                 raise

@@ -267,8 +267,6 @@ def with_memory_env(payload: str) -> str:
         {"name": "BATCH_PIPELINE_SHARED_LIVE_ENABLED", "value": "false"},
         {"name": "PLAYBACK_ON_DEMAND_ENABLED", "value": "true"},
         {"name": "REPEAT_WORK_LLM_VERSION", "value": "2026-10-16-v1"},
-        {"name": "SYNC_POLL_BACKOFF_ENABLED", "value": "false"},
-        {"name": "SYNC_POLL_BACKOFF_PERCENT", "value": "0"},
         {"name": "SYNC_RECORD_COVERAGE_WAIT_MEMO", "value": "true"},
         {"name": "SYNC_RECORD_WAIT_MEMO_FIRST", "value": "true"},
         {"name": "SYNC_RECORD_DECODE_FAILURE_MEMO", "value": "true"},
@@ -544,7 +542,7 @@ def with_conversations_v3_env(payload: str) -> str:
     for service in ('backend', 'backend-sync', 'backend-integration'):
         payload = re.sub(
             rf'("{service}":\s*\{{.*?"env":\s*\[)',
-            r'\1\n        {"name": "CONVERSATIONS_V3_STAGE", "value": "beta"},'
+            r'\1\n        {"name": "CONVERSATIONS_V3_STAGE", "value": "all"},'
             r'\n        {"name": "CONVERSATIONS_V3_FIRST_APP_BUILD", "value": ""},'
             r'\n        {"name": "CONVERSATIONS_V3_TASKS_QUEUE", "value": "conversations-v3"},'
             r'\n        {"name": "CONVERSATIONS_V3_BACKFILL_QUEUE", "value": "conversations-v3-backfill"},',
@@ -678,7 +676,7 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
     )
     payload = re.sub(
         r'("backend(?:-sync|-sync-backfill|-integration)?":\s*\{.*?"env":\s*\[)',
-        r'\1\n        {"name": "CAPTURE_GROUP_CONTAINMENT_MODE", "value": "shadow"},',
+        r'\1\n        {"name": "CAPTURE_GROUP_CONTAINMENT_MODE", "value": "off"},',
         payload,
         flags=re.DOTALL,
     )
@@ -1143,6 +1141,32 @@ def test_gke_config_map_contract_rejects_missing_config_map(tmp_path):
             'gke/backend-listen',
             "env FAKE_RUNTIME_CONFIG must come from ConfigMap 'test-omi-backend-config'",
         )
+    ]
+
+
+def test_selected_release_reads_the_admitted_listen_chart(tmp_path):
+    validator = load_validator()
+    manifest = validator._load_yaml(validator.DEFAULT_MANIFEST)
+    prod = manifest['environments']['prod']
+    bindings = prod['gke']['backend-listen']
+    values_relative = Path(bindings['values_file'])
+    current_values = validator._load_yaml(validator.ROOT / values_relative)
+    # An older admitted source still binds this key through envFrom. The
+    # control's newer chart has moved it to a direct secret reference.
+    env_name = 'FIREBASE_SERVICE_ACCOUNT_JSON'
+    values = copy.deepcopy(current_values)
+    values['env'] = [entry for entry in values.get('env', []) if entry.get('name') != env_name]
+    values.setdefault('envFrom', []).append({'configMapRef': {'name': 'legacy-config'}})
+    bindings['env'][env_name] = {'config_map': {'name': 'legacy-config'}}
+    config = {'gke': {'backend-listen': bindings}}
+    admitted_chart = tmp_path / values_relative
+    admitted_chart.parent.mkdir(parents=True)
+    write_yaml(admitted_chart, values)
+
+    control_errors = validator._validate_gke(config, strict_provisional=False)
+    assert any(env_name in error.message for error in control_errors)
+    assert validator._validate_gke(config, strict_provisional=False, chart_root=tmp_path) == [
+        error for error in control_errors if env_name not in error.message
     ]
 
 
@@ -3837,6 +3861,8 @@ def read_lever_sources():
 def test_generated_read_lever_manifest_is_current_and_records_unresolved_sources():
     generated = read_lever_manifest.build_manifest()
     assert json.loads(read_lever_manifest.OUTPUT.read_text()) == generated
+    assert read_lever_manifest.DEFAULT_PERCENTAGES['bpp_late_erasure_execute'] == 0
+    assert all(surface['effective']['bpp_late_erasure_execute'] == 0 for surface in generated['surfaces'].values())
     notes = '\n'.join(generated['notes'])
     assert 'RESOLVED: prod chart-vs-CR batch_timeliness_leader is 100' in notes
     assert 'UNRESOLVED: README-vs-base triple' in notes
@@ -4208,6 +4234,19 @@ def test_record_close_notify_bound_on_all_listener_hosts(environment):
             _assert_record_close_listener_bindings(missing)
 
 
+@pytest.fixture(scope='module')
+def listener_close_runtime_yaml():
+    validator = load_validator()
+    parsed = {validator.DEFAULT_MANIFEST: validator._load_yaml(validator.DEFAULT_MANIFEST)}
+
+    def load(path):
+        if path not in parsed:
+            parsed[path] = validator._load_yaml(path)
+        return copy.deepcopy(parsed[path])
+
+    return load
+
+
 @pytest.mark.parametrize(
     'key,value',
     [
@@ -4217,8 +4256,13 @@ def test_record_close_notify_bound_on_all_listener_hosts(environment):
         ('PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S', ''),
     ],
 )
-def test_cloud_run_runtime_rejects_missing_listener_close_binding(tmp_path, key, value):
+def test_cloud_run_runtime_rejects_missing_listener_close_binding(
+    tmp_path, monkeypatch, listener_close_runtime_yaml, key, value
+):
     validator = load_validator()
+    # Each case mutates the rendered JSON. Reuse the parsed YAML inputs to
+    # exercise all missing bindings without repeatedly parsing the fleet manifest.
+    monkeypatch.setattr(manifest_validation, '_load_yaml', listener_close_runtime_yaml)
     payload = with_cloud_run_oauth_secrets(_MISSING_GATEWAY_CLOUD_RUN_STATE)
     payload = payload.replace(json.dumps({'name': key, 'value': value}) + ',', '')
     path = tmp_path / 'missing-close-switch.json'
