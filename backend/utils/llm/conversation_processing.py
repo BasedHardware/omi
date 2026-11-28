@@ -774,6 +774,9 @@ Task: {app.memory_prompt}'''
             'conv_app_result',
             cache_key=prefix_cache_key(APP_RESULT_CACHE_NAMESPACE, instructions) if cache_enabled else None,
             prompt_cache_options=GPT56_EXPLICIT_CACHE_OPTIONS if explicit_cache_enabled else None,
+            # Bound the app call by the caller's request budget so a slow template cannot
+            # push the answer past the client's own deadline.
+            request_timeout=capped_deadline_seconds(CONVERSATION_STRUCTURE_TIMEOUT_SECONDS),
         )
         response = model.invoke(
             [
@@ -803,7 +806,13 @@ Task: {app.memory_prompt}'''
     # gateway-on requests never fall back to a legacy implicit routing key.
     cache_key = marked_key or (None if gateway_mode_enabled else 'omi-app-result')
     cache_options = GPT56_EXPLICIT_CACHE_OPTIONS if explicit_cache_enabled and not has_byok_keys() else None
-    app_result_llm = get_llm('conv_app_result', cache_key=cache_key, prompt_cache_options=cache_options)
+    app_result_llm = get_llm(
+        'conv_app_result',
+        cache_key=cache_key,
+        prompt_cache_options=cache_options,
+        # Same request-budget cap as the explicit-prefix branch above.
+        request_timeout=capped_deadline_seconds(CONVERSATION_STRUCTURE_TIMEOUT_SECONDS),
+    )
     response = app_result_llm.invoke(marked_messages or prompt)
     content = strip_speaker_placeholders(_content_str(response).replace('```json', '').replace('```', ''))
     return content

@@ -27,6 +27,11 @@ from utils.llm.gateway_error_contract import (
     RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL,
     RETRYABLE_PROVIDER_FAILURE_SWITCH,
 )
+from utils.other.request_deadline import (
+    REPROCESS_REQUEST_BUDGET_SECONDS,
+    RequestDeadlineExceeded,
+    request_deadline_remaining_seconds,
+)
 
 
 def _conversation():
@@ -193,4 +198,67 @@ def test_the_kill_switch_restores_the_generic_500(reprocess_refusal, monkeypatch
 
     assert raised.value.status_code == 500
     assert raised.value.detail == GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL
+    assert reprocess_refusal == ['failed']
+
+
+# ---------------------------------------------------------------------------
+# The 180 s client bound
+# ---------------------------------------------------------------------------
+
+# app/lib/backend/http/api/conversations.dart: reprocessRequestTimeout = 180 s.
+# The route must answer inside that window or the client never receives the
+# typed answer at all (F1, review-20261128t145546-ad0f).
+
+
+def test_the_reprocess_budget_finishes_before_the_mobile_client_stops():
+    assert 0 < REPROCESS_REQUEST_BUDGET_SECONDS <= 170
+    assert REPROCESS_REQUEST_BUDGET_SECONDS < 180
+
+
+def test_the_route_arms_the_budget_around_execute_reprocess(reprocess_refusal, monkeypatch):
+    observed = {}
+
+    def spend(*a, **kw):
+        observed['remaining'] = request_deadline_remaining_seconds()
+        raise RequestDeadlineExceeded('request budget spent before the next step')
+
+    monkeypatch.setattr(conv_router, 'execute_reprocess', spend)
+
+    with pytest.raises(HTTPException) as raised:
+        _call_reprocess()
+
+    assert raised.value.status_code == 503
+    assert raised.value.detail == RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL
+    assert raised.value.detail['code'] == RETRYABLE_CONVERSATION_PROCESSING_ERROR_CODE
+    assert raised.value.headers['Retry-After'] == '2'
+    assert reprocess_refusal == ['failed']
+    assert observed['remaining'] is not None
+    assert 0 < observed['remaining'] <= REPROCESS_REQUEST_BUDGET_SECONDS
+    assert request_deadline_remaining_seconds() is None, 'the route must clear its deadline'
+
+
+def test_a_successful_reprocess_clears_the_deadline(reprocess_refusal, monkeypatch):
+    monkeypatch.setattr(conv_router, 'execute_reprocess', lambda *a, **kw: SimpleNamespace())
+    monkeypatch.setattr(conv_router, '_reprocess_succeeded', lambda result, app_id: True)
+
+    _call_reprocess()
+
+    assert request_deadline_remaining_seconds() is None
+    assert reprocess_refusal == ['succeeded']
+
+
+def test_the_budget_answer_is_not_gated_by_the_provider_retry_switch(reprocess_refusal, monkeypatch):
+    """The request's own deadline is not a provider verdict; answer it either way."""
+    monkeypatch.setenv(RETRYABLE_PROVIDER_FAILURE_SWITCH, 'off')
+    monkeypatch.setattr(
+        conv_router,
+        'execute_reprocess',
+        lambda *a, **kw: (_ for _ in ()).throw(RequestDeadlineExceeded('request budget spent')),
+    )
+
+    with pytest.raises(HTTPException) as raised:
+        _call_reprocess()
+
+    assert raised.value.status_code == 503
+    assert raised.value.detail == RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL
     assert reprocess_refusal == ['failed']

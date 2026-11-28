@@ -24,6 +24,12 @@ from typing import Any, AsyncIterator, Callable, Coroutine, TypeVar
 # error before that is what makes the retry useful. Leave headroom for response
 # serialization and the middleware.
 FROM_SEGMENTS_REQUEST_BUDGET_SECONDS = 25.0
+# A user reprocess runs the whole summary pipeline synchronously, and the mobile
+# client's own request pool gives up at 180 s (``reprocessRequestTimeout`` in
+# app/lib/backend/http/api/conversations.dart). Answer the typed retryable error
+# before that. The headroom covers the failure-settlement write, attention
+# settlement, response serialization and the transport.
+REPROCESS_REQUEST_BUDGET_SECONDS = 165.0
 # A spent budget must still produce a deadline the notes loop accepts (> 0).
 MINIMUM_DEADLINE_SECONDS = 0.05
 

@@ -3322,6 +3322,10 @@ def _process_conversation_steps(
                 record_usage(uid, insights_gained=insights_gained)
 
             yield
+            # A request-scoped budget (from-segments, reprocess) must stop before the
+            # selected app's own call: starting it with a spent budget would answer a
+            # 502 app failure instead of the retryable budget answer.
+            require_request_budget()
             try:
                 trigger_conversation_apps(
                     uid,
