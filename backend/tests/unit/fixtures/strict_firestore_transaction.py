@@ -131,6 +131,8 @@ class StrictFirestoreDocument:
             supported_field_paths = [field for field in field_paths if field != 'recording']
             if supported_field_paths not in (
                 ['deleted'],
+                ['v3_recording_ids'],
+                ['claims', 'deleted_spans', 'deleted', 'is_locked'],
                 [
                     'v3_process_pending',
                     'v3_process_attempts',
@@ -246,7 +248,8 @@ class StrictFirestoreDocument:
                 ],
             ):
                 raise UnsupportedFirestoreOperationError(
-                    "only privacy, folder membership, language, episode visibility and speaker-receipt projections are supported"
+                    "only privacy, folder membership, language, episode visibility and speaker-evidence projections "
+                    "are supported"
                 )
             data = {key: value for key, value in data.items() if key in field_paths}
         return StrictFirestoreSnapshot(data)
