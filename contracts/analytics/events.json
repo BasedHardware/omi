@@ -408,6 +408,35 @@
       "correlation": null
     },
     {
+      "id": "deviceScanEmptyDiagnosis",
+      "wire_name": "Device Scan Empty Diagnosis",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "scanOutcome": {
+          "type": "enum",
+          "wire_name": "scan_outcome",
+          "values": [
+            "not_started",
+            "unfinished",
+            "blocked",
+            "failed",
+            "completed"
+          ]
+        },
+        "peripheralsSeen": {
+          "type": "int",
+          "wire_name": "peripherals_seen"
+        }
+      },
+      "consumers": [
+        "device-scan-empty-diagnosis"
+      ],
+      "correlation": null
+    },
+    {
       "id": "deviceConnectFailureShown",
       "wire_name": "Device Connect Failure Shown",
       "status": "active",

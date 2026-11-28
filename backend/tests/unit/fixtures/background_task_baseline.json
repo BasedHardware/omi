@@ -323,20 +323,6 @@
       "why": "pre-existing; unreviewed"
     },
     {
-      "path": "utils/retrieval/rag.py",
-      "function": "retrieve_memories_for_topics",
-      "kind": "executor.submit",
-      "count": 2,
-      "why": "parallel fan-out whose futures are gathered by the caller"
-    },
-    {
-      "path": "utils/retrieval/rag.py",
-      "function": "retrieve_rag_conversation_context",
-      "kind": "executor.submit",
-      "count": 1,
-      "why": "single bounded prefetch submit; result consumed downstream"
-    },
-    {
       "path": "utils/speaker_learning_jobs.py",
       "function": "schedule_person_voice_learning_retry",
       "kind": "start_background_task",

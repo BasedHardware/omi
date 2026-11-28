@@ -59,7 +59,7 @@ def test_lazy_read_is_pure_and_does_not_consult_now():
 def test_boundary_modules_cannot_read_ambient_wall_clock():
     root = Path(__file__).resolve().parents[2]
     files = [
-        'utils/episodes/boundaries.py',
+        'utils/boundary_evidence/boundaries.py',
         'utils/episodes/policy.py',
         'utils/episodes/timeline.py',
         'utils/conversations/recorded_time.py',

@@ -12,7 +12,8 @@ from fastapi.responses import JSONResponse, Response
 from google.cloud import firestore
 
 from config.app_channel import APP_CHANNEL_HEADER
-from config.episodes import client_channel_admitted, home_step_projection_enabled
+from config.episodes import client_channel_admitted
+from config.home import home_step_projection_enabled
 from config.home_processing import ownership_enabled
 from database import processing_attention as store
 from database import sync_jobs

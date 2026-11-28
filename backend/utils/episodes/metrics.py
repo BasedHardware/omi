@@ -28,24 +28,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from prometheus_client import REGISTRY, Counter, Histogram, disable_created_metrics
+from prometheus_client import Counter, Histogram, disable_created_metrics
 
 from config.episodes import EST_INPUT_USD_PER_MTOK, EST_OUTPUT_USD_PER_MTOK
+from utils.metric_collectors import reuse_or_create
 
 # Episode collectors may be imported before the shared backend metrics module
 # in listen/pusher worker startup; keep their exposition contract consistent.
 disable_created_metrics()
-
-
-def reuse_or_create(factory, name: str, documentation: str, labelnames: list[str], **kwargs):
-    """Module-reload-safe collector: reuse only an identical registration, else raise."""
-    registered = getattr(REGISTRY, '_names_to_collectors', {})
-    existing = registered.get(name) if isinstance(registered, Mapping) else None
-    if existing is not None:
-        if type(existing) is not factory or list(getattr(existing, '_labelnames', ())) != list(labelnames):
-            raise ValueError(f'metric {name} already registered with a different shape')
-        return existing
-    return factory(name, documentation, labelnames, **kwargs)
 
 
 EPISODE_HOME_ATTACH_GAP_TOTAL = reuse_or_create(

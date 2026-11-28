@@ -35,6 +35,22 @@ Non-secret keys in `backend/.env.local-dev` are **ignored** — see `make dev-st
 | `bob` | `bob@local.omi.invalid` | `bob-local-password-030` |
 | `local_default_user` | `local_default_user@local.omi.invalid` | `local_default_user-local-password-030` |
 
+### Running on a real iPhone
+
+```bash
+export OMI_DEV_HOST="$(ipconfig getifaddr en0)"   # the phone reaches the stack here
+make dev-up
+cd app && OMI_MOBILE_BUILD_MODE=profile bash setup.sh ios
+```
+
+On macOS `make dev-up` starts OrbStack or Docker Desktop when Docker is installed but not
+running and no native `typesense-server` is available (`OMI_DEV_NO_DOCKER_AUTOSTART=1` turns
+that off). `setup.sh ios` retries a flaky `pod install`, uses this Mac's LAN address when building
+for a physical device without `OMI_DEV_HOST` (only in the build's defines; `app/.dev.env` stays
+loopback), refuses a loopback address for a physical device, and stops before building when the
+stack does not answer at that address (a stack started without `OMI_DEV_HOST` listens on loopback
+only). Onboarding completion is stored server-side, so to test first run again: `make dev-reset-onboarding`, then delete the app from the phone.
+
 ### Useful commands
 
 ```bash
@@ -43,6 +59,8 @@ make dev           # services + auto-seed
 make dev-status    # endpoints, provider mode, seeded users
 make dev-verify    # signed-in check + chat smoke + no aud errors
 make dev-down      # stop harness processes
+make dev-reset-onboarding                  # local-dev sign-in account sees first-run onboarding again
+make dev-reset-onboarding ACCOUNT=<uid>    # same, for another local account
 ```
 
 For perf testing with a release Rust binary: `OMI_DESKTOP_BACKEND_RELEASE=1 make dev`
@@ -50,6 +68,63 @@ For perf testing with a release Rust binary: `OMI_DESKTOP_BACKEND_RELEASE=1 make
 To run the backend with production's service split and settings (batch transcription, task queues, scheduled
 sweeps) for an end-to-end check with a real phone and pendant: `OMI_HARNESS_PROFILE=prod-parity make dev-up`, see
 [`scripts/dev-harness/PROD_PARITY.md`](../../../scripts/dev-harness/PROD_PARITY.md).
+
+### Live transcripts without API keys (`OMI_LOCAL_STT=parakeet`)
+
+Offline mode alone gives a phone or pendant recording no words: the live chain is pinned to Parakeet and there is
+no Parakeet service to reach. With `OMI_LOCAL_STT=parakeet` the harness also starts `local-stt`, production's
+pinned Parakeet checkpoint (`nvidia/parakeet-tdt-0.6b-v3`, the batch worker's revision) on CPU behind the Parakeet
+service's own routes, and points the backend's existing Parakeet clients at it on loopback. No key, no Hugging
+Face token.
+
+```bash
+# once: the model runtime the prod-parity batch worker also uses (1.6 GB; a few minutes on a cold uv cache)
+uv venv backend/.venv-eval --python 3.11
+uv pip install --python backend/.venv-eval/bin/python -r backend/scripts/diarization_eval/requirements-eval.txt
+
+export PROVIDER_MODE=offline OMI_LOCAL_STT=parakeet   # keep both exported for every make dev-* command
+make dev-up
+make dev-listen-probe                    # LibriSpeech clip through /v4/listen as phone-mic PCM16
+make dev-listen-probe ARGS="--codec opus --language multi"   # as the pendant's Opus, app-default language
+```
+
+- **First start** downloads the 2.5 GB checkpoint into the Hugging Face cache (`~/.cache/huggingface`, or
+  `HF_HOME`; about a minute on a fast link). `make dev-up` waits up to 15 minutes for `local-stt` to report
+  ready. Later starts load it in about 15 s. The process holds about 3.7 GB of memory.
+- **What is real:** live `/v4/listen` text for PCM16 and Opus at 16 kHz, in single- and multi-language mode (the
+  checkpoint's 25 languages are admitted; English is what the probe checks). Recorded audio (offline sync,
+  uploads) goes to the same service instead of the offline stub. On an Apple M4, a 5 s utterance decodes in about
+  0.5 s.
+- **What is not:** a segment arrives after the speaker pauses (0.6 s) or after 15 s of continuous speech, not word
+  by word. Every live segment is `SPEAKER_0`. Language detection (`/v2/language`) answers unavailable. Titles,
+  summaries and memories come from the offline LLM fake (or your own `OPENAI_API_KEY` with `PROVIDER_MODE=real`);
+  see [Finished conversations](#finished-conversations-on-the-default-stack).
+- `make dev-listen-probe` exits 0 only when the recording's words come back (recall ≥ 0.8 for the fixture);
+  pass `--wav PATH` for your own 16 kHz mono PCM16 file. `make dev-logs` shows `local-stt.log`, one line per
+  utterance.
+
+### Finished conversations on the default stack
+
+A recording ends the way production ends it: the app's End (`POST /v1/conversations`) and the stream's silence
+timeout both hand the conversation to the finalization queue, and the queue's worker writes the title, summary and
+memories, after which the app lists it as finished. `make dev-up` runs:
+
+- `task-queue`: the local Cloud Tasks stand-in (`dev_harness/local_task_queue.py`, also used by prod-parity). The
+  backend gets production's `LISTEN_FINALIZATION_DISPATCH_MODE=cloud_tasks` bindings, pointed at its own
+  `/v1/conversation-finalization-jobs/run` on loopback, plus production's `OMI_SHAPED_AGENT_MODE=on` and
+  `MEMORY_ENABLED=on`, which the summary and memory steps need.
+- `fake-llm` (offline only): the pipeline lab's schema-driven fake gateway on backend port + 7. Titles and
+  overviews are synthetic text seeded from the transcript. Nothing calls a model vendor.
+
+```bash
+make dev-listen-probe ARGS="--finish end"       # stream the clip, press End, wait for completed + title (~20 s)
+make dev-listen-probe ARGS="--finish silence"   # stream the clip, stay quiet past the 120 s timeout (~2.5 min)
+```
+
+Both exit 0 only when the conversation holding the clip's words is `completed` with a title and an overview, and
+print it in the `finish` field. `task-queue.log` has one `delivered` line per finalization (`retry_in_Ns` when the
+worker failed). A conversation left in progress from before the stack started is picked up by the backend's
+startup reconciliation and finished the same way.
 
 ---
 

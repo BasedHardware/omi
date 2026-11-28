@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 
 from utils.conversations.v3 import policy
+from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH, FINISH_STAMP_FIELD
 from utils.speakers.display import outline_speaker_labels
 
 
@@ -332,6 +333,15 @@ def stretches(
         for row in members
         if row.get('v3_manual_end') and row.get('finished_at') and policy.NATIVE_MANUAL_READY not in row
     }
+    finalization_sources = {
+        utc(row['finished_at']): row['id']
+        for row in members
+        if row.get('v3_manual_end')
+        and row.get('finished_at')
+        and policy.NATIVE_MANUAL_READY not in row
+        and isinstance(stamp := row.get(FINISH_STAMP_FIELD), dict)
+        and stamp.get('path') == FINALIZATION_JOB_PATH
+    }
     # An End also marks the recording it finalized, and that mark sits at the recording's last speech,
     # which can be minutes before the End when later speech travelled in other recordings. With an
     # owner-level cut for the same End, the End time is the cut: the recording's own mark must not cut the
@@ -346,7 +356,10 @@ def stretches(
             if r <= owner_cut + END_CLOCK_SKEW and (earlier is None or r > earlier + END_CLOCK_SKEW)
         ]
         if answering:
-            answered[max(answering)] = owner_cut
+            recording_cut = max(answering)
+            answered[recording_cut] = owner_cut
+            if recording_cut in finalization_sources:
+                finalization_sources.setdefault(owner_cut, finalization_sources[recording_cut])
         earlier = owner_cut
 
     def ends(cut, group, following=None):
@@ -408,6 +421,8 @@ def stretches(
         while cut is not None and cut <= mark['start']:
             if previous and previous['first'] < cut and ends(cut, previous, mark):
                 previous['manual_end'] = True
+                if cut in finalization_sources:
+                    previous.setdefault('_finalization_finish_source', finalization_sources[cut])
             cut = next(cuts, None)
         silence = previous is None
         if previous is not None:
@@ -472,6 +487,7 @@ def stretches(
     while groups and cut is not None and cut <= now:
         if ends(cut, groups[-1]):
             groups[-1]['manual_end'] = True
+            groups[-1]['_finalization_finish_source'] = finalization_sources.get(cut)
             break
         cut = next(cuts, None)
     # The window the held cut will close: the last one, when the awaited speech joins it.

@@ -1261,76 +1261,76 @@ def cancel_subscription_endpoint(
     request: CancelSubscriptionRequest = CancelSubscriptionRequest(),
     uid: str = Depends(auth.get_current_user_uid),
 ):
-    subscription = users_db.get_user_subscription(uid)
+    subscription = users_db.get_user_subscription(uid, read_only=True)
     if subscription.provider == 'play':
         raise HTTPException(status_code=409, detail=play_stripe_guard.PLAY_MANAGED_DETAIL)
     if not subscription.stripe_subscription_id:
         raise HTTPException(status_code=400, detail="No active Stripe subscription found.")
 
+    stripe_status = 'unknown'
     try:
-        # First, check if the subscription is managed by a subscription schedule
-        stripe_sub = stripe.Subscription.retrieve(subscription.stripe_subscription_id)
+        try:
+            stripe_sub = stripe.Subscription.retrieve(subscription.stripe_subscription_id)
+        except stripe.InvalidRequestError as e:
+            if e.code == 'resource_missing' or e.http_status == 404:
+                raise HTTPException(status_code=404, detail="Stripe subscription not found.") from e
+            raise
+
         if prepaid_code_config.is_prepaid_subscription(stripe_sub):
             # Cancelling would move its end to this month's end and lose the prepaid months.
             raise HTTPException(status_code=409, detail=PREPAID_PLAN_DETAIL)
 
-        # Store cancellation reason (a refused cancel records nothing)
+        stripe_status = stripe_sub.get('status') or 'unknown'
+        cancel_at_period_end = True
+        if stripe_status not in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES:
+            customer_id = stripe_sub.get('customer')
+            if not customer_id:
+                raise HTTPException(status_code=400, detail="No customer ID found for subscription.")
+            if stripe_status == 'unknown':
+                raise ValueError('Missing Stripe subscription status')
+
+            schedules = stripe.SubscriptionSchedule.list(customer=customer_id, limit=10)
+            for schedule in schedules.data:
+                if schedule.status in ['active', 'not_started'] and (
+                    getattr(schedule, 'subscription', None) == subscription.stripe_subscription_id
+                ):
+                    # Release the schedule so the subscription can be updated directly.
+                    stripe.SubscriptionSchedule.release(schedule.id)
+                    break
+
+            updated_sub = stripe_utils.cancel_subscription(subscription.stripe_subscription_id)
+            if updated_sub is None:
+                stripe_status = 'canceled'
+            else:
+                stripe_status = updated_sub.status
+                cancel_at_period_end = (
+                    stripe_status in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES or updated_sub.cancel_at_period_end
+                )
+
+        users_db.update_user_subscription(
+            uid, {**subscription.model_dump(), 'cancel_at_period_end': cancel_at_period_end}
+        )
         if request.reason:
             users_db.set_user_cancellation_feedback(uid, request.reason, request.reason_details)
 
-        # Look for active subscription schedules for this customer
-        customer_id = stripe_sub.get('customer')
-        if not customer_id:
-            raise HTTPException(status_code=400, detail="No customer ID found for subscription.")
-
-        schedules = stripe.SubscriptionSchedule.list(customer=customer_id, limit=10)
-
-        # Check if there's an active schedule managing this subscription
-        active_schedule = None
-        for schedule in schedules.data:
-            if schedule.status in ['active', 'not_started']:
-                # Check if this schedule is for the current subscription
-                if hasattr(schedule, 'subscription') and schedule.subscription == subscription.stripe_subscription_id:
-                    active_schedule = schedule
-                    break
-
-        if active_schedule:
-            # Cancel the subscription schedule but let the current subscription continue until period end
-            logger.info(
-                f"Canceling subscription schedule {active_schedule.id} for subscription {subscription.stripe_subscription_id}"
-            )
-            stripe.SubscriptionSchedule.release(active_schedule.id)
-
-            # Also cancel the current subscription at period end
-            stripe.Subscription.modify(subscription.stripe_subscription_id, cancel_at_period_end=True)
-
-            # Update our database to reflect the scheduled cancellation
-            subscription.cancel_at_period_end = True
-            users_db.update_user_subscription(uid, subscription.model_dump())
-
-            return {"status": "ok", "message": "Subscription scheduled for cancellation."}
-        else:
-            # No active schedule, cancel the subscription directly
-            updated_sub = stripe_utils.cancel_subscription(subscription.stripe_subscription_id)
-            if not updated_sub:
-                raise HTTPException(status_code=500, detail="Could not cancel subscription with Stripe.")
-
-            subscription.cancel_at_period_end = updated_sub.cancel_at_period_end
-            users_db.update_user_subscription(uid, subscription.model_dump())
-
-            return {"status": "ok", "message": "Subscription scheduled for cancellation."}
-
+        logger.info('Subscription cancellation recorded: stripe_status=%s', stripe_status)
+        message = (
+            "Subscription already canceled."
+            if stripe_status in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES
+            else "Subscription scheduled for cancellation."
+        )
+        return {"status": "ok", "message": message}
     except HTTPException:
         raise
     except stripe.error.StripeError as e:
-        logger.error(f"Stripe error canceling subscription: {sanitize(str(e))}")
+        logger.error('Error canceling subscription: stripe_status=%s', stripe_status)
         raise HTTPException(
             status_code=500,
             detail=_stripe_client_error_detail(e, "Could not cancel subscription. Please try again."),
-        )
+        ) from e
     except Exception as e:
-        logger.error(f"Error canceling subscription: {e}")
-        raise HTTPException(status_code=500, detail="Could not cancel subscription. Please try again.")
+        logger.error('Error canceling subscription: stripe_status=%s', stripe_status)
+        raise HTTPException(status_code=500, detail="Could not cancel subscription. Please try again.") from e
 
 
 async def _schedule_payment_recovery_notification(

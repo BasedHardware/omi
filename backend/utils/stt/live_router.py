@@ -10,7 +10,12 @@ import time
 from config import live_stt_state
 from config.live_stt_registry import Target, assigned, registry, DEFAULT_IDS, routing_on, window_ja_admits
 from config.parakeet_ja import ja_window_configured
-from config.stt_provider_policy import MODULATE_SUPPORTED_LANGUAGES, PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL
+from config.stt_provider_policy import (
+    MODULATE_SUPPORTED_LANGUAGES,
+    PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL,
+    STTServingSurface,
+    parakeet_model_for_surface,
+)
 from config.live_stt_resilience import escape_best_rate_primary_enabled, escape_excludes_benched_enabled
 from utils.stt.live_gate import GateState, gate_rate
 from utils.stt.live_primary_guard import effective_primary_stages
@@ -64,7 +69,12 @@ def _family_supports(target: Target, language: str, engine_models: dict[str, str
             # The ja pool serves Japanese only, and the session applied the owner
             # ramp when it chose it. Any other required language needs v3 or a vendor.
             return lang == 'ja' and ja_window_configured()
-        model = 'nvidia/parakeet-tdt-0.6b-v3' if engine == 'parakeet-window' else 'nvidia/parakeet-rnnt-1.1b'
+        # The plain slot is served by the policy's streaming model (RNNT in production).
+        model = (
+            'nvidia/parakeet-tdt-0.6b-v3'
+            if engine == 'parakeet-window'
+            else parakeet_model_for_surface(STTServingSurface.STREAMING)
+        )
         return lang in PARAKEET_SUPPORTED_LANGUAGES_BY_MODEL[model]
     if target.family == 'modulate':
         return lang in MODULATE_SUPPORTED_LANGUAGES

@@ -120,6 +120,9 @@ _LOCAL_BACKEND_SECRET_KEYS = {
     # _PROVIDER_SECRET_RE on "SECRET" but is not a provider credential, so offline
     # mode must pass it through rather than refuse it.
     "SCREEN_FRAME_SIGNING_SECRET",
+    # Signs the stack's own task-queue deliveries (dev_harness.local_task_queue);
+    # generated per state root, never a provider credential.
+    "OMI_HARNESS_TASK_QUEUE_SECRET",
 }
 _OFFLINE_PROVIDER_PLACEHOLDERS = {
     "OPENAI_API_KEY": "sk-omi-local-harness-offline-not-real",
