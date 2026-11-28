@@ -123,25 +123,15 @@ class _GlassButtonMenu extends StatelessWidget {
   }
 }
 
-/// How a menu opens and closes. The cards answer the hold at once on a fast curve; the page behind
-/// blurs on its own, slower and even ramp. Blur is seen most at low strength (text is unreadable at
-/// a fifth of the full value), so on the cards' curve the page looked blurred within three frames.
+/// How a menu opens and closes: one clock for the cards and the page behind them.
 abstract final class _MenuMotion {
-  /// The whole opening, which is the blur's ramp; closing runs on the same clock.
-  static const Duration duration = Duration(milliseconds: 350);
+  static const Duration duration = Duration(milliseconds: 250);
 
-  // The cards open in the first 220 ms; everything closes in the last 200 ms of the way back.
-  static const double _cardsEnd = 220 / 350;
-  static const double _closeStart = 150 / 350;
-
-  static Animation<double> cards(Animation<double> route) => CurvedAnimation(
-        parent: route,
-        curve: const Interval(0, _cardsEnd, curve: Curves.easeOutCubic),
-        reverseCurve: const Interval(_closeStart, 1, curve: Curves.easeIn),
-      );
+  static Animation<double> cards(Animation<double> route) =>
+      CurvedAnimation(parent: route, curve: Curves.easeOutCubic, reverseCurve: Curves.easeIn);
 
   static Animation<double> scrim(Animation<double> route) =>
-      CurvedAnimation(parent: route, curve: Curves.linear, reverseCurve: const Interval(_closeStart, 1));
+      CurvedAnimation(parent: route, curve: Curves.easeOut, reverseCurve: Curves.easeIn);
 }
 
 /// The blurred, dimmed page behind a menu; a tap on it closes the menu.
@@ -157,18 +147,17 @@ class _MenuScrim extends StatelessWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () => Navigator.of(context).pop(),
-        child: AnimatedBuilder(
-          animation: animation,
+        // The blur keeps its full strength and fades in. Its strength is not animated: nearly
+        // all of the visible change sits in the first tenth of the range (the text is gone by
+        // 2 of 18), and the engine draws the rest in a few coarse steps, so a strength ramp
+        // shows as a jump on the first frames. Measured on an iPhone 16 Pro, 2026-11-28.
+        child: FadeTransition(
+          opacity: animation,
           // omi-perf-allow: blur-filter -- a transient menu route over a still page, closed by any tap; nothing scrolls under it
-          builder: (context, _) => BackdropFilter(
+          child: BackdropFilter(
             // omi-perf-allow: blur-filter -- same transient menu route
-            filter: ImageFilter.blur(sigmaX: 18 * animation.value, sigmaY: 18 * animation.value),
-            // The dimming settles a little ahead of the blur, so the page darkens without a step.
-            child: ColoredBox(
-              color: Colors.black.withValues(
-                alpha: (dark ? 0.45 : 0.18) * Curves.easeOut.transform(animation.value.clamp(0.0, 1.0)),
-              ),
-            ),
+            filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+            child: ColoredBox(color: Colors.black.withValues(alpha: dark ? 0.45 : 0.18)),
           ),
         ),
       ),

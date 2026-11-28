@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
 
+import 'package:omi/pages/conversation_detail/widgets/conversation_scrolling_header.dart';
 import 'package:omi/backend/http/api/speaker_labels.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
@@ -60,7 +61,13 @@ class LiveTranscriptView extends StatefulWidget {
     this.onDismissItem,
     this.jumpToLatestBottom = 84,
     this.held,
+    this.headerScrolls = false,
   });
+
+  /// Experimental design: the page draws its header over this view
+  /// ([ConversationScrollingHeader]). The live lines leave room for it at the top of their list,
+  /// so it scrolls away with them; every other state holds it in place.
+  final bool headerScrolls;
 
   final String? topConversationId;
   final SpeakerRejectionCall? rejectSpeaker;
@@ -192,7 +199,14 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
                     builder: (context, _) => _quietBehindLine(provider) ?? const SizedBox.shrink(),
                   )
                 : null;
-        return Column(
+        // Only the plain list of live lines scrolls the header away. Anything fixed above the list
+        // (a notice) or another kind of list keeps the header where it is.
+        final linesScroll = widget.headerScrolls &&
+            _showsLivePreview(provider) &&
+            provider.segments.isEmpty &&
+            provider.localSttFailure == null &&
+            !showOnPhoneBanner(transcribingOnPhone: provider.transcribingOnPhone, usage: usage);
+        final view = Column(
           children: [
             const CaptureRecoveryStatus(),
             if (showOnPhoneBanner(transcribingOnPhone: provider.transcribingOnPhone, usage: usage))
@@ -208,7 +222,8 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
             Expanded(
               child: _showsLivePreview(provider)
                   ? _previewBody(provider, transcriptSessionId, transcriptScrollState,
-                      widget.topConversationId ?? provider.topConversationId)
+                      widget.topConversationId ?? provider.topConversationId,
+                      headerInset: linesScroll)
                   : provider.segments.isEmpty && provider.photos.isEmpty && widget.held != null
                       ? getTranscriptWidget(
                           false,
@@ -264,6 +279,8 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
             if (behind != null && decorated) behind,
           ],
         );
+        if (!widget.headerScrolls) return view;
+        return ConversationScrollingHeaderPinned(pinned: !linesScroll, child: view);
       },
     );
   }
@@ -275,11 +292,16 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
     CaptureProvider provider,
     String sessionId,
     TranscriptScrollState scrollState,
-    String? conversationId,
-  ) {
+    String? conversationId, {
+    bool headerInset = false,
+  }) {
     final preview = provider.livePreview!;
     if (provider.segments.isEmpty) {
-      return LivePreviewTranscript(preview: preview, bottomInset: widget.jumpToLatestBottom);
+      return LivePreviewTranscript(
+        preview: preview,
+        bottomInset: widget.jumpToLatestBottom,
+        headerInset: headerInset,
+      );
     }
     return _buildChronologicalTimeline(provider, sessionId, scrollState, conversationId, preview: preview);
   }

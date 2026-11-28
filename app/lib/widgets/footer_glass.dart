@@ -150,11 +150,20 @@ class _FooterBlurSurfaceState extends State<_FooterBlurSurface> {
   /// The surface is on its way between shown-but-unusable and usable: the fill, rim and shadow
   /// take [GlassStyle.dimFade], not the quick press time.
   bool _dimFading = false;
+  bool _wasDimmed = false;
+
+  // The shadow shows through a faded fill as a dark smear, so the two never change together:
+  // becoming usable, the fill fills in first and the shadow follows; fading, the shadow goes first.
+  static const _first = Interval(0, 0.55, curve: Curves.easeOut);
+  static const _second = Interval(0.45, 1, curve: Curves.easeOut);
 
   @override
   void didUpdateWidget(_FooterBlurSurface oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.dimmed != widget.dimmed) _dimFading = true;
+    if (oldWidget.dimmed != widget.dimmed) {
+      _dimFading = true;
+      _wasDimmed = oldWidget.dimmed;
+    }
   }
 
   void _set(bool down) {
@@ -176,6 +185,7 @@ class _FooterBlurSurfaceState extends State<_FooterBlurSurface> {
     final fade = _dimFading ? GlassStyle.dimFade : const Duration(milliseconds: 120);
     final body = AnimatedContainer(
       duration: fade,
+      curve: !_dimFading ? Curves.linear : (_wasDimmed ? _first : _second),
       onEnd: () => _dimFading = false,
       width: widget.circle ? widget.height : null,
       height: widget.height,
@@ -190,6 +200,7 @@ class _FooterBlurSurfaceState extends State<_FooterBlurSurface> {
     );
     final surface = AnimatedContainer(
       duration: fade,
+      curve: !_dimFading ? Curves.linear : (_wasDimmed ? _second : _first),
       decoration: BoxDecoration(borderRadius: radius, boxShadow: [if (!widget.dimmed) shadow]),
       child: ClipRRect(
         borderRadius: radius,

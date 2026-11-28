@@ -50,7 +50,7 @@ class TopBarGlass extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 2),
           child: Row(
             mainAxisSize: MainAxisSize.min,
-            children: [for (final child in children) dimmed ? child : GlassPressItem(child: child)],
+            children: [for (final child in children) GlassPressItem(enabled: !dimmed, child: child)],
           ),
         ),
       ],

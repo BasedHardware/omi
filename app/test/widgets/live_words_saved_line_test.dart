@@ -7,7 +7,8 @@ import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/ui/ui.dart';
 
 // Experimental design: live words are drawn as lines of the saved transcript (the time in the small
-// tertiary label, the words at the transcript's 1.5 line in 80 % ink), not as the lighter preview text.
+// tertiary label, the words at the transcript's 1.5 line). They stay grey however settled the recogniser
+// is: only the stored transcript is drawn in the saved line's ink.
 
 Future<void> _pump(WidgetTester tester, LivePreviewLine line) => tester.pumpWidget(MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -16,7 +17,8 @@ Future<void> _pump(WidgetTester tester, LivePreviewLine line) => tester.pumpWidg
     ));
 
 void main() {
-  testWidgets('a settled live line reads as a saved transcript line: time label, then the words', (tester) async {
+  testWidgets('a settled live line has the saved line layout (time label, then the words) but stays grey',
+      (tester) async {
     final startedAt = DateTime(2026, 11, 28, 11, 54, 28);
     await _pump(
         tester, LivePreviewLine(id: 'a', text: 'We could host it in New York.', isFinal: true, startedAt: startedAt));
@@ -24,7 +26,9 @@ void main() {
     final words = tester.widget<RichText>(find.text('We could host it in New York.', findRichText: true));
     expect(words.text.style!.height, 1.5);
     expect(words.text.style!.fontSize, OmiType.body.fontSize);
-    expect(words.text.style!.color, OmiColors.textPrimary.withValues(alpha: 0.8));
+    // Settled by the recogniser is not stored: still grey, never the saved line's ink.
+    expect(words.text.style!.color, OmiColors.textTertiary);
+    expect(words.text.style!.color, isNot(OmiColors.textPrimary.withValues(alpha: 0.8)));
     // Like the saved line's words, not scaled with the system text size.
     expect(words.textScaler, TextScaler.noScaling);
 
@@ -35,7 +39,7 @@ void main() {
     expect(tester.getTopLeft(find.byWidget(label)).dy, lessThan(tester.getTopLeft(find.byWidget(words)).dy));
   });
 
-  testWidgets('words still being revised stay lighter, and a line with no time has no label', (tester) async {
+  testWidgets('words still being revised are the same grey, and a line with no time has no label', (tester) async {
     await _pump(tester, const LivePreviewLine(id: 'b', text: 'maybe San', isFinal: false));
 
     final words = tester.widget<RichText>(find.text('maybe San', findRichText: true));

@@ -150,7 +150,46 @@ class ConversationDetailPage extends StatefulWidget {
     this.initialSeekStart,
     this.initialSeekEnd,
     this.revealTabs = false,
+    this.primed = false,
+    this.chromeDimmed = false,
   });
+
+  /// Experimental design: Star, the menu and Ask Omi drawn as shown-but-not-usable-yet, the
+  /// Listening layout's look. The page that replaces that layout starts with it; when the caller
+  /// drops it the buttons fade to usable in place.
+  final bool chromeDimmed;
+
+  /// Experimental design: the caller already handed [conversation] to the detail provider
+  /// ([prime]), so the page's first frame is the whole page. Without it the first frame has no
+  /// top bar, header or footer, which shows when the page replaces another layout in place.
+  final bool primed;
+
+  /// Gives the detail provider [conversation] as the open one: what the page does after its first
+  /// frame. Never during a build.
+  static void prime(BuildContext context, ServerConversation conversation) {
+    final provider = context.read<ConversationDetailProvider>();
+    provider.setCachedConversation(conversation);
+    _selectDay(provider, context.read<ConversationProvider>(), conversation);
+    // The title field shows the provider's text: not the one of the conversation opened before.
+    final title = provider.titleController ??= TextEditingController();
+    if (title.text != conversation.structured.title) title.text = conversation.structured.title;
+  }
+
+  /// Points the provider at the day group holding [conversation], or at its own day.
+  static void _selectDay(
+    ConversationDetailProvider provider,
+    ConversationProvider conversations,
+    ServerConversation conversation,
+  ) {
+    final result = conversations.getConversationDateAndIndex(conversation);
+    if (result != null) {
+      final (date, _) = result;
+      provider.updateConversation(conversation.id, date);
+    } else {
+      final effectiveDate = conversation.startedAt ?? conversation.createdAt;
+      provider.selectedDate = conversationLocalDayKey(effectiveDate);
+    }
+  }
 
   /// Experimental design: the Summary / Transcript tabs grow and fade in when the page opens,
   /// for a page that replaces the Listening layout (which has none) in place.
@@ -340,6 +379,8 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   /// The page opened on the transcript only because its Summary tab was hidden.
   bool _summaryWasDefault = false;
 
+  bool get _arrivalDim => widget.chromeDimmed && ExperimentalDesign.enabled;
+
   /// The tab row slides in: the page replaced the Listening layout, or its Summary tab arrived.
   late bool _tabsAnimate = widget.revealTabs;
 
@@ -508,6 +549,8 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     _routeIdentityEpoch = AnalyticsManager.identityEpoch;
     AnalyticsManager.identityChanges.addListener(_onRouteIdentityChanged);
     _detailProvider = context.read<ConversationDetailProvider>();
+    // Primed: the provider already answers with this conversation, so the first frame is the page.
+    _providerInitialized = widget.primed && _detailProvider.conversationOrNull?.id == widget.conversation.id;
     _liveRefresher = LiveConversationRefresher(
         read: () => _detailProvider.conversationOrNull,
         refresh: _detailProvider.refreshConversation,
@@ -556,14 +599,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
       _providerInitialized = true;
 
       // Find the proper date and index for this conversation in the grouped conversations
-      final result = conversationProvider.getConversationDateAndIndex(widget.conversation);
-      if (result != null) {
-        final (date, _) = result;
-        provider.updateConversation(widget.conversation.id, date);
-      } else {
-        final effectiveDate = widget.conversation.startedAt ?? widget.conversation.createdAt;
-        provider.selectedDate = conversationLocalDayKey(effectiveDate);
-      }
+      ConversationDetailPage._selectDay(provider, conversationProvider, widget.conversation);
 
       await provider.initConversation();
       _recordResultViewed(provider, identityEpoch);
@@ -1503,7 +1539,10 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
           !ReliabilityExperiments.enabled('vendor_recognizer_on_opened_app')) {
         return false;
       }
-      final live = context.read<ConversationsV3Provider?>()?.live;
+      final v3 = context.read<ConversationsV3Provider?>();
+      // Experimental design: the conversation whose End is in flight is still this phone's, so its
+      // live words stay until the page closes.
+      final live = v3?.live ?? (ExperimentalDesign.enabled ? v3?.liveOrEnding : null);
       return LiveConversationEndButton.latestSpeechFromThisDevice(current,
           currentLiveId: live?.id, liveCaptureDeviceId: live?.v3?.captureDeviceId);
     }
@@ -1683,7 +1722,20 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
       // The capsule ends on the page's 16pt margin.
       padding: EdgeInsets.only(right: glass ? OmiSpacing.md : OmiSpacing.xxs),
       child: glass
-          ? Center(child: TopBarGlass(children: buttons))
+          ? Center(
+              child: TopBarGlass(
+                dimmed: _arrivalDim,
+                children: [
+                  // A disabled glyph is drawn at 0.38 (OmiIconButton): the same, fading out.
+                  for (final button in buttons)
+                    AnimatedOpacity(
+                      opacity: _arrivalDim ? 0.38 : 1,
+                      duration: GlassStyle.dimFade,
+                      child: IgnorePointer(ignoring: _arrivalDim, child: button),
+                    ),
+                ],
+              ),
+            )
           : Row(mainAxisSize: MainAxisSize.min, children: buttons),
     );
   }
@@ -1990,6 +2042,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                     },
                     mode: ConversationBottomBarMode.detail,
                     onAskOmi: () => _openAskOmi(detailProvider),
+                    askDimmed: _arrivalDim,
                     selectedTab: selectedTab,
                     conversation: conversation,
                     hasSegments: hasBar,

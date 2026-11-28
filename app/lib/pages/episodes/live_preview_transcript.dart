@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import 'package:omi/pages/conversation_detail/widgets/conversation_scrolling_header.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_preview_engine.dart';
@@ -18,33 +19,45 @@ import 'package:omi/utils/l10n_extensions.dart';
 /// setup prompt, with a settings link only where the platform can deep-link to
 /// its speech settings.
 class LivePreviewTranscript extends StatelessWidget {
-  const LivePreviewTranscript({super.key, required this.preview, this.bottomInset = 84});
+  const LivePreviewTranscript({
+    super.key,
+    required this.preview,
+    this.bottomInset = 84,
+    this.headerInset = false,
+  });
 
   final LivePreviewController preview;
+
+  /// The page's header is drawn over this view and scrolls away with the lines
+  /// ([ConversationScrollingHeader]): the list starts below it, and a notice is centred under it.
+  final bool headerInset;
 
   /// Room kept clear below the newest line for the page's floating controls.
   final double bottomInset;
 
   @override
   Widget build(BuildContext context) {
+    final top = headerInset ? ConversationScrollingHeader.insetOf(context) : 0.0;
+    Widget under(Widget notice) => top == 0 ? notice : Padding(padding: EdgeInsets.only(top: top), child: notice);
     return ListenableBuilder(
       listenable: preview,
       builder: (context, _) => switch (preview.phase) {
-        LivePreviewPhase.unavailable => _NoEngine(reason: preview.selected?.reason),
-        LivePreviewPhase.starting => _Waiting(text: context.l10n.livePreviewStarting),
+        LivePreviewPhase.unavailable => under(_NoEngine(reason: preview.selected?.reason)),
+        LivePreviewPhase.starting => under(_Waiting(text: context.l10n.livePreviewStarting)),
         _ => preview.lines.isEmpty
-            ? _Waiting(text: context.l10n.livePreviewListening, spinner: false)
-            : _Lines(lines: preview.lines, bottomInset: bottomInset),
+            ? under(_Waiting(text: context.l10n.livePreviewListening, spinner: false))
+            : _Lines(lines: preview.lines, bottomInset: bottomInset, topInset: top),
       },
     );
   }
 }
 
 class _Lines extends StatefulWidget {
-  const _Lines({required this.lines, required this.bottomInset});
+  const _Lines({required this.lines, required this.bottomInset, this.topInset = 0});
 
   final List<LivePreviewLine> lines;
   final double bottomInset;
+  final double topInset;
 
   @override
   State<_Lines> createState() => _LinesState();
@@ -85,7 +98,7 @@ class _LinesState extends State<_Lines> {
     final lines = widget.lines;
     return ListView.builder(
       controller: _scroll,
-      padding: EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.md,
+      padding: EdgeInsets.fromLTRB(OmiSpacing.md, widget.topInset + OmiSpacing.xs, OmiSpacing.md,
           MediaQuery.paddingOf(context).bottom + widget.bottomInset + OmiSpacing.md),
       itemCount: lines.length,
       itemBuilder: (context, index) {
@@ -187,9 +200,12 @@ class _NoEngine extends StatelessWidget {
 
 /// Experimental design: a line of live words drawn as a line of a saved conversation's transcript
 /// (`TranscriptWidget`'s detail line): when it was said in the 13 pt tertiary label, then the words
-/// at 17 pt on a 1.5 line in 80 % ink, 20 between lines. Live words carry no speaker, so the label
-/// is the time alone, shown where the minute changes (a saved line likewise labels only the start
-/// of a turn). Words the recogniser may still revise stay in the tertiary ink.
+/// at 17 pt on a 1.5 line, 20 between lines. Live words carry no speaker, so the label is the time
+/// alone, shown where the minute changes (a saved line likewise labels only the start of a turn).
+///
+/// The ink says where the words come from, not how sure the recogniser is: every live word (the
+/// phone's recogniser or the display stream, settled or still being revised) is grey, and only the
+/// stored transcript, which replaces these lines, is drawn in the saved line's ink.
 class LiveWordsSavedLine extends StatelessWidget {
   const LiveWordsSavedLine({super.key, required this.line, this.horizontalInset = 0, this.showTime = true});
 
@@ -234,7 +250,7 @@ class LiveWordsSavedLine extends StatelessWidget {
             text: TextSpan(
               text: line.text,
               style: OmiType.body.copyWith(
-                color: line.isFinal ? OmiColors.textPrimary.withValues(alpha: 0.8) : OmiColors.textTertiary,
+                color: OmiColors.textTertiary,
                 letterSpacing: 0.0,
                 height: 1.5,
               ),
