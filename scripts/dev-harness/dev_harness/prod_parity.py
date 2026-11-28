@@ -117,12 +117,6 @@ INFRASTRUCTURE: tuple[str, ...] = (
 # The staging overlay records them as "prod live-service residue"; they are
 # logic, so the local stack takes them.
 LIVE_RESIDUE = ("SUBSCRIPTION_LAUNCH_DATE", "SYNC_DISPATCH_MODE", "ACCOUNT_DELETION_DISPATCH_MODE")
-# Operated on the live services and declared in no tracked file. Production's
-# value is inferred, and each inference is stated here. Empty since #26632 moved
-# BATCH_PIPELINE_RECORD_PROTOCOL_READY into the tracked overlay (backend, backend-sync and
-# backend-sync-backfill only); inferring it here also set it on backend-listen, which
-# production does not.
-OPERATED_OUTSIDE_GIT: dict[str, str] = {}
 
 BLACKHOLE = "http://127.0.0.1:9"
 # The diarizer's speaker-embedding route. The stack serves it on CPU when the model
@@ -405,9 +399,6 @@ def compose(repo_root: Path, topology: Topology) -> dict[str, dict[str, str]]:
             # resolution only fills what production binds from a secret.
             if name in prod.bound or (not live and (is_infrastructure(name) or name in LIVE_RESIDUE)):
                 env[name] = buckets.get(name, value) if name.startswith("BUCKET_") and value else value
-        if not live:
-            for name, value in OPERATED_OUTSIDE_GIT.items():
-                env.setdefault(name, value)
         out[service] = localized(env, topology)
     # 3. Infrastructure a service binds from a config map or secret that the tracked
     #    files do not resolve for it (listen and pusher are outside the staging
@@ -527,8 +518,6 @@ def logic_differences(repo_root: Path, composed: Mapping[str, Mapping[str, str]]
                 problems.append((service, name, "differs from production"))
         for name in env:
             if is_infrastructure(name) or name in prod or name in LIVE_RESIDUE or name in declared[service].bound:
-                continue
-            if name in OPERATED_OUTSIDE_GIT and prod_snapshot.active_directory() is None:
                 continue
             problems.append((service, name, "not declared by production"))
     return problems
