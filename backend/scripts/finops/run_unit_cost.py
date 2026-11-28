@@ -125,6 +125,10 @@ def sh(argv: list[str], log: pathlib.Path, label: str, required: bool = True) ->
     return ok
 
 
+# Pulls a spend-only run never makes: they feed only the per-user allocation.
+SPEND_ONLY_SKIP = {"ledger", "users", "balance", "posthog"}
+
+
 def daterange(a: str, b: str) -> list[str]:
     d0, d1 = dt.date.fromisoformat(a), dt.date.fromisoformat(b)
     return [(d0 + dt.timedelta(days=i)).isoformat() for i in range((d1 - d0).days + 1)]
@@ -246,6 +250,13 @@ def main() -> None:
         default="",
         help="comma-separated pulls to skip: gcp,ledger,users,stt,prom,modulate,providers,mercury,stripe,balance,posthog",
     )
+    ap.add_argument(
+        "--spend-only",
+        action="store_true",
+        help="spend ledger only (backfill): pull gcp, stt, prom, modulate, providers, mercury and stripe; "
+        "assemble and load spend_daily and its source tables; no users snapshot, gateway ledger, Firestore, "
+        "PostHog, unit-cost allocation or plan-revenue rows",
+    )
     ap.add_argument("--recon-tolerance-pct", type=float, default=0.5)
     ap.add_argument("--allow-unsettled", action="store_true")
     a = ap.parse_args()
@@ -267,6 +278,8 @@ def main() -> None:
     raw.mkdir(parents=True, exist_ok=True)
     log = run / "pull.log"
     skip = {s.strip() for s in a.skip.split(",") if s.strip()}
+    if a.spend_only:
+        skip |= SPEND_ONLY_SKIP
     t0 = time.time()
 
     if not a.reuse_raw:
@@ -344,6 +357,9 @@ def main() -> None:
     modulate_modelled = raw / "stt_modulate_modelled_daily.json"
     if modulate_modelled.exists() and json.loads(modulate_modelled.read_text()).get("status") == "skipped":
         sys.stderr.write("WARNING: Modulate modelled STT line unavailable; see pull.log\n")
+
+    if a.spend_only:
+        return spend_only(a, raw, derived, run, run_id, start, end, frontier, t0)
 
     cws = a.cohort_window_start
     with open(run / "assembly_output.md", "w") as fh:
@@ -461,6 +477,65 @@ def main() -> None:
         "  gross $/user-day by plan: "
         + ", ".join("%s %.2f" % (k, v[0] / v[1]) for k, v in sorted(by_plan.items(), key=lambda kv: -kv[1][0])[:8])
     )
+    print("  run dir: %s" % run)
+
+
+def spend_only(a, raw, derived, run, run_id, start, end, frontier, t0) -> None:
+    """Assemble and (with --load) load only the spend ledger for start..end."""
+    from assemble_spend_daily import assemble as assemble_spend
+
+    artifact = assemble_spend(raw, derived, start, end, frontier)
+    manifest = {
+        "run_id": run_id,
+        "mode": "spend_only",
+        "window": [start, end],
+        "settled_through": frontier,
+        "computed_at": dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat(),
+        "run_dir": str(run),
+        "gcp_bytes_billed": (
+            json.load(open(raw / "_gcp_pull_stats.json")).get("bytes_billed_total")
+            if (raw / "_gcp_pull_stats.json").exists()
+            else None
+        ),
+        "wall_seconds": round(time.time() - t0, 1),
+    }
+    (run / "run_manifest.json").write_text(json.dumps(manifest, indent=1))
+    loaded = None
+    if a.load:
+        p = subprocess.run(
+            [
+                sys.executable,
+                str(HERE / "load_bigquery.py"),
+                "--derived",
+                str(derived),
+                "--raw",
+                str(raw),
+                "--run-id",
+                run_id,
+                "--settled-through",
+                frontier,
+                "--spend-only",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        sys.stderr.write(p.stderr)
+        if p.returncode != 0:
+            raise SystemExit("BigQuery load failed")
+        loaded = json.loads(p.stdout)
+        manifest["bigquery"] = loaded
+        (run / "run_manifest.json").write_text(json.dumps(manifest, indent=1))
+    by_day = {}
+    for r in artifact["rows"]:
+        d = by_day.setdefault(r["date"], [0.0, 0.0, 0.0])
+        d[0] += r["usd"] if r["in_margin_basis"] else 0.0
+        d[1] += r["usd"] if r["in_all_in"] else 0.0
+        d[2] += r["usd"] if not (r["in_all_in"] or r["in_margin_basis"]) else 0.0
+    print("Omi spend ledger %s..%s  (run %s)  %s" % (start, end, run_id, "LOADED" if loaded else "not loaded"))
+    for day in daterange(start, end):
+        if day in by_day:
+            v, al, memo = by_day[day]
+            print("  %s variable $%-9.2f all-in $%-9.2f memo $%.2f" % (day, v, al, memo))
     print("  run dir: %s" % run)
 
 

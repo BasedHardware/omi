@@ -201,11 +201,53 @@ def test_fee_ready_artifact_covers_every_window_day_including_zero(stripe, tmp_p
     assert artifact["rows"][-1] == {
         "date": "2026-10-17",
         "fee_usd": 0.88,
+        "subscription_fee_usd": 0.0,  # the charge paid no invoice
         "volume_usd": 40.0,
         "transaction_count": 1,
         "foreign_transaction_count": 0,
     }
     assert all(row["fee_usd"] == 0 for row in artifact["rows"][:-1])  # fetched-but-zero days stay explicit
+    assert artifact["split"] == "invoice_charges"
+
+
+def test_subscription_fees_are_invoice_charges_plus_billing_fees(stripe):
+    day = epoch("2026-10-01")
+    sub = dict(txn(day, 300, 10000), source="ch_sub")
+    one_off = dict(txn(day + 1, 200, 8000), source="ch_hw")
+    billing = dict(txn(day + 2, 70, -70, type_="stripe_fee"), description="Billing - Usage Fee (2026-09)")
+    radar = dict(txn(day + 3, 5, -5, type_="stripe_fee"), description="Radar (2026-09)")
+    calls = []
+
+    def get(path, **params):
+        calls.append((path, params))
+        if path == "/invoices":
+            assert params["status"] == "paid" and params["_stripe_version"] == stripe.FEE_STRIPE_VERSION
+            return {"has_more": False, "data": [{"id": "in_1", "charge": "ch_sub"}, {"id": "in_2", "charge": None}]}
+        assert "expand[]" not in params and params["_stripe_version"] == stripe.FEE_STRIPE_VERSION
+        return {"has_more": False, "data": [sub, one_off, billing, radar]}
+
+    rows, split = stripe.split_fees(get, ["2026-10-01"])
+    assert split == "invoice_charges"
+    assert rows[0]["fee_usd"] == 5.75 and rows[0]["subscription_fee_usd"] == 3.7
+    # The invoice window opens a lookback before the fee window (charges retry late).
+    assert calls[0][1]["created[gte]"] == epoch("2026-10-01") - 35 * 86400
+
+
+def test_subscription_split_falls_back_to_expanded_charges_then_unavailable(stripe):
+    day = epoch("2026-10-01")
+    expanded = dict(txn(day, 300, 10000), source={"id": "ch_1", "invoice": "in_1"})
+
+    def denied(path, **params):
+        if path == "/invoices" or ("expand[]" in params and denied.expand_denied):
+            raise urllib.error.HTTPError("u", 403, "b", {}, None)
+        return {"has_more": False, "data": [expanded]}
+
+    denied.expand_denied = False
+    rows, split = stripe.split_fees(denied, ["2026-10-01"])
+    assert split == "expanded_source" and rows[0]["subscription_fee_usd"] == 3.0
+    denied.expand_denied = True
+    rows, split = stripe.split_fees(denied, ["2026-10-01"])
+    assert split == "unavailable" and "subscription_fee_usd" not in rows[0]
 
 
 def test_fee_shape_failure_is_sanitized(stripe):

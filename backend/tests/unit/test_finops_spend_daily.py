@@ -26,9 +26,7 @@ def load(name):
 def modules(monkeypatch):
     monkeypatch.syspath_prepend(str(FINOPS))
     monkeypatch.delenv('FINOPS_AUTH', raising=False)
-    return SimpleNamespace(
-        assemble=load('assemble_spend_daily'), loader=load('load_bigquery'), parity=load('verify_spend_parity')
-    )
+    return SimpleNamespace(assemble=load('assemble_spend_daily'), loader=load('load_bigquery'))
 
 
 def replay(modules, tmp_path):
@@ -47,7 +45,12 @@ def test_projection_flags_cover_entire_taxonomy_and_match_embedded_classes(modul
     for rule in basis['lines'].values():
         assert type(rule['in_all_in']) is bool
         assert type(rule['in_margin_basis']) is bool
-        assert rule['basis_class'] in {'fixed', 'variable', 'excluded'}
+        assert rule['basis_class'] in {'fixed', 'variable', 'memo', 'crosscheck'}
+        # Basis 2026-11-28.1: variable implies all-in; neither flag is a memo line or a cross-check.
+        assert rule['basis_class'] == (
+            'variable' if rule['in_margin_basis'] else 'fixed' if rule['in_all_in'] else rule['basis_class']
+        )
+        assert rule['in_all_in'] or rule['basis_class'] in {'memo', 'crosscheck'}
         if rule['class_rule']:
             assert rule['basis_class'] == basis['line_classes'][rule['class_rule']]['class']
     source = dict(
@@ -58,37 +61,120 @@ def test_projection_flags_cover_entire_taxonomy_and_match_embedded_classes(modul
     )
     assert generator.project(source) == basis  # no KB dependency
     assert generator.project(json.loads(json.dumps(source))) == basis
+    assert basis['version'] == modules.loader.MARGIN_BASIS_VERSION
 
 
-def test_parity_fixture_replays_explicit_components_and_absent_modulate(modules, tmp_path):
+def test_memo_lines_are_exactly_the_ruled_ones(modules):
+    lines = json.loads(modules.assemble.BASIS.read_text())['lines']
+    assert {line for line, rule in lines.items() if rule['basis_class'] == 'crosscheck'} == {'stt_modulate_modelled'}
+    memo = {line for line, rule in lines.items() if not rule['in_all_in']}
+    assert memo == {
+        'gcp_vertex_provisioned_throughput',  # (a)
+        'gcp_dev',
+        'saas_anthropic_seats',  # (b)
+        'xai',  # (c)
+        'replicate',  # (c)
+        'stripe_fees_other',  # (g)
+        'stt_modulate_modelled',  # (f) cross-check
+        'saas_company_overhead',  # ruling 18 class memo
+        'saas_one_time',  # ruling 18
+    }
+    assert {'agent_tooling_claude_code', 'stripe_fees', 'openrouter', 'stt_modulate_cash', 'saas_tooling'}.isdisjoint(
+        lines
+    )
+
+
+def test_fixture_replays_the_2026_11_28_basis(modules, tmp_path):
     artifact = replay(modules, tmp_path)
-    figures = modules.parity.verify(artifact['rows'])
-    assert figures['all_in'] == pytest.approx(3549.2077)
-    assert figures['stt_modulate_modelled_rows'] == 0
     rows = {r['line']: r for r in artifact['rows'] if r['date'] == DAY}
-    assert rows['gcp_vertex_provisioned_throughput']['in_all_in'] is True
-    assert rows['gcp_vertex_provisioned_throughput']['in_margin_basis'] is False
-    assert rows['gcp_dev']['in_all_in'] is False
-    assert rows['gcp_dev']['in_margin_basis'] is False
-    assert rows['stt_modulate_cash']['in_all_in'] is True
-    assert rows['stt_modulate_cash']['in_margin_basis'] is True
-    assert rows['llm_anthropic_api']['usd'] == 0
+    variable = {line: r['usd'] for line, r in rows.items() if r['in_margin_basis']}
+    assert variable == pytest.approx(
+        {
+            'gcp:firestore:usage': 478.10,
+            'gcp_vertex_ai': 22.65,
+            'gcp_gemini_api': 6.45,
+            'llm_openai': 295.68,
+            'llm_anthropic_api': 0,
+            'openrouter_run_rate': 0,
+            'stt_soniox': 8.2477,
+            'stt_modulate_run_rate': 200 / 30,
+            'stripe_fees_subscription': 200.0,
+        }
+    )
+    basis = json.loads(modules.assemble.BASIS.read_text())
+    saas = modules.assemble.saas_split(basis['adjustments']['saas_classes'], DAY, 750.50, 0.0)
+    assert sum(saas.values()) == pytest.approx(750.50)  # the split preserves the SaaS run rate
+    fixed = {line: r['usd'] for line, r in rows.items() if r['in_all_in'] and not r['in_margin_basis']}
+    assert fixed == pytest.approx(
+        {
+            'gcp:app_engine': 0,
+            'gcp:compute_engine': 1202.75,
+            'infra_non_gcp': 3.41,
+            **{k: v for k, v in saas.items() if k not in ('saas_company_overhead', 'saas_one_time')},
+        }
+    )
+    memo = {line: r['usd'] for line, r in rows.items() if not r['in_all_in']}
+    assert memo == pytest.approx(
+        {
+            'gcp_vertex_provisioned_throughput': 299.58,
+            'gcp_dev': 0.31,
+            'stripe_fees_other': 81.84,
+            'saas_anthropic_seats': 0,
+            'xai': 0,
+            'replicate': 0,
+            'saas_company_overhead': saas['saas_company_overhead'],
+            'saas_one_time': saas['saas_one_time'],
+        }
+    )
+    assert saas['saas_company_overhead'] == pytest.approx((750.50 - saas['saas_one_time']) * 0.4853)
+    assert all(r['basis_class'] == 'memo' for r in rows.values() if not r['in_all_in'])
+    assert 'pinecone' not in rows  # no Pinecone invoice in the window: unavailable, never a rate card
     assert rows['llm_anthropic_api']['status'] == 'measured'
-    assert rows['pinecone']['usd'] == 25
-    assert rows['stripe_fees_subscription']['usd'] == pytest.approx(281.84 / 6794.82 * 79768.28 / 30.44)
-    assert rows['stripe_fees_subscription']['in_all_in'] is False
-    assert rows['stripe_fees_subscription']['in_margin_basis'] is True
     detail = json.loads((tmp_path / 'spend_daily_gcp_sku.json').read_text())
     assert sum(r['usd_net'] for r in detail) == pytest.approx(2009.84)
-    assert all(r['basis_version'] == '2026-11-06.1' and r['inputs_settled'] for r in artifact['rows'])
+    assert all(r['basis_version'] == '2026-11-28.1' and r['inputs_settled'] for r in artifact['rows'])
+    assert set(artifact['scopes']) >= {'rate_card', 'stripe_api', 'prometheus', 'mercury', 'billing_export'}
+
+
+def test_gcp_usage_split_is_required_and_must_reconcile(modules, tmp_path):
+    raw = tmp_path / 'raw'
+    shutil.copytree(FIXTURE, raw)
+    (raw / 'gcp_day_margin_class.json').unlink()
+    with pytest.raises(ValueError, match='usage split'):
+        modules.assemble.assemble(raw, tmp_path / 'out', DAY, DAY, DAY)
+    rows = json.loads((FIXTURE / 'gcp_day_margin_class.json').read_text())
+    rows[1]['net'] = '1100'
+    write(raw / 'gcp_day_margin_class.json', rows)
+    with pytest.raises(ValueError, match='usage split 2026-11-04'):
+        modules.assemble.assemble(raw, tmp_path / 'out', DAY, DAY, DAY)
+
+
+@pytest.mark.parametrize(
+    'day,cash,end,expected',
+    [
+        # The covering invoice (next month's Pinecone cash) once it has posted.
+        ('2026-10-15', {'2026-10-02': 924.68, '2026-11-02': 2409.63}, '2026-11-26', 2409.63 / 31),
+        # Until then, the latest invoice over the days of the month it covered.
+        ('2026-11-20', {'2026-10-02': 924.68, '2026-11-02': 2409.63}, '2026-11-26', 2409.63 / 31),
+        ('2026-09-30', {'2026-10-02': 924.68}, '2026-10-20', 924.68 / 30),
+        ('2026-09-30', {}, '2026-10-20', None),
+    ],
+)
+def test_pinecone_is_the_invoice_over_the_days_it_covers(modules, day, cash, end, expected):
+    priced = modules.assemble.pinecone_day(day, cash, end)
+    if expected is None:
+        assert priced is None
+    else:
+        assert priced[0] == pytest.approx(expected)
+        assert ('interim' in priced[1]) == (day >= '2026-11-01')
 
 
 def test_missing_inputs_never_become_zero_and_unsettled_dates_never_publish(modules, tmp_path):
     raw = tmp_path / 'raw'
     raw.mkdir()
     artifact = modules.assemble.assemble(raw, tmp_path / 'out', DAY, '2026-11-05', DAY)
-    assert {r['line'] for r in artifact['rows']} == {'pinecone'}
-    assert {r['date'] for r in artifact['rows']} == {DAY}
+    assert artifact['rows'] == []  # no configured dollars without a source
+    assert artifact['scopes']['rate_card'] == [DAY]  # the retired rate card is still replaced
     write(raw / 'anthropic_cost_daily.json', {'data': []})
     artifact = modules.assemble.assemble(raw, tmp_path / 'out', DAY, DAY, DAY)
     assert next(r['usd'] for r in artifact['rows'] if r['line'] == 'llm_anthropic_api') == 0
@@ -97,7 +183,7 @@ def test_missing_inputs_never_become_zero_and_unsettled_dates_never_publish(modu
     assert not any(r['line'] == 'llm_anthropic_api' for r in artifact['rows'])
 
 
-def test_bucket_mapping_and_modelled_cash_preference_and_tooling_cap(modules, tmp_path):
+def test_modelled_modulate_is_memo_and_no_tooling_cap(modules, tmp_path):
     raw = tmp_path / 'raw'
     shutil.copytree(FIXTURE, raw)
     modulate = load('pull_modulate_modelled')
@@ -127,18 +213,16 @@ def test_bucket_mapping_and_modelled_cash_preference_and_tooling_cap(modules, tm
     artifact = modules.assemble.assemble(raw, tmp_path / 'out', DAY, DAY, DAY)
     rows = {r['line']: r for r in artifact['rows'] if r['date'] == DAY}
     assert rows['stt_modulate_modelled']['usd'] == pytest.approx(0.6)
-    assert rows['stt_modulate_modelled']['in_all_in'] is True
-    assert rows['stt_modulate_modelled']['in_margin_basis'] is False
-    assert rows['stt_modulate_cash']['in_all_in'] is False
-    assert rows['agent_tooling_claude_code']['usd'] == 80
-    assert rows['agent_tooling_claude_code']['in_margin_basis'] is False
+    assert rows['stt_modulate_modelled']['in_all_in'] is False
+    assert rows['stt_modulate_modelled']['basis_class'] == 'crosscheck'
+    assert rows['stt_modulate_run_rate']['usd'] == pytest.approx(200 / 30)  # unchanged by the model
+    assert rows['saas_anthropic_seats']['usd'] == 7000 and rows['saas_anthropic_seats']['in_all_in'] is False
+    assert 'agent_tooling_claude_code' not in rows and 'stt_modulate_cash' not in rows
     assert rows['llm_openai']['usd'] == 295.68  # OpenAI end minus one day
     assert rows['llm_anthropic_api']['date'] == DAY  # Anthropic start
-    with pytest.raises(ValueError, match='must be absent'):
-        modules.parity.verify(artifact['rows'])
 
 
-@pytest.mark.parametrize('vendor', ['anthropic', 'replicate', 'xai', 'openrouter'])
+@pytest.mark.parametrize('vendor', ['anthropic', 'replicate', 'xai', 'openrouter', 'pinecone'])
 def test_split_cash_never_enters_saas_or_all_in_with_retained_history(modules, tmp_path, vendor):
     baseline = replay(modules, tmp_path / 'baseline')
     raw = tmp_path / 'raw'
@@ -156,15 +240,22 @@ def test_split_cash_never_enters_saas_or_all_in_with_retained_history(modules, t
     def totals(artifact):
         rows = [r for r in artifact['rows'] if r['date'] == DAY]
         return (
-            next(r['usd'] for r in rows if r['line'] == 'saas_tooling'),
+            sum(r['usd'] for r in rows if r['line'].startswith('saas_') and r['line'] != 'saas_anthropic_seats'),
             sum(r['usd'] for r in rows if r['in_all_in']),
         )
 
+    # Memo vendors leave all-in untouched; OpenRouter and Pinecone enter all-in only
+    # through their own usage lines (30-day run rate; invoice / days), never via SaaS.
+    own = {'openrouter': ('openrouter_run_rate', 7000 / 30), 'pinecone': ('pinecone', 7000 / 31)}
     offline = modules.assemble.assemble(raw, out, DAY, DAY, DAY)
-    assert totals(offline) == pytest.approx(totals(baseline))
-    line = 'saas_anthropic_seats' if vendor == 'anthropic' else vendor
+    shift = own[vendor][1] if vendor in own else 0
+    assert totals(offline) == pytest.approx((totals(baseline)[0], totals(baseline)[1] + shift))
+    line = own[vendor][0] if vendor in own else 'saas_anthropic_seats' if vendor == 'anthropic' else vendor
     separate = next(r for r in offline['rows'] if r['date'] == DAY and r['line'] == line)
-    assert separate['usd'] == 7000 and separate['in_all_in'] is False
+    if vendor in own:
+        assert separate['usd'] == pytest.approx(shift) and separate['in_margin_basis'] is True
+    else:
+        assert separate['usd'] == 7000 and separate['in_all_in'] is False
 
     # Exercise the real loader path too: a prior annual charge must be filtered
     # before the retained-history rates are written and used for reassembly.
@@ -182,12 +273,14 @@ def test_split_cash_never_enters_saas_or_all_in_with_retained_history(modules, t
     rates = json.loads((out / 'mercury_run_rates.json').read_text())
     assert next(r['amount_usd'] for r in rates['saas'] if r['date'] == DAY) == '750.500000000'
     modules.loader.load_spend_daily(raw, out, 'run', 't', lambda _: None, lambda *a, **kw: 0)
-    assert totals(json.loads((out / 'spend_daily.json').read_text())) == pytest.approx(totals(baseline))
-    if vendor in {'anthropic', 'replicate'}:
+    assert totals(json.loads((out / 'spend_daily.json').read_text())) == pytest.approx(
+        (totals(baseline)[0], totals(baseline)[1] + shift)
+    )
+    if vendor in {'anthropic', 'replicate', 'pinecone'}:
         assert float(next(r['amount_usd'] for r in loaded['mercury_saas_daily'] if r['date'] == DAY)) > 750.5
 
 
-@pytest.mark.parametrize('kind,line', [('saas', 'saas_tooling'), ('infra', 'infra_non_gcp')])
+@pytest.mark.parametrize('kind,line', [('saas', 'saas_product_runtime'), ('infra', 'infra_non_gcp')])
 def test_incomplete_mercury_rate_with_full_coverage_never_publishes(modules, tmp_path, kind, line):
     replay(modules, tmp_path)
     rates = {
@@ -209,8 +302,13 @@ def test_incomplete_mercury_rate_with_full_coverage_never_publishes(modules, tmp
         lambda name, rows, dates, **kw: written.extend(rows) or len(rows),
     )
     assert not any(r.get('line') == line for r in written)
-    other = 'infra_non_gcp' if kind == 'saas' else 'saas_tooling'
-    assert next(r['usd'] for r in written if r.get('line') == other) == 800
+    if kind == 'saas':
+        assert next(r['usd'] for r in written if r.get('line') == 'infra_non_gcp') == 800
+    else:
+        saas = [
+            r['usd'] for r in written if r.get('line', '').startswith('saas_') and r['line'] != 'saas_anthropic_seats'
+        ]
+        assert sum(saas) == pytest.approx(800)
 
 
 def test_source_scoped_replacement_is_idempotent_and_preserves_live_writer(modules, tmp_path):
@@ -231,7 +329,7 @@ def test_source_scoped_replacement_is_idempotent_and_preserves_live_writer(modul
             assert related is None
         assert all(r['source'] == source for r in rows)
         assert "status = 'provisional' AND date < DATE('2026-11-04')" in after_insert
-        assert "model.source = 'prometheus'" in after_insert
+        assert 'UPDATE' not in after_insert  # no cash/model preference in basis 2026-11-28.1
         state[:] = [r for r in state if not (r['date'] in dates and r['source'] == source)] + rows
         calls.append((source, dates))
         return len(rows)
@@ -285,7 +383,8 @@ def test_loader_uses_exact_mercury_rates_with_retained_annual_history(modules, t
     modules.loader.load_spend_daily(
         FIXTURE, tmp_path, 'run', 't', lambda _: None, lambda name, rows, dates, **kw: written.extend(rows) or len(rows)
     )
-    assert next(r['usd'] for r in written if r.get('line') == 'saas_tooling') == 800
+    saas = [r['usd'] for r in written if r.get('line', '').startswith('saas_') and r['line'] != 'saas_anthropic_seats']
+    assert sum(saas) == pytest.approx(800)
     assert next(r['usd'] for r in written if r.get('line') == 'infra_non_gcp') == 4
 
 
@@ -397,17 +496,6 @@ def test_openai_429_retries_only_once_and_honours_retry_after(modules, monkeypat
         provider.openai_costs(DAY, '2026-11-05')
 
 
-def test_parity_rejects_duplicate_keys_missing_lines_and_zero_modulate(modules, tmp_path):
-    rows = [r for r in replay(modules, tmp_path)['rows'] if r['date'] == DAY]
-    with pytest.raises(ValueError, match='duplicate'):
-        modules.parity.verify(rows + [rows[0]])
-    with pytest.raises(ValueError, match='llm_openai'):
-        modules.parity.verify([r for r in rows if r['line'] != 'llm_openai'])
-    bad = dict(rows[0], line='stt_modulate_modelled', source='prometheus', status='estimate', usd=0)
-    with pytest.raises(ValueError, match='must be absent'):
-        modules.parity.verify(rows + [bad])
-
-
 def test_publication_order_keeps_failed_spend_visible_to_gap_fill(modules, monkeypatch, tmp_path):
     loader = modules.loader
     order = []
@@ -428,6 +516,64 @@ def test_publication_order_keeps_failed_spend_visible_to_gap_fill(modules, monke
     )
     loader.main()
     assert order[0] == 'spend' and order[-1] == 'unit_cost_daily'
+
+
+def test_spend_only_load_never_writes_unit_cost_or_plan_revenue(modules, monkeypatch, tmp_path):
+    loader = modules.loader
+    order = []
+    monkeypatch.setattr(loader, 'assert_writer_identity', lambda: 'test-writer')
+    monkeypatch.setattr(loader, 'ensure_dataset', lambda: None)
+    monkeypatch.setattr(loader, 'ensure_table', lambda _: None)
+    monkeypatch.setattr(loader, 'build_rows', lambda *a: pytest.fail('spend-only must not build unit-cost rows'))
+    monkeypatch.setattr(loader.load_mercury, 'load', lambda *a, **kw: order.append('mercury') or {})
+    monkeypatch.setattr(loader, 'load_vendor_balance', lambda *a, **kw: pytest.fail('no vendor balance'))
+    for name in ('load_stripe_fees', 'load_modulate_modelled'):
+        monkeypatch.setattr(loader, name, lambda *a, n=name, **kw: order.append(n) or {})
+    monkeypatch.setattr(loader, 'load_spend_daily', lambda *a: order.append('spend') or {})
+    monkeypatch.setattr(loader, 'load_replace', lambda name, *a, **kw: pytest.fail('wrote %s' % name))
+    write(tmp_path / 'spend_daily.json', {'modelled_window': [DAY], 'rows': []})
+    import sys
+
+    argv = ['load_bigquery.py', '--raw', str(tmp_path), '--derived', str(tmp_path), '--run-id', 'r', '--spend-only']
+    monkeypatch.setattr(sys, 'argv', argv)
+    loader.main()
+    assert order == ['mercury', 'load_stripe_fees', 'load_modulate_modelled', 'spend']
+
+
+def test_margin_daily_view_is_replaced_after_every_spend_load(modules, monkeypatch, tmp_path):
+    loader = modules.loader
+    queries = []
+    monkeypatch.setattr(loader, 'bq', lambda args, stdin=None: queries.append(stdin) or '')
+    loader.ensure_table('margin_daily')
+    sql = queries[0]
+    assert sql.lstrip().startswith('CREATE OR REPLACE VIEW `based-hardware.omi_finops.margin_daily`')
+    assert "basis_version = '2026-11-28.1'" in sql and '/ 30.44' in sql
+    assert "SUM(IF(basis_class = 'memo', usd, 0)) AS memo_usd" in sql  # a cross-check is never cost
+    assert 'SUM(IF(in_margin_basis, usd, 0)) AS variable_usd' in sql
+    assert 'PARTITION BY date, source ORDER BY computed_at DESC, run_id DESC' in sql
+    assert 'IF(usable_7d = 7' in sql
+    replay(modules, tmp_path)
+    ensured = []
+    modules.loader.load_spend_daily(FIXTURE, tmp_path, 'run', 't', ensured.append, lambda *a, **kw: 0)
+    assert ensured[-1] == 'margin_daily'
+
+
+def test_spend_backfill_window_and_cli(modules, monkeypatch):
+    entry = load('cloudrun_entry')
+    today = dt.date(2026, 11, 28)
+    assert entry.spend_window(today, '2026-10-01') == ('2026-10-01', '2026-11-26')
+    with pytest.raises(SystemExit, match='not settled'):
+        entry.spend_window(today, '2026-11-27')
+    import subprocess
+
+    seen = []
+    monkeypatch.setattr(
+        subprocess, 'run', lambda argv, **k: seen.append(argv) or SimpleNamespace(returncode=0, stdout='', stderr='')
+    )
+    assert entry.subprocess_run('2026-11-26', backfill_from='2026-10-01', spend_only=True) == 0
+    assert seen[0][2:] == ['--date', '2026-11-26', '--load', '--backfill-from', '2026-10-01', '--spend-only']
+    runner = load('run_unit_cost')
+    assert {'ledger', 'users', 'balance', 'posthog'} == runner.SPEND_ONLY_SKIP
 
 
 def test_retry_after_survives_provider_subprocess_boundary(modules, monkeypatch):

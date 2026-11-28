@@ -45,6 +45,38 @@ TABLE = "based-hardware.gcp_billing_export.gcp_billing_export_resource_v1_01B287
 MAX_BYTES = 2147483648  # 2 GiB ceiling per query
 
 
+# The margin usage classifier (SCA-5490). A row is variable only when it is a usage SKU of a
+# demand-driven service: Firestore read/write/delete ops, GCS Class A/B ops, the three
+# request-serving Cloud Run services, and CPU/RAM of the audio GKE node pools.
+MARGIN_CLASS_SQL = """
+SELECT DATE(usage_start_time) AS usage_day,
+       IF(project.id = 'based-hardware', 'prod', 'dev') AS project_class,
+       service.description AS service,
+       CASE WHEN service.description IN ('App Engine', 'Cloud Firestore') THEN 'firestore'
+            WHEN service.description = 'Cloud Storage' THEN 'gcs'
+            WHEN service.description = 'Cloud Run' THEN 'cloud_run'
+            WHEN service.description IN ('Compute Engine', 'Kubernetes Engine') THEN 'compute'
+            ELSE 'other' END AS margin_group,
+       CASE WHEN service.description IN ('App Engine', 'Cloud Firestore')
+              THEN REGEXP_CONTAINS(sku.description, r'Read Ops|Entity Writes|Entity Deletes')
+            WHEN service.description = 'Cloud Storage'
+              THEN REGEXP_CONTAINS(sku.description, r'Class A Operations|Class B Operations')
+            WHEN service.description = 'Cloud Run'
+              THEN IFNULL(resource.name, '') IN ('backend', 'backend-integration', 'backend-sync')
+            WHEN service.description IN ('Compute Engine', 'Kubernetes Engine')
+              THEN REGEXP_CONTAINS(IFNULL((SELECT l.value FROM UNNEST(labels) l
+                                           WHERE l.key = 'goog-k8s-node-pool-name' LIMIT 1), ''),
+                                   r'^(batch-pipeline|parakeet|nllb|engine-|diarizer|vad-|backend-listen|pusher)')
+                   AND REGEXP_CONTAINS(sku.description, r'(?i)core|ram')
+                   AND NOT REGEXP_CONTAINS(sku.description, r'(?i)nvidia|gpu')
+            ELSE FALSE END AS usage_variable,
+       ROUND(SUM({net}), 6) AS net
+FROM `{table}`
+{where}
+GROUP BY 1, 2, 3, 4, 5 ORDER BY 1, 2, 3, 4, 5
+"""
+
+
 def one_time_case(events_path: pathlib.Path) -> str:
     """Render the dated one-off rules as leading CASE branches."""
     if not events_path.exists():
@@ -209,6 +241,15 @@ GROUP BY 1,2,3,4 ORDER BY usage_day, net DESC
 """,
         raw / "gcp_day_service_sku.json",
         "service_sku",
+    )
+
+    # Margin usage split (SCA-5490, basis 2026-11-28.1): the usage SKUs of the services that
+    # carry both fixed and variable cost. Same rule as the margin producer's GCP_VAR_SQL;
+    # GPU SKUs stay fixed (the busy share is not in billing).
+    stats["margin_class"] = bq(
+        MARGIN_CLASS_SQL.format(table=TABLE, where=where, net=net),
+        raw / "gcp_day_margin_class.json",
+        "margin_class",
     )
 
     stats["recon"] = bq(
