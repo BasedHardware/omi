@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
 import 'package:provider/provider.dart';
 
@@ -408,6 +409,37 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
           ),
         ),
         titleSpacing: 0,
+        // Star and the menu hold their place from the start, as on the conversation page this page
+        // becomes: faded and without a tap until the server has the conversation they act on.
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: OmiSpacing.md),
+            child: Center(
+              child: TopBarGlass(
+                key: const Key('live_shell_actions'),
+                dimmed: true,
+                children: [
+                  OmiIconButton.filled(
+                    key: const Key('live_shell_star'),
+                    fillColor: Colors.transparent,
+                    icon: const FaIcon(FontAwesomeIcons.star, size: 16),
+                    label: l10n.starConversation,
+                    color: OmiColors.textSecondary,
+                    onPressed: null,
+                  ),
+                  OmiIconButton.filled(
+                    key: const Key('live_shell_more'),
+                    fillColor: Colors.transparent,
+                    icon: const FaIcon(FontAwesomeIcons.ellipsisVertical, size: 16),
+                    label: l10n.moreOptions,
+                    color: OmiColors.textSecondary,
+                    onPressed: null,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
       body: Stack(
         children: [
