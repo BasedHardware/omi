@@ -161,7 +161,6 @@ _SCAN_FILES: tuple[str, ...] = (
     'utils/task_intelligence/backend_capture.py',
     'utils/task_intelligence/contracts.py',
     # Chat RAG / retrieval (explicit, not a tree walk).
-    'utils/retrieval/rag.py',
     'utils/retrieval/hybrid.py',
     'utils/retrieval/agentic.py',
     'utils/retrieval/chat_scope.py',
@@ -550,12 +549,6 @@ PINNED_CONVERSATION_DUMPS: FrozenSet[DumpSite] = frozenset(
         # persisted separately from Conversation.external_data.calendar_meeting_context.
         DumpSite('utils/conversations/process_conversation.py', '_enrich_meeting_context', 'model_dump'),
         DumpSite('utils/conversations/process_conversation.py', 'derived_effects_steps', 'dict'),
-        DumpSite('utils/conversations/process_conversation.py', 'process_user_emotion', 'dict'),
-        DumpSite(
-            'utils/conversations/process_conversation.py',
-            'process_user_expression_measurement_callback',
-            'dict',
-        ),
         DumpSite('routers/conversations.py', 'process_in_progress_conversation', 'model_dump'),
         DumpSite('routers/conversations.py', 'finalize_conversation', 'model_dump'),
         DumpSite('routers/conversations.py', 'link_calendar_event', 'model_dump'),
@@ -1019,7 +1012,6 @@ def test_scan_covers_required_plumbing() -> None:
         'utils/apps.py',
         'utils/app_integrations.py',
         'utils/llm/external_integrations.py',
-        'utils/retrieval/rag.py',
         'utils/llm/goals.py',
         'database/goals.py',
         'database/action_items.py',

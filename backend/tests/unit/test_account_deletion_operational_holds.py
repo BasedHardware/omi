@@ -52,8 +52,8 @@ def approval(blob):
             {
                 'bucket': 'syncing-local',
                 'object_sha256': holds.object_digest(blob.name),
-                'generation': '123',
-                'metageneration': '2',
+                'generation': str(blob.generation),
+                'metageneration': str(blob.metageneration),
             }
         ],
     }
@@ -112,6 +112,7 @@ def release(s):
 
 def test_approved_hold_released_with_cas_and_durable_intent(setup):
     s = setup
+    approved_plan_sha256 = approval(s.blob)['plan_sha256']
     writes = []
     original_set = s.receipt_ref.set.side_effect
     s.receipt_ref.set.side_effect = lambda value: (writes.append(value['state']), original_set(value))
@@ -121,7 +122,7 @@ def test_approved_hold_released_with_cas_and_durable_intent(setup):
     assert writes == ['release_pending', 'patch', 'released']
     assert s.blob.temporary_hold is False
     assert s.receipt['released_metageneration'] == '3'
-    assert s.receipt['plan_sha256'] == approval(s.blob)['plan_sha256']
+    assert s.receipt['plan_sha256'] == approved_plan_sha256
     assert UID not in str(s.receipt)
     assert s.blob.name not in str(s.receipt)
     s.gate.assert_called_with(UID, 'account_deletion', token=f'account-deletion:{UID}', firestore_client=s.client)
@@ -495,6 +496,84 @@ def test_registration_uses_transaction_authority_before_writing():
             'operator-token',
             {**plan_approval, 'approval_ref': 'other'},
         )
+
+
+def test_operator_retry_reuses_the_same_reviewed_plan_for_a_parked_job():
+    from database.account_deletion_policy import blocked_deletion_wipe_can_retry
+
+    client = StrictFirestore()
+    plan_approval = approval(Blob())
+    manifest, _ = holds.shard_release_approval(UID, plan_approval)
+    key = ('account_deletions', UID)
+    client.rows[key] = {
+        'wipe_status': 'blocked_operational_hold',
+        'wipe_job_id': 'opaque-job',
+        'wipe_hold_had_approval': True,
+        'operational_hold_release_approval': manifest,
+    }
+    client.rows[('legal_hold_deletion_gates', UID)] = {
+        'schema_version': 'legal_hold_deletion_gate.v1',
+        'uid': UID,
+        'kind': 'account_deletion',
+        'token': 'operator-token',
+        'state': 'running',
+        'started_at': holds.datetime.now(holds.timezone.utc),
+    }
+    assert not blocked_deletion_wipe_can_retry(client.rows[key])
+    transaction = client.transaction()
+    operator.register_plan(transaction, client, UID, 'opaque-job', 'operator-token', plan_approval, request_retry=True)
+    assert blocked_deletion_wipe_can_retry(client.rows[key])
+    assert client.rows[key]['operational_hold_release_approval'] == manifest
+    assert not transaction.creates
+
+
+def test_new_reviewed_plan_replaces_stale_approval_for_parked_job():
+    from database.account_deletion_policy import blocked_deletion_wipe_can_retry
+
+    client = StrictFirestore()
+    previous_approval = approval(Blob())
+    previous_manifest, previous_shards = holds.shard_release_approval(UID, previous_approval)
+    key = ('account_deletions', UID)
+    client.rows[key] = {
+        'wipe_status': 'blocked_operational_hold',
+        'wipe_job_id': 'opaque-job',
+        'wipe_hold_had_approval': True,
+        'operational_hold_release_approval': previous_manifest,
+    }
+    for prefix, shard in previous_shards.items():
+        client.rows[('account_deletions', UID, holds.OPERATIONAL_HOLD_RELEASE_PLAN_SHARDS, prefix)] = shard
+    client.rows[('legal_hold_deletion_gates', UID)] = {
+        'schema_version': 'legal_hold_deletion_gate.v1',
+        'uid': UID,
+        'kind': 'account_deletion',
+        'token': 'operator-token',
+        'state': 'running',
+        'started_at': holds.datetime.now(holds.timezone.utc),
+    }
+
+    replacement_blob = Blob()
+    replacement_blob.generation = 456
+    replacement_blob.metageneration = 7
+    replacement_approval = approval(replacement_blob)
+    replacement_manifest, replacement_shards = holds.shard_release_approval(UID, replacement_approval)
+    transaction = client.transaction()
+    operator.register_plan(
+        transaction,
+        client,
+        UID,
+        'opaque-job',
+        'operator-token',
+        replacement_approval,
+    )
+
+    marker = client.rows[key]
+    assert marker['operational_hold_release_approval'] == replacement_manifest
+    assert marker['wipe_hold_retry_requested'] is True
+    assert blocked_deletion_wipe_can_retry(marker)
+    for prefix, shard in replacement_shards.items():
+        assert client.rows[('account_deletions', UID, holds.OPERATIONAL_HOLD_RELEASE_PLAN_SHARDS, prefix)] == shard
+    assert transaction.sets
+    assert transaction.updates[-1][1]['operational_hold_release_approval'] == replacement_manifest
 
 
 def test_registration_refuses_legal_hold_and_preserves_marker():

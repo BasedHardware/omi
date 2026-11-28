@@ -150,10 +150,13 @@ ruling 17ce24 was then proven on ro-prod:
   averaged about 0.002 cores. The internal load balancer recorded no VAD requests, and the pod logged
   nothing in 72 h. Whatever the secret-backed `HOSTED_LID_API_URL` names, this pod served no work.
 
-`prod_omi_vad_values.yaml` sets `maintenanceMode: true`. The next prod models deploy
-(`.github/workflows/gcp_models.yml`) renders the Deployment at zero replicas, and the HPA goes inactive at
-zero. The HPA, Service, HTTPRoute and ingress stay, and `vad-pool-v2` autoscales to zero nodes.
+`prod_omi_vad_values.yaml` sets `maintenanceMode: true`. The prod models deploy
+(`.github/workflows/gcp_models.yml`) renders the Deployment at zero replicas and does not render the HPA, so
+Helm deletes it. The Service, HTTPRoute and ingress stay, and `vad-pool-v2` autoscales to zero nodes.
+
+The first apply (2026-11-28 20:12Z, run 46180244244) kept the HPA. About 10 s later the HPA rescaled the
+explicit zero to its minimum of 2, so the chart no longer renders the HPA in maintenance.
 
 Rollback: set `maintenanceMode: false` (or apply with `--set maintenanceMode=false`) and run the models
-workflow for prod. A T4 node and the pod are ready in about 5-10 minutes. Flip any caller to
+workflow for prod. That re-creates the HPA. A T4 node and the pod are ready in about 5-10 minutes. Flip any caller to
 `STT_GPU_FLEET_OFF=false` only after the pod is ready.
