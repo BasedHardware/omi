@@ -774,7 +774,7 @@ rates with fewer than 30 covered days or `inputs_complete=false` are omitted
 rather than publishing an undercount as measured/settled. Annual-history
 caveats stay in `note`.
 
-Ledger SaaS rates filter Anthropic, Replicate, xAI, OpenRouter and Pinecone before cadence
+Ledger SaaS rates filter Anthropic, Replicate, xAI, OpenRouter, Pinecone and PostHog before cadence
 detection, including retained annual history. Those vendors have separate cash
 rows with their own basis flags and never enter `saas_tooling` or all-in through
 that aggregate. The existing sibling `mercury_saas_daily` calculation is unchanged.
@@ -801,9 +801,10 @@ remain independently refreshed; readers must use the main ledger for totals
 and must not assume an atomic snapshot across source families.
 
 The discoverable `unit_cost_daily` total is published after spend and the
-other sibling loads. Gap-fill discovery requires billing spend loaded with or
-after that total (the same run, or a later spend-only backfill), so a failed ledger
-load cannot be hidden by an already published unit-cost total. On the first deployment, discovery may find no spend
+other sibling loads. Gap-fill discovery requires billing spend from the same
+run as that total, or from a spend-only run (run_id `spend-only_…`, which never writes
+unit cost), so a failed or partial ledger load cannot be hidden by an already published
+unit-cost total. On the first deployment, discovery may find no spend
 table and load the frontier only; use the explicit backfill below for history.
 
 ### Basis and taxonomy (2026-11-28.1, SCA-5490)
@@ -844,8 +845,10 @@ projection version; readers must not mix versions within a day.
 | `stt_modulate_modelled` | prometheus / estimate | no | no | crosscheck (f): never a cost |
 
 **SaaS classes (ruling 18, R4).** The Mercury SaaS run rate (`saas_tooling`, no longer a
-ledger line) is split exactly as the margin producer's `method.saas_split`: PostHog at
-its bank run rate, the listed one-time charges (memo), and the recurring remainder by
+ledger line; PostHog filtered out before cadence detection) is split as the margin
+producer's `method.saas_split`: PostHog added once at its bank run rate (trailing 30
+posted days / 30.4375), the listed one-time charges (memo; a list above the run rate
+makes that day's split unavailable), and the recurring remainder by
 the dated class shares projected from the KB `all_in.saas_class_shares` (product
 runtime, engineering tooling and unknown in all-in; company overhead memo).
 
@@ -876,7 +879,8 @@ replaces this when a usage feed exists.
 **Stripe (g).** `pull_stripe.py` classifies each balance transaction: fees on
 charges that paid an invoice (Stripe Billing collects every subscription period
 through one) plus Stripe Billing fees are `subscription_fee_usd`; everything
-else is the non-software memo. The fee leg pins `Stripe-Version:
+else is the non-software memo. Standalone fee rows (`stripe_fee`, `stripe_fx_fee`,
+`tax_fee`, with `fee` 0) count by their balance debit. The fee leg pins `Stripe-Version:
 2024-10-28.acacia` so `invoice.charge` keeps its meaning. It tries paid-invoice
 charge ids (Billing read), then expanded source charges (Charges read); with
 neither permission the artifact has `split=unavailable` and both Stripe ledger
@@ -884,8 +888,9 @@ lines are absent (unavailable), never estimated.
 
 **margin_daily.** Every spend load replaces the view `omi_finops.margin_daily`
 (`load_bigquery.MARGIN_DAILY_VIEW`): per settled date the variable, all-in and
-memo totals of the newest run per source, `complete` (billing export, OpenAI
-and the SaaS class lines present), `current_basis`, MRR from `plan_revenue_daily` and revenue =
+memo totals of the newest run per source (NULL for a day mixing basis versions),
+`complete` (billing export, OpenAI, the SaaS class lines and the Stripe subscription line
+present), `current_basis`, MRR from `plan_revenue_daily` and revenue =
 MRR ÷ 30.44 (reported cash MRR, ruling h), daily margins, and 7-day means and
 margins (NULL unless all 7 days are complete and current). The TV wall, the KB
 daily series and the hourly meter read this view or the rows under it.
@@ -900,8 +905,12 @@ Cloud Logging through both subprocess layers.
 
 `FINOPS_SPEND_BACKFILL_FROM=YYYY-MM-DD` on one job execution runs
 `run_unit_cost.py --spend-only --backfill-from <date> --date <frontier> --load`
-once for the whole window (at most 120 days, one `spend-backfill` lease). It pulls
-only gcp, stt, prom/modulate, providers, mercury and stripe, assembles the spend
+once for the whole window (at most 60 days: the fixed 90-day Mercury and Stripe
+windows ending at the frontier must cover 30 posted days before the first date; one
+`spend-backfill` lease, released even on timeout). It pulls only gcp (service/SKU and
+the usage split; no allocation scans), prom/modulate, providers (OpenAI, Anthropic,
+Soniox, Deepgram), mercury and stripe — never `stt` (pull_hourly_usage.py, a Firestore
+collection-group scan) — assembles the spend
 ledger, and loads only Mercury, Stripe fee, Modulate modelled, `spend_daily`,
 `spend_daily_gcp_sku` and the `margin_daily` view. It never pulls the users
 snapshot, the gateway ledger, Firestore or PostHog, and never writes
