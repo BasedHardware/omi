@@ -2921,6 +2921,29 @@
       "correlation": null
     },
     {
+      "id": "conversationAskOpened",
+      "wire_name": "Conversation Ask Opened",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "conversationState": {
+          "type": "enum",
+          "wire_name": "conversation_state",
+          "values": [
+            "live",
+            "finishing",
+            "finished"
+          ]
+        }
+      },
+      "consumers": [
+        "mobile-conversation-ask-state"
+      ],
+      "correlation": null
+    },
+    {
       "id": "speakerTagPromptsViewed",
       "wire_name": "Speaker Tag Prompts Viewed",
       "status": "active",
