@@ -114,6 +114,7 @@ final class QuickActionsIconPatcher: NSObject {
   private var deviceToolsChannel: FlutterMethodChannel?
   private var chatVideoSampler: ChatVideoSampler?
   private var livePreviewPlugin: LivePreviewPlugin?
+  private var accessorySetupPlugin: OmiAccessorySetupPlugin?
   private var livePreviewNotesPlugin: LivePreviewNotesPlugin?
   private let deviceToolsService = DeviceToolsService()
   private var phoneMicController: PhoneMicController?
@@ -353,6 +354,9 @@ final class QuickActionsIconPatcher: NSObject {
           BleHostApiSetup.setUp(binaryMessenger: messenger, api: bleHostApi)
           NSLog("[OmiBle] BLE Pigeon APIs registered successfully")
       }
+
+      // Apple's accessory picker for first-run pairing (iOS 18+; reports unsupported elsewhere).
+      accessorySetupPlugin = OmiAccessorySetupPlugin(messenger: messenger)
 
       // Ray-Ban Meta (Meta Wearables DAT camera + Bluetooth HFP mic) — Pigeon APIs.
       // Registered unconditionally; the impl reports availability mode based on

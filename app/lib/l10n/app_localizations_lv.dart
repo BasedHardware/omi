@@ -15943,4 +15943,123 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Nevarēja izdzēst. Mēģiniet vēlreiz.';
+
+  @override
+  String get consentPromisesTitle => 'Your conversations stay yours';
+
+  @override
+  String get consentPromiseEncrypted => 'Encrypted in transit and at rest.';
+
+  @override
+  String get consentPromiseOpenSource => 'Omi is open source, so anyone can check what it does.';
+
+  @override
+  String get consentPromiseDeleteAnytime => 'Delete any conversation, or all your data, anytime.';
+
+  @override
+  String get consentPromiseNoTraining => 'Our AI partners don\'t train their models on your conversations.';
+
+  @override
+  String get permissionPrimingBlocked => 'This is turned off in Settings. Turn it on there to use it.';
+
+  @override
+  String get permissionPrimingNotificationsTitle => 'Get your follow-ups the moment they\'re ready';
+
+  @override
+  String get permissionPrimingNotificationsBody =>
+      'Omi sends conversation summaries, task reminders, and replies from your apps. You can change this anytime in Settings.';
+
+  @override
+  String get permissionPrimingNotificationsCta => 'Allow notifications';
+
+  @override
+  String get permissionPrimingNotificationsSample => 'Your chat with Sam: 3 follow-ups to send';
+
+  @override
+  String get permissionPrimingLocationTitle => 'Remember where things happened';
+
+  @override
+  String get permissionPrimingLocationBody =>
+      'Omi notes where each conversation happened, so you can find it later by place. You can change this anytime in Settings.';
+
+  @override
+  String get permissionPrimingLocationCta => 'Allow location';
+
+  @override
+  String get permissionPrimingLocationSample => 'Coffee with Sam · Downtown';
+
+  @override
+  String get permissionPrimingBackgroundTitle => 'Keep Omi working in the background';
+
+  @override
+  String get pairingWakeKeepClose => 'Keep it close to your phone for the next step.';
+
+  @override
+  String get pairingHavingTrouble => 'Having trouble?';
+
+  @override
+  String get pairingHoldCloseTitle => 'Hold Omi close to your phone';
+
+  @override
+  String get pairingLookingForOmi => 'Looking for your Omi…';
+
+  @override
+  String get pairingConnecting => 'Connecting…';
+
+  @override
+  String get pairingConnected => 'Connected';
+
+  @override
+  String get pairingPickerClosed => 'The pairing window was closed.';
+
+  @override
+  String get pairingReadyTitle => 'Your Omi is ready';
+
+  @override
+  String get pairingShowNearbyList => 'Show nearby devices';
+
+  @override
+  String get firstMemoryListeningDevice => 'Listening through your Omi';
+
+  @override
+  String get firstMemoryListeningPhone => 'Listening through your phone';
+
+  @override
+  String get firstMemoryTitleDevice => 'Say hi. Omi\'s already listening.';
+
+  @override
+  String get firstMemoryTitlePhone => 'Say hi to Omi';
+
+  @override
+  String get firstMemorySubtitleDevice => 'Omi records on its own, no buttons needed. Answer one of these out loud:';
+
+  @override
+  String get firstMemorySubtitlePhone => 'For now Omi listens through your phone. Answer one of these out loud:';
+
+  @override
+  String get firstMemoryPromptWork => 'What are you working on this week?';
+
+  @override
+  String get firstMemoryPromptFun => 'What do you do for fun?';
+
+  @override
+  String get firstMemoryPromptPeople => 'Who do you talk to most during the day?';
+
+  @override
+  String get firstMemoryRoughDraft => 'Live text is a rough draft. The saved version is cleaner.';
+
+  @override
+  String get firstMemoryLearningVoice => 'Learning your voice';
+
+  @override
+  String get firstMemoryVoiceLearned => 'Omi knows your voice';
+
+  @override
+  String get firstMemoryMicrophoneNeeded => 'Omi needs your microphone to hear you.';
+
+  @override
+  String get firstMemoryAllowMicrophone => 'Allow microphone';
+
+  @override
+  String get firstMemoryCouldNotStart => 'Omi couldn\'t start listening. You can skip this for now.';
 }

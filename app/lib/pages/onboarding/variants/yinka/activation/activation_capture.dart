@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
+import 'package:opus_dart/opus_dart.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 
@@ -13,6 +14,7 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/http/api/speech_profile.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
@@ -84,7 +86,13 @@ abstract class ActivationCapture {
   Future<void> cancel();
 }
 
-class PipelineActivationCapture implements ActivationCapture {
+/// A capture that also collects the reader's voice for their voice profile, and says how far along
+/// that sample is (0–1), so a step can show it filling and know when there is enough.
+abstract class VoiceSampleProgress {
+  ValueListenable<double> get voiceProgress;
+}
+
+class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgress {
   PipelineActivationCapture(BuildContext context, {this.expectDevice = false})
       : _capture = context.read<CaptureProvider>(),
         _conversations = context.read<ConversationProvider>(),
@@ -98,6 +106,7 @@ class PipelineActivationCapture implements ActivationCapture {
   final HomeProvider _home;
   final ValueNotifier<String> _live = ValueNotifier('');
   final ValueNotifier<double> _level = ValueNotifier(0);
+  final ValueNotifier<double> _voiceProgress = ValueNotifier(0);
   int _startIndex = 0;
   bool _device = false;
   bool _phoneStarted = false;
@@ -110,8 +119,10 @@ class PipelineActivationCapture implements ActivationCapture {
   /// When the dictation began, to tell its conversation from the audio before it.
   DateTime? _listeningSince;
 
-  /// The phone dictation's own audio, kept to enroll the reader's voice (the old voice step did this;
-  /// without it Omi cannot tell the reader apart from the people they talk to).
+  /// The dictation's own audio, kept to enroll the reader's voice (the old voice step did this;
+  /// without it Omi cannot tell the reader apart from the people they talk to). From the phone
+  /// microphone, or decoded from the Omi's packets, so the profile is learned on the microphone
+  /// that will later hear the reader.
   final BytesBuilder _voice = BytesBuilder(copy: false);
 
   // 16 kHz mono PCM16. The server takes 5–180 s; a few sentences is plenty.
@@ -122,6 +133,51 @@ class PipelineActivationCapture implements ActivationCapture {
   /// someone else talking makes few or no words of the reader's own.
   static const _minVoiceWords = 10;
   static const _maxVoiceSeconds = 170;
+
+  /// Seconds of speech (not silence) that make a good sample; the progress fills toward this.
+  static const voiceTargetSeconds = 20;
+
+  /// PCM chunks louder than this count as speech for [voiceProgress] (same scale as [_pcmLevel]).
+  static const _speechLevel = 0.06;
+  double _voicedSeconds = 0;
+
+  /// Decodes the Omi's opus packets for the voice sample; made on the first packet.
+  SimpleOpusDecoder? _opus;
+
+  @override
+  ValueListenable<double> get voiceProgress => _voiceProgress;
+
+  /// Keeps [pcm] (16 kHz mono PCM16) for the voice sample and moves [voiceProgress].
+  void _keepVoice(List<int> pcm) {
+    if (_voice.length >= _maxVoiceSeconds * _bytesPerSecond) return;
+    _voice.add(pcm);
+    if (_pcmLevel(pcm) >= _speechLevel) {
+      _voicedSeconds += pcm.length / _bytesPerSecond;
+      final progress = (_voicedSeconds / voiceTargetSeconds).clamp(0.0, 1.0);
+      if (progress - _voiceProgress.value >= 0.01 || progress == 1.0) _voiceProgress.value = progress;
+    }
+  }
+
+  /// The PCM inside one Omi packet: the three-byte transport header comes off, then opus is decoded
+  /// (pcm16 pendants send it raw). Null for codecs the server's voice profile cannot take.
+  List<int>? _pendantPcm(List<int> packet) {
+    if (packet.length <= 3) return null;
+    final payload = Uint8List.fromList(packet.sublist(3));
+    final codec = _capture.pendantTapCodec;
+    if (codec == BleAudioCodec.pcm16) return payload;
+    if (!codec.isOpusSupported()) return null;
+    try {
+      final samples = (_opus ??= SimpleOpusDecoder(sampleRate: 16000, channels: 1)).decode(input: payload);
+      final bytes = Uint8List(samples.length * 2);
+      final view = ByteData.view(bytes.buffer);
+      for (var i = 0; i < samples.length; i++) {
+        view.setInt16(i * 2, samples[i], Endian.little);
+      }
+      return bytes;
+    } catch (_) {
+      return null;
+    }
+  }
 
   @override
   bool get usesDevice => _device;
@@ -177,7 +233,13 @@ class PipelineActivationCapture implements ActivationCapture {
       if (_cancelled) return ActivationStart.failed;
       _device = _isDeviceRecording;
       if (_device) {
-        _capture.deviceAudioTap = (packet) => _meter(_packetLevel(packet));
+        final keepVoice = !SharedPreferencesUtil().hasSpeakerProfile;
+        _capture.deviceAudioTap = (packet) {
+          _meter(_packetLevel(packet));
+          if (!keepVoice) return;
+          final pcm = _pendantPcm(packet);
+          if (pcm != null) _keepVoice(pcm);
+        };
         // The Omi has been listening since it connected (unboxing, the screens before this one).
         // Close that first, so the dictation is a conversation of its own.
         if (_capture.segments.isNotEmpty) await _capture.forceProcessingCurrentConversation();
@@ -188,7 +250,7 @@ class PipelineActivationCapture implements ActivationCapture {
         final keepVoice = !SharedPreferencesUtil().hasSpeakerProfile;
         _capture.phoneMicAudioTap = (pcm) {
           _meter(_pcmLevel(pcm));
-          if (keepVoice && _voice.length < _maxVoiceSeconds * _bytesPerSecond) _voice.add(pcm);
+          if (keepVoice) _keepVoice(pcm);
         };
         await _capture.streamRecording();
         // Skipped while the microphone was starting: cancel()'s stop may have run before it was on,
@@ -244,6 +306,8 @@ class PipelineActivationCapture implements ActivationCapture {
     _capture.deviceAudioTap = null;
     _capture.suppressShortCaptureNotice = false;
     _level.value = 0;
+    _opus?.destroy();
+    _opus = null;
   }
 
   /// Uploads the dictation as the reader's voice profile, in the background: it never holds up the
@@ -348,7 +412,7 @@ class PipelineActivationCapture implements ActivationCapture {
 /// returns sample notes, so the activation can be reviewed end to end. Turn on with
 /// `--dart-define=OMI_ACTIVATION_DEMO=1`, or `=device` to also act as if an Omi were connected
 /// (simulators have no Bluetooth). Never active in release builds.
-class DemoActivationCapture implements ActivationCapture {
+class DemoActivationCapture implements ActivationCapture, VoiceSampleProgress {
   DemoActivationCapture({required this.script, required this.result});
 
   static const _flag = String.fromEnvironment('OMI_ACTIVATION_DEMO');
@@ -361,7 +425,11 @@ class DemoActivationCapture implements ActivationCapture {
   final ActivationResult result;
   final ValueNotifier<String> _live = ValueNotifier('');
   final ValueNotifier<double> _level = ValueNotifier(0);
+  final ValueNotifier<double> _voiceProgress = ValueNotifier(0);
   Timer? _timer;
+
+  @override
+  ValueListenable<double> get voiceProgress => _voiceProgress;
   int _beat = 0;
 
   @override
@@ -384,6 +452,7 @@ class DemoActivationCapture implements ActivationCapture {
       }
       shown++;
       _live.value = words.take(shown).join(' ');
+      _voiceProgress.value = (shown / words.length).clamp(0.0, 1.0);
       // A speaking rhythm for the meter.
       _level.value = 0.35 + 0.5 * ((_beat++ * 7) % 10) / 10;
     });

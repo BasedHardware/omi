@@ -19483,5 +19483,161 @@
     "storageClearFailed": "Couldn't delete. Try again.",
     "@storageClearFailed": {
         "description": "Error toast when nothing could be deleted."
+    },
+    "consentPromisesTitle": "Your conversations stay yours",
+    "@consentPromisesTitle": {
+        "description": "Title of the first-run data and privacy consent step, above four short privacy promises."
+    },
+    "consentPromiseEncrypted": "Encrypted in transit and at rest.",
+    "@consentPromiseEncrypted": {
+        "description": "Privacy promise on the consent step: user data is encrypted while sent and while stored."
+    },
+    "consentPromiseOpenSource": "Omi is open source, so anyone can check what it does.",
+    "@consentPromiseOpenSource": {
+        "description": "Privacy promise on the consent step: the app's code is public."
+    },
+    "consentPromiseDeleteAnytime": "Delete any conversation, or all your data, anytime.",
+    "@consentPromiseDeleteAnytime": {
+        "description": "Privacy promise on the consent step: the user can delete conversations or all their data from the app."
+    },
+    "consentPromiseNoTraining": "Our AI partners don't train their models on your conversations.",
+    "@consentPromiseNoTraining": {
+        "description": "Privacy promise on the consent step: the third-party AI providers do not use the user's conversations to train their models."
+    },
+    "permissionPrimingBlocked": "This is turned off in Settings. Turn it on there to use it.",
+    "@permissionPrimingBlocked": {
+        "description": "Warning on a first-run permission screen when the permission was denied before and can only be changed in the phone's Settings."
+    },
+    "permissionPrimingNotificationsTitle": "Get your follow-ups the moment they're ready",
+    "@permissionPrimingNotificationsTitle": {
+        "description": "Title of the first-run screen that asks to allow notifications."
+    },
+    "permissionPrimingNotificationsBody": "Omi sends conversation summaries, task reminders, and replies from your apps. You can change this anytime in Settings.",
+    "@permissionPrimingNotificationsBody": {
+        "description": "Body of the first-run notifications permission screen: what notifications Omi sends."
+    },
+    "permissionPrimingNotificationsCta": "Allow notifications",
+    "@permissionPrimingNotificationsCta": {
+        "description": "Button on the first-run notifications screen that opens the system permission prompt."
+    },
+    "permissionPrimingNotificationsSample": "Your chat with Sam: 3 follow-ups to send",
+    "@permissionPrimingNotificationsSample": {
+        "description": "Example notification text shown in an illustration of a phone notification. Sam is a sample first name."
+    },
+    "permissionPrimingLocationTitle": "Remember where things happened",
+    "@permissionPrimingLocationTitle": {
+        "description": "Title of the first-run screen that asks to allow location access."
+    },
+    "permissionPrimingLocationBody": "Omi notes where each conversation happened, so you can find it later by place. You can change this anytime in Settings.",
+    "@permissionPrimingLocationBody": {
+        "description": "Body of the first-run location permission screen: why Omi uses location."
+    },
+    "permissionPrimingLocationCta": "Allow location",
+    "@permissionPrimingLocationCta": {
+        "description": "Button on the first-run location screen that opens the system permission prompt."
+    },
+    "permissionPrimingLocationSample": "Coffee with Sam · Downtown",
+    "@permissionPrimingLocationSample": {
+        "description": "Example label in an illustration: a conversation title and the place it happened. Sam is a sample first name."
+    },
+    "permissionPrimingBackgroundTitle": "Keep Omi working in the background",
+    "@permissionPrimingBackgroundTitle": {
+        "description": "Title of the first-run Android screen that asks to allow background activity."
+    },
+    "pairingWakeKeepClose": "Keep it close to your phone for the next step.",
+    "@pairingWakeKeepClose": {
+        "description": "Line on the first-run 'Turn on Omi' screen, under how to turn the device on."
+    },
+    "pairingHavingTrouble": "Having trouble?",
+    "@pairingHavingTrouble": {
+        "description": "Button on the pairing screens that opens the connection guide."
+    },
+    "pairingHoldCloseTitle": "Hold Omi close to your phone",
+    "@pairingHoldCloseTitle": {
+        "description": "Title of the pairing screen while the phone looks for the Omi device."
+    },
+    "pairingLookingForOmi": "Looking for your Omi…",
+    "@pairingLookingForOmi": {
+        "description": "Status on the pairing screen while the system accessory picker is opening."
+    },
+    "pairingConnecting": "Connecting…",
+    "@pairingConnecting": {
+        "description": "Status on the pairing screen after the user picked their Omi, while it connects."
+    },
+    "pairingConnected": "Connected",
+    "@pairingConnected": {
+        "description": "Status on the pairing screen once the Omi is connected."
+    },
+    "pairingPickerClosed": "The pairing window was closed.",
+    "@pairingPickerClosed": {
+        "description": "Status on the pairing screen after the user closed the system accessory picker without choosing a device."
+    },
+    "pairingReadyTitle": "Your Omi is ready",
+    "@pairingReadyTitle": {
+        "description": "Title on the pairing screen once the Omi device is connected."
+    },
+    "pairingShowNearbyList": "Show nearby devices",
+    "@pairingShowNearbyList": {
+        "description": "Button on the pairing screen that switches to the in-app list of nearby devices."
+    },
+    "firstMemoryListeningDevice": "Listening through your Omi",
+    "@firstMemoryListeningDevice": {
+        "description": "Status pill on the first-run recording step when audio comes from the Omi wearable."
+    },
+    "firstMemoryListeningPhone": "Listening through your phone",
+    "@firstMemoryListeningPhone": {
+        "description": "Status pill on the first-run recording step when audio comes from the phone microphone."
+    },
+    "firstMemoryTitleDevice": "Say hi. Omi's already listening.",
+    "@firstMemoryTitleDevice": {
+        "description": "Title of the first-run step where the user talks to their Omi wearable for the first time."
+    },
+    "firstMemoryTitlePhone": "Say hi to Omi",
+    "@firstMemoryTitlePhone": {
+        "description": "Title of the first-run step where the user talks to Omi through the phone microphone (no wearable connected)."
+    },
+    "firstMemorySubtitleDevice": "Omi records on its own, no buttons needed. Answer one of these out loud:",
+    "@firstMemorySubtitleDevice": {
+        "description": "Subtitle of the first-run recording step with a wearable; followed by three example questions."
+    },
+    "firstMemorySubtitlePhone": "For now Omi listens through your phone. Answer one of these out loud:",
+    "@firstMemorySubtitlePhone": {
+        "description": "Subtitle of the first-run recording step without a wearable; followed by three example questions."
+    },
+    "firstMemoryPromptWork": "What are you working on this week?",
+    "@firstMemoryPromptWork": {
+        "description": "Example question the user can answer out loud on the first-run recording step."
+    },
+    "firstMemoryPromptFun": "What do you do for fun?",
+    "@firstMemoryPromptFun": {
+        "description": "Example question the user can answer out loud on the first-run recording step."
+    },
+    "firstMemoryPromptPeople": "Who do you talk to most during the day?",
+    "@firstMemoryPromptPeople": {
+        "description": "Example question the user can answer out loud on the first-run recording step."
+    },
+    "firstMemoryRoughDraft": "Live text is a rough draft. The saved version is cleaner.",
+    "@firstMemoryRoughDraft": {
+        "description": "Small note under the live transcript on the first-run recording step."
+    },
+    "firstMemoryLearningVoice": "Learning your voice",
+    "@firstMemoryLearningVoice": {
+        "description": "Label next to a progress bar on the first-run recording step while Omi collects a voice sample."
+    },
+    "firstMemoryVoiceLearned": "Omi knows your voice",
+    "@firstMemoryVoiceLearned": {
+        "description": "Label next to a full progress bar on the first-run recording step once the voice sample is complete."
+    },
+    "firstMemoryMicrophoneNeeded": "Omi needs your microphone to hear you.",
+    "@firstMemoryMicrophoneNeeded": {
+        "description": "Message on the first-run recording step when microphone access is not allowed yet."
+    },
+    "firstMemoryAllowMicrophone": "Allow microphone",
+    "@firstMemoryAllowMicrophone": {
+        "description": "Button on the first-run recording step that asks for microphone access."
+    },
+    "firstMemoryCouldNotStart": "Omi couldn't start listening. You can skip this for now.",
+    "@firstMemoryCouldNotStart": {
+        "description": "Message on the first-run recording step when recording could not start."
     }
 }

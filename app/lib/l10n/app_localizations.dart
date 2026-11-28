@@ -27890,6 +27890,240 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Couldn\'t delete. Try again.'**
   String get storageClearFailed;
+
+  /// Title of the first-run data and privacy consent step, above four short privacy promises.
+  ///
+  /// In en, this message translates to:
+  /// **'Your conversations stay yours'**
+  String get consentPromisesTitle;
+
+  /// Privacy promise on the consent step: user data is encrypted while sent and while stored.
+  ///
+  /// In en, this message translates to:
+  /// **'Encrypted in transit and at rest.'**
+  String get consentPromiseEncrypted;
+
+  /// Privacy promise on the consent step: the app's code is public.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi is open source, so anyone can check what it does.'**
+  String get consentPromiseOpenSource;
+
+  /// Privacy promise on the consent step: the user can delete conversations or all their data from the app.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete any conversation, or all your data, anytime.'**
+  String get consentPromiseDeleteAnytime;
+
+  /// Privacy promise on the consent step: the third-party AI providers do not use the user's conversations to train their models.
+  ///
+  /// In en, this message translates to:
+  /// **'Our AI partners don\'t train their models on your conversations.'**
+  String get consentPromiseNoTraining;
+
+  /// Warning on a first-run permission screen when the permission was denied before and can only be changed in the phone's Settings.
+  ///
+  /// In en, this message translates to:
+  /// **'This is turned off in Settings. Turn it on there to use it.'**
+  String get permissionPrimingBlocked;
+
+  /// Title of the first-run screen that asks to allow notifications.
+  ///
+  /// In en, this message translates to:
+  /// **'Get your follow-ups the moment they\'re ready'**
+  String get permissionPrimingNotificationsTitle;
+
+  /// Body of the first-run notifications permission screen: what notifications Omi sends.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi sends conversation summaries, task reminders, and replies from your apps. You can change this anytime in Settings.'**
+  String get permissionPrimingNotificationsBody;
+
+  /// Button on the first-run notifications screen that opens the system permission prompt.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow notifications'**
+  String get permissionPrimingNotificationsCta;
+
+  /// Example notification text shown in an illustration of a phone notification. Sam is a sample first name.
+  ///
+  /// In en, this message translates to:
+  /// **'Your chat with Sam: 3 follow-ups to send'**
+  String get permissionPrimingNotificationsSample;
+
+  /// Title of the first-run screen that asks to allow location access.
+  ///
+  /// In en, this message translates to:
+  /// **'Remember where things happened'**
+  String get permissionPrimingLocationTitle;
+
+  /// Body of the first-run location permission screen: why Omi uses location.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi notes where each conversation happened, so you can find it later by place. You can change this anytime in Settings.'**
+  String get permissionPrimingLocationBody;
+
+  /// Button on the first-run location screen that opens the system permission prompt.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow location'**
+  String get permissionPrimingLocationCta;
+
+  /// Example label in an illustration: a conversation title and the place it happened. Sam is a sample first name.
+  ///
+  /// In en, this message translates to:
+  /// **'Coffee with Sam · Downtown'**
+  String get permissionPrimingLocationSample;
+
+  /// Title of the first-run Android screen that asks to allow background activity.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep Omi working in the background'**
+  String get permissionPrimingBackgroundTitle;
+
+  /// Line on the first-run 'Turn on Omi' screen, under how to turn the device on.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep it close to your phone for the next step.'**
+  String get pairingWakeKeepClose;
+
+  /// Button on the pairing screens that opens the connection guide.
+  ///
+  /// In en, this message translates to:
+  /// **'Having trouble?'**
+  String get pairingHavingTrouble;
+
+  /// Title of the pairing screen while the phone looks for the Omi device.
+  ///
+  /// In en, this message translates to:
+  /// **'Hold Omi close to your phone'**
+  String get pairingHoldCloseTitle;
+
+  /// Status on the pairing screen while the system accessory picker is opening.
+  ///
+  /// In en, this message translates to:
+  /// **'Looking for your Omi…'**
+  String get pairingLookingForOmi;
+
+  /// Status on the pairing screen after the user picked their Omi, while it connects.
+  ///
+  /// In en, this message translates to:
+  /// **'Connecting…'**
+  String get pairingConnecting;
+
+  /// Status on the pairing screen once the Omi is connected.
+  ///
+  /// In en, this message translates to:
+  /// **'Connected'**
+  String get pairingConnected;
+
+  /// Status on the pairing screen after the user closed the system accessory picker without choosing a device.
+  ///
+  /// In en, this message translates to:
+  /// **'The pairing window was closed.'**
+  String get pairingPickerClosed;
+
+  /// Title on the pairing screen once the Omi device is connected.
+  ///
+  /// In en, this message translates to:
+  /// **'Your Omi is ready'**
+  String get pairingReadyTitle;
+
+  /// Button on the pairing screen that switches to the in-app list of nearby devices.
+  ///
+  /// In en, this message translates to:
+  /// **'Show nearby devices'**
+  String get pairingShowNearbyList;
+
+  /// Status pill on the first-run recording step when audio comes from the Omi wearable.
+  ///
+  /// In en, this message translates to:
+  /// **'Listening through your Omi'**
+  String get firstMemoryListeningDevice;
+
+  /// Status pill on the first-run recording step when audio comes from the phone microphone.
+  ///
+  /// In en, this message translates to:
+  /// **'Listening through your phone'**
+  String get firstMemoryListeningPhone;
+
+  /// Title of the first-run step where the user talks to their Omi wearable for the first time.
+  ///
+  /// In en, this message translates to:
+  /// **'Say hi. Omi\'s already listening.'**
+  String get firstMemoryTitleDevice;
+
+  /// Title of the first-run step where the user talks to Omi through the phone microphone (no wearable connected).
+  ///
+  /// In en, this message translates to:
+  /// **'Say hi to Omi'**
+  String get firstMemoryTitlePhone;
+
+  /// Subtitle of the first-run recording step with a wearable; followed by three example questions.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi records on its own, no buttons needed. Answer one of these out loud:'**
+  String get firstMemorySubtitleDevice;
+
+  /// Subtitle of the first-run recording step without a wearable; followed by three example questions.
+  ///
+  /// In en, this message translates to:
+  /// **'For now Omi listens through your phone. Answer one of these out loud:'**
+  String get firstMemorySubtitlePhone;
+
+  /// Example question the user can answer out loud on the first-run recording step.
+  ///
+  /// In en, this message translates to:
+  /// **'What are you working on this week?'**
+  String get firstMemoryPromptWork;
+
+  /// Example question the user can answer out loud on the first-run recording step.
+  ///
+  /// In en, this message translates to:
+  /// **'What do you do for fun?'**
+  String get firstMemoryPromptFun;
+
+  /// Example question the user can answer out loud on the first-run recording step.
+  ///
+  /// In en, this message translates to:
+  /// **'Who do you talk to most during the day?'**
+  String get firstMemoryPromptPeople;
+
+  /// Small note under the live transcript on the first-run recording step.
+  ///
+  /// In en, this message translates to:
+  /// **'Live text is a rough draft. The saved version is cleaner.'**
+  String get firstMemoryRoughDraft;
+
+  /// Label next to a progress bar on the first-run recording step while Omi collects a voice sample.
+  ///
+  /// In en, this message translates to:
+  /// **'Learning your voice'**
+  String get firstMemoryLearningVoice;
+
+  /// Label next to a full progress bar on the first-run recording step once the voice sample is complete.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi knows your voice'**
+  String get firstMemoryVoiceLearned;
+
+  /// Message on the first-run recording step when microphone access is not allowed yet.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi needs your microphone to hear you.'**
+  String get firstMemoryMicrophoneNeeded;
+
+  /// Button on the first-run recording step that asks for microphone access.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow microphone'**
+  String get firstMemoryAllowMicrophone;
+
+  /// Message on the first-run recording step when recording could not start.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi couldn\'t start listening. You can skip this for now.'**
+  String get firstMemoryCouldNotStart;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {
