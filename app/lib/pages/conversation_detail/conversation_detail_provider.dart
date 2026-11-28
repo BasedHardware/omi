@@ -596,7 +596,12 @@ class ConversationDetailProvider extends ChangeNotifier
         _dropSpeakerRefreshState(conversationId);
         return;
       }
-      await _reprocess(current.id, requireSpeakerReceipt: true);
+      final result = await _reprocess(current.id, requireSpeakerReceipt: true);
+      PlatformManager.instance.analytics.conversationReprocessRequested(
+        ConversationReprocessRequestedTrigger.speakerAuto,
+        result,
+        summaryMissing: result.conversation == null || !conversationHasRequestedSummary(result.conversation!, null),
+      );
     } catch (error) {
       Logger.debug('Speaker summary refresh after detail exit failed: ${error.runtimeType}');
     } finally {
@@ -1163,6 +1168,12 @@ class ConversationDetailProvider extends ChangeNotifier
         requireSpeakerReceipt: requireSpeakerReceipt,
         forceOmi: forceOmi && appId == null,
       );
+      // Before the lifecycle guards: a regeneration that finishes after the reader left still ran.
+      PlatformManager.instance.analytics.conversationReprocessRequested(
+        trigger,
+        result,
+        summaryMissing: result.conversation == null || !conversationHasRequestedSummary(result.conversation!, appId),
+      );
       if (_isDisposed) {
         _finishReprocessLoading();
         _flushEndedSpeakerLabelingSession(target.id);
@@ -1176,17 +1187,6 @@ class ConversationDetailProvider extends ChangeNotifier
       }
       PlatformManager.instance.analytics.reProcessConversation(target);
       final updatedConversation = result.conversation;
-      PlatformManager.instance.analytics.conversationReprocessRequested(
-        trigger,
-        switch (result) {
-          ReprocessBusy() => ConversationReprocessRequestedResult.busy,
-          ReprocessRateLimited() => ConversationReprocessRequestedResult.rateLimited,
-          ReprocessTranscriptionPending() => ConversationReprocessRequestedResult.transcriptionPending,
-          _ when updatedConversation == null || !conversationHasRequestedSummary(updatedConversation, appId) =>
-            ConversationReprocessRequestedResult.failed,
-          _ => ConversationReprocessRequestedResult.success,
-        },
-      );
       if (result is ReprocessTranscriptionPending) {
         // A 409 has no copy, so remember it; a 200 copy is the server's own waiting state, shown as is.
         final waiting = result.conversation;

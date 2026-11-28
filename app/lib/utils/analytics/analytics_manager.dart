@@ -39,6 +39,7 @@ import 'package:uuid/uuid.dart';
 import 'package:omi/utils/debugging/crashlytics_manager.dart';
 import 'package:omi/services/telemetry/client_telemetry.dart';
 import 'package:omi/utils/analytics/background_checkpoint_store.dart';
+import 'package:omi/backend/http/api/conversations.dart';
 
 part 'analytics_flag_reader.dart';
 
@@ -1809,12 +1810,24 @@ class AnalyticsManager {
   void reProcessConversation(ServerConversation conversation) =>
       track('Re-process Memory', properties: getConversationEventProperties(conversation));
 
-  /// One notes regeneration: what asked for it and what the server returned.
+  /// One notes regeneration: what asked for it and what the server returned. [summaryMissing] marks a
+  /// 200 that still lacks the summary the caller asked for, which the reader sees as a failure.
   void conversationReprocessRequested(
     ConversationReprocessRequestedTrigger trigger,
-    ConversationReprocessRequestedResult result,
-  ) =>
-      const TypedEvents().emit(ConversationReprocessRequested(trigger: trigger, result: result));
+    ReprocessResult result, {
+    bool summaryMissing = false,
+  }) =>
+      const TypedEvents().emit(ConversationReprocessRequested(
+        trigger: trigger,
+        result: switch (result) {
+          ReprocessBusy() => ConversationReprocessRequestedResult.busy,
+          ReprocessRateLimited() => ConversationReprocessRequestedResult.rateLimited,
+          ReprocessTranscriptionPending() => ConversationReprocessRequestedResult.transcriptionPending,
+          ReprocessFailed() => ConversationReprocessRequestedResult.failed,
+          ReprocessSuccess() when summaryMissing => ConversationReprocessRequestedResult.failed,
+          ReprocessSuccess() => ConversationReprocessRequestedResult.success,
+        },
+      ));
 
   void developerModeEnabled() {
     const TypedEvents().emit(const DeveloperModeEnabled());

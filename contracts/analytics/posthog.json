@@ -179,6 +179,7 @@
     "Conversation Display Settings Opened",
     "Conversation List Item Clicked",
     "Conversation Opened From Search",
+    "Conversation Reprocess Requested",
     "Conversation Shared",
     "Daily Summary Detail Viewed",
     "Daily Summary Notification Opened",

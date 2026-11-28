@@ -5880,7 +5880,10 @@
             "transcript_failed_retry",
             "summary_start",
             "template_switch",
-            "template_install"
+            "template_install",
+            "activity_retry",
+            "list_retry",
+            "synced_list_retry"
           ]
         },
         "result": {

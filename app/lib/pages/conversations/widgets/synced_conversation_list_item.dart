@@ -13,6 +13,8 @@ import 'package:omi/utils/other/temp.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/widgets/extensions/string.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/utils/platform/platform_manager.dart';
 
 class SyncedConversationListItem extends StatefulWidget {
   final DateTime date;
@@ -131,6 +133,8 @@ class _SyncedConversationListItemState extends State<SyncedConversationListItem>
     setReprocessing(true);
     try {
       final result = await (widget.reprocess ?? reProcessConversationServer)(conversation.id);
+      PlatformManager.instance.analytics
+          .conversationReprocessRequested(ConversationReprocessRequestedTrigger.syncedListRetry, result);
       if (!context.mounted) return;
       // A still-transcribing copy is the server's own waiting state: show it like a result.
       final updated = result.conversation;

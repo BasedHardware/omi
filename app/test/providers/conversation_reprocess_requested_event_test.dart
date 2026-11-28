@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -79,5 +81,21 @@ void main() {
           {'trigger': 'unknown', 'result': 'transcription_pending'},
           {'trigger': 'unknown', 'result': 'failed'},
         ]);
+  });
+
+  test('a regeneration that finishes after the reader left still reports', () async {
+    final pending = Completer<ReprocessResult>();
+    final provider = summaryProvider(
+      summaryConversation(),
+      reprocess: (id, {appId, requireSpeakerReceipt = false, forceOmi = false}) => pending.future,
+    );
+    final request =
+        provider.reprocessConversation(trigger: ConversationReprocessRequestedTrigger.transcriptFailedRetry);
+    provider.dispose();
+    pending.complete(ReprocessSuccess(summaryConversation(overview: 'Done')));
+    await request;
+    await AnalyticsManager.flushPending(force: true);
+    analytics
+        .expectSingle('Conversation Reprocess Requested', {'trigger': 'transcript_failed_retry', 'result': 'success'});
   });
 }

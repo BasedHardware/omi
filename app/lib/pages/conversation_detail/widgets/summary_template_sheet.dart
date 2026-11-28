@@ -15,6 +15,7 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/widgets/extensions/string.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 
 /// Analytics id for Omi's own summary (the sheet-viewed event already calls it "auto").
 const _omiAnalyticsId = 'auto';
@@ -137,7 +138,7 @@ class _SummaryTemplateSheetState extends State<SummaryTemplateSheet> {
     // The server preference write runs alongside the summary; this request names its source itself.
     if (_useForNewConversations) unawaited(provider.setDefaultSummaryTemplateAppId(appId));
     if (mounted) Navigator.of(context).pop();
-    await startSummary(provider, appId);
+    await startSummary(provider, appId, trigger: ConversationReprocessRequestedTrigger.templateSwitch);
   }
 
   @override

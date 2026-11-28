@@ -3872,7 +3872,10 @@ enum ConversationReprocessRequestedTrigger {
   transcriptFailedRetry("transcript_failed_retry"),
   summaryStart("summary_start"),
   templateSwitch("template_switch"),
-  templateInstall("template_install");
+  templateInstall("template_install"),
+  activityRetry("activity_retry"),
+  listRetry("list_retry"),
+  syncedListRetry("synced_list_retry");
   const ConversationReprocessRequestedTrigger(this.wireName);
   final String wireName;
 }
