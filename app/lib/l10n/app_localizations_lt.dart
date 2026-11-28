@@ -15853,8 +15853,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get experimentalDesign => 'Eksperimentinis dizainas';
 
   @override
-  String get experimentalDesignDescription =>
-      'Išbandykite naują pagrindinio ekrano ir pokalbių išvaizdą prieš ją išleidžiant.';
+  String get experimentalDesignDescription => 'Išbandykite naują dizainą prieš jį išleidžiant.';
 
   @override
   String get endConversationShort => 'Baigti';

@@ -4763,7 +4763,7 @@
     "onTheWayDayProcessesOn": "Töödeldakse {date}",
     "transcriptHoldLineHint": "Vajuta ja hoia rida, et anda kõnelejale nimi.",
     "experimentalDesign": "Eksperimentaalne kujundus",
-    "experimentalDesignDescription": "Proovi avakuva ja vestluste uut välimust enne selle avaldamist.",
+    "experimentalDesignDescription": "Proovi uut kujundust enne selle avaldamist.",
     "endConversationShort": "Lõpeta",
     "storageUploadedTitle": "Juba üles laaditud",
     "storageUploadedSubtitle": "Transkribeeritud. Telefoni koopia kustutamine ei kaota midagi.",

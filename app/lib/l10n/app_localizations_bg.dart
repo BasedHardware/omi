@@ -15879,8 +15879,7 @@ class AppLocalizationsBg extends AppLocalizations {
   String get experimentalDesign => 'Експериментален дизайн';
 
   @override
-  String get experimentalDesignDescription =>
-      'Изпробвайте новия вид на началния екран и разговорите преди пускането му.';
+  String get experimentalDesignDescription => 'Изпробвайте новия дизайн преди пускането му.';
 
   @override
   String get endConversationShort => 'Край';

@@ -15935,8 +15935,7 @@ class AppLocalizationsTa extends AppLocalizations {
   String get experimentalDesign => 'சோதனை வடிவமைப்பு';
 
   @override
-  String get experimentalDesignDescription =>
-      'வெளியீட்டுக்கு முன் முகப்பு மற்றும் உரையாடல்களின் புதிய தோற்றத்தை முயற்சிக்கவும்.';
+  String get experimentalDesignDescription => 'வெளியீட்டுக்கு முன் புதிய வடிவமைப்பை முயற்சிக்கவும்.';
 
   @override
   String get endConversationShort => 'முடி';

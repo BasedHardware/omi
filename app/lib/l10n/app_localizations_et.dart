@@ -15819,7 +15819,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get experimentalDesign => 'Eksperimentaalne kujundus';
 
   @override
-  String get experimentalDesignDescription => 'Proovi avakuva ja vestluste uut välimust enne selle avaldamist.';
+  String get experimentalDesignDescription => 'Proovi uut kujundust enne selle avaldamist.';
 
   @override
   String get endConversationShort => 'Lõpeta';

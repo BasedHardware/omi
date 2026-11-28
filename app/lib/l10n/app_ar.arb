@@ -4763,7 +4763,7 @@
     "onTheWayDayProcessesOn": "تتم المعالجة في {date}",
     "transcriptHoldLineHint": "اضغط مطولاً على أي سطر لتسمية المتحدث.",
     "experimentalDesign": "التصميم التجريبي",
-    "experimentalDesignDescription": "جرّب المظهر الجديد للصفحة الرئيسية والمحادثات قبل إصداره.",
+    "experimentalDesignDescription": "جرّب التصميم الجديد قبل إصداره.",
     "endConversationShort": "إنهاء",
     "storageUploadedTitle": "تم الرفع بالفعل",
     "storageUploadedSubtitle": "تم تفريغها نصيًا. حذف النسخة من الهاتف لن يفقدك شيئًا.",

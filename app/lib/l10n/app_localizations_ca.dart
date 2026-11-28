@@ -15907,7 +15907,7 @@ class AppLocalizationsCa extends AppLocalizations {
   String get experimentalDesign => 'Disseny experimental';
 
   @override
-  String get experimentalDesignDescription => 'Prova el nou aspecte d\'Inici i de les converses abans que es publiqui.';
+  String get experimentalDesignDescription => 'Prova el nou disseny abans que es publiqui.';
 
   @override
   String get endConversationShort => 'Finalitza';

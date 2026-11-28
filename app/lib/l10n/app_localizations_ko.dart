@@ -15602,7 +15602,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get experimentalDesign => '실험적 디자인';
 
   @override
-  String get experimentalDesignDescription => '홈과 대화의 새로운 디자인을 출시 전에 사용해 보세요.';
+  String get experimentalDesignDescription => '새로운 디자인을 출시 전에 사용해 보세요.';
 
   @override
   String get endConversationShort => '종료';

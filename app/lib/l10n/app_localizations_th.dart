@@ -15753,7 +15753,7 @@ class AppLocalizationsTh extends AppLocalizations {
   String get experimentalDesign => 'ดีไซน์ทดลอง';
 
   @override
-  String get experimentalDesignDescription => 'ลองใช้หน้าตาใหม่ของหน้าหลักและบทสนทนาก่อนเปิดตัว';
+  String get experimentalDesignDescription => 'ลองใช้ดีไซน์ใหม่ก่อนเปิดตัว';
 
   @override
   String get endConversationShort => 'จบ';

@@ -4763,7 +4763,7 @@
     "onTheWayDayProcessesOn": "Se procesan el {date}",
     "transcriptHoldLineHint": "Mantén pulsada una línea para poner nombre a quien habla.",
     "experimentalDesign": "Diseño experimental",
-    "experimentalDesignDescription": "Prueba el nuevo aspecto de Inicio y de las conversaciones antes de su lanzamiento.",
+    "experimentalDesignDescription": "Prueba el nuevo diseño antes de su lanzamiento.",
     "endConversationShort": "Finalizar",
     "storageUploadedTitle": "Ya subido",
     "storageUploadedSubtitle": "Transcrito. Si eliminas la copia del teléfono, no perderás nada.",

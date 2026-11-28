@@ -15863,7 +15863,7 @@ class AppLocalizationsBe extends AppLocalizations {
   String get experimentalDesign => 'Эксперыментальны дызайн';
 
   @override
-  String get experimentalDesignDescription => 'Паспрабуйце новы выгляд галоўнай старонкі і размоў да выхаду.';
+  String get experimentalDesignDescription => 'Паспрабуйце новы дызайн да выхаду.';
 
   @override
   String get endConversationShort => 'Завяршыць';

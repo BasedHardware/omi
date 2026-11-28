@@ -4763,7 +4763,7 @@
     "onTheWayDayProcessesOn": "ประมวลผลในวันที่ {date}",
     "transcriptHoldLineHint": "แตะบรรทัดค้างไว้เพื่อตั้งชื่อผู้พูด",
     "experimentalDesign": "ดีไซน์ทดลอง",
-    "experimentalDesignDescription": "ลองใช้หน้าตาใหม่ของหน้าหลักและบทสนทนาก่อนเปิดตัว",
+    "experimentalDesignDescription": "ลองใช้ดีไซน์ใหม่ก่อนเปิดตัว",
     "endConversationShort": "จบ",
     "storageUploadedTitle": "อัปโหลดแล้ว",
     "storageUploadedSubtitle": "ถอดความแล้ว ลบสำเนาในโทรศัพท์ได้โดยไม่สูญเสียอะไรเลย",

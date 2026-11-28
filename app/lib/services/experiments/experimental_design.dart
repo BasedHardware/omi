@@ -4,8 +4,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/ui/omi_tokens.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
-/// The experimental design: one switch for the newest look of the app, the one likely to be
-/// released next.
+/// Turns on the new design of the app before it is released.
 ///
 /// On for a person who turns it on in Developer Settings, and for an account the Omi flag
 /// [enabledFlag] admits. Lifecycle: rollout; default off; off while the flag is unknown.
