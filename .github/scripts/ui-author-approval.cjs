@@ -263,7 +263,8 @@ async function evaluateHead({github, context, headSha, requestId}) {
       let result = decision(pr,files,commits,comments);
       const candidate = result.allowed || result.incomplete ? null : carryCandidate(comments,sha);
       if (candidate && (await unchangedUI(github,repo,candidate,sha)
-        || await sameUIChange(github,repo,pr.base.sha,candidate,sha))) {
+        // Compare against the base the requirement used: main for stacks, so lane UI counts.
+        || await sameUIChange(github,repo,stack ? main : pr.base.sha,candidate,sha))) {
         result = decision(pr,files,commits,comments,true);
       }
       allowed &&= result.allowed;

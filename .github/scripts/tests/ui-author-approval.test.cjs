@@ -651,3 +651,33 @@ test('content carry refuses edited, added, removed, unreadable and patchless UI 
   await run(f);
   assert.equal(f.statuses.at(-1).state,'failure','a later reject still withdraws');
 });
+
+test('a stack carry compares the PR UI change against main, not the lane tip', async () => {
+  const f = contentFixture({approvedFiles:[home('@@ -1 +1 @@\n+Text(a)')], headFiles:[home('@@ -1 +1 @@\n+Text(a)')]});
+  const main = 'e'.repeat(40);
+  f.p.base = {ref:'lane/x', sha:'c'.repeat(40)};
+  f.context.payload = {issue:{number:1,pull_request:{}}};
+  f.headSha = B;
+  f.github.rest.git.getRef = async ({ref}) => ref === 'heads/main' ? {data:{object:{sha:main}}}
+    : (() => { if (!f.refs.has(ref)) throw Object.assign(new Error('Reference not found'),{status:404}); })();
+  const lane = [home('@@ -1 +1 @@\n+Text(a)'), {filename:'app/lib/widgets/lane.dart', status:'added', patch:'@@ -0,0 +1 @@\n+L2'}];
+  const approvedFromMain = [home('@@ -1 +1 @@\n+Text(a)')];
+  f.github.rest.repos.compareCommitsWithBasehead = async args => {
+    f.calls.push(args);
+    const [base, head] = args.basehead.split('...');
+    const files = base === main ? (head === f.approved ? approvedFromMain : lane) : [home('@@ -1 +1 @@\n+Text(a)')];
+    return {data:{files,commits:[{sha:head}],total_commits:1,status:'diverged'}};
+  };
+  await run(f).catch(() => {});
+  assert.equal(f.statuses.at(-1).state,'failure','UI the lane added after the approval refuses the carry');
+  assert.ok(f.calls.some(c => c.basehead === `${main}...${f.approved}`));
+  assert.ok(!f.calls.some(c => c.basehead === `${f.p.base.sha}...${f.approved}`));
+  // Same UI change against main at both heads: the stack carry holds.
+  const g = contentFixture({approvedFiles:approvedFromMain, headFiles:approvedFromMain});
+  Object.assign(g.p, {base:{ref:'lane/x', sha:'c'.repeat(40)}});
+  g.context.payload = {issue:{number:1,pull_request:{}}};
+  g.headSha = B;
+  g.github.rest.git.getRef = f.github.rest.git.getRef;
+  await run(g);
+  assert.equal(g.statuses.at(-1).state,'success');
+});
