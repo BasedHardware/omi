@@ -2307,14 +2307,66 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   }
 
   /// Commit result before publishing it; stale-account work cannot rewrite the index.
-  Future<bool> persistOnDeviceConversation(Wal wal, Map<String, dynamic> conversation, int generation) async {
-    if (!_isCurrent(generation) || !_wals.contains(wal) || !wal.onDeviceOnly) return false;
-    wal.onDeviceConversation = conversation;
-    wal.onDevicePreparedUpload = null;
-    wal.conversationId = conversation['id'] as String?;
+  /// [serverConfirmed]: the server holds this transcript (from-segments, read back by id), so
+  /// drained device audio enters synced retention in the same save (CUSTODY rule 2: release only
+  /// on confirmation; only the synced-copy retention policy deletes its bytes). [alsoFor] are the
+  /// other chunks of a grouped conversation, written in the same save so a crash never leaves
+  /// part of a group to be transcribed again.
+  Future<bool> persistOnDeviceConversation(Wal wal, Map<String, dynamic> conversation, int generation,
+      {bool serverConfirmed = false, List<Wal> alsoFor = const []}) async {
+    final members = [wal, ...alsoFor];
+    if (!_isCurrent(generation) || members.any((member) => !_wals.contains(member) || !member.onDeviceOnly)) {
+      return false;
+    }
+    final syncedAt = _now().millisecondsSinceEpoch ~/ 1000;
+    for (final member in members) {
+      member.onDeviceConversation = conversation;
+      member.onDevicePreparedUpload = null;
+      member.conversationId = conversation['id'] as String?;
+      if (serverConfirmed &&
+          (member.originalStorage == WalStorage.sdcard || member.originalStorage == WalStorage.flashPage)) {
+        member.status = WalStatus.synced;
+        if (member.syncedAt == 0) member.syncedAt = syncedAt;
+      }
+    }
     await _saveWalsToFile(generation);
     _notifyUpdated(generation);
     return true;
+  }
+
+  /// WALs the on-device runner is transcribing now. A manual cloud Sync never releases them.
+  final Set<String> _onDeviceClaims = {};
+
+  void claimForOnDevice(Iterable<Wal> wals) => _onDeviceClaims.addAll(wals.map((wal) => wal.id));
+
+  void unclaimForOnDevice(Iterable<Wal> wals) => _onDeviceClaims.removeAll(wals.map((wal) => wal.id));
+
+  /// The user confirmed a manual cloud Sync: drained device audio still waiting for on-device
+  /// transcription returns to the ordinary upload path, whatever mode is selected now (so audio
+  /// drained under on-device STT is never stranded after a mode change). Only that explicit
+  /// action calls this; a mode switch never rewrites custody. Phone-captured on-device audio
+  /// (overflow, live capture) and WALs the runner is transcribing are never released here.
+  Future<int> releaseDrainedDeviceAudioForUpload() async {
+    final generation = _sessionGeneration;
+    var released = 0;
+    for (final wal in _wals) {
+      if (wal.onDeviceOnly &&
+          wal.capturedOnDeviceOnly == true &&
+          (wal.originalStorage == WalStorage.sdcard || wal.originalStorage == WalStorage.flashPage) &&
+          wal.storage == WalStorage.disk &&
+          wal.status == WalStatus.miss &&
+          wal.onDeviceConversation == null &&
+          wal.onDevicePreparedUpload == null &&
+          !_onDeviceClaims.contains(wal.id)) {
+        wal.onDeviceOnly = false;
+        wal.capturedOnDeviceOnly = false;
+        released++;
+      }
+    }
+    if (released == 0 || !_isCurrent(generation)) return 0;
+    await _saveWalsToFile(generation);
+    _notifyUpdated(generation);
+    return released;
   }
 
   List<Wal>? _publishedWals;
@@ -2354,27 +2406,52 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           ],
       };
 
+  /// True while any recording is being uploaded, whoever started it (the
+  /// coordinator, a row's Sync button, or a live-session retry calling
+  /// [syncWal] directly). A bulk clear waits for this to clear.
+  bool get hasUploadInFlight => _wals.any(_uploadInFlight);
+
+  /// Corrupted, out-of-window and unsupported recordings never upload, so a
+  /// leftover syncing flag on one must not lock it.
+  static bool _uploadInFlight(Wal w) =>
+      w.isSyncing &&
+      w.status != WalStatus.corrupted &&
+      w.status != WalStatus.outsideRecoveryWindow &&
+      w.status != WalStatus.unsupportedAudio;
+
+  /// Deletes [wals] one at a time, reporting progress after each. A bulk clear
+  /// of thousands of recordings otherwise gives the user nothing to watch.
+  /// A recording still uploading is skipped: the server may accept it, and its
+  /// row is what reconciles that job. The clear's read-back reports it as left.
+  Future<void> _deleteEach(List<Wal> wals, int generation, WalDeleteProgress? onProgress) async {
+    onProgress?.call(0, wals.length);
+    for (var i = 0; i < wals.length; i++) {
+      if (!_isCurrent(generation)) break;
+      if (!_uploadInFlight(wals[i])) await _deleteWal(wals[i], generation: generation);
+      onProgress?.call(i + 1, wals.length);
+    }
+  }
+
   @override
-  Future<void> deleteAllSyncedWals() async {
+  Future<void> deleteAllSyncedWals({WalDeleteProgress? onProgress}) async {
     final generation = _sessionGeneration;
     final syncedWals = _wals.where((w) => w.status == WalStatus.synced).toList();
-    for (final wal in syncedWals) {
-      if (!_isCurrent(generation)) break;
-      await _deleteWal(wal, generation: generation);
-    }
+    await _deleteEach(syncedWals, generation, onProgress);
     await _saveWalsToFile(generation);
     _notifyUpdated(generation);
   }
 
+  /// [includeAccepted] also removes uploads the server accepted but has not
+  /// settled. Manage Storage passes false: that audio is not "not uploaded",
+  /// and its row is the only handle reconciliation has on the server job.
   @override
-  Future<void> deleteAllPendingWals() async {
+  Future<void> deleteAllPendingWals({WalDeleteProgress? onProgress, bool includeAccepted = true}) async {
     final generation = _sessionGeneration;
-    final pendingWals =
-        _wals.where((w) => w.status == WalStatus.miss || (w.status == WalStatus.uploaded && w.syncedAt == 0)).toList();
-    for (final wal in pendingWals) {
-      if (!_isCurrent(generation)) break;
-      await _deleteWal(wal, generation: generation);
-    }
+    final pendingWals = _wals
+        .where(
+            (w) => w.status == WalStatus.miss || (includeAccepted && w.status == WalStatus.uploaded && w.syncedAt == 0))
+        .toList();
+    await _deleteEach(pendingWals, generation, onProgress);
     await _saveWalsToFile(generation);
     _notifyUpdated(generation);
   }
@@ -2383,7 +2460,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   /// clears all local recordings. They are intentionally excluded from the
   /// retryable Pending action.
   @override
-  Future<void> deleteAllCorruptedWals() async {
+  Future<void> deleteAllCorruptedWals({WalDeleteProgress? onProgress}) async {
     final generation = _sessionGeneration;
     final corruptedWals = _wals
         .where(
@@ -2394,10 +2471,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
               w.status == WalStatus.uploadRejected,
         )
         .toList();
-    for (final wal in corruptedWals) {
-      if (!_isCurrent(generation)) break;
-      await _deleteWal(wal, generation: generation);
-    }
+    await _deleteEach(corruptedWals, generation, onProgress);
     await _saveWalsToFile(generation);
     _notifyUpdated(generation);
   }

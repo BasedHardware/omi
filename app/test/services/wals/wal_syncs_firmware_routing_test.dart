@@ -112,10 +112,14 @@ class _DeleteSpyPhone extends _PhoneSync {
   final List<String> _deleteEvents;
 
   @override
-  Future<void> deleteAllSyncedWals() async => _deleteEvents.add('phone-delete');
+  Future<void> deleteAllSyncedWals({WalDeleteProgress? onProgress}) async => _deleteEvents.add('phone-delete');
 
   @override
-  Future<void> deleteAllPendingWals() async => _deleteEvents.add('phone-pending-delete');
+  Future<void> deleteAllPendingWals({
+    WalDeleteProgress? onProgress,
+    bool includeAccepted = true,
+  }) async =>
+      _deleteEvents.add('phone-pending-delete');
 }
 
 class _DeleteSpySdcard extends SDCardWalSyncImpl {

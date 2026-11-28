@@ -23,6 +23,7 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/user_provider.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/services/wals/wal_derived_sync_views.dart';
 
 class _EnvFields implements EnvFields {
@@ -54,7 +55,7 @@ Future<void> _loadFonts() async {
     'CupertinoSystemText',
     'CupertinoSystemDisplay',
     'FlutterTest',
-    'Roboto'
+    'Roboto',
   ]) {
     final loader = FontLoader(family);
     for (final font in ['REGULAR', 'MEDIUM', 'BOLD']) {
@@ -81,7 +82,11 @@ Future<void> _frame(WidgetTester tester, String name) async {
 /// Delete buttons.
 
 class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvider {
-  _Sync(this.wals, {this.removeOnDelete = true, this.relistOnDiscover = const []});
+  _Sync(
+    this.wals, {
+    this.removeOnDelete = true,
+    this.relistOnDiscover = const [],
+  });
 
   final List<Wal> wals;
   final bool removeOnDelete;
@@ -115,7 +120,11 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   @override
   List<Wal> walsForDisplayFilter(WalDisplayFilter filter) => wals;
   @override
-  Future<void> deleteWal(Wal wal, {String? firmwareVersion, bool refreshDevice = true}) async {
+  Future<void> deleteWal(
+    Wal wal, {
+    String? firmwareVersion,
+    bool refreshDevice = true,
+  }) async {
     deleted.add(wal);
     if (removeOnDelete && wal.id != skipDeleteId) {
       wals.remove(wal);
@@ -124,28 +133,58 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   }
 
   @override
-  int get clearableWalsCount => wals.length;
-  @override
   List<Wal> get syncedWals => wals.where((w) => w.status == WalStatus.synced).toList();
   @override
   List<Wal> get pendingDeletableWals => wals.where((w) => w.status != WalStatus.synced).toList();
   @override
-  Future<void> deleteAllPendingWals({String? firmwareVersion, bool refreshDevice = true}) async {
+  Future<void> deleteAllPendingWals({
+    String? firmwareVersion,
+    bool refreshDevice = true,
+  }) async {
     for (final wal in List<Wal>.of(pendingDeletableWals)) {
       await deleteWal(wal);
     }
   }
 
   @override
-  Future<void> deleteAllClearableWals({String? firmwareVersion, bool refreshDevice = true}) => deleteAllPendingWals(
+  Future<void> deleteAllClearableWals({
+    String? firmwareVersion,
+    bool refreshDevice = true,
+  }) =>
+      deleteAllPendingWals(
         firmwareVersion: firmwareVersion,
         refreshDevice: refreshDevice,
       );
   @override
-  Future<void> deleteAllSyncedWals({String? firmwareVersion, bool refreshDevice = true}) async {
+  Future<void> deleteAllSyncedWals({
+    String? firmwareVersion,
+    bool refreshDevice = true,
+  }) async {
     for (final wal in List<Wal>.of(syncedWals)) {
       await deleteWal(wal);
     }
+  }
+
+  @override
+  StorageAmounts get storageAmounts => StorageAmounts.of(wals);
+
+  @override
+  Future<StorageClearOutcome> clearStorage(
+    StorageClearScope scope, {
+    String? firmwareVersion,
+    void Function(StorageClearProgress progress)? onProgress,
+    Duration settleTimeout = const Duration(seconds: 20),
+  }) async {
+    final targets = storageClearTargets(wals, scope);
+    for (final wal in targets) {
+      await deleteWal(wal);
+    }
+    return verifyStorageClear(
+      targets: targets,
+      current: wals,
+      elapsed: Duration.zero,
+      failed: false,
+    );
   }
 
   @override
@@ -212,21 +251,35 @@ Future<_Sync> _pump(
   bool render = false,
   double textScale = 1,
 }) async {
-  final sync = _Sync(wals, removeOnDelete: removeOnDelete, relistOnDiscover: relistOnDiscover);
+  final sync = _Sync(
+    wals,
+    removeOnDelete: removeOnDelete,
+    relistOnDiscover: relistOnDiscover,
+  );
   tester.view.physicalSize = render ? const Size(393, 852) : const Size(1170, 4000);
   tester.view.devicePixelRatio = render ? 1 : 3;
   addTearDown(tester.view.reset);
-  await tester.pumpWidget(RepaintBoundary(
+  await tester.pumpWidget(
+    RepaintBoundary(
       key: _boundary,
       child: MaterialApp(
         debugShowCheckedModeBanner: false,
         theme: buildOmiTheme(brightness: Brightness.dark).copyWith(
           appBarTheme: const AppBarTheme(
-              titleTextStyle: TextStyle(
-                  fontFamily: 'SF Pro Display', fontSize: 20, fontWeight: FontWeight.w600, color: Colors.white)),
+            titleTextStyle: TextStyle(
+              fontFamily: 'SF Pro Display',
+              fontSize: 20,
+              fontWeight: FontWeight.w600,
+              color: Colors.white,
+            ),
+          ),
         ),
-        builder: (context, child) =>
-            MediaQuery(data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)), child: child!),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
+        ),
         localizationsDelegates: const [
           AppLocalizations.delegate,
           GlobalMaterialLocalizations.delegate,
@@ -242,7 +295,9 @@ Future<_Sync> _pump(
           ],
           child: const AutoSyncPage(),
         ),
-      )));
+      ),
+    ),
+  );
   await tester.pump();
   return sync;
 }
@@ -253,20 +308,29 @@ void main() {
     await _loadFonts();
   });
 
-  testWidgets('too-old recording downloads its whole audio without deleting or retrying it', (tester) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-    final sync = await _pump(tester, _tooOldAfternoon());
-    await tester.tap(find.byKey(const Key('too_old_download')));
-    await tester.pumpAndSettle();
-    expect(sync.shared.single, hasLength(10), reason: 'one file for the whole recording, not one per chunk');
-    expect(sync.deleted, isEmpty);
-    expect(sync.manuallyRetried, isEmpty);
-    expect(sync.wals, hasLength(10));
-    debugDefaultTargetPlatformOverride = null;
-  });
+  testWidgets(
+    'too-old recording downloads its whole audio without deleting or retrying it',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      final sync = await _pump(tester, _tooOldAfternoon());
+      await tester.tap(find.byKey(const Key('too_old_download')));
+      await tester.pumpAndSettle();
+      expect(
+        sync.shared.single,
+        hasLength(10),
+        reason: 'one file for the whole recording, not one per chunk',
+      );
+      expect(sync.deleted, isEmpty);
+      expect(sync.manuallyRetried, isEmpty);
+      expect(sync.wals, hasLength(10));
+      debugDefaultTargetPlatformOverride = null;
+    },
+  );
 
   for (final scale in [1.0, 1.5]) {
-    testWidgets('render too-old recording at text scale $scale', (tester) async {
+    testWidgets('render too-old recording at text scale $scale', (
+      tester,
+    ) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
       OmiColors.active = OmiColors.forBrightness(Brightness.dark);
       await _pump(tester, _tooOldAfternoon(), render: true, textScale: scale);
@@ -275,13 +339,22 @@ void main() {
       expect(find.text('Download Audio'), findsOneWidget);
       // The copy names no day count: the server lookback is 60 days in production, 30 on dev.
       expect(
-          find.text(
-              "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here."),
-          findsOneWidget);
+        find.text(
+          "This recording is older than Omi's sync window, so Omi can't transcribe it. Download the audio to keep it, then delete it here.",
+        ),
+        findsOneWidget,
+      );
       for (final locale in AppLocalizations.supportedLocales) {
-        expect(lookupAppLocalizations(locale).syncTooOldExplanation, isNot(matches(RegExp(r'\d'))), reason: '$locale');
+        expect(
+          lookupAppLocalizations(locale).syncTooOldExplanation,
+          isNot(matches(RegExp(r'\d'))),
+          reason: '$locale',
+        );
       }
-      await _frame(tester, scale == 1 ? '001-mobile-ios-too-old-recording' : '002-mobile-ios-too-old-larger-text');
+      await _frame(
+        tester,
+        scale == 1 ? '001-mobile-ios-too-old-recording' : '002-mobile-ios-too-old-larger-text',
+      );
       debugDefaultTargetPlatformOverride = null;
     });
   }
@@ -291,15 +364,27 @@ void main() {
     await SharedPreferencesUtil.init();
   });
 
-  testWidgets('one continuous recording is one row with one Delete, not one per file', (tester) async {
-    await _pump(tester, _tooOldAfternoon());
+  testWidgets(
+    'one continuous recording is one row with one Delete, not one per file',
+    (tester) async {
+      await _pump(tester, _tooOldAfternoon());
 
-    expect(find.text("Too old to sync — Omi can't accept it"), findsOneWidget);
-    expect(find.text('Delete'), findsOneWidget);
-    expect(find.textContaining('30m'), findsOneWidget, reason: 'ten 3 min files read as one 30 min recording');
-  });
+      expect(
+        find.text("Too old to sync — Omi can't accept it"),
+        findsOneWidget,
+      );
+      expect(find.text('Delete'), findsOneWidget);
+      expect(
+        find.textContaining('30m'),
+        findsOneWidget,
+        reason: 'ten 3 min files read as one 30 min recording',
+      );
+    },
+  );
 
-  testWidgets("the recording's Delete removes every file it is made of", (tester) async {
+  testWidgets("the recording's Delete removes every file it is made of", (
+    tester,
+  ) async {
     final sync = await _pump(tester, _tooOldAfternoon());
 
     await tester.tap(find.text('Delete'));
@@ -311,7 +396,9 @@ void main() {
   });
 
   testWidgets('tapping a recording lists the files behind it', (tester) async {
-    final synced = [for (final w in _tooOldAfternoon()) w..status = WalStatus.synced];
+    final synced = [
+      for (final w in _tooOldAfternoon()) w..status = WalStatus.synced,
+    ];
     await _pump(tester, synced);
 
     await tester.tap(find.text('Synced'));
@@ -343,8 +430,12 @@ void main() {
     expect(sync.shared.single, unorderedEquals(synced));
   });
 
-  testWidgets('a recording with no audio on the phone offers no share', (tester) async {
-    final synced = [for (final w in _tooOldAfternoon()) w..status = WalStatus.synced];
+  testWidgets('a recording with no audio on the phone offers no share', (
+    tester,
+  ) async {
+    final synced = [
+      for (final w in _tooOldAfternoon()) w..status = WalStatus.synced,
+    ];
     await _pump(tester, synced);
 
     await tester.tap(find.text('Synced'));
@@ -355,114 +446,154 @@ void main() {
     expect(find.text('Share Recording'), findsNothing);
   });
 
-  testWidgets('recordings that can never upload need attention without a dead Sync button', (tester) async {
-    // #21177 follow-up: the card offered Sync for these, and Sync skipped them.
-    await _pump(tester, _tooOldAfternoon());
+  testWidgets(
+    'recordings that can never upload need attention without a dead Sync button',
+    (tester) async {
+      // #21177 follow-up: the card offered Sync for these, and Sync skipped them.
+      await _pump(tester, _tooOldAfternoon());
 
-    expect(find.textContaining('need attention'), findsWidgets);
-    expect(find.text('Sync'), findsNothing);
-    expect(find.byKey(const Key('offline_sync_card_retry_attention')), findsNothing);
-  });
+      expect(find.textContaining('need attention'), findsWidgets);
+      expect(find.text('Sync'), findsNothing);
+      expect(
+        find.byKey(const Key('offline_sync_card_retry_attention')),
+        findsNothing,
+      );
+    },
+  );
 
-  testWidgets('a recording whose retry budget is spent offers Try Again, which retries it', (tester) async {
-    final start = DateTime.now().subtract(const Duration(hours: 2)).millisecondsSinceEpoch ~/ 1000;
-    final spent = Wal(
-      timerStart: start,
-      codec: BleAudioCodec.opus,
-      seconds: 60,
-      status: WalStatus.miss,
-      storage: WalStorage.disk,
-      device: 'pendant',
-    )..retryCount = walMaxAutoRetries;
-    final sync = await _pump(tester, [spent]);
+  testWidgets(
+    'a recording whose retry budget is spent offers Try Again, which retries it',
+    (tester) async {
+      final start = DateTime.now().subtract(const Duration(hours: 2)).millisecondsSinceEpoch ~/ 1000;
+      final spent = Wal(
+        timerStart: start,
+        codec: BleAudioCodec.opus,
+        seconds: 60,
+        status: WalStatus.miss,
+        storage: WalStorage.disk,
+        device: 'pendant',
+      )..retryCount = walMaxAutoRetries;
+      final sync = await _pump(tester, [spent]);
 
-    final cardRetry = find.byKey(const Key('offline_sync_card_retry_attention'));
-    expect(find.text('Sync'), findsNothing);
-    expect(cardRetry, findsOneWidget);
+      final cardRetry = find.byKey(
+        const Key('offline_sync_card_retry_attention'),
+      );
+      expect(find.text('Sync'), findsNothing);
+      expect(cardRetry, findsOneWidget);
 
-    await tester.tap(cardRetry);
-    await tester.pump();
+      await tester.tap(cardRetry);
+      await tester.pump();
 
-    expect(sync.retried, 1);
-  });
+      expect(sync.retried, 1);
+    },
+  );
 
-  testWidgets('a persisted HTTP refusal hides Retry and keeps Share Recording reachable', (tester) async {
-    final wals = _tooOldAfternoon().take(2).toList();
-    wals.first
-      ..status = WalStatus.uploadRejected
-      ..filePath = 'audio_refused.bin';
-    final sync = await _pump(tester, wals);
+  testWidgets(
+    'a persisted HTTP refusal hides Retry and keeps Share Recording reachable',
+    (tester) async {
+      final wals = _tooOldAfternoon().take(2).toList();
+      wals.first
+        ..status = WalStatus.uploadRejected
+        ..filePath = 'audio_refused.bin';
+      final sync = await _pump(tester, wals);
 
-    expect(find.text('Delete'), findsOneWidget);
-    expect(find.text('Try Again'), findsNothing);
-    expect(sync.manuallyRetried, isEmpty);
+      expect(find.text('Delete'), findsOneWidget);
+      expect(find.text('Try Again'), findsNothing);
+      expect(sync.manuallyRetried, isEmpty);
 
-    await tester.tap(find.textContaining('6m').last);
-    await tester.pump(const Duration(milliseconds: 500));
-    expect(find.text('Share Recording'), findsOneWidget);
-    expect(find.text('Try Again'), findsNothing, reason: 'automatic recovery owns deterministic refusals');
-  });
+      await tester.tap(find.textContaining('6m').last);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Share Recording'), findsOneWidget);
+      expect(
+        find.text('Try Again'),
+        findsNothing,
+        reason: 'automatic recovery owns deterministic refusals',
+      );
+    },
+  );
 
-  testWidgets('swiping a grouped recording row confirms once and deletes every file in the block', (tester) async {
-    final sync = await _pump(tester, _tooOldAfternoon());
+  testWidgets(
+    'swiping a grouped recording row confirms once and deletes every file in the block',
+    (tester) async {
+      final sync = await _pump(tester, _tooOldAfternoon());
 
-    await tester.drag(find.byType(Dismissible).first, const Offset(-600, 0));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Delete').last);
-    await tester.pumpAndSettle();
+      await tester.drag(find.byType(Dismissible).first, const Offset(-600, 0));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete').last);
+      await tester.pumpAndSettle();
 
-    expect(sync.deleted, hasLength(10));
-    expect(sync.wals, isEmpty);
-  });
+      expect(sync.deleted, hasLength(10));
+      expect(sync.wals, isEmpty);
+    },
+  );
 
-  testWidgets('swiping a recording whose device delete fails snaps back instead of asserting', (tester) async {
-    final start = DateTime.now().subtract(const Duration(minutes: 10)).millisecondsSinceEpoch ~/ 1000;
-    final ringWal = Wal(
-      timerStart: start,
-      codec: BleAudioCodec.opus,
-      seconds: 60,
-      status: WalStatus.miss,
-      storage: WalStorage.flashPage,
-      device: 'omi_ring',
-    );
-    final sync = await _pump(tester, [ringWal], removeOnDelete: false);
+  testWidgets(
+    'swiping a recording whose device delete fails snaps back instead of asserting',
+    (tester) async {
+      final start = DateTime.now().subtract(const Duration(minutes: 10)).millisecondsSinceEpoch ~/ 1000;
+      final ringWal = Wal(
+        timerStart: start,
+        codec: BleAudioCodec.opus,
+        seconds: 60,
+        status: WalStatus.miss,
+        storage: WalStorage.flashPage,
+        device: 'omi_ring',
+      );
+      final sync = await _pump(tester, [ringWal], removeOnDelete: false);
 
-    await tester.drag(find.byType(Dismissible).first, const Offset(-600, 0));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Delete').last);
-    await tester.pumpAndSettle();
+      await tester.drag(find.byType(Dismissible).first, const Offset(-600, 0));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete').last);
+      await tester.pumpAndSettle();
 
-    expect(sync.deleted, [ringWal]);
-    expect(sync.wals, [ringWal]);
-    expect(find.byKey(ValueKey('${sync.wals.first.id}#${sync.wals.first.storage.name}')), findsOneWidget);
-    expect(find.text('Failed to delete some items'), findsOneWidget);
-  });
+      expect(sync.deleted, [ringWal]);
+      expect(sync.wals, [ringWal]);
+      expect(
+        find.byKey(
+          ValueKey('${sync.wals.first.id}#${sync.wals.first.storage.name}'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Failed to delete some items'), findsOneWidget);
+    },
+  );
 
-  testWidgets('swiping an SD-card recording verifies the device listing when StorageSync drops the local row', (
-    tester,
-  ) async {
-    final start = DateTime.now().subtract(const Duration(minutes: 10)).millisecondsSinceEpoch ~/ 1000;
-    final sdcardWal = Wal(
-      timerStart: start,
-      codec: BleAudioCodec.opus,
-      seconds: 60,
-      status: WalStatus.miss,
-      storage: WalStorage.sdcard,
-      device: 'omi_devkit',
-    );
-    final sync = await _pump(tester, [sdcardWal], removeOnDelete: true, relistOnDiscover: [sdcardWal]);
+  testWidgets(
+    'swiping an SD-card recording verifies the device listing when StorageSync drops the local row',
+    (tester) async {
+      final start = DateTime.now().subtract(const Duration(minutes: 10)).millisecondsSinceEpoch ~/ 1000;
+      final sdcardWal = Wal(
+        timerStart: start,
+        codec: BleAudioCodec.opus,
+        seconds: 60,
+        status: WalStatus.miss,
+        storage: WalStorage.sdcard,
+        device: 'omi_devkit',
+      );
+      final sync = await _pump(
+        tester,
+        [sdcardWal],
+        removeOnDelete: true,
+        relistOnDiscover: [sdcardWal],
+      );
 
-    await tester.drag(find.byType(Dismissible).first, const Offset(-600, 0));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Delete').last);
-    await tester.pumpAndSettle();
+      await tester.drag(find.byType(Dismissible).first, const Offset(-600, 0));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete').last);
+      await tester.pumpAndSettle();
 
-    expect(sync.deleted, [sdcardWal]);
-    expect(sync.discovered, greaterThanOrEqualTo(2));
-    expect(sync.wals, [sdcardWal]);
-    expect(find.byKey(ValueKey('${sync.wals.first.id}#${sync.wals.first.storage.name}')), findsOneWidget);
-    expect(find.text('Failed to delete some items'), findsOneWidget);
-  });
+      expect(sync.deleted, [sdcardWal]);
+      expect(sync.discovered, greaterThanOrEqualTo(2));
+      expect(sync.wals, [sdcardWal]);
+      expect(
+        find.byKey(
+          ValueKey('${sync.wals.first.id}#${sync.wals.first.storage.name}'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Failed to delete some items'), findsOneWidget);
+    },
+  );
   group('delete confirmation tells the truth about uploaded audio', () {
     final en = lookupAppLocalizations(const Locale('en'));
     const uploadedCopy =
@@ -486,64 +617,95 @@ void main() {
       expect(en.deleteWhileProcessingMessage, uploadedCopy);
     });
 
-    testWidgets('an uploaded recording says deleting removes the phone copy and a failure cannot be retried',
-        (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-      OmiColors.active = OmiColors.forBrightness(Brightness.dark);
-      final sync = await _pump(tester, [phoneWal(10, WalStatus.uploaded)], render: true);
-      await swipe(tester);
-      expect(find.text(en.deleteWhileProcessingTitle), findsOneWidget);
-      expect(find.text(uploadedCopy), findsOneWidget);
-      expect(find.text(en.thisCannotBeUndone), findsNothing);
-      await _frame(tester, '001-mobile-ios-delete-uploaded-phone-copy');
-      await tester.tap(find.text('Delete').last);
-      await tester.pumpAndSettle();
-      expect(sync.deleted, hasLength(1), reason: 'copy only: the delete itself is unchanged');
-      debugDefaultTargetPlatformOverride = null;
-    });
+    testWidgets(
+      'an uploaded recording says deleting removes the phone copy and a failure cannot be retried',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        OmiColors.active = OmiColors.forBrightness(Brightness.dark);
+        final sync = await _pump(
+            tester,
+            [
+              phoneWal(10, WalStatus.uploaded),
+            ],
+            render: true);
+        await swipe(tester);
+        expect(find.text(en.deleteWhileProcessingTitle), findsOneWidget);
+        expect(find.text(uploadedCopy), findsOneWidget);
+        expect(find.text(en.thisCannotBeUndone), findsNothing);
+        await _frame(tester, '001-mobile-ios-delete-uploaded-phone-copy');
+        await tester.tap(find.text('Delete').last);
+        await tester.pumpAndSettle();
+        expect(
+          sync.deleted,
+          hasLength(1),
+          reason: 'copy only: the delete itself is unchanged',
+        );
+        debugDefaultTargetPlatformOverride = null;
+      },
+    );
 
-    testWidgets('a recording not yet uploaded keeps the cannot-be-undone warning', (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-      OmiColors.active = OmiColors.forBrightness(Brightness.dark);
-      await _pump(tester, [phoneWal(10, WalStatus.miss)], render: true);
-      await swipe(tester);
-      expect(find.text(en.deleteRecording), findsOneWidget);
-      expect(find.text(en.thisCannotBeUndone), findsOneWidget);
-      expect(find.text(uploadedCopy), findsNothing);
-      await _frame(tester, '002-mobile-ios-delete-not-uploaded-warning');
-      debugDefaultTargetPlatformOverride = null;
-    });
+    testWidgets(
+      'a recording not yet uploaded keeps the cannot-be-undone warning',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        OmiColors.active = OmiColors.forBrightness(Brightness.dark);
+        await _pump(tester, [phoneWal(10, WalStatus.miss)], render: true);
+        await swipe(tester);
+        expect(find.text(en.deleteRecording), findsOneWidget);
+        expect(find.text(en.thisCannotBeUndone), findsOneWidget);
+        expect(find.text(uploadedCopy), findsNothing);
+        await _frame(tester, '002-mobile-ios-delete-not-uploaded-warning');
+        debugDefaultTargetPlatformOverride = null;
+      },
+    );
 
-    testWidgets('a recording with any file not yet uploaded keeps the warning', (tester) async {
+    testWidgets('a recording with any file not yet uploaded keeps the warning', (
+      tester,
+    ) async {
       // Two files one minute apart form one recording; one is uploaded, one is still only on the phone.
-      await _pump(tester, [phoneWal(10, WalStatus.uploaded), phoneWal(11, WalStatus.miss)]);
+      await _pump(tester, [
+        phoneWal(10, WalStatus.uploaded),
+        phoneWal(11, WalStatus.miss),
+      ]);
       expect(find.byType(Dismissible), findsOneWidget);
       await swipe(tester);
       expect(find.text(en.thisCannotBeUndone), findsOneWidget);
       expect(find.text(uploadedCopy), findsNothing);
     });
 
-    testWidgets('a recording of uploaded and already processed files shows the phone-only message', (tester) async {
-      await _pump(tester, [phoneWal(10, WalStatus.uploaded), phoneWal(11, WalStatus.synced)]);
-      expect(find.byType(Dismissible), findsOneWidget);
-      await swipe(tester);
-      expect(find.text(uploadedCopy), findsOneWidget);
-    });
+    testWidgets(
+      'a recording of uploaded and already processed files shows the phone-only message',
+      (tester) async {
+        await _pump(tester, [
+          phoneWal(10, WalStatus.uploaded),
+          phoneWal(11, WalStatus.synced),
+        ]);
+        expect(find.byType(Dismissible), findsOneWidget);
+        await swipe(tester);
+        expect(find.text(uploadedCopy), findsOneWidget);
+      },
+    );
   });
 
-  testWidgets('partial bulk Pending cleanup reports failure and keeps the skipped recording', (tester) async {
-    final rows = _tooOldAfternoon();
-    final kept = rows.first;
-    final sync = await _pump(tester, rows);
-    sync.skipDeleteId = kept.id;
-    await tester.tap(find.text('Manage Storage'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Clear').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Clear').last);
-    await tester.pumpAndSettle();
-    expect(sync.wals, [kept]);
-    expect(find.text('Failed to delete some items'), findsOneWidget);
-    expect(find.text('Deleted pending recordings'), findsNothing);
-  });
+  testWidgets(
+    'a partial Delete everything reports what is left and keeps the skipped recording',
+    (tester) async {
+      final rows = _tooOldAfternoon();
+      final kept = rows.first;
+      final sync = await _pump(tester, rows);
+      sync.skipDeleteId = kept.id;
+      await tester.tap(find.text('Manage Storage'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete everything').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete everything').last);
+      await tester.pumpAndSettle();
+      expect(sync.wals, [kept]);
+      expect(
+        find.text('Deleted 27m. 3m couldn\'t be deleted.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Deleted 30m'), findsNothing);
+    },
+  );
 }

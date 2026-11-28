@@ -59,6 +59,9 @@ run_proof() {
 # ordinary unit shards intentionally do not stand up emulator services.
 run_proof "v3 Finish (bounded source query and concurrent window fence)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_finish_emulator.py
+run_proof "PL-158 quiet discovery and admission speech clock" \
+  env GOOGLE_CLOUD_PROJECT=demo-pl158-quiet-clock GCLOUD_PROJECT=demo-pl158-quiet-clock FIREBASE_PROJECT_ID=demo-pl158-quiet-clock \
+  "$PYTHON" -m scripts.quiet_speech_clock_emulator_test
 run_proof "record custody append (committed reply loss, retries, privacy)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_record_custody_append_emulator.py
 run_proof "LLM gateway idempotency (claim, replay, expiry, stale settlement)" \
@@ -76,11 +79,17 @@ run_proof "sync/live overlap admission race (coarse hint, contention retry, no t
   "$PYTHON" scripts/sync_live_overlap_contention_emulator_test.py
 run_proof "canonical apply-control read retry (transient / exhausted / wipe race)" \
   "$PYTHON" scripts/canonical_apply_control_retry_emulator_test.py
+run_proof "memory visibility contention (materialization, fresh transactions and commit readback)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider scripts/memory_visibility_contention_emulator_test.py
 run_proof "destructive gate contention (same-kind block / stale takeover fence)" \
   "$PYTHON" scripts/destructive_gate_contention_emulator_test.py
 # Purge fixtures deliberately refuse cloud fallback. Make a wrong proof host a
 # failure here, rather than recording a successful invocation of skipped tests.
 if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" == localhost:* ]]; then
+  # The quiet replay proof clears its jobs between scenarios.
+  run_proof "quiet replay (durable successor, stale wake and retirement)" \
+    env GOOGLE_CLOUD_PROJECT=demo-quiet-replay GCLOUD_PROJECT=demo-quiet-replay FIREBASE_PROJECT_ID=demo-quiet-replay \
+    "$PYTHON" -m scripts.quiet_finalization_replay_emulator_test
   run_proof "pipeline ledger and finalization jobs (ordering and account erasure)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_pipeline_ledger_firestore.py
   run_proof "conversation purge (coalescing, pre-PR consumers, rollback and WAL)" \

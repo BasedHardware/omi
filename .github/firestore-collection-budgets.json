@@ -31,6 +31,16 @@
   },
   "budgets": [
     {
+      "collection": "maintenance",
+      "owner": "SCA-4790 first-week closeout",
+      "unit": "one scheduled two-minute closeout tick",
+      "reads_per_unit_budget": 256,
+      "reads_per_day_budget": 184329,
+      "basis": "planning-bound",
+      "source": "backend/services/first_week_summary_closeout.py and backend/deploy/scheduler/jobs.yaml: the enabled sync-backfill-uid-sequencer sweep runs every two minutes (720/day). A tick reads at most 25 query rows, one lease document in each of claim/release transactions (2 x 3 SDK retry attempts), and at most 25 outcome transactions; each transaction reads the conversation, outbox and count document (25 x 3 reads x 3 SDK retry attempts): 256 reads/tick, or 184320/day, plus at most 9 reads for one bounded post-cohort durable-count readback/day. Rebudget if the schedule, page cap, retry bound or readback frequency increases. Production feature flag remains false until the census and owner activation decision.",
+      "reviewed": "2026-11-27"
+    },
+    {
       "collection": "speaker_evidence_verification_runs",
       "owner": "Backend / SCA-4873",
       "unit": "separately authorized single-account verification exercise",
@@ -453,6 +463,18 @@
       "basis": "planning-bound",
       "source": "Code bound: observation reads current row, deletion marker and one aggregate shard, with one transaction attempt and no retries; complete refresh reads exactly 16 fixed shards and no user rows. Planning envelope 100000 observations/day plus 10000 refreshes/day = 460000 reads, rounded to 500000. Not measured traffic, a runtime volume cap or a savings claim. Rebudget if observation or refresh volume exceeds that envelope. See backend/docs/operational/batch-identity-evidence.md.",
       "reviewed": "2026-11-16"
+    },
+    {
+      "site": "backend/utils/support/transcription_credit.py",
+      "expression": "f'{namespace}_jobs'",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "Goal: Churn support transcription credit (SCA-5263, operator-run)",
+      "unit": "one transcription-credit status or grant invocation for one account",
+      "reads_per_unit_budget": 40000,
+      "reads_per_day_budget": 160000,
+      "basis": "planning-bound",
+      "source": "SCA-5263: operator-invoked only, never on a serving path. Pages the existing allowance_held + owner_key + capture_at + segment_id index (the hold controller's allowance_page query) 100 rows at a time for one owner, capped at 20,000 rows, and point-reads each row's duration: at most 40,000 reads per invocation (2 per row); a parked backlog is tens of units. At most four capped invocations a day (status, dry run, apply, check).",
+      "reviewed": "2026-11-28"
     }
   ],
   "exempt": [
