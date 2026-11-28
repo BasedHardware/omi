@@ -124,7 +124,6 @@ prod:
     SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST: [backend, backend-integration, backend-sync, backend-sync-backfill]  # private or runtime-owned; value carried by omi-deployer
     STT_CAP_RECOVERY_COHORT: [backend-sync-backfill]  # private or runtime-owned; value carried by omi-deployer
     SYNC_BACKFILL_ORDER_UID_ALLOWLIST: [backend-sync, backend-sync-backfill]  # private or runtime-owned; value carried by omi-deployer
-    SYNC_LEGACY_FRESH_UID_ALLOWLIST: [backend-sync, backend-sync-backfill]  # private or runtime-owned; value carried by omi-deployer
     SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST: [backend, backend-integration, backend-sync, backend-sync-backfill]  # private or runtime-owned; value carried by omi-deployer
     TRANSCRIPTION_FINAL_PASS_UID_ALLOWLIST: [backend, backend-sync, backend-sync-backfill]  # private or runtime-owned; value carried by omi-deployer
     TRANSCRIPTION_SHADOW_UID_ALLOWLIST: [backend, backend-sync, backend-sync-backfill]  # private or runtime-owned; value carried by omi-deployer

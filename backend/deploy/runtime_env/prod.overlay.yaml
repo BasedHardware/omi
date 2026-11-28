@@ -663,7 +663,6 @@ overlay:
           OMI_LANGSMITH_PROMPT_CACHE_TTL_SECONDS: {value: '3600', category: rollout}
           OMI_LANGSMITH_AGENTIC_PROMPT_NAME: {value: 'agentic-chat-main', category: rollout}
           NOTES_SHORT_CLIP_FLOOR: {value: 'false', category: rollout}
-          LIVE_SPEAKER_SPAN_RESOLUTION: {value: 'true', category: rollout}
           LANGSMITH_TRACING: {value: 'false', category: rollout}
           LANGCHAIN_TRACING_V2: {value: 'false', category: rollout}
           HTTP_POST_TIMEOUT: {value: '600', category: rollout}
@@ -775,7 +774,7 @@ overlay:
             category: rollout
           OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
           OMI_FLAGS_FIRESTORE_DATABASE: {value: omi-flags, category: service_discovery}
-          OMI_FLAGS_SOURCE: {value: 'dual', category: rollout}
+          OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
           # Margin-40 O2b stage 2, 2026-11-17: API owner-memo enforcement 100,
           # shadow 0; decision/negative/TTL60 caches 0. Preserve all other map entries.
           # Runtime inverse: enforce 0 + shadow 10 via the existing Release route,
@@ -1118,7 +1117,6 @@ overlay:
           RECORD_WAL_DUPLICATE_SHADOW_PRE_FENCE: {value: 'true', category: rollout}
           RECORD_WAL_DUPLICATE_SHADOW_EPOCH: {value: '1795738890', category: rollout}
           NOTES_SHORT_CLIP_FLOOR: {value: 'false', category: rollout}
-          LIVE_SPEAKER_SPAN_RESOLUTION: {value: 'true', category: rollout}
           LANGCHAIN_TRACING_V2: {value: 'false', category: rollout}
           HTTP_SYNC_JOBS_RUN_TIMEOUT: {value: '1500', category: rollout}
           HTTP_POST_TIMEOUT: {value: '600', category: rollout}
@@ -1236,7 +1234,7 @@ overlay:
           PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
           OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
           OMI_FLAGS_FIRESTORE_DATABASE: {value: omi-flags, category: service_discovery}
-          OMI_FLAGS_SOURCE: {value: 'dual', category: rollout}
+          OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
           # Margin-40 O2b stage 2, 2026-11-17: API owner-memo enforcement 100,
           # shadow 0; decision/negative/TTL60 caches 0. Preserve all other map entries.
           # Runtime inverse: enforce 0 + shadow 10 via the existing Release route,
@@ -1594,13 +1592,8 @@ overlay:
           PROVIDER_STT_TASKS_QUEUE: {value: 'provider-stt', category: rollout}
           PROVIDER_STT_TASKS_OIDC_AUDIENCE: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app', category: rollout}
           PROVIDER_STT_TASKS_HANDLER_URL: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app', category: rollout}
-          OBJECT_LAKE_WRITE_PERCENT: {value: '0', category: rollout}
-          OBJECT_LAKE_WRITE_ENABLED: {value: 'false', category: rollout}
-          OBJECT_LAKE_READ_ENABLED: {value: 'true', category: rollout}
-          OBJECT_LAKE_INLINE_MAX_BYTES: {value: '4096', category: rollout}
           NOTES_SHORT_CLIP_FLOOR: {value: 'false', category: rollout}
           MEETING_NOTES_EVIDENCE_WAIT_SECONDS: {value: '25', category: rollout}
-          LIVE_SPEAKER_SPAN_RESOLUTION: {value: 'true', category: rollout}
           LISTEN_FINALIZATION_RECOVERY_MINIMUM_TERMINAL_ENABLED: {value: 'true', category: rollout}
           LISTEN_FINALIZATION_RECONCILE_INTERVAL_SECONDS: {value: '10', category: rollout}
           LISTEN_FINALIZATION_DURABLE_ATTEMPT_CAP_ENABLED: {value: 'true', category: rollout}
@@ -1668,7 +1661,7 @@ overlay:
           BATCH_INPUT_EXPIRING_ENABLED: {value: 'true', category: ops_kill}
           OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
           OMI_FLAGS_FIRESTORE_DATABASE: {value: omi-flags, category: service_discovery}
-          OMI_FLAGS_SOURCE: {value: 'dual', category: rollout}
+          OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
           HOME_TRANSCRIPTION_PRESENTATION_GATE: {value: 'true', category: ops_kill}
           HOME_TRANSCRIPTION_DEADLINE_SECONDS: {value: '7200', category: config}
           HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED: {value: 'true', category: ops_kill}
@@ -2031,7 +2024,6 @@ overlay:
           SYNC_LINEAGE_RESOLVE_ENABLED: {value: 'true', category: rollout}
           SONIOX_ORDERED_FINALIZE: {value: 'false', category: rollout}
           NOTES_SHORT_CLIP_FLOOR: {value: 'false', category: rollout}
-          LIVE_SPEAKER_SPAN_RESOLUTION: {value: 'true', category: rollout}
           LANGCHAIN_TRACING_V2: {value: 'false', category: rollout}
           HTTP_GET_TIMEOUT: {value: '30', category: rollout}
           HTTP_DEFAULT_TIMEOUT: {value: '600', category: rollout}
@@ -2114,7 +2106,7 @@ overlay:
           BATCH_INPUT_EXPIRING_ENABLED: {value: 'true', category: ops_kill}
           OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
           OMI_FLAGS_FIRESTORE_DATABASE: {value: omi-flags, category: service_discovery}
-          OMI_FLAGS_SOURCE: {value: 'dual', category: rollout}
+          OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
           HOME_TRANSCRIPTION_PRESENTATION_GATE: {value: 'true', category: ops_kill}
           HOME_TRANSCRIPTION_DEADLINE_SECONDS: {value: '7200', category: config}
           HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED: {value: 'true', category: ops_kill}

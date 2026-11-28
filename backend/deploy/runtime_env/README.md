@@ -24,10 +24,11 @@ the incumbent under `guard_eval`, then promotes to 100% or rolls back by itself.
 The candidate env is exactly:
 
 - this manifest's render for the service (values and Secret Manager references);
-- names listed for the service in `backend/deploy/ops/live_only.yaml` (secrets, private cohort
-  values such as UID allowlists, runtime-owned keys), whose values are carried from the serving
-  revision because this repository is public;
-- the handler URLs and record-token lease inputs the workflow computes.
+- names listed for the service in any section of `backend/deploy/ops/live_only.yaml` (`manifest`,
+  `stale` or `review`: secrets, private cohort values such as UID allowlists, runtime-owned keys),
+  whose values are carried from the serving revision because this repository is public;
+- the handler URLs the workflow computes, and the record-token lease vector from the
+  `RECORD_TOKEN_LEASE_*` GitHub variables (default off), as `gcp_backend.yml` binds it.
 
 **Anything else on a serving revision is removed by the next deploy.** That includes a live edit
 made with `gcloud run services update --update-env-vars`. A value changed by hand on a key this
@@ -37,7 +38,9 @@ manifest declares is overwritten with the manifest value.
 - **Break-glass,** for an incident that cannot wait for a merge:
   1. Edit live with an audit reason.
   2. In the same task, open the fold-back PR. `infra/deployer/adopt.py --keys KEY` in
-     omi-workspace writes the live value into this manifest.
+     omi-workspace writes the live value into this manifest. A private name (UIDs, uid hashes,
+     allowlists, secrets) is never written as a value: adopt.py adds it to `live_only.yaml` by name
+     only, and the value lives in the serving revision.
   3. If the fold-back is not merged, the next deploy reverts the edit.
 - **Stop classes:** a PR labelled `deploy-stop:migration`, `deploy-stop:deletion` or
   `deploy-stop:spend`, or one whose body says `cost-delta-usd-day: N` with N over 50, holds that
