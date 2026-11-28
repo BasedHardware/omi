@@ -53,7 +53,7 @@ USER_DAY_ROLLUPS_TOTAL = Counter(
 
 DELETION_MARKER_READS_TOTAL = Counter(
     'llm_gateway_accounting_deletion_marker_reads_total',
-    'Completed transactional account deletion marker reads for unkeyed gateway accounting',
+    'Completed transactional account deletion marker reads for attributed gateway accounting',
 )
 
 logger = logging.getLogger(__name__)
@@ -83,7 +83,7 @@ def record_llm_gateway_attempt(
     attempt_id = _required_string(event, 'attempt_id')
     raw_uid = event.get('user_uid')
     uid = raw_uid.strip() if isinstance(raw_uid, str) else ''
-    fenced = fence_account_deletion and bool(uid) and not event.get('idempotency_scope')
+    fenced = fence_account_deletion and bool(uid)
     if fenced and ('/' in uid or '\\' in uid):
         raise ValueError('invalid attributed gateway accounting uid')
     client = firestore_client or (get_data_plane_firestore_client() if fenced else get_firestore_client())
