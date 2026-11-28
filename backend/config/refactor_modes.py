@@ -265,12 +265,37 @@ def serving_for(
     if not math.isfinite(percent) or not 0 <= percent <= 100:
         _warn_once(percent_env, 'invalid')
         percent = 0.0
-    salt = (
+    return percent > 0 and cohort_bucket(uid, _cohort_salt(name)) < percent
+
+
+def _cohort_salt(name: str) -> str:
+    return (
         'record-token-lease'
         if name == RECORD_TOKEN_LEASE_MODE_ENV
         else WAVE2_COHORT_SALT if name in WAVE2_MODES else name.lower()
     )
-    return percent > 0 and cohort_bucket(uid, salt) < percent
+
+
+def planned_cohort(
+    name: str, uid: str | None, *, planned_percent: float, environ: Mapping[str, str] | None = None
+) -> bool:
+    """Whether ``uid`` falls in the percent serve cohort, whatever the mode. Telemetry only; never admits.
+
+    Uses the same salted bucket as :func:`serving_for`. The percent is the configured
+    ``<NAME>_SERVE_PERCENT`` when it parses into (0, 100], else ``planned_percent``, so an
+    arm split exists before the ramp starts. Digest allowlists are not part of the plan.
+    """
+    if not uid:
+        return False
+    env = os.environ if environ is None else environ
+    percent_env, _ = _COHORT_ENVS.get(name, (f'{name}_SERVE_PERCENT', f'{name}_SERVE_UID_SHA256S'))
+    try:
+        percent = float(env.get(percent_env, '') or 'nan')
+    except ValueError:
+        percent = math.nan
+    if not (math.isfinite(percent) and 0 < percent <= 100):
+        percent = planned_percent
+    return cohort_bucket(uid, _cohort_salt(name)) < percent
 
 
 def shadow_or_serve(name: str, default: Mode | None = None) -> bool:

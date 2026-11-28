@@ -18,7 +18,12 @@ from database import conversation_quiet_checks as checks  # noqa: F401  (registe
 
 BACKEND = Path(__file__).resolve().parents[2]
 PROFILES = ('cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_sync.yaml')
-QUIET_CHECK_FAMILIES = {'listen_quiet_check_arm_total', 'listen_quiet_check_empty_exit_total'}
+QUIET_CHECK_FAMILIES = {
+    'listen_quiet_check_arm_total',
+    'listen_quiet_check_empty_exit_total',
+    # SCA-5312 ramp readback; named in the sync profile's enumerated omi_ group.
+    'omi_lifecycle_v2_quiet_outcomes_total',
+}
 
 
 def _keep_regex(profile):
@@ -32,7 +37,7 @@ def _keep_regex(profile):
 def test_quiet_check_counters_are_registered():
     # prometheus_client strips the _total suffix from a Counter family name.
     emitted = {metric.name for metric in REGISTRY.collect()}
-    assert {'listen_quiet_check_arm', 'listen_quiet_check_empty_exit'} <= emitted
+    assert {'listen_quiet_check_arm', 'listen_quiet_check_empty_exit', 'omi_lifecycle_v2_quiet_outcomes'} <= emitted
 
 
 @pytest.mark.parametrize('profile', PROFILES)
