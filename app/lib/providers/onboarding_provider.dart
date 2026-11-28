@@ -24,6 +24,7 @@ import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/pairing_failure.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/services/devices/discovery/native_bluetooth_discoverer.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/utils/audio/foreground.dart';
 import 'package:omi/utils/logger.dart';
@@ -552,10 +553,17 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
   /// actually ran reports Device Scan Empty (a blocked one already reported Device Pairing Blocked).
   void _armInstructionsTimer(int epoch, {required bool scanStarted}) {
     _didNotMakeItTimer?.cancel();
+    final discoveriesAtStart = ServiceManager.instance().device.completedDiscoveries;
     _didNotMakeItTimer = Timer(const Duration(seconds: deviceScanEmptyAfterSeconds), () {
       if (_isDisposed || epoch != _scanEpoch) return;
       if (scanStarted && shouldReportEmptyDeviceScan(deviceCount: deviceList.length)) {
-        PlatformManager.instance.analytics.deviceScanEmpty(afterSeconds: deviceScanEmptyAfterSeconds);
+        final analytics = PlatformManager.instance.analytics;
+        analytics.deviceScanEmpty(afterSeconds: deviceScanEmptyAfterSeconds);
+        final runs = ServiceManager.instance().device.completedDiscoveries - discoveriesAtStart;
+        analytics.deviceScanEmptyDiagnosis(
+          discoveryRuns: runs,
+          peripheralsSeen: runs > 0 ? NativeBluetoothDiscoverer.lastPeripheralsSeen : 0,
+        );
       }
       enableInstructions = true;
       notifyListeners();

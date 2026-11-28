@@ -66,12 +66,17 @@ class DiscoveryDeviceProvider extends AuditDeviceProvider {
 
 class RecordingAdapter implements AnalyticsAdapter {
   final names = <String>[];
+  final props = <String, Map<String, Object>>{};
   @override
   bool isInitialized = false;
   @override
   Future<void> init() async => isInitialized = true;
   @override
-  void track({required String eventName, Map<String, Object>? properties}) => names.add(eventName);
+  void track({required String eventName, Map<String, Object>? properties}) {
+    names.add(eventName);
+    props[eventName] = properties ?? const {};
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
 }
@@ -261,6 +266,9 @@ void main() {
     expect(find.byType(PairingFailureCard), findsNothing);
     await AnalyticsManager.flushPending(force: true);
     expect(adapter.names, contains('Device Scan Empty'));
+    // No discovery finished in the window, so the diagnosis must say the scan never ran.
+    expect(adapter.props['Device Scan Empty Diagnosis'], containsPair('discovery_runs', 0));
+    expect(adapter.props['Device Scan Empty Diagnosis'], containsPair('peripherals_seen', 0));
     expect(adapter.names, isNot(contains('Device Connect Failure Shown')));
     provider.onDevices([BtDevice(id: 'omi-appeared', name: 'Omi Appeared', type: DeviceType.omi, rssi: -50)]);
     await tester.pump();

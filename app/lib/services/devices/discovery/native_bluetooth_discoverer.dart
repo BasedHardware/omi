@@ -17,6 +17,9 @@ class NativeBluetoothDiscoverer extends DeviceDiscoverer {
   Timer? _timeoutTimer;
   Completer<void>? _scanCompleter;
 
+  /// Named peripherals the last scan heard, before the supported-device filter.
+  static int lastPeripheralsSeen = 0;
+
   @override
   String get name => 'NativeBluetooth';
 
@@ -52,6 +55,7 @@ class NativeBluetoothDiscoverer extends DeviceDiscoverer {
       await completer.future;
 
       _hostApi.stopScan();
+      lastPeripheralsSeen = results.length;
 
       final devices = results.where(_isSupportedPeripheral).map(_peripheralToDevice).toList()
         ..sort((a, b) => b.rssi.compareTo(a.rssi));

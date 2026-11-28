@@ -132,6 +132,9 @@ class DeviceService {
   List<DeviceConnection> get connections => List.unmodifiable(_connections.values);
   List<BtDevice> get devices => _devices;
 
+  /// Discoveries that finished and published their devices; diagnoses an empty Connect page.
+  int completedDiscoveries = 0;
+
   DeviceServiceStatus get status => _status;
 
   /// When iOS reports a stale bond (pairing_lost / CB error 14), automatic reconnect
@@ -208,6 +211,7 @@ class DeviceService {
       _scannedIds
         ..clear()
         ..addAll(discoveredDevices.map((d) => d.id));
+      completedDiscoveries++;
       onDevices(devices);
 
       if (desirableDeviceId != null && desirableDeviceId.isNotEmpty) {

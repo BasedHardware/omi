@@ -408,6 +408,28 @@
       "correlation": null
     },
     {
+      "id": "deviceScanEmptyDiagnosis",
+      "wire_name": "Device Scan Empty Diagnosis",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "discoveryRuns": {
+          "type": "int",
+          "wire_name": "discovery_runs"
+        },
+        "peripheralsSeen": {
+          "type": "int",
+          "wire_name": "peripherals_seen"
+        }
+      },
+      "consumers": [
+        "device-scan-empty-diagnosis"
+      ],
+      "correlation": null
+    },
+    {
       "id": "deviceConnectFailureShown",
       "wire_name": "Device Connect Failure Shown",
       "status": "active",

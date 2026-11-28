@@ -1,0 +1,13 @@
+{
+  "id": "device-scan-empty-diagnosis",
+  "kind": "question",
+  "owner": "kodjima33",
+  "events": [
+    "deviceScanEmptyDiagnosis"
+  ],
+  "namespace_property": "$app_namespace",
+  "question": "When Connect finds no device, did discovery never run (discovery_runs = 0), did the phone hear no Bluetooth at all (peripherals_seen = 0), or did it hear peripherals but no supported Omi advertising? Splits a broken scan from a pendant that is not advertising.",
+  "zero_policy": "Zero events is expected on builds before this event and whenever every Connect scan finds a device within the empty-scan window.",
+  "query": "contracts/analytics/consumers/device-scan-empty-diagnosis.sql",
+  "posthog_query": "SELECT properties['discovery_runs'] = 0, properties['peripherals_seen'] = 0, count() FROM events WHERE event = 'Device Scan Empty Diagnosis' AND properties['$app_namespace'] = '{app_namespace}' AND coalesce(properties['app_build'], properties['build_number']) = '{build_number}' GROUP BY 1, 2"
+}

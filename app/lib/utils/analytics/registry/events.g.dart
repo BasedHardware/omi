@@ -292,6 +292,16 @@ final class DeviceScanEmpty extends RegisteredEvent {
   Map<String, Object> get properties => {"after_seconds": afterSeconds};
 }
 
+final class DeviceScanEmptyDiagnosis extends RegisteredEvent {
+  const DeviceScanEmptyDiagnosis({required this.discoveryRuns, required this.peripheralsSeen});
+  final int discoveryRuns;
+  final int peripheralsSeen;
+  @override
+  String get wireName => "Device Scan Empty Diagnosis";
+  @override
+  Map<String, Object> get properties => {"discovery_runs": discoveryRuns, "peripherals_seen": peripheralsSeen};
+}
+
 enum DeviceConnectFailureShownFailureReason {
   bluetoothOff("bluetooth_off"),
   bluetoothPermissionDenied("bluetooth_permission_denied"),
