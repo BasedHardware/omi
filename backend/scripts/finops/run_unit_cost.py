@@ -284,7 +284,12 @@ def main() -> None:
 
     if not a.reuse_raw:
         if "gcp" not in skip:
-            sh([str(HERE / "pull_gcp.py"), "--start", start, "--end", end, "--raw", str(raw)], log, "gcp")
+            sh(
+                [str(HERE / "pull_gcp.py"), "--start", start, "--end", end, "--raw", str(raw)]
+                + (["--spend-only"] if a.spend_only else []),
+                log,
+                "gcp",
+            )
         if "ledger" not in skip:
             for f in ("ledger_agg_daily.csv", "ledger_user_daily.csv", "ledger_daily_totals.csv"):
                 (raw / f).unlink(missing_ok=True)  # pull_ledger appends; never double-count a rerun

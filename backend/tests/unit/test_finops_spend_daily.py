@@ -679,3 +679,15 @@ def test_modulate_loader_accepts_breakdown_and_rejects_unknown_keys(modules, tmp
     schema = dict(modules.loader.SCHEMAS[name])
     assert all(schema[key] == 'FLOAT64' for key in ('live_seconds', 'rest_stt_seconds', 'lid_seconds'))
     assert all(schema[key] == 'NUMERIC' for key in ('rest_price_usd_per_hour', 'lid_price_usd_per_hour'))
+
+
+def test_spend_only_gcp_pull_skips_allocation_scans_and_scales_its_byte_cap(modules, monkeypatch):
+    gcp = load('pull_gcp')
+    monkeypatch.setattr(gcp, 'SPEND_ONLY', True)
+    monkeypatch.setattr(gcp.subprocess, 'run', lambda *a, **k: pytest.fail('allocation scan ran'))
+    for label in ('components', 'resource_top', 'recon'):
+        assert gcp.bq('SELECT 1', pathlib.Path('/unused'), label) == {'skipped': True}
+    monkeypatch.setattr(gcp, 'WINDOW_DAYS', 1)
+    assert gcp.max_bytes() == gcp.MAX_BYTES
+    monkeypatch.setattr(gcp, 'WINDOW_DAYS', 57)
+    assert gcp.max_bytes() == 62 * 64 * 1024 * 1024 > gcp.MAX_BYTES
