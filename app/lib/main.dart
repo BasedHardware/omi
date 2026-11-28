@@ -28,7 +28,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
-import 'package:omi/utils/firmware_prompt_first_session.dart';
+import 'package:omi/utils/first_run_launch.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/services/app_review_service.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
@@ -323,7 +323,7 @@ Future _init() async {
   await PhysicalQualification.startupStage('shared_preferences', SharedPreferencesUtil.init);
   // Persisted override must be live before auth resolution and product traffic.
   BackendUrlOverride.restore(SharedPreferencesUtil().customBackendUrl);
-  FirmwarePromptFirstSession.captureAtLaunch(onboardingCompleted: SharedPreferencesUtil().onboardingCompleted);
+  FirstRunLaunch.captureAtLaunch(onboardingCompleted: SharedPreferencesUtil().onboardingCompleted);
   // ConnectivityService snapshots its health-check URLs when ServiceManager
   // initializes, so initialize it only after restoring (or clearing) the
   // persisted override. This also makes release builds pin their flavor URL

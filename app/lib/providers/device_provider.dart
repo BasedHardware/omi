@@ -10,7 +10,7 @@ import 'package:omi/services/devices/battery_display_policy.dart';
 import 'package:omi/services/devices/battery_stuck_store.dart';
 import 'package:omi/services/devices/charge_start_tracker.dart';
 import 'package:omi/services/experiments/battery_display_guard_gate.dart';
-import 'package:omi/utils/firmware_prompt_first_session.dart';
+import 'package:omi/utils/first_run_launch.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/services/devices/fully_charged_alert_gate.dart';
@@ -1846,7 +1846,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
 
   void showFirmwareUpdateDialog(BuildContext context) {
     // First-run launch: pairing and the first conversation come first; the next launch prompts.
-    if (FirmwarePromptFirstSession.deferred) return;
+    if (FirstRunLaunch.deferred) return;
     if (!_allowsFirmwareUpdateForPairedDevice ||
         !_havingNewFirmware ||
         !SharedPreferencesUtil().showFirmwareUpdateDialog ||

@@ -1,9 +1,9 @@
 import 'package:flutter/foundation.dart';
 
-/// Holds the "firmware update available" prompt back for the whole launch in which a person goes
-/// through first-run onboarding: their first session is pairing and a first conversation, not an
-/// update. The next launch prompts as usual; Settings → Device can update at any time.
-abstract final class FirmwarePromptFirstSession {
+/// Whether this launch of the app began before first-run onboarding was finished. Things that
+/// should not pile onto a person's first session wait for the next launch: the "firmware update
+/// available" prompt (Settings → Device can update at any time) and the Home re-show of the trial.
+abstract final class FirstRunLaunch {
   static bool? _deferred;
 
   /// Called once at app start, after preferences load. Later calls keep the first answer, so
