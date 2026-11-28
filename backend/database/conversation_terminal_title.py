@@ -34,7 +34,7 @@ from prometheus_client import Counter
 from database import conversations as conversations_db
 from models.finalization_owner import python_owns_finalization
 from database._client import transaction_body
-from database.conversation_terminal_effects import stage_terminal_visibility_refresh
+from database.conversation_terminal_effects import stage_terminal_title_drop, stage_terminal_visibility_refresh
 from utils.conversations import terminal_settled
 from utils.conversations.deterministic_minimum import deterministic_minimum_title
 from utils.firestore_document_size import FIRESTORE_MAX_DOCUMENT_BYTES, estimate_firestore_document_bytes
@@ -43,6 +43,7 @@ from utils.conversations.relevance_rules import RULES_VERSION
 from utils.conversations.terminal_relevance import terminal_decision, valid_decision, stamp_terminal_decision
 from utils.conversations.terminal_calendar import calendar_retains
 from utils.metrics import record_conversation_relevance
+from utils.observability.fallback import record_fallback
 
 # Kept-visible terminal paths that close rows through fit_document_limit;
 # 'other' buckets any future path until it joins the closed set.
@@ -62,6 +63,38 @@ TERMINAL_TITLE_DROPPED_TOTAL = Counter(
 # series, distinguishing no dropped titles yet from a missing scrape target.
 for _terminal_path in TERMINAL_TITLE_PATHS:
     TERMINAL_TITLE_DROPPED_TOTAL.labels(path=_terminal_path)
+
+
+def publish_terminal_title_drops(events: tuple[Mapping[str, str], ...]) -> None:
+    """Emit title-drop telemetry for transaction attempts that actually committed."""
+    for event in events:
+        path = event['path']
+        try:
+            TERMINAL_TITLE_DROPPED_TOTAL.labels(path=path if path in TERMINAL_TITLE_PATHS else 'other').inc()
+            sys.stdout.write(
+                json.dumps(
+                    {
+                        'event': 'terminal_title',
+                        'outcome': 'dropped',
+                        'path': path,
+                        'conversation_id': event['conversation_id'],
+                    },
+                    default=str,
+                )
+                + '\n'
+            )
+            sys.stdout.flush()
+            record_fallback(
+                component='conversation_relevance',
+                from_mode='deterministic_title',
+                to_mode='none',
+                reason='other',
+                outcome='degraded',
+            )
+        except Exception:
+            # Observability must not turn an already committed terminal into a retry.
+            continue
+
 
 # Terminal failure codes after which a user reprocess can still succeed: the
 # retry budget ran out on a provider, parser or worker failure. Deliberately
@@ -270,8 +303,6 @@ def prepare_calendar_probe(uid: str, conversation: Mapping[str, Any]) -> Callabl
     try:
         retains = calendar_retains(uid, conversation)
     except Exception:
-        from utils.observability.fallback import record_fallback
-
         record_fallback(
             component='conversation_relevance',
             from_mode='none',
@@ -323,8 +354,6 @@ def with_terminal_relevance(
         ),
     )
     if not valid_decision(conversation.get('relevance_decision')):
-        from utils.observability.fallback import record_fallback
-
         record_fallback(
             component='conversation_relevance',
             from_mode='none',
@@ -391,30 +420,9 @@ def fit_document_limit(
     estimated = estimate_firestore_document_bytes(after, path if isinstance(path, str) else None)
     if estimated + TERMINAL_SIZE_HEADROOM_BYTES > FIRESTORE_MAX_DOCUMENT_BYTES:
         if staged_title:
-            TERMINAL_TITLE_DROPPED_TOTAL.labels(
-                path=terminal_path if terminal_path in TERMINAL_TITLE_PATHS else 'other'
-            ).inc()
-            sys.stdout.write(
-                json.dumps(
-                    {
-                        'event': 'terminal_title',
-                        'outcome': 'dropped',
-                        'path': terminal_path,
-                        'conversation_id': getattr(conversation_ref, 'id', '') or '',
-                    },
-                    default=str,
-                )
-                + '\n'
-            )
-            sys.stdout.flush()
-            from utils.observability.fallback import record_fallback
-
-            record_fallback(
-                component='conversation_relevance',
-                from_mode='deterministic_title',
-                to_mode='none',
-                reason='other',
-                outcome='degraded',
+            stage_terminal_title_drop(
+                terminal_path,
+                getattr(conversation_ref, 'id', '') or '',
             )
         return dict(base_update)
     return combined

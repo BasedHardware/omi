@@ -28,6 +28,7 @@ os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7
 from prometheus_client import REGISTRY
 
 from database import conversation_finalization_jobs as jobs
+from database import conversation_terminal_effects as terminal_effects
 from database import conversation_terminal_title as terminal_title
 from database import conversations as conversations_db
 from database import processing_attention as attention
@@ -143,19 +144,20 @@ def _dead_letter(conversation: _Ref, failure_code: str = 'final_attempt_failed',
         zone_calls.append(uid)
         return time_zone
 
-    assert jobs._mark_finalization_dead_letter_txn(
-        transaction,
-        _job(),
-        3,
-        1,
-        5,
-        _NOW,
-        lambda uid, conversation_id: conversation,
-        None,
-        failure_code,
-        zone_for,
-        terminal_title.prepare_calendar_probe(_UID, conversation.data),
-    )
+    with terminal_effects.terminal_title_drop_after_commit(terminal_title.publish_terminal_title_drops):
+        assert jobs._mark_finalization_dead_letter_txn(
+            transaction,
+            _job(),
+            3,
+            1,
+            5,
+            _NOW,
+            lambda uid, conversation_id: conversation,
+            None,
+            failure_code,
+            zone_for,
+            terminal_title.prepare_calendar_probe(_UID, conversation.data),
+        )
     conversation_writes = [patch for ref, patch in transaction.updates if ref is conversation]
     assert len(conversation_writes) == 1
     patch = conversation_writes[0]
