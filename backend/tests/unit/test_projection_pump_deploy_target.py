@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 import yaml
 
+from config.batch_pipeline import projection_followup_slots
 from scripts import resolve_service_images as images
 from scripts import verify_backend_release_vector as vector
 from scripts import verify_projection_pump_shape as shape
@@ -225,10 +226,33 @@ def test_prod_pump_is_integration_plus_the_dark_overrides():
     train_pins = {'BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED', 'BATCH_PROJECTION_OUTBOX'}
     live_title_key = 'CONVERSATIONS_V3_LIVE_TITLE'
     fast_finish_key = 'CONVERSATIONS_V3_FAST_FINISH'
+    # SCA-1819: keep the pump's previous vector while Integration pins its receiving revision.
+    retained_pump_settings = {
+        'BATCH_PIPELINE_PROJECTION_FOLLOWUP_SLOTS': '4',
+        'BATCH_PIPELINE_SHADOW_PERCENT': '0',
+        'CAPTURE_GROUP_CONTAINMENT_MODE': 'off',
+        'CONVERSATIONS_V3_FAST_FINISH_CHUNKED': 'on',
+        'CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS': '7200',
+        'CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT': '25',
+        'CONVERSATIONS_V3_LOCKED_DAILY_PASSES': '20',
+        'CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE': '2048',
+        'CONVERSATIONS_V3_LOCKED_DERIVED_BYTES': '8388608',
+        'CONVERSATIONS_V3_LOCKED_MAX_BATCHES': '6',
+        'CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED': 'off',
+        'ENRICHMENT_FIRST_WEEK_TASKS_QUEUE': 'enrichment-first-week',
+        'FIRST_WEEK_SUMMARY_DEADLINE_HOURS': '168',
+        'LIFECYCLE_V2_MODE': 'shadow',
+        'LIFECYCLE_V2_MODE_SERVE_PERCENT': '1',
+        'OMI_FLAGS_SOURCE': 'posthog',
+        'SPEAKER_GROUPING_SHADOW': 'off',
+        'SPEAKER_GROUPING_SHADOW_PERCENT': '0',
+    }
+    assert {name: pump['env'][name]['value'] for name in retained_pump_settings} == retained_pump_settings
     # The dark pump keeps the dark successor's silence-skip value (SCA-3318).
     overridden = (
         set(ACTIVE_OVERRIDES)
         | integration_only_logging
+        | set(retained_pump_settings)
         | {
             'BATCH_PIPELINE_INDEPENDENT_LANGUAGE_RECOVERY_ENABLED',
             'BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED',
@@ -345,10 +369,12 @@ def prod_state(monkeypatch):
     return RENDERER['_render_cloud_run_state'](MANIFEST['environments']['prod'])
 
 
-def test_rendered_integration_keeps_four_literal_followup_slots(prod_state):
+def test_rendered_integration_keeps_four_default_followup_slots(prod_state, monkeypatch):
     env = {entry['name']: entry for entry in prod_state['services']['backend-integration']['env']}
     name = 'BATCH_PIPELINE_PROJECTION_FOLLOWUP_SLOTS'
-    assert env[name] == {'name': name, 'value': '4'}
+    assert name not in env
+    monkeypatch.delenv(name, raising=False)
+    assert projection_followup_slots() == 4
 
 
 def test_rendered_pump_env_is_dark_and_keeps_only_the_required_secrets(prod_state):
