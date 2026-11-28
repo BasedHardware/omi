@@ -718,12 +718,9 @@ def test_finalize_conversation_persists_durable_work_and_returns_without_process
             side_effect=AssertionError('expensive processor must not run'),
         ) as process,
         patch.object(conv, 'trigger_external_integrations', AsyncMock()) as integrations,
-        patch.object(conv.episode_finalize, 'close_now') as close_episode,
     ):
         response = conv.finalize_conversation('conv-1', uid='test-uid')
 
-    # The live episode ends with the request; the worker runs the post-processing hook.
-    close_episode.assert_called_once_with('test-uid', 'conv-1', conv.ProcessingTrigger.CLIENT_FINALIZE)
     request_finalization.assert_called_once_with(
         'test-uid',
         'conv-1',

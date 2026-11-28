@@ -126,8 +126,6 @@ from utils.conversations.process_conversation import (
     retrieve_in_progress_conversation,
 )
 from utils.conversations import lifecycle as lifecycle_service
-from utils.episodes import finalize as episode_finalize
-from utils.episodes.member_notes import open_recording
 from utils.conversations import share_email
 from utils.conversations.meeting_receipt import record_finalized_meeting_receipt
 from utils.integration_telemetry import emit_posthog_event
@@ -196,7 +194,7 @@ logger = logging.getLogger(__name__)
 from config.llm_spend import v3_summary_first_open_gating_enabled
 from config.conversations_v3 import conversations_v3_enabled, live_recap_enabled, v3_intake_held_out
 from config.app_channel import APP_CHANNEL_HEADER, app_channel
-from utils.episodes import client_gate
+from utils.conversations import beta_client_marker
 from models.conversation import ConversationsLiveResponse
 from utils.conversations.v3 import audio as v3_audio, client_capability as v3_client_capability, summary as v3_summary
 from utils.conversations.v3 import live as v3_live, manual_cuts as v3_manual_cuts, policy as v3_policy
@@ -215,7 +213,7 @@ def get_live_conversation(
     uid: str = Depends(auth.get_current_user_uid), channel: Optional[str] = Header(None, alias=APP_CHANNEL_HEADER)
 ):
     if app_channel(channel) == 'beta':
-        client_gate.note_client_seen(uid)
+        beta_client_marker.note_client_seen(uid)
     # Only v3-capable builds call this route, on any channel: that call is what stage all admits.
     v3_client_capability.note_capable(uid)
     enabled = conversations_v3_enabled(uid)
@@ -835,8 +833,6 @@ def process_in_progress_conversation(
     current_in_progress_id = redis_db.get_in_progress_conversation_id(uid)
     if current_in_progress_id == conversation.id:
         redis_db.remove_in_progress_conversation_id(uid)
-    # The user ended it (Wrap up, a pendant double-tap): its live episode ends now, not after processing.
-    episode_finalize.close_now(uid, conversation.id, ProcessingTrigger.CLIENT_FINALIZE)
 
     conversation.status = ConversationStatus.processing
     persisted = False
@@ -867,8 +863,6 @@ def process_in_progress_conversation(
     if not persisted:
         latest = _get_valid_conversation_by_id(uid, conversation.id, allow_recording=True)
         return CreateConversationResponse(conversation=deserialize_conversation(latest), messages=[])
-    # The durable finalizer's episode hook: tail notes and item reconciliation, off the request path.
-    episode_finalize.schedule_after_finalization(uid, conversation.id, ProcessingTrigger.CLIENT_FINALIZE)
     # A terminal free-tier minimum persists successfully but must not fan out
     # apps/webhooks — the same decision the durable finalizer already honours
     # via derived_effects_disposition_observer (section 1.7). The conversation
@@ -983,8 +977,6 @@ def finalize_conversation(
     current_in_progress_id = redis_db.get_in_progress_conversation_id(uid)
     if current_in_progress_id == conversation_id:
         redis_db.remove_in_progress_conversation_id(uid)
-    # The worker repeats this when it starts; closing here means the episode ends with the request.
-    episode_finalize.close_now(uid, conversation_id, ProcessingTrigger.CLIENT_FINALIZE)
 
     # The outbox transaction reports whether the submitted projection bound.
     # A follow-up read would attribute a later request's projection to this one.
@@ -1366,8 +1358,6 @@ def get_conversations(
     reject_oversized_filter(status_filter, "statuses")
     reject_oversized_filter(source_list, "sources")
 
-    from utils.episodes import home_membership
-
     # Request-scoped budget: the server-side offset is charged before the
     # query and the page stream runs under the derived per-RPC timeout, so a
     # deep page cannot consume the whole HTTP_GET_TIMEOUT (#11831).
@@ -1475,8 +1465,7 @@ def get_conversations(
 
     def finish_page():
         check_finish_deadline()
-        retained = home_membership.project_list(uid, rows, request, staged_response, filtered=bool(reveal))
-        check_finish_deadline()
+        retained = rows
         if not wall_budget or (not budget.truncated and budget.remaining_seconds > _LIST_PAGE_FINISH_SECONDS):
             _heal_locked_conversations_if_eligible(uid, retained)
         check_finish_deadline()
@@ -1657,9 +1646,6 @@ def get_conversation_by_id(
         if conversation.get('source') != 'omi':
             raise HTTPException(status_code=404, detail="Conversation not found")
     _assert_detail_visible(conversation, include_discarded)
-    # Home lifecycle probes also read details; only a detail-page open escalates notes.
-    if request is not None and request.headers.get('X-Omi-Recording-Detail') == '1':
-        open_recording(uid, conversation)
     # A desktop conversation stored raw (deferred) for a freemium/Neo user is
     # enriched on first detail read except for explicit status polling.
     polling = request is not None and request.query_params.get('status_poll') == '1'

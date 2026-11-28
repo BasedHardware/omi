@@ -6,7 +6,6 @@ from config.server_batch import has_audio, owned
 from database import conversations
 from database.firestore_read_metrics import FirestoreReadSite
 from database.server_batch_audio import close_server_batch_audio
-from utils.episodes.batch_close import attach_closed_batch_capture
 
 
 async def resumable_after_drop(host: Any, conversation_id: str, row: dict | None, *, quiet_owned: bool) -> bool:
@@ -61,6 +60,4 @@ async def close_batch_archive(host: Any, conversation_id: str, data: dict[str, A
         )
         if not data:
             return None
-    if data.get('server_batch_audio_closed') is True and has_audio(data):
-        await host.persistence.call(attach_closed_batch_capture, host.request.uid, conversation_id, data)
     return data
