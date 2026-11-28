@@ -38,7 +38,7 @@ CHAT_FIRST_E2E_ACTION ?= prepare
 CHAT_FIRST_E2E_CASE ?= enabled
 CHAT_FIRST_E2E_SECONDS ?= 86400
 
-.PHONY: setup setup-main setup-hooks setup-backend lane-backend lane-bootstrap preflight backend-ratchet-preflight runtime-image-source-closure runtime-image-smoke dev-check dev-up dev-status dev-summary dev-reset dev-down dev-restart dev-logs dev-parity mobile-session mobile-verify dev dev-desktop dev-init dev-verify list-memory-scenarios seed-memory-scenario reset-memory-scenario desktop-run-local chat-first-e2e-fixture run-canonical-maintenance
+.PHONY: setup setup-main setup-hooks setup-backend lane-backend lane-bootstrap preflight backend-ratchet-preflight runtime-image-source-closure runtime-image-smoke dev-check dev-up dev-status dev-summary dev-reset dev-reset-onboarding dev-down dev-restart dev-logs dev-parity mobile-session mobile-verify dev dev-desktop dev-init dev-verify list-memory-scenarios seed-memory-scenario reset-memory-scenario desktop-run-local chat-first-e2e-fixture run-canonical-maintenance
 
 # Baseline setup is deliberately limited to prerequisites that the default
 # pre-push gate may require; app and desktop runtime environments stay opt-in.
@@ -142,6 +142,10 @@ dev-summary:
 
 dev-reset:
 	$(BASH) scripts/dev-harness/dev-reset.sh
+
+# Send one local account through first-run onboarding again. ACCOUNT=<uid> (default: the app's local-dev sign-in).
+dev-reset-onboarding:
+	$(BASH) scripts/dev-harness/dev-reset-onboarding.sh $(if $(ACCOUNT),--uid $(ACCOUNT),)
 
 dev-down:
 	$(BASH) scripts/dev-harness/dev-down.sh

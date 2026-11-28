@@ -35,6 +35,22 @@ Non-secret keys in `backend/.env.local-dev` are **ignored** — see `make dev-st
 | `bob` | `bob@local.omi.invalid` | `bob-local-password-030` |
 | `local_default_user` | `local_default_user@local.omi.invalid` | `local_default_user-local-password-030` |
 
+### Running on a real iPhone
+
+```bash
+export OMI_DEV_HOST="$(ipconfig getifaddr en0)"   # the phone reaches the stack here
+make dev-up
+cd app && OMI_MOBILE_BUILD_MODE=profile bash setup.sh ios
+```
+
+On macOS `make dev-up` starts OrbStack or Docker Desktop when Docker is installed but not
+running and no native `typesense-server` is available (`OMI_DEV_NO_DOCKER_AUTOSTART=1` turns
+that off). `setup.sh ios` retries a flaky `pod install`, uses this Mac's LAN address when building
+for a physical device without `OMI_DEV_HOST` (only in the build's defines; `app/.dev.env` stays
+loopback), refuses a loopback address for a physical device, and stops before building when the
+stack does not answer at that address (a stack started without `OMI_DEV_HOST` listens on loopback
+only). Onboarding completion is stored server-side, so to test first run again: `make dev-reset-onboarding`, then delete the app from the phone.
+
 ### Useful commands
 
 ```bash
@@ -43,6 +59,8 @@ make dev           # services + auto-seed
 make dev-status    # endpoints, provider mode, seeded users
 make dev-verify    # signed-in check + chat smoke + no aud errors
 make dev-down      # stop harness processes
+make dev-reset-onboarding                  # local-dev sign-in account sees first-run onboarding again
+make dev-reset-onboarding ACCOUNT=<uid>    # same, for another local account
 ```
 
 For perf testing with a release Rust binary: `OMI_DESKTOP_BACKEND_RELEASE=1 make dev`
