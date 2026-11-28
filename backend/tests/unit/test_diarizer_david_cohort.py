@@ -1,4 +1,4 @@
-"""Reviewed batch stages bind the same cohort on live and offline-sync hosts."""
+"""Live and offline-sync hosts bind their complete reviewed batch stages."""
 
 import json
 from pathlib import Path
@@ -19,9 +19,9 @@ def test_prepared_cohort_matches_reviewed_stage(monkeypatch, host):
     stages = json.loads((ROOT / 'config/diarization-cohort-stages.json').read_text())
     keys = tuple(key for key in stages['A'] if host == 'pusher' or not key.endswith('_UID_ALLOWLIST'))
     selected = {key: binding[key]['value'] for key in keys}
-    # Stage F (2026-11-28): stage E with the transcription shadow retired (kill switch on).
-    assert selected == {key: stages['F'][key] for key in keys}
-    assert selected == {key: manifest['gke']['pusher']['env'][key]['value'] for key in keys}
+    # SCA-1819 carries stage E on Backend and Sync to preserve their receiving revisions.
+    expected_stage = 'E' if host in ('backend', 'backend-sync') else 'F'
+    assert selected == {key: stages[expected_stage][key] for key in keys}
     for key, value in selected.items():
         monkeypatch.setenv(key, value)
     uid = 'synthetic-rollout-member'

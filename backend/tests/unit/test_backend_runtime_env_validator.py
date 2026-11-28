@@ -3529,9 +3529,11 @@ def test_transcription_shadow_prod_scope_matches_generated_manifest_overlay_and_
                 'cloud_run/backend-sync',
                 'cloud_run/backend-sync-backfill',
             ):
+                # SCA-1819 preserves the stage E vector on the two receiving revisions.
+                surface_stage = stages['E'] if scope in ('cloud_run/backend', 'cloud_run/backend-sync') else selected
                 expected = {
                     key: value
-                    for key, value in selected.items()
+                    for key, value in surface_stage.items()
                     if not (scope.startswith('cloud_run/') and key.endswith('_UID_ALLOWLIST'))
                 }
                 assert {key: env[key]['value'] for key in expected} == expected, scope

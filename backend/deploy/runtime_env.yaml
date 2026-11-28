@@ -4204,7 +4204,7 @@ environments:
             OMI_EXTERNAL_LIST_POLLING_CACHE_ENABLED: {value: 'true', category: rollout}
             OMI_EXTERNAL_LIST_POLLING_CACHE_PERCENT: {value: '100', category: rollout}
             VAD_CACHE_TTL_SECONDS: {value: '86400', category: rollout}
-            BATCH_PIPELINE_SHADOW_PERCENT: {value: '0', category: rollout}
+            BATCH_PIPELINE_SHADOW_PERCENT: {value: '25', category: rollout}
             BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR:
               value: '200'
               category: ops_kill
@@ -4317,7 +4317,7 @@ environments:
             CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
               value: 'true'
               category: ops_kill
-            CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
+            CAPTURE_GROUP_CONTAINMENT_MODE: {value: shadow, category: rollout}
             SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -4452,25 +4452,10 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
-            CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE:
-              value: '2048'
-              category: config
-            CONVERSATIONS_V3_LOCKED_DERIVED_BYTES:
-              value: '8388608'
-              category: config
-            CONVERSATIONS_V3_LOCKED_MAX_BATCHES:
-              value: '6'
-              category: config
-            CONVERSATIONS_V3_LOCKED_DAILY_PASSES:
-              value: '20'
-              category: config
             CONVERSATIONS_V3_LIVE_TITLE:
               value: 'on'
               category: ops_kill
             CONVERSATIONS_V3_FAST_FINISH:
-              value: 'on'
-              category: ops_kill
-            CONVERSATIONS_V3_FAST_FINISH_CHUNKED:
               value: 'on'
               category: ops_kill
             CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
@@ -4497,8 +4482,6 @@ environments:
               category: ops_kill
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
-            LIFECYCLE_V2_MODE: {value: shadow, category: rollout}
-            LIFECYCLE_V2_MODE_SERVE_PERCENT: {value: '1', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
             PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED:
               value: 'true'
@@ -4593,12 +4576,6 @@ environments:
             ENRICHMENT_FRESH_TASKS_QUEUE:
               value: enrichment-fresh
               category: reliability
-            ENRICHMENT_FIRST_WEEK_TASKS_QUEUE:
-              value: enrichment-first-week
-              category: reliability
-            FIRST_WEEK_SUMMARY_DEADLINE_HOURS:
-              value: '168'
-              category: config
             FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
               value: 'false'
               category: ops_kill
@@ -4616,7 +4593,7 @@ environments:
             OMI_FLAGS_FIRESTORE_DATABASE:
               value: omi-flags
               category: service_discovery
-            OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
+            OMI_FLAGS_SOURCE: {value: dual, category: rollout}
             HOSTED_DIARIZATION_API_URL:
               value: http://172.16.160.20/diarizer-batch
               category: service_discovery
@@ -4625,8 +4602,8 @@ environments:
             TRANSCRIPTION_FINAL_PASS_PERCENT: {value: '5', category: rollout}
             TRANSCRIPTION_FINAL_PASS_AUTHORITATIVE: {value: 'true', category: rollout}
             TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED: {value: 'true', category: rollout}
-            TRANSCRIPTION_SHADOW_ENABLED: {value: 'false', category: rollout}
-            TRANSCRIPTION_SHADOW_KILL_SWITCH: {value: 'true', category: rollout}
+            TRANSCRIPTION_SHADOW_ENABLED: {value: 'true', category: rollout}
+            TRANSCRIPTION_SHADOW_KILL_SWITCH: {value: 'false', category: rollout}
             TRANSCRIPTION_SHADOW_PERCENT: {value: '5', category: rollout}
             TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS: {value: '1200', category: rollout}
             TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_AUDIO_HOURS: {value: '150', category: rollout}
@@ -4657,8 +4634,8 @@ environments:
               value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y
               category: telemetry
             MENTOR_PIPELINE: {value: cohort, category: rollout}
-            SPEAKER_GROUPING_SHADOW: {value: 'off', category: rollout}
-            SPEAKER_GROUPING_SHADOW_PERCENT: {value: '0', category: rollout}
+            SPEAKER_GROUPING_SHADOW: {value: cohort, category: rollout}
+            SPEAKER_GROUPING_SHADOW_PERCENT: {value: '10', category: rollout}
             OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
             FIREBASE_SIGNER_SERVICE_ACCOUNT:
               value: backend-runtime@based-hardware.iam.gserviceaccount.com
@@ -4811,7 +4788,7 @@ environments:
               value: 'true'
               category: ops_kill
             VAD_CACHE_TTL_SECONDS: {value: '7200', category: rollout}
-            BATCH_PIPELINE_SHADOW_PERCENT: {value: '0', category: rollout}
+            BATCH_PIPELINE_SHADOW_PERCENT: {value: '25', category: rollout}
             BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR:
               value: '200'
               category: ops_kill
@@ -4929,7 +4906,7 @@ environments:
             CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
               value: 'true'
               category: ops_kill
-            CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
+            CAPTURE_GROUP_CONTAINMENT_MODE: {value: shadow, category: rollout}
             SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -5070,19 +5047,6 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
-            CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE:
-              value: '2048'
-              category: config
-            CONVERSATIONS_V3_LOCKED_DERIVED_BYTES:
-              value: '8388608'
-              category: config
-            CONVERSATIONS_V3_LOCKED_MAX_BATCHES:
-              value: '6'
-              category: config
-            CONVERSATIONS_V3_LOCKED_DAILY_PASSES:
-              value: '20'
-              category: config
-            CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
             CONVERSATIONS_V3_BACKFILL:
               value: 'on'
               category: ops_kill
@@ -5094,8 +5058,6 @@ environments:
               category: ops_kill
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
-            LIFECYCLE_V2_MODE: {value: shadow, category: rollout}
-            LIFECYCLE_V2_MODE_SERVE_PERCENT: {value: '1', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
             PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED:
               value: 'true'
@@ -5196,12 +5158,6 @@ environments:
             ENRICHMENT_FRESH_TASKS_QUEUE:
               value: enrichment-fresh
               category: reliability
-            ENRICHMENT_FIRST_WEEK_TASKS_QUEUE:
-              value: enrichment-first-week
-              category: reliability
-            FIRST_WEEK_SUMMARY_DEADLINE_HOURS:
-              value: '168'
-              category: config
             FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
               value: 'false'
               category: ops_kill
@@ -5226,7 +5182,7 @@ environments:
             OMI_FLAGS_FIRESTORE_DATABASE:
               value: omi-flags
               category: service_discovery
-            OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
+            OMI_FLAGS_SOURCE: {value: dual, category: rollout}
             SUMMARY_DEBT_REPAIR_ENABLED: {value: 'false', category: rollout}
             HOSTED_DIARIZATION_API_URL:
               value: http://172.16.160.20/diarizer-batch
@@ -5236,8 +5192,8 @@ environments:
             TRANSCRIPTION_FINAL_PASS_PERCENT: {value: '5', category: rollout}
             TRANSCRIPTION_FINAL_PASS_AUTHORITATIVE: {value: 'true', category: rollout}
             TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED: {value: 'true', category: rollout}
-            TRANSCRIPTION_SHADOW_ENABLED: {value: 'false', category: rollout}
-            TRANSCRIPTION_SHADOW_KILL_SWITCH: {value: 'true', category: rollout}
+            TRANSCRIPTION_SHADOW_ENABLED: {value: 'true', category: rollout}
+            TRANSCRIPTION_SHADOW_KILL_SWITCH: {value: 'false', category: rollout}
             TRANSCRIPTION_SHADOW_PERCENT: {value: '5', category: rollout}
             TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS: {value: '1200', category: rollout}
             TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_AUDIO_HOURS: {value: '150', category: rollout}
@@ -5255,8 +5211,8 @@ environments:
             DREAM_AGENT_TOKENS_PER_MINUTE: {value: '2000000', category: rollout}
             DREAM_AGENT_CANARY_UID: {value: dream-canary-prod-01, category: rollout}
             MENTOR_PIPELINE: {value: cohort, category: rollout}
-            SPEAKER_GROUPING_SHADOW: {value: 'off', category: rollout}
-            SPEAKER_GROUPING_SHADOW_PERCENT: {value: '0', category: rollout}
+            SPEAKER_GROUPING_SHADOW: {value: cohort, category: rollout}
+            SPEAKER_GROUPING_SHADOW_PERCENT: {value: '10', category: rollout}
             LISTEN_FINALIZATION_DURABLE_ATTEMPT_CAP_ENABLED: {value: 'true', category: rollout}
             LISTEN_FINALIZATION_RECOVERY_MINIMUM_TERMINAL_ENABLED: {value: 'true', category: rollout}
             OMI_CUSTOMER_DATA_PROJECT:
@@ -5985,7 +5941,7 @@ environments:
             SYNC_RECORD_DECODE_FAILURE_MEMO:
               value: 'true'
               category: ops_kill
-            BATCH_PIPELINE_SHADOW_PERCENT: {value: '0', category: rollout}
+            BATCH_PIPELINE_SHADOW_PERCENT: {value: '25', category: rollout}
             BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR:
               value: '200'
               category: ops_kill
@@ -6097,7 +6053,7 @@ environments:
             CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
               value: 'true'
               category: ops_kill
-            CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
+            CAPTURE_GROUP_CONTAINMENT_MODE: {value: shadow, category: rollout}
             SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -6190,35 +6146,14 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
-            CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE:
-              value: '2048'
-              category: config
-            CONVERSATIONS_V3_LOCKED_DERIVED_BYTES:
-              value: '8388608'
-              category: config
-            CONVERSATIONS_V3_LOCKED_MAX_BATCHES:
-              value: '6'
-              category: config
-            CONVERSATIONS_V3_LOCKED_DAILY_PASSES:
-              value: '20'
-              category: config
             CONVERSATIONS_V3_LIVE_TITLE:
               value: 'off'
               category: ops_kill
             CONVERSATIONS_V3_FAST_FINISH:
               value: 'on'
               category: ops_kill
-            CONVERSATIONS_V3_FAST_FINISH_CHUNKED:
-              value: 'on'
-              category: ops_kill
-            CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT: {value: '25', category: rollout}
-            CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS:
-              value: '7200'
-              category: config
-            CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
             BATCH_PIPELINE_SERVING_SWEEP_PAGE_ROWS: {value: '200', category: rollout}
             BATCH_PIPELINE_SERVING_TICK_SECONDS: {value: '20', category: rollout}
-            BATCH_PIPELINE_PROJECTION_FOLLOWUP_SLOTS: {value: '4', category: rollout}
             BATCH_PROJECTION_FINISH_CLASSIFY_PAGE_LIMIT: {value: '16', category: rollout}
             BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED:
               value: 'false'
@@ -6231,8 +6166,6 @@ environments:
               category: ops_kill
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
-            LIFECYCLE_V2_MODE: {value: shadow, category: rollout}
-            LIFECYCLE_V2_MODE_SERVE_PERCENT: {value: '1', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
             PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED:
               value: 'true'
@@ -6292,7 +6225,7 @@ environments:
             OMI_FLAGS_FIRESTORE_DATABASE:
               value: omi-flags
               category: service_discovery
-            OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
+            OMI_FLAGS_SOURCE: {value: dual, category: rollout}
             HOME_TRANSCRIPTION_PRESENTATION_GATE:
               value: 'true'
               category: ops_kill
@@ -6339,12 +6272,6 @@ environments:
             ENRICHMENT_FRESH_TASKS_QUEUE:
               value: enrichment-fresh
               category: reliability
-            ENRICHMENT_FIRST_WEEK_TASKS_QUEUE:
-              value: enrichment-first-week
-              category: reliability
-            FIRST_WEEK_SUMMARY_DEADLINE_HOURS:
-              value: '168'
-              category: config
             FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
               value: 'false'
               category: ops_kill
@@ -6403,8 +6330,8 @@ environments:
               value: '64'
               category: reliability
             MENTOR_PIPELINE: {value: cohort, category: rollout}
-            SPEAKER_GROUPING_SHADOW: {value: 'off', category: rollout}
-            SPEAKER_GROUPING_SHADOW_PERCENT: {value: '0', category: rollout}
+            SPEAKER_GROUPING_SHADOW: {value: cohort, category: rollout}
+            SPEAKER_GROUPING_SHADOW_PERCENT: {value: '10', category: rollout}
             OMI_CUSTOMER_DATA_PROJECT:
               value: based-hardware
             ACCOUNT_DELETION_DISPATCH_MODE:
@@ -6727,35 +6654,14 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
-            CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE:
-              value: '2048'
-              category: config
-            CONVERSATIONS_V3_LOCKED_DERIVED_BYTES:
-              value: '8388608'
-              category: config
-            CONVERSATIONS_V3_LOCKED_MAX_BATCHES:
-              value: '6'
-              category: config
-            CONVERSATIONS_V3_LOCKED_DAILY_PASSES:
-              value: '20'
-              category: config
             CONVERSATIONS_V3_LIVE_TITLE:
               value: 'on'
               category: ops_kill
             CONVERSATIONS_V3_FAST_FINISH:
               value: cohort
               category: ops_kill
-            CONVERSATIONS_V3_FAST_FINISH_CHUNKED:
-              value: 'on'
-              category: ops_kill
-            CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT: {value: '25', category: rollout}
-            CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS:
-              value: '7200'
-              category: config
-            CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
             BATCH_PIPELINE_SERVING_SWEEP_PAGE_ROWS: {value: '200', category: rollout}
             BATCH_PIPELINE_SERVING_TICK_SECONDS: {value: '10', category: rollout}
-            BATCH_PIPELINE_PROJECTION_FOLLOWUP_SLOTS: {value: '4', category: rollout}
             BATCH_PROJECTION_FINISH_CLASSIFY_PAGE_LIMIT: {value: '16', category: rollout}
             BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED:
               value: 'false'
@@ -6768,8 +6674,6 @@ environments:
               category: ops_kill
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
-            LIFECYCLE_V2_MODE: {value: shadow, category: rollout}
-            LIFECYCLE_V2_MODE_SERVE_PERCENT: {value: '1', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
             PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED:
               value: 'true'
@@ -6876,12 +6780,6 @@ environments:
             ENRICHMENT_FRESH_TASKS_QUEUE:
               value: enrichment-fresh
               category: reliability
-            ENRICHMENT_FIRST_WEEK_TASKS_QUEUE:
-              value: enrichment-first-week
-              category: reliability
-            FIRST_WEEK_SUMMARY_DEADLINE_HOURS:
-              value: '168'
-              category: config
             FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
               value: 'false'
               category: ops_kill
@@ -6972,6 +6870,35 @@ environments:
               value: based-hardware
             OMI_LLM_GATEWAY_ALLOW_PROD_FEATURE_MODE: {value: 'true', category: rollout}
             SYNC_ASSIGNMENT_CONTENTION_RETRY_ENABLED: {value: 'true', category: rollout}
+            BATCH_PIPELINE_PROJECTION_FOLLOWUP_SLOTS: {value: '4', category: rollout}
+            CONVERSATIONS_V3_FAST_FINISH_CHUNKED:
+              value: 'on'
+              category: ops_kill
+            CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS:
+              value: '7200'
+              category: config
+            CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT: {value: '25', category: rollout}
+            CONVERSATIONS_V3_LOCKED_DAILY_PASSES:
+              value: '20'
+              category: config
+            CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE:
+              value: '2048'
+              category: config
+            CONVERSATIONS_V3_LOCKED_DERIVED_BYTES:
+              value: '8388608'
+              category: config
+            CONVERSATIONS_V3_LOCKED_MAX_BATCHES:
+              value: '6'
+              category: config
+            ENRICHMENT_FIRST_WEEK_TASKS_QUEUE:
+              value: enrichment-first-week
+              category: reliability
+            FIRST_WEEK_SUMMARY_DEADLINE_HOURS:
+              value: '168'
+              category: config
+            LIFECYCLE_V2_MODE: {value: shadow, category: rollout}
+            LIFECYCLE_V2_MODE_SERVE_PERCENT: {value: '1', category: rollout}
+            CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
             OMI_PROCESS_ROLE:
               value: projection_pump
             BATCH_PIPELINE_PROJECTION_PUMP_ENABLED: {value: 'false', category: rollout}

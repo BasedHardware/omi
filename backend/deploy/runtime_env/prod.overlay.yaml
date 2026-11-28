@@ -661,13 +661,9 @@ overlay:
         env:
           # SCA-2918 locked-closure sizes: one value on every closure loader (activation manifest). The owner list
           # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is unbound here: nobody is admitted until its secret is bound.
-          CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
-          CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
-          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
-          CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
+          CAPTURE_GROUP_CONTAINMENT_MODE: {value: shadow, category: rollout}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}
           CONVERSATIONS_V3_FAST_FINISH: {value: 'on', category: ops_kill}
-          CONVERSATIONS_V3_FAST_FINISH_CHUNKED: {value: 'on', category: ops_kill}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
             value: 'off'
             category: rollout
@@ -695,9 +691,6 @@ overlay:
           BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED: {value: 'false', category: ops_kill}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
-          # David 2026-11-28: lifecycle v2 serve ramp 1% -> 10% -> 100% by 12-12 (SCA-5312). Rollback: percent '0'.
-          LIFECYCLE_V2_MODE: {value: shadow, category: rollout}
-          LIFECYCLE_V2_MODE_SERVE_PERCENT: {value: '1', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
           PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED: {value: 'true', category: ops_kill}
           EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED: {value: 'true', category: ops_kill}
@@ -739,10 +732,7 @@ overlay:
           ENRICHMENT_TASKS_QUEUE: {value: enrichment, category: reliability}
           ENRICHMENT_MAX_AGE_HOURS: {value: "72", category: ops_kill}
           ENRICHMENT_FRESH_TASKS_QUEUE: {value: enrichment-fresh, category: reliability}
-          # SCA-4790: reserved lane and stored first-week window for a new paid
-          # subscription. Unset queue keeps the fresh binding; 0 hours disables.
-          ENRICHMENT_FIRST_WEEK_TASKS_QUEUE: {value: enrichment-first-week, category: reliability}
-          FIRST_WEEK_SUMMARY_DEADLINE_HOURS: {value: '168', category: config}
+          # SCA-4790: keep the default-on guarantee off until its activation is approved.
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
           ENRICHMENT_TASKS_HANDLER_URL: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: reliability}
           ENRICHMENT_TASKS_OIDC_AUDIENCE: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: service_auth}
@@ -759,7 +749,7 @@ overlay:
             category: rollout
           OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
           OMI_FLAGS_FIRESTORE_DATABASE: {value: omi-flags, category: service_discovery}
-          OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
+          OMI_FLAGS_SOURCE: {value: dual, category: rollout}
           # Margin-40 O2b stage 2, 2026-11-17: API owner-memo enforcement 100,
           # shadow 0; decision/negative/TTL60 caches 0. Preserve all other map entries.
           # Runtime inverse: enforce 0 + shadow 10 via the existing Release route,
@@ -767,11 +757,8 @@ overlay:
           # Reconcile source after an inverse before another train reasserts this map.
           FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}', category: rollout}
           FSR_USAGE_MONTH_TOTAL_EPOCH: {value: c2fs_20261026_r1, category: rollout}
-          # Batch ladder 2026-10-29 (lead ruling 12:15Z): pin shadow 25 so a Cloud Run deploy
-          # cannot reset the hand-applied ladder state again (11:13Z deploy reset incident);
-          # superseded 2026-11-28 (David, card:prod-shadows-settled-retire-the-dead): retired to 0,
-          # since batch serves at 100 and no non-serving owner remains. Rollback: '25'.
-          BATCH_PIPELINE_SHADOW_PERCENT: {value: '0', category: rollout}
+          # SCA-1819: preserve the receiving revision for the next Cloud Run deploy.
+          BATCH_PIPELINE_SHADOW_PERCENT: {value: '25', category: rollout}
           # Enforce funded STT cap dispatch admission (cohort- and lane-gated); the cap cohort is runtime-doc driven.
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'true', category: rollout}
           # Explicit shared-speech rollback; GKE hosts remain off.
@@ -821,10 +808,10 @@ overlay:
             value: 'true'
             category: rollout
           TRANSCRIPTION_SHADOW_ENABLED:
-            value: 'false'
+            value: 'true'
             category: rollout
           TRANSCRIPTION_SHADOW_KILL_SWITCH:
-            value: 'true'
+            value: 'false'
             category: rollout
           TRANSCRIPTION_SHADOW_PERCENT:
             value: '5'
@@ -908,10 +895,10 @@ overlay:
             value: cohort
             category: rollout
           SPEAKER_GROUPING_SHADOW:
-            value: 'off'
+            value: 'cohort'
             category: rollout
           SPEAKER_GROUPING_SHADOW_PERCENT:
-            value: '0'
+            value: '10'
             category: rollout
           OMI_SHAPED_AGENT_MODE:
             value: 'on'
@@ -1099,13 +1086,7 @@ overlay:
         env:
           # SCA-2918 locked-closure sizes: one value on every closure loader (activation manifest). The owner list
           # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is unbound here: nobody is admitted until its secret is bound.
-          CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
-          CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
-          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
-          CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
-          CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
-            value: 'off'
-            category: rollout
+          CAPTURE_GROUP_CONTAINMENT_MODE: {value: shadow, category: rollout}
           # Unlimited backfill day cap, enforced only at sync upload (retryable 503 backfill_capacity until the
           # next UTC day). Rollback: 'false' in one config train (David 2026-11-18, support-packet decision 13).
           UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'true', category: rollout}
@@ -1119,9 +1100,6 @@ overlay:
           BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED: {value: 'true', category: ops_kill}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
-          # David 2026-11-28: lifecycle v2 serve ramp 1% -> 10% -> 100% by 12-12 (SCA-5312). Rollback: percent '0'.
-          LIFECYCLE_V2_MODE: {value: shadow, category: rollout}
-          LIFECYCLE_V2_MODE_SERVE_PERCENT: {value: '1', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
           PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED: {value: 'true', category: ops_kill}
           EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED: {value: 'true', category: ops_kill}
@@ -1182,10 +1160,7 @@ overlay:
           ENRICHMENT_TASKS_QUEUE: {value: enrichment, category: reliability}
           ENRICHMENT_MAX_AGE_HOURS: {value: "72", category: ops_kill}
           ENRICHMENT_FRESH_TASKS_QUEUE: {value: enrichment-fresh, category: reliability}
-          # SCA-4790: reserved lane and stored first-week window for a new paid
-          # subscription. Unset queue keeps the fresh binding; 0 hours disables.
-          ENRICHMENT_FIRST_WEEK_TASKS_QUEUE: {value: enrichment-first-week, category: reliability}
-          FIRST_WEEK_SUMMARY_DEADLINE_HOURS: {value: '168', category: config}
+          # SCA-4790: keep the default-on guarantee off until its activation is approved.
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
           ENRICHMENT_TASKS_HANDLER_URL: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: reliability}
           ENRICHMENT_TASKS_OIDC_AUDIENCE: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: service_auth}
@@ -1201,7 +1176,7 @@ overlay:
           PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
           OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
           OMI_FLAGS_FIRESTORE_DATABASE: {value: omi-flags, category: service_discovery}
-          OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
+          OMI_FLAGS_SOURCE: {value: dual, category: rollout}
           # Margin-40 O2b stage 2, 2026-11-17: API owner-memo enforcement 100,
           # shadow 0; decision/negative/TTL60 caches 0. Preserve all other map entries.
           # Runtime inverse: enforce 0 + shadow 10 via the existing Release route,
@@ -1209,11 +1184,8 @@ overlay:
           # Reconcile source after an inverse before another train reasserts this map.
           FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}', category: rollout}
           FSR_USAGE_MONTH_TOTAL_EPOCH: {value: c2fs_20261026_r1, category: rollout}
-          # Batch ladder 2026-10-29 (lead ruling 12:15Z): pin shadow 25 so a Cloud Run deploy
-          # cannot reset the hand-applied ladder state again (11:13Z deploy reset incident);
-          # superseded 2026-11-28 (David, card:prod-shadows-settled-retire-the-dead): retired to 0,
-          # since batch serves at 100 and no non-serving owner remains. Rollback: '25'.
-          BATCH_PIPELINE_SHADOW_PERCENT: {value: '0', category: rollout}
+          # SCA-1819: preserve the receiving revision for the next Cloud Run deploy.
+          BATCH_PIPELINE_SHADOW_PERCENT: {value: '25', category: rollout}
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'true', category: rollout}
           SUMMARY_DEBT_REPAIR_ENABLED: {value: 'false', category: rollout}
           # Explicit shared-speech rollback; GKE hosts remain off.
@@ -1273,10 +1245,10 @@ overlay:
             value: 'true'
             category: rollout
           TRANSCRIPTION_SHADOW_ENABLED:
-            value: 'false'
+            value: 'true'
             category: rollout
           TRANSCRIPTION_SHADOW_KILL_SWITCH:
-            value: 'true'
+            value: 'false'
             category: rollout
           TRANSCRIPTION_SHADOW_PERCENT:
             value: '5'
@@ -1330,10 +1302,10 @@ overlay:
             value: cohort
             category: rollout
           SPEAKER_GROUPING_SHADOW:
-            value: 'off'
+            value: 'cohort'
             category: rollout
           SPEAKER_GROUPING_SHADOW_PERCENT:
-            value: '0'
+            value: '10'
             category: rollout
           LISTEN_FINALIZATION_DURABLE_ATTEMPT_CAP_ENABLED:
             value: 'true'
@@ -1961,21 +1933,9 @@ overlay:
         env:
           # SCA-2918 locked-closure sizes: one value on every closure loader (activation manifest). The owner list
           # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is unbound here: nobody is admitted until its secret is bound.
-          CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
-          CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
-          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
-          CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
+          CAPTURE_GROUP_CONTAINMENT_MODE: {value: shadow, category: rollout}
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'off', category: ops_kill}
           CONVERSATIONS_V3_FAST_FINISH: {value: 'on', category: ops_kill}
-          CONVERSATIONS_V3_FAST_FINISH_CHUNKED: {value: 'on', category: ops_kill}
-          # SCA-4434 canary: long (over 20 min) chunked fast finishes for 25% of owners, at most 2 h of
-          # their provider audio (retries, overlaps and language probe included) per UTC day across the
-          # fleet, in one shared Redis counter; long passes are refused when Redis cannot answer.
-          CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT: {value: '25', category: rollout}
-          CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS: {value: '7200', category: config}
-          CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
-            value: 'off'
-            category: rollout
           # Unlimited backfill day cap, enforced only at sync upload (retryable 503 backfill_capacity until the
           # next UTC day). Rollback: 'false' in one config train (David 2026-11-18, support-packet decision 13).
           UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'true', category: rollout}
@@ -1983,7 +1943,6 @@ overlay:
           # SCA-4928: preserve the serving Integration 200/20/class16 cadence.
           BATCH_PIPELINE_SERVING_SWEEP_PAGE_ROWS: {value: '200', category: rollout}
           BATCH_PIPELINE_SERVING_TICK_SECONDS: {value: '20', category: rollout}
-          BATCH_PIPELINE_PROJECTION_FOLLOWUP_SLOTS: {value: '4', category: rollout}
           BATCH_PROJECTION_FINISH_CLASSIFY_PAGE_LIMIT: {value: '16', category: rollout}
           # SCA-2283: retain the behavior of the serving pre-flag image until custody admission.
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED: {value: 'false', category: ops_kill}
@@ -2003,9 +1962,6 @@ overlay:
           BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED: {value: 'true', category: ops_kill}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
-          # David 2026-11-28: lifecycle v2 serve ramp 1% -> 10% -> 100% by 12-12 (SCA-5312). Rollback: percent '0'.
-          LIFECYCLE_V2_MODE: {value: shadow, category: rollout}
-          LIFECYCLE_V2_MODE_SERVE_PERCENT: {value: '1', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
           PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED: {value: 'true', category: ops_kill}
           EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED: {value: 'true', category: ops_kill}
@@ -2031,7 +1987,7 @@ overlay:
           BATCH_INPUT_EXPIRING_ENABLED: {value: 'true', category: ops_kill}
           OMI_FLAGS_FIRESTORE_PROJECT: {value: based-hardware, category: service_discovery}
           OMI_FLAGS_FIRESTORE_DATABASE: {value: omi-flags, category: service_discovery}
-          OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
+          OMI_FLAGS_SOURCE: {value: dual, category: rollout}
           HOME_TRANSCRIPTION_PRESENTATION_GATE: {value: 'true', category: ops_kill}
           HOME_TRANSCRIPTION_DEADLINE_SECONDS: {value: '7200', category: config}
           HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED: {value: 'true', category: ops_kill}
@@ -2068,10 +2024,7 @@ overlay:
           ENRICHMENT_TASKS_QUEUE: {value: enrichment, category: reliability}
           ENRICHMENT_MAX_AGE_HOURS: {value: "72", category: ops_kill}
           ENRICHMENT_FRESH_TASKS_QUEUE: {value: enrichment-fresh, category: reliability}
-          # SCA-4790: reserved lane and stored first-week window for a new paid
-          # subscription. Unset queue keeps the fresh binding; 0 hours disables.
-          ENRICHMENT_FIRST_WEEK_TASKS_QUEUE: {value: enrichment-first-week, category: reliability}
-          FIRST_WEEK_SUMMARY_DEADLINE_HOURS: {value: '168', category: config}
+          # SCA-4790: keep the default-on guarantee off until its activation is approved.
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
           ENRICHMENT_TASKS_HANDLER_URL: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: reliability}
           ENRICHMENT_TASKS_OIDC_AUDIENCE: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: service_auth}
@@ -2092,11 +2045,8 @@ overlay:
           # Reconcile source after an inverse before another train reasserts this map.
           FIRESTORE_READ_LEVERS: {value: '{"action_items_page":100,"action_items_ttl120":100,"backfill_task_reads":100,"bpp_decision_cache":0,"bpp_generation_memo":100,"candidates_page":100,"canonical_statuses_dedupe":100,"conversation_list_cursor":100,"deletion_marker_cache":100,"finjob_candidate_queries":100,"historical_scan_memo":100,"ledger_purge_coalesce":100,"lifecycle_record_pending_head":100,"mcp_conversation_cards_cache":100,"memory_list_index_window":100,"people_scan_dedupe":100,"privacy_checks_shadow":0,"privacy_ttl60":0,"queue_age_sample_budget":100,"request_read_dedupe":100,"serving_config_cache":100,"singleton_loops":100,"subscription_cache":100,"sync_snapshot_resolve_cache":100,"usage_month_cache":100,"usage_month_total":100,"privacy_negative_lookup_cache":0,"batch_timeliness_leader":100,"bpp_owner_memo_enforce":100}', category: rollout}
           FSR_USAGE_MONTH_TOTAL_EPOCH: {value: c2fs_20261026_r1, category: rollout}
-          # Batch ladder 2026-10-29 (lead ruling 12:15Z): pin shadow 25 so a Cloud Run deploy
-          # cannot reset the hand-applied ladder state again (11:13Z deploy reset incident);
-          # superseded 2026-11-28 (David, card:prod-shadows-settled-retire-the-dead): retired to 0,
-          # since batch serves at 100 and no non-serving owner remains. Rollback: '25'.
-          BATCH_PIPELINE_SHADOW_PERCENT: {value: '0', category: rollout}
+          # SCA-1819: preserve the receiving revision for the next Cloud Run deploy.
+          BATCH_PIPELINE_SHADOW_PERCENT: {value: '25', category: rollout}
           # 2026-11-09 David (relay 3e764e): enable the scheduled repair owner until the long-term fix.
           SUMMARY_DEBT_REPAIR_ENABLED: {value: 'true', category: rollout}
           # lead2 8b9c8f (2026-11-10): 8/tick spend cap; rollback 10.
@@ -2186,10 +2136,10 @@ overlay:
             value: cohort
             category: rollout
           SPEAKER_GROUPING_SHADOW:
-            value: 'off'
+            value: 'cohort'
             category: rollout
           SPEAKER_GROUPING_SHADOW_PERCENT:
-            value: '0'
+            value: '10'
             category: rollout
           OMI_CUSTOMER_DATA_PROJECT:
             value: based-hardware
@@ -2313,6 +2263,23 @@ overlay:
         - BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED
         env:
           # Keep the pump's existing pins when Integration preserves its serving settings.
+          BATCH_PIPELINE_PROJECTION_FOLLOWUP_SLOTS: {value: '4', category: rollout}
+          BATCH_PIPELINE_SHADOW_PERCENT: {value: '0', category: rollout}
+          CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
+          CONVERSATIONS_V3_FAST_FINISH_CHUNKED: {value: 'on', category: ops_kill}
+          CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS: {value: '7200', category: config}
+          CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT: {value: '25', category: rollout}
+          CONVERSATIONS_V3_LOCKED_DAILY_PASSES: {value: '20', category: config}
+          CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
+          CONVERSATIONS_V3_LOCKED_DERIVED_BYTES: {value: '8388608', category: config}
+          CONVERSATIONS_V3_LOCKED_MAX_BATCHES: {value: '6', category: config}
+          ENRICHMENT_FIRST_WEEK_TASKS_QUEUE: {value: enrichment-first-week, category: reliability}
+          FIRST_WEEK_SUMMARY_DEADLINE_HOURS: {value: '168', category: config}
+          LIFECYCLE_V2_MODE: {value: shadow, category: rollout}
+          LIFECYCLE_V2_MODE_SERVE_PERCENT: {value: '1', category: rollout}
+          OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
+          SPEAKER_GROUPING_SHADOW: {value: 'off', category: rollout}
+          SPEAKER_GROUPING_SHADOW_PERCENT: {value: '0', category: rollout}
           BATCH_PIPELINE_SERVING_TICK_SECONDS: {value: '10', category: rollout}
           BATCH_VENDOR_ROUTE_TABLE: *soniox_unsupported_1127
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}
