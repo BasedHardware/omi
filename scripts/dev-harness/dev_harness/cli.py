@@ -15,6 +15,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Iterable
@@ -329,6 +330,42 @@ def _java_major_version() -> int | None:
     if parts[0] == "1" and len(parts) > 1:
         return int(parts[1])
     return int(parts[0])
+
+
+# Docker engines a Mac developer commonly has installed but not running.
+_MACOS_DOCKER_APPS = ("OrbStack", "Docker")
+_APPLICATIONS_DIR = Path("/Applications")
+
+
+def start_docker_app_if_installed(timeout_s: float = 90.0) -> str | None:
+    """On macOS, start OrbStack or Docker Desktop when the docker CLI has no daemon.
+
+    Only when Typesense would run in Docker (no native typesense-server), the daemon is down, and one of the apps is
+    installed. Waits for `docker info` to answer. Returns the app started, or None.
+    Opt out with OMI_DEV_NO_DOCKER_AUTOSTART=1.
+    """
+    if sys.platform != "darwin" or os.environ.get("OMI_DEV_NO_DOCKER_AUTOSTART", "").strip() == "1":
+        return None
+    if not shutil.which("docker") or _docker_daemon_healthy():
+        return None
+    # A native typesense-server already wins runtime auto-detection over a stopped daemon.
+    if os.environ.get("OMI_TYPESENSE_RUNTIME", "").strip().lower() == "native" or _native_typesense_binary():
+        return None
+    for app in _MACOS_DOCKER_APPS:
+        if not (_APPLICATIONS_DIR / f"{app}.app").is_dir():
+            continue
+        print(f"Docker is not running; starting {app}…")
+        if subprocess.run(["open", "-a", app], check=False).returncode != 0:
+            continue
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            _docker_daemon_healthy.cache_clear()
+            if _docker_daemon_healthy():
+                return app
+            time.sleep(2)
+        _docker_daemon_healthy.cache_clear()
+        return None
+    return None
 
 
 def _node_major_version() -> int | None:
@@ -1050,7 +1087,10 @@ def _wait_health(
 
 def cmd_up(args: argparse.Namespace) -> int:
     cfg = config.load_config(_repo_root(), create_layout=True)
+    docker_app = start_docker_app_if_installed()
     missing, warnings = prerequisite_report(cfg)
+    if docker_app is not None:
+        warnings.append(f"started {docker_app} for Docker (set OMI_DEV_NO_DOCKER_AUTOSTART=1 to turn this off)")
     print("Omi local dev harness startup")
     print_config(cfg)
     provider_report = print_provider_status(cfg)
@@ -1314,6 +1354,70 @@ def cmd_reset(args: argparse.Namespace) -> int:
     return 0
 
 
+# The app's own local-development sign-in uses this uid (app/lib/services/auth_service.dart).
+LOCAL_DEV_SIGN_IN_UID = "local-dev-user"
+
+
+def _firestore_document_url(cfg: config.HarnessConfig, path: str, query: str = "") -> str:
+    url = f"http://{cfg.firestore_host}/v1/projects/{cfg.project_id}/databases/{cfg.database_id}/documents/{path}"
+    return f"{url}?{query}" if query else url
+
+
+def _firestore_emulator_request(url: str, method: str, body: bytes | None = None) -> int:
+    """One admin request to the local Firestore emulator; returns the HTTP status."""
+    request = urllib.request.Request(
+        url,
+        data=body,
+        method=method,
+        # The emulator treats `Bearer owner` as an admin, bypassing security rules.
+        headers={"Authorization": "Bearer owner", "Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status
+    except urllib.error.HTTPError as exc:
+        return exc.code
+
+
+def cmd_reset_onboarding(args: argparse.Namespace) -> int:
+    """Make one local account go through first-run onboarding again.
+
+    Onboarding completion is stored server-side (`users/<uid>.onboarding`, plus a pending
+    admission document), so reinstalling the app alone signs straight back into Home. This
+    clears just those for one uid in the local Firestore emulator; all other data stays.
+    """
+    cfg = config.load_config(_repo_root(), create_layout=False)
+    if not cfg.layout.state_root.exists():
+        print(f"No local stack at {cfg.layout.state_root}; run `make dev-up` first.")
+        return 1
+    safety.read_and_validate_sentinel(cfg.layout.state_root, repo_root=cfg.repo_root, instance=cfg.instance)
+    uid = args.uid.strip()
+    if not uid or "/" in uid:
+        print(f"invalid uid: {uid!r}")
+        return 2
+    user_path = f"users/{urllib.parse.quote(uid, safe='')}"
+    ok, detail = _http_ok(f"http://{cfg.firestore_host}/")
+    if not ok:
+        print(f"Firestore emulator is not reachable at {cfg.firestore_host} ({detail}); run `make dev-up` first.")
+        return 1
+    field = _firestore_emulator_request(
+        _firestore_document_url(cfg, user_path, "updateMask.fieldPaths=onboarding&currentDocument.exists=true"),
+        "PATCH",
+        b'{"fields": {}}',
+    )
+    admission = _firestore_emulator_request(
+        _firestore_document_url(cfg, f"{user_path}/onboarding_admission/current"), "DELETE"
+    )
+    if field == 404:
+        print(f"No local account {uid!r} yet; it will see onboarding on first sign-in.")
+        return 0
+    if field >= 300 or (admission >= 300 and admission != 404):
+        print(f"Could not reset onboarding for {uid!r} (user HTTP {field}, admission HTTP {admission}).")
+        return 1
+    print(f"Onboarding reset for {uid!r}. Delete the app from the phone (or clear its data) before signing in again.")
+    return 0
+
+
 def cmd_logs(args: argparse.Namespace) -> int:
     cfg = config.load_config(_repo_root(), create_layout=False)
     print(f"logs_dir: {cfg.layout.logs_dir}")
@@ -1360,6 +1464,13 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "status":
             command.add_argument("--write-summary", action="store_true", default=False)
         command.set_defaults(func=func)
+    reset_onboarding = sub.add_parser(
+        "reset-onboarding", help="make one local account go through first-run onboarding again"
+    )
+    reset_onboarding.add_argument(
+        "--uid", default=LOCAL_DEV_SIGN_IN_UID, help=f"local account uid (default: {LOCAL_DEV_SIGN_IN_UID})"
+    )
+    reset_onboarding.set_defaults(func=cmd_reset_onboarding)
     parity = sub.add_parser("parity", help="prod-parity profile: report, production snapshot, drift")
     parity.add_argument("action", nargs="?", choices=("report", "snapshot", "drift"), default="report")
     parity.add_argument("paths", nargs="*", help="drift: OLD_DIR NEW_DIR")
