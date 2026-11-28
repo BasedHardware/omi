@@ -1,24 +1,28 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   LEDGER_BASIS,
-  LEDGER_MARGIN_QUERY,
-  LEDGER_SPEND_QUERY,
+  LEDGER_QUERY,
   LedgerHistory,
   LedgerLine,
   LedgerMarginDay,
+  parseLedger,
   parseLedgerLines,
   parseMarginDaily,
 } from "../services/finops-ledger";
 import {
   LEDGER_METER_BASIS,
+  LEDGER_REFRESH_MS,
   ledgerAllInByDay,
   ledgerCostFrame,
   ledgerDayGap,
   ledgerGroup,
+  ledgerSettled,
+  ledgerThrough,
   ledgerVariableMargin,
   tvCostSource,
 } from "../wall-ledger";
 import {
+  dataStatus,
   healthFrames,
   headlineFrames,
   Legs,
@@ -128,16 +132,49 @@ describe("kill switch OMI_TV_COST_SOURCE", () => {
 });
 
 describe("ledger reads", () => {
-  it("applies the contract read rule, bounded and parameterized", () => {
-    for (const q of [LEDGER_SPEND_QUERY, LEDGER_MARGIN_QUERY]) {
-      expect(q).toContain("DATE_SUB(@today, INTERVAL @days DAY)");
-      expect(q).not.toMatch(/SELECT \*/);
-    }
-    expect(LEDGER_SPEND_QUERY).toContain("status != 'provisional'");
-    expect(LEDGER_SPEND_QUERY).toContain(
+  it("reads lines and margin_daily in ONE statement, bounded and parameterized", () => {
+    // One statement: one table snapshot for the stack and its totals.
+    expect(LEDGER_QUERY.match(/omi_finops\.spend_daily/g)).toHaveLength(1);
+    expect(LEDGER_QUERY.match(/omi_finops\.margin_daily/g)).toHaveLength(1);
+    expect(LEDGER_QUERY.trim().startsWith("WITH latest AS")).toBe(true);
+    expect(LEDGER_QUERY).not.toContain(";");
+    expect(
+      LEDGER_QUERY.match(/DATE_SUB\(@today, INTERVAL @days DAY\)/g)
+    ).toHaveLength(2);
+    expect(LEDGER_QUERY).not.toMatch(/SELECT \*/);
+    expect(LEDGER_QUERY).toContain("status != 'provisional'");
+    expect(LEDGER_QUERY).toContain(
       "QUALIFY run_id = FIRST_VALUE(run_id) OVER (\n    PARTITION BY date, source ORDER BY computed_at DESC, run_id DESC)"
     );
-    expect(LEDGER_MARGIN_QUERY).toContain("omi_finops.margin_daily");
+  });
+
+  it("parses the one-statement JSON cell", () => {
+    const ledger = parseLedger(
+      JSON.stringify({
+        lines: [
+          {
+            day: "2026-11-26",
+            line: "llm_openai",
+            usd: 0.1 + 0.2,
+            in_all_in: true,
+            in_margin_basis: true,
+            basis_class: "variable",
+            basis_version: LEDGER_BASIS,
+            source: "openai_admin_api",
+            status: "measured",
+            n_rows: 2,
+          },
+        ],
+        margin: [{ day: "2026-11-26", current_basis: true, complete: true }],
+      })
+    );
+    // Unrounded: rounding happens only when a frame is displayed.
+    expect(ledger.lines[0].usd).toBe(0.1 + 0.2);
+    expect(ledger.margin[0]).toMatchObject({
+      currentBasis: true,
+      mrrUsd: null,
+    });
+    expect(parseLedger("")).toEqual({ lines: [], margin: [] });
   });
 
   it("parses rows, keeping missing numbers null (never 0)", () => {
@@ -298,6 +335,49 @@ describe("ledger → TV groups", () => {
     expect(Array.from(ledgerAllInByDay(l).keys())).toEqual([days(4)[3]]);
   });
 
+  it("gaps a day whose stack does not add up to margin_daily's totals", () => {
+    const [d] = days(1);
+    // All-in short by 5¢: lines and totals from different runs.
+    expect(ledgerDayGap(marginDay(d, { allInUsd: 500.05 }), dayLines(d))).toBe(
+      "stack ≠ margin_daily all-in ($500.00 vs $500.05)"
+    );
+    // All-in agrees but a line moved between variable and fixed.
+    expect(
+      ledgerDayGap(
+        marginDay(d, { variableUsd: 310, allInUsd: 500 }),
+        dayLines(d)
+      )
+    ).toBe("stack ≠ margin_daily variable ($300.00 vs $310.00)");
+    // Within a cent is the same day.
+    expect(
+      ledgerDayGap(marginDay(d, { allInUsd: 500.009 }), dayLines(d))
+    ).toBeNull();
+    const l: LedgerHistory = {
+      lines: dayLines(d),
+      margin: [marginDay(d, { allInUsd: 512 })],
+    };
+    const [row] = ledgerCostFrame(l, 1);
+    expect(row.gap).toBe("stack ≠ margin_daily all-in ($500.00 vs $512.00)");
+    expect(row.total).toBeNull();
+    expect(ledgerAllInByDay(l).size).toBe(0);
+  });
+
+  it("sums unrounded line dollars before reconciling", () => {
+    const [d] = days(1);
+    // Ten 0.4¢ lines: 4¢ in total, 0¢ each if rounded first.
+    const lines = [
+      ...dayLines(d),
+      ...Array.from({ length: 10 }, (_, i) =>
+        line(d, `new_api_${i}`, 0.004, "variable")
+      ),
+    ];
+    const m = marginDay(d, { variableUsd: 300.04, allInUsd: 500.04 });
+    expect(ledgerDayGap(m, lines)).toBeNull();
+    const [row] = ledgerCostFrame({ lines, margin: [m] }, 1);
+    expect(row.otherVariable).toBe(0.04);
+    expect(row.total).toBe(500.04);
+  });
+
   it("catches a mixed day even when margin_daily calls it current", () => {
     const [d] = days(1);
     const lines = dayLines(d);
@@ -364,6 +444,25 @@ describe("ledger variable margin", () => {
     expect(stale.meterHeadline).toBe(false);
     expect(stale.source).toBe("Settled · Nov 26 · meter stale");
     expect(stale.status).toContain("Margin meter stale since");
+  });
+
+  it("says the ledger is unavailable when it could not be read", () => {
+    const m = ledgerVariableMargin(undefined, null, false, opts);
+    expect(m.rows).toEqual([]);
+    expect(m.source).toBe("Ledger unavailable");
+    const withMeter = ledgerVariableMargin(
+      undefined,
+      fresh("2026-11-13.1"),
+      true,
+      opts
+    );
+    expect(withMeter.source).toBe(
+      `Ledger unavailable · meter basis 2026-11-13.1 ≠ ${LEDGER_METER_BASIS}`
+    );
+    // A readable ledger with no complete week keeps its own label.
+    expect(
+      ledgerVariableMargin({ lines: [], margin: [] }, null, false, opts).source
+    ).toBe("No complete ledger week");
   });
 
   it("shows no margin (not an older method's) before the backfill lands", () => {
@@ -507,5 +606,99 @@ describe("the ledger leg", () => {
     expect(p.gaps.ledger).toBeTruthy();
     expect(p.frames.cost).toEqual([]);
     expect(p.frames.variableMargin).toEqual([]);
+  });
+});
+
+describe("ledger freshness and refresh", () => {
+  const src = (read: SeriesSources["ledger"]): SeriesSources => ({
+    query: vi.fn(async () => {
+      throw new Error("PostHog not used here");
+    }),
+    shopify: vi.fn(),
+    billing: vi.fn(async () => null),
+    finops: vi.fn(async () => ({
+      mrr: {},
+      paying: {},
+      payingCustomers: {},
+      nonUsdPaying: {},
+      refreshed: {},
+    })),
+    planCost: vi.fn(async () => ({
+      plans: {},
+      sttMeasured: {},
+      saasMeasured: {},
+      saasAnnualPartial: {},
+      sttCash: {},
+    })) as unknown as SeriesSources["planCost"],
+    ledger: read,
+  });
+  afterEach(() => resetSeriesCache());
+
+  it("dates freshness by the newest renderable ledger day", () => {
+    const l = ledger(5, "2026-11-26");
+    l.margin[4] = { ...l.margin[4], complete: false }; // Nov 26 incomplete
+    expect(ledgerThrough(l)).toBe("2026-11-25");
+    expect(ledgerSettled(l, "2026-11-28")).toBe(false); // D−2 not renderable
+    expect(ledgerSettled(ledger(5, "2026-11-26"), "2026-11-28")).toBe(true);
+    expect(ledgerThrough(undefined)).toBeNull();
+    const entry = {
+      day: "2026-11-28",
+      at: 0,
+      value: {},
+      complete: true,
+      retryAt: 0,
+      failures: 0,
+    };
+    expect(dataStatus([entry], 0, { through: ledgerThrough(l) }).text).toBe(
+      "Nov 27 (UTC) · cost through Nov 25"
+    );
+    expect(dataStatus([entry], 0, { through: null }).text).toBe(
+      "Nov 27 (UTC) · cost ledger: no settled day"
+    );
+    expect(dataStatus([entry], 0).text).toBe("Nov 27 (UTC)");
+  });
+
+  it("re-reads the ledger every LEDGER_REFRESH_MS until D−2 lands, then stops", async () => {
+    vi.stubEnv("OMI_TV_COST_SOURCE", "ledger");
+    resetSeriesCache();
+    // 09:00Z: the finops job has not loaded D−2 (Nov 26) yet.
+    let current = ledger(70, "2026-11-25");
+    const read = vi.fn(async () => current);
+    const s = src(read);
+    const at = (iso: string) => new Date(iso);
+    const first = await seriesPayload(
+      "health",
+      Promise.resolve(null),
+      at("2026-11-28T09:00:00Z"),
+      s
+    );
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(first.frames.cost.at(-1)?.date).toBe("2026-11-25T00:00:00Z");
+    // Inside the refresh interval: no re-read.
+    await seriesPayload(
+      "health",
+      Promise.resolve(null),
+      at("2026-11-28T09:30:00Z"),
+      s
+    );
+    expect(read).toHaveBeenCalledTimes(1);
+    // 15:30Z: D−2 is loaded; the next read past the interval picks it up the same day.
+    current = ledger(70, "2026-11-26");
+    const later = await seriesPayload(
+      "health",
+      Promise.resolve(null),
+      new Date(Date.parse("2026-11-28T09:00:00Z") + LEDGER_REFRESH_MS + 60_000),
+      s
+    );
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(later.frames.cost.at(-1)?.date).toBe("2026-11-26T00:00:00Z");
+    // D−2 renderable: no more re-reads that day, however late.
+    await seriesPayload(
+      "health",
+      Promise.resolve(null),
+      at("2026-11-28T22:00:00Z"),
+      s
+    );
+    expect(read).toHaveBeenCalledTimes(2);
   });
 });

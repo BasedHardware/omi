@@ -79,6 +79,9 @@ import { fetchLedgerHistory, LedgerHistory } from "./services/finops-ledger";
 import {
   LEDGER_BASIS,
   LEDGER_METER_BASIS,
+  LEDGER_REFRESH_MS,
+  ledgerSettled,
+  ledgerThrough,
   ledgerAllInByDay,
   ledgerCostFrame,
   ledgerVariableMargin,
@@ -1927,6 +1930,25 @@ function nextEntry(
   };
 }
 
+/** The leg needs no refill for the UTC `day`. Every leg is read once per day;
+ * the margin ledger is also re-read every LEDGER_REFRESH_MS while its newest
+ * settled day (D−2) is absent, incomplete or off-basis, so a load that lands
+ * after the morning read is shown the same day (review r1 P2). A failed
+ * re-read keeps the last good value under the usual bounded backoff. */
+function legSettled(
+  name: LegName,
+  entry: LegEntry | null | undefined,
+  day: string,
+  now: number
+) {
+  if (!(entry?.day === day && entry.complete)) return false;
+  if (name !== "ledger") return true;
+  return (
+    ledgerSettled(entry.value as LedgerHistory | undefined, day) ||
+    now - entry.at < LEDGER_REFRESH_MS
+  );
+}
+
 /** In-process single flight for starting a leg. */
 let starting = new Map<LegName, Promise<{ flight: Promise<void> } | null>>();
 function ensureLeg(
@@ -1960,7 +1982,7 @@ async function startLeg(
   if (state.flight) return { flight: state.flight };
   const entry = state.doc?.entry ?? null;
   const due =
-    !(entry?.day === day && entry.complete) && now >= (entry?.retryAt ?? 0);
+    !legSettled(name, entry, day, now) && now >= (entry?.retryAt ?? 0);
   state.busy = state.storeDown = false;
   if (!due) return null;
 
@@ -1998,7 +2020,7 @@ async function startLeg(
     state.storeDown = true;
     return null;
   }
-  if (doc.entry?.day === day && doc.entry.complete) {
+  if (legSettled(name, doc.entry, day, now)) {
     state.doc = doc;
     void fillStore.release(name, token);
     return null;
@@ -2150,7 +2172,10 @@ async function startLeg(
 /** Leg freshness for the TV's "data through" line. */
 export function dataStatus(
   entries: (LegEntry | null | undefined)[],
-  filling: number
+  filling: number,
+  /** Ledger mode: the newest renderable ledger day, which is the cost's own
+   * freshness (the leg's read day is not). */
+  ledger?: { through: string | null }
 ) {
   const days = entries
     .filter((e): e is LegEntry => e?.value !== undefined)
@@ -2166,9 +2191,20 @@ export function dataStatus(
         timeZone: "UTC",
       })
     : "—";
+  const short = (day: string) =>
+    new Date(`${day}T00:00:00Z`).toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+      timeZone: "UTC",
+    });
+  const cost = !ledger
+    ? ""
+    : ledger.through
+    ? ` · cost through ${short(ledger.through)}`
+    : " · cost ledger: no settled day";
   return {
     through,
-    text: `${label} (UTC)${filling ? ` · ${filling} filling` : ""}`,
+    text: `${label} (UTC)${cost}${filling ? ` · ${filling} filling` : ""}`,
   };
 }
 
@@ -2338,9 +2374,14 @@ export async function seriesPayload(
     const filling = states.filter(
       (s) => s.doc?.entry?.value === undefined && (s.flight || s.busy)
     ).length;
+    const ledgerEntry =
+      tvCostSource() === "ledger" ? local.get("ledger")?.doc?.entry : undefined;
     status = dataStatus(
       states.map((s) => s.doc?.entry),
-      filling
+      filling,
+      ledgerEntry?.value !== undefined
+        ? { through: ledgerThrough(ledgerEntry.value as LedgerHistory) }
+        : undefined
     );
     // The TV's one freshness line (no diagnostics table on the wall); the
     // rollup detail below stays in the API's status and gaps.

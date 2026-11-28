@@ -90,11 +90,24 @@ Charts read the admin-authenticated `GET /api/omi/stats/wall/series/<name>`
   margin on cash MRR for the latest complete day (`Settled · <date>`); the
   hourly meter replaces it only while fresh and on the ledger basis
   (`LEDGER_METER_BASIS`), and a stale or other-basis meter is named.
+  The lines and margin_daily's totals come from ONE BigQuery statement (one
+  table snapshot); a day whose unrounded line sum misses margin_daily's
+  all-in or variable total by more than $0.01 is a gap with its reason. The
+  ledger leg is re-read every 45 minutes while D−2 is absent, incomplete or
+  off-basis (the finops job loads it around 15:30Z), not once per UTC day; the
+  data-through line names the newest renderable ledger day (`cost through …`).
+  An unreadable ledger reads `Ledger unavailable` under the tile.
   Kill switch: `OMI_TV_COST_SOURCE=legacy` on the admin service restores the
   previous model (`lib/wall-cost.ts`: billing export, vendor APIs, dated
-  constants) byte for byte in the API; the board maps those legacy rows onto
-  the same stack (no fixed/memo split, no variable line) and the tile
-  descriptions keep describing the ledger. The admin reader
+  constants) byte for byte in the API, and the board draws it exactly as
+  before: Cost vs revenue keeps the pre-ledger target, fields and overrides
+  (target A, over legacy rows) beside the ledger target B (rows with
+  `costSource: "ledger"`), and the descriptions keep the pre-ledger text after
+  the ledger text. `test_fixtures/pre_ledger_panels.json` pins the pre-ledger
+  panels; `verify_cost_panel_local.py` runs both targets in Grafana 13.1.3 +
+  Infinity 4.1.1 (whose JSONata errors on an empty result) and records
+  `test_fixtures/cost_panel_grafana_frames.json`: same legacy frame as before,
+  pixel-identical legacy render, no error on an empty cost frame. The admin reader
   (omi-admin-billing-ro) needs `roles/bigquery.dataViewer` on the
   `margin_daily` view, as on every table (below). The tile's reducer never
   borrows an older non-null margin. Missing prior MRR/ARPMAU comparisons read

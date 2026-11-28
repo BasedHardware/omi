@@ -22,7 +22,13 @@ export const LEDGER_READ_DAYS = 70;
 
 const WINDOW = `date BETWEEN DATE_SUB(@today, INTERVAL @days DAY) AND DATE_SUB(@today, INTERVAL 1 DAY)`;
 
-export const LEDGER_SPEND_QUERY = `
+/**
+ * ONE statement, so the line rows and margin_daily's totals come from the same
+ * table snapshot: two jobs could straddle a producer load and stack one run's
+ * lines against another run's totals (review r1 P1). margin_daily is a view
+ * over spend_daily; BigQuery reads every table of a statement at one time.
+ */
+export const LEDGER_QUERY = `
 WITH latest AS (
   SELECT date, line, source, status, usd, in_all_in, in_margin_basis, basis_class, basis_version
   FROM \`based-hardware.omi_finops.spend_daily\`
@@ -30,26 +36,35 @@ WITH latest AS (
     AND status != 'provisional'
   QUALIFY run_id = FIRST_VALUE(run_id) OVER (
     PARTITION BY date, source ORDER BY computed_at DESC, run_id DESC)
+), lines AS (
+  SELECT FORMAT_DATE('%F', date) AS day, line, in_all_in, in_margin_basis, basis_class,
+    SUM(usd) AS usd,
+    STRING_AGG(DISTINCT IFNULL(basis_version, 'none'), ',' ORDER BY IFNULL(basis_version, 'none')) AS basis_version,
+    STRING_AGG(DISTINCT source, ',' ORDER BY source) AS source,
+    STRING_AGG(DISTINCT status, ',' ORDER BY status) AS status,
+    COUNT(*) AS n_rows
+  FROM latest
+  GROUP BY day, line, in_all_in, in_margin_basis, basis_class
+), margin AS (
+  SELECT FORMAT_DATE('%F', date) AS day, basis_version, current_basis, complete,
+    variable_usd, all_in_usd, memo_usd, mrr_usd, revenue_day_usd,
+    variable_margin_pct, all_in_margin_pct,
+    variable_usd_7d, all_in_usd_7d, revenue_day_usd_7d,
+    variable_margin_pct_7d, all_in_margin_pct_7d
+  FROM \`based-hardware.omi_finops.margin_daily\`
+  WHERE ${WINDOW}
 )
-SELECT FORMAT_DATE('%F', date) AS day, line, in_all_in, in_margin_basis, basis_class,
-  SUM(usd) AS usd,
-  STRING_AGG(DISTINCT IFNULL(basis_version, 'none'), ',' ORDER BY IFNULL(basis_version, 'none')) AS basis_version,
-  STRING_AGG(DISTINCT source, ',' ORDER BY source) AS source,
-  STRING_AGG(DISTINCT status, ',' ORDER BY status) AS status,
-  COUNT(*) AS n_rows
-FROM latest
-GROUP BY day, line, in_all_in, in_margin_basis, basis_class
-ORDER BY day, line`;
-
-export const LEDGER_MARGIN_QUERY = `
-SELECT FORMAT_DATE('%F', date) AS day, basis_version, current_basis, complete,
-  variable_usd, all_in_usd, memo_usd, mrr_usd, revenue_day_usd,
-  variable_margin_pct, all_in_margin_pct,
-  variable_usd_7d, all_in_usd_7d, revenue_day_usd_7d,
-  variable_margin_pct_7d, all_in_margin_pct_7d
-FROM \`based-hardware.omi_finops.margin_daily\`
-WHERE ${WINDOW}
-ORDER BY day`;
+SELECT TO_JSON_STRING(STRUCT(
+  ARRAY(SELECT AS STRUCT day, line, in_all_in, in_margin_basis, basis_class, usd,
+          basis_version, source, status, n_rows
+        FROM lines ORDER BY day, line) AS lines,
+  ARRAY(SELECT AS STRUCT day, basis_version, current_basis, complete,
+          variable_usd, all_in_usd, memo_usd, mrr_usd, revenue_day_usd,
+          variable_margin_pct, all_in_margin_pct,
+          variable_usd_7d, all_in_usd_7d, revenue_day_usd_7d,
+          variable_margin_pct_7d, all_in_margin_pct_7d
+        FROM margin ORDER BY day) AS margin
+)) AS ledger`;
 
 /** One ledger line on one day, newest run per source, provisional dropped. */
 export interface LedgerLine {
@@ -155,32 +170,40 @@ export function parseMarginDaily(rows: Raw[]): LedgerMarginDay[] {
   });
 }
 
-/** Settled ledger days before `today` (UTC, YYYY-MM-DD), `days` back. */
+/** Parse the one-statement result (`LEDGER_QUERY`'s single JSON cell). */
+export function parseLedger(json: string): LedgerHistory {
+  const parsed = JSON.parse(json || "{}") as { lines?: Raw[]; margin?: Raw[] };
+  return {
+    lines: parseLedgerLines(parsed.lines ?? []),
+    margin: parseMarginDaily(parsed.margin ?? []),
+  };
+}
+
+/** Settled ledger days before `today` (UTC, YYYY-MM-DD), `days` back, in one
+ * BigQuery statement. */
 export async function fetchLedgerHistory(
   today: string,
   days = LEDGER_READ_DAYS
 ): Promise<LedgerHistory> {
   const bq = getGcpBillingClient();
   if (!bq) throw new WallSourceError("FinOps BigQuery client unavailable");
-  const params = { today: new BigQueryDate(today), days };
-  const run = async (query: string, table: string) => {
-    try {
-      const [rows] = await bq.query({
-        query,
-        params,
-        // spend_daily is date-partitioned and tiny (~0.5 MB in total);
-        // margin_daily is a view over it and plan_revenue_daily.
-        maximumBytesBilled: String(200 * 1024 * 1024),
-        jobTimeoutMs: 30_000,
-      });
-      return rows as Raw[];
-    } catch (error) {
-      throw bigQueryFailure(error, [table], `${table} read failed`, true);
-    }
-  };
-  const [lines, margin] = await Promise.all([
-    run(LEDGER_SPEND_QUERY, "omi_finops.spend_daily"),
-    run(LEDGER_MARGIN_QUERY, "omi_finops.margin_daily"),
-  ]);
-  return { lines: parseLedgerLines(lines), margin: parseMarginDaily(margin) };
+  let rows: { ledger?: string }[];
+  try {
+    [rows] = await bq.query({
+      query: LEDGER_QUERY,
+      params: { today: new BigQueryDate(today), days },
+      // spend_daily is date-partitioned and tiny (~0.5 MB in total);
+      // margin_daily is a view over it and plan_revenue_daily.
+      maximumBytesBilled: String(200 * 1024 * 1024),
+      jobTimeoutMs: 30_000,
+    });
+  } catch (error) {
+    throw bigQueryFailure(
+      error,
+      ["omi_finops.spend_daily", "omi_finops.margin_daily"],
+      "Margin ledger read failed",
+      true
+    );
+  }
+  return parseLedger(rows[0]?.ledger ?? "{}");
 }

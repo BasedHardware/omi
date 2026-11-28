@@ -27,6 +27,13 @@ export const LEDGER_METER_BASIS = "2026-11-28.1";
 /** Month factor of the ledger contract (margin_daily's revenue_day_usd). */
 export const LEDGER_DAYS_PER_MONTH = 30.44;
 
+/** Per-day tolerance between the summed line rows and margin_daily's totals. */
+export const LEDGER_RECONCILE_USD = 0.01;
+/** While the newest settled day (D−2) is not renderable, the ledger leg is
+ * re-read this often instead of once per UTC day (the finops job loads D−2
+ * around 15:30Z). spend_daily + margin_daily scan well under 1 MB a read. */
+export const LEDGER_REFRESH_MS = 45 * 60_000;
+
 export type TvCostSource = "ledger" | "legacy";
 /** `legacy` only when set to exactly that (case and spaces ignored). */
 export function tvCostSource(
@@ -162,7 +169,45 @@ export function ledgerDayGap(
     return "contract violation (variable line outside all-in)";
   if (margin.allInUsd == null || margin.variableUsd == null)
     return "no cost total";
+  // The stack must be the totals it claims: sum the unrounded line dollars
+  // (rounding is display-only) and compare with margin_daily, read in the same
+  // statement. A mismatch is a gap with its reason, never a drawn stack.
+  let allIn = 0;
+  let variable = 0;
+  for (const l of lines) {
+    const group = ledgerGroup(l);
+    if (!group) continue;
+    allIn += l.usd;
+    if (VARIABLE.has(group)) variable += l.usd;
+  }
+  const usd = (v: number) => "$" + v.toFixed(2);
+  if (Math.abs(allIn - margin.allInUsd) > LEDGER_RECONCILE_USD)
+    return `stack ≠ margin_daily all-in (${usd(allIn)} vs ${usd(
+      margin.allInUsd
+    )})`;
+  if (Math.abs(variable - margin.variableUsd) > LEDGER_RECONCILE_USD)
+    return `stack ≠ margin_daily variable (${usd(variable)} vs ${usd(
+      margin.variableUsd
+    )})`;
   return null;
+}
+
+/** Newest ledger day that renders (no gap), or null. Displayed freshness is
+ * this date, never the day the ledger was read. */
+export function ledgerThrough(ledger: LedgerHistory | undefined) {
+  return Array.from(ledgerAllInByDay(ledger).keys()).sort().at(-1) ?? null;
+}
+
+/** The ledger leg's newest settled day is renderable: no early re-read needed.
+ * `today` is the UTC day (YYYY-MM-DD); the finops job settles D−2. */
+export function ledgerSettled(
+  ledger: LedgerHistory | undefined,
+  today: string
+) {
+  const through = ledgerThrough(ledger);
+  return (
+    through != null && through >= isoDay(shiftDay(new Date(ts(today)), -2))
+  );
 }
 
 /** Every calendar day from `days − 1` before the newest ledger day to it, each
@@ -351,6 +396,8 @@ export function ledgerVariableMargin(
     ? `Hourly meter · ${meter!.asOf.slice(5, 16).replace("T", " ")}Z`
     : headline
     ? `Settled · ${shortDay(headline.day)}${meterNote}`
+    : !ledger
+    ? `Ledger unavailable${meterNote}`
     : `No complete ledger week${meterNote}`;
   const gaps = margin.filter((m) => !m.currentBasis || !m.complete).length;
   const pct = (v: number | null | undefined) =>
