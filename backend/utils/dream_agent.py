@@ -993,6 +993,7 @@ async def run_pass(
     pass_started = asyncio.get_running_loop().time()
     arms = {} if canary else dream_levers.arms(uid)
     mode, allowlisted = admission_for(uid)
+    pass_deadline = None if request_deadline is None else request_deadline - FINISH_MARGIN_SECONDS
     slot = None
     if not dry_run:
         claim = partial(
@@ -1002,17 +1003,15 @@ async def run_pass(
             mode=mode,
             owner_allowlisted=allowlisted,
         )
-        if request_deadline is None:
+        if pass_deadline is None:
             slot = await claim()
         else:
-            pass_deadline = request_deadline - FINISH_MARGIN_SECONDS
             required_seconds = min(MIN_PASS_SECONDS, timeout_seconds)
             slot = await _claim_manual_slot(uid, claim, pass_deadline - required_seconds)
             remaining = int(pass_deadline - asyncio.get_running_loop().time())
             if slot is not None and remaining < required_seconds:
                 await dream_capacity.release(slot)
                 slot = None
-            timeout_seconds = min(timeout_seconds, remaining)
     if not dry_run and slot is None:
         report = {'status': 'waiting', 'reason': 'reserved_capacity', 'wait_cause': 'gateway'}
         record_pass(report)
@@ -1083,6 +1082,10 @@ async def run_pass(
                 question_policy=lambda item: item.value > 2,
             )
         else:
+            # Seed, lease, and intake setup consume the same request budget.
+            if pass_deadline is not None:
+                remaining = int(pass_deadline - asyncio.get_running_loop().time())
+                timeout_seconds = max(0, min(timeout_seconds, remaining))
             report, session = await run_session(
                 uid,
                 seed,
