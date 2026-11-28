@@ -464,7 +464,30 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
                         ),
                       ),
                     ),
-                  const Spacer(),
+                  if (canPause) const SizedBox(width: 10),
+                  // Ask Omi holds its place in the bar from the start, as on the conversation page
+                  // this page becomes: the same glass, its label dimmed, no tap and no press swell
+                  // until the server has the conversation to ask about.
+                  Expanded(
+                    child: Semantics(
+                      button: true,
+                      enabled: false,
+                      label: l10n.askOmi,
+                      excludeSemantics: true,
+                      child: FooterGlassSurface(
+                        key: const Key('live_shell_ask_omi'),
+                        height: detailFloatingBarHeight,
+                        raised: true,
+                        swell: false,
+                        child: Text(
+                          l10n.askOmi,
+                          maxLines: 1,
+                          style: OmiType.headline.copyWith(color: OmiColors.textTertiary),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
                   Semantics(
                     button: true,
                     label: l10n.endConversation,

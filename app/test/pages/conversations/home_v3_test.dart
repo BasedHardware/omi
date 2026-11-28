@@ -1662,6 +1662,14 @@ void main() {
       expect(find.descendant(of: pause, matching: find.byType(BackdropFilter)), findsOneWidget);
       expect(tester.getRect(pause).right, lessThan(tester.getRect(finishButton).left));
       expect(find.bySemanticsLabel('End Conversation'), findsOneWidget);
+      // Ask Omi already in its place between them, dimmed and without a tap, until the server has
+      // the conversation.
+      final ask = find.byKey(const Key('live_shell_ask_omi'));
+      expect(tester.getRect(ask).left, greaterThan(tester.getRect(pause).right));
+      expect(tester.getRect(ask).right, lessThan(tester.getRect(finishButton).left));
+      expect(tester.widget<FooterGlassSurface>(ask).onTap, isNull);
+      expect(tester.widget<Text>(find.descendant(of: ask, matching: find.text('Ask Omi'))).style?.color,
+          OmiColors.textTertiary);
       await tester.tap(pause);
       await tester.pump(const Duration(milliseconds: 300));
       expect(home.capture.pauseCalls, 1);
