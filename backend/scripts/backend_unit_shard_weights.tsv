@@ -1631,7 +1631,6 @@ tests/unit/test_pusher_transcript_dispatch.py	10.7
 tests/unit/test_qualify_parakeet_route.py	5.7
 tests/unit/test_quality_corpus_paired_runs.py	2.7
 tests/unit/test_quiet_check_retirement.py	4.7
-tests/unit/test_rag_context_order.py	7.7
 tests/unit/test_rag_visualization.py	2.7
 tests/unit/test_ramp_controller.py	3.7
 tests/unit/test_rate_card.py	4.7
