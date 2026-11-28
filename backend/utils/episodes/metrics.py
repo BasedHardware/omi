@@ -31,7 +31,7 @@ from collections.abc import Mapping
 from prometheus_client import Counter, Histogram, disable_created_metrics
 
 from config.episodes import EST_INPUT_USD_PER_MTOK, EST_OUTPUT_USD_PER_MTOK
-from utils.observability.collectors import reuse_or_create
+from utils.metric_collectors import reuse_or_create
 
 # Episode collectors may be imported before the shared backend metrics module
 # in listen/pusher worker startup; keep their exposition contract consistent.

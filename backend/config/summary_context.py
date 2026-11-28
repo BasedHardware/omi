@@ -1,4 +1,5 @@
-"""Bounded failure metadata for optional summary reads; never provider messages."""
+"""Bounded failure metadata for optional summary reads (never provider messages), plus the
+background-context token and read bounds used by ``utils.summary_context``."""
 
 from contextlib import contextmanager
 from typing import Iterator
