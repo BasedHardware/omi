@@ -229,7 +229,17 @@ def fee_minor(txn: dict) -> int:
 FEE_STRIPE_VERSION = "2024-10-28.acacia"
 
 
-INVOICE_LOOKBACK_DAYS = 35  # an invoice can be finalized days or weeks before its charge succeeds
+INVOICE_LOOKBACK_DAYS = 60  # an invoice can be finalized weeks before its (dunning) charge succeeds
+# Stripe bills these on their own balance transactions: `fee` is 0 and the cost is the debit.
+STANDALONE_FEE_TYPES = {"stripe_fee", "stripe_fx_fee", "tax_fee"}
+
+
+def standalone_fee_minor(txn: dict) -> int:
+    """A standalone Stripe fee row (Billing, Radar, Tax, FX ...): its cost is the balance
+    debit, -amount; a credit (positive amount) returns the fee. Zero for every other row."""
+    if txn.get("type") not in STANDALONE_FEE_TYPES or int(txn.get("fee") or 0):
+        return 0
+    return -int(txn.get("amount") or 0)
 
 
 def invoice_charges(get, window: list[str]) -> set[str]:
@@ -332,7 +342,7 @@ def aggregate_fees(get, window: list[str], charges: set[str] | None = None, spli
                 if (txn.get("currency") or "usd") != "usd":
                     bucket["foreign"] += 1
                 else:
-                    fee = fee_minor(txn)
+                    fee = fee_minor(txn) or standalone_fee_minor(txn)
                     bucket["fee"] += fee
                     if split and subscription_fee(txn, charges):
                         bucket["subscription_fee"] += fee

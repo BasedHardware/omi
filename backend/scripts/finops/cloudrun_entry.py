@@ -54,7 +54,10 @@ LOCK_TTL_HOURS = 6  # a crashed run's lease expires; content is just provenance 
 LOOKBACK_DAYS = 14
 GAP_FILL_CAP = 3
 BACKFILL_CAP = 45
-SPEND_BACKFILL_CAP = 120
+# A spend-only run reuses the daily pulls' fixed 90-day Mercury and Stripe windows ending at
+# the frontier; Mercury lines need 30 posted days behind each date, so 60 days is the most
+# one run can price completely.
+SPEND_BACKFILL_CAP = 60
 SPEND_BACKFILL_LEASE = "spend-backfill"
 SERIES_START = dt.date(2026, 9, 1)
 
@@ -170,8 +173,8 @@ def gap_fill_dates(
 
 
 def load_present_days(start: str, end: str) -> set[str] | None:
-    """Days with a completed unit-cost total and spend loaded with or after it (the same run,
-    or a later spend-only backfill). None means discovery failed."""
+    """Days with a completed unit-cost total and billing spend from the same run, or from a
+    spend-only backfill (which never writes unit cost). None means discovery failed."""
     try:
         from google.cloud import bigquery  # type: ignore[attr-defined]
     except ImportError:
@@ -183,7 +186,8 @@ def load_present_days(start: str, end: str) -> set[str] | None:
           SELECT DISTINCT FORMAT_DATE('%F', unit.date) AS day
           FROM `based-hardware.omi_finops.unit_cost_daily` AS unit
           JOIN `based-hardware.omi_finops.spend_daily` AS spend
-            ON spend.date = unit.date AND spend.computed_at >= unit.computed_at
+            ON spend.date = unit.date
+           AND (spend.run_id = unit.run_id OR STARTS_WITH(spend.run_id, 'spend-only_'))
           WHERE unit.date BETWEEN @start AND @end
             AND spend.date BETWEEN @start AND @end
             AND unit.segment_type = 'total' AND unit.component = 'fully_loaded'
@@ -274,9 +278,10 @@ def run_spend_backfill(start: str, end: str) -> int:
     if not acquire_lease(SPEND_BACKFILL_LEASE) and not takeover_if_stale(SPEND_BACKFILL_LEASE):
         sys.stderr.write("another spend backfill owns the lease; retry required\n")
         return 1
-    rc = subprocess_run(end, backfill_from=start, spend_only=True)
-    release_lease(SPEND_BACKFILL_LEASE)  # one-off: never blocks a later backfill
-    return rc
+    try:
+        return subprocess_run(end, backfill_from=start, spend_only=True)
+    finally:
+        release_lease(SPEND_BACKFILL_LEASE)  # one-off, also on timeout: never blocks a later run
 
 
 def run_one(date: str) -> int:

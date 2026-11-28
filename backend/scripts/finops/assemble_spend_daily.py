@@ -10,6 +10,7 @@ import json
 import math
 import pathlib
 import re
+import sys
 
 from mercury_costs import days, infra_rows, load_map, spend_saas_rows
 import load_mercury
@@ -74,7 +75,9 @@ def pinecone_day(day: str, cash: dict[str, float], end: str) -> tuple[float, str
             month_days(month),
             month,
         )
-    paid = sorted(m for m, usd in by_month.items() if usd > 0 and m <= end[:7])
+    # Only an invoice posted by the day's own month (so covering an earlier month) can be the
+    # interim; a later invoice covers a later month.
+    paid = sorted(m for m, usd in by_month.items() if usd > 0 and m <= min(end[:7], month))
     if not paid:
         return None
     latest = paid[-1]
@@ -115,7 +118,7 @@ def one_time_day(rule: dict, day: str) -> float:
     return total
 
 
-def saas_split(rule: dict, day: str, saas_total: float, posthog_bank: float) -> dict:
+def saas_split(rule: dict, day: str, saas_total: float, posthog_bank: float) -> dict | None:
     """Split the Mercury SaaS run rate into the ruled classes (ruling 18, R4, 2026-11-22 shares).
 
     PostHog is its own product-runtime line at its bank run rate; the listed one-time charges
@@ -125,13 +128,12 @@ def saas_split(rule: dict, day: str, saas_total: float, posthog_bank: float) -> 
     shares = {k: float(rule['shares'][k]) for k in SAAS_CLASSES}
     if abs(sum(shares.values()) - 1) > 1e-6:
         raise ValueError('SaaS class shares must sum to 1')
-    rest = saas_total - posthog_bank
+    # PostHog is outside saas_total (spend_saas_rows filters it before cadence detection), so
+    # its bank rate is added once and never subtracted from other vendors' run rate.
     one_time = one_time_day(rule['one_time'], day) if rule['one_time'].get('exclude') else 0.0
-    if rest < -0.01 or one_time > rest + 0.01:
-        raise ValueError(
-            'SaaS split %s: PostHog %.2f + one-time %.2f exceed %.2f' % (day, posthog_bank, one_time, saas_total)
-        )
-    recurring = max(rest - one_time, 0.0)
+    if one_time > saas_total + 0.01:
+        return None  # the list and the aggregate disagree: unavailable, never a shifted split
+    recurring = max(saas_total - one_time, 0.0)
     out = {'saas_' + k: recurring * shares[k] for k in SAAS_CLASSES}
     out['saas_posthog'] = posthog_bank
     out['saas_one_time'] = one_time
@@ -288,7 +290,7 @@ def assemble(
 
     # The rate_card source (the old configured Pinecone $/day) is retired: own its
     # window so earlier runs' rows are replaced by nothing.
-    scopes['rate_card'].update(dates)
+    scopes['rate_card'].update(dates)  # and every Mercury-priced date, below
 
     config = load_map()
     cash = load_mercury.ready_snapshot(raw, config)
@@ -303,6 +305,8 @@ def assemble(
             if d <= settled_through and (dt.date.fromisoformat(d) - dt.timedelta(days=29)).isoformat() >= cash['start']
         ]
         scopes['mercury'].update(window)
+        # The retired rate-card Pinecone row must never sit beside the Mercury Pinecone line.
+        scopes['rate_card'].update(window)
         by_vendor = defaultdict(float)
         for r in cash['rows']:
             by_vendor[r['date'], r['vendor']] += amount(r['amount_usd'])
@@ -328,6 +332,9 @@ def assemble(
                 trailing = days((dt.date.fromisoformat(day) - dt.timedelta(days=29)).isoformat(), day)
                 posthog = sum(by_vendor[d, 'posthog'] for d in trailing) / RUN_RATE_DAYS
                 split = saas_split(saas_rule, day, amount(r['amount_usd']), posthog)
+                if split is None:
+                    sys.stderr.write('WARNING: SaaS class split unavailable for %s (one-time list > run rate)\n' % day)
+                    continue
                 for line, usd in split.items():
                     add(
                         day,

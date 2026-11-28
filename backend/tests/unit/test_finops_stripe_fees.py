@@ -318,3 +318,23 @@ def test_loader_dark_when_skipped_and_strict_when_ready(stripe, tmp_path):
     )
     with pytest.raises(SystemExit, match="invalid Stripe fee aggregate"):
         loader.load_stripe_fees(tmp_path, "run-3", "t", ensured.append, replace)
+
+
+def test_standalone_billing_fee_debit_counts_as_fee_and_subscription(stripe):
+    day = epoch("2026-10-01")
+    debit = dict(txn(day, 0, -5000, type_="stripe_fee", fee_details=[]), description="Billing - Usage Fee")
+    credit = dict(txn(day + 1, 0, 100, type_="stripe_fee", fee_details=[]), description="Radar refund")
+    page = {"has_more": False, "data": [debit, credit]}
+    rows = stripe.aggregate_fees(lambda path, **params: page, ["2026-10-01"], set(), split=True)
+    assert rows[0]["fee_usd"] == 49.0 and rows[0]["subscription_fee_usd"] == 50.0
+
+
+def test_loader_rejects_a_ready_artifact_with_a_missing_or_duplicate_day(stripe, tmp_path):
+    loader = load("load_bigquery")
+    row = {"date": "2026-10-02", "fee_usd": 1, "volume_usd": 0, "transaction_count": 1, "foreign_transaction_count": 0}
+    for rows in ([row], [row, dict(row)]):
+        (tmp_path / "stripe_fee_daily.json").write_text(
+            json.dumps({"status": "ready", "start": "2026-10-01", "end": "2026-10-02", "rows": rows})
+        )
+        with pytest.raises(SystemExit, match="one row per window day"):
+            loader.load_stripe_fees(tmp_path, "r", "t", lambda _: None, lambda *a: 0)

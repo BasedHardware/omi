@@ -158,6 +158,8 @@ def test_gcp_usage_split_is_required_and_must_reconcile(modules, tmp_path):
         ('2026-11-20', {'2026-10-02': 924.68, '2026-11-02': 2409.63}, '2026-11-26', 2409.63 / 31),
         ('2026-09-30', {'2026-10-02': 924.68}, '2026-10-20', 924.68 / 30),
         ('2026-09-30', {}, '2026-10-20', None),
+        # A later invoice (covering a later month) is never an earlier month's interim.
+        ('2026-09-15', {'2026-09-02': 1023.91, '2026-11-02': 2409.63}, '2026-11-26', 1023.91 / 31),
     ],
 )
 def test_pinecone_is_the_invoice_over_the_days_it_covers(modules, day, cash, end, expected):
@@ -166,7 +168,7 @@ def test_pinecone_is_the_invoice_over_the_days_it_covers(modules, day, cash, end
         assert priced is None
     else:
         assert priced[0] == pytest.approx(expected)
-        assert ('interim' in priced[1]) == (day >= '2026-11-01')
+        assert ('interim' in priced[1]) == (day >= '2026-11-01' or day == '2026-09-15')
 
 
 def test_missing_inputs_never_become_zero_and_unsettled_dates_never_publish(modules, tmp_path):
@@ -574,7 +576,34 @@ def test_spend_backfill_window_and_cli(modules, monkeypatch):
     assert entry.subprocess_run('2026-11-26', backfill_from='2026-10-01', spend_only=True) == 0
     assert seen[0][2:] == ['--date', '2026-11-26', '--load', '--backfill-from', '2026-10-01', '--spend-only']
     runner = load('run_unit_cost')
-    assert {'ledger', 'users', 'balance', 'posthog'} == runner.SPEND_ONLY_SKIP
+    # No Firestore: `stt` (pull_hourly_usage.py, a collection-group scan) is skipped too.
+    assert {'ledger', 'users', 'stt', 'balance', 'posthog'} == runner.SPEND_ONLY_SKIP
+    with pytest.raises(SystemExit, match='exceeds 60'):
+        entry.spend_window(today, '2026-09-27')
+
+
+def test_gap_fill_trusts_only_same_run_or_spend_only_billing(modules, monkeypatch):
+    entry = load('cloudrun_entry')
+    import inspect
+
+    sql = inspect.getsource(entry.load_present_days)
+    assert "spend.run_id = unit.run_id OR STARTS_WITH(spend.run_id, 'spend-only_')" in sql
+    assert 'computed_at >=' not in sql  # a partial repair must never read as complete
+
+
+def test_spend_backfill_releases_its_lease_even_when_the_run_raises(modules, monkeypatch):
+    entry = load('cloudrun_entry')
+    released = []
+    monkeypatch.setattr(entry, 'acquire_lease', lambda key: True)
+    monkeypatch.setattr(entry, 'release_lease', released.append)
+
+    def boom(*a, **k):
+        raise TimeoutError('child timeout')
+
+    monkeypatch.setattr(entry, 'subprocess_run', boom)
+    with pytest.raises(TimeoutError):
+        entry.run_spend_backfill('2026-10-01', '2026-11-26')
+    assert released == [entry.SPEND_BACKFILL_LEASE]
 
 
 def test_retry_after_survives_provider_subprocess_boundary(modules, monkeypatch):
@@ -708,3 +737,41 @@ def test_mercury_head_days_are_neither_written_nor_replaced(modules, tmp_path):
     assert {r['date'] for r in mercury} == {DAY} == set(artifact['scopes']['mercury'])
     pinecone = next(r for r in mercury if r['line'] == 'pinecone')
     assert pinecone['usd'] == pytest.approx(930 / 30) and 'interim' in pinecone['note']
+
+
+def test_rate_card_is_retired_on_every_mercury_priced_date(modules, tmp_path):
+    artifact = replay(modules, tmp_path)
+    assert set(artifact['scopes']['mercury']) <= set(artifact['scopes']['rate_card'])
+
+
+def test_posthog_is_added_once_and_never_shifts_other_vendors(modules, tmp_path):
+    raw = tmp_path / 'raw'
+    shutil.copytree(FIXTURE, raw)
+    baseline = {r['line']: r['usd'] for r in replay(modules, tmp_path / 'b')['rows'] if r['date'] == DAY}
+    cash = json.loads((raw / 'mercury_vendor_spend_daily.json').read_text())
+    cash['rows'].append(
+        dict(date='2026-10-20', vendor='posthog', category='saas', amount_usd='1200', transaction_count=1)
+    )
+    write(raw / 'mercury_vendor_spend_daily.json', cash)
+    rows = {
+        r['line']: r['usd']
+        for r in modules.assemble.assemble(raw, tmp_path / 'o', DAY, DAY, DAY)['rows']
+        if r['date'] == DAY
+    }
+    assert rows['saas_posthog'] == pytest.approx(1200 / 30.4375)
+    for line in ('saas_product_runtime', 'saas_engineering_tooling', 'saas_unknown', 'saas_company_overhead'):
+        assert rows[line] == pytest.approx(baseline[line])
+
+
+def test_saas_split_is_unavailable_when_the_one_time_list_exceeds_the_run_rate(modules):
+    basis = json.loads(modules.assemble.BASIS.read_text())
+    assert modules.assemble.saas_split(basis['adjustments']['saas_classes'], DAY, 0.0, 5.0) is None
+
+
+def test_margin_daily_never_sums_a_mixed_basis_day_and_needs_the_stripe_split(modules, monkeypatch):
+    queries = []
+    monkeypatch.setattr(modules.loader, 'bq', lambda args, stdin=None: queries.append(stdin) or '')
+    modules.loader.ensure_table('margin_daily')
+    sql = queries[0]
+    assert "IF(LOGICAL_AND(basis_version = '2026-11-28.1'), SUM(IF(in_margin_basis, usd, 0)), NULL)" in sql
+    assert "COUNTIF(line = 'stripe_fees_subscription') > 0 AS complete" in sql

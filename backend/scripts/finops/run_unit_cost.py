@@ -126,7 +126,10 @@ def sh(argv: list[str], log: pathlib.Path, label: str, required: bool = True) ->
 
 
 # Pulls a spend-only run never makes: they feed only the per-user allocation.
-SPEND_ONLY_SKIP = {"ledger", "users", "balance", "posthog"}
+# `stt` is pull_hourly_usage.py, a Firestore collection-group scan; measured STT dollars come
+# from pull_providers.py (stt_vendor_cost_daily.json).
+SPEND_ONLY_SKIP = {"ledger", "users", "stt", "balance", "posthog"}
+SPEND_ONLY_RUN_PREFIX = "spend-only_"
 
 
 def daterange(a: str, b: str) -> list[str]:
@@ -272,7 +275,7 @@ def main() -> None:
             % (end, frontier, SETTLEMENT_LAG_DAYS)
         )
     dates = daterange(start, end)
-    run_id = "%s_%s_%s" % (start, end, uuid.uuid4().hex[:8])
+    run_id = ("spend-only_" if a.spend_only else "") + "%s_%s_%s" % (start, end, uuid.uuid4().hex[:8])
     run = pathlib.Path(a.run_dir) if a.run_dir else RUN_ROOT / ("%s_%s" % (start, end))
     raw, derived = run / "raw", run / "derived"
     raw.mkdir(parents=True, exist_ok=True)

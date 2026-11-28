@@ -25,6 +25,7 @@ import csv
 import datetime as dt
 from decimal import Decimal, InvalidOperation
 import json
+import math
 import os
 import pathlib
 import subprocess
@@ -241,10 +242,12 @@ WITH spend AS (
          STRING_AGG(DISTINCT basis_version, ', ' ORDER BY basis_version) AS basis_version,
          LOGICAL_AND(basis_version = '{v}') AS current_basis,
          COUNTIF(source = 'billing_export') > 0 AND COUNTIF(line = 'llm_openai') > 0
-           AND COUNTIF(line = 'saas_product_runtime') > 0 AS complete,
-         SUM(IF(in_margin_basis, usd, 0)) AS variable_usd,
-         SUM(IF(in_all_in, usd, 0)) AS all_in_usd,
-         SUM(IF(basis_class = 'memo', usd, 0)) AS memo_usd,
+           AND COUNTIF(line = 'saas_product_runtime') > 0
+           AND COUNTIF(line = 'stripe_fees_subscription') > 0 AS complete,
+         -- A day mixing basis versions is never summed: old and new rows mean different things.
+         IF(LOGICAL_AND(basis_version = '{v}'), SUM(IF(in_margin_basis, usd, 0)), NULL) AS variable_usd,
+         IF(LOGICAL_AND(basis_version = '{v}'), SUM(IF(in_all_in, usd, 0)), NULL) AS all_in_usd,
+         IF(LOGICAL_AND(basis_version = '{v}'), SUM(IF(basis_class = 'memo', usd, 0)), NULL) AS memo_usd,
          MAX(computed_at) AS computed_at
   FROM spend GROUP BY date
 ), revenue AS (
@@ -341,6 +344,7 @@ DELETE FROM `{p}.{ds}.spend_daily` WHERE status = 'provisional' AND date < DATE(
             after_insert=housekeeping,
             related=companion if source == "billing_export" else None,
         )
+    ensure_table("plan_revenue_daily")  # the view joins it; creates the schema only, never rows
     ensure_table("margin_daily")  # the view over the rows just loaded
     result = {"spend_daily": loaded}
     if companion is not None:
@@ -363,9 +367,14 @@ def load_stripe_fees(raw: pathlib.Path, run_id: str, computed_at: str, ensure_ta
         raise SystemExit("invalid Stripe fee split")
     expected = STRIPE_FEE_KEYS | ({"subscription_fee_usd"} if split != "unavailable" else set())
     window = set(load_mercury.days(snapshot["start"], snapshot["end"]))
+    if sorted(r.get("date") for r in snapshot["rows"]) != sorted(window):
+        raise SystemExit("invalid Stripe fee aggregate: exactly one row per window day")  # a gap would delete a day
     for row in snapshot["rows"]:
         if set(row) != expected or row["date"] not in window:
             raise SystemExit("invalid Stripe fee aggregate")
+        for key in ("fee_usd", "subscription_fee_usd"):
+            if key in row and (row[key] is None or not math.isfinite(float(row[key]))):
+                raise SystemExit("invalid Stripe fee amount")
         counts = (row["transaction_count"], row["foreign_transaction_count"])
         if any(type(c) is not int or c < 0 for c in counts):
             raise SystemExit("invalid Stripe fee counts")
