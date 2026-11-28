@@ -236,6 +236,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | orphanAudioReceiptless | Orphan Audio Receiptless Custody | phase, receiptless_managed_count, receiptless_managed_bytes, managed_receipt_missing_skip_count, receipt_scan_truncated, census_complete | active | orphan-audio-receiptless |
 | walCustodyAudit | WAL Custody Audit | agree_covered, agree_pending, disagree, unknown, released | active | wal-custody-audit |
 | appForegroundEnded | App Foreground Ended | foreground_seconds, capturing_seconds | active | app-foreground-time |
+| batteryReadingHidden | Battery Reading Hidden | reason | active | battery-reading-hidden |
 
 ## App Review Opportunity decisions
 
