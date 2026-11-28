@@ -7385,6 +7385,12 @@
       "indexes": []
     },
     {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "keyed_notes_result",
+      "ttl": false,
+      "indexes": []
+    },
+    {
       "collectionGroup": "batch_pipeline_dev_jobs",
       "fieldPath": "packing_observation",
       "ttl": false,

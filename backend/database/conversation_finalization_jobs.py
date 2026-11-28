@@ -57,6 +57,7 @@ from database.people_stats_cache import invalidate_people_stats_cache
 from models.client_processing import PROJECTION_FAMILY_FIELDS
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, python_owns_finalization
 from models.conversation_continuity import continuation_timeout
+from utils.llm.finalization_notes_operation import admit_v2_notes
 from utils.conversations.backfill_stats import same_timestamp_revision
 from utils.account_cutover.fence import background_job_should_skip_account
 from utils.conversations.terminal_relevance import stamp_terminal_decision
@@ -173,6 +174,7 @@ class FinalizationClaim(TypedDict):
     lease_epoch: int | None
     attempt_count: int
     created_at: datetime | None
+    notes_gateway_protocol: NotRequired[int]
 
 
 def _candidate_queries_enabled() -> bool:
@@ -756,6 +758,7 @@ def _create_or_get_finalization_intent_txn(
             'finalization_revision': revision,
             'status': status,
             'requires_byok': requires_byok,
+            **({'notes_gateway_protocol': 2} if not requires_byok and admit_v2_notes() else {}),
             'client_platform': loaded.get('client_platform'),
             # Persist why this generation is processed with the immutable
             # finalization generation so a replay cannot change it.
@@ -1035,12 +1038,15 @@ def _claim_finalization_job_txn(
     if status == 'queued':
         _record_projection_delta(transaction, projection_collection, job, queued=-1, leased=1)
     created_at = job.get('created_at')
-    return _claim_result(
+    claim = _claim_result(
         'claimed',
         lease_epoch,
         attempt_count,
         created_at if isinstance(created_at, datetime) else None,
     )
+    if 'notes_gateway_protocol' in job:
+        claim['notes_gateway_protocol'] = job['notes_gateway_protocol']
+    return claim
 
 
 def claim_finalization_job(

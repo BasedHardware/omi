@@ -11,12 +11,14 @@ import httpx
 import os
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
+from llm_gateway.idempotency_request import NOTES_V2_ROUTE
 from llm_gateway.gateway import idempotency
 from llm_gateway.gateway.accounting import (
     AccountingContext,
     AttemptTrace,
     ProviderResponseMetadata,
     UsageStatus,
+    build_accounting_event,
     cache_requested_for_openai_request,
     image_usage,
     openai_usage_from_sse_payload,
@@ -105,6 +107,7 @@ async def create_chat_completion(
     return await _create_chat_completion(request, caller, config, provider_registry)
 
 
+@router.post(NOTES_V2_ROUTE, response_model=None)
 @router.post('/v1/chat/completions/operations', response_model=None)
 async def create_keyed_chat_completion(
     request: Request,
@@ -119,7 +122,9 @@ async def create_keyed_chat_completion(
         # Keyed requests are rejected before entering the streaming branch.
         return cast(JSONResponse, result)
 
-    return await idempotency.complete(request, caller, _resolve_credentials(request, caller), invoke)
+    return await idempotency.complete(
+        request, caller, _resolve_credentials(request, caller), invoke, v2=request.url.path == NOTES_V2_ROUTE
+    )
 
 
 @router.get('/v1/chat/completions/operations/{key}', response_model=None)
@@ -142,7 +147,18 @@ async def _create_chat_completion(
     is_streaming = False
     request_id = keyed_request.key if keyed_request else request_id_for(request)
     accounting_context: AccountingContext | None = None
-    attempt_trace = AttemptTrace(keyed=keyed_request is not None)
+    v2_trace = keyed_request.trace if keyed_request else None
+    attempt_trace = v2_trace if v2_trace is not None else AttemptTrace(keyed=keyed_request is not None)
+
+    def account(context: AccountingContext) -> None:
+        if v2_trace is None:
+            schedule_attempt_trace(context, attempt_trace)
+        elif v2_trace.attempts:
+            (attempt,) = v2_trace.attempts
+            if v2_trace.notes_accounting_event is None:
+                idempotency.V2_POST_OUTCOMES.labels(keyed_request.environment, 'provider_dispatch').inc()
+                v2_trace.notes_accounting_event = build_accounting_event(context, attempt)
+
     try:
         if request_body is None:
             request_body = await _request_json(request)
@@ -192,7 +208,7 @@ async def _create_chat_completion(
                 max_provider_attempts=1 if keyed_request else None,
                 background_flex_budget_ms=_background_flex_budget(request, caller.name),
             )
-        schedule_attempt_trace(accounting_context, attempt_trace)
+        account(accounting_context)
         _safe_observe(
             lambda: observe_success(
                 started_at,
@@ -210,7 +226,7 @@ async def _create_chat_completion(
         )
     except asyncio.CancelledError:
         if accounting_context is not None:
-            schedule_attempt_trace(accounting_context, attempt_trace)
+            account(accounting_context)
         if resolved_route is not None:
             route = selected_serving_route(resolved_route)
             _safe_observe(
@@ -238,7 +254,7 @@ async def _create_chat_completion(
         raise
     except GatewayError as exc:
         if accounting_context is not None:
-            schedule_attempt_trace(accounting_context, attempt_trace)
+            account(accounting_context)
         if resolved_route is not None:
             _safe_observe(
                 lambda: observe_error(
@@ -273,7 +289,7 @@ async def _create_chat_completion(
         return response
     except Exception:
         if accounting_context is not None:
-            schedule_attempt_trace(accounting_context, attempt_trace)
+            account(accounting_context)
         if resolved_route is not None:
             route = selected_serving_route(resolved_route)
             _safe_observe(
