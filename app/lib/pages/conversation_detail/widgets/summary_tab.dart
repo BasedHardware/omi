@@ -30,6 +30,7 @@ import 'package:uuid/uuid.dart';
 import 'conversation_action_items_section.dart';
 import 'conversation_screenshots_section.dart';
 import 'live_summary_section.dart';
+import 'summary_selection_handles.dart';
 import 'summary_task_recovery.dart';
 import 'feedback_prompt_policy.dart';
 import 'feedback_sheet.dart';
@@ -76,9 +77,11 @@ class SummaryTab extends StatefulWidget {
 
 class _SummaryTabState extends State<SummaryTab> with AutomaticKeepAliveClientMixin {
   /// Experimental design: the summary's words can be selected with the system's own text
-  /// selection (hold a word, drag the handles, Copy).
-  static Widget _selectable(BuildContext context, Widget list) =>
-      ExperimentalDesign.of(context) ? SelectionArea(child: list) : list;
+  /// selection (hold a word, drag the handles, Copy). A drag on a handle moves the handle, never
+  /// the list or the tabs ([solidGrabSelectionControls]).
+  static Widget _selectable(BuildContext context, Widget list) => ExperimentalDesign.of(context)
+      ? SelectionArea(selectionControls: solidGrabSelectionControls(), child: list)
+      : list;
 
   bool _isEditing = false;
 
