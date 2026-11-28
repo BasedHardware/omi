@@ -997,8 +997,6 @@ tests/unit/test_high_priority_usage_tracking.py	3.7
 tests/unit/test_historical_graph_enrichment.py	6.7
 tests/unit/test_home_salience.py	2.7
 tests/unit/test_http_timeout_defaults.py	2.7
-tests/unit/test_hume_callback_jobid.py	10.7
-tests/unit/test_hume_job_response_model.py	2.7
 tests/unit/test_idle_parakeet_failback.py	11.7
 tests/unit/test_import_isolation.py	3.7
 tests/unit/test_import_job_status_detail_enum.py	2.7
@@ -1633,7 +1631,6 @@ tests/unit/test_pusher_transcript_dispatch.py	10.7
 tests/unit/test_qualify_parakeet_route.py	5.7
 tests/unit/test_quality_corpus_paired_runs.py	2.7
 tests/unit/test_quiet_check_retirement.py	4.7
-tests/unit/test_rag_context_order.py	7.7
 tests/unit/test_rag_visualization.py	2.7
 tests/unit/test_ramp_controller.py	3.7
 tests/unit/test_rate_card.py	4.7
