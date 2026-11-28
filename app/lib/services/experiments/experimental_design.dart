@@ -18,8 +18,7 @@ import 'package:omi/utils/analytics/analytics_manager.dart';
 ///   of staying fixed above it; its top bar has no background, so the page scrolls behind the
 ///   buttons, and the bar's glyphs are grey like Home's;
 /// - on the Transcript tab the heading chip and Select button are gone: a line of text says to press
-///   and hold a line, which opens a menu (Select, Name Speaker, Copy); the Summary tab's words can be
-///   selected with the system's text selection; a place with no name shows no map;
+///   and hold a line, which opens a menu (Select, Name Speaker, Copy); a place with no name shows no map;
 /// - a conversation in progress has one page, whether or not the server has made it yet: the live
 ///   page draws the conversation page's layout (Summary and Transcript) and becomes the
 ///   conversation's page in place once the server lists it (`LiveEpisodePage`);
