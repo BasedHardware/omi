@@ -7092,6 +7092,26 @@ class AppLocalizationsMk extends AppLocalizations {
   String get authUnexpectedError => 'Неочекувана грешка при пријава, ве молиме обидете се повторно';
 
   @override
+  String get accountSignInMethods => 'Начини на најавување';
+
+  @override
+  String get accountAddSignInMethod => 'Додај начин на најавување';
+
+  @override
+  String get accountAddSignInMethodDetails =>
+      'Додај начин за најавување на оваа сметка на Omi. Твојот план, снимките и интеграциите остануваат на оваа сметка.';
+
+  @override
+  String get accountSignInConflictTitle => 'Ова најавување е поврзано со друга сметка';
+
+  @override
+  String get accountSignInConflictDetails =>
+      'Сè уште си најавен на оваа сметка. Секоја сметка на Omi ги задржува својот план, снимките и интеграциите.';
+
+  @override
+  String get accountSignInMethodAdded => 'Начинот на најавување е додаден';
+
+  @override
   String get authFailedToLinkGoogle => 'Неуспешно поврзување со Google, ве молиме обидете се повторно.';
 
   @override
@@ -8155,40 +8175,10 @@ class AppLocalizationsMk extends AppLocalizations {
   String get deleteSynced => 'Избриши синхронизирано';
 
   @override
-  String get deleteSyncedFiles => 'Избриши синхронизирани записи';
-
-  @override
-  String get deleteSyncedFilesMessage =>
-      'Овие записи веќе се синхронизирани на твојот телефон. Ова не може да се откаже.';
-
-  @override
-  String get syncedFilesDeleted => 'Синхронизирани записи избришани';
-
-  @override
   String get deletePending => 'Избриши во очекување';
 
   @override
-  String get deletePendingFiles => 'Избриши записи во очекување';
-
-  @override
-  String get deletePendingFilesWarning =>
-      'Овие записи НЕ се синхронизирани на твојот телефон и трајно ќе се изгубат. Ова не може да се откаже.';
-
-  @override
-  String get pendingFilesDeleted => 'Записи во очекување избришани';
-
-  @override
-  String get deleteAllFiles => 'Избриши ги сите записи';
-
-  @override
   String get deleteAll => 'Избриши сите';
-
-  @override
-  String get deleteAllFilesWarning =>
-      'Ќе ги избришеш и синхронизираните и записите во очекување. Записите во очекување НЕ се синхронизирани и трајно ќе се изгубат. Ова не може да се откаже.';
-
-  @override
-  String get allFilesDeleted => 'Сите записи избришани';
 
   @override
   String nFiles(int count) {
@@ -8197,15 +8187,6 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get manageStorage => 'Управување со складирање';
-
-  @override
-  String get safelyBackedUp => 'Создадени разговори';
-
-  @override
-  String get notYetSynced => 'Сé уште не е синхронизирано на твојот телефон';
-
-  @override
-  String get clearAll => 'Исчисти сё';
 
   @override
   String get phoneKeypad => 'Табела со броеви';
@@ -14424,6 +14405,9 @@ class AppLocalizationsMk extends AppLocalizations {
   String get processingProgress => 'Обработка на вашите снимки на чекање…';
 
   @override
+  String get waitingForTranscriptionAllowance => 'Се чека достапна квота за транскрипција';
+
+  @override
   String get processingDeferred => 'Чека обработка';
 
   @override
@@ -15378,9 +15362,6 @@ class AppLocalizationsMk extends AppLocalizations {
   String get stopThese => 'Запри ги овие';
 
   @override
-  String get meetingActionItemsTitle => 'Активности';
-
-  @override
   String get addToTasks => 'Додај во Задачи';
 
   @override
@@ -15827,4 +15808,204 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get playPaidAppUnavailable => 'Не е достапно на Android';
+
+  @override
+  String get pageNotAvailableInApp => 'Оваа страница не е достапна во апликацијата.';
+
+  @override
+  String get shopOrderPlacedCheckEmail => 'Нарачката е направена. Потврдата ќе ја најдете во е-поштата.';
+
+  @override
+  String get prepaidCodeEntry => 'Имате код?';
+
+  @override
+  String get prepaidCodeTitle => 'Искористете код';
+
+  @override
+  String get prepaidCodeFieldHint => 'Внесете го вашиот код';
+
+  @override
+  String get prepaidCodeRedeem => 'Искористи';
+
+  @override
+  String get prepaidCodeRedeemed => 'Кодот е искористен';
+
+  @override
+  String prepaidCodeResult(String reason) {
+    String _temp0 = intl.Intl.selectLogic(
+      reason,
+      {
+        'invalid': 'Овој код не е важечки. Проверете го и обидете се повторно.',
+        'used': 'Овој код е веќе искористен.',
+        'expired': 'Овој код е истечен.',
+        'hasPlan': 'Веќе имате план. Вашиот код не е искористен. Искористете го кога ќе заврши вашиот план.',
+        'notPrepaid': 'Овој код не може да се искористи тука. Искористете го кога ќе изберете план.',
+        'notEligible': 'Овој код не може да се користи на оваа сметка.',
+        'rateLimited': 'Премногу обиди. Обидете се подоцна.',
+        'other': 'Нешто тргна наопаку. Обидете се повторно.',
+      },
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get playStripeBilledOnWeb => 'Се наплаќа преку omi.me. Откажете овде во секое време.';
+
+  @override
+  String get playStripeBilledOnWebShort => 'Се наплаќа преку omi.me.';
+
+  @override
+  String playStripePlanPaused(String plan) {
+    return 'Вашиот план $plan е паузиран.';
+  }
+
+  @override
+  String get firmwareNewestSupportedForDevice => 'Вашиот уред веќе ја користи најновата поддржана верзија на фирмверот';
+
+  @override
+  String get firmwareSyncRecordingsFirstTitle => 'Прво синхронизирајте ги вашите записи';
+
+  @override
+  String get firmwareSyncRecordingsFirstMessage =>
+      'Некои записи се уште се на вашиот уред. Оставете ги да ја завршат синхронизацијата со телефонот, а потоа започнете со ажурирањето.';
+
+  @override
+  String get batteryRestartToRefresh => 'Рестартирајте го Omi за освежување';
+
+  @override
+  String onTheWayAllowanceHeldTitle(String date) {
+    return 'Ќе се обработат на $date, кога ќе се обноват вашите минути';
+  }
+
+  @override
+  String get onTheWayAllowanceHeldUpgrade => 'Или обработете ги веднаш со надградба на планот';
+
+  @override
+  String onTheWayDayProcessesOn(String date) {
+    return 'Обработка на $date';
+  }
+
+  @override
+  String get transcriptHoldLineHint => 'Притиснете и задржете ред за да именувате кој зборува.';
+
+  @override
+  String get experimentalDesign => 'Експериментален дизајн';
+
+  @override
+  String get experimentalDesignDescription =>
+      'Испробајте го новиот изглед на почетниот екран и разговорите пред објавување.';
+
+  @override
+  String get endConversationShort => 'Заврши';
+
+  @override
+  String get storageUploadedTitle => 'Веќе е подигнато';
+
+  @override
+  String get storageUploadedSubtitle => 'Транскрибирано. Отстранувањето на копијата од телефонот не губи ништо.';
+
+  @override
+  String get storageFreeUpSpace => 'Ослободи простор';
+
+  @override
+  String get storageNotUploadedTitle => 'Сè уште не е подигнато';
+
+  @override
+  String get storageOnThisPhone => 'На овој телефон';
+
+  @override
+  String get storageOnYourOmi => 'На вашиот Omi';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'На овој телефон $phone · На вашиот Omi $device';
+  }
+
+  @override
+  String get storageNotUploadedWarning => 'Бришењето го губи ова аудио засекогаш.';
+
+  @override
+  String get storageDeleteEverything => 'Избриши сè';
+
+  @override
+  String storageFreeUpTitle(String duration) {
+    return 'Ослободи $duration?';
+  }
+
+  @override
+  String get storageFreeUpMessage =>
+      'Го отстранува копијата од телефонот на веќе транскрибирано аудио. Вашите разговори остануваат.';
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Избриши $duration аудио?';
+  }
+
+  @override
+  String get storageDeletePendingMessage =>
+      'Ова аудио не е подигнато, па не може да се врати. За време на бришењето синхронизацијата се паузира.';
+
+  @override
+  String storageDeleteAllTitle(String duration) {
+    return 'Избриши сите $duration аудио?';
+  }
+
+  @override
+  String storageDeleteAllMessage(String duration) {
+    return 'Вклучува $duration што не е подигнато и не може да се врати. За време на бришењето синхронизацијата се паузира.';
+  }
+
+  @override
+  String get storageDeleteAllUploadedMessage =>
+      'Ги отстранува сите снимки зачувани на овој телефон. Вашите разговори остануваат.';
+
+  @override
+  String get storageClearStopping => 'Синхронизацијата се запира…';
+
+  @override
+  String storageClearDeleting(String progress) {
+    return 'Се брише… $progress';
+  }
+
+  @override
+  String get storageClearVerifying => 'Се проверува што остана…';
+
+  @override
+  String storageClearDone(String duration) {
+    return 'Избришано $duration';
+  }
+
+  @override
+  String storageClearPartial(String deleted, String remaining) {
+    return 'Избришано $deleted. $remaining не можеше да се избрише.';
+  }
+
+  @override
+  String storageClearOmiUnreachable(String duration) {
+    return '$duration сè уште е на вашиот Omi. Поврзете го и обидете се повторно.';
+  }
+
+  @override
+  String get storageClearFailed => 'Не можеше да се избрише. Обидете се повторно.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Од снимени разговори, се проверува';
+
+  @override
+  String get deviceCheckingCopies => 'Проверка';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'снимени разговори';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration се проверува';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Се проверува';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Копии од разговорите што веќе ги имате. Тие остануваат на овој телефон додека серверот не потврди дека ништо не недостасува, а потоа се бришаат сами.';
 }

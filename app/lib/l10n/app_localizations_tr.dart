@@ -7066,6 +7066,26 @@ class AppLocalizationsTr extends AppLocalizations {
   String get authUnexpectedError => 'Giriş yaparken beklenmeyen hata, lütfen tekrar deneyin';
 
   @override
+  String get accountSignInMethods => 'Oturum açma yöntemleri';
+
+  @override
+  String get accountAddSignInMethod => 'Oturum açma yöntemi ekle';
+
+  @override
+  String get accountAddSignInMethodDetails =>
+      'Bu Omi hesabına giriş yapmak için bir yöntem ekleyin. Planınız, kayıtlarınız ve entegrasyonlarınız bu hesapta kalır.';
+
+  @override
+  String get accountSignInConflictTitle => 'Bu oturum açma yöntemi başka bir hesaba ait';
+
+  @override
+  String get accountSignInConflictDetails =>
+      'Bu hesapta oturumunuz açık kalır. Her Omi hesabı kendi planını, kayıtlarını ve entegrasyonlarını korur.';
+
+  @override
+  String get accountSignInMethodAdded => 'Oturum açma yöntemi eklendi';
+
+  @override
   String get authFailedToLinkGoogle => 'Google ile bağlantı kurulamadı, lütfen tekrar deneyin.';
 
   @override
@@ -8125,39 +8145,10 @@ class AppLocalizationsTr extends AppLocalizations {
   String get deleteSynced => 'Senkronize edilenleri sil';
 
   @override
-  String get deleteSyncedFiles => 'Senkronize kayıtları sil';
-
-  @override
-  String get deleteSyncedFilesMessage => 'Bu kayıtlar zaten telefonunuzla senkronize edildi. Bu geri alınamaz.';
-
-  @override
-  String get syncedFilesDeleted => 'Senkronize kayıtlar silindi';
-
-  @override
   String get deletePending => 'Bekleyenleri sil';
 
   @override
-  String get deletePendingFiles => 'Bekleyen kayıtları sil';
-
-  @override
-  String get deletePendingFilesWarning =>
-      'Bu kayıtlar telefonunuzla senkronize EDİLMEDİ ve kalıcı olarak kaybolacak. Bu geri alınamaz.';
-
-  @override
-  String get pendingFilesDeleted => 'Bekleyen kayıtlar silindi';
-
-  @override
-  String get deleteAllFiles => 'Tüm kayıtları sil';
-
-  @override
   String get deleteAll => 'Tümünü sil';
-
-  @override
-  String get deleteAllFilesWarning =>
-      'Bu, senkronize ve bekleyen kayıtları silecek. Bekleyen kayıtlar senkronize EDİLMEDİ ve kalıcı olarak kaybolacak.';
-
-  @override
-  String get allFilesDeleted => 'Tüm kayıtlar silindi';
 
   @override
   String nFiles(int count) {
@@ -8166,15 +8157,6 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get manageStorage => 'Depolamayı yönet';
-
-  @override
-  String get safelyBackedUp => 'Oluşturulan konuşmalar';
-
-  @override
-  String get notYetSynced => 'Henüz telefonunuzla senkronize edilmedi';
-
-  @override
-  String get clearAll => 'Tümünü temizle';
 
   @override
   String get phoneKeypad => 'Tuş takımı';
@@ -14372,6 +14354,9 @@ class AppLocalizationsTr extends AppLocalizations {
   String get processingProgress => 'Bekleyen kayıtlarınız işleniyor…';
 
   @override
+  String get waitingForTranscriptionAllowance => 'Kullanılabilir deşifre kotası bekleniyor';
+
+  @override
   String get processingDeferred => 'İşlenmeyi bekliyor';
 
   @override
@@ -15324,9 +15309,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get stopThese => 'Bunları Durdur';
 
   @override
-  String get meetingActionItemsTitle => 'Eylem öğeleri';
-
-  @override
   String get addToTasks => 'Görevlere Ekle';
 
   @override
@@ -15772,4 +15754,201 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get playPaidAppUnavailable => 'Android\'de kullanılamaz';
+
+  @override
+  String get pageNotAvailableInApp => 'Bu sayfa uygulamada kullanılamıyor.';
+
+  @override
+  String get shopOrderPlacedCheckEmail => 'Sipariş verildi. Onay için e-postanızı kontrol edin.';
+
+  @override
+  String get prepaidCodeEntry => 'Kodunuz var mı?';
+
+  @override
+  String get prepaidCodeTitle => 'Kod kullan';
+
+  @override
+  String get prepaidCodeFieldHint => 'Kodunuzu girin';
+
+  @override
+  String get prepaidCodeRedeem => 'Kullan';
+
+  @override
+  String get prepaidCodeRedeemed => 'Kod kullanıldı';
+
+  @override
+  String prepaidCodeResult(String reason) {
+    String _temp0 = intl.Intl.selectLogic(
+      reason,
+      {
+        'invalid': 'Bu kod geçerli değil. Kontrol edip tekrar deneyin.',
+        'used': 'Bu kod zaten kullanılmış.',
+        'expired': 'Bu kodun süresi dolmuş.',
+        'hasPlan': 'Zaten bir planınız var. Kodunuz kullanılmadı. Planınız bittikten sonra kullanın.',
+        'notPrepaid': 'Bu kod burada kullanılamaz. Bir plan seçerken kullanın.',
+        'notEligible': 'Bu kod bu hesapta kullanılamaz.',
+        'rateLimited': 'Çok fazla deneme. Daha sonra tekrar deneyin.',
+        'other': 'Bir sorun oluştu. Lütfen tekrar deneyin.',
+      },
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get playStripeBilledOnWeb => 'omi.me üzerinden faturalandırılır. İstediğin zaman buradan iptal et.';
+
+  @override
+  String get playStripeBilledOnWebShort => 'omi.me üzerinden faturalandırılır.';
+
+  @override
+  String playStripePlanPaused(String plan) {
+    return '$plan planın duraklatıldı.';
+  }
+
+  @override
+  String get firmwareNewestSupportedForDevice => 'Cihazınız zaten desteklenen en yeni firmware sürümünü kullanıyor';
+
+  @override
+  String get firmwareSyncRecordingsFirstTitle => 'Önce kayıtlarınızı senkronize edin';
+
+  @override
+  String get firmwareSyncRecordingsFirstMessage =>
+      'Bazı kayıtlar hâlâ cihazınızda. Telefonunuza senkronize edilmelerini bekleyin, ardından güncellemeyi başlatın.';
+
+  @override
+  String get batteryRestartToRefresh => 'Yenilemek için Omi\'yi yeniden başlatın';
+
+  @override
+  String onTheWayAllowanceHeldTitle(String date) {
+    return 'Dakikalarınız yenilendiğinde $date tarihinde işlenecek';
+  }
+
+  @override
+  String get onTheWayAllowanceHeldUpgrade => 'Ya da plan yükseltmesiyle bunları hemen işleme alın';
+
+  @override
+  String onTheWayDayProcessesOn(String date) {
+    return '$date tarihinde işlenecek';
+  }
+
+  @override
+  String get transcriptHoldLineHint => 'Kimin konuştuğunu adlandırmak için bir satıra basılı tutun.';
+
+  @override
+  String get experimentalDesign => 'Deneysel tasarım';
+
+  @override
+  String get experimentalDesignDescription => 'Ana sayfa ve konuşmaların yeni görünümünü yayınlanmadan önce deneyin.';
+
+  @override
+  String get endConversationShort => 'Bitir';
+
+  @override
+  String get storageUploadedTitle => 'Zaten yüklendi';
+
+  @override
+  String get storageUploadedSubtitle => 'Transkripti çıkarıldı. Telefondaki kopyayı silmek hiçbir şey kaybettirmez.';
+
+  @override
+  String get storageFreeUpSpace => 'Alan aç';
+
+  @override
+  String get storageNotUploadedTitle => 'Henüz yüklenmedi';
+
+  @override
+  String get storageOnThisPhone => 'Bu telefonda';
+
+  @override
+  String get storageOnYourOmi => 'Omi\'nizde';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Bu telefonda $phone · Omi\'nizde $device';
+  }
+
+  @override
+  String get storageNotUploadedWarning => 'Silerseniz bu ses kalıcı olarak kaybolur.';
+
+  @override
+  String get storageDeleteEverything => 'Tümünü sil';
+
+  @override
+  String storageFreeUpTitle(String duration) {
+    return '$duration alan açılsın mı?';
+  }
+
+  @override
+  String get storageFreeUpMessage =>
+      'Transkripti çıkarılmış sesin bu telefondaki kopyasını kaldırır. Konuşmalarınız kalır.';
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return '$duration ses kaydı silinsin mi?';
+  }
+
+  @override
+  String get storageDeletePendingMessage => 'Bu ses yüklenmediği için kurtarılamaz. Silinirken eşitleme duraklatılır.';
+
+  @override
+  String storageDeleteAllTitle(String duration) {
+    return 'Tüm $duration ses kaydı silinsin mi?';
+  }
+
+  @override
+  String storageDeleteAllMessage(String duration) {
+    return 'Henüz yüklenmemiş ve kurtarılamayacak $duration ses de buna dahildir. Silinirken eşitleme duraklatılır.';
+  }
+
+  @override
+  String get storageDeleteAllUploadedMessage => 'Bu telefonda tutulan tüm kayıtları kaldırır. Konuşmalarınız kalır.';
+
+  @override
+  String get storageClearStopping => 'Eşitleme durduruluyor…';
+
+  @override
+  String storageClearDeleting(String progress) {
+    return 'Siliniyor… $progress';
+  }
+
+  @override
+  String get storageClearVerifying => 'Kalanlar kontrol ediliyor…';
+
+  @override
+  String storageClearDone(String duration) {
+    return '$duration silindi';
+  }
+
+  @override
+  String storageClearPartial(String deleted, String remaining) {
+    return '$deleted silindi. $remaining silinemedi.';
+  }
+
+  @override
+  String storageClearOmiUnreachable(String duration) {
+    return '$duration hâlâ Omi\'nizde. Cihazı bağlayıp tekrar deneyin.';
+  }
+
+  @override
+  String get storageClearFailed => 'Silinemedi. Tekrar deneyin.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Kaydedilen konuşmalardan, kontrol ediliyor';
+
+  @override
+  String get deviceCheckingCopies => 'Kontrol';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'kaydedilen konuşmalar';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration kontrol ediliyor';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Kontrol ediliyor';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Zaten sahip olduğunuz konuşmaların kopyaları. Sunucu hiçbir şeyin eksik olmadığını onaylayana kadar bu telefonda kalır, ardından kendiliğinden temizlenir.';
 }

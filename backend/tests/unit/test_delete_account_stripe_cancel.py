@@ -14,6 +14,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
+from tests.support.account_deletion_import_stubs import account_deletion_holds_stub, account_deletion_policy_stub
 
 _BACKEND = Path(__file__).resolve().parents[2]
 
@@ -46,6 +47,8 @@ def users_service():
         "database.mcp_api_key": AutoMockModule("database.mcp_api_key"),
         "database.mcp_oauth": AutoMockModule("database.mcp_oauth"),
         "database.messaging": AutoMockModule("database.messaging"),
+        "database.account_deletion_policy": account_deletion_policy_stub(),
+        "database.account_deletion_operational_holds": account_deletion_holds_stub(),
         "services.users.agent_vm_account_cleanup": AutoMockModule("services.users.agent_vm_account_cleanup"),
         "utils": _pkg("utils"),
         "utils.cloud_tasks": AutoMockModule("utils.cloud_tasks"),

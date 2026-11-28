@@ -7054,6 +7054,26 @@ class AppLocalizationsEt extends AppLocalizations {
   String get authUnexpectedError => 'Ootamatu viga sisselogimisel, palun proovige uuesti';
 
   @override
+  String get accountSignInMethods => 'Sisselogimisviisid';
+
+  @override
+  String get accountAddSignInMethod => 'Lisa sisselogimisviis';
+
+  @override
+  String get accountAddSignInMethodDetails =>
+      'Lisa sellele Omi kontole sisselogimisviis. Sinu pakett, salvestised ja integratsioonid jäävad sellele kontole.';
+
+  @override
+  String get accountSignInConflictTitle => 'See sisselogimisviis on seotud teise kontoga';
+
+  @override
+  String get accountSignInConflictDetails =>
+      'Oled endiselt sellele kontole sisse logitud. Igal Omi kontol on oma pakett, salvestised ja integratsioonid.';
+
+  @override
+  String get accountSignInMethodAdded => 'Sisselogimisviis lisatud';
+
+  @override
   String get authFailedToLinkGoogle => 'Google\'iga sidumine ebaõnnestus, palun proovige uuesti.';
 
   @override
@@ -8109,40 +8129,10 @@ class AppLocalizationsEt extends AppLocalizations {
   String get deleteSynced => 'Kustuta sünkroniseeritud';
 
   @override
-  String get deleteSyncedFiles => 'Kustuta sünkroniseeritud salvestised';
-
-  @override
-  String get deleteSyncedFilesMessage =>
-      'Need salvestised on juba teie telefoniga sünkroniseeritud. Seda ei saa tagasi võtta.';
-
-  @override
-  String get syncedFilesDeleted => 'Sünkroniseeritud salvestised kustutatud';
-
-  @override
   String get deletePending => 'Kustuta ootel olevad';
 
   @override
-  String get deletePendingFiles => 'Kustuta ootel salvestised';
-
-  @override
-  String get deletePendingFilesWarning =>
-      'Neid salvestisi EI ole teie telefoniga sünkroniseeritud ja need lähevad jäädavalt kaotsi. Seda ei saa tagasi võtta.';
-
-  @override
-  String get pendingFilesDeleted => 'Ootel salvestised kustutatud';
-
-  @override
-  String get deleteAllFiles => 'Kustuta kõik salvestised';
-
-  @override
   String get deleteAll => 'Kustuta kõik';
-
-  @override
-  String get deleteAllFilesWarning =>
-      'See kustutab sünkroniseeritud ja ootel salvestised. Ootel salvestisi EI ole sünkroniseeritud ja need lähevad jäädavalt kaotsi.';
-
-  @override
-  String get allFilesDeleted => 'Kõik salvestised kustutatud';
 
   @override
   String nFiles(int count) {
@@ -8151,15 +8141,6 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get manageStorage => 'Halda salvestusruumi';
-
-  @override
-  String get safelyBackedUp => 'Loodud vestlused';
-
-  @override
-  String get notYetSynced => 'Pole veel teie telefoniga sünkroniseeritud';
-
-  @override
-  String get clearAll => 'Tühjenda kõik';
 
   @override
   String get phoneKeypad => 'Klahvistik';
@@ -14353,6 +14334,9 @@ class AppLocalizationsEt extends AppLocalizations {
   String get processingProgress => 'Sinu ootel salvestiste töötlemine…';
 
   @override
+  String get waitingForTranscriptionAllowance => 'Ootab saadaolevat transkribeerimismahtu';
+
+  @override
   String get processingDeferred => 'Ootab töötlemist';
 
   @override
@@ -15306,9 +15290,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get stopThese => 'Peata need';
 
   @override
-  String get meetingActionItemsTitle => 'Tegevusüksused';
-
-  @override
   String get addToTasks => 'Lisa ülesannetesse';
 
   @override
@@ -15754,4 +15735,203 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get playPaidAppUnavailable => 'Androidis pole saadaval';
+
+  @override
+  String get pageNotAvailableInApp => 'See leht pole rakenduses saadaval.';
+
+  @override
+  String get shopOrderPlacedCheckEmail => 'Tellimus on esitatud. Kinnituse leiad oma e-postist.';
+
+  @override
+  String get prepaidCodeEntry => 'Kas sul on kood?';
+
+  @override
+  String get prepaidCodeTitle => 'Lunasta kood';
+
+  @override
+  String get prepaidCodeFieldHint => 'Sisesta oma kood';
+
+  @override
+  String get prepaidCodeRedeem => 'Lunasta';
+
+  @override
+  String get prepaidCodeRedeemed => 'Kood on lunastatud';
+
+  @override
+  String prepaidCodeResult(String reason) {
+    String _temp0 = intl.Intl.selectLogic(
+      reason,
+      {
+        'invalid': 'See kood ei kehti. Kontrolli seda ja proovi uuesti.',
+        'used': 'Seda koodi on juba kasutatud.',
+        'expired': 'Selle koodi kehtivus on lõppenud.',
+        'hasPlan': 'Sul on juba pakett. Sinu koodi ei kasutatud. Lunasta see, kui su pakett lõpeb.',
+        'notPrepaid': 'Seda koodi ei saa siin lunastada. Kasuta seda paketi valimisel.',
+        'notEligible': 'Seda koodi ei saa selles kontos kasutada.',
+        'rateLimited': 'Liiga palju katseid. Proovi hiljem uuesti.',
+        'other': 'Midagi läks valesti. Proovi uuesti.',
+      },
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get playStripeBilledOnWeb => 'Arveldatakse omi.me kaudu. Tühista siin igal ajal.';
+
+  @override
+  String get playStripeBilledOnWebShort => 'Arveldatakse omi.me kaudu.';
+
+  @override
+  String playStripePlanPaused(String plan) {
+    return 'Sinu $plan pakett on peatatud.';
+  }
+
+  @override
+  String get firmwareNewestSupportedForDevice => 'Teie seadmes on juba uusim toetatud püsivaraversioon';
+
+  @override
+  String get firmwareSyncRecordingsFirstTitle => 'Sünkroonige oma salvestised esmalt';
+
+  @override
+  String get firmwareSyncRecordingsFirstMessage =>
+      'Mõned salvestised on veel teie seadmes. Oodake, kuni need on telefonisse sünkroonitud, ja seejärel alustage uuendust.';
+
+  @override
+  String get batteryRestartToRefresh => 'Taaskäivitage Omi värskendamiseks';
+
+  @override
+  String onTheWayAllowanceHeldTitle(String date) {
+    return 'Töödeldakse $date, kui teie minutid uuenevad';
+  }
+
+  @override
+  String get onTheWayAllowanceHeldUpgrade => 'Või töödelge need kohe plaani täiendusega';
+
+  @override
+  String onTheWayDayProcessesOn(String date) {
+    return 'Töödeldakse $date';
+  }
+
+  @override
+  String get transcriptHoldLineHint => 'Vajuta ja hoia rida, et anda kõnelejale nimi.';
+
+  @override
+  String get experimentalDesign => 'Eksperimentaalne kujundus';
+
+  @override
+  String get experimentalDesignDescription => 'Proovi avakuva ja vestluste uut välimust enne selle avaldamist.';
+
+  @override
+  String get endConversationShort => 'Lõpeta';
+
+  @override
+  String get storageUploadedTitle => 'Juba üles laaditud';
+
+  @override
+  String get storageUploadedSubtitle => 'Transkribeeritud. Telefoni koopia kustutamine ei kaota midagi.';
+
+  @override
+  String get storageFreeUpSpace => 'Vabasta ruumi';
+
+  @override
+  String get storageNotUploadedTitle => 'Pole veel üles laaditud';
+
+  @override
+  String get storageOnThisPhone => 'Selles telefonis';
+
+  @override
+  String get storageOnYourOmi => 'Teie Omis';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Selles telefonis $phone · Teie Omis $device';
+  }
+
+  @override
+  String get storageNotUploadedWarning => 'Kustutamisel kaob see heli jäädavalt.';
+
+  @override
+  String get storageDeleteEverything => 'Kustuta kõik';
+
+  @override
+  String storageFreeUpTitle(String duration) {
+    return 'Vabasta $duration?';
+  }
+
+  @override
+  String get storageFreeUpMessage =>
+      'Eemaldab selle telefoni koopia juba transkribeeritud helist. Teie vestlused jäävad alles.';
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Kustuta $duration heli?';
+  }
+
+  @override
+  String get storageDeletePendingMessage =>
+      'Seda heli pole üles laaditud, seega seda ei saa taastada. Sünkroonimine peatub kustutamise ajaks.';
+
+  @override
+  String storageDeleteAllTitle(String duration) {
+    return 'Kustuta kõik $duration heli?';
+  }
+
+  @override
+  String storageDeleteAllMessage(String duration) {
+    return 'Sealhulgas $duration, mida pole üles laaditud ja mida ei saa taastada. Sünkroonimine peatub kustutamise ajaks.';
+  }
+
+  @override
+  String get storageDeleteAllUploadedMessage =>
+      'Eemaldab kõik selles telefonis hoitud salvestised. Teie vestlused jäävad alles.';
+
+  @override
+  String get storageClearStopping => 'Sünkroonimise peatamine…';
+
+  @override
+  String storageClearDeleting(String progress) {
+    return 'Kustutamine… $progress';
+  }
+
+  @override
+  String get storageClearVerifying => 'Kontrollitakse, mis on alles…';
+
+  @override
+  String storageClearDone(String duration) {
+    return 'Kustutati $duration';
+  }
+
+  @override
+  String storageClearPartial(String deleted, String remaining) {
+    return 'Kustutati $deleted. $remaining ei õnnestunud kustutada.';
+  }
+
+  @override
+  String storageClearOmiUnreachable(String duration) {
+    return '$duration asub veel teie Omis. Ühendage see ja proovige uuesti.';
+  }
+
+  @override
+  String get storageClearFailed => 'Kustutamine ei õnnestunud. Proovige uuesti.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Salvestatud vestlustest, kontrollimisel';
+
+  @override
+  String get deviceCheckingCopies => 'Kontrollimisel';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'salvestatud vestlused';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration kontrollimisel';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Kontrollimisel';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Koopiad vestlustest, mis teil juba on. Need jäävad sellesse telefoni, kuni server kinnitab, et midagi ei puudu, ja seejärel kaovad iseenesest.';
 }

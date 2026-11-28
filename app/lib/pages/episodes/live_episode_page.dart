@@ -6,11 +6,16 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/http/api/speaker_labels.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/episode.dart';
 import 'package:omi/backend/schema/person.dart';
 import 'package:omi/pages/conversation_capturing/capture_recovery_status.dart';
+import 'package:omi/pages/conversation_detail/page.dart';
+import 'package:omi/pages/conversation_detail/widgets/conversation_detail_chip.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_detail_tabs.dart';
 import 'package:omi/pages/conversations/capture_state_labels.dart';
+import 'package:omi/pages/conversations/home_rows.dart';
+import 'package:omi/pages/conversations/widgets/live_conversation_pause_button.dart';
 import 'package:omi/pages/episodes/episode_presentation.dart';
 import 'package:omi/pages/episodes/episode_content.dart';
 import 'package:omi/pages/episodes/finish_capture.dart';
@@ -22,13 +27,18 @@ import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/episode_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/people_provider.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/conversations/conversation_title.dart';
+import 'package:omi/utils/live_start_anchor.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/widgets/capture_sources.dart';
+import 'package:omi/widgets/conversation_bottom_bar.dart';
+import 'package:omi/widgets/footer_glass.dart';
+import 'package:omi/widgets/top_bar_glass.dart';
 
 /// Switch the home IndexedStack to Home (the conversation list) *before* popping the live route so
 /// the user lands there with no flash of the previous page.
@@ -57,6 +67,12 @@ typedef _LegacyShell = ({
 /// live state, Summary (running notes and captured tasks) and the
 /// live Transcript, with "Wrap up now" at the bottom and Pause in the ⋯ menu. With episodes off it
 /// is today's live capture page, unchanged: the transcript with Pause and Finish.
+///
+/// Experimental design, on a v3 account: one look for a conversation in progress, whether or not the
+/// server has made it yet. Until it has, this page draws the conversation page's layout (the title,
+/// Summary and Transcript, Pause and End on glass) over the phone's own live lines. Once the server
+/// lists the conversation in progress, as Home's live row would show it, the page becomes that
+/// conversation's page in place, on Transcript, with no navigation; it stays that page from then on.
 class LiveEpisodePage extends StatefulWidget {
   const LiveEpisodePage({
     super.key,
@@ -89,10 +105,40 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
   /// re-reads it itself; its title lands here when the server names it.
   Timer? _v3Refresh;
 
+  /// Experimental design: the server's conversation this page has become. Never cleared: the
+  /// conversation page follows its own conversation from here, as when opened from Home's row.
+  ServerConversation? _handedOver;
+  bool _released = false;
+
+  /// Whether the Listening layout was on screen before the conversation page took over.
+  bool _shellShown = false;
+
+  /// The conversation in progress as Home's live row would show it: listed, not hidden, not failed.
+  static ServerConversation? shownLive(ConversationsV3Provider? v3) {
+    if (v3 == null || !v3.v3) return null;
+    final live = v3.live;
+    if (live == null || live.v3?.homeHidden == true || isFailedConversation(live)) return null;
+    return live;
+  }
+
+  /// Gives up what this page holds for the live capture view: its timers, the episode watch and its
+  /// count as an open capture page. At dispose, and when the conversation page takes over (it keeps
+  /// its own).
+  void _release() {
+    if (_released) return;
+    _released = true;
+    _tick?.cancel();
+    _v3Refresh?.cancel();
+    _episodes?.unwatch();
+    ListenClientState.instance.capturePageClosed();
+  }
+
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 2, vsync: this, initialIndex: widget.initialTab == LiveEpisodeTab.transcript ? 1 : 0);
+    // The experimental design opens on Transcript, as a conversation in progress does on its page.
+    final transcriptFirst = widget.initialTab == LiveEpisodeTab.transcript || ExperimentalDesign.enabled;
+    _tabs = TabController(length: 2, vsync: this, initialIndex: transcriptFirst ? 1 : 0);
     ListenClientState.instance.capturePageOpened();
     _episodes = context.read<EpisodeProvider?>();
     _episodes?.watch();
@@ -115,11 +161,8 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
 
   @override
   void dispose() {
-    _tick?.cancel();
-    _v3Refresh?.cancel();
-    _episodes?.unwatch();
+    _release();
     _tabs.dispose();
-    ListenClientState.instance.capturePageClosed();
     super.dispose();
   }
 
@@ -167,7 +210,13 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
     });
     var stays = false;
     try {
-      final outcome = await finishLiveCapture(provider, episodes: _episodes, retry: _retryPending);
+      final outcome = await finishLiveCapture(
+        context,
+        provider,
+        episodes: _episodes,
+        retry: _retryPending,
+        liveConversationId: ownedLiveFinishId(context, provider),
+      );
       if (!mounted) return;
       stays = presentFinishOutcome(
         context,
@@ -186,10 +235,53 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
     }
   }
 
+  // Home can open this page while the phone recorder is active but is still establishing
+  // coordinator ownership, before either the capture source or its transcript is available.
+  static bool _hasCapture(CaptureProvider capture) =>
+      capture.liveCaptureSource != null ||
+      EpisodePresentation.streamingSource(capture) != null ||
+      capture.segments.isNotEmpty ||
+      capture.photos.isNotEmpty;
+
+  // One group for the page's frosted controls, top bar and footer: one read of the page for all.
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => FooterGlassGroup(child: _page(context));
+
+  Widget _page(BuildContext context) {
+    final design = ExperimentalDesign.of(context);
+    if (_handedOver == null && design && !_finishing && _held == null) {
+      final live = context.select<ConversationsV3Provider?, ServerConversation?>(shownLive);
+      if (live != null) {
+        _handedOver = live;
+        // After this frame: the conversation page counts itself as an open capture page first.
+        WidgetsBinding.instance.addPostFrameCallback((_) => _release());
+      }
+    }
+    final handedOver = _handedOver;
+    if (handedOver != null) {
+      return ConversationDetailPage(
+        key: ValueKey('live_page_conversation_${handedOver.id}'),
+        conversation: handedOver,
+        initialTab: ConversationTab.transcript,
+        // The Listening layout had no tabs: they grow in under the Live tag.
+        revealTabs: _shellShown,
+      );
+    }
     final episodes = context.watch<EpisodeProvider?>();
     if (episodes == null || !episodes.enabled) {
+      if (design && context.select<ConversationsV3Provider?, bool>((p) => p?.v3 ?? false)) {
+        _shellShown = true;
+        return Builder(
+          builder: (context) => _conversationShell(
+            context,
+            hasCapture: context.select<CaptureProvider, bool>(_hasCapture),
+            canPause: context.select<CaptureProvider, bool>(
+              (c) => EpisodePresentation.canPause(c) && !c.isCallActive,
+            ),
+            paused: context.select<CaptureProvider, bool>(LiveConversationPauseButton.readerPaused),
+          ),
+        );
+      }
       // v3 accounts always land here: their EpisodeProvider is suppressed. The shell (app bar,
       // Pause and Finish) selects only what it shows; the transcript subscribes itself. A
       // whole-page Consumer rebuilt the Scaffold on every capture notify (ingress health,
@@ -205,7 +297,7 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
               state: EpisodePresentation.displayState(c),
               bufferingFor: c.customSttBufferingDuration,
               source: c.liveCaptureSource,
-              hasCapture: c.liveCaptureSource != null || c.segments.isNotEmpty || c.photos.isNotEmpty,
+              hasCapture: _hasCapture(c),
               canPause: EpisodePresentation.canPause(c),
             ),
           ),
@@ -219,7 +311,7 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
     final (listening, hasCapture, canPause) = context.select<CaptureProvider, (bool, bool, bool)>(
       (c) => (
         EpisodePresentation.isListening(EpisodePresentation.displayState(c)),
-        c.liveCaptureSource != null || c.segments.isNotEmpty || c.photos.isNotEmpty,
+        _hasCapture(c),
         EpisodePresentation.canPause(c),
       ),
     );
@@ -284,6 +376,146 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
               ],
             )
           : null,
+    );
+  }
+
+  // ------------------------------------------- experimental design, before the server's conversation
+
+  /// The conversation page's layout for a capture the server has not made a conversation of yet:
+  /// "Listening" as the title, Summary (it comes when the conversation ends) and Transcript (the
+  /// phone's live lines), with Pause and End floating on glass.
+  Widget _conversationShell(
+    BuildContext context, {
+    required bool hasCapture,
+    required bool canPause,
+    required bool paused,
+  }) {
+    final l10n = context.l10n;
+    final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
+    final hasBar = hasCapture || _finishing || _held != null;
+    return Scaffold(
+      key: const Key('live_conversation_shell'),
+      backgroundColor: OmiColors.surface0,
+      appBar: AppBar(
+        automaticallyImplyLeading: false,
+        // The conversation page's top bar: no background, Back on a glass circle.
+        forceMaterialTransparency: true,
+        clipBehavior: Clip.none,
+        leading: Align(
+          alignment: AlignmentDirectional.centerEnd,
+          child: TopBarGlass(
+            children: [OmiBackButton.circled(color: OmiColors.textSecondary, fillColor: Colors.transparent)],
+          ),
+        ),
+        titleSpacing: 0,
+      ),
+      body: Stack(
+        children: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // The conversation page's header, as far as the phone knows it: the title and the
+              // Live tag. No tabs: there is no summary until the server has the conversation.
+              Padding(
+                padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xxs, OmiSpacing.md, OmiSpacing.sm),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const _V3LiveTitle(padded: false),
+                    const SizedBox(height: 14),
+                    _liveTag(context),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: LiveTranscriptView(
+                  topConversationId: widget.topConversationId,
+                  rejectSpeaker: widget.rejectSpeaker,
+                  jumpToLatestBottom: detailFloatingBarBottom(bottomInset) + detailFloatingBarHeight + 12,
+                  held: _held,
+                ),
+              ),
+            ],
+          ),
+          if (hasBar)
+            Positioned(
+              key: const ValueKey('live_conversation_shell_bar'),
+              left: OmiSpacing.md,
+              right: OmiSpacing.md,
+              bottom: detailFloatingBarBottom(bottomInset),
+              child: Row(
+                children: [
+                  if (canPause)
+                    Semantics(
+                      button: true,
+                      label: paused ? l10n.resume : l10n.pause,
+                      excludeSemantics: true,
+                      onTap: _mutePending ? null : () => _toggleMute(context.read<CaptureProvider>()),
+                      child: FooterGlassSurface(
+                        key: const Key('capture_pause_button'),
+                        height: detailFloatingBarHeight,
+                        circle: true,
+                        raised: true,
+                        onTap: _mutePending ? null : () => _toggleMute(context.read<CaptureProvider>()),
+                        child: Icon(
+                          paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+                          size: 26,
+                          color: OmiColors.textPrimary,
+                        ),
+                      ),
+                    ),
+                  const Spacer(),
+                  Semantics(
+                    button: true,
+                    label: l10n.endConversation,
+                    excludeSemantics: true,
+                    onTap: _finishing ? null : () => _stopConversation(context.read<CaptureProvider>()),
+                    child: GestureDetector(
+                      key: const Key('process_now_button'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _finishing ? null : () => _stopConversation(context.read<CaptureProvider>()),
+                      child: Container(
+                        height: detailFloatingBarHeight,
+                        alignment: Alignment.center,
+                        padding: const EdgeInsets.symmetric(horizontal: 22),
+                        decoration: BoxDecoration(color: OmiColors.danger, borderRadius: OmiRadius.pillAll),
+                        child: _finishing
+                            ? const OmiSpinner(size: OmiSpinnerSize.small)
+                            : Text(
+                                l10n.endConversationShort,
+                                maxLines: 1,
+                                style: OmiType.headline.copyWith(color: Colors.white),
+                              ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  final LiveStartAnchor _shellStart = LiveStartAnchor();
+
+  /// "● Live · 3m", the conversation page's tag: how long this capture has run, in whole minutes
+  /// (the page's 30-second tick moves it); "● Live" alone in the first minute.
+  Widget _liveTag(BuildContext context) {
+    context.select<CaptureProvider, DateTime?>((c) => c.liveCaptureStartedAt);
+    final l10n = context.l10n;
+    final elapsed =
+        EpisodePresentation.elapsed(null, context.read<CaptureProvider>(), DateTime.now(), anchor: _shellStart);
+    final minutes = elapsed.inMinutes;
+    final label = [l10n.live, if (minutes > 0) OmiDuration.compact(minutes * 60, l10n)].join(' · ');
+    return Semantics(
+      label: label,
+      excludeSemantics: true,
+      child: ConversationDetailChip(
+        key: const Key('live_conversation_shell_live_tag'),
+        icon: const OmiBreathingDot(),
+        label: label,
+      ),
     );
   }
 
@@ -355,7 +587,7 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
                   // The admitted preview session, when this capture has one: its on-device notes
                   // (So far) hang off it.
                   preview: context.select<CaptureProvider, LivePreviewController?>(
-                    (c) => c.localPreviewAdmitted && c.livePreview?.admitted == true ? c.livePreview : null,
+                    (c) => c.liveWordsShown && c.livePreview?.admitted == true ? c.livePreview : null,
                   ),
                   onDismiss: (item) => _dismiss(context, episodes, item),
                 ),
@@ -674,7 +906,10 @@ class _SoFarCard extends StatelessWidget {
 /// v3: the conversation in progress's title over its transcript, "Listening" (Home's live row title)
 /// until the server names it. Nothing for an account off v3.
 class _V3LiveTitle extends StatelessWidget {
-  const _V3LiveTitle();
+  const _V3LiveTitle({this.padded = true});
+
+  /// False when the caller lays the title out in a header of its own.
+  final bool padded;
 
   @override
   Widget build(BuildContext context) {
@@ -685,7 +920,7 @@ class _V3LiveTitle extends StatelessWidget {
     if (!v3) return const SizedBox.shrink();
     return Padding(
       key: const Key('live_page_v3_title'),
-      padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 16, 8),
+      padding: padded ? const EdgeInsetsDirectional.fromSTEB(16, 4, 16, 8) : EdgeInsets.zero,
       child: Text(
         title.isEmpty ? context.l10n.listening : title,
         style: OmiType.title1.copyWith(height: 1.15, letterSpacing: -0.4),

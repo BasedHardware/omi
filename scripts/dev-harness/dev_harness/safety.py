@@ -120,6 +120,9 @@ _LOCAL_BACKEND_SECRET_KEYS = {
     # _PROVIDER_SECRET_RE on "SECRET" but is not a provider credential, so offline
     # mode must pass it through rather than refuse it.
     "SCREEN_FRAME_SIGNING_SECRET",
+    # Signs the stack's own task-queue deliveries (dev_harness.local_task_queue);
+    # generated per state root, never a provider credential.
+    "OMI_HARNESS_TASK_QUEUE_SECRET",
 }
 _OFFLINE_PROVIDER_PLACEHOLDERS = {
     "OPENAI_API_KEY": "sk-omi-local-harness-offline-not-real",
@@ -260,6 +263,11 @@ def offline_provider_placeholders() -> dict[str, str]:
     """Non-secret placeholders so backend modules can import under PROVIDER_MODE=offline."""
 
     return dict(_OFFLINE_PROVIDER_PLACEHOLDERS)
+
+
+# Read-only views for callers that filter a composed environment before handing it over.
+STRIPPED_EXACT_ENV_KEYS = frozenset(_STRIPPED_EXACT_ENV_KEYS)
+STRIPPED_ENV_PREFIXES = _STRIPPED_ENV_PREFIXES
 
 
 def build_child_env(

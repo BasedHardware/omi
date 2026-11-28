@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'package:omi/services/experiments/experimental_design.dart';
+import 'package:omi/widgets/row_press.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -14,7 +16,6 @@ import 'package:omi/backend/schema/episode.dart';
 import 'package:omi/backend/schema/home_feed.dart';
 import 'package:omi/providers/home_feed_provider.dart';
 import 'package:omi/pages/episodes/episode_page.dart';
-import 'package:omi/pages/episodes/finish_capture.dart';
 import 'package:omi/providers/episode_provider.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
@@ -28,7 +29,6 @@ import 'package:omi/pages/on_device/on_device_provenance_section.dart';
 import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/pages/held_audio/processing_backlog_view.dart';
-import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/conversation_task_presence_provider.dart';
@@ -50,9 +50,15 @@ import 'package:omi/providers/transcription_pending_conversations.dart';
 /// "Discarded · 12s" for a discarded one (its words go in [conversationSnippet]).
 String conversationRowTitle(BuildContext context, ServerConversation conversation) {
   final l10n = context.l10n;
+  if (conversation.isTranscriptionAllowanceHeld &&
+      (conversation.structured.title.trim().isEmpty || TranscriptionPendingConversations.replacesTitle(conversation))) {
+    return l10n.summaryTranscriptionPendingTitle;
+  }
   // A row the server said is not transcribed keeps its own title and the status slot says why,
   // unless the title is only the server's stand-in; then the status is the title.
-  if (conversation.homeStep == 'failed') {
+  if (conversation.homeStep == 'failed' &&
+      !conversation.isAdmittedForTranscription &&
+      !conversation.isTranscriptionAllowanceHeld) {
     if (!TranscriptionPendingConversations.contains(conversation.id)) {
       return l10n.summaryTemplateFailedTitle(l10n.omiAppName);
     }
@@ -176,6 +182,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
         conversation.isLocked,
         conversation.processingDeferred,
         conversation.v3?.tileState,
+        conversation.v3?.titleLocked,
         widget.fillingSeconds,
         widget.homeEpisode?.members.length,
         widget.homeCard?.revision,
@@ -524,14 +531,9 @@ class _ConversationListItemState extends State<ConversationListItem> {
                     child: Semantics(
                       selected: isSelectionMode ? isSelected : null,
                       child: _SwipeDeleteRow(
-                        // The live row this phone is capturing swipes open to Finish instead (no
-                        // button on the row itself); any other live row does not swipe.
-                        finish: !isSelectionMode && _isLive && _phoneOwnsCapture(context)
-                            ? () => _finishFromRow(context)
-                            : null,
                         enabled: !isSelectionMode &&
                             !isMerging &&
-                            (!_isLive || _phoneOwnsCapture(context)) &&
+                            !_isLive &&
                             widget.homeEpisode == null &&
                             widget.homeCard?.kind != 'episode',
                         // One delete path (D5): confirm unless opted out, then Undo. The confirm
@@ -549,25 +551,27 @@ class _ConversationListItemState extends State<ConversationListItem> {
                           PlatformManager.instance.analytics.conversationSwipedToDelete(conversation);
                           unawaited(deleteConversationsWithUndo(context, [conversation]));
                         },
-                        child: AnimatedContainer(
-                          key: const ValueKey('conversation_card'),
-                          duration: const Duration(milliseconds: 200),
-                          width: double.maxFinite,
-                          decoration: BoxDecoration(
-                            color: isSelected
-                                ? OmiColors.surface3
-                                : (isSelectionMode && !isEligible)
-                                    ? OmiColors.surface2
-                                    : OmiColors.surface1,
-                            borderRadius: OmiRadius.xlAll,
-                            border: isSelected
-                                ? Border.all(color: OmiColors.accent, width: 2)
-                                : (isSelectionMode && !isEligible)
-                                    ? Border.all(color: OmiColors.border, width: 1)
-                                    : null,
-                          ),
-                          child: ClipRRect(borderRadius: OmiRadius.xlAll, child: _buildCardContent(context, onTap)),
-                        ),
+                        child: RowPress(
+                            enabled: !isSelectionMode && !isMerging,
+                            child: AnimatedContainer(
+                              key: const ValueKey('conversation_card'),
+                              duration: const Duration(milliseconds: 200),
+                              width: double.maxFinite,
+                              decoration: BoxDecoration(
+                                color: isSelected
+                                    ? OmiColors.surface3
+                                    : (isSelectionMode && !isEligible)
+                                        ? OmiColors.surface2
+                                        : (ExperimentalDesign.of(context) ? Colors.transparent : OmiColors.surface1),
+                                borderRadius: OmiRadius.xlAll,
+                                border: isSelected
+                                    ? Border.all(color: OmiColors.accent, width: 2)
+                                    : (isSelectionMode && !isEligible)
+                                        ? Border.all(color: OmiColors.border, width: 1)
+                                        : null,
+                              ),
+                              child: ClipRRect(borderRadius: OmiRadius.xlAll, child: _buildCardContent(context, onTap)),
+                            )),
                       ),
                     ),
                   ),
@@ -592,11 +596,14 @@ class _ConversationListItemState extends State<ConversationListItem> {
     return EdgeInsets.only(top: 8, left: side, right: side);
   }
 
-  static TextStyle get _metaStyle => TextStyle(color: OmiColors.textTertiary, fontSize: 14);
+  TextStyle get _metaStyle =>
+      TextStyle(color: OmiColors.textTertiary, fontSize: ExperimentalDesign.of(context) ? 15 : 14);
 
   Widget _buildCardContent(BuildContext context, Future<void> Function() onTap) {
     final content = Padding(
-      padding: const EdgeInsetsDirectional.symmetric(horizontal: 14, vertical: 14),
+      padding: ExperimentalDesign.of(context)
+          ? const EdgeInsetsDirectional.symmetric(horizontal: 4, vertical: 6)
+          : const EdgeInsetsDirectional.symmetric(horizontal: 14, vertical: 14),
       child: _buildMobileLayout(context),
     );
     // A run frosts its rows together under one action.
@@ -678,6 +685,23 @@ class _ConversationListItemState extends State<ConversationListItem> {
     );
   }
 
+  /// [lines] as they are, or in the experimental design as one block at least as tall as the icon
+  /// tile with the lines centred in it, so the text sits level with the tile's middle.
+  List<Widget> _centredOnTile(BuildContext context, List<Widget> lines) {
+    if (!ExperimentalDesign.of(context)) return lines;
+    return [
+      ConstrainedBox(
+        constraints: BoxConstraints(minHeight: ConversationStateTile.extentOf(context)),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: lines,
+        ),
+      ),
+    ];
+  }
+
   Widget _buildMobileLayout(BuildContext context) {
     final discarded = widget.conversation.discarded && !widget.conversation.isFoldedNoise;
     final discardedSnippet = widget.homeCard?.preview ??
@@ -697,31 +721,38 @@ class _ConversationListItemState extends State<ConversationListItem> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        widget.homeCard != null &&
-                                widget.homeCard!.startedAt == null &&
-                                widget.conversation.structured.title.trim().isEmpty
-                            ? context.l10n.recording
-                            : conversationRowTitle(context, widget.conversation),
-                        style: Theme.of(context).textTheme.titleMedium,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      if (discardedSnippet.isNotEmpty) ...[
-                        const SizedBox(height: 4),
+                      // Title and meta: in the experimental design, one block centred on the tile.
+                      ..._centredOnTile(context, [
                         Text(
-                          discardedSnippet,
-                          style: OmiType.footnote.copyWith(color: OmiColors.textSecondary, height: 1.35),
-                          maxLines: 2,
+                          widget.homeCard != null &&
+                                  widget.homeCard!.startedAt == null &&
+                                  widget.conversation.structured.title.trim().isEmpty
+                              ? context.l10n.recording
+                              : conversationRowTitle(context, widget.conversation),
+                          style: experimentalRowTitleStyle(context),
+                          maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
-                      ],
-                      const SizedBox(height: 3),
-                      _buildMetaOrStatus(context),
-                      if (widget.conversation.processingDeferred && widget.conversation.homeStep != 'failed')
+                        if (discardedSnippet.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            discardedSnippet,
+                            style: OmiType.footnote.copyWith(color: OmiColors.textSecondary, height: 1.35),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                        SizedBox(height: ExperimentalDesign.of(context) ? 1 : 3),
+                        _buildMetaOrStatus(context),
+                      ]),
+                      if (widget.conversation.processingDeferred &&
+                          widget.conversation.homeStep != 'failed' &&
+                          !widget.conversation.isTranscriptionAllowanceHeld)
                         const ProcessingDeferredMarker(),
                       OnDeviceProvenanceChip(conversationId: widget.conversation.id),
-                      if ((widget.conversation.showsSummaryRetry || isFailedConversation(widget.conversation)) &&
+                      if (!widget.conversation.isTranscriptionAllowanceHeld &&
+                          !widget.conversation.isAdmittedForTranscription &&
+                          (widget.conversation.showsSummaryRetry || isFailedConversation(widget.conversation)) &&
                           !TranscriptionPendingConversations.replacesTitle(widget.conversation)) ...[
                         const SizedBox(height: 8),
                         _buildSummaryRetry(context),
@@ -785,36 +816,17 @@ class _ConversationListItemState extends State<ConversationListItem> {
   /// The same length the detail page shows (`OmiDuration.compact`, hub audit #15).
   bool get _isLive => conversationIsLiveIn(context, widget.conversation);
 
-  /// Whether this phone is capturing the live conversation, so it can end it: the conversation holds
-  /// a segment this phone captured (a v3 window copies its recordings' segments, ids included).
-  bool _phoneOwnsCapture(BuildContext context) {
-    final conversation = widget.conversation;
-    return context.select<CaptureProvider?, bool>((capture) {
-      if (capture == null) return false;
-      final captured = {for (final segment in capture.segments) segment.id};
-      return captured.isNotEmpty && conversation.transcriptSegments.any((segment) => captured.contains(segment.id));
-    });
-  }
-
-  /// Swipe → Finish: the live page's Finish path (one typed outcome), then its result opens. A
-  /// failure leaves the row live and says so in a toast.
-  Future<void> _finishFromRow(BuildContext context) async {
-    final capture = context.read<CaptureProvider>();
-    final episodes = context.read<EpisodeProvider?>();
-    HapticFeedback.mediumImpact();
-    final outcome = await finishLiveCapture(capture, episodes: episodes);
-    if (!context.mounted) return;
-    presentFinishOutcome(context, outcome,
-        entry: FinishEntry.home, onRetry: () => retryFinishFromHome(context, capture));
-  }
-
   /// A v3 row that is not done shows one quiet line where its time goes: "Listening · 11m",
   /// "Transcribing…" or "Writing summary…". It cross-fades in place as the conversation moves on.
   Widget _buildMetaOrStatus(BuildContext context) {
     final v3 = context.select<ConversationsV3Provider?, bool>((p) => p?.v3 ?? false);
     final state = v3 ? widget.conversation.v3?.tileState : null;
     final l10n = context.l10n;
-    final style = OmiType.footnote.copyWith(color: OmiColors.textSecondary);
+    final style =
+        (ExperimentalDesign.of(context) ? OmiType.subhead : OmiType.footnote).copyWith(color: OmiColors.textSecondary);
+    if (widget.conversation.isTranscriptionAllowanceHeld) {
+      return Text(l10n.waitingForTranscriptionAllowance, style: style, maxLines: 1);
+    }
     final Widget child = switch (state) {
       // Speech so far, through the same duration authority as the meta row and the detail page
       // (#25725): counting from the start to now would grow it through silence.
@@ -854,17 +866,10 @@ class _ConversationListItemState extends State<ConversationListItem> {
 /// pops from the button. A swipe past [_askAt] of the row's width opens the row and asks straight
 /// away, as the old swipe-to-delete did. Tapping the open card, swiping it back or scrolling the list
 /// closes it. Once [confirm] says yes, the card slides away and [onDeleted] runs.
-///
-/// With [finish] set (the live row this phone captures) the same swipe reveals Finish instead, in
-/// neutral colours: a tap runs it once, and a long swipe only opens the row, never fires it.
 class _SwipeDeleteRow extends StatefulWidget {
-  const _SwipeDeleteRow(
-      {required this.enabled, required this.confirm, required this.onDeleted, required this.child, this.finish});
+  const _SwipeDeleteRow({required this.enabled, required this.confirm, required this.onDeleted, required this.child});
 
   final bool enabled;
-
-  /// Ends the live capture; when set the row reveals Finish, not delete.
-  final Future<void> Function()? finish;
 
   /// Asks to delete; [anchor] is the delete button's rect on screen.
   final Future<bool> Function(Rect anchor) confirm;
@@ -880,12 +885,7 @@ class _SwipeDeleteRowState extends State<_SwipeDeleteRow> with SingleTickerProvi
   static const double _inset = 16;
 
   /// How far the card rests open: the button and the air on either side of it.
-  static const double _deleteOpen = _button + 2 * _inset;
-
-  /// Finish carries its word, so its pill is wider than the round delete button.
-  static const double _finishWidth = 96;
-  double get _open => widget.finish != null ? _finishWidth + 2 * _inset : _deleteOpen;
-  bool _finishing = false;
+  static const double _open = _button + 2 * _inset;
 
   /// Past this share of the row's width, letting go asks straight away.
   static const double _askAt = 0.4;
@@ -940,26 +940,13 @@ class _SwipeDeleteRowState extends State<_SwipeDeleteRow> with SingleTickerProvi
   void _onDragEnd(DragEndDetails details) {
     if (_asking) return;
     final velocity = _rtl ? details.primaryVelocity! : -details.primaryVelocity!;
-    if (widget.finish == null && _offset.value >= _width * _askAt) {
+    if (_offset.value >= _width * _askAt) {
       _settle(_open);
       _ask();
       return;
     }
     final open = velocity > 300 || (velocity > -300 && _offset.value > _open / 2);
     _settle(open ? _open : 0);
-  }
-
-  /// Finish runs once per tap; the row closes and the outcome says what happened.
-  Future<void> _runFinish() async {
-    final finish = widget.finish;
-    if (finish == null || _finishing) return;
-    _finishing = true;
-    unawaited(_settle(0));
-    try {
-      await finish();
-    } finally {
-      _finishing = false;
-    }
   }
 
   Future<void> _ask() async {
@@ -992,64 +979,41 @@ class _SwipeDeleteRowState extends State<_SwipeDeleteRow> with SingleTickerProvi
           onHorizontalDragEnd: widget.enabled ? _onDragEnd : null,
           child: Stack(
             children: [
-              Positioned.fill(
-                child: Align(
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: Padding(
-                    padding: const EdgeInsetsDirectional.only(end: _inset),
-                    child: AnimatedBuilder(
-                      animation: _offset,
-                      builder: (context, child) {
-                        final t = Curves.easeOut.transform((_offset.value / _open).clamp(0.0, 1.0));
-                        return Opacity(
-                          opacity: t,
-                          child: Transform.scale(scale: 0.6 + 0.4 * t, child: child),
-                        );
-                      },
-                      child: widget.finish != null
-                          ? Semantics(
-                              button: true,
-                              label: context.l10n.finish,
-                              excludeSemantics: true,
-                              child: GestureDetector(
-                                key: _buttonKey,
-                                behavior: HitTestBehavior.opaque,
-                                onTap: _runFinish,
-                                child: Container(
-                                  key: const ValueKey('conversation_swipe_finish'),
-                                  width: _finishWidth,
-                                  height: _button,
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(color: OmiColors.surface3, borderRadius: OmiRadius.pillAll),
-                                  child: Text(context.l10n.finish,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: OmiType.subhead
-                                          .copyWith(color: OmiColors.textPrimary, fontWeight: FontWeight.w600)),
-                                ),
-                              ),
-                            )
-                          : Semantics(
-                              button: true,
-                              label: context.l10n.delete,
-                              child: GestureDetector(
-                                key: _buttonKey,
-                                behavior: HitTestBehavior.opaque,
-                                onTap: _ask,
-                                child: Container(
-                                  key: const ValueKey('conversation_swipe_delete'),
-                                  width: _button,
-                                  height: _button,
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(color: OmiColors.danger, shape: BoxShape.circle),
-                                  child: const FaIcon(FontAwesomeIcons.trashCan, size: 17, color: Colors.white),
-                                ),
-                              ),
+              if (widget.enabled)
+                Positioned.fill(
+                  child: Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: Padding(
+                      padding: const EdgeInsetsDirectional.only(end: _inset),
+                      child: AnimatedBuilder(
+                        animation: _offset,
+                        builder: (context, child) {
+                          final t = Curves.easeOut.transform((_offset.value / _open).clamp(0.0, 1.0));
+                          return Opacity(
+                            opacity: t,
+                            child: Transform.scale(scale: 0.6 + 0.4 * t, child: child),
+                          );
+                        },
+                        child: Semantics(
+                          button: true,
+                          label: context.l10n.delete,
+                          child: GestureDetector(
+                            key: _buttonKey,
+                            behavior: HitTestBehavior.opaque,
+                            onTap: _ask,
+                            child: Container(
+                              key: const ValueKey('conversation_swipe_delete'),
+                              width: _button,
+                              height: _button,
+                              decoration: BoxDecoration(color: OmiColors.danger, shape: BoxShape.circle),
+                              child: const FaIcon(FontAwesomeIcons.trashCan, size: 17, color: Colors.white),
                             ),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
               AnimatedBuilder(
                 animation: _offset,
                 builder: (context, child) => Transform.translate(

@@ -7120,6 +7120,26 @@ class AppLocalizationsTl extends AppLocalizations {
   String get authUnexpectedError => 'Unexpected error sa pag-sign in, mangyaring subukan ulit';
 
   @override
+  String get accountSignInMethods => 'Mga paraan ng pag-sign in';
+
+  @override
+  String get accountAddSignInMethod => 'Magdagdag ng paraan ng pag-sign in';
+
+  @override
+  String get accountAddSignInMethodDetails =>
+      'Magdagdag ng paraan para mag-sign in sa Omi account na ito. Mananatili rito ang iyong plan, mga recording, at integration.';
+
+  @override
+  String get accountSignInConflictTitle => 'Sa ibang account nakaugnay ang paraang ito';
+
+  @override
+  String get accountSignInConflictDetails =>
+      'Naka-sign in ka pa rin sa account na ito. Nananatili sa bawat Omi account ang sarili nitong plan, mga recording, at integration.';
+
+  @override
+  String get accountSignInMethodAdded => 'Naidagdag ang paraan ng pag-sign in';
+
+  @override
   String get authFailedToLinkGoogle => 'Nabigo ang pag-link gamit ang Google, mangyaring subukan ulit.';
 
   @override
@@ -8189,39 +8209,10 @@ class AppLocalizationsTl extends AppLocalizations {
   String get deleteSynced => 'Tanggalin ang Synced';
 
   @override
-  String get deleteSyncedFiles => 'Tanggalin ang Synced Recordings';
-
-  @override
-  String get deleteSyncedFilesMessage => 'Ang mga recording na ito ay nag-sync na sa iyong phone. Hindi ito mababawi.';
-
-  @override
-  String get syncedFilesDeleted => 'Ang synced recordings ay nakatanggal';
-
-  @override
   String get deletePending => 'Tanggalin ang Pending';
 
   @override
-  String get deletePendingFiles => 'Tanggalin ang Pending Recordings';
-
-  @override
-  String get deletePendingFilesWarning =>
-      'Ang mga recording na ito ay HINDI nag-sync sa iyong phone at permanent na mawawala. Hindi ito mababawi.';
-
-  @override
-  String get pendingFilesDeleted => 'Ang pending recordings ay nakatanggal';
-
-  @override
-  String get deleteAllFiles => 'Tanggalin ang Lahat ng Recordings';
-
-  @override
   String get deleteAll => 'Tanggalin Ang Lahat';
-
-  @override
-  String get deleteAllFilesWarning =>
-      'Ito ay magtanggal ng parehong synced at pending recordings. Ang pending recordings ay HINDI nag-sync at permanent na mawawala. Hindi ito mababawi.';
-
-  @override
-  String get allFilesDeleted => 'Ang lahat ng recordings ay nakatanggal';
 
   @override
   String nFiles(int count) {
@@ -8230,15 +8221,6 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get manageStorage => 'Pamahalaan ang Storage';
-
-  @override
-  String get safelyBackedUp => 'Mga conversation na nalikha';
-
-  @override
-  String get notYetSynced => 'Hindi pa nag-sync sa iyong phone';
-
-  @override
-  String get clearAll => 'Burahin Ang Lahat';
 
   @override
   String get phoneKeypad => 'Keypad';
@@ -14474,6 +14456,9 @@ class AppLocalizationsTl extends AppLocalizations {
   String get processingProgress => 'Pinoproseso ang iyong naghihintay na mga recording…';
 
   @override
+  String get waitingForTranscriptionAllowance => 'Naghihintay ng magagamit na quota sa transkripsiyon';
+
+  @override
   String get processingDeferred => 'Naghihintay ng pagproseso';
 
   @override
@@ -15435,9 +15420,6 @@ class AppLocalizationsTl extends AppLocalizations {
   String get stopThese => 'Itigil Ang Mga Ito';
 
   @override
-  String get meetingActionItemsTitle => 'Mga hakbang';
-
-  @override
   String get addToTasks => 'Idagdag sa Mga Gawain';
 
   @override
@@ -15888,4 +15870,205 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get playPaidAppUnavailable => 'Hindi available sa Android';
+
+  @override
+  String get pageNotAvailableInApp => 'Hindi available ang page na ito sa app.';
+
+  @override
+  String get shopOrderPlacedCheckEmail => 'Naipadala na ang order. Tingnan ang email mo para sa kumpirmasyon.';
+
+  @override
+  String get prepaidCodeEntry => 'May code ka?';
+
+  @override
+  String get prepaidCodeTitle => 'I-redeem ang code';
+
+  @override
+  String get prepaidCodeFieldHint => 'Ilagay ang iyong code';
+
+  @override
+  String get prepaidCodeRedeem => 'I-redeem';
+
+  @override
+  String get prepaidCodeRedeemed => 'Na-redeem ang code';
+
+  @override
+  String prepaidCodeResult(String reason) {
+    String _temp0 = intl.Intl.selectLogic(
+      reason,
+      {
+        'invalid': 'Hindi valid ang code na ito. Suriin ito at subukang muli.',
+        'used': 'Nagamit na ang code na ito.',
+        'expired': 'Nag-expire na ang code na ito.',
+        'hasPlan': 'May plan ka na. Hindi nagamit ang iyong code. I-redeem ito pagkatapos matapos ang iyong plan.',
+        'notPrepaid': 'Hindi ma-redeem dito ang code na ito. Gamitin ito kapag pumili ka ng plan.',
+        'notEligible': 'Hindi magagamit ang code na ito sa account na ito.',
+        'rateLimited': 'Masyadong maraming pagsubok. Subukang muli mamaya.',
+        'other': 'May nangyaring mali. Pakisubukang muli.',
+      },
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get playStripeBilledOnWeb => 'Sinisingil sa pamamagitan ng omi.me. Kanselahin dito anumang oras.';
+
+  @override
+  String get playStripeBilledOnWebShort => 'Sinisingil sa pamamagitan ng omi.me.';
+
+  @override
+  String playStripePlanPaused(String plan) {
+    return 'Naka-pause ang iyong $plan plan.';
+  }
+
+  @override
+  String get firmwareNewestSupportedForDevice =>
+      'Ang iyong device ay nasa pinakabagong firmware version na kayang suportahan nito';
+
+  @override
+  String get firmwareSyncRecordingsFirstTitle => 'I-sync muna ang iyong mga recording';
+
+  @override
+  String get firmwareSyncRecordingsFirstMessage =>
+      'May mga recording pa na nasa iyong device. Hayaang matapos munang i-sync ang mga ito sa iyong phone, pagkatapos ay simulan ang pag-update.';
+
+  @override
+  String get batteryRestartToRefresh => 'I-restart ang Omi upang i-refresh';
+
+  @override
+  String onTheWayAllowanceHeldTitle(String date) {
+    return 'Ipo-proseso sa $date kapag mag-renew na ang iyong mga minuto';
+  }
+
+  @override
+  String get onTheWayAllowanceHeldUpgrade => 'O mag-plan upgrade para maiproseso agad ang mga ito';
+
+  @override
+  String onTheWayDayProcessesOn(String date) {
+    return 'Maiiproseso sa $date';
+  }
+
+  @override
+  String get transcriptHoldLineHint =>
+      'Pindutin nang matagal ang isang linya para pangalanan kung sino ang nagsasalita.';
+
+  @override
+  String get experimentalDesign => 'Eksperimental na disenyo';
+
+  @override
+  String get experimentalDesignDescription => 'Subukan ang bagong itsura ng Home at mga pag-uusap bago ito ilabas.';
+
+  @override
+  String get endConversationShort => 'Tapusin';
+
+  @override
+  String get storageUploadedTitle => 'Na-upload na';
+
+  @override
+  String get storageUploadedSubtitle => 'Na-transcribe na. Walang mawawala kapag tinanggal ang kopya sa telepono.';
+
+  @override
+  String get storageFreeUpSpace => 'Palayain ang espasyo';
+
+  @override
+  String get storageNotUploadedTitle => 'Hindi pa na-upload';
+
+  @override
+  String get storageOnThisPhone => 'Sa teleponong ito';
+
+  @override
+  String get storageOnYourOmi => 'Sa Omi mo';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Sa teleponong ito $phone · Sa Omi mo $device';
+  }
+
+  @override
+  String get storageNotUploadedWarning => 'Kapag tinanggal, tuluyang mawawala ang audio na ito.';
+
+  @override
+  String get storageDeleteEverything => 'Tanggalin lahat';
+
+  @override
+  String storageFreeUpTitle(String duration) {
+    return 'Palayain ang $duration?';
+  }
+
+  @override
+  String get storageFreeUpMessage =>
+      'Tinatanggal ang kopya ng audio sa teleponong naka-transcribe na. Mananatili ang mga pag-uusap mo.';
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Tanggalin ang $duration na audio?';
+  }
+
+  @override
+  String get storageDeletePendingMessage =>
+      'Hindi pa na-upload ang audio na ito, kaya hindi ito maibabalik. Pansamantalang hihinto ang pag-sync habang tinatanggal ito.';
+
+  @override
+  String storageDeleteAllTitle(String duration) {
+    return 'Tanggalin lahat ng $duration na audio?';
+  }
+
+  @override
+  String storageDeleteAllMessage(String duration) {
+    return 'Kasama rito ang $duration na hindi pa na-upload at hindi maibabalik. Pansamantalang hihinto ang pag-sync habang tinatanggal ito.';
+  }
+
+  @override
+  String get storageDeleteAllUploadedMessage =>
+      'Tinatanggal lahat ng recording na nakaimbak sa teleponong ito. Mananatili ang mga pag-uusap mo.';
+
+  @override
+  String get storageClearStopping => 'Humihinto ang pag-sync…';
+
+  @override
+  String storageClearDeleting(String progress) {
+    return 'Tinatanggal… $progress';
+  }
+
+  @override
+  String get storageClearVerifying => 'Tinitingnan kung ano ang natitira…';
+
+  @override
+  String storageClearDone(String duration) {
+    return 'Tinanggal ang $duration';
+  }
+
+  @override
+  String storageClearPartial(String deleted, String remaining) {
+    return 'Tinanggal ang $deleted. Hindi matanggal ang $remaining.';
+  }
+
+  @override
+  String storageClearOmiUnreachable(String duration) {
+    return 'Nasa Omi mo pa rin ang $duration. Ikonekta ito at subukan ulit.';
+  }
+
+  @override
+  String get storageClearFailed => 'Hindi natanggal. Subukan ulit.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Mula sa mga nakarekord na pag-uusap, sinusuri';
+
+  @override
+  String get deviceCheckingCopies => 'Sinusuri';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'mga nakarekord na pag-uusap';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration ang sinusuri';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Sinusuri';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Mga kopya ng mga pag-uusap na mayroon ka na. Mananatili ang mga ito sa teleponong ito hanggang kumpirmahin ng server na walang kulang, pagkatapos ay magbubura mag-isa.';
 }

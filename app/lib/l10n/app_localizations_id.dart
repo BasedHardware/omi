@@ -7065,6 +7065,26 @@ class AppLocalizationsId extends AppLocalizations {
   String get authUnexpectedError => 'Terjadi kesalahan tak terduga saat masuk. Silakan coba lagi.';
 
   @override
+  String get accountSignInMethods => 'Metode masuk';
+
+  @override
+  String get accountAddSignInMethod => 'Tambahkan metode masuk';
+
+  @override
+  String get accountAddSignInMethodDetails =>
+      'Tambahkan cara untuk masuk ke akun Omi ini. Paket, rekaman, dan integrasi Anda tetap tersimpan di akun ini.';
+
+  @override
+  String get accountSignInConflictTitle => 'Metode masuk ini tertaut ke akun lain';
+
+  @override
+  String get accountSignInConflictDetails =>
+      'Anda masih masuk ke akun ini. Setiap akun Omi memiliki paket, rekaman, dan integrasinya sendiri.';
+
+  @override
+  String get accountSignInMethodAdded => 'Metode masuk ditambahkan';
+
+  @override
   String get authFailedToLinkGoogle => 'Gagal menautkan akun Google. Silakan coba lagi.';
 
   @override
@@ -8117,39 +8137,10 @@ class AppLocalizationsId extends AppLocalizations {
   String get deleteSynced => 'Hapus yang disinkronkan';
 
   @override
-  String get deleteSyncedFiles => 'Hapus rekaman tersinkronisasi';
-
-  @override
-  String get deleteSyncedFilesMessage => 'Rekaman ini sudah disinkronkan ke ponsel Anda. Ini tidak dapat dibatalkan.';
-
-  @override
-  String get syncedFilesDeleted => 'Rekaman tersinkronisasi dihapus';
-
-  @override
   String get deletePending => 'Hapus yang tertunda';
 
   @override
-  String get deletePendingFiles => 'Hapus rekaman tertunda';
-
-  @override
-  String get deletePendingFilesWarning =>
-      'Rekaman ini BELUM disinkronkan ke ponsel Anda dan akan hilang secara permanen. Ini tidak dapat dibatalkan.';
-
-  @override
-  String get pendingFilesDeleted => 'Rekaman tertunda dihapus';
-
-  @override
-  String get deleteAllFiles => 'Hapus semua rekaman';
-
-  @override
   String get deleteAll => 'Hapus semua';
-
-  @override
-  String get deleteAllFilesWarning =>
-      'Ini akan menghapus rekaman tersinkronisasi dan tertunda. Rekaman tertunda BELUM disinkronkan dan akan hilang secara permanen.';
-
-  @override
-  String get allFilesDeleted => 'Semua rekaman dihapus';
 
   @override
   String nFiles(int count) {
@@ -8158,15 +8149,6 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get manageStorage => 'Kelola penyimpanan';
-
-  @override
-  String get safelyBackedUp => 'Percakapan dibuat';
-
-  @override
-  String get notYetSynced => 'Belum disinkronkan ke ponsel Anda';
-
-  @override
-  String get clearAll => 'Hapus semua';
 
   @override
   String get phoneKeypad => 'Keypad';
@@ -14373,6 +14355,9 @@ class AppLocalizationsId extends AppLocalizations {
   String get processingProgress => 'Memproses rekaman Anda yang menunggu…';
 
   @override
+  String get waitingForTranscriptionAllowance => 'Menunggu kuota transkripsi tersedia';
+
+  @override
   String get processingDeferred => 'Menunggu pemrosesan';
 
   @override
@@ -15328,9 +15313,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get stopThese => 'Hentikan Ini';
 
   @override
-  String get meetingActionItemsTitle => 'Tindakan';
-
-  @override
   String get addToTasks => 'Tambahkan ke Tugas';
 
   @override
@@ -15776,4 +15758,204 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get playPaidAppUnavailable => 'Tidak tersedia di Android';
+
+  @override
+  String get pageNotAvailableInApp => 'Halaman ini tidak tersedia di aplikasi.';
+
+  @override
+  String get shopOrderPlacedCheckEmail => 'Pesanan dibuat. Periksa email Anda untuk konfirmasinya.';
+
+  @override
+  String get prepaidCodeEntry => 'Punya kode?';
+
+  @override
+  String get prepaidCodeTitle => 'Tukarkan kode';
+
+  @override
+  String get prepaidCodeFieldHint => 'Masukkan kode Anda';
+
+  @override
+  String get prepaidCodeRedeem => 'Tukarkan';
+
+  @override
+  String get prepaidCodeRedeemed => 'Kode berhasil ditukarkan';
+
+  @override
+  String prepaidCodeResult(String reason) {
+    String _temp0 = intl.Intl.selectLogic(
+      reason,
+      {
+        'invalid': 'Kode ini tidak valid. Periksa dan coba lagi.',
+        'used': 'Kode ini sudah digunakan.',
+        'expired': 'Kode ini sudah kedaluwarsa.',
+        'hasPlan': 'Anda sudah memiliki paket. Kode Anda tidak digunakan. Tukarkan setelah paket Anda berakhir.',
+        'notPrepaid': 'Kode ini tidak bisa ditukarkan di sini. Gunakan saat memilih paket.',
+        'notEligible': 'Kode ini tidak bisa digunakan di akun ini.',
+        'rateLimited': 'Terlalu banyak percobaan. Coba lagi nanti.',
+        'other': 'Terjadi kesalahan. Silakan coba lagi.',
+      },
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get playStripeBilledOnWeb => 'Ditagih melalui omi.me. Batalkan di sini kapan saja.';
+
+  @override
+  String get playStripeBilledOnWebShort => 'Ditagih melalui omi.me.';
+
+  @override
+  String playStripePlanPaused(String plan) {
+    return 'Paket $plan kamu sedang dijeda.';
+  }
+
+  @override
+  String get firmwareNewestSupportedForDevice =>
+      'Perangkat Anda sudah menggunakan versi firmware terbaru yang didukung';
+
+  @override
+  String get firmwareSyncRecordingsFirstTitle => 'Sinkronkan rekaman Anda terlebih dahulu';
+
+  @override
+  String get firmwareSyncRecordingsFirstMessage =>
+      'Beberapa rekaman masih berada di perangkat Anda. Biarkan rekaman tersebut selesai disinkronkan ke ponsel Anda, lalu mulai pembaruan.';
+
+  @override
+  String get batteryRestartToRefresh => 'Mulai ulang Omi untuk menyegarkan';
+
+  @override
+  String onTheWayAllowanceHeldTitle(String date) {
+    return 'Akan diproses pada $date saat menit Anda diperbarui';
+  }
+
+  @override
+  String get onTheWayAllowanceHeldUpgrade => 'Atau proses langsung dengan upgrade paket';
+
+  @override
+  String onTheWayDayProcessesOn(String date) {
+    return 'Diproses pada $date';
+  }
+
+  @override
+  String get transcriptHoldLineHint => 'Tekan dan tahan sebuah baris untuk menamai siapa yang berbicara.';
+
+  @override
+  String get experimentalDesign => 'Desain eksperimental';
+
+  @override
+  String get experimentalDesignDescription => 'Coba tampilan baru Beranda dan percakapan sebelum dirilis.';
+
+  @override
+  String get endConversationShort => 'Akhiri';
+
+  @override
+  String get storageUploadedTitle => 'Sudah diunggah';
+
+  @override
+  String get storageUploadedSubtitle => 'Sudah ditranskripsi. Menghapus salinan di ponsel tidak menghilangkan apa pun.';
+
+  @override
+  String get storageFreeUpSpace => 'Kosongkan ruang penyimpanan';
+
+  @override
+  String get storageNotUploadedTitle => 'Belum diunggah';
+
+  @override
+  String get storageOnThisPhone => 'Di ponsel ini';
+
+  @override
+  String get storageOnYourOmi => 'Di Omi Anda';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Di ponsel ini $phone · Di Omi Anda $device';
+  }
+
+  @override
+  String get storageNotUploadedWarning => 'Menghapus akan menghilangkan audio ini secara permanen.';
+
+  @override
+  String get storageDeleteEverything => 'Hapus semuanya';
+
+  @override
+  String storageFreeUpTitle(String duration) {
+    return 'Kosongkan $duration?';
+  }
+
+  @override
+  String get storageFreeUpMessage =>
+      'Menghapus salinan audio yang sudah ditranskripsi dari ponsel ini. Percakapan Anda tetap ada.';
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Hapus $duration audio?';
+  }
+
+  @override
+  String get storageDeletePendingMessage =>
+      'Audio ini belum diunggah, sehingga tidak bisa dipulihkan. Sinkronisasi dijeda selama penghapusan.';
+
+  @override
+  String storageDeleteAllTitle(String duration) {
+    return 'Hapus semua $duration audio?';
+  }
+
+  @override
+  String storageDeleteAllMessage(String duration) {
+    return 'Termasuk $duration yang belum diunggah dan tidak bisa dipulihkan. Sinkronisasi dijeda selama penghapusan.';
+  }
+
+  @override
+  String get storageDeleteAllUploadedMessage =>
+      'Menghapus semua rekaman yang disimpan di ponsel ini. Percakapan Anda tetap ada.';
+
+  @override
+  String get storageClearStopping => 'Menghentikan sinkronisasi…';
+
+  @override
+  String storageClearDeleting(String progress) {
+    return 'Menghapus… $progress';
+  }
+
+  @override
+  String get storageClearVerifying => 'Memeriksa yang tersisa…';
+
+  @override
+  String storageClearDone(String duration) {
+    return 'Terhapus $duration';
+  }
+
+  @override
+  String storageClearPartial(String deleted, String remaining) {
+    return 'Terhapus $deleted. $remaining tidak bisa dihapus.';
+  }
+
+  @override
+  String storageClearOmiUnreachable(String duration) {
+    return '$duration masih di Omi Anda. Hubungkan dan coba lagi.';
+  }
+
+  @override
+  String get storageClearFailed => 'Gagal menghapus. Coba lagi.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Dari percakapan yang direkam, sedang diperiksa';
+
+  @override
+  String get deviceCheckingCopies => 'Memeriksa';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'percakapan yang direkam';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration sedang diperiksa';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Sedang diperiksa';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Salinan percakapan yang sudah Anda miliki. Salinan ini tetap ada di ponsel ini sampai server memastikan tidak ada yang kurang, lalu terhapus dengan sendirinya.';
 }

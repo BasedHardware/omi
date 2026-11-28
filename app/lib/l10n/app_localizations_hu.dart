@@ -7091,6 +7091,26 @@ class AppLocalizationsHu extends AppLocalizations {
   String get authUnexpectedError => 'Váratlan hiba a bejelentkezés során, kérjük próbálja újra';
 
   @override
+  String get accountSignInMethods => 'Bejelentkezési módok';
+
+  @override
+  String get accountAddSignInMethod => 'Bejelentkezési mód hozzáadása';
+
+  @override
+  String get accountAddSignInMethodDetails =>
+      'Adj hozzá egy bejelentkezési módot ehhez az Omi-fiókhoz. A csomagod, a felvételeid és az integrációid továbbra is ehhez a fiókhoz tartoznak.';
+
+  @override
+  String get accountSignInConflictTitle => 'Ez a bejelentkezési mód egy másik fiókhoz tartozik';
+
+  @override
+  String get accountSignInConflictDetails =>
+      'Továbbra is ebbe a fiókba vagy bejelentkezve. Minden Omi-fiók megőrzi a saját csomagját, felvételeit és integrációit.';
+
+  @override
+  String get accountSignInMethodAdded => 'Bejelentkezési mód hozzáadva';
+
+  @override
   String get authFailedToLinkGoogle => 'Nem sikerült a Google-lel összekapcsolni, kérjük próbálja újra.';
 
   @override
@@ -8152,40 +8172,10 @@ class AppLocalizationsHu extends AppLocalizations {
   String get deleteSynced => 'Szinkronizáltak törlése';
 
   @override
-  String get deleteSyncedFiles => 'Szinkronizált felvételek törlése';
-
-  @override
-  String get deleteSyncedFilesMessage =>
-      'Ezek a felvételek már szinkronizálva vannak a telefonjával. Ez nem vonható vissza.';
-
-  @override
-  String get syncedFilesDeleted => 'Szinkronizált felvételek törölve';
-
-  @override
   String get deletePending => 'Függőben lévők törlése';
 
   @override
-  String get deletePendingFiles => 'Függő felvételek törlése';
-
-  @override
-  String get deletePendingFilesWarning =>
-      'Ezek a felvételek NINCSENEK szinkronizálva a telefonjával és véglegesen elvesznek. Ez nem vonható vissza.';
-
-  @override
-  String get pendingFilesDeleted => 'Függő felvételek törölve';
-
-  @override
-  String get deleteAllFiles => 'Összes felvétel törlése';
-
-  @override
   String get deleteAll => 'Összes törlése';
-
-  @override
-  String get deleteAllFilesWarning =>
-      'Ez törli a szinkronizált és függő felvételeket. A függő felvételek NINCSENEK szinkronizálva és véglegesen elvesznek.';
-
-  @override
-  String get allFilesDeleted => 'Összes felvétel törölve';
 
   @override
   String nFiles(int count) {
@@ -8194,15 +8184,6 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get manageStorage => 'Tárhely kezelése';
-
-  @override
-  String get safelyBackedUp => 'Beszélgetések létrehozva';
-
-  @override
-  String get notYetSynced => 'Még nincs szinkronizálva a telefonjával';
-
-  @override
-  String get clearAll => 'Összes törlése';
 
   @override
   String get phoneKeypad => 'Billentyűzet';
@@ -14418,6 +14399,9 @@ class AppLocalizationsHu extends AppLocalizations {
   String get processingProgress => 'A várakozó felvételeid feldolgozása…';
 
   @override
+  String get waitingForTranscriptionAllowance => 'Várakozás az elérhető átírási keretre';
+
+  @override
   String get processingDeferred => 'Feldolgozásra vár';
 
   @override
@@ -15372,9 +15356,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get stopThese => 'Ezek leállítása';
 
   @override
-  String get meetingActionItemsTitle => 'Teendők';
-
-  @override
   String get addToTasks => 'Hozzáadás a feladatokhoz';
 
   @override
@@ -15820,4 +15801,204 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get playPaidAppUnavailable => 'Androidon nem érhető el';
+
+  @override
+  String get pageNotAvailableInApp => 'Ez az oldal nem érhető el az alkalmazásban.';
+
+  @override
+  String get shopOrderPlacedCheckEmail => 'A rendelés leadva. A visszaigazolást az e-mailjeidben találod.';
+
+  @override
+  String get prepaidCodeEntry => 'Van kódod?';
+
+  @override
+  String get prepaidCodeTitle => 'Kód beváltása';
+
+  @override
+  String get prepaidCodeFieldHint => 'Add meg a kódodat';
+
+  @override
+  String get prepaidCodeRedeem => 'Beváltás';
+
+  @override
+  String get prepaidCodeRedeemed => 'Kód beváltva';
+
+  @override
+  String prepaidCodeResult(String reason) {
+    String _temp0 = intl.Intl.selectLogic(
+      reason,
+      {
+        'invalid': 'Ez a kód érvénytelen. Ellenőrizd, és próbáld újra.',
+        'used': 'Ezt a kódot már felhasználták.',
+        'expired': 'Ez a kód lejárt.',
+        'hasPlan': 'Már van csomagod. A kódodat nem használtuk fel. Váltsd be, amikor a csomagod lejár.',
+        'notPrepaid': 'Ez a kód itt nem váltható be. Használd, amikor csomagot választasz.',
+        'notEligible': 'Ez a kód ezen a fiókon nem használható.',
+        'rateLimited': 'Túl sok próbálkozás. Próbáld újra később.',
+        'other': 'Hiba történt. Próbáld újra.',
+      },
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get playStripeBilledOnWeb => 'Számlázás az omi.me-n keresztül. Itt bármikor lemondhatod.';
+
+  @override
+  String get playStripeBilledOnWebShort => 'Számlázás az omi.me-n keresztül.';
+
+  @override
+  String playStripePlanPaused(String plan) {
+    return 'A(z) $plan csomagod szünetel.';
+  }
+
+  @override
+  String get firmwareNewestSupportedForDevice => 'Az eszközödön már a legújabb támogatott firmware-verzió fut';
+
+  @override
+  String get firmwareSyncRecordingsFirstTitle => 'Először szinkronizáld a felvételeidet';
+
+  @override
+  String get firmwareSyncRecordingsFirstMessage =>
+      'Néhány felvétel még az eszközödön van. Várd meg, amíg a telefonodra szinkronizálásuk befejeződik, majd indítsd el a frissítést.';
+
+  @override
+  String get batteryRestartToRefresh => 'Indítsa újra az Omit a frissítéshez';
+
+  @override
+  String onTheWayAllowanceHeldTitle(String date) {
+    return 'Feldolgozás: $date, amikor megújulnak a perceid';
+  }
+
+  @override
+  String get onTheWayAllowanceHeldUpgrade => 'Vagy dolgozd fel őket azonnal csomagfrissítéssel';
+
+  @override
+  String onTheWayDayProcessesOn(String date) {
+    return 'Feldolgozás: $date';
+  }
+
+  @override
+  String get transcriptHoldLineHint => 'Tartsd lenyomva a sort, hogy elnevezd a beszélőt.';
+
+  @override
+  String get experimentalDesign => 'Kísérleti dizájn';
+
+  @override
+  String get experimentalDesignDescription =>
+      'Próbáld ki a Kezdőlap és a beszélgetések új megjelenését a kiadás előtt.';
+
+  @override
+  String get endConversationShort => 'Befejezés';
+
+  @override
+  String get storageUploadedTitle => 'Már feltöltve';
+
+  @override
+  String get storageUploadedSubtitle => 'Átírva. A telefonon lévő másolat törlésével semmi nem vész el.';
+
+  @override
+  String get storageFreeUpSpace => 'Hely felszabadítása';
+
+  @override
+  String get storageNotUploadedTitle => 'Még nincs feltöltve';
+
+  @override
+  String get storageOnThisPhone => 'Ezen a telefonon';
+
+  @override
+  String get storageOnYourOmi => 'Az Omi eszközödön';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Ezen a telefonon $phone · Az Omi eszközödön $device';
+  }
+
+  @override
+  String get storageNotUploadedWarning => 'A törlés véglegesen eltávolítja ezt a hanganyagot.';
+
+  @override
+  String get storageDeleteEverything => 'Összes törlése';
+
+  @override
+  String storageFreeUpTitle(String duration) {
+    return '$duration felszabadítása?';
+  }
+
+  @override
+  String get storageFreeUpMessage =>
+      'Törli a már átírt hanganyag ezen a telefonon tárolt másolatát. A beszélgetéseid megmaradnak.';
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return '$duration hanganyag törlése?';
+  }
+
+  @override
+  String get storageDeletePendingMessage =>
+      'Ez a hanganyag nincs feltöltve, ezért nem lehet helyreállítani. A törlés alatt a szinkronizálás szünetel.';
+
+  @override
+  String storageDeleteAllTitle(String duration) {
+    return 'Teljes $duration hanganyag törlése?';
+  }
+
+  @override
+  String storageDeleteAllMessage(String duration) {
+    return 'Ebből $duration nincs feltöltve, és nem lehet helyreállítani. A törlés alatt a szinkronizálás szünetel.';
+  }
+
+  @override
+  String get storageDeleteAllUploadedMessage =>
+      'Törli az összes, ezen a telefonon tárolt felvételt. A beszélgetéseid megmaradnak.';
+
+  @override
+  String get storageClearStopping => 'Szinkronizálás leállítása…';
+
+  @override
+  String storageClearDeleting(String progress) {
+    return 'Törlés… $progress';
+  }
+
+  @override
+  String get storageClearVerifying => 'Ellenőrzés, mi maradt hátra…';
+
+  @override
+  String storageClearDone(String duration) {
+    return '$duration törölve';
+  }
+
+  @override
+  String storageClearPartial(String deleted, String remaining) {
+    return '$deleted törölve. $remaining törlése nem sikerült.';
+  }
+
+  @override
+  String storageClearOmiUnreachable(String duration) {
+    return '$duration még az Omi eszközödön van. Csatlakoztasd, és próbáld újra.';
+  }
+
+  @override
+  String get storageClearFailed => 'A törlés nem sikerült. Próbáld újra.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Rögzített beszélgetésekből, ellenőrzés alatt';
+
+  @override
+  String get deviceCheckingCopies => 'Ellenőrzés';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'rögzített beszélgetések';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration ellenőrzés alatt';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Ellenőrzés alatt';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Olyan beszélgetések másolatai, amik már megvannak. Addig maradnak ezen a telefonon, amíg a szerver meg nem erősíti, hogy semmi nem hiányzik, aztán maguktól törlődnek.';
 }

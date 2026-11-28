@@ -7052,6 +7052,26 @@ class AppLocalizationsEn extends AppLocalizations {
   String get authUnexpectedError => 'Unexpected error signing in, please try again';
 
   @override
+  String get accountSignInMethods => 'Sign-in methods';
+
+  @override
+  String get accountAddSignInMethod => 'Add sign-in method';
+
+  @override
+  String get accountAddSignInMethodDetails =>
+      'Add a way to sign in to this Omi account. Your plan, recordings and integrations stay with this account.';
+
+  @override
+  String get accountSignInConflictTitle => 'This sign-in belongs to another account';
+
+  @override
+  String get accountSignInConflictDetails =>
+      'You’re still signed in here. Each Omi account keeps its plan, recordings and integrations.';
+
+  @override
+  String get accountSignInMethodAdded => 'Sign-in method added';
+
+  @override
   String get authFailedToLinkGoogle => 'Failed to link with Google, please try again.';
 
   @override
@@ -8109,40 +8129,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get deleteSynced => 'Delete Synced';
 
   @override
-  String get deleteSyncedFiles => 'Delete Synced Recordings';
-
-  @override
-  String get deleteSyncedFilesMessage =>
-      'These recordings have already been synced to your phone. This can\'t be undone.';
-
-  @override
-  String get syncedFilesDeleted => 'Synced recordings deleted';
-
-  @override
   String get deletePending => 'Delete Pending';
 
   @override
-  String get deletePendingFiles => 'Delete Pending Recordings';
-
-  @override
-  String get deletePendingFilesWarning =>
-      'These recordings have NOT been synced to your phone and will be permanently lost. This can\'t be undone.';
-
-  @override
-  String get pendingFilesDeleted => 'Pending recordings deleted';
-
-  @override
-  String get deleteAllFiles => 'Delete All Recordings';
-
-  @override
   String get deleteAll => 'Delete All';
-
-  @override
-  String get deleteAllFilesWarning =>
-      'This will delete both synced and pending recordings. Pending recordings have NOT been synced and will be permanently lost. This can\'t be undone.';
-
-  @override
-  String get allFilesDeleted => 'All recordings deleted';
 
   @override
   String nFiles(int count) {
@@ -8151,15 +8141,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get manageStorage => 'Manage Storage';
-
-  @override
-  String get safelyBackedUp => 'Conversations created';
-
-  @override
-  String get notYetSynced => 'Not yet synced to your phone';
-
-  @override
-  String get clearAll => 'Clear All';
 
   @override
   String get phoneKeypad => 'Keypad';
@@ -14344,6 +14325,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get processingProgress => 'Processing your waiting recordings…';
 
   @override
+  String get waitingForTranscriptionAllowance => 'Waiting for transcription allowance';
+
+  @override
   String get processingDeferred => 'Waiting for processing';
 
   @override
@@ -15297,9 +15281,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get stopThese => 'Stop These';
 
   @override
-  String get meetingActionItemsTitle => 'Action items';
-
-  @override
   String get addToTasks => 'Add to Tasks';
 
   @override
@@ -15745,4 +15726,202 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get playPaidAppUnavailable => 'Not available on Android';
+
+  @override
+  String get pageNotAvailableInApp => 'This page isn\'t available in the app.';
+
+  @override
+  String get shopOrderPlacedCheckEmail => 'Order placed. Check your email for the confirmation.';
+
+  @override
+  String get prepaidCodeEntry => 'Have a code?';
+
+  @override
+  String get prepaidCodeTitle => 'Redeem a code';
+
+  @override
+  String get prepaidCodeFieldHint => 'Enter your code';
+
+  @override
+  String get prepaidCodeRedeem => 'Redeem';
+
+  @override
+  String get prepaidCodeRedeemed => 'Code redeemed';
+
+  @override
+  String prepaidCodeResult(String reason) {
+    String _temp0 = intl.Intl.selectLogic(
+      reason,
+      {
+        'invalid': 'This code isn\'t valid. Check it and try again.',
+        'used': 'This code has already been used.',
+        'expired': 'This code has expired.',
+        'hasPlan': 'You already have a plan. Your code was not used. Redeem it after your plan ends.',
+        'notPrepaid': 'This code can\'t be redeemed here. Use it when you choose a plan.',
+        'notEligible': 'This code can\'t be used on this account.',
+        'rateLimited': 'Too many tries. Try again later.',
+        'other': 'Something went wrong. Please try again.',
+      },
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get playStripeBilledOnWeb => 'Billed through omi.me. Cancel here anytime.';
+
+  @override
+  String get playStripeBilledOnWebShort => 'Billed through omi.me.';
+
+  @override
+  String playStripePlanPaused(String plan) {
+    return 'Your $plan plan is paused.';
+  }
+
+  @override
+  String get firmwareNewestSupportedForDevice => 'Your device is already on its newest supported firmware version';
+
+  @override
+  String get firmwareSyncRecordingsFirstTitle => 'Sync your recordings first';
+
+  @override
+  String get firmwareSyncRecordingsFirstMessage =>
+      'Some recordings are still on your device. Let them finish syncing to your phone, then start the update.';
+
+  @override
+  String get batteryRestartToRefresh => 'Restart Omi to refresh';
+
+  @override
+  String onTheWayAllowanceHeldTitle(String date) {
+    return 'Will process on $date when your minutes renew';
+  }
+
+  @override
+  String get onTheWayAllowanceHeldUpgrade => 'Or process them right away with a plan upgrade';
+
+  @override
+  String onTheWayDayProcessesOn(String date) {
+    return 'Processes $date';
+  }
+
+  @override
+  String get transcriptHoldLineHint => 'Press and hold a line to name who\'s speaking.';
+
+  @override
+  String get experimentalDesign => 'Experimental Design';
+
+  @override
+  String get experimentalDesignDescription => 'Try the new look for Home and conversations before it is released.';
+
+  @override
+  String get endConversationShort => 'End';
+
+  @override
+  String get storageUploadedTitle => 'Already uploaded';
+
+  @override
+  String get storageUploadedSubtitle => 'Transcribed. Removing the phone copy loses nothing.';
+
+  @override
+  String get storageFreeUpSpace => 'Free up space';
+
+  @override
+  String get storageNotUploadedTitle => 'Not uploaded yet';
+
+  @override
+  String get storageOnThisPhone => 'On this phone';
+
+  @override
+  String get storageOnYourOmi => 'On your Omi';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'On this phone $phone · On your Omi $device';
+  }
+
+  @override
+  String get storageNotUploadedWarning => 'Deleting loses this audio for good.';
+
+  @override
+  String get storageDeleteEverything => 'Delete everything';
+
+  @override
+  String storageFreeUpTitle(String duration) {
+    return 'Free up $duration?';
+  }
+
+  @override
+  String get storageFreeUpMessage =>
+      'Removes this phone\'s copy of audio that\'s already transcribed. Your conversations stay.';
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Delete $duration of audio?';
+  }
+
+  @override
+  String get storageDeletePendingMessage =>
+      'This audio hasn\'t been uploaded, so it can\'t be recovered. Syncing pauses while it\'s deleted.';
+
+  @override
+  String storageDeleteAllTitle(String duration) {
+    return 'Delete all $duration of audio?';
+  }
+
+  @override
+  String storageDeleteAllMessage(String duration) {
+    return 'Includes $duration that hasn\'t been uploaded and can\'t be recovered. Syncing pauses while it\'s deleted.';
+  }
+
+  @override
+  String get storageDeleteAllUploadedMessage => 'Removes every recording kept on this phone. Your conversations stay.';
+
+  @override
+  String get storageClearStopping => 'Stopping sync…';
+
+  @override
+  String storageClearDeleting(String progress) {
+    return 'Deleting… $progress';
+  }
+
+  @override
+  String get storageClearVerifying => 'Checking what\'s left…';
+
+  @override
+  String storageClearDone(String duration) {
+    return 'Deleted $duration';
+  }
+
+  @override
+  String storageClearPartial(String deleted, String remaining) {
+    return 'Deleted $deleted. $remaining couldn\'t be deleted.';
+  }
+
+  @override
+  String storageClearOmiUnreachable(String duration) {
+    return '$duration is still on your Omi. Connect it and try again.';
+  }
+
+  @override
+  String get storageClearFailed => 'Couldn\'t delete. Try again.';
+
+  @override
+  String get syncDetailsBeingChecked => 'From recorded conversations, being checked';
+
+  @override
+  String get deviceCheckingCopies => 'Checking';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'recorded conversations';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration being checked';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Being checked';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Copies of conversations you already have. They stay on this phone until the server confirms nothing is missing, then clear on their own.';
 }

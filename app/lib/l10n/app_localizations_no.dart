@@ -7056,6 +7056,26 @@ class AppLocalizationsNo extends AppLocalizations {
   String get authUnexpectedError => 'Uventet feil under pålogging, vennligst prøv igjen';
 
   @override
+  String get accountSignInMethods => 'Innloggingsmetoder';
+
+  @override
+  String get accountAddSignInMethod => 'Legg til en innloggingsmetode';
+
+  @override
+  String get accountAddSignInMethodDetails =>
+      'Legg til en måte å logge på denne Omi-kontoen. Abonnementet, opptakene og integrasjonene dine blir værende på denne kontoen.';
+
+  @override
+  String get accountSignInConflictTitle => 'Denne innloggingen tilhører en annen konto';
+
+  @override
+  String get accountSignInConflictDetails =>
+      'Du er fortsatt logget på denne kontoen. Hver Omi-konto beholder sitt eget abonnement, sine opptak og sine integrasjoner.';
+
+  @override
+  String get accountSignInMethodAdded => 'Innloggingsmetoden er lagt til';
+
+  @override
   String get authFailedToLinkGoogle => 'Kunne ikke koble til Google, vennligst prøv igjen.';
 
   @override
@@ -8111,40 +8131,10 @@ class AppLocalizationsNo extends AppLocalizations {
   String get deleteSynced => 'Slett synkroniserte';
 
   @override
-  String get deleteSyncedFiles => 'Slett synkroniserte opptak';
-
-  @override
-  String get deleteSyncedFilesMessage =>
-      'Disse opptakene er allerede synkronisert med telefonen din. Dette kan ikke angres.';
-
-  @override
-  String get syncedFilesDeleted => 'Synkroniserte opptak slettet';
-
-  @override
   String get deletePending => 'Slett ventende';
 
   @override
-  String get deletePendingFiles => 'Slett ventende opptak';
-
-  @override
-  String get deletePendingFilesWarning =>
-      'Disse opptakene er IKKE synkronisert med telefonen din og vil gå permanent tapt. Dette kan ikke angres.';
-
-  @override
-  String get pendingFilesDeleted => 'Ventende opptak slettet';
-
-  @override
-  String get deleteAllFiles => 'Slett alle opptak';
-
-  @override
   String get deleteAll => 'Slett alle';
-
-  @override
-  String get deleteAllFilesWarning =>
-      'Dette sletter synkroniserte og ventende opptak. Ventende opptak er IKKE synkronisert og vil gå permanent tapt.';
-
-  @override
-  String get allFilesDeleted => 'Alle opptak slettet';
 
   @override
   String nFiles(int count) {
@@ -8153,15 +8143,6 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get manageStorage => 'Administrer lagring';
-
-  @override
-  String get safelyBackedUp => 'Samtaler opprettet';
-
-  @override
-  String get notYetSynced => 'Ennå ikke synkronisert med telefonen din';
-
-  @override
-  String get clearAll => 'Tøm alt';
 
   @override
   String get phoneKeypad => 'Tastatur';
@@ -14364,6 +14345,9 @@ class AppLocalizationsNo extends AppLocalizations {
   String get processingProgress => 'Behandler ventende opptak…';
 
   @override
+  String get waitingForTranscriptionAllowance => 'Venter på ledig transkripsjonskvote';
+
+  @override
   String get processingDeferred => 'Venter på behandling';
 
   @override
@@ -15317,9 +15301,6 @@ class AppLocalizationsNo extends AppLocalizations {
   String get stopThese => 'Stopp disse';
 
   @override
-  String get meetingActionItemsTitle => 'Handlingspunkter';
-
-  @override
   String get addToTasks => 'Legg til i Oppgaver';
 
   @override
@@ -15766,4 +15747,204 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get playPaidAppUnavailable => 'Ikke tilgjengelig på Android';
+
+  @override
+  String get pageNotAvailableInApp => 'Denne siden er ikke tilgjengelig i appen.';
+
+  @override
+  String get shopOrderPlacedCheckEmail => 'Bestillingen er sendt. Sjekk e-posten din for bekreftelsen.';
+
+  @override
+  String get prepaidCodeEntry => 'Har du en kode?';
+
+  @override
+  String get prepaidCodeTitle => 'Løs inn en kode';
+
+  @override
+  String get prepaidCodeFieldHint => 'Skriv inn koden din';
+
+  @override
+  String get prepaidCodeRedeem => 'Løs inn';
+
+  @override
+  String get prepaidCodeRedeemed => 'Koden er løst inn';
+
+  @override
+  String prepaidCodeResult(String reason) {
+    String _temp0 = intl.Intl.selectLogic(
+      reason,
+      {
+        'invalid': 'Denne koden er ikke gyldig. Sjekk den og prøv igjen.',
+        'used': 'Denne koden er allerede brukt.',
+        'expired': 'Denne koden har utløpt.',
+        'hasPlan':
+            'Du har allerede et abonnement. Koden din ble ikke brukt. Løs den inn når abonnementet ditt slutter.',
+        'notPrepaid': 'Denne koden kan ikke løses inn her. Bruk den når du velger et abonnement.',
+        'notEligible': 'Denne koden kan ikke brukes på denne kontoen.',
+        'rateLimited': 'For mange forsøk. Prøv igjen senere.',
+        'other': 'Noe gikk galt. Prøv igjen.',
+      },
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get playStripeBilledOnWeb => 'Faktureres via omi.me. Avslutt her når som helst.';
+
+  @override
+  String get playStripeBilledOnWebShort => 'Faktureres via omi.me.';
+
+  @override
+  String playStripePlanPaused(String plan) {
+    return '$plan-abonnementet ditt er satt på pause.';
+  }
+
+  @override
+  String get firmwareNewestSupportedForDevice => 'Enheten din har allerede den nyeste støttede fastvareversjonen';
+
+  @override
+  String get firmwareSyncRecordingsFirstTitle => 'Synkroniser opptakene dine først';
+
+  @override
+  String get firmwareSyncRecordingsFirstMessage =>
+      'Noen opptak ligger fortsatt på enheten din. La dem fullføre synkroniseringen til telefonen din, og start deretter oppdateringen.';
+
+  @override
+  String get batteryRestartToRefresh => 'Start Omi på nytt for å oppdatere verdien';
+
+  @override
+  String onTheWayAllowanceHeldTitle(String date) {
+    return 'Behandles på $date når minuttene dine fornyes';
+  }
+
+  @override
+  String get onTheWayAllowanceHeldUpgrade => 'Eller behandle dem umiddelbart med en planoppgradering';
+
+  @override
+  String onTheWayDayProcessesOn(String date) {
+    return 'Behandles $date';
+  }
+
+  @override
+  String get transcriptHoldLineHint => 'Trykk og hold på en linje for å gi navn til den som snakker.';
+
+  @override
+  String get experimentalDesign => 'Eksperimentelt design';
+
+  @override
+  String get experimentalDesignDescription => 'Prøv det nye utseendet for Hjem og samtaler før det lanseres.';
+
+  @override
+  String get endConversationShort => 'Avslutt';
+
+  @override
+  String get storageUploadedTitle => 'Allerede lastet opp';
+
+  @override
+  String get storageUploadedSubtitle => 'Transkribert. Du mister ingenting ved å fjerne kopien på telefonen.';
+
+  @override
+  String get storageFreeUpSpace => 'Frigjør plass';
+
+  @override
+  String get storageNotUploadedTitle => 'Ikke lastet opp ennå';
+
+  @override
+  String get storageOnThisPhone => 'På denne telefonen';
+
+  @override
+  String get storageOnYourOmi => 'På Omi-en din';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'På denne telefonen $phone · På Omi-en din $device';
+  }
+
+  @override
+  String get storageNotUploadedWarning => 'Sletter du lyden, er den borte for godt.';
+
+  @override
+  String get storageDeleteEverything => 'Slett alt';
+
+  @override
+  String storageFreeUpTitle(String duration) {
+    return 'Frigjøre $duration?';
+  }
+
+  @override
+  String get storageFreeUpMessage =>
+      'Fjerner telefonens kopi av lyd som allerede er transkribert. Samtalene dine blir værende.';
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Slette $duration med lyd?';
+  }
+
+  @override
+  String get storageDeletePendingMessage =>
+      'Denne lyden er ikke lastet opp og kan derfor ikke gjenopprettes. Synkroniseringen settes på pause mens den slettes.';
+
+  @override
+  String storageDeleteAllTitle(String duration) {
+    return 'Slette alle $duration med lyd?';
+  }
+
+  @override
+  String storageDeleteAllMessage(String duration) {
+    return 'Inkluderer $duration som ikke er lastet opp og ikke kan gjenopprettes. Synkroniseringen settes på pause mens den slettes.';
+  }
+
+  @override
+  String get storageDeleteAllUploadedMessage =>
+      'Fjerner alle opptak som er lagret på denne telefonen. Samtalene dine blir værende.';
+
+  @override
+  String get storageClearStopping => 'Stopper synkronisering…';
+
+  @override
+  String storageClearDeleting(String progress) {
+    return 'Sletter… $progress';
+  }
+
+  @override
+  String get storageClearVerifying => 'Sjekker hva som er igjen…';
+
+  @override
+  String storageClearDone(String duration) {
+    return 'Slettet $duration';
+  }
+
+  @override
+  String storageClearPartial(String deleted, String remaining) {
+    return 'Slettet $deleted. $remaining kunne ikke slettes.';
+  }
+
+  @override
+  String storageClearOmiUnreachable(String duration) {
+    return '$duration er fortsatt på Omi-en din. Koble den til og prøv igjen.';
+  }
+
+  @override
+  String get storageClearFailed => 'Kunne ikke slette. Prøv igjen.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Fra opptak av samtaler, sjekkes';
+
+  @override
+  String get deviceCheckingCopies => 'Sjekker';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'opptak av samtaler';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration sjekkes';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Under sjekking';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Kopier av samtaler du allerede har. De blir på denne telefonen til serveren bekrefter at ingenting mangler, og tømmes så automatisk.';
 }

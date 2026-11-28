@@ -7060,6 +7060,26 @@ class AppLocalizationsSv extends AppLocalizations {
   String get authUnexpectedError => 'Oväntat fel vid inloggning, försök igen';
 
   @override
+  String get accountSignInMethods => 'Inloggningsmetoder';
+
+  @override
+  String get accountAddSignInMethod => 'Lägg till en inloggningsmetod';
+
+  @override
+  String get accountAddSignInMethodDetails =>
+      'Lägg till ett sätt att logga in på det här Omi-kontot. Ditt abonnemang, dina inspelningar och dina integrationer finns kvar på det här kontot.';
+
+  @override
+  String get accountSignInConflictTitle => 'Den här inloggningen tillhör ett annat konto';
+
+  @override
+  String get accountSignInConflictDetails =>
+      'Du är fortfarande inloggad på det här kontot. Varje Omi-konto behåller sitt abonnemang, sina inspelningar och sina integrationer.';
+
+  @override
+  String get accountSignInMethodAdded => 'Inloggningsmetoden har lagts till';
+
+  @override
   String get authFailedToLinkGoogle => 'Kunde inte koppla till Google, försök igen.';
 
   @override
@@ -8117,40 +8137,10 @@ class AppLocalizationsSv extends AppLocalizations {
   String get deleteSynced => 'Ta bort synkroniserade';
 
   @override
-  String get deleteSyncedFiles => 'Radera synkroniserade inspelningar';
-
-  @override
-  String get deleteSyncedFilesMessage =>
-      'Dessa inspelningar har redan synkroniserats med din telefon. Detta kan inte ångras.';
-
-  @override
-  String get syncedFilesDeleted => 'Synkroniserade inspelningar raderade';
-
-  @override
   String get deletePending => 'Ta bort väntande';
 
   @override
-  String get deletePendingFiles => 'Radera väntande inspelningar';
-
-  @override
-  String get deletePendingFilesWarning =>
-      'Dessa inspelningar har INTE synkroniserats med din telefon och kommer att förloras permanent. Detta kan inte ångras.';
-
-  @override
-  String get pendingFilesDeleted => 'Väntande inspelningar raderade';
-
-  @override
-  String get deleteAllFiles => 'Radera alla inspelningar';
-
-  @override
   String get deleteAll => 'Ta bort alla';
-
-  @override
-  String get deleteAllFilesWarning =>
-      'Detta raderar synkroniserade och väntande inspelningar. Väntande inspelningar har INTE synkroniserats och kommer att förloras permanent.';
-
-  @override
-  String get allFilesDeleted => 'Alla inspelningar raderade';
 
   @override
   String nFiles(int count) {
@@ -8159,15 +8149,6 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get manageStorage => 'Hantera lagring';
-
-  @override
-  String get safelyBackedUp => 'Skapade konversationer';
-
-  @override
-  String get notYetSynced => 'Inte synkroniserat med din telefon ännu';
-
-  @override
-  String get clearAll => 'Rensa allt';
 
   @override
   String get phoneKeypad => 'Knappsats';
@@ -14368,6 +14349,9 @@ class AppLocalizationsSv extends AppLocalizations {
   String get processingProgress => 'Bearbetar dina väntande inspelningar…';
 
   @override
+  String get waitingForTranscriptionAllowance => 'Väntar på tillgänglig kvot för transkribering';
+
+  @override
   String get processingDeferred => 'Väntar på bearbetning';
 
   @override
@@ -15322,9 +15306,6 @@ class AppLocalizationsSv extends AppLocalizations {
   String get stopThese => 'Stoppa dessa';
 
   @override
-  String get meetingActionItemsTitle => 'Åtgärdspunkter';
-
-  @override
   String get addToTasks => 'Lägg till i Uppgifter';
 
   @override
@@ -15770,4 +15751,203 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get playPaidAppUnavailable => 'Inte tillgängligt på Android';
+
+  @override
+  String get pageNotAvailableInApp => 'Den här sidan är inte tillgänglig i appen.';
+
+  @override
+  String get shopOrderPlacedCheckEmail => 'Beställningen är lagd. Bekräftelsen finns i din e-post.';
+
+  @override
+  String get prepaidCodeEntry => 'Har du en kod?';
+
+  @override
+  String get prepaidCodeTitle => 'Lös in en kod';
+
+  @override
+  String get prepaidCodeFieldHint => 'Ange din kod';
+
+  @override
+  String get prepaidCodeRedeem => 'Lös in';
+
+  @override
+  String get prepaidCodeRedeemed => 'Koden har lösts in';
+
+  @override
+  String prepaidCodeResult(String reason) {
+    String _temp0 = intl.Intl.selectLogic(
+      reason,
+      {
+        'invalid': 'Den här koden är inte giltig. Kontrollera den och försök igen.',
+        'used': 'Den här koden har redan använts.',
+        'expired': 'Den här koden har gått ut.',
+        'hasPlan': 'Du har redan en plan. Din kod användes inte. Lös in den när din plan tar slut.',
+        'notPrepaid': 'Den här koden kan inte lösas in här. Använd den när du väljer en plan.',
+        'notEligible': 'Den här koden kan inte användas på det här kontot.',
+        'rateLimited': 'För många försök. Försök igen senare.',
+        'other': 'Något gick fel. Försök igen.',
+      },
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get playStripeBilledOnWeb => 'Faktureras via omi.me. Avsluta här när som helst.';
+
+  @override
+  String get playStripeBilledOnWebShort => 'Faktureras via omi.me.';
+
+  @override
+  String playStripePlanPaused(String plan) {
+    return 'Din $plan-plan är pausad.';
+  }
+
+  @override
+  String get firmwareNewestSupportedForDevice => 'Din enhet har redan den senaste firmwareversionen som stöds';
+
+  @override
+  String get firmwareSyncRecordingsFirstTitle => 'Synkronisera dina inspelningar först';
+
+  @override
+  String get firmwareSyncRecordingsFirstMessage =>
+      'Vissa inspelningar finns fortfarande på din enhet. Låt dem slutföra synkroniseringen till telefonen och starta sedan uppdateringen.';
+
+  @override
+  String get batteryRestartToRefresh => 'Starta om Omi för att uppdatera';
+
+  @override
+  String onTheWayAllowanceHeldTitle(String date) {
+    return 'Bearbetas $date när dina minuter förnyas';
+  }
+
+  @override
+  String get onTheWayAllowanceHeldUpgrade => 'Eller bearbeta dem direkt med en planuppgradering';
+
+  @override
+  String onTheWayDayProcessesOn(String date) {
+    return 'Bearbetas $date';
+  }
+
+  @override
+  String get transcriptHoldLineHint => 'Tryck och håll på en rad för att namnge den som talar.';
+
+  @override
+  String get experimentalDesign => 'Experimentell design';
+
+  @override
+  String get experimentalDesignDescription => 'Testa det nya utseendet för Hem och konversationer innan det släpps.';
+
+  @override
+  String get endConversationShort => 'Avsluta';
+
+  @override
+  String get storageUploadedTitle => 'Redan uppladdat';
+
+  @override
+  String get storageUploadedSubtitle => 'Transkriberat. Ingenting försvinner om du tar bort kopian på telefonen.';
+
+  @override
+  String get storageFreeUpSpace => 'Frigör utrymme';
+
+  @override
+  String get storageNotUploadedTitle => 'Inte uppladdat än';
+
+  @override
+  String get storageOnThisPhone => 'På den här telefonen';
+
+  @override
+  String get storageOnYourOmi => 'På din Omi';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'På den här telefonen $phone · På din Omi $device';
+  }
+
+  @override
+  String get storageNotUploadedWarning => 'Om du raderar försvinner ljudet för gott.';
+
+  @override
+  String get storageDeleteEverything => 'Radera allt';
+
+  @override
+  String storageFreeUpTitle(String duration) {
+    return 'Frigöra $duration?';
+  }
+
+  @override
+  String get storageFreeUpMessage =>
+      'Tar bort telefonens kopia av ljud som redan är transkriberat. Dina konversationer finns kvar.';
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Ta bort $duration ljud?';
+  }
+
+  @override
+  String get storageDeletePendingMessage =>
+      'Det här ljudet har inte laddats upp och kan inte återställas. Synkroniseringen pausas medan det raderas.';
+
+  @override
+  String storageDeleteAllTitle(String duration) {
+    return 'Ta bort $duration ljud?';
+  }
+
+  @override
+  String storageDeleteAllMessage(String duration) {
+    return 'Inkluderar $duration som inte har laddats upp och inte kan återställas. Synkroniseringen pausas medan det raderas.';
+  }
+
+  @override
+  String get storageDeleteAllUploadedMessage =>
+      'Tar bort alla inspelningar som sparas på den här telefonen. Dina konversationer finns kvar.';
+
+  @override
+  String get storageClearStopping => 'Stoppar synkronisering…';
+
+  @override
+  String storageClearDeleting(String progress) {
+    return 'Raderar… $progress';
+  }
+
+  @override
+  String get storageClearVerifying => 'Kontrollerar vad som återstår…';
+
+  @override
+  String storageClearDone(String duration) {
+    return 'Raderade $duration';
+  }
+
+  @override
+  String storageClearPartial(String deleted, String remaining) {
+    return 'Raderade $deleted. $remaining kunde inte raderas.';
+  }
+
+  @override
+  String storageClearOmiUnreachable(String duration) {
+    return '$duration finns kvar på din Omi. Anslut den och försök igen.';
+  }
+
+  @override
+  String get storageClearFailed => 'Kunde inte radera. Försök igen.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Från inspelade konversationer, kontrolleras';
+
+  @override
+  String get deviceCheckingCopies => 'Kontrollerar';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'inspelade konversationer';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration kontrolleras';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Kontrolleras';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Kopior av konversationer du redan har. De ligger kvar på den här telefonen tills servern bekräftar att inget saknas och rensas sedan automatiskt.';
 }

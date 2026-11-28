@@ -1,3 +1,8 @@
+# LIFECYCLE: one-time
+# DELETE-AFTER: https://github.com/BasedHardware/omi/issues/25578
+# RETIRING: legacy sync is dark in production (rollout_cohorts/_ramp legacy_sync=dark);
+# the batch pipeline serves every sync upload. Do not add behaviour or route work here.
+# Deletion is tracked in SCA-2965; tests/unit/test_sync_legacy_import_ratchet.py freezes it.
 """Sync local-files pipeline: decode → VAD → fair-use → STT → conversation merge.
 
 Extracted from routers/sync.py so the router stays thin and utils never imports routers.
@@ -1067,10 +1072,13 @@ def retrieve_vad_segments(
 
 
 @observe_sync_failures
-def _reprocess_conversation_after_update(uid: str, conversation_id: str, language: str, *, user_selected: bool = False):
+def _reprocess_conversation_after_update(
+    uid: str, conversation_id: str, language: str, *, user_selected: bool = False, first_week_forced: bool = False
+):
     """Reassess relevance and regenerate notes after sync appends."""
     from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL
     from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
+    from utils.conversations.processing_trigger import REPROCESS_TRIGGERS, reprocess_trigger
 
     conversation_data = conversations_db.get_conversation(uid, conversation_id, include_transcript_decode_status=True)
     context = PROCESS_CONTEXT.get()
@@ -1117,7 +1125,6 @@ def _reprocess_conversation_after_update(uid: str, conversation_id: str, languag
             return sync_result('deferred')
         if not python_owns_finalization(conversation_data):
             raise processing_hold.finalization_owner_deferral()
-
         require_transcript_decoded(conversation_data)
 
     if repair_fenced(conversation_data):
@@ -1248,10 +1255,7 @@ def _reprocess_conversation_after_update(uid: str, conversation_id: str, languag
     # process_conversation persists relevance_decision.trigger == 'sync_update'.
     # Intake only writes 'sync_intake' (or nothing). A later WAL segment re-enters
     # this function; that stored trigger is the already-processed signal.
-    already_sync_processed = isinstance(prior_decision, dict) and prior_decision.get('trigger') in {
-        ProcessingTrigger.SYNC_UPDATE.value,
-        ProcessingTrigger.BACKLOG_CHOICE.value,
-    }
+    already_sync_processed = isinstance(prior_decision, dict) and prior_decision.get('trigger') in REPROCESS_TRIGGERS
     # Visible rows must not accept again. A prior discard is not a visible
     # finalization, so discarded -> visible still accepts once.
     already_visible_finalized = already_sync_processed and not was_discarded
@@ -1261,8 +1265,9 @@ def _reprocess_conversation_after_update(uid: str, conversation_id: str, languag
             uid=uid,
             language_code=language or 'en',
             conversation=conversation,
-            trigger=ProcessingTrigger.BACKLOG_CHOICE if user_selected else ProcessingTrigger.SYNC_UPDATE,
-            defer_derived_effects=silent_redrive,
+            trigger=reprocess_trigger(user_selected=user_selected, first_week_forced=first_week_forced),
+            defer_derived_effects=silent_redrive or first_week_forced,
+            first_party_only=first_week_forced,
             user_kept=is_user_curated(conversation_data) or REPAIR_CONTEXT.get() is not None,
             persistence_observer=_require_current_conversation_persistence,
             # Deserialize drops relevance_decision. The raw row still has it:
@@ -2164,6 +2169,11 @@ def _reprocess_merged_conversations(
             if on_fenced:
                 on_fenced()
             logger.info('event=sync_conversation_reprocess outcome=fenced conversation_id=%s', conversation_id)
+        except SyncAssignmentSuperseded:
+            # User authority refused this conversation's pending bridge. Its
+            # speech already landed; skip only its reprocess and keep the rest
+            # of the batch (and the job) terminal instead of erroring.
+            logger.debug('event=sync_conversation_reprocess outcome=superseded')
         except Exception as e:
             if coalescing or user_selected or is_destructive_operation_in_progress(e):
                 raise

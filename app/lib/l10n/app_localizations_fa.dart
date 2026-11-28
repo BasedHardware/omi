@@ -7057,6 +7057,26 @@ class AppLocalizationsFa extends AppLocalizations {
   String get authUnexpectedError => 'خطای غیرمنتظره در ورود، لطفاً دوباره تلاش کنید';
 
   @override
+  String get accountSignInMethods => 'روش‌های ورود';
+
+  @override
+  String get accountAddSignInMethod => 'افزودن روش ورود';
+
+  @override
+  String get accountAddSignInMethodDetails =>
+      'یک روش ورود به این حساب Omi اضافه کنید. طرح، ضبط‌ها و سرویس‌های متصل شما در همین حساب باقی می‌مانند.';
+
+  @override
+  String get accountSignInConflictTitle => 'این روش ورود به حساب دیگری متصل است';
+
+  @override
+  String get accountSignInConflictDetails =>
+      'هنوز وارد همین حساب هستید. هر حساب Omi طرح، ضبط‌ها و سرویس‌های متصل خودش را حفظ می‌کند.';
+
+  @override
+  String get accountSignInMethodAdded => 'روش ورود اضافه شد';
+
+  @override
   String get authFailedToLinkGoogle => 'پیوند با Google ناموفق بود، لطفاً دوباره تلاش کنید.';
 
   @override
@@ -8113,39 +8133,10 @@ class AppLocalizationsFa extends AppLocalizations {
   String get deleteSynced => 'حذف همگام‌سازی شده';
 
   @override
-  String get deleteSyncedFiles => 'حذف ضبط‌های همگام‌سازی شده';
-
-  @override
-  String get deleteSyncedFilesMessage => 'این ضبط‌ها قبلا به تلفن شما همگام‌سازی شده‌اند. این قابل بازگشت نیست.';
-
-  @override
-  String get syncedFilesDeleted => 'ضبط‌های همگام‌سازی شده حذف شدند';
-
-  @override
   String get deletePending => 'حذف در انتظار';
 
   @override
-  String get deletePendingFiles => 'حذف ضبط‌های در انتظار';
-
-  @override
-  String get deletePendingFilesWarning =>
-      'این ضبط‌ها به تلفن شما همگام‌سازی نشده‌اند و برای همیشه از دست خواهند رفت. این قابل بازگشت نیست.';
-
-  @override
-  String get pendingFilesDeleted => 'ضبط‌های در انتظار حذف شدند';
-
-  @override
-  String get deleteAllFiles => 'حذف تمام ضبط‌ها';
-
-  @override
   String get deleteAll => 'حذف همه';
-
-  @override
-  String get deleteAllFilesWarning =>
-      'این کار تمام ضبط‌های همگام‌سازی شده و در انتظار را حذف خواهد کرد. ضبط‌های در انتظار به تلفن شما همگام‌سازی نشده‌اند و برای همیشه از دست خواهند رفت. این قابل بازگشت نیست.';
-
-  @override
-  String get allFilesDeleted => 'تمام ضبط‌ها حذف شدند';
 
   @override
   String nFiles(int count) {
@@ -8154,15 +8145,6 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get manageStorage => 'مدیریت فضای ذخیره‌سازی';
-
-  @override
-  String get safelyBackedUp => 'گفتگوها ساخته شدند';
-
-  @override
-  String get notYetSynced => 'هنوز به تلفن شما همگام‌سازی نشده‌است';
-
-  @override
-  String get clearAll => 'پاک کردن همه';
 
   @override
   String get phoneKeypad => 'صفحه کلید';
@@ -14354,6 +14336,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get processingProgress => 'در حال پردازش ضبط‌های منتظر شما…';
 
   @override
+  String get waitingForTranscriptionAllowance => 'در انتظار سهمیهٔ رونویسی صوت';
+
+  @override
   String get processingDeferred => 'در انتظار پردازش';
 
   @override
@@ -15306,9 +15291,6 @@ class AppLocalizationsFa extends AppLocalizations {
   String get stopThese => 'توقف این موارد';
 
   @override
-  String get meetingActionItemsTitle => 'موارد اقدام';
-
-  @override
   String get addToTasks => 'افزودن به وظایف';
 
   @override
@@ -15754,4 +15736,203 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get playPaidAppUnavailable => 'در Android در دسترس نیست';
+
+  @override
+  String get pageNotAvailableInApp => 'این صفحه در برنامه در دسترس نیست.';
+
+  @override
+  String get shopOrderPlacedCheckEmail => 'سفارش ثبت شد. ایمیل خود را برای تأییدیه بررسی کنید.';
+
+  @override
+  String get prepaidCodeEntry => 'کد دارید؟';
+
+  @override
+  String get prepaidCodeTitle => 'استفاده از کد';
+
+  @override
+  String get prepaidCodeFieldHint => 'کد خود را وارد کنید';
+
+  @override
+  String get prepaidCodeRedeem => 'استفاده';
+
+  @override
+  String get prepaidCodeRedeemed => 'کد اعمال شد';
+
+  @override
+  String prepaidCodeResult(String reason) {
+    String _temp0 = intl.Intl.selectLogic(
+      reason,
+      {
+        'invalid': 'این کد معتبر نیست. آن را بررسی کنید و دوباره امتحان کنید.',
+        'used': 'این کد قبلاً استفاده شده است.',
+        'expired': 'این کد منقضی شده است.',
+        'hasPlan': 'شما از قبل یک طرح دارید. کد شما استفاده نشد. پس از پایان طرحتان از آن استفاده کنید.',
+        'notPrepaid': 'این کد اینجا قابل استفاده نیست. هنگام انتخاب طرح از آن استفاده کنید.',
+        'notEligible': 'این کد در این حساب قابل استفاده نیست.',
+        'rateLimited': 'تلاش‌های زیادی انجام شد. بعداً دوباره امتحان کنید.',
+        'other': 'مشکلی پیش آمد. لطفاً دوباره امتحان کنید.',
+      },
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get playStripeBilledOnWeb => 'صورتحساب از طریق omi.me. هر زمان از اینجا لغو کنید.';
+
+  @override
+  String get playStripeBilledOnWebShort => 'صورتحساب از طریق omi.me.';
+
+  @override
+  String playStripePlanPaused(String plan) {
+    return 'طرح $plan شما متوقف شده است.';
+  }
+
+  @override
+  String get firmwareNewestSupportedForDevice =>
+      'دستگاه شما در حال حاضر روی جدیدترین نسخه فریم‌ور پشتیبانی‌شده قرار دارد';
+
+  @override
+  String get firmwareSyncRecordingsFirstTitle => 'ابتدا ضبط‌های خود را همگام‌سازی کنید';
+
+  @override
+  String get firmwareSyncRecordingsFirstMessage =>
+      'برخی ضبط‌ها هنوز روی دستگاه شما هستند. اجازه دهید همگام‌سازی آن‌ها به گوشی شما کامل شود، سپس بروزرسانی را شروع کنید.';
+
+  @override
+  String get batteryRestartToRefresh => 'برای بازخوانی، Omi را دوباره راه‌اندازی کنید';
+
+  @override
+  String onTheWayAllowanceHeldTitle(String date) {
+    return 'وقتی دقیقه‌های شما تمدید می‌شوند، در $date پردازش می‌شود';
+  }
+
+  @override
+  String get onTheWayAllowanceHeldUpgrade => 'یا با ارتقای طرح، فوراً آن‌ها را پردازش کنید';
+
+  @override
+  String onTheWayDayProcessesOn(String date) {
+    return 'در $date پردازش می‌شود';
+  }
+
+  @override
+  String get transcriptHoldLineHint => 'برای نام‌گذاری گوینده، روی یک خط فشار دهید و نگه دارید.';
+
+  @override
+  String get experimentalDesign => 'طراحی آزمایشی';
+
+  @override
+  String get experimentalDesignDescription => 'ظاهر جدید صفحه اصلی و گفتگوها را پیش از انتشار امتحان کنید.';
+
+  @override
+  String get endConversationShort => 'پایان';
+
+  @override
+  String get storageUploadedTitle => 'قبلاً آپلود شده';
+
+  @override
+  String get storageUploadedSubtitle => 'رونویسی شده. با حذف نسخهٔ گوشی چیزی از دست نمی‌رود.';
+
+  @override
+  String get storageFreeUpSpace => 'آزادسازی فضا';
+
+  @override
+  String get storageNotUploadedTitle => 'هنوز آپلود نشده';
+
+  @override
+  String get storageOnThisPhone => 'روی این گوشی';
+
+  @override
+  String get storageOnYourOmi => 'روی Omi شما';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'روی این گوشی $phone · روی Omi شما $device';
+  }
+
+  @override
+  String get storageNotUploadedWarning => 'با حذف، این فایل‌های صوتی برای همیشه از دست می‌روند.';
+
+  @override
+  String get storageDeleteEverything => 'حذف همه';
+
+  @override
+  String storageFreeUpTitle(String duration) {
+    return 'آزادسازی $duration؟';
+  }
+
+  @override
+  String get storageFreeUpMessage => 'نسخهٔ روی گوشی از صداهای رونویسی‌شده را حذف می‌کند. گفتگوهای شما باقی می‌مانند.';
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'حذف $duration فایل صوتی؟';
+  }
+
+  @override
+  String get storageDeletePendingMessage =>
+      'این فایل‌های صوتی آپلود نشده‌اند، بنابراین قابل بازیابی نیستند. همگام‌سازی تا پایان حذف متوقف می‌ماند.';
+
+  @override
+  String storageDeleteAllTitle(String duration) {
+    return 'حذف تمام $duration فایل صوتی؟';
+  }
+
+  @override
+  String storageDeleteAllMessage(String duration) {
+    return 'شامل $duration است که هنوز آپلود نشده و قابل بازیابی نیست. همگام‌سازی تا پایان حذف متوقف می‌ماند.';
+  }
+
+  @override
+  String get storageDeleteAllUploadedMessage =>
+      'همهٔ ضبط‌های نگهداری‌شده روی این گوشی حذف می‌شوند. گفتگوهای شما باقی می‌مانند.';
+
+  @override
+  String get storageClearStopping => 'توقف همگام‌سازی…';
+
+  @override
+  String storageClearDeleting(String progress) {
+    return 'در حال حذف… $progress';
+  }
+
+  @override
+  String get storageClearVerifying => 'بررسی موارد باقی‌مانده…';
+
+  @override
+  String storageClearDone(String duration) {
+    return '$duration حذف شد';
+  }
+
+  @override
+  String storageClearPartial(String deleted, String remaining) {
+    return '$deleted حذف شد. $remaining قابل حذف نبود.';
+  }
+
+  @override
+  String storageClearOmiUnreachable(String duration) {
+    return '$duration هنوز روی Omi شما است. آن را متصل کنید و دوباره تلاش کنید.';
+  }
+
+  @override
+  String get storageClearFailed => 'حذف انجام نشد. دوباره تلاش کنید.';
+
+  @override
+  String get syncDetailsBeingChecked => 'از گفتگوهای ضبط‌شده، در حال بررسی';
+
+  @override
+  String get deviceCheckingCopies => 'در حال بررسی';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'گفتگوهای ضبط‌شده';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration در حال بررسی';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'در حال بررسی';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'نسخه‌هایی از گفتگوهایی که از قبل دارید. این نسخه‌ها روی این گوشی می‌مانند تا سرور تأیید کند هیچ چیزی کم نیست، سپس خودبه‌خود پاک می‌شوند.';
 }

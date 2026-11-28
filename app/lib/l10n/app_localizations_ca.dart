@@ -7096,6 +7096,26 @@ class AppLocalizationsCa extends AppLocalizations {
   String get authUnexpectedError => 'Error inesperat en iniciar sessió, si us plau torneu-ho a provar';
 
   @override
+  String get accountSignInMethods => 'Mètodes d’inici de sessió';
+
+  @override
+  String get accountAddSignInMethod => 'Afegeix un mètode d’inici de sessió';
+
+  @override
+  String get accountAddSignInMethodDetails =>
+      'Afegeix una manera d’iniciar sessió en aquest compte d’Omi. El teu pla, les gravacions i les integracions es mantenen en aquest compte.';
+
+  @override
+  String get accountSignInConflictTitle => 'Aquest mètode d’inici de sessió està vinculat a un altre compte';
+
+  @override
+  String get accountSignInConflictDetails =>
+      'La sessió d’aquest compte continua oberta. Cada compte d’Omi conserva el seu pla, les seves gravacions i les seves integracions.';
+
+  @override
+  String get accountSignInMethodAdded => 'S’ha afegit el mètode d’inici de sessió';
+
+  @override
   String get authFailedToLinkGoogle => 'No s\'ha pogut vincular amb Google, si us plau torneu-ho a provar.';
 
   @override
@@ -8161,40 +8181,10 @@ class AppLocalizationsCa extends AppLocalizations {
   String get deleteSynced => 'Eliminar sincronitzats';
 
   @override
-  String get deleteSyncedFiles => 'Eliminar enregistraments sincronitzats';
-
-  @override
-  String get deleteSyncedFilesMessage =>
-      'Aquests enregistraments ja estan sincronitzats amb el vostre telèfon. Això no es pot desfer.';
-
-  @override
-  String get syncedFilesDeleted => 'Enregistraments sincronitzats eliminats';
-
-  @override
   String get deletePending => 'Eliminar pendents';
 
   @override
-  String get deletePendingFiles => 'Eliminar enregistraments pendents';
-
-  @override
-  String get deletePendingFilesWarning =>
-      'Aquests enregistraments NO estan sincronitzats amb el vostre telèfon i es perdran permanentment. Això no es pot desfer.';
-
-  @override
-  String get pendingFilesDeleted => 'Enregistraments pendents eliminats';
-
-  @override
-  String get deleteAllFiles => 'Eliminar tots els enregistraments';
-
-  @override
   String get deleteAll => 'Eliminar tot';
-
-  @override
-  String get deleteAllFilesWarning =>
-      'Això eliminarà els enregistraments sincronitzats i pendents. Els enregistraments pendents NO estan sincronitzats i es perdran permanentment.';
-
-  @override
-  String get allFilesDeleted => 'Tots els enregistraments eliminats';
 
   @override
   String nFiles(int count) {
@@ -8203,15 +8193,6 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get manageStorage => 'Gestionar emmagatzematge';
-
-  @override
-  String get safelyBackedUp => 'Converses creades';
-
-  @override
-  String get notYetSynced => 'Encara no sincronitzat amb el vostre telèfon';
-
-  @override
-  String get clearAll => 'Esborrar tot';
 
   @override
   String get phoneKeypad => 'Teclat';
@@ -14433,6 +14414,9 @@ class AppLocalizationsCa extends AppLocalizations {
   String get processingProgress => 'S\'estan processant les gravacions pendents…';
 
   @override
+  String get waitingForTranscriptionAllowance => 'S\'està esperant que hi hagi quota de transcripció disponible';
+
+  @override
   String get processingDeferred => 'En espera de processament';
 
   @override
@@ -15390,9 +15374,6 @@ class AppLocalizationsCa extends AppLocalizations {
   String get stopThese => 'Atura aquests';
 
   @override
-  String get meetingActionItemsTitle => 'Elements d\'acció';
-
-  @override
   String get addToTasks => 'Afegeix a Tasques';
 
   @override
@@ -15841,4 +15822,204 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get playPaidAppUnavailable => 'No disponible a Android';
+
+  @override
+  String get pageNotAvailableInApp => 'Aquesta pàgina no està disponible a l\'app.';
+
+  @override
+  String get shopOrderPlacedCheckEmail => 'Comanda feta. Consulta el correu per veure la confirmació.';
+
+  @override
+  String get prepaidCodeEntry => 'Tens un codi?';
+
+  @override
+  String get prepaidCodeTitle => 'Bescanvia un codi';
+
+  @override
+  String get prepaidCodeFieldHint => 'Introdueix el teu codi';
+
+  @override
+  String get prepaidCodeRedeem => 'Bescanvia';
+
+  @override
+  String get prepaidCodeRedeemed => 'Codi bescanviat';
+
+  @override
+  String prepaidCodeResult(String reason) {
+    String _temp0 = intl.Intl.selectLogic(
+      reason,
+      {
+        'invalid': 'Aquest codi no és vàlid. Comprova\'l i torna-ho a provar.',
+        'used': 'Aquest codi ja s\'ha utilitzat.',
+        'expired': 'Aquest codi ha caducat.',
+        'hasPlan': 'Ja tens un pla. El teu codi no s\'ha utilitzat. Bescanvia\'l quan acabi el teu pla.',
+        'notPrepaid': 'Aquest codi no es pot bescanviar aquí. Fes-lo servir quan triïs un pla.',
+        'notEligible': 'Aquest codi no es pot utilitzar en aquest compte.',
+        'rateLimited': 'Massa intents. Torna-ho a provar més tard.',
+        'other': 'Alguna cosa ha anat malament. Torna-ho a provar.',
+      },
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get playStripeBilledOnWeb => 'Es factura a través d\'omi.me. Cancel·la-ho aquí quan vulguis.';
+
+  @override
+  String get playStripeBilledOnWebShort => 'Es factura a través d\'omi.me.';
+
+  @override
+  String playStripePlanPaused(String plan) {
+    return 'El teu pla $plan està en pausa.';
+  }
+
+  @override
+  String get firmwareNewestSupportedForDevice =>
+      'El vostre dispositiu ja té la versió més recent de firmware compatible';
+
+  @override
+  String get firmwareSyncRecordingsFirstTitle => 'Primer sincronitzeu els enregistraments';
+
+  @override
+  String get firmwareSyncRecordingsFirstMessage =>
+      'Alguns enregistraments encara són al vostre dispositiu. Deixeu que acabin de sincronitzar-se al telèfon i, després, inicieu l\'actualització.';
+
+  @override
+  String get batteryRestartToRefresh => 'Reinicieu Omi per actualitzar el valor';
+
+  @override
+  String onTheWayAllowanceHeldTitle(String date) {
+    return 'Es processaran el $date quan es renovin els vostres minuts';
+  }
+
+  @override
+  String get onTheWayAllowanceHeldUpgrade => 'O processa\'ls de seguida amb una actualització del pla';
+
+  @override
+  String onTheWayDayProcessesOn(String date) {
+    return 'Es processaran el $date';
+  }
+
+  @override
+  String get transcriptHoldLineHint => 'Mantén premuda una línia per posar nom a qui parla.';
+
+  @override
+  String get experimentalDesign => 'Disseny experimental';
+
+  @override
+  String get experimentalDesignDescription => 'Prova el nou aspecte d\'Inici i de les converses abans que es publiqui.';
+
+  @override
+  String get endConversationShort => 'Finalitza';
+
+  @override
+  String get storageUploadedTitle => 'Ja està pujat';
+
+  @override
+  String get storageUploadedSubtitle => 'Transcrit. En eliminar la còpia del telèfon no es perd res.';
+
+  @override
+  String get storageFreeUpSpace => 'Allibera espai';
+
+  @override
+  String get storageNotUploadedTitle => 'Encara no està pujat';
+
+  @override
+  String get storageOnThisPhone => 'En aquest telèfon';
+
+  @override
+  String get storageOnYourOmi => 'Al vostre Omi';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'En aquest telèfon $phone · Al vostre Omi $device';
+  }
+
+  @override
+  String get storageNotUploadedWarning => 'Si s\'elimina, aquest àudio es perd per sempre.';
+
+  @override
+  String get storageDeleteEverything => 'Elimina-ho tot';
+
+  @override
+  String storageFreeUpTitle(String duration) {
+    return 'Alliberar $duration?';
+  }
+
+  @override
+  String get storageFreeUpMessage =>
+      'Elimina la còpia de l\'àudio ja transcrit que hi ha en aquest telèfon. Les converses es mantenen.';
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Eliminar $duration d\'àudio?';
+  }
+
+  @override
+  String get storageDeletePendingMessage =>
+      'Aquest àudio no s\'ha pujat, per tant no es pot recuperar. La sincronització s\'atura mentre s\'elimina.';
+
+  @override
+  String storageDeleteAllTitle(String duration) {
+    return 'Eliminar tots els $duration d\'àudio?';
+  }
+
+  @override
+  String storageDeleteAllMessage(String duration) {
+    return 'Inclou $duration que no s\'ha pujat i no es pot recuperar. La sincronització s\'atura mentre s\'elimina.';
+  }
+
+  @override
+  String get storageDeleteAllUploadedMessage =>
+      'Elimina totes les gravacions desades en aquest telèfon. Les converses es mantenen.';
+
+  @override
+  String get storageClearStopping => 'Aturant la sincronització…';
+
+  @override
+  String storageClearDeleting(String progress) {
+    return 'Eliminant… $progress';
+  }
+
+  @override
+  String get storageClearVerifying => 'Comprovant què queda…';
+
+  @override
+  String storageClearDone(String duration) {
+    return 'S\'ha eliminat $duration';
+  }
+
+  @override
+  String storageClearPartial(String deleted, String remaining) {
+    return 'S\'ha eliminat $deleted. $remaining no s\'ha pogut eliminar.';
+  }
+
+  @override
+  String storageClearOmiUnreachable(String duration) {
+    return '$duration encara és al vostre Omi. Connecteu-lo i torneu-ho a provar.';
+  }
+
+  @override
+  String get storageClearFailed => 'No s\'ha pogut eliminar. Torneu-ho a provar.';
+
+  @override
+  String get syncDetailsBeingChecked => 'De converses enregistrades, en comprovació';
+
+  @override
+  String get deviceCheckingCopies => 'Comprovant';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'converses enregistrades';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration en comprovació';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'En comprovació';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Còpies de converses que ja teniu. Es queden en aquest telèfon fins que el servidor confirmi que no falta res, i llavors s\'esborren soles.';
 }

@@ -7106,6 +7106,26 @@ class AppLocalizationsEl extends AppLocalizations {
   String get authUnexpectedError => 'Απρόσμενο σφάλμα κατά τη σύνδεση, παρακαλώ δοκιμάστε ξανά';
 
   @override
+  String get accountSignInMethods => 'Τρόποι σύνδεσης';
+
+  @override
+  String get accountAddSignInMethod => 'Προσθήκη τρόπου σύνδεσης';
+
+  @override
+  String get accountAddSignInMethodDetails =>
+      'Προσθέστε έναν τρόπο σύνδεσης σε αυτόν τον λογαριασμό Omi. Το πρόγραμμά σας, οι εγγραφές και οι συνδέσεις με άλλες υπηρεσίες παραμένουν σε αυτόν τον λογαριασμό.';
+
+  @override
+  String get accountSignInConflictTitle => 'Αυτός ο τρόπος σύνδεσης είναι συνδεδεμένος με άλλον λογαριασμό';
+
+  @override
+  String get accountSignInConflictDetails =>
+      'Παραμένετε συνδεδεμένοι σε αυτόν τον λογαριασμό. Κάθε λογαριασμός Omi διατηρεί το δικό του πρόγραμμα, τις εγγραφές και τις συνδέσεις του με άλλες υπηρεσίες.';
+
+  @override
+  String get accountSignInMethodAdded => 'Ο τρόπος σύνδεσης προστέθηκε';
+
+  @override
   String get authFailedToLinkGoogle => 'Αποτυχία σύνδεσης με Google, παρακαλώ δοκιμάστε ξανά.';
 
   @override
@@ -8174,40 +8194,10 @@ class AppLocalizationsEl extends AppLocalizations {
   String get deleteSynced => 'Διαγραφή συγχρονισμένων';
 
   @override
-  String get deleteSyncedFiles => 'Διαγραφή συγχρονισμένων ηχογραφήσεων';
-
-  @override
-  String get deleteSyncedFilesMessage =>
-      'Αυτές οι ηχογραφήσεις έχουν ήδη συγχρονιστεί με το τηλέφωνό σας. Δεν μπορεί να αναιρεθεί.';
-
-  @override
-  String get syncedFilesDeleted => 'Οι συγχρονισμένες ηχογραφήσεις διαγράφηκαν';
-
-  @override
   String get deletePending => 'Διαγραφή εκκρεμών';
 
   @override
-  String get deletePendingFiles => 'Διαγραφή εκκρεμών ηχογραφήσεων';
-
-  @override
-  String get deletePendingFilesWarning =>
-      'Αυτές οι ηχογραφήσεις ΔΕΝ έχουν συγχρονιστεί με το τηλέφωνό σας και θα χαθούν μόνιμα. Δεν μπορεί να αναιρεθεί.';
-
-  @override
-  String get pendingFilesDeleted => 'Οι εκκρεμείς ηχογραφήσεις διαγράφηκαν';
-
-  @override
-  String get deleteAllFiles => 'Διαγραφή όλων των ηχογραφήσεων';
-
-  @override
   String get deleteAll => 'Διαγραφή όλων';
-
-  @override
-  String get deleteAllFilesWarning =>
-      'Αυτό θα διαγράψει συγχρονισμένες και εκκρεμείς ηχογραφήσεις. Οι εκκρεμείς ηχογραφήσεις ΔΕΝ έχουν συγχρονιστεί και θα χαθούν μόνιμα.';
-
-  @override
-  String get allFilesDeleted => 'Όλες οι ηχογραφήσεις διαγράφηκαν';
 
   @override
   String nFiles(int count) {
@@ -8216,15 +8206,6 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get manageStorage => 'Διαχείριση αποθήκευσης';
-
-  @override
-  String get safelyBackedUp => 'Συνομιλίες δημιουργήθηκαν';
-
-  @override
-  String get notYetSynced => 'Δεν έχει συγχρονιστεί ακόμα με το τηλέφωνό σας';
-
-  @override
-  String get clearAll => 'Εκκαθάριση όλων';
 
   @override
   String get phoneKeypad => 'Πληκτρολόγιο';
@@ -14455,6 +14436,9 @@ class AppLocalizationsEl extends AppLocalizations {
   String get processingProgress => 'Γίνεται επεξεργασία των εγγραφών σε αναμονή…';
 
   @override
+  String get waitingForTranscriptionAllowance => 'Αναμονή για διαθέσιμο όριο απομαγνητοφώνησης';
+
+  @override
   String get processingDeferred => 'Σε αναμονή επεξεργασίας';
 
   @override
@@ -15415,9 +15399,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get stopThese => 'Διακοπή αυτών';
 
   @override
-  String get meetingActionItemsTitle => 'Ενέργειες';
-
-  @override
   String get addToTasks => 'Προσθήκη στις Εργασίες';
 
   @override
@@ -15865,4 +15846,207 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get playPaidAppUnavailable => 'Μη διαθέσιμο στο Android';
+
+  @override
+  String get pageNotAvailableInApp => 'Αυτή η σελίδα δεν είναι διαθέσιμη στην εφαρμογή.';
+
+  @override
+  String get shopOrderPlacedCheckEmail => 'Η παραγγελία καταχωρήθηκε. Δείτε το email σας για την επιβεβαίωση.';
+
+  @override
+  String get prepaidCodeEntry => 'Έχετε κωδικό;';
+
+  @override
+  String get prepaidCodeTitle => 'Εξαργύρωση κωδικού';
+
+  @override
+  String get prepaidCodeFieldHint => 'Εισαγάγετε τον κωδικό σας';
+
+  @override
+  String get prepaidCodeRedeem => 'Εξαργύρωση';
+
+  @override
+  String get prepaidCodeRedeemed => 'Ο κωδικός εξαργυρώθηκε';
+
+  @override
+  String prepaidCodeResult(String reason) {
+    String _temp0 = intl.Intl.selectLogic(
+      reason,
+      {
+        'invalid': 'Αυτός ο κωδικός δεν είναι έγκυρος. Ελέγξτε τον και δοκιμάστε ξανά.',
+        'used': 'Αυτός ο κωδικός έχει ήδη χρησιμοποιηθεί.',
+        'expired': 'Αυτός ο κωδικός έχει λήξει.',
+        'hasPlan':
+            'Έχετε ήδη πρόγραμμα. Ο κωδικός σας δεν χρησιμοποιήθηκε. Εξαργυρώστε τον όταν λήξει το πρόγραμμά σας.',
+        'notPrepaid': 'Αυτός ο κωδικός δεν εξαργυρώνεται εδώ. Χρησιμοποιήστε τον όταν επιλέξετε πρόγραμμα.',
+        'notEligible': 'Αυτός ο κωδικός δεν μπορεί να χρησιμοποιηθεί σε αυτόν τον λογαριασμό.',
+        'rateLimited': 'Πάρα πολλές προσπάθειες. Δοκιμάστε αργότερα.',
+        'other': 'Κάτι πήγε στραβά. Δοκιμάστε ξανά.',
+      },
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get playStripeBilledOnWeb => 'Χρεώνεται μέσω omi.me. Ακυρώστε εδώ οποιαδήποτε στιγμή.';
+
+  @override
+  String get playStripeBilledOnWebShort => 'Χρεώνεται μέσω omi.me.';
+
+  @override
+  String playStripePlanPaused(String plan) {
+    return 'Το πρόγραμμά σας $plan είναι σε παύση.';
+  }
+
+  @override
+  String get firmwareNewestSupportedForDevice =>
+      'Η συσκευή σας έχει ήδη την πιο πρόσφατη υποστηριζόμενη έκδοση υλικολογισμικού';
+
+  @override
+  String get firmwareSyncRecordingsFirstTitle => 'Συγχρονίστε πρώτα τις ηχογραφήσεις σας';
+
+  @override
+  String get firmwareSyncRecordingsFirstMessage =>
+      'Μερικές ηχογραφήσεις βρίσκονται ακόμη στη συσκευή σας. Περιμένετε να ολοκληρωθεί ο συγχρονισμός τους στο τηλέφωνό σας και, στη συνέχεια, ξεκινήστε την ενημέρωση.';
+
+  @override
+  String get batteryRestartToRefresh => 'Κάντε επανεκκίνηση του Omi για να ανανεωθεί η ένδειξη';
+
+  @override
+  String onTheWayAllowanceHeldTitle(String date) {
+    return 'Θα επεξεργαστούν στις $date όταν ανανεωθούν τα λεπτά σας';
+  }
+
+  @override
+  String get onTheWayAllowanceHeldUpgrade => 'Ή επεξεργαστείτε τα αμέσως με μια αναβάθμιση προγράμματος';
+
+  @override
+  String onTheWayDayProcessesOn(String date) {
+    return 'Επεξεργασία στις $date';
+  }
+
+  @override
+  String get transcriptHoldLineHint => 'Πατήστε παρατεταμένα μια γραμμή για να ονομάσετε ποιος μιλάει.';
+
+  @override
+  String get experimentalDesign => 'Πειραματικός σχεδιασμός';
+
+  @override
+  String get experimentalDesignDescription =>
+      'Δοκιμάστε τη νέα εμφάνιση της Αρχικής και των συνομιλιών πριν κυκλοφορήσει.';
+
+  @override
+  String get endConversationShort => 'Τέλος';
+
+  @override
+  String get storageUploadedTitle => 'Έχει ήδη μεταφορτωθεί';
+
+  @override
+  String get storageUploadedSubtitle =>
+      'Έχει ήδη απομαγνητοφωνηθεί. Αφαιρώντας το αντίγραφο από το τηλέφωνο, δεν χάνετε τίποτα.';
+
+  @override
+  String get storageFreeUpSpace => 'Απελευθέρωση χώρου';
+
+  @override
+  String get storageNotUploadedTitle => 'Δεν έχει μεταφορτωθεί ακόμη';
+
+  @override
+  String get storageOnThisPhone => 'Σε αυτό το τηλέφωνο';
+
+  @override
+  String get storageOnYourOmi => 'Στο Omi σας';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Σε αυτό το τηλέφωνο $phone · Στο Omi σας $device';
+  }
+
+  @override
+  String get storageNotUploadedWarning => 'Με τη διαγραφή, ο ήχος χάνεται οριστικά.';
+
+  @override
+  String get storageDeleteEverything => 'Διαγραφή όλων';
+
+  @override
+  String storageFreeUpTitle(String duration) {
+    return 'Απελευθέρωση $duration;';
+  }
+
+  @override
+  String get storageFreeUpMessage =>
+      'Αφαιρεί το αντίγραφο του ήχου που έχει ήδη απομαγνητοφωνηθεί από αυτό το τηλέφωνο. Οι συνομιλίες σας παραμένουν.';
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Διαγραφή $duration ήχου;';
+  }
+
+  @override
+  String get storageDeletePendingMessage =>
+      'Αυτός ο ήχος δεν έχει μεταφορτωθεί, επομένως δεν μπορεί να ανακτηθεί. Ο συγχρονισμός διακόπτεται προσωρινά κατά τη διαγραφή.';
+
+  @override
+  String storageDeleteAllTitle(String duration) {
+    return 'Διαγραφή όλων των $duration ήχου;';
+  }
+
+  @override
+  String storageDeleteAllMessage(String duration) {
+    return 'Περιλαμβάνει $duration που δεν έχει μεταφορτωθεί και δεν μπορεί να ανακτηθεί. Ο συγχρονισμός διακόπτεται προσωρινά κατά τη διαγραφή.';
+  }
+
+  @override
+  String get storageDeleteAllUploadedMessage =>
+      'Αφαιρεί κάθε ηχογράφηση που είναι αποθηκευμένη σε αυτό το τηλέφωνο. Οι συνομιλίες σας παραμένουν.';
+
+  @override
+  String get storageClearStopping => 'Διακοπή συγχρονισμού…';
+
+  @override
+  String storageClearDeleting(String progress) {
+    return 'Διαγραφή… $progress';
+  }
+
+  @override
+  String get storageClearVerifying => 'Έλεγχος του υπόλοιπου…';
+
+  @override
+  String storageClearDone(String duration) {
+    return 'Διαγράφηκε $duration';
+  }
+
+  @override
+  String storageClearPartial(String deleted, String remaining) {
+    return 'Διαγράφηκε $deleted. Δεν ήταν δυνατή η διαγραφή των $remaining.';
+  }
+
+  @override
+  String storageClearOmiUnreachable(String duration) {
+    return '$duration βρίσκεται ακόμη στο Omi σας. Συνδέστε το και δοκιμάστε ξανά.';
+  }
+
+  @override
+  String get storageClearFailed => 'Δεν ήταν δυνατή η διαγραφή. Δοκιμάστε ξανά.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Από ηχογραφημένες συνομιλίες, υπό έλεγχο';
+
+  @override
+  String get deviceCheckingCopies => 'Έλεγχος';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'ηχογραφημένες συνομιλίες';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration υπό έλεγχο';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Υπό έλεγχο';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Αντίγραφα συνομιλιών που έχετε ήδη. Παραμένουν σε αυτό το τηλέφωνο μέχρι ο διακομιστής να επιβεβαιώσει ότι δεν λείπει τίποτα, και μετά σβήνουν από μόνα τους.';
 }

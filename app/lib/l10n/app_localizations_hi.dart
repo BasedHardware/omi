@@ -7036,6 +7036,26 @@ class AppLocalizationsHi extends AppLocalizations {
   String get authUnexpectedError => 'साइन इन करते समय अप्रत्याशित त्रुटि, कृपया पुनः प्रयास करें';
 
   @override
+  String get accountSignInMethods => 'साइन इन करने के तरीके';
+
+  @override
+  String get accountAddSignInMethod => 'साइन इन का तरीका जोड़ें';
+
+  @override
+  String get accountAddSignInMethodDetails =>
+      'इस Omi खाते में साइन इन करने का एक तरीका जोड़ें। आपका प्लान, रिकॉर्डिंग और इंटीग्रेशन इसी खाते में बने रहेंगे।';
+
+  @override
+  String get accountSignInConflictTitle => 'साइन इन का यह तरीका किसी दूसरे खाते से जुड़ा है';
+
+  @override
+  String get accountSignInConflictDetails =>
+      'आप अभी भी इसी खाते में साइन इन हैं। हर Omi खाते का प्लान, रिकॉर्डिंग और इंटीग्रेशन उसी खाते में रहते हैं।';
+
+  @override
+  String get accountSignInMethodAdded => 'साइन इन का तरीका जोड़ दिया गया';
+
+  @override
   String get authFailedToLinkGoogle => 'Google से लिंक करने में विफल, कृपया पुनः प्रयास करें।';
 
   @override
@@ -8095,40 +8115,10 @@ class AppLocalizationsHi extends AppLocalizations {
   String get deleteSynced => 'सिंक किए गए हटाएं';
 
   @override
-  String get deleteSyncedFiles => 'सिंक की गई रिकॉर्डिंग हटाएं';
-
-  @override
-  String get deleteSyncedFilesMessage =>
-      'ये रिकॉर्डिंग पहले से आपके फोन पर सिंक हो चुकी हैं। यह पूर्ववत नहीं किया जा सकता।';
-
-  @override
-  String get syncedFilesDeleted => 'सिंक की गई रिकॉर्डिंग हटाई गईं';
-
-  @override
   String get deletePending => 'लंबित हटाएं';
 
   @override
-  String get deletePendingFiles => 'लंबित रिकॉर्डिंग हटाएं';
-
-  @override
-  String get deletePendingFilesWarning =>
-      'ये रिकॉर्डिंग आपके फोन पर सिंक नहीं हुई हैं और स्थायी रूप से खो जाएंगी। यह पूर्ववत नहीं किया जा सकता।';
-
-  @override
-  String get pendingFilesDeleted => 'लंबित रिकॉर्डिंग हटाई गईं';
-
-  @override
-  String get deleteAllFiles => 'सभी रिकॉर्डिंग हटाएं';
-
-  @override
   String get deleteAll => 'सब हटाएं';
-
-  @override
-  String get deleteAllFilesWarning =>
-      'यह सिंक की गई और लंबित दोनों रिकॉर्डिंग हटा देगा। लंबित रिकॉर्डिंग सिंक नहीं हुई हैं और स्थायी रूप से खो जाएंगी।';
-
-  @override
-  String get allFilesDeleted => 'सभी रिकॉर्डिंग हटाई गईं';
 
   @override
   String nFiles(int count) {
@@ -8137,15 +8127,6 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get manageStorage => 'स्टोरेज प्रबंधित करें';
-
-  @override
-  String get safelyBackedUp => 'बातचीतें बनाई गईं';
-
-  @override
-  String get notYetSynced => 'अभी तक आपके फोन पर सिंक नहीं हुआ';
-
-  @override
-  String get clearAll => 'सब हटाएं';
 
   @override
   String get phoneKeypad => 'कीपैड';
@@ -14344,6 +14325,9 @@ class AppLocalizationsHi extends AppLocalizations {
   String get processingProgress => 'आपकी प्रतीक्षारत रिकॉर्डिंग प्रोसेस हो रही हैं…';
 
   @override
+  String get waitingForTranscriptionAllowance => 'ट्रांसक्रिप्शन कोटा उपलब्ध होने की प्रतीक्षा है';
+
+  @override
   String get processingDeferred => 'प्रोसेसिंग की प्रतीक्षा में';
 
   @override
@@ -15296,9 +15280,6 @@ class AppLocalizationsHi extends AppLocalizations {
   String get stopThese => 'इन्हें रोकें';
 
   @override
-  String get meetingActionItemsTitle => 'कार्रवाई के आइटम';
-
-  @override
   String get addToTasks => 'टास्क में जोड़ें';
 
   @override
@@ -15744,4 +15725,203 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get playPaidAppUnavailable => 'Android पर उपलब्ध नहीं';
+
+  @override
+  String get pageNotAvailableInApp => 'यह पेज ऐप में उपलब्ध नहीं है।';
+
+  @override
+  String get shopOrderPlacedCheckEmail => 'ऑर्डर हो गया। पुष्टि के लिए अपना ईमेल देखें।';
+
+  @override
+  String get prepaidCodeEntry => 'कोड है?';
+
+  @override
+  String get prepaidCodeTitle => 'कोड रिडीम करें';
+
+  @override
+  String get prepaidCodeFieldHint => 'अपना कोड दर्ज करें';
+
+  @override
+  String get prepaidCodeRedeem => 'रिडीम करें';
+
+  @override
+  String get prepaidCodeRedeemed => 'कोड रिडीम हो गया';
+
+  @override
+  String prepaidCodeResult(String reason) {
+    String _temp0 = intl.Intl.selectLogic(
+      reason,
+      {
+        'invalid': 'यह कोड मान्य नहीं है। जांचें और फिर से कोशिश करें।',
+        'used': 'यह कोड पहले ही इस्तेमाल हो चुका है।',
+        'expired': 'इस कोड की अवधि समाप्त हो गई है।',
+        'hasPlan': 'आपके पास पहले से एक प्लान है। आपका कोड इस्तेमाल नहीं हुआ। प्लान खत्म होने के बाद इसे रिडीम करें।',
+        'notPrepaid': 'यह कोड यहां रिडीम नहीं हो सकता। प्लान चुनते समय इसका इस्तेमाल करें।',
+        'notEligible': 'यह कोड इस खाते पर इस्तेमाल नहीं हो सकता।',
+        'rateLimited': 'बहुत ज़्यादा कोशिशें। बाद में फिर कोशिश करें।',
+        'other': 'कुछ गलत हो गया। कृपया फिर से कोशिश करें।',
+      },
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get playStripeBilledOnWeb => 'omi.me के ज़रिए बिल किया जाता है। यहाँ कभी भी रद्द करें।';
+
+  @override
+  String get playStripeBilledOnWebShort => 'omi.me के ज़रिए बिल किया जाता है।';
+
+  @override
+  String playStripePlanPaused(String plan) {
+    return 'आपका $plan प्लान रुका हुआ है।';
+  }
+
+  @override
+  String get firmwareNewestSupportedForDevice => 'आपका डिवाइस पहले से ही नवीनतम समर्थित फर्मवेयर संस्करण पर है';
+
+  @override
+  String get firmwareSyncRecordingsFirstTitle => 'पहले अपनी रिकॉर्डिंग सिंक करें';
+
+  @override
+  String get firmwareSyncRecordingsFirstMessage =>
+      'कुछ रिकॉर्डिंग अभी भी आपके डिवाइस पर हैं। उन्हें आपके फ़ोन पर सिंक होने दें, फिर अपडेट शुरू करें।';
+
+  @override
+  String get batteryRestartToRefresh => 'रीफ़्रेश करने के लिए Omi पुनः प्रारंभ करें';
+
+  @override
+  String onTheWayAllowanceHeldTitle(String date) {
+    return 'आपके मिनट रिन्यू होने पर $date को प्रोसेस होगा';
+  }
+
+  @override
+  String get onTheWayAllowanceHeldUpgrade => 'या प्लान अपग्रेड के साथ उन्हें तुरंत प्रोसेस करें';
+
+  @override
+  String onTheWayDayProcessesOn(String date) {
+    return '$date को प्रोसेस होगा';
+  }
+
+  @override
+  String get transcriptHoldLineHint => 'कौन बोल रहा है, उसका नाम देने के लिए किसी पंक्ति को दबाकर रखें।';
+
+  @override
+  String get experimentalDesign => 'प्रायोगिक डिज़ाइन';
+
+  @override
+  String get experimentalDesignDescription => 'रिलीज़ से पहले होम और बातचीत का नया रूप आज़माएँ।';
+
+  @override
+  String get endConversationShort => 'समाप्त';
+
+  @override
+  String get storageUploadedTitle => 'पहले ही अपलोड हो चुका है';
+
+  @override
+  String get storageUploadedSubtitle => 'ट्रांसक्राइब हो चुका है। फ़ोन कॉपी हटाने से कुछ नहीं खोया जाएगा।';
+
+  @override
+  String get storageFreeUpSpace => 'जगह खाली करें';
+
+  @override
+  String get storageNotUploadedTitle => 'अभी तक अपलोड नहीं हुआ';
+
+  @override
+  String get storageOnThisPhone => 'इस फ़ोन पर';
+
+  @override
+  String get storageOnYourOmi => 'आपके Omi पर';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'इस फ़ोन पर $phone · आपके Omi पर $device';
+  }
+
+  @override
+  String get storageNotUploadedWarning => 'हटाने से यह ऑडियो हमेशा के लिए खो जाएगा।';
+
+  @override
+  String get storageDeleteEverything => 'सब कुछ हटाएं';
+
+  @override
+  String storageFreeUpTitle(String duration) {
+    return '$duration जगह खाली करें?';
+  }
+
+  @override
+  String get storageFreeUpMessage =>
+      'ट्रांसक्राइब हो चुके ऑडियो की इस फ़ोन वाली कॉपी हटा दी जाएगी। आपकी बातचीत बनी रहेगी।';
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return '$duration का ऑडियो हटाएं?';
+  }
+
+  @override
+  String get storageDeletePendingMessage =>
+      'यह ऑडियो अपलोड नहीं हुआ है, इसलिए इसे वापस नहीं पाया जा सकता। हटाने के दौरान सिंकिंग रुक जाती है।';
+
+  @override
+  String storageDeleteAllTitle(String duration) {
+    return 'पूरे $duration का ऑडियो हटाएं?';
+  }
+
+  @override
+  String storageDeleteAllMessage(String duration) {
+    return 'इसमें $duration ऑडियो शामिल है जो अपलोड नहीं हुआ और वापस नहीं आ सकता। हटाने के दौरान सिंकिंग रुक जाती है।';
+  }
+
+  @override
+  String get storageDeleteAllUploadedMessage =>
+      'इस फ़ोन पर सेव की गई सभी रिकॉर्डिंग हटा दी जाएंगी। आपकी बातचीत बनी रहेगी।';
+
+  @override
+  String get storageClearStopping => 'सिंक रोका जा रहा है…';
+
+  @override
+  String storageClearDeleting(String progress) {
+    return 'हटाया जा रहा है… $progress';
+  }
+
+  @override
+  String get storageClearVerifying => 'जांचा जा रहा है कि क्या बचा है…';
+
+  @override
+  String storageClearDone(String duration) {
+    return '$duration हटा दिया गया';
+  }
+
+  @override
+  String storageClearPartial(String deleted, String remaining) {
+    return '$deleted हटा दिया गया। $remaining हटाया नहीं जा सका।';
+  }
+
+  @override
+  String storageClearOmiUnreachable(String duration) {
+    return '$duration अभी भी आपके Omi पर है। इसे कनेक्ट करें और पुनः प्रयास करें।';
+  }
+
+  @override
+  String get storageClearFailed => 'हटाया नहीं जा सका। पुनः प्रयास करें।';
+
+  @override
+  String get syncDetailsBeingChecked => 'रिकॉर्ड की गई बातचीत से, जांच हो रही है';
+
+  @override
+  String get deviceCheckingCopies => 'जांच';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'रिकॉर्ड की गई बातचीत';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration जांच में';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'जांच हो रही है';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'आपके पास पहले से मौजूद बातचीत की कॉपियां। ये इस फ़ोन पर तब तक रहती हैं जब तक सर्वर यह पुष्टि नहीं कर देता कि कुछ भी गायब नहीं है, और फिर अपने आप हट जाती हैं।';
 }

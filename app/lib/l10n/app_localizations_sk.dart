@@ -7055,6 +7055,26 @@ class AppLocalizationsSk extends AppLocalizations {
   String get authUnexpectedError => 'Neočakávaná chyba';
 
   @override
+  String get accountSignInMethods => 'Spôsoby prihlásenia';
+
+  @override
+  String get accountAddSignInMethod => 'Pridať spôsob prihlásenia';
+
+  @override
+  String get accountAddSignInMethodDetails =>
+      'Pridajte spôsob prihlásenia do tohto účtu Omi. Váš plán, nahrávky a integrácie zostanú v tomto účte.';
+
+  @override
+  String get accountSignInConflictTitle => 'Tento spôsob prihlásenia patrí k inému účtu';
+
+  @override
+  String get accountSignInConflictDetails =>
+      'Stále ste v tomto účte. Každý účet Omi si ponechá svoj plán, nahrávky a integrácie.';
+
+  @override
+  String get accountSignInMethodAdded => 'Spôsob prihlásenia bol pridaný';
+
+  @override
   String get authFailedToLinkGoogle => 'Nepodarilo sa prepojiť Google účet';
 
   @override
@@ -8106,40 +8126,10 @@ class AppLocalizationsSk extends AppLocalizations {
   String get deleteSynced => 'Vymazať synchronizované';
 
   @override
-  String get deleteSyncedFiles => 'Zmazať synchronizované nahrávky';
-
-  @override
-  String get deleteSyncedFilesMessage =>
-      'Tieto nahrávky sú už synchronizované s vaším telefónom. Toto sa nedá vrátiť späť.';
-
-  @override
-  String get syncedFilesDeleted => 'Synchronizované nahrávky zmazané';
-
-  @override
   String get deletePending => 'Vymazať čakajúce';
 
   @override
-  String get deletePendingFiles => 'Zmazať čakajúce nahrávky';
-
-  @override
-  String get deletePendingFilesWarning =>
-      'Tieto nahrávky NIE sú synchronizované s vaším telefónom a budú trvalo stratené. Toto sa nedá vrátiť späť.';
-
-  @override
-  String get pendingFilesDeleted => 'Čakajúce nahrávky zmazané';
-
-  @override
-  String get deleteAllFiles => 'Zmazať všetky nahrávky';
-
-  @override
   String get deleteAll => 'Vymazať všetko';
-
-  @override
-  String get deleteAllFilesWarning =>
-      'Toto zmaže synchronizované aj čakajúce nahrávky. Čakajúce nahrávky NIE sú synchronizované a budú trvalo stratené.';
-
-  @override
-  String get allFilesDeleted => 'Všetky nahrávky zmazané';
 
   @override
   String nFiles(int count) {
@@ -8148,15 +8138,6 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get manageStorage => 'Spravovať úložisko';
-
-  @override
-  String get safelyBackedUp => 'Vytvorené konverzácie';
-
-  @override
-  String get notYetSynced => 'Zatiaľ nesynchronizované s vaším telefónom';
-
-  @override
-  String get clearAll => 'Vymazať všetko';
 
   @override
   String get phoneKeypad => 'Klávesnica';
@@ -14355,6 +14336,9 @@ class AppLocalizationsSk extends AppLocalizations {
   String get processingProgress => 'Spracúvanie čakajúcich nahrávok…';
 
   @override
+  String get waitingForTranscriptionAllowance => 'Čaká sa na dostupný limit prepisu';
+
+  @override
   String get processingDeferred => 'Čaká na spracovanie';
 
   @override
@@ -15309,9 +15293,6 @@ class AppLocalizationsSk extends AppLocalizations {
   String get stopThese => 'Zastaviť tieto';
 
   @override
-  String get meetingActionItemsTitle => 'Akčné položky';
-
-  @override
   String get addToTasks => 'Pridať do úloh';
 
   @override
@@ -15757,4 +15738,203 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get playPaidAppUnavailable => 'Na Androide nie je k dispozícii';
+
+  @override
+  String get pageNotAvailableInApp => 'Táto stránka nie je v aplikácii dostupná.';
+
+  @override
+  String get shopOrderPlacedCheckEmail => 'Objednávka bola odoslaná. Potvrdenie nájdete v e-maile.';
+
+  @override
+  String get prepaidCodeEntry => 'Máte kód?';
+
+  @override
+  String get prepaidCodeTitle => 'Uplatniť kód';
+
+  @override
+  String get prepaidCodeFieldHint => 'Zadajte svoj kód';
+
+  @override
+  String get prepaidCodeRedeem => 'Uplatniť';
+
+  @override
+  String get prepaidCodeRedeemed => 'Kód uplatnený';
+
+  @override
+  String prepaidCodeResult(String reason) {
+    String _temp0 = intl.Intl.selectLogic(
+      reason,
+      {
+        'invalid': 'Tento kód nie je platný. Skontrolujte ho a skúste to znova.',
+        'used': 'Tento kód už bol použitý.',
+        'expired': 'Platnosť tohto kódu vypršala.',
+        'hasPlan': 'Už máte plán. Váš kód nebol použitý. Uplatnite ho, keď váš plán skončí.',
+        'notPrepaid': 'Tento kód tu nemožno uplatniť. Použite ho pri výbere plánu.',
+        'notEligible': 'Tento kód nemožno použiť v tomto účte.',
+        'rateLimited': 'Príliš veľa pokusov. Skúste to neskôr.',
+        'other': 'Niečo sa pokazilo. Skúste to znova.',
+      },
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get playStripeBilledOnWeb => 'Účtované cez omi.me. Zrušiť môžete kedykoľvek tu.';
+
+  @override
+  String get playStripeBilledOnWebShort => 'Účtované cez omi.me.';
+
+  @override
+  String playStripePlanPaused(String plan) {
+    return 'Váš plán $plan je pozastavený.';
+  }
+
+  @override
+  String get firmwareNewestSupportedForDevice => 'Vaše zariadenie už má najnovšiu podporovanú verziu firmvéru';
+
+  @override
+  String get firmwareSyncRecordingsFirstTitle => 'Najprv synchronizujte nahrávky';
+
+  @override
+  String get firmwareSyncRecordingsFirstMessage =>
+      'Niektoré nahrávky sa stále nachádzajú na zariadení. Počkajte, kým sa dokončí ich synchronizácia s telefónom, a potom spustite aktualizáciu.';
+
+  @override
+  String get batteryRestartToRefresh => 'Pre obnovenie údajov reštartujte Omi';
+
+  @override
+  String onTheWayAllowanceHeldTitle(String date) {
+    return 'Spracuje sa $date, keď sa obnovia vaše minúty';
+  }
+
+  @override
+  String get onTheWayAllowanceHeldUpgrade => 'Alebo ich spracujte hneď s upgradom plánu';
+
+  @override
+  String onTheWayDayProcessesOn(String date) {
+    return 'Spracuje sa $date';
+  }
+
+  @override
+  String get transcriptHoldLineHint => 'Podržaním riadka pomenujete, kto hovorí.';
+
+  @override
+  String get experimentalDesign => 'Experimentálny dizajn';
+
+  @override
+  String get experimentalDesignDescription => 'Vyskúšajte nový vzhľad domovskej obrazovky a konverzácií pred vydaním.';
+
+  @override
+  String get endConversationShort => 'Ukončiť';
+
+  @override
+  String get storageUploadedTitle => 'Už nahrané';
+
+  @override
+  String get storageUploadedSubtitle => 'Prepísané. Odstránením kópie z telefónu nič nestratíte.';
+
+  @override
+  String get storageFreeUpSpace => 'Uvoľniť miesto';
+
+  @override
+  String get storageNotUploadedTitle => 'Zatiaľ nenahrané';
+
+  @override
+  String get storageOnThisPhone => 'V tomto telefóne';
+
+  @override
+  String get storageOnYourOmi => 'Na vašom Omi';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'V tomto telefóne $phone · Na vašom Omi $device';
+  }
+
+  @override
+  String get storageNotUploadedWarning => 'Odstránením sa tento zvuk stratí navždy.';
+
+  @override
+  String get storageDeleteEverything => 'Odstrániť všetko';
+
+  @override
+  String storageFreeUpTitle(String duration) {
+    return 'Uvoľniť $duration?';
+  }
+
+  @override
+  String get storageFreeUpMessage =>
+      'Odstráni kópiu už prepísaného zvuku v tomto telefóne. Vaše konverzácie zostanú zachované.';
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Odstrániť $duration zvuku?';
+  }
+
+  @override
+  String get storageDeletePendingMessage =>
+      'Tento zvuk nie je nahraný, takže sa nedá obnoviť. Synchronizácia sa počas odstraňovania pozastaví.';
+
+  @override
+  String storageDeleteAllTitle(String duration) {
+    return 'Odstrániť všetky $duration zvuku?';
+  }
+
+  @override
+  String storageDeleteAllMessage(String duration) {
+    return 'Zahŕňa $duration zvuku, ktorý nie je nahraný a nedá sa obnoviť. Synchronizácia sa počas odstraňovania pozastaví.';
+  }
+
+  @override
+  String get storageDeleteAllUploadedMessage =>
+      'Odstráni všetky nahrávky uložené v tomto telefóne. Vaše konverzácie zostanú zachované.';
+
+  @override
+  String get storageClearStopping => 'Zastavuje sa synchronizácia…';
+
+  @override
+  String storageClearDeleting(String progress) {
+    return 'Odstraňuje sa… $progress';
+  }
+
+  @override
+  String get storageClearVerifying => 'Kontroluje sa, čo zostalo…';
+
+  @override
+  String storageClearDone(String duration) {
+    return 'Odstránené $duration';
+  }
+
+  @override
+  String storageClearPartial(String deleted, String remaining) {
+    return 'Odstránené $deleted. $remaining sa nepodarilo odstrániť.';
+  }
+
+  @override
+  String storageClearOmiUnreachable(String duration) {
+    return '$duration sa stále nachádza na vašom Omi. Pripojte ho a skúste to znova.';
+  }
+
+  @override
+  String get storageClearFailed => 'Nepodarilo sa odstrániť. Skúste to znova.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Z nahraných konverzácií, kontroluje sa';
+
+  @override
+  String get deviceCheckingCopies => 'Kontrola';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'nahrané konverzácie';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration sa kontroluje';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Kontroluje sa';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Kópie konverzácií, ktoré už máte. Zostávajú v tomto telefóne, kým server nepotvrdí, že nič nechýba, a potom sa vymažú automaticky.';
 }

@@ -7002,6 +7002,26 @@ class AppLocalizationsHe extends AppLocalizations {
   String get authUnexpectedError => 'שגיאה בלתי צפויה בעת הכניסה, אנא נסה שוב';
 
   @override
+  String get accountSignInMethods => 'דרכי כניסה';
+
+  @override
+  String get accountAddSignInMethod => 'הוספת דרך כניסה';
+
+  @override
+  String get accountAddSignInMethodDetails =>
+      'אפשר להוסיף דרך כניסה לחשבון Omi הזה. התוכנית, ההקלטות והאינטגרציות יישארו בחשבון הזה.';
+
+  @override
+  String get accountSignInConflictTitle => 'דרך הכניסה הזו משויכת לחשבון אחר';
+
+  @override
+  String get accountSignInConflictDetails =>
+      'החיבור לחשבון הזה נשאר פעיל. כל חשבון Omi שומר על התוכנית, ההקלטות והאינטגרציות שלו.';
+
+  @override
+  String get accountSignInMethodAdded => 'דרך הכניסה נוספה';
+
+  @override
   String get authFailedToLinkGoogle => 'כישלון בקישור עם Google, אנא נסה שוב.';
 
   @override
@@ -8051,38 +8071,10 @@ class AppLocalizationsHe extends AppLocalizations {
   String get deleteSynced => 'מחק מסונכרן';
 
   @override
-  String get deleteSyncedFiles => 'מחק הקלטות מסונכרנות';
-
-  @override
-  String get deleteSyncedFilesMessage => 'הקלטות אלה כבר סונכרנו לטלפון שלך. לא ניתן לבטל פעולה זו.';
-
-  @override
-  String get syncedFilesDeleted => 'הקלטות מסונכרנות נמחקו';
-
-  @override
   String get deletePending => 'מחק בהמתנה';
 
   @override
-  String get deletePendingFiles => 'מחק הקלטות בהמתנה';
-
-  @override
-  String get deletePendingFilesWarning => 'הקלטות אלה לא סונכרנו לטלפון שלך ויאבדו לצמיתות. לא ניתן לבטל פעולה זו.';
-
-  @override
-  String get pendingFilesDeleted => 'הקלטות בהמתנה נמחקו';
-
-  @override
-  String get deleteAllFiles => 'מחק את כל ההקלטות';
-
-  @override
   String get deleteAll => 'מחק הכל';
-
-  @override
-  String get deleteAllFilesWarning =>
-      'זה ימחק הן הקלטות מסונכרנות והן בהמתנה. הקלטות בהמתנה לא סונכרנו ויאבדו לצמיתות. לא ניתן לבטל פעולה זו.';
-
-  @override
-  String get allFilesDeleted => 'כל ההקלטות נמחקו';
 
   @override
   String nFiles(int count) {
@@ -8091,15 +8083,6 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get manageStorage => 'נהל אחסון';
-
-  @override
-  String get safelyBackedUp => 'שיחות נוצרו';
-
-  @override
-  String get notYetSynced => 'עדיין לא סונכרן לטלפון שלך';
-
-  @override
-  String get clearAll => 'נקה הכל';
 
   @override
   String get phoneKeypad => 'מקלדת מספרים';
@@ -14254,6 +14237,9 @@ class AppLocalizationsHe extends AppLocalizations {
   String get processingProgress => 'ההקלטות הממתינות שלך בעיבוד…';
 
   @override
+  String get waitingForTranscriptionAllowance => 'בהמתנה למכסת תמלול זמינה';
+
+  @override
   String get processingDeferred => 'ממתין לעיבוד';
 
   @override
@@ -15201,9 +15187,6 @@ class AppLocalizationsHe extends AppLocalizations {
   String get stopThese => 'הפסקת אלה';
 
   @override
-  String get meetingActionItemsTitle => 'משימות לביצוע';
-
-  @override
   String get addToTasks => 'הוספה למשימות';
 
   @override
@@ -15648,4 +15631,200 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get playPaidAppUnavailable => 'לא זמין ב-Android';
+
+  @override
+  String get pageNotAvailableInApp => 'הדף הזה לא זמין באפליקציה.';
+
+  @override
+  String get shopOrderPlacedCheckEmail => 'ההזמנה בוצעה. האישור נשלח לאימייל שלך.';
+
+  @override
+  String get prepaidCodeEntry => 'יש לך קוד?';
+
+  @override
+  String get prepaidCodeTitle => 'מימוש קוד';
+
+  @override
+  String get prepaidCodeFieldHint => 'הזינו את הקוד שלכם';
+
+  @override
+  String get prepaidCodeRedeem => 'מימוש';
+
+  @override
+  String get prepaidCodeRedeemed => 'הקוד מומש';
+
+  @override
+  String prepaidCodeResult(String reason) {
+    String _temp0 = intl.Intl.selectLogic(
+      reason,
+      {
+        'invalid': 'הקוד הזה אינו תקף. בדקו אותו ונסו שוב.',
+        'used': 'הקוד הזה כבר נוצל.',
+        'expired': 'תוקף הקוד הזה פג.',
+        'hasPlan': 'כבר יש לכם תוכנית. הקוד שלכם לא נוצל. ממשו אותו כשהתוכנית שלכם תסתיים.',
+        'notPrepaid': 'לא ניתן לממש את הקוד הזה כאן. השתמשו בו כשתבחרו תוכנית.',
+        'notEligible': 'לא ניתן להשתמש בקוד הזה בחשבון הזה.',
+        'rateLimited': 'יותר מדי ניסיונות. נסו שוב מאוחר יותר.',
+        'other': 'משהו השתבש. נסו שוב.',
+      },
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get playStripeBilledOnWeb => 'החיוב מתבצע דרך omi.me. אפשר לבטל כאן בכל עת.';
+
+  @override
+  String get playStripeBilledOnWebShort => 'החיוב מתבצע דרך omi.me.';
+
+  @override
+  String playStripePlanPaused(String plan) {
+    return 'התוכנית $plan שלך מושהית.';
+  }
+
+  @override
+  String get firmwareNewestSupportedForDevice => 'המכשיר שלך כבר נמצא בגרסת הקושחה החדשה ביותר הנתמכת עבורו';
+
+  @override
+  String get firmwareSyncRecordingsFirstTitle => 'סנכרן תחילה את ההקלטות שלך';
+
+  @override
+  String get firmwareSyncRecordingsFirstMessage =>
+      'חלק מההקלטות עדיין נמצאות במכשיר שלך. תן להן להשלים את הסינכרון לטלפון, ואז התחל את העדכון.';
+
+  @override
+  String get batteryRestartToRefresh => 'הפעל מחדש את Omi כדי לרענן';
+
+  @override
+  String onTheWayAllowanceHeldTitle(String date) {
+    return 'ייעבדו ב-$date כשהדקות שלך יתחדשו';
+  }
+
+  @override
+  String get onTheWayAllowanceHeldUpgrade => 'או עבד אותן מיד עם שדרוג תוכנית';
+
+  @override
+  String onTheWayDayProcessesOn(String date) {
+    return 'ייעבדו ב-$date';
+  }
+
+  @override
+  String get transcriptHoldLineHint => 'לחצו לחיצה ארוכה על שורה כדי לתת שם למי שמדבר.';
+
+  @override
+  String get experimentalDesign => 'עיצוב ניסיוני';
+
+  @override
+  String get experimentalDesignDescription => 'נסו את המראה החדש של מסך הבית והשיחות לפני שהוא משוחרר.';
+
+  @override
+  String get endConversationShort => 'סיום';
+
+  @override
+  String get storageUploadedTitle => 'כבר הועלה';
+
+  @override
+  String get storageUploadedSubtitle => 'מתומלל. הסרת העותק בטלפון לא גורמת לאובדן.';
+
+  @override
+  String get storageFreeUpSpace => 'שחרור מקום';
+
+  @override
+  String get storageNotUploadedTitle => 'טרם הועלה';
+
+  @override
+  String get storageOnThisPhone => 'בטלפון הזה';
+
+  @override
+  String get storageOnYourOmi => 'ב-Omi שלך';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'בטלפון הזה $phone · ב-Omi שלך $device';
+  }
+
+  @override
+  String get storageNotUploadedWarning => 'מחיקה תגרום לאיבוד האודיו הזה לצמיתות.';
+
+  @override
+  String get storageDeleteEverything => 'מחיקת הכול';
+
+  @override
+  String storageFreeUpTitle(String duration) {
+    return 'שחרור $duration?';
+  }
+
+  @override
+  String get storageFreeUpMessage => 'מסיר את העותק בטלפון של אודיו שכבר מתומלל. השיחות שלך נשמרות.';
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'מחיקת $duration של אודיו?';
+  }
+
+  @override
+  String get storageDeletePendingMessage => 'האודיו הזה לא הועלה, ולכן לא ניתן לשחזר אותו. הסנכרון מושהה בזמן המחיקה.';
+
+  @override
+  String storageDeleteAllTitle(String duration) {
+    return 'מחיקת כל $duration של אודיו?';
+  }
+
+  @override
+  String storageDeleteAllMessage(String duration) {
+    return 'כולל $duration שלא הועלה ולא ניתן לשחזר. הסנכרון מושהה בזמן המחיקה.';
+  }
+
+  @override
+  String get storageDeleteAllUploadedMessage => 'מסיר את כל ההקלטות השמורות בטלפון הזה. השיחות שלך נשמרות.';
+
+  @override
+  String get storageClearStopping => 'עוצר סנכרון…';
+
+  @override
+  String storageClearDeleting(String progress) {
+    return 'מוחק… $progress';
+  }
+
+  @override
+  String get storageClearVerifying => 'בודק מה נשאר…';
+
+  @override
+  String storageClearDone(String duration) {
+    return 'נמחקו $duration';
+  }
+
+  @override
+  String storageClearPartial(String deleted, String remaining) {
+    return 'נמחקו $deleted. לא ניתן היה למחוק $remaining.';
+  }
+
+  @override
+  String storageClearOmiUnreachable(String duration) {
+    return '$duration עדיין נמצא ב-Omi שלך. חבר אותו ונסה שוב.';
+  }
+
+  @override
+  String get storageClearFailed => 'המחיקה נכשלה. נסה שוב.';
+
+  @override
+  String get syncDetailsBeingChecked => 'משיחות מוקלטות, בבדיקה';
+
+  @override
+  String get deviceCheckingCopies => 'בבדיקה';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'שיחות מוקלטות';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration בבדיקה';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'בבדיקה';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'עותקים של שיחות שכבר יש לך. הם נשארים בטלפון הזה עד שהשרת מאשר שלא חסר כלום, ואז נמחקים מעצמם.';
 }

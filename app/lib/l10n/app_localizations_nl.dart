@@ -7073,6 +7073,26 @@ class AppLocalizationsNl extends AppLocalizations {
   String get authUnexpectedError => 'Onverwachte fout bij aanmelden, probeer het opnieuw';
 
   @override
+  String get accountSignInMethods => 'Inlogmethoden';
+
+  @override
+  String get accountAddSignInMethod => 'Inlogmethode toevoegen';
+
+  @override
+  String get accountAddSignInMethodDetails =>
+      'Voeg een manier toe om in te loggen op dit Omi-account. Je abonnement, opnamen en koppelingen blijven bij dit account.';
+
+  @override
+  String get accountSignInConflictTitle => 'Deze inlogmethode hoort bij een ander account';
+
+  @override
+  String get accountSignInConflictDetails =>
+      'Je bent nog steeds ingelogd op dit account. Elk Omi-account behoudt zijn eigen abonnement, opnamen en koppelingen.';
+
+  @override
+  String get accountSignInMethodAdded => 'Inlogmethode toegevoegd';
+
+  @override
   String get authFailedToLinkGoogle => 'Koppelen met Google mislukt, probeer het opnieuw.';
 
   @override
@@ -8135,40 +8155,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get deleteSynced => 'Gesynchroniseerde verwijderen';
 
   @override
-  String get deleteSyncedFiles => 'Gesynchroniseerde opnames verwijderen';
-
-  @override
-  String get deleteSyncedFilesMessage =>
-      'Deze opnames zijn al gesynchroniseerd met uw telefoon. Dit kan niet ongedaan worden gemaakt.';
-
-  @override
-  String get syncedFilesDeleted => 'Gesynchroniseerde opnames verwijderd';
-
-  @override
   String get deletePending => 'Wachtende verwijderen';
 
   @override
-  String get deletePendingFiles => 'Wachtende opnames verwijderen';
-
-  @override
-  String get deletePendingFilesWarning =>
-      'Deze opnames zijn NIET gesynchroniseerd met uw telefoon en gaan permanent verloren. Dit kan niet ongedaan worden gemaakt.';
-
-  @override
-  String get pendingFilesDeleted => 'Wachtende opnames verwijderd';
-
-  @override
-  String get deleteAllFiles => 'Alle opnames verwijderen';
-
-  @override
   String get deleteAll => 'Alles verwijderen';
-
-  @override
-  String get deleteAllFilesWarning =>
-      'Dit verwijdert gesynchroniseerde en wachtende opnames. Wachtende opnames zijn NIET gesynchroniseerd en gaan permanent verloren.';
-
-  @override
-  String get allFilesDeleted => 'Alle opnames verwijderd';
 
   @override
   String nFiles(int count) {
@@ -8177,15 +8167,6 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get manageStorage => 'Opslag beheren';
-
-  @override
-  String get safelyBackedUp => 'Aangemaakte gesprekken';
-
-  @override
-  String get notYetSynced => 'Nog niet gesynchroniseerd met uw telefoon';
-
-  @override
-  String get clearAll => 'Alles wissen';
 
   @override
   String get phoneKeypad => 'Toetsenbord';
@@ -14399,6 +14380,9 @@ class AppLocalizationsNl extends AppLocalizations {
   String get processingProgress => 'Je wachtende opnamen worden verwerkt…';
 
   @override
+  String get waitingForTranscriptionAllowance => 'Wachten op beschikbare transcriptieruimte';
+
+  @override
   String get processingDeferred => 'Wacht op verwerking';
 
   @override
@@ -15352,9 +15336,6 @@ class AppLocalizationsNl extends AppLocalizations {
   String get stopThese => 'Deze stoppen';
 
   @override
-  String get meetingActionItemsTitle => 'Actiepunten';
-
-  @override
   String get addToTasks => 'Toevoegen aan Taken';
 
   @override
@@ -15803,4 +15784,204 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get playPaidAppUnavailable => 'Niet beschikbaar op Android';
+
+  @override
+  String get pageNotAvailableInApp => 'Deze pagina is niet beschikbaar in de app.';
+
+  @override
+  String get shopOrderPlacedCheckEmail => 'Bestelling geplaatst. Je bevestiging staat in je e-mail.';
+
+  @override
+  String get prepaidCodeEntry => 'Heb je een code?';
+
+  @override
+  String get prepaidCodeTitle => 'Code inwisselen';
+
+  @override
+  String get prepaidCodeFieldHint => 'Voer je code in';
+
+  @override
+  String get prepaidCodeRedeem => 'Inwisselen';
+
+  @override
+  String get prepaidCodeRedeemed => 'Code ingewisseld';
+
+  @override
+  String prepaidCodeResult(String reason) {
+    String _temp0 = intl.Intl.selectLogic(
+      reason,
+      {
+        'invalid': 'Deze code is ongeldig. Controleer hem en probeer het opnieuw.',
+        'used': 'Deze code is al gebruikt.',
+        'expired': 'Deze code is verlopen.',
+        'hasPlan': 'Je hebt al een abonnement. Je code is niet gebruikt. Wissel hem in als je abonnement afloopt.',
+        'notPrepaid': 'Deze code kan hier niet worden ingewisseld. Gebruik hem wanneer je een abonnement kiest.',
+        'notEligible': 'Deze code kan niet op dit account worden gebruikt.',
+        'rateLimited': 'Te veel pogingen. Probeer het later opnieuw.',
+        'other': 'Er ging iets mis. Probeer het opnieuw.',
+      },
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get playStripeBilledOnWeb => 'Gefactureerd via omi.me. Annuleer hier op elk moment.';
+
+  @override
+  String get playStripeBilledOnWebShort => 'Gefactureerd via omi.me.';
+
+  @override
+  String playStripePlanPaused(String plan) {
+    return 'Je $plan-abonnement is gepauzeerd.';
+  }
+
+  @override
+  String get firmwareNewestSupportedForDevice => 'Je apparaat heeft al de nieuwste ondersteunde firmwareversie';
+
+  @override
+  String get firmwareSyncRecordingsFirstTitle => 'Synchroniseer eerst je opnames';
+
+  @override
+  String get firmwareSyncRecordingsFirstMessage =>
+      'Sommige opnames staan nog op je apparaat. Laat ze eerst volledig synchroniseren naar je telefoon en start daarna de update.';
+
+  @override
+  String get batteryRestartToRefresh => 'Start Omi opnieuw op om te vernieuwen';
+
+  @override
+  String onTheWayAllowanceHeldTitle(String date) {
+    return 'Worden verwerkt op $date wanneer je minuten vernieuwen';
+  }
+
+  @override
+  String get onTheWayAllowanceHeldUpgrade => 'Of verwerk ze direct met een upgrade van je plan';
+
+  @override
+  String onTheWayDayProcessesOn(String date) {
+    return 'Worden verwerkt op $date';
+  }
+
+  @override
+  String get transcriptHoldLineHint => 'Houd een regel ingedrukt om de spreker een naam te geven.';
+
+  @override
+  String get experimentalDesign => 'Experimenteel ontwerp';
+
+  @override
+  String get experimentalDesignDescription =>
+      'Probeer het nieuwe uiterlijk van Home en gesprekken voordat het wordt uitgebracht.';
+
+  @override
+  String get endConversationShort => 'Beëindig';
+
+  @override
+  String get storageUploadedTitle => 'Al geüpload';
+
+  @override
+  String get storageUploadedSubtitle => 'Getranscribeerd. Je verliest niets als je de telefoonkopie verwijdert.';
+
+  @override
+  String get storageFreeUpSpace => 'Ruimte vrijmaken';
+
+  @override
+  String get storageNotUploadedTitle => 'Nog niet geüpload';
+
+  @override
+  String get storageOnThisPhone => 'Op deze telefoon';
+
+  @override
+  String get storageOnYourOmi => 'Op je Omi';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Op deze telefoon $phone · Op je Omi $device';
+  }
+
+  @override
+  String get storageNotUploadedWarning => 'Als je dit verwijdert, ben je deze audio definitief kwijt.';
+
+  @override
+  String get storageDeleteEverything => 'Alles verwijderen';
+
+  @override
+  String storageFreeUpTitle(String duration) {
+    return '$duration vrijmaken?';
+  }
+
+  @override
+  String get storageFreeUpMessage =>
+      'Verwijdert de telefoonkopie van audio die al is getranscribeerd. Je gesprekken blijven behouden.';
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return '$duration audio verwijderen?';
+  }
+
+  @override
+  String get storageDeletePendingMessage =>
+      'Deze audio is niet geüpload en kan niet worden hersteld. Tijdens het verwijderen wordt de synchronisatie gepauzeerd.';
+
+  @override
+  String storageDeleteAllTitle(String duration) {
+    return 'Alle $duration audio verwijderen?';
+  }
+
+  @override
+  String storageDeleteAllMessage(String duration) {
+    return 'Bevat $duration die niet is geüpload en niet kan worden hersteld. Tijdens het verwijderen wordt de synchronisatie gepauzeerd.';
+  }
+
+  @override
+  String get storageDeleteAllUploadedMessage =>
+      'Verwijdert elke opname die op deze telefoon staat. Je gesprekken blijven behouden.';
+
+  @override
+  String get storageClearStopping => 'Synchronisatie wordt gestopt…';
+
+  @override
+  String storageClearDeleting(String progress) {
+    return 'Verwijderen… $progress';
+  }
+
+  @override
+  String get storageClearVerifying => 'Controleren wat er nog over is…';
+
+  @override
+  String storageClearDone(String duration) {
+    return '$duration verwijderd';
+  }
+
+  @override
+  String storageClearPartial(String deleted, String remaining) {
+    return '$deleted verwijderd. $remaining kon niet worden verwijderd.';
+  }
+
+  @override
+  String storageClearOmiUnreachable(String duration) {
+    return '$duration staat nog op je Omi. Sluit de Omi aan en probeer het opnieuw.';
+  }
+
+  @override
+  String get storageClearFailed => 'Verwijderen is niet gelukt. Probeer het opnieuw.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Kopieën van opgenomen gesprekken worden gecontroleerd';
+
+  @override
+  String get deviceCheckingCopies => 'Controleren';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'opgenomen gesprekken';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration wordt gecontroleerd';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Wordt gecontroleerd';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Kopieën van gesprekken die je al hebt. Ze blijven op deze telefoon totdat de server heeft bevestigd dat er niets ontbreekt, en worden daarna vanzelf gewist.';
 }

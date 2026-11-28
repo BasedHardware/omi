@@ -45,7 +45,7 @@ def test_projection_receipt_import_graph_excludes_composer_and_provider_stacks()
 import importlib.abc, sys
 class DenyHeavy(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
-        assert not fullname.startswith(('utils.episodes.composer', 'utils.memory', 'database.vector_db', 'utils.llm.clients')), fullname
+        assert not fullname.startswith(('utils.episodes.composer', 'utils.summary_context', 'utils.memory', 'database.vector_db', 'utils.llm.clients')), fullname
 sys.meta_path.insert(0, DenyHeavy())
 from utils.batch_pipeline import projection
 assert projection.transcript_receipts.enqueue('synthetic-owner', {'id': 'capture', 'transcript_segments': [{'text': 'Speech.'}]})

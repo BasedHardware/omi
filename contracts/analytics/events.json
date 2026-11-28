@@ -408,6 +408,35 @@
       "correlation": null
     },
     {
+      "id": "deviceScanEmptyDiagnosis",
+      "wire_name": "Device Scan Empty Diagnosis",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "scanOutcome": {
+          "type": "enum",
+          "wire_name": "scan_outcome",
+          "values": [
+            "not_started",
+            "unfinished",
+            "blocked",
+            "failed",
+            "completed"
+          ]
+        },
+        "peripheralsSeen": {
+          "type": "int",
+          "wire_name": "peripherals_seen"
+        }
+      },
+      "consumers": [
+        "device-scan-empty-diagnosis"
+      ],
+      "correlation": null
+    },
+    {
       "id": "deviceConnectFailureShown",
       "wire_name": "Device Connect Failure Shown",
       "status": "active",
@@ -4922,6 +4951,59 @@
       "correlation": null
     },
     {
+      "id": "mobileHeldWalBacklog",
+      "wire_name": "Mobile Held WAL Backlog",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "trigger": {
+          "type": "enum",
+          "wire_name": "trigger",
+          "values": [
+            "startup",
+            "foreground",
+            "hourly"
+          ]
+        },
+        "heldWalCount": {
+          "type": "int",
+          "wire_name": "held_wal_count"
+        },
+        "oldestHeldAgeS": {
+          "type": "int",
+          "wire_name": "oldest_held_age_s"
+        },
+        "holdFlagOn": {
+          "type": "bool",
+          "wire_name": "hold_flag_on"
+        },
+        "holdState": {
+          "type": "enum",
+          "wire_name": "hold_state",
+          "values": [
+            "bg300",
+            "fg_preview300",
+            "fg60",
+            "unknown"
+          ]
+        },
+        "cohort": {
+          "type": "enum",
+          "wire_name": "cohort",
+          "values": [
+            "on",
+            "off"
+          ]
+        }
+      },
+      "consumers": [
+        "mobile-held-wal-backlog"
+      ],
+      "correlation": null
+    },
+    {
       "id": "walReconcilePollSummary",
       "wire_name": "WAL Reconcile Poll Summary",
       "status": "active",
@@ -5733,6 +5815,52 @@
       },
       "consumers": [
         "wal-custody-audit"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "appForegroundEnded",
+      "wire_name": "App Foreground Ended",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "foregroundSeconds": {
+          "type": "int",
+          "wire_name": "foreground_seconds"
+        },
+        "capturingSeconds": {
+          "type": "int",
+          "wire_name": "capturing_seconds"
+        }
+      },
+      "consumers": [
+        "app-foreground-time"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "batteryReadingHidden",
+      "wire_name": "Battery Reading Hidden",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "reason": {
+          "type": "enum",
+          "wire_name": "reason",
+          "values": [
+            "charging_low",
+            "first_pairing",
+            "long_charge",
+            "flat"
+          ]
+        }
+      },
+      "consumers": [
+        "battery-reading-hidden"
       ],
       "correlation": null
     }
