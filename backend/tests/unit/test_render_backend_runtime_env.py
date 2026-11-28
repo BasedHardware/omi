@@ -155,6 +155,48 @@ def test_network_flags_still_required(monkeypatch):
         _MODULE['_render_flags']({'--network': {'env_var': 'CLOUD_RUN_VPC_NETWORK'}})
 
 
+def test_prod_record_token_lease_shadow_is_scoped_and_reversible(monkeypatch):
+    mode = 'RECORD_TOKEN_LEASE_MODE'
+    epoch = 'RECORD_TOKEN_LEASE_DEPLOYED_AT'
+    percent = 'RECORD_TOKEN_LEASE_MODE_SERVE_PERCENT'
+    duration = 'RECORD_TOKEN_LEASE_SECONDS'
+    for name in (mode, epoch, percent, duration):
+        monkeypatch.delenv(name, raising=False)
+    overrides = {'BACKEND_SYNC_' + mode: 'shadow', 'BACKEND_SYNC_' + epoch: '1795662310'}
+    original = _MANIFEST['environments']['prod']
+    bind = _MODULE['bind_backend_sync_lease']
+
+    with pytest.raises(ValueError, match='requires both'):
+        bind(original, 'prod', {'BACKEND_SYNC_' + mode: 'shadow'})
+
+    def render(config):
+        return {
+            name: dict(_MODULE['_parse_deploy_cloud_run_env_vars'](_MODULE['_render_env_vars'](service['env'])))
+            for name, service in config['cloud_run']['services'].items()
+        }
+
+    for service in original['cloud_run']['services'].values():
+        for entry in service['env'].values():
+            if 'env_var' in entry and 'default' not in entry:
+                monkeypatch.setenv(entry['env_var'], 'fixture-value')
+
+    before = render(original)
+    after = render(bind(original, 'prod', overrides))
+    expected = deepcopy(before)
+    for service in ('backend', 'backend-sync'):
+        assert {name: before[service][name] for name in (mode, epoch, percent, duration)} == {
+            mode: 'off',
+            epoch: '0',
+            percent: '0',
+            duration: '3600',
+        }
+        expected[service].update({mode: 'shadow', epoch: '1795662310'})
+    assert after == expected
+    assert render(bind(original, 'prod', {})) == before
+    development = _MANIFEST['environments']['dev']
+    assert bind(development, 'dev', overrides) is development
+
+
 def test_selected_job_renders_only_shared_network_and_named_job_outputs(monkeypatch):
     monkeypatch.setenv('CLOUD_RUN_VPC_NETWORK', 'omi-dev-vpc-1')
     monkeypatch.setenv('CLOUD_RUN_VPC_SUBNET', 'omi-dev-subnet-1')
