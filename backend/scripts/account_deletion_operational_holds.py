@@ -163,10 +163,27 @@ def register_plan(transaction, client, uid, job_id, token, approval, *, request_
     manifest, shards = shard_release_approval(uid, approval)
     existing = marker.get('operational_hold_release_approval')
     if existing is not None:
-        if existing not in (approval, manifest):
+        if existing in (approval, manifest):
+            if request_retry and status == ACCOUNT_DELETION_HOLD_BLOCKED_STATUS:
+                transaction.update(ref, {'wipe_hold_retry_requested': True})
+            return
+        if status != ACCOUNT_DELETION_HOLD_BLOCKED_STATUS or marker.get('wipe_hold_had_approval') is not True:
             raise ValueError('existing operational approval must not be overwritten')
-        if request_retry and status == ACCOUNT_DELETION_HOLD_BLOCKED_STATUS:
-            transaction.update(ref, {'wipe_hold_retry_requested': True})
+
+        # A fresh reviewed plan may replace the stale generations only for the
+        # same job that parked while carrying an earlier approval. Keep shard
+        # writes and the manifest switch atomic; the worker still checks the
+        # exact generation/metageneration and records each release receipt.
+        shard_collection = ref.collection(OPERATIONAL_HOLD_RELEASE_PLAN_SHARDS)
+        for prefix, shard in shards.items():
+            transaction.set(shard_collection.document(prefix), shard)
+        transaction.update(
+            ref,
+            {
+                'operational_hold_release_approval': manifest,
+                'wipe_hold_retry_requested': True,
+            },
+        )
         return
     shard_collection = ref.collection(OPERATIONAL_HOLD_RELEASE_PLAN_SHARDS)
     # Publish the manifest and every populated prefix atomically.
