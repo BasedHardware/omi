@@ -16048,9 +16048,6 @@ class AppLocalizationsPt extends AppLocalizations {
       'For example: what you\'re working on, what you do for fun, or who you\'ll see this week.';
 
   @override
-  String get firstMemoryTranscriptLabel => 'What Omi hears';
-
-  @override
   String get firstMemoryTranscriptPlaceholder => 'Your words show up here as you talk.';
 
   @override
@@ -16070,4 +16067,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get pairingSetupFailed => 'Setup didn\'t finish. Keep your device close to your phone and try again.';
+
+  @override
+  String get deviceOnboardingSkipStep => 'Skip this step';
 }

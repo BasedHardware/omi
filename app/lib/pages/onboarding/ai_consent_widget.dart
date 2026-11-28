@@ -98,11 +98,13 @@ class _AiConsentWidgetState extends State<AiConsentWidget> {
             },
           ),
           const SizedBox(height: OmiSpacing.xxs),
-          OmiButton.tertiary(
+          // Rarely needed (signed in with the wrong account), so it stays small and quiet.
+          OmiButton(
+            variant: OmiButtonVariant.tertiary,
             key: const Key('ai_consent_use_different_account'),
             label: context.l10n.useDifferentAccount,
-            expand: true,
-            maxLines: null,
+            size: OmiButtonSize.compact,
+            labelStyle: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
             onPressed: _confirmUseDifferentAccount,
           ),
         ],

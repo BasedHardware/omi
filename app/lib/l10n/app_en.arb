@@ -19624,10 +19624,6 @@
     "@firstMemoryFreeTalkHints": {
         "description": "Small grey example topics under the instruction on the first-run talking step."
     },
-    "firstMemoryTranscriptLabel": "What Omi hears",
-    "@firstMemoryTranscriptLabel": {
-        "description": "Small label above the live transcript box on the first-run talking step, next to a sound meter."
-    },
     "firstMemoryTranscriptPlaceholder": "Your words show up here as you talk.",
     "@firstMemoryTranscriptPlaceholder": {
         "description": "Placeholder inside the live transcript box before any words have been heard."
@@ -19655,5 +19651,9 @@
     "pairingSetupFailed": "Setup didn't finish. Keep your device close to your phone and try again.",
     "@pairingSetupFailed": {
         "description": "Status line when Apple's accessory sheet failed while setting up the chosen wearable. A Try Again button follows."
+    },
+    "deviceOnboardingSkipStep": "Skip this step",
+    "@deviceOnboardingSkipStep": {
+        "description": "Small button on a step of the device tutorial (ask Omi a question) that moves on without completing the step, e.g. when no reply comes."
     }
 }

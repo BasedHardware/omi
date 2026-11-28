@@ -127,11 +127,6 @@ class _FirstMemoryStepState extends State<FirstMemoryStep> {
       card: OnboardingCard(
         crossAxisAlignment: CrossAxisAlignment.start,
         content: [
-          _StatusPill(
-            live: _phase == _Phase.listening,
-            label: device ? l10n.firstMemoryListeningDevice : l10n.firstMemoryListeningPhone,
-          ),
-          const SizedBox(height: OmiSpacing.md),
           // One instruction and a few example topics, never questions to read out: the reader just talks.
           Semantics(header: true, child: Text(l10n.firstMemoryFreeTalkTitle, style: OmiType.title1)),
           const SizedBox(height: OmiSpacing.xs),
@@ -151,7 +146,12 @@ class _FirstMemoryStepState extends State<FirstMemoryStep> {
             _Notice(text: l10n.firstMemoryCouldNotStart)
           else
             // Shown from the first moment, so the reader sees Omi is hearing them before words come back.
-            _LiveTranscript(text: _capture.liveText, level: _capture.level, listening: _phase == _Phase.listening),
+            _LiveTranscript(
+              text: _capture.liveText,
+              level: _capture.level,
+              listening: _phase == _Phase.listening,
+              source: device ? l10n.firstMemoryListeningDevice : l10n.firstMemoryListeningPhone,
+            ),
         ],
         footer: [
           const SizedBox(height: OmiSpacing.md),
@@ -197,38 +197,17 @@ class _FirstMemoryStepState extends State<FirstMemoryStep> {
   }
 }
 
-/// "Listening through your Omi" with a live dot.
-class _StatusPill extends StatelessWidget {
-  const _StatusPill({required this.live, required this.label});
-
-  final bool live;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: 6),
-      decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.pillAll),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          OmiLiveDot(live: live, size: 8),
-          const SizedBox(width: OmiSpacing.xs),
-          Text(label, style: OmiType.footnote.copyWith(fontWeight: FontWeight.w600)),
-        ],
-      ),
-    );
-  }
-}
-
 /// The words as they come in, in a box that is there from the start: a sound meter and a
 /// placeholder until the first words arrive, then only the end of the text, earlier lines fading out.
 class _LiveTranscript extends StatelessWidget {
-  const _LiveTranscript({required this.text, required this.level, required this.listening});
+  const _LiveTranscript({required this.text, required this.level, required this.listening, required this.source});
 
   final ValueListenable<String> text;
   final ValueListenable<double> level;
   final bool listening;
+
+  /// "Listening through your Omi" or "... phone": where the words come from.
+  final String source;
 
   @override
   Widget build(BuildContext context) {
@@ -249,7 +228,7 @@ class _LiveTranscript extends StatelessWidget {
               _SoundMeter(level: level, live: listening),
               const SizedBox(width: OmiSpacing.xs),
               Text(
-                context.l10n.firstMemoryTranscriptLabel,
+                source,
                 style: OmiType.caption.copyWith(color: OmiColors.textTertiary),
               ),
             ],

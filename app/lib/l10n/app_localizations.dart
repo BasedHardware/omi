@@ -28101,12 +28101,6 @@ abstract class AppLocalizations {
   /// **'For example: what you\'re working on, what you do for fun, or who you\'ll see this week.'**
   String get firstMemoryFreeTalkHints;
 
-  /// Small label above the live transcript box on the first-run talking step, next to a sound meter.
-  ///
-  /// In en, this message translates to:
-  /// **'What Omi hears'**
-  String get firstMemoryTranscriptLabel;
-
   /// Placeholder inside the live transcript box before any words have been heard.
   ///
   /// In en, this message translates to:
@@ -28148,6 +28142,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Setup didn\'t finish. Keep your device close to your phone and try again.'**
   String get pairingSetupFailed;
+
+  /// Small button on a step of the device tutorial (ask Omi a question) that moves on without completing the step, e.g. when no reply comes.
+  ///
+  /// In en, this message translates to:
+  /// **'Skip this step'**
+  String get deviceOnboardingSkipStep;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {
