@@ -171,3 +171,31 @@ def test_native_library_env_is_macos_only_and_keeps_an_inherited_path() -> None:
     assert config.native_library_env({}, platform="linux") == {}
     inherited = {"DYLD_FALLBACK_LIBRARY_PATH": "/opt/custom/lib"}
     assert config.native_library_env(inherited, platform="darwin") == inherited
+
+
+def test_up_waits_for_local_stt_when_enabled(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Dropping the health wiring would boot a stack with no live STT while every other test passed."""
+    cfg = _cfg(tmp_path)
+    monkeypatch.setenv(local_stt.ENV, "parakeet")
+    monkeypatch.delenv("OMI_HARNESS_PROFILE", raising=False)
+    probed: list[str] = []
+    monkeypatch.setattr(cli, "_http_ok", lambda url, headers=None: (probed.append(url) or True, "HTTP 200"))
+    monkeypatch.setattr(cli, "_port_open", lambda *_a: True)
+    monkeypatch.setattr(cli, "_process_records", lambda _cfg: [])
+
+    assert cli._wait_health(cfg) == []
+    assert f"{local_stt.url(cfg)}/health" in probed
+    assert cli._HEALTH_TIMEOUTS[local_stt.SERVICE] == local_stt.READY_TIMEOUT_S
+
+
+def test_up_does_not_wait_for_local_stt_when_off(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    monkeypatch.delenv(local_stt.ENV, raising=False)
+    monkeypatch.delenv("OMI_HARNESS_PROFILE", raising=False)
+    probed: list[str] = []
+    monkeypatch.setattr(cli, "_http_ok", lambda url, headers=None: (probed.append(url) or True, "HTTP 200"))
+    monkeypatch.setattr(cli, "_port_open", lambda *_a: True)
+    monkeypatch.setattr(cli, "_process_records", lambda _cfg: [])
+
+    assert cli._wait_health(cfg) == []
+    assert not any(url.startswith(local_stt.url(cfg)) for url in probed)

@@ -165,6 +165,18 @@ def test_maintenance_zero_preserves_every_object_and_model(chart):
     assert hpa['spec']['minReplicas'] > 0
 
 
+def test_prod_hosted_vad_is_retired_to_zero_and_keeps_its_rollback_objects():
+    """Prod hosted VAD is retired (2026-11-28); a models deploy must not bring the pod back."""
+    objects = resources('vad')
+    deployment = next(o for o in objects if o['kind'] == 'Deployment')
+    assert deployment['spec']['replicas'] == 0
+    # Rollback is maintenanceMode=false: the HPA, Service and routes stay rendered.
+    assert next(o for o in objects if o['kind'] == 'HorizontalPodAutoscaler')['spec']['minReplicas'] > 0
+    assert any(o['kind'] == 'Service' for o in objects)
+    restored = resources('vad', '--set', 'maintenanceMode=false')
+    assert 'replicas' not in next(o for o in restored if o['kind'] == 'Deployment')['spec']
+
+
 @pytest.mark.parametrize('parakeet_suspended', [False, True])
 def test_parakeet_guard_retirement_is_scoped_and_batch_keeps_own_replicas(parakeet_suspended):
     guards = resources('incluster-guards', '--set', f'parakeetSuspended={str(parakeet_suspended).lower()}')
