@@ -146,6 +146,8 @@ def before_notes(uid, conversation, trigger, *, finalization_fence=None):
 
 def before_model(uid, conversation, trigger, *, finalization_fence=None):
     """The timeout's extra paid attempt is fenced separately from worker retries."""
+    if not episodes_enabled_for(uid):
+        return
     if not bounded_member_notes_enabled() or not live_member_notes_enabled(uid) or trigger in EXPLICIT:
         return
     if finalization_fence is None:
