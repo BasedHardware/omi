@@ -22,7 +22,7 @@ from utils.observability.reasons import VendorHealthReason, VendorRouteReason as
 BACKEND = Path(__file__).resolve().parents[2]
 TABLE_PATH = BACKEND / 'deploy' / 'batch-pipeline' / 'vendor_route_table.prod.json'
 OVERLAY_PATH = BACKEND / 'deploy' / 'runtime_env' / 'prod.overlay.yaml'
-INTEGRATION_TABLE_PATH = TABLE_PATH.with_name('vendor_route_table.en-overflow-1116.json')
+EN_OVERFLOW_TABLE_PATH = TABLE_PATH.with_name('vendor_route_table.en-overflow-1116.json')
 SYNC_SERVICES = ('backend-sync', 'backend-sync-backfill', 'backend-integration')
 SUPPORTED = 'en'  # deployed Parakeet serves it, and it is the one overflow language
 OTHER_SUPPORTED = 'de'  # Parakeet serves it; English-only overflow keeps it on GPU
@@ -172,5 +172,5 @@ def test_the_runtime_overlay_pins_the_expected_table_on_each_sync_service(servic
     overlay = yaml.safe_load(OVERLAY_PATH.read_text())
     env = overlay['overlay']['cloud_run']['services'][service]['env']
     served = json.loads(env['BATCH_VENDOR_ROUTE_TABLE']['value'])
-    expected = INTEGRATION_TABLE_PATH if service == 'backend-integration' else TABLE_PATH
+    expected = EN_OVERFLOW_TABLE_PATH if service in ('backend-sync', 'backend-integration') else TABLE_PATH
     assert served == json.loads(expected.read_text())

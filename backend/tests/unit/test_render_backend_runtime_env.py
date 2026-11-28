@@ -19,6 +19,7 @@ from config.plan_catalog import (
     RECOGNIZED_STRIPE_PRICE_PLAN_TYPES,
     resolve_subscription_entitlements,
 )
+from config.summary_guarantee import first_week_enabled
 
 _SCRIPT = Path(__file__).resolve().parents[2] / 'scripts' / 'render_backend_runtime_env.py'
 _MODULE = runpy.run_path(str(_SCRIPT), run_name='render_backend_runtime_env')
@@ -1326,6 +1327,32 @@ def _set_workflow_bound_env(monkeypatch, env_config):
         for raw_entry in (workload.get('env') or {}).values():
             if isinstance(raw_entry, dict) and isinstance(raw_entry.get('env_var'), str):
                 monkeypatch.setenv(raw_entry['env_var'], str(raw_entry.get('default') or 'rendered-value'))
+
+
+def test_prod_receivers_render_their_lease_and_first_week_settings(monkeypatch, tmp_path):
+    env_config = _MANIFEST['environments']['prod']
+    _set_workflow_bound_env(monkeypatch, env_config)
+    monkeypatch.setenv('CLOUD_RUN_VPC_NETWORK', 'fixture-network')
+    monkeypatch.setenv('CLOUD_RUN_VPC_SUBNET', 'fixture-subnet')
+    shared_lease = {'RECORD_TOKEN_LEASE_MODE': 'off', 'RECORD_TOKEN_LEASE_DEPLOYED_AT': '0'}
+    for name, value in shared_lease.items():
+        monkeypatch.setenv(name, value)
+    state_path = tmp_path / 'runtime-env-state.json'
+    monkeypatch.setattr('sys.argv', [str(_SCRIPT), '--env', 'prod', '--state-output', str(state_path)])
+
+    assert _MODULE['main']() == 0
+
+    state = json.loads(state_path.read_text())['services']
+    shadow_lease = {'RECORD_TOKEN_LEASE_MODE': 'shadow', 'RECORD_TOKEN_LEASE_DEPLOYED_AT': '1795662310'}
+    for service in ('backend', 'backend-sync', 'backend-integration', 'backend-sync-backfill'):
+        entries = {entry['name']: entry['value'] for entry in state[service]['env'] if 'value' in entry}
+        expected = shadow_lease if service in ('backend', 'backend-sync') else shared_lease
+        assert {key: entries[key] for key in expected} == expected, service
+        workflow_output = _job_env_block(_read_workflow_outputs(), service.replace('-', '_')).splitlines()
+        assert all(f'{name}={value}' in workflow_output for name, value in expected.items()), service
+        if service != 'backend-sync-backfill':
+            assert entries['FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED'] == 'false', service
+            assert not first_week_enabled(environ=entries), service
 
 
 @pytest.mark.parametrize('env', ['dev', 'prod'])
