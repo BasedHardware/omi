@@ -552,7 +552,7 @@ def test_margin_daily_view_is_replaced_after_every_spend_load(modules, monkeypat
     assert sql.lstrip().startswith('CREATE OR REPLACE VIEW `based-hardware.omi_finops.margin_daily`')
     assert "basis_version = '2026-11-28.1'" in sql and '/ 30.44' in sql
     assert "SUM(IF(basis_class = 'memo', usd, 0)), NULL) AS memo_usd" in sql  # a cross-check is never cost
-    assert 'SUM(IF(in_margin_basis, usd, 0)) AS variable_usd' in sql
+    assert 'SUM(IF(in_margin_basis, usd, 0)), NULL) AS variable_usd' in sql
     assert 'PARTITION BY date, source ORDER BY computed_at DESC, run_id DESC' in sql
     assert 'IF(usable_7d = 7' in sql
     replay(modules, tmp_path)
