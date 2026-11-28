@@ -136,12 +136,15 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     final uploaded = p.derivedWals.pendingWork.where((w) => w.status == WalStatus.uploaded).length;
     final sorted = p.displaySortedWals;
     final attentionWals = sorted.where((w) => _needsAttention(w.syncDisplayState)).toList();
-    final readyWals = p.derivedWals.pendingWork
+    final waitingWals = p.derivedWals.pendingWork
         .where(
           (w) =>
               w.syncDisplayState == WalSyncDisplayState.waiting || w.syncDisplayState == WalSyncDisplayState.retrying,
         )
         .toList();
+    // Copies of conversations the server already created are being checked, not ready to sync.
+    final readyWals = waitingWals.where((w) => !walIsConversationCopy(w)).toList();
+    final checkingSeconds = walSeconds(waitingWals.where(walIsConversationCopy));
 
     final isActive = s.isSyncing || s.isFetchingConversations;
     // An edge throttle clears by itself and needs nothing from the user, so it is not shown (David, 11-02).
@@ -224,6 +227,10 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
           ? l.syncCardReadyAmount(dur(seconds))
           : l.syncCardReadyCount(groupRecordingBlocks(readyWals).length);
       action = statusActionPill(l.sync, OmiColors.accent, startSync);
+    } else if (checkingSeconds > 0) {
+      title = '${l.onTheWayCheckingTitle} · ${dur(checkingSeconds)}';
+      subtitle = l.onTheWayCheckingFootnote;
+      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : Colors.grey.shade400;
     } else if (p.derivedWals.stalledUploadsAt().isNotEmpty) {
       title = l.deviceUploadsWaitingOnServer;
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : Colors.grey.shade400;

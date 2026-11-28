@@ -21,6 +21,7 @@ import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_derived_sync_views.dart';
+import 'package:omi/utils/sync/offline_sync_amounts.dart';
 import 'package:omi/ui/ui.dart';
 
 import '../helpers/sfpro_font_fixtures.dart';
@@ -62,24 +63,13 @@ class _FakeSync extends ChangeNotifier with WalDerivedSyncViews implements SyncP
   _FakeSync({this.wals = const []});
 
   final List<Wal> wals;
-  final bool syncing = false;
-  final bool fetching = false;
-
-  /// Models the real upload→fetch transition, which retains the uploading
-  /// phase instead of moving to idle.
-  final bool fetchingWithUploadPhase = false;
   bool rateLimited = false;
   RateLimitReason? reason;
 
   @override
-  SyncState get syncState => switch ((syncing, fetching, fetchingWithUploadPhase)) {
-        (true, _, _) => const SyncState(status: SyncStatus.syncing, phase: SyncPhase.downloadingFromDevice),
-        (_, true, _) => const SyncState(status: SyncStatus.fetchingConversations),
-        (_, _, true) => const SyncState(status: SyncStatus.fetchingConversations, phase: SyncPhase.uploadingToCloud),
-        _ => const SyncState(),
-      };
+  SyncState get syncState => const SyncState();
   @override
-  bool get isSyncing => syncing;
+  bool get isSyncing => false;
   @override
   List<Wal> get allWals => wals;
 
@@ -115,7 +105,7 @@ class _FakeSync extends ChangeNotifier with WalDerivedSyncViews implements SyncP
   @override
   StorageAmounts get storageAmounts => StorageAmounts.of(const []);
   @override
-  int get missingWalsInSeconds => wals.isEmpty ? 0 : wals.map((w) => w.seconds).reduce((a, b) => a + b);
+  int get missingWalsInSeconds => missingWals.fold(0, (sum, w) => walIsConversationCopy(w) ? sum : sum + w.seconds);
   @override
   List<Wal> get uploadedWals => wals.where((w) => w.status == WalStatus.uploaded).toList();
   @override

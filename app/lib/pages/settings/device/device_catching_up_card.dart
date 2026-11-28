@@ -149,7 +149,9 @@ class DeviceCatchUpSummary {
     var seconds = local.pendingSeconds;
     final processingIds = {for (final c in processing) c.id};
     for (final conversation in processing) {
-      if (!local.hasPending && !ids.contains(conversation.id)) seconds += max(0, conversation.getDurationInSeconds());
+      // Checking copies are not catch-up: with only those local, a separate conversation still counts.
+      final localCatchUp = local.hasPending && local.pendingSeconds > 0;
+      if (!localCatchUp && !ids.contains(conversation.id)) seconds += max(0, conversation.getDurationInSeconds());
     }
     final phoneSyncing = local.hasPending || serverProcessing;
     for (final work in pending) {
