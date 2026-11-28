@@ -118,13 +118,11 @@ INFRASTRUCTURE: tuple[str, ...] = (
 # logic, so the local stack takes them.
 LIVE_RESIDUE = ("SUBSCRIPTION_LAUNCH_DATE", "SYNC_DISPATCH_MODE", "ACCOUNT_DELETION_DISPATCH_MODE")
 # Operated on the live services and declared in no tracked file. Production's
-# value is inferred, and each inference is stated here.
-OPERATED_OUTSIDE_GIT = {
-    # Code default is closed, which defers every recording's batch admission. Production
-    # transcribes phone recordings through batch, so it runs open. The repo's own
-    # batch-path stack makes the same assumption (testing/listen_pusher_stack/recording_batch_path.py).
-    "BATCH_PIPELINE_RECORD_PROTOCOL_READY": "true",
-}
+# value is inferred, and each inference is stated here. Empty since #26632 moved
+# BATCH_PIPELINE_RECORD_PROTOCOL_READY into the tracked overlay (backend, backend-sync and
+# backend-sync-backfill only); inferring it here also set it on backend-listen, which
+# production does not.
+OPERATED_OUTSIDE_GIT: dict[str, str] = {}
 
 BLACKHOLE = "http://127.0.0.1:9"
 # The diarizer's speaker-embedding route. The stack serves it on CPU when the model
