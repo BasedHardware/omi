@@ -519,6 +519,25 @@ def bq(args: list[str], stdin: str | None = None, timeout: int = 1800) -> str:
     return p.stdout
 
 
+def _view_query(ref: str) -> str | None:
+    """The stored SQL of an existing view, or None when it is absent or unreadable."""
+    try:
+        p = subprocess.run(
+            _bq_cmd() + ["--project_id=" + PROJECT, "show", "--format=json", ref],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if p.returncode != 0:
+        return None
+    try:
+        return (json.loads(p.stdout).get("view") or {}).get("query")
+    except ValueError:
+        return None
+
+
 def ensure_dataset() -> None:
     p = subprocess.run(
         _bq_cmd() + ["--project_id=" + PROJECT, "show", "--format=json", "--dataset", "%s:%s" % (PROJECT, DATASET)],
@@ -546,12 +565,15 @@ def ensure_dataset() -> None:
 
 def ensure_table(name: str) -> None:
     """Create the table when absent; when present, reconcile its columns to SCHEMAS[name] first."""
-    if name == "margin_daily":  # a view: replaced every load so its definition never drifts
-        bq(
-            ["query", "--use_legacy_sql=false", "--format=none"],
-            stdin=MARGIN_DAILY_VIEW.format(p=PROJECT, ds=DATASET, v=MARGIN_BASIS_VERSION, dpm=MARGIN_DAYS_PER_MONTH),
-        )
-        sys.stderr.write("replaced view margin_daily (basis %s)\n" % MARGIN_BASIS_VERSION)
+    if name == "margin_daily":  # a view: rewritten whenever its definition differs, so it never drifts
+        ddl = MARGIN_DAILY_VIEW.format(p=PROJECT, ds=DATASET, v=MARGIN_BASIS_VERSION, dpm=MARGIN_DAYS_PER_MONTH)
+        live = _view_query("%s:%s.margin_daily" % (PROJECT, DATASET))
+        if live is not None and live.strip() == ddl.split("\nAS\n", 1)[1].strip():
+            # Unchanged: leave it alone so its table-level grants (the TV reader) stay untouched.
+            sys.stderr.write("view margin_daily current (basis %s)\n" % MARGIN_BASIS_VERSION)
+            return
+        bq(["query", "--use_legacy_sql=false", "--format=none"], stdin=ddl)
+        sys.stderr.write("replaced view margin_daily (basis %s); re-check its reader grants\n" % MARGIN_BASIS_VERSION)
         return
     ref = "%s:%s.%s" % (PROJECT, DATASET, name)
     p = subprocess.run(

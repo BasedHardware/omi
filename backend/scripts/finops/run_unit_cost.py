@@ -541,12 +541,20 @@ def spend_only(a, raw, derived, run, run_id, start, end, frontier, t0) -> None:
         loaded = json.loads(p.stdout)
         manifest["bigquery"] = loaded
         (run / "run_manifest.json").write_text(json.dumps(manifest, indent=1))
+    if loaded is not None:
+        # The loader re-prices the Mercury lines with the run rates it just loaded; print those rows.
+        from assemble_spend_daily import read
+
+        rates = read(derived, "mercury_run_rates.json")
+        if rates is not None and artifact["modelled_window"]:
+            window = artifact["modelled_window"]
+            artifact = assemble_spend(raw, derived, min(window), max(window), artifact["frontier"], mercury_rates=rates)
     by_day = {}
     for r in artifact["rows"]:
         d = by_day.setdefault(r["date"], [0.0, 0.0, 0.0])
         d[0] += r["usd"] if r["in_margin_basis"] else 0.0
         d[1] += r["usd"] if r["in_all_in"] else 0.0
-        d[2] += r["usd"] if not (r["in_all_in"] or r["in_margin_basis"]) else 0.0
+        d[2] += r["usd"] if r["basis_class"] == "memo" else 0.0  # a cross-check is never cost
     print("Omi spend ledger %s..%s  (run %s)  %s" % (start, end, run_id, "LOADED" if loaded else "not loaded"))
     for day in daterange(start, end):
         if day in by_day:
