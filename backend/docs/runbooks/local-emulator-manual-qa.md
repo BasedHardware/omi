@@ -126,6 +126,40 @@ print it in the `finish` field. `task-queue.log` has one `delivered` line per fi
 worker failed). A conversation left in progress from before the stack started is picked up by the backend's
 startup reconciliation and finished the same way.
 
+### Paywall and checkout (`local-stripe`)
+
+`make dev-up` starts `local-stripe` (backend port + 6), a Stripe stand-in, and points the backend's Stripe SDK at
+it on loopback. The paywall then shows production's plan sheet: the price IDs are production's committed
+`STRIPE_*_PRICE_ID` values (`backend/deploy/runtime_env/prod.overlay.yaml`), checked against the plan catalog's
+prod ledger, and the backend's own catalog rules choose the plans (Omi Pro, with a 7-day trial for a first-time
+buyer). `make dev-status` prints the `billing:` line.
+
+- **Amounts** live in Stripe and never in the repository. Read production's once (one `GET /v1/prices/<id>`
+  per production price ID, nothing else, no writes) with a Stripe key that can read Prices:
+
+  ```bash
+  read -rs OMI_LOCAL_STRIPE_PRICE_READ_KEY && export OMI_LOCAL_STRIPE_PRICE_READ_KEY  # paste the key; not echoed
+  make dev-stripe-prices; unset OMI_LOCAL_STRIPE_PRICE_READ_KEY
+  ```
+
+  The key goes only into the request's `Authorization` header: it is never printed or written, and no other
+  process gets it (every `make dev-*` wrapper unsets it). The cache, `~/.cache/omi-dev-harness/stripe-prices.json`
+  (`$XDG_CACHE_HOME` or `OMI_LOCAL_STRIPE_PRICE_CACHE` move it), keeps only each price's ID, amount, currency,
+  interval and product name, plus the fetch time. Every checkout and instance on the machine shares it, and a
+  running stack uses it on its next request. Without it, every plan shows **placeholder amounts** (US$0.01 a
+  month, US$0.12 a year), the checkout page says "Prices not fetched", and `make dev-status` prints the fetch
+  command. `OMI_LOCAL_STRIPE_PRICE_BOOK=<file>` (shape `{"plans": {"<plan>": {"month": {"unit_amount": …,
+  "currency": "usd"}}}}`) overrides both.
+- **Checkout** opens the stand-in's page in the app's checkout webview. It shows the trial terms the backend wrote,
+  never asks for a card, and moves no money. **Start trial** creates a trialing subscription and sends the backend
+  a signed `checkout.session.completed`, the event production grants Pro on. The app then shows the user as
+  paid. **Simulate a declined card** changes nothing. **Manage subscription** opens a local portal whose Cancel and
+  Renew buttons send `customer.subscription.updated`.
+- The same flow runs on iOS and Android: the local stack sends no Google Play setup, so Android buys through
+  Stripe here too. To see first run again after a purchase, use another seeded user, or `make dev-reset`.
+- `OMI_LOCAL_STRIPE=off` turns it off (no Stripe, and the paywall shows "Unable to load plans"). Real StoreKit,
+  Play Billing or Stripe test mode need accounts and keys the harness never holds.
+
 ---
 
 <details>
