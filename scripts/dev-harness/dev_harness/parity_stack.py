@@ -130,26 +130,6 @@ def _trust_env(cfg: config.HarnessConfig) -> dict[str, str]:
     }
 
 
-# Homebrew keeps libopus outside dyld's default search path, and the allowlisted
-# child environment drops any path the developer's shell exported. Without it
-# opuslib cannot load, and every Opus listen session (the pendant's codec) ends
-# at "Codec decoder initialization failed".
-_HOMEBREW_LIBRARY_DIRS = (Path("/opt/homebrew/lib"), Path("/usr/local/lib"))
-
-
-def _native_library_env(env: Mapping[str, str] | None = None) -> dict[str, str]:
-    source = os.environ if env is None else env
-    if sys.platform != "darwin":
-        return {}
-    inherited = source.get("DYLD_FALLBACK_LIBRARY_PATH", "").strip()
-    if inherited:
-        return {"DYLD_FALLBACK_LIBRARY_PATH": inherited}
-    for directory in _HOMEBREW_LIBRARY_DIRS:
-        if any(directory.glob("libopus.*")):
-            return {"DYLD_FALLBACK_LIBRARY_PATH": str(directory)}
-    return {}
-
-
 def task_queue_secret(cfg: config.HarnessConfig) -> str:
     """The stack's token secret for local task and scheduler deliveries (created once per state root)."""
     path = cfg.layout.services_dir / "tasks" / "secret"
@@ -186,7 +166,7 @@ def task_queue_env(cfg: config.HarnessConfig) -> dict[str, str]:
 def _store_bindings(cfg: config.HarnessConfig) -> dict[str, str]:
     """Emulators, Redis and the storage folder: the same for every process that touches data."""
     return {
-        **_native_library_env(),
+        **config.native_library_env(),
         "PYTHONUNBUFFERED": "1",
         "ENVIRONMENT": "local-dev-harness",
         "OMI_HARNESS_INSTANCE": cfg.instance,

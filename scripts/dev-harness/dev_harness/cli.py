@@ -20,7 +20,7 @@ import urllib.request
 from pathlib import Path
 from typing import Iterable
 
-from . import config, parity_stack, prod_parity, providers, safety, memory_scenarios
+from . import config, local_stt, parity_stack, prod_parity, providers, safety, memory_scenarios
 
 OWNERSHIP_PREFIX = "omi-dev-harness"
 
@@ -197,6 +197,8 @@ def _service_health(cfg: config.HarnessConfig, service: str) -> tuple[bool, str]
         return _http_ok(f"{cfg.llm_gateway_url}/health")
     if service == "desktop-backend":
         return _http_ok(f"{cfg.desktop_backend_url}/health")
+    if service == local_stt.SERVICE:
+        return _http_ok(f"{local_stt.url(cfg)}/health")
     if service == "pusher" or service in parity_stack.SERVICE_PROCESSES.values():
         url, _headers = parity_stack.health_checks(cfg)[service]
         return _http_ok(str(url))
@@ -471,6 +473,12 @@ def prerequisite_report(cfg: config.HarnessConfig) -> tuple[list[str], list[str]
         warnings.append(
             "PROVIDER_MODE=offline: external-provider credentials are stripped from child processes; local stack shape is preserved."
         )
+    try:
+        local_stt_blocker = local_stt.unavailable(cfg)
+    except safety.SafetyError as exc:
+        local_stt_blocker = str(exc)
+    if local_stt_blocker:
+        missing.append(local_stt_blocker)
     if parity_stack.enabled():
         if cfg.provider_mode == "offline":
             missing.append(
@@ -497,6 +505,8 @@ def print_config(cfg: config.HarnessConfig) -> None:
     print(f"desktop_backend: {cfg.desktop_backend_url}")
     if parity_stack.enabled():
         print(f"profile: {prod_parity.PROD_PARITY} (backend is the edge router; one process per production service)")
+    if line := local_stt.status_line(cfg):
+        print(line)
     if cfg.dev_bind_host != "127.0.0.1":
         print(f"dev_bind_host: {cfg.dev_bind_host} (set via {config.DEV_BIND_HOST_ENV} or {config.APP_DEV_HOST_ENV})")
 
@@ -935,6 +945,18 @@ def _start_app_services(cfg: config.HarnessConfig) -> None:
     if parity_stack.enabled():
         _start_prod_parity_services(cfg)
         return
+    if local_stt.enabled():
+        # Started first: the model loads while the backend boots.
+        _start_process(
+            cfg,
+            local_stt.SERVICE,
+            local_stt.command(cfg),
+            cwd=cfg.repo_root / "backend",
+            log_name=f"{local_stt.SERVICE}.log",
+            port=local_stt.port(cfg),
+            env=local_stt.service_env(cfg),
+            backend_import=True,
+        )
     _start_process(
         cfg,
         "llm-gateway",
@@ -1005,6 +1027,7 @@ _HEALTH_TIMEOUTS: dict[str, float] = {
     "desktop-backend": 60.0,
     "pusher": 120.0,
     "redis": 30.0,
+    local_stt.SERVICE: local_stt.READY_TIMEOUT_S,
 }
 
 
@@ -1033,6 +1056,8 @@ def _wait_health(
     if parity_stack.enabled():
         checks.pop("desktop-backend")  # not part of the production recording path
         checks.update(parity_stack.health_checks(cfg))
+    elif local_stt.enabled():
+        checks[local_stt.SERVICE] = (f"{local_stt.url(cfg)}/health", None)
     pending = dict(checks)
     start = time.time()
     # Per-service deadlines; ``timeout`` overrides the backend deadline only.

@@ -69,6 +69,42 @@ To run the backend with production's service split and settings (batch transcrip
 sweeps) for an end-to-end check with a real phone and pendant: `OMI_HARNESS_PROFILE=prod-parity make dev-up`, see
 [`scripts/dev-harness/PROD_PARITY.md`](../../../scripts/dev-harness/PROD_PARITY.md).
 
+### Live transcripts without API keys (`OMI_LOCAL_STT=parakeet`)
+
+Offline mode alone gives a phone or pendant recording no words: the live chain is pinned to Parakeet and there is
+no Parakeet service to reach. With `OMI_LOCAL_STT=parakeet` the harness also starts `local-stt`, production's
+pinned Parakeet checkpoint (`nvidia/parakeet-tdt-0.6b-v3`, the batch worker's revision) on CPU behind the Parakeet
+service's own routes, and points the backend's existing Parakeet clients at it on loopback. No key, no Hugging
+Face token.
+
+```bash
+# once: the model runtime the prod-parity batch worker also uses (1.6 GB; a few minutes on a cold uv cache)
+uv venv backend/.venv-eval --python 3.11
+uv pip install --python backend/.venv-eval/bin/python -r backend/scripts/diarization_eval/requirements-eval.txt
+
+export PROVIDER_MODE=offline OMI_LOCAL_STT=parakeet   # keep both exported for every make dev-* command
+make dev-up
+make dev-listen-probe                    # LibriSpeech clip through /v4/listen as phone-mic PCM16
+make dev-listen-probe ARGS="--codec opus --language multi"   # as the pendant's Opus, app-default language
+```
+
+- **First start** downloads the 2.5 GB checkpoint into the Hugging Face cache (`~/.cache/huggingface`, or
+  `HF_HOME`; about a minute on a fast link). `make dev-up` waits up to 15 minutes for `local-stt` to report
+  ready. Later starts load it in about 15 s. The process holds about 3.7 GB of memory.
+- **What is real:** live `/v4/listen` text for PCM16 and Opus at 16 kHz, in single- and multi-language mode (the
+  checkpoint's 25 languages are admitted; English is what the probe checks). Recorded audio (offline sync,
+  uploads) goes to the same service instead of the offline stub. On an Apple M4, a 5 s utterance decodes in about
+  0.5 s.
+- **What is not:** a segment arrives after the speaker pauses (0.6 s) or after 15 s of continuous speech, not word
+  by word. Every live segment is `SPEAKER_0`. Language detection (`/v2/language`) answers unavailable. Titles,
+  summaries and memories stay on the offline LLM fake (or your own `OPENAI_API_KEY` with `PROVIDER_MODE=real`).
+  The default stack has no Cloud Tasks or pusher, so a finished recording stays an in-progress conversation that
+  holds its transcript; finalizing it needs the prod-parity stack, which runs production's own STT chain and
+  refuses this switch.
+- `make dev-listen-probe` exits 0 only when the recording's words come back (recall ≥ 0.8 for the fixture);
+  pass `--wav PATH` for your own 16 kHz mono PCM16 file. `make dev-logs` shows `local-stt.log`, one line per
+  utterance.
+
 ---
 
 <details>
