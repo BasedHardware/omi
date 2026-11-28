@@ -1133,17 +1133,20 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     var targets = <Wal>[];
 
     Future<bool> refreshDeviceInventory() async {
-      var confirmed = false;
-      try {
-        confirmed = await _walService.getSyncs().refreshWalsFromDevice(
-                  firmwareVersion: firmwareVersion,
-                ) ==
-            true;
-      } catch (error) {
-        Logger.debug(
-          'Storage clear: device inventory refresh failed: ${error.runtimeType}',
-        );
-      }
+      final confirmed = await _walService
+          .getSyncs()
+          .refreshWalsFromDevice(
+            firmwareVersion: firmwareVersion,
+          )
+          .then<bool>(
+        (refreshed) => refreshed == true,
+        onError: (Object error) {
+          Logger.debug(
+            'Storage clear: device inventory refresh failed: ${error.runtimeType}',
+          );
+          return false;
+        },
+      );
       try {
         await _refreshWals(generation);
       } catch (error) {
