@@ -15833,7 +15833,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get experimentalDesign => 'Kokeellinen ulkoasu';
 
   @override
-  String get experimentalDesignDescription => 'Kokeile Kodin ja keskustelujen uutta ulkoasua ennen julkaisua.';
+  String get experimentalDesignDescription => 'Kokeile uutta ulkoasua ennen julkaisua.';
 
   @override
   String get endConversationShort => 'Lopeta';

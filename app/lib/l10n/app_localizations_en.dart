@@ -15810,7 +15810,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get experimentalDesign => 'Experimental Design';
 
   @override
-  String get experimentalDesignDescription => 'Try the new look for Home and conversations before it is released.';
+  String get experimentalDesignDescription => 'Try the new design before it\'s released.';
 
   @override
   String get endConversationShort => 'End';

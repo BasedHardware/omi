@@ -33,6 +33,7 @@ import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/conversation_task_presence_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/pages/conversations/widgets/live_running_length.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart' show ConversationUntitledRenderedSurface;
@@ -833,15 +834,27 @@ class _ConversationListItemState extends State<ConversationListItem> {
       ConversationTileState.live => Builder(
           key: const ValueKey('conversation_row_status_live'),
           builder: (context) {
-            final duration = _getConversationDuration(context);
-            // Keyed like the meta row's live length: the row's one live length, found the same way.
-            // An untitled live row already reads "Listening" as its title: the line under it says Live.
-            if (awaitsLiveTitle(widget.conversation, title: widget.conversation.structured.title.decodeString)) {
-              return Text([l10n.live, if (duration.isNotEmpty) duration].join(' · '),
-                  key: const Key('conversation_row_live_length'), style: style, maxLines: 1);
+            Widget line(BuildContext context, String duration) {
+              // Keyed like the meta row's live length: the row's one live length, found the same way.
+              // An untitled live row already reads "Listening" as its title: the line under it says Live.
+              if (awaitsLiveTitle(widget.conversation, title: widget.conversation.structured.title.decodeString)) {
+                return Text([l10n.live, if (duration.isNotEmpty) duration].join(' · '),
+                    key: const Key('conversation_row_live_length'),
+                    style: style.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+                    maxLines: 1);
+              }
+              return Text(duration.isEmpty ? l10n.listening : l10n.listeningWithDuration(duration),
+                  key: const Key('conversation_row_live_length'),
+                  style: style.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+                  maxLines: 1);
             }
-            return Text(duration.isEmpty ? l10n.listening : l10n.listeningWithDuration(duration),
-                key: const Key('conversation_row_live_length'), style: style, maxLines: 1);
+
+            // Experimental design: the same running clock as the conversation's page.
+            final startedAt = widget.conversation.startedAt;
+            if (ExperimentalDesign.of(context) && startedAt != null) {
+              return LiveRunningLength(startedAt: startedAt, builder: line);
+            }
+            return line(context, _getConversationDuration(context));
           }),
       ConversationTileState.transcribing => Text(l10n.homeStepTranscribing,
           key: const ValueKey('conversation_row_status_transcribing'), style: style, maxLines: 1),

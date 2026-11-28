@@ -15892,7 +15892,7 @@ class AppLocalizationsTe extends AppLocalizations {
   String get experimentalDesign => 'ప్రయోగాత్మక డిజైన్';
 
   @override
-  String get experimentalDesignDescription => 'విడుదలకు ముందే హోమ్ మరియు సంభాషణల కొత్త రూపాన్ని ప్రయత్నించండి.';
+  String get experimentalDesignDescription => 'విడుదలకు ముందే కొత్త డిజైన్‌ను ప్రయత్నించండి.';
 
   @override
   String get endConversationShort => 'ముగించు';

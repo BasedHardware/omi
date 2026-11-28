@@ -15863,7 +15863,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get experimentalDesign => 'Eksperimentālais dizains';
 
   @override
-  String get experimentalDesignDescription => 'Izmēģiniet sākuma ekrāna un sarunu jauno izskatu pirms tā izlaišanas.';
+  String get experimentalDesignDescription => 'Izmēģiniet jauno dizainu pirms tā izlaišanas.';
 
   @override
   String get endConversationShort => 'Beigt';

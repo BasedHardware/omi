@@ -15839,7 +15839,7 @@ class AppLocalizationsUr extends AppLocalizations {
   String get experimentalDesign => 'تجرباتی ڈیزائن';
 
   @override
-  String get experimentalDesignDescription => 'ریلیز سے پہلے ہوم اور گفتگو کی نئی شکل آزمائیں۔';
+  String get experimentalDesignDescription => 'ریلیز سے پہلے نیا ڈیزائن آزمائیں۔';
 
   @override
   String get endConversationShort => 'ختم';

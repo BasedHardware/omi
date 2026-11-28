@@ -2,6 +2,7 @@
 /// surface it came from (David, 2026-09-24: learn which actions earn their place).
 library;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -19,6 +20,7 @@ import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/folder_provider.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
@@ -128,6 +130,40 @@ void main() {
         {'action': 'share', 'surface': 'top_bar'},
         {'action': 'rename', 'surface': 'overflow'},
       ]);
+      await tester.pumpWidget(const SizedBox());
+    });
+    testWidgets('experimental design, iPhone: the overflow opens the hold menu\'s card under the button',
+        (tester) async {
+      ExperimentalDesign.debugOverride = true;
+      addTearDown(() => ExperimentalDesign.debugOverride = null);
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      await pumpPage(tester);
+
+      final more = find.byKey(const Key('conversation_more'));
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      final card = find.byKey(const Key('glass_button_menu'));
+      expect(card, findsOneWidget);
+      // Under the button, ending on its right edge; Delete is listed last.
+      expect(tester.getTopLeft(card).dy, greaterThan(tester.getBottomLeft(more).dy));
+      expect(tester.getTopRight(card).dx, tester.getTopRight(more).dx);
+      expect(find.descendant(of: card, matching: find.text('Delete')), findsOneWidget);
+
+      // A tap elsewhere closes it and does nothing.
+      await tester.tapAt(const Offset(5, 400));
+      await tester.pumpAndSettle();
+      expect(card, findsNothing);
+
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(of: card, matching: find.text('Rename')));
+      await tester.pumpAndSettle();
+      expect(card, findsNothing);
+      final events = await tester.runAsync(actions);
+      expect(events, [
+        {'action': 'rename', 'surface': 'overflow'},
+      ]);
+      debugDefaultTargetPlatformOverride = null;
       await tester.pumpWidget(const SizedBox());
     });
   });

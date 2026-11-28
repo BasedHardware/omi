@@ -15880,7 +15880,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get experimentalDesign => 'Экспериментальный дизайн';
 
   @override
-  String get experimentalDesignDescription => 'Попробуйте новый вид главного экрана и разговоров до выпуска.';
+  String get experimentalDesignDescription => 'Попробуйте новый дизайн до выпуска.';
 
   @override
   String get endConversationShort => 'Завершить';

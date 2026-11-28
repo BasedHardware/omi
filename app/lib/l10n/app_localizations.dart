@@ -27768,7 +27768,7 @@ abstract class AppLocalizations {
   /// Subtitle for the Experimental Design toggle in Developer Settings
   ///
   /// In en, this message translates to:
-  /// **'Try the new look for Home and conversations before it is released.'**
+  /// **'Try the new design before it\'s released.'**
   String get experimentalDesignDescription;
 
   /// Short label of the button that ends the conversation in progress, in a bar beside Pause and Ask Omi; keep it to one short word

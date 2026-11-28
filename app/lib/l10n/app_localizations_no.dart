@@ -15832,7 +15832,7 @@ class AppLocalizationsNo extends AppLocalizations {
   String get experimentalDesign => 'Eksperimentelt design';
 
   @override
-  String get experimentalDesignDescription => 'Prøv det nye utseendet for Hjem og samtaler før det lanseres.';
+  String get experimentalDesignDescription => 'Prøv det nye designet før det lanseres.';
 
   @override
   String get endConversationShort => 'Avslutt';

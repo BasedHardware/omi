@@ -15818,7 +15818,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String get experimentalDesign => 'Eksperimentelt design';
 
   @override
-  String get experimentalDesignDescription => 'Prøv det nye udseende for Hjem og samtaler, før det udgives.';
+  String get experimentalDesignDescription => 'Prøv det nye design, før det udgives.';
 
   @override
   String get endConversationShort => 'Afslut';

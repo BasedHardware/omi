@@ -4859,7 +4859,7 @@
     "onTheWayDayProcessesOn": "Feldolgozás: {date}",
     "transcriptHoldLineHint": "Tartsd lenyomva a sort, hogy elnevezd a beszélőt.",
     "experimentalDesign": "Kísérleti dizájn",
-    "experimentalDesignDescription": "Próbáld ki a Kezdőlap és a beszélgetések új megjelenését a kiadás előtt.",
+    "experimentalDesignDescription": "Próbáld ki az új dizájnt a kiadás előtt.",
     "endConversationShort": "Befejezés",
     "storageUploadedTitle": "Már feltöltve",
     "storageUploadedSubtitle": "Átírva. A telefonon lévő másolat törlésével semmi nem vész el.",

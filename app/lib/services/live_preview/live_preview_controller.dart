@@ -260,6 +260,11 @@ class LivePreviewController extends ChangeNotifier {
   /// A conversation was ended at [endedAt] (the instant the End request carries): from now on [lines]
   /// holds only words spoken at or after it, split per word.
   void cutAtEnd(DateTime endedAt) {
+    if (_cutHolds > 0) {
+      final held = _heldCut;
+      if (held == null || endedAt.isAfter(held)) _heldCut = endedAt;
+      return;
+    }
     final cut = _cutAt;
     if (cut != null && !endedAt.isAfter(cut)) return;
     _cutAt = endedAt;
@@ -267,6 +272,25 @@ class LivePreviewController extends ChangeNotifier {
     if (_endCuts.length > _maxEndCuts) _endCuts.removeRange(0, _endCuts.length - _maxEndCuts);
     _merged = null;
     notifyListeners();
+  }
+
+  // Experimental design: a page that is ending its conversation keeps its words until it has closed.
+  int _cutHolds = 0;
+  DateTime? _heldCut;
+
+  /// The page whose End was tapped keeps showing the words it shows: a cut that arrives while it holds
+  /// waits for the returned release (the page closing, or its End failing). Releasing twice is safe.
+  VoidCallback holdEndCut() {
+    _cutHolds++;
+    var released = false;
+    return () {
+      if (released) return;
+      released = true;
+      if (--_cutHolds > 0) return;
+      final held = _heldCut;
+      _heldCut = null;
+      if (held != null) cutAtEnd(held);
+    };
   }
 
   // Vendor stream lines (display only, never stored), kept apart from the phone's own.
@@ -459,6 +483,7 @@ class LivePreviewController extends ChangeNotifier {
     _unansweredSince = null;
     _unansweredWords = 0;
     _cutAt = null;
+    _heldCut = null;
     _endCuts.clear();
     _heard.clear();
     _lastSettleAt = null;
