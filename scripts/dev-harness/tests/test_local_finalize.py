@@ -265,6 +265,28 @@ def test_finish_end_posts_the_apps_end_and_waits_for_the_summary(monkeypatch) ->
     assert ("POST", "/v1/conversations") in calls
 
 
+def test_a_discarded_conversation_stops_the_wait_and_says_why(monkeypatch) -> None:
+    """A real model may discard a short clip; the probe fails at once with the reason, not after the deadline."""
+    row = {"id": "c1", "status": "completed", "discarded": True, "structured": {"title": "", "overview": ""}}
+    reads: list[int] = []
+
+    def api(_backend, _uid, path, *, method="GET", body=None):
+        if method == "POST":
+            return 200, {"conversation": {"id": "c1", "status": "processing"}}
+        reads.append(1)
+        return 200, row
+
+    monkeypatch.setattr(listen_probe, "api", api)
+    monkeypatch.setattr(listen_probe.time, "sleep", lambda _s: pytest.fail("must not wait for a discarded row"))
+
+    result = listen_probe.finish_conversation("http://127.0.0.1:8000", "alice", "end", [], "c1", 120)
+
+    assert result["finished"] is False
+    assert result["conversation"]["discarded"] is True
+    assert "discarded" in result["reason"] and "--wav" in result["reason"]
+    assert len(reads) == 1
+
+
 def test_finish_silence_does_not_end_it_and_reports_a_missing_conversation(monkeypatch) -> None:
     monkeypatch.setattr(listen_probe, "api", lambda *_a, **_k: (200, []))
     result = listen_probe.finish_conversation("http://127.0.0.1:8000", "alice", "silence", [{"id": "s"}], None, 1)

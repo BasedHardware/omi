@@ -410,6 +410,28 @@ def _required_credentials() -> tuple[str, ...] | None:
     return prod_parity.REQUIRED_CREDENTIALS if parity_stack.enabled() else None
 
 
+def _live_stt_unconfigured(cfg: config.HarnessConfig) -> str | None:
+    """Real mode's live chain: local Parakeet, or the backend's default chain, which lists Soniox.
+
+    Offline pins a keyless chain and prod-parity requires its own vendors, so
+    only the default real stack can reach the backend's startup refusal
+    (``validate_streaming_stt_env``: Soniox listed, no key).
+    """
+    if cfg.provider_mode == "offline" or parity_stack.enabled():
+        return None
+    try:
+        if local_stt.enabled():
+            return None
+    except safety.SafetyError:
+        return None  # local_stt.unavailable already reported the bad value
+    if config.preflight_env(cfg).get("SONIOX_API_KEY", "").strip():
+        return None
+    return (
+        "live speech-to-text: export OMI_LOCAL_STT=parakeet (local Parakeet, no key) or set SONIOX_API_KEY "
+        "in backend/.env.local-dev (the backend refuses to start with Soniox in its chain and no key)"
+    )
+
+
 def prerequisite_report(cfg: config.HarnessConfig) -> tuple[list[str], list[str]]:
     missing: list[str] = []
     warnings: list[str] = []
@@ -483,6 +505,8 @@ def prerequisite_report(cfg: config.HarnessConfig) -> tuple[list[str], list[str]
         local_stt_blocker = str(exc)
     if local_stt_blocker:
         missing.append(local_stt_blocker)
+    if stt_blocker := _live_stt_unconfigured(cfg):
+        missing.append(stt_blocker)
     if parity_stack.enabled():
         if cfg.provider_mode == "offline":
             missing.append(
