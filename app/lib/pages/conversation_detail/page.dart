@@ -1415,7 +1415,9 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
           !identical(capture.livePreview, preview) ||
           !capture.liveWordsShown ||
           !preview.admitted ||
-          !capture.pendantCaptureVerified) {
+          // Reliability experiment live_words_cascade: live words outlast a pendant link that is being
+          // verified again, as they outlast everything but stored text covering them.
+          !(capture.pendantCaptureVerified || LivePreviewController.cascadeEnabled())) {
         return false;
       }
       final current = _providerInitialized ? _detailProvider.conversationOrNull : widget.conversation;

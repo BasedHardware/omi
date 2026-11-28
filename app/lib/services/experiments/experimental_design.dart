@@ -22,7 +22,9 @@ import 'package:omi/utils/analytics/analytics_manager.dart';
 ///   selected with the system's text selection; a place with no name shows no map;
 /// - a conversation in progress has one page, whether or not the server has made it yet: the live
 ///   page draws the conversation page's layout (Summary and Transcript) and becomes the
-///   conversation's page in place once the server lists it (`LiveEpisodePage`).
+///   conversation's page in place once the server lists it (`LiveEpisodePage`);
+/// - live words (text shown before the stored transcript has it) are drawn as lines of the saved
+///   transcript: the time, then the words in the transcript's own type, with no heading over them.
 ///
 /// On for a person who turns it on in Developer Settings, and for an account the Omi flag
 /// [enabledFlag] admits. Lifecycle: rollout; default off; off while the flag is unknown.

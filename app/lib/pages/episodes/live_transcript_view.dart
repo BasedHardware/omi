@@ -765,7 +765,10 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
   bool _showsLivePreview(CaptureProvider provider) {
     final preview = provider.livePreview;
     if (preview == null || !provider.liveWordsShown || !preview.admitted) return false;
-    if (!provider.pendantCaptureVerified || provider.photos.isNotEmpty) return false;
+    // Reliability experiment live_words_cascade: words already heard stay on the page while the
+    // pendant's link is being verified again ("Connecting…"); only the status line changes.
+    final keptThroughConnecting = LivePreviewController.cascadeEnabled() && preview.lines.isNotEmpty;
+    if (!(provider.pendantCaptureVerified || keptThroughConnecting) || provider.photos.isNotEmpty) return false;
     return provider.segments.isEmpty || preview.phase != LivePreviewPhase.unavailable;
   }
 
@@ -1129,12 +1132,14 @@ class LivePreviewTail extends StatefulWidget {
 
 class _LivePreviewTailState extends State<LivePreviewTail> {
   final _rows = <String, ({String text, bool isFinal, bool first, Widget widget})>{};
+  bool _savedLayout = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     // Register the theme dependency so cached line colours follow palette changes.
     Theme.of(context);
+    _savedLayout = ExperimentalDesign.of(context);
     _rows.clear();
   }
 
@@ -1149,7 +1154,16 @@ class _LivePreviewTailState extends State<LivePreviewTail> {
     }
   }
 
-  Widget _line(LivePreviewLine line, bool first) {
+  Widget _line(LivePreviewLine line, bool first, [LivePreviewLine? previous]) {
+    // Experimental design: the saved transcript's own line layout, with no heading over the lines.
+    if (_savedLayout) {
+      return LiveWordsSavedLine(
+        key: ValueKey('live_preview_tail_${line.id}'),
+        line: line,
+        horizontalInset: widget.horizontalInset,
+        showTime: LiveWordsSavedLine.startsMinute(line, previous),
+      );
+    }
     final cached = _rows[line.id];
     if (cached != null && cached.text == line.text && cached.isFinal == line.isFinal && cached.first == first) {
       return cached.widget;
@@ -1180,8 +1194,8 @@ class _LivePreviewTailState extends State<LivePreviewTail> {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (widget.catchUp case final catchUp?) catchUp(context),
-            if (lines.isNotEmpty && widget.showHeading) const LivePreviewDivider(),
-            for (var i = 0; i < lines.length; i++) _line(lines[i], i == 0),
+            if (lines.isNotEmpty && widget.showHeading && !_savedLayout) const LivePreviewDivider(),
+            for (var i = 0; i < lines.length; i++) _line(lines[i], i == 0, i > 0 ? lines[i - 1] : null),
             if (widget.includeBottomInset) SizedBox(height: MediaQuery.paddingOf(context).bottom + 84),
           ],
         );

@@ -38,6 +38,7 @@ import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/enums.dart';
 import 'package:omi/utils/reliability_experiments.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 
 // Nik, 2026-11-18 (TestFlight 1.0.593, pendant, v3): Finish on the live page did nothing and went
 // back to the list; the conversation showed up 4 minutes later. A batch pendant's page shows only
@@ -536,6 +537,32 @@ void main() {
 
     expect(harness.capture.finishes, 0, reason: 'nothing was heard since; the new recording is empty');
     expect(page?.recordingId, 'rec-closed');
+    expect(harness.home.selectedIndex, HomeProvider.homeTab);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('experimental design: Finish closes the live page and returns to Home instead of opening a page',
+      (tester) async {
+    ExperimentalDesign.debugOverride = true;
+    addTearDown(() => ExperimentalDesign.debugOverride = null);
+    final harness = await _pump(
+      tester,
+      _Capture(
+        preview: _Preview(const [_line], 4),
+        closed: (
+          id: 'rec-closed',
+          at: DateTime.now().subtract(const Duration(seconds: 3)),
+          previewWords: 4,
+          previewSession: 1,
+        ),
+      ),
+    );
+
+    final page = await _finishAndCapturePushed(tester, harness.capture);
+
+    expect(page, isNull, reason: 'no page slides in over the live one');
+    await tester.pumpAndSettle();
+    expect(find.byType(LiveEpisodePage), findsNothing);
     expect(harness.home.selectedIndex, HomeProvider.homeTab);
     await tester.pumpWidget(const SizedBox());
   });

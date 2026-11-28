@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_preview_engine.dart';
 import 'package:omi/ui/ui.dart';
@@ -89,6 +90,13 @@ class _LinesState extends State<_Lines> {
       itemCount: lines.length,
       itemBuilder: (context, index) {
         final line = lines[index];
+        if (ExperimentalDesign.of(context)) {
+          return LiveWordsSavedLine(
+            key: ValueKey('live_preview_line_${line.id}'),
+            line: line,
+            showTime: LiveWordsSavedLine.startsMinute(line, index > 0 ? lines[index - 1] : null),
+          );
+        }
         return Padding(
           key: ValueKey('live_preview_line_${line.id}'),
           padding: const EdgeInsets.only(bottom: OmiSpacing.sm),
@@ -172,6 +180,67 @@ class _NoEngine extends StatelessWidget {
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Experimental design: a line of live words drawn as a line of a saved conversation's transcript
+/// (`TranscriptWidget`'s detail line): when it was said in the 13 pt tertiary label, then the words
+/// at 17 pt on a 1.5 line in 80 % ink, 20 between lines. Live words carry no speaker, so the label
+/// is the time alone, shown where the minute changes (a saved line likewise labels only the start
+/// of a turn). Words the recogniser may still revise stay in the tertiary ink.
+class LiveWordsSavedLine extends StatelessWidget {
+  const LiveWordsSavedLine({super.key, required this.line, this.horizontalInset = 0, this.showTime = true});
+
+  final LivePreviewLine line;
+  final double horizontalInset;
+  final bool showTime;
+
+  /// Whether [line] begins a new clock minute after [previous] (or is the first line).
+  static bool startsMinute(LivePreviewLine line, LivePreviewLine? previous) {
+    final at = line.startedAt?.toLocal();
+    final before = previous?.startedAt?.toLocal();
+    if (at == null) return false;
+    if (before == null) return true;
+    return at.minute != before.minute || at.difference(before).inMinutes.abs() >= 1;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final startedAt = line.startedAt;
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: horizontalInset, vertical: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (startedAt != null && showTime) ...[
+            Text(
+              OmiDateFormat.of(context).time(startedAt.toLocal()),
+              style: OmiType.footnote.copyWith(
+                color: OmiColors.textTertiary,
+                fontWeight: FontWeight.w400,
+                height: 1.3,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            const SizedBox(height: 3),
+          ],
+          // As the saved line's words are drawn (`TranscriptWidget._buildSegmentText`): a bare RichText,
+          // which does not follow the system text size, so both kinds of line stay the same size.
+          RichText(
+            textAlign: TextAlign.left,
+            text: TextSpan(
+              text: line.text,
+              style: OmiType.body.copyWith(
+                color: line.isFinal ? OmiColors.textPrimary.withValues(alpha: 0.8) : OmiColors.textTertiary,
+                letterSpacing: 0.0,
+                height: 1.5,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
