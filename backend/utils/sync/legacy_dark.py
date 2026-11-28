@@ -44,11 +44,6 @@ LEGACY_TRANSCRIPTION_QUEUES = ('sync-jobs', 'sync-backfill', 'sync-backfill-fres
 # this module stays importable without a Firestore client.
 CLAIM_STALE_SECONDS = 2 * 24 * 60 * 60
 DARK_RETRY_AFTER_SECONDS = 60
-# A legacy job is created only on a mode read at most this old; an older read is
-# taken again first. With the 30s ramp cache that bounds how long after a flip a
-# stale 'on' can still create a legacy job, which is what final_pass_rehome's
-# flip grace relies on (it must exceed this plus the cache TTL).
-ADMISSION_REVALIDATE_SECONDS = 60
 
 
 class LegacySyncMode(StrEnum):
@@ -125,11 +120,6 @@ OMI_LEGACY_SYNC_MODE = Gauge(
     'Legacy sync mode last served by this process (1 for the active mode)',
     ['mode'],
 )
-OMI_LEGACY_SYNC_MODE_READ_TOTAL = Counter(
-    'omi_legacy_sync_mode_read_total',
-    'Legacy sync mode reads that fell back to on, by bounded source',
-    ['source'],
-)
 
 
 def _label(value: object, enum: type[StrEnum]) -> str:
@@ -187,16 +177,6 @@ def mode_age_seconds(now: Optional[datetime] = None) -> Optional[float]:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return ((now or datetime.now(timezone.utc)) - parsed).total_seconds()
-
-
-def sequencer_registration_allowed(mode: Optional[LegacySyncMode] = None, *, uid: str | None = None) -> bool:
-    """New sequencer owners and the pre-sequencer migration branch exist only in ``on``."""
-    return (mode or current_mode(uid)) is LegacySyncMode.ON
-
-
-def sequencer_dispatch_allowed(mode: Optional[LegacySyncMode] = None, *, uid: str | None = None) -> bool:
-    """``draining`` still dispatches accepted ``sync_backfill_pending`` entries; ``dark`` does not."""
-    return (mode or current_mode(uid)) is not LegacySyncMode.DARK
 
 
 def record_legacy_admission(reason: LegacyAdmissionReason | str, mode: Optional[LegacySyncMode] = None) -> None:
@@ -444,12 +424,6 @@ def admission_refused_response() -> JSONResponse:
             'poll_after_ms': DARK_RETRY_AFTER_SECONDS * 1000,
         },
     )
-
-
-def sequencer_dark_response() -> JSONResponse:
-    """``dark`` sweep and wake: consumed (200) without claiming (h, Sequencer column)."""
-    record_dark_ack(LegacyDarkReason.SEQUENCER_DARK)
-    return JSONResponse(status_code=200, content={'status': 'legacy_dark', 'outcomes': {'legacy_dark': 1}})
 
 
 # --- Drain census (h, ``dark`` entry precondition and soak checks 2, 3, 5) ---

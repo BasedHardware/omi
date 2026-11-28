@@ -1,6 +1,6 @@
 # Request-lifetime producer inventory
 
-Static source inventory for the shared app and sync-reachable producers, 2026-10-04. Conditional calls are not proof of live execution. This is a conservative safety inventory; normal awaited child work and request-owned heartbeats remain distinct from fire-and-forget effects. The shared app registers other routers too: existing blockers suffice to reject request billing, and a future switch requires a full service-role boundary audit.
+Static source inventory for the shared app and sync-reachable producers, 2026-10-04. Since then the legacy sync pipeline (`utils/sync/pipeline.py`, the sequencer lease and the person voice-learning retry producer) has been deleted (plan C C9-C11); rows naming them are historical. Conditional calls are not proof of live execution. This is a conservative safety inventory; normal awaited child work and request-owned heartbeats remain distinct from fire-and-forget effects. The shared app registers other routers too: existing blockers suffice to reject request billing, and a future switch requires a full service-role boundary audit.
 
 | Source | Enclosing function | Producer | Target |
 | --- | --- | --- | --- |

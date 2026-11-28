@@ -27,7 +27,6 @@ from utils.batch_pipeline.intake_outcome import (
     INTAKE_OUTCOMES,
     OUTCOMES,
     IntakeRouteEvidence,
-    legacy_landing_outcome,
     record_upload_outcome,
 )
 from utils.batch_pipeline.live_upload import RecordUploadRoute
@@ -139,19 +138,6 @@ def test_closed_outcome_set_folds_unknown_labels():
     before = INTAKE_OUTCOMES.labels(outcome='unknown')._value.get()
     record_upload_outcome('legacy_owner')  # A durable owner is not a fresh decision.
     assert INTAKE_OUTCOMES.labels(outcome='unknown')._value.get() == before + 1
-
-
-def test_legacy_landing_priority_and_residual():
-    both = IntakeRouteEvidence(heavy_owner_excluded=True, language_excluded=True)
-    assert legacy_landing_outcome(both, candidate_batch_enabled=True) == 'heavy_excluded'
-    language = IntakeRouteEvidence(language_excluded=True)
-    assert legacy_landing_outcome(language, candidate_batch_enabled=False) == 'language_excluded'
-    assert legacy_landing_outcome(IntakeRouteEvidence(), candidate_batch_enabled=False) == 'not_cohort'
-    assert legacy_landing_outcome(IntakeRouteEvidence(), candidate_batch_enabled=True) is None
-    # Luna r2 P1: a final-pass owner follow is not a fresh decision on either landing,
-    # even when the ramp marked a heavy exclusion before the session resolved.
-    followed = IntakeRouteEvidence(heavy_owner_excluded=True, final_pass_owner_followed=True)
-    assert legacy_landing_outcome(followed, candidate_batch_enabled=True) is None
 
 
 # --- evidence provenance -------------------------------------------------------------------------
@@ -332,7 +318,6 @@ async def test_session_resolved_final_pass_owner_marks_the_follow(monkeypatch):
     )
     assert response is RecordUploadRoute.LEGACY
     assert evidence.final_pass_owner_followed
-    assert legacy_landing_outcome(evidence, candidate_batch_enabled=True) is None
 
 
 # --- one counter branch per upload outcome, through the real router ------------------------------

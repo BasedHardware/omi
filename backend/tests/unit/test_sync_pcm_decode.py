@@ -108,7 +108,6 @@ _ensure_attrs(
         'finalize_sync_job',
         'mark_job_completed',
         'mark_job_failed',
-        'mark_job_queued_for_retry',
         'try_acquire_job_run_lock',
         'release_job_run_lock',
         'add_processed_segment',

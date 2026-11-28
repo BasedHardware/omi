@@ -761,7 +761,6 @@ class TestProcessSegmentReal:
         fakes['utils.stt.owner_profile'].load_owner_embedding = MagicMock(return_value=None)
         fakes['utils.stt.owner_profile'].validated_embedding = MagicMock(return_value=None)
         fakes['database.auth'].get_user_name = MagicMock(return_value='User')
-        fakes['utils.speaker_learning_jobs'].schedule_person_voice_learning_retries = MagicMock()
         _mock_conv_db = fakes['database.conversations']
         _mock_conv_db.get_closest_conversation_to_timestamps = MagicMock()
         _mock_conv_db.update_conversation_segments = MagicMock()
@@ -813,7 +812,6 @@ class TestProcessSegmentReal:
         fakes['database.sync_dead_letters'].confirm_dead_letter = MagicMock()
         fakes['database.sync_dead_letters'].dead_letter_failure_code = MagicMock(return_value='unknown')
         fakes['database.sync_ledger'].bind_sync_content_run_token = MagicMock()
-        fakes['database.sync_ledger'].checkpoint_sync_content_partial_result = MagicMock()
         fakes['database.sync_ledger'].checkpoint_and_mark_sync_segment = MagicMock(return_value='marked')
         fakes['database.sync_ledger'].SEGMENT_ALREADY_PROCESSED = 'already_processed'
         fakes['database.sync_ledger'].SEGMENT_FOREIGN_OWNER = 'foreign_owner'

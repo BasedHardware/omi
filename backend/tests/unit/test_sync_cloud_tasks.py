@@ -412,7 +412,6 @@ class TestFencedJobMutations:
                 job_id, 'owner-a', {'total_segments': 1, 'failed_segments': 1}, now=105.0
             ),
             lambda: sync_jobs.fenced_mark_job_failed(job_id, 'owner-a', 'old worker failed', now=106.0),
-            lambda: sync_jobs.fenced_mark_job_queued_for_retry(job_id, 'owner-a', 2, 'retry', now=107.0),
             lambda: sync_jobs.add_processed_segment_if_run_owner(job_id, 'owner-a', 'syncing/u/job-1/seg_1.wav'),
         )
         for index, mutate in enumerate(stale_mutations):
@@ -454,7 +453,7 @@ class TestFencedJobMutations:
         assert converged.applied is True
         assert converged.job['status'] == 'completed'
 
-    def test_fenced_failed_and_queued_retry_primitives_publish_while_owner_matches(self):
+    def test_fenced_failed_primitive_publishes_while_owner_matches(self):
         redis_client = fakeredis.FakeRedis()
         sync_jobs, _ = _load_sync_jobs(redis_client)
         _seed_fenced_job(
@@ -486,25 +485,6 @@ class TestFencedJobMutations:
             'updated_at': 200.0,
         }
         assert redis_client.ttl('sync_job:failed-job') >= sync_jobs.JOB_TTL_SECONDS - 1
-
-        _seed_fenced_job(
-            redis_client,
-            sync_jobs,
-            'retry-job',
-            {'job_id': 'retry-job', 'status': 'processing'},
-            owner='owner-a',
-            ttl_seconds=6_543,
-        )
-        queued = sync_jobs.fenced_mark_job_queued_for_retry('retry-job', 'owner-a', 2, 'temporary outage', now=201.0)
-        assert queued.applied is True
-        assert queued.job == {
-            'job_id': 'retry-job',
-            'status': 'queued',
-            'attempt': 2,
-            'last_error': 'temporary outage',
-            'updated_at': 201.0,
-        }
-        assert redis_client.ttl('sync_job:retry-job') >= sync_jobs.JOB_TTL_SECONDS - 1
 
     def test_fenced_update_reports_missing_owner_and_missing_job_without_writing(self):
         redis_client = fakeredis.FakeRedis()
@@ -591,11 +571,9 @@ class TestLegacyJobMutations:
             {'failed_segments': 0, 'total_segments': 2, 'errors': [], 'outcome': 'success'},
         )
         late_processing = sync_jobs.mark_job_processing(job_id)
-        late_retry = sync_jobs.mark_job_queued_for_retry(job_id, 2, 'old worker retry')
 
         assert late_completed is None
         assert late_processing is None
-        assert late_retry is None
         assert redis_client.get(f'{sync_jobs.JOB_KEY_PREFIX}{job_id}') == terminal_json
         assert sync_jobs.get_sync_job(job_id)['status'] == 'partial_failure'
 
@@ -711,17 +689,6 @@ class TestFinalizationDiagnostics:
 
 
 class TestRetryPrimitives:
-    def test_mark_job_queued_for_retry_resets_status(self):
-        import json
-
-        sync_jobs, mock_redis = _load_sync_jobs()
-        mock_redis.get.return_value = json.dumps({'job_id': 'job-1', 'status': 'processing'})
-        sync_jobs.mark_job_queued_for_retry('job-1', attempt=2, error='boom')
-        written = json.loads(mock_redis.eval.call_args.args[4])
-        assert written['status'] == 'queued'
-        assert written['attempt'] == 2
-        assert written['last_error'] == 'boom'
-
     def test_terminal_statuses(self):
         sync_jobs, _ = _load_sync_jobs()
         assert set(sync_jobs.TERMINAL_STATUSES) == {'completed', 'partial_failure', 'failed'}
@@ -1157,7 +1124,6 @@ def _load_sync_router_for_fast_path():
     mock_sync_jobs.sync_job_uses_ledger_fence = MagicMock(
         side_effect=lambda job: bool(job and job.get('ledger_fence_mode') == SyncLedgerFenceMode.ACTIVE.value)
     )
-    mock_sync_jobs.mark_job_queued_for_retry = MagicMock()
     mock_sync_jobs.try_acquire_job_run_lock = MagicMock(return_value='legacy-lock-token')
     mock_sync_jobs.RUN_LOCK_TTL_SECONDS = 1800
     mock_sync_jobs.STALE_THRESHOLD_SECONDS = 600

@@ -2861,7 +2861,6 @@ FIELD_SITES = {
             ('completed_at', 'error', 'failure_stage', 'reason_code', 'retry_after', 'status'),
         ),
         ('fenced_mark_job_processing', 'status', "'processing'", ('deferred_until', 'started_at', 'status')),
-        ('fenced_mark_job_queued_for_retry', 'status', "'queued'", ('attempt', 'last_error', 'status')),
         (
             'mark_job_failed',
             'status',
@@ -2869,7 +2868,6 @@ FIELD_SITES = {
             ('completed_at', 'error', 'failure_stage', 'reason_code', 'retry_after', 'status'),
         ),
         ('mark_job_processing', 'status', "'processing'", ('deferred_until', 'started_at', 'status')),
-        ('mark_job_queued_for_retry', 'status', "'queued'", ('attempt', 'last_error', 'status')),
     ],
     'database/sync_ledger.py': [
         (
@@ -4727,7 +4725,6 @@ FIELD_SITES = {
             "'completed'",
             ('job_id', 'lane', 'poll_after_ms', 'status', 'total_files', 'total_segments'),
         ),
-        ('sequencer_dark_response', 'status', "'legacy_dark'", ('outcomes', 'status')),
     ],
     'utils/sync/playback.py': [
         (

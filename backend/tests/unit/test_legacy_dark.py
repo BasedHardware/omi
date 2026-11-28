@@ -39,8 +39,6 @@ def test_served_mode_is_always_dark_after_deletion(monkeypatch, raw):
     assert legacy_dark.current_mode() is DARK
     assert legacy_dark.current_mode('synthetic-uid') is DARK
     assert not legacy_dark.legacy_admission_allowed()
-    assert not legacy_dark.sequencer_registration_allowed()
-    assert not legacy_dark.sequencer_dispatch_allowed()
     values = {m.value: legacy_dark.OMI_LEGACY_SYNC_MODE.labels(mode=m.value)._value.get() for m in LegacySyncMode}
     assert values == {'on': 0, 'draining': 0, 'dark': 1}
 
@@ -183,8 +181,6 @@ def test_refusal_and_sequencer_responses_are_not_5xx():
     assert body['job_id'] is None
     assert int(refused.headers['retry-after']) == legacy_dark.DARK_RETRY_AFTER_SECONDS
     assert body['poll_after_ms'] == legacy_dark.DARK_RETRY_AFTER_SECONDS * 1000
-    swept = legacy_dark.sequencer_dark_response()
-    assert swept.status_code == 200 and json.loads(swept.body)['status'] == 'legacy_dark'
 
 
 def census(at, **overrides):

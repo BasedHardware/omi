@@ -1026,7 +1026,6 @@ class TestAsyncCoordinatorBehavioral:
         mock_sync_jobs.sync_job_uses_ledger_fence = MagicMock(
             side_effect=lambda job: bool(job and job.get('ledger_fence_mode') == SyncLedgerFenceMode.ACTIVE.value)
         )
-        mock_sync_jobs.mark_job_queued_for_retry = MagicMock()
         mock_sync_jobs.try_acquire_job_run_lock = MagicMock(return_value='legacy-lock-token')
         mock_sync_jobs.RUN_LOCK_HEARTBEAT_SECONDS = 300
         mock_sync_jobs.RUN_LOCK_TTL_SECONDS = 1800

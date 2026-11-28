@@ -105,37 +105,12 @@ def test_metadata_reads_are_bounded_projected_and_stage_qualified():
     query.stream.return_value = []
     query.document.return_value.get.return_value.to_dict.return_value = {}
     assert batch_ramp.read_owner_load('synthetic-owner', firestore_client=client, stage='dev', now=100000)['complete']
-    assert [call.args[0] for call in client.collection.call_args_list] == [
-        'batch_pipeline_dev_jobs',
-        'sync_backfill_pending_dev',
-        'sync_backfill_sequencer_dev',
-    ]
+    # Legacy sync is deleted: only open batch units are read, never the retired legacy collections.
+    assert [call.args[0] for call in client.collection.call_args_list] == ['batch_pipeline_dev_jobs']
     assert all(call.args == (ramp.READ_LIMIT,) for call in query.limit.call_args_list)
-    assert query.select.call_count == 2
+    assert query.select.call_count == 1
     with pytest.raises(ValueError):
         batch_ramp.read_owner_load('synthetic-owner', firestore_client=client, stage='prod-typo')
-
-
-@pytest.mark.parametrize('waiting', [False, True])
-def test_active_legacy_long_job_remains_heavy_after_dispatch_and_is_not_double_counted(waiting):
-    payload = {'audio_start_seconds': 0, 'audio_end_seconds': 72000}
-    client = Mock()
-    query = client.collection.return_value
-    query.where.return_value = query
-    query.select.return_value = query
-    query.limit.return_value = query
-    query.stream.side_effect = [
-        [],
-        [SimpleNamespace(to_dict=lambda: {'job_id': 'job', 'payload': payload})] if waiting else [],
-    ]
-    query.document.return_value.get.return_value.to_dict.return_value = {
-        'active_job_id': 'job',
-        'active_payload': payload,
-    }
-    load = batch_ramp.read_owner_load('synthetic-owner', firestore_client=client, stage='prod', now=100000)
-    assert load['open_backlog'] == 1
-    assert load['recording_seconds'] == 72000
-    assert ramp.exclusion_reason(load) == 'recording_hours'
 
 
 @pytest.mark.asyncio
@@ -210,16 +185,13 @@ def fresh_exclusion_memo():
     batch_ramp._exclusions.clear()
 
 
-def load_client(job_rows, pending_rows=()):
+def load_client(job_rows):
     client = Mock()
     query = client.collection.return_value
     query.where.return_value = query
     query.select.return_value = query
     query.limit.return_value = query
-    query.stream.side_effect = lambda: iter(
-        SimpleNamespace(to_dict=lambda row=row: row)
-        for row in (job_rows if query.stream.call_count % 2 else pending_rows)
-    )
+    query.stream.side_effect = lambda: iter(SimpleNamespace(to_dict=lambda row=row: row) for row in job_rows)
     query.document.return_value.get.return_value.to_dict.return_value = {}
     return client
 
@@ -238,14 +210,12 @@ def test_light_owner_is_never_memoized_and_growing_backlog_is_fresh():
     jobs.extend(rows(20))
     assert batch_ramp.read_owner_load('owner', **kwargs) is None
     assert ramp.exclusion_reason(None) == 'load_unavailable'
-    assert client.collection.return_value.stream.call_count == 4
+    assert client.collection.return_value.stream.call_count == 2
 
 
-@pytest.mark.parametrize('saturated', ['jobs', 'pending'])
-def test_saturated_reads_cannot_certify_light_owner_even_from_memo(saturated):
-    jobs = rows(ramp.READ_LIMIT, client_status='completed') if saturated == 'jobs' else []
-    pending = [{}] * ramp.READ_LIMIT if saturated == 'pending' else []
-    client = load_client(jobs, pending)
+def test_saturated_reads_cannot_certify_light_owner_even_from_memo():
+    jobs = rows(ramp.READ_LIMIT, client_status='completed')
+    client = load_client(jobs)
     kwargs = dict(firestore_client=client, stage='dev', now=100000)
     load = batch_ramp.read_owner_load('owner', **kwargs)
     assert load['complete'] is False
@@ -267,7 +237,7 @@ def test_exclusion_memo_has_fixed_60_second_expiry_and_rechecks_drained_owner(mo
     assert batch_ramp.read_owner_load('owner', **kwargs) is None
     instant = 70.0
     assert ramp.exclusion_reason(batch_ramp.read_owner_load('owner', **kwargs)) is None
-    assert client.collection.return_value.stream.call_count == 4
+    assert client.collection.return_value.stream.call_count == 2
 
 
 def test_exclusion_memo_is_bounded_and_scoped_to_owner_stage_and_client(monkeypatch):
@@ -293,4 +263,4 @@ def test_incoming_audio_is_counted_fresh_and_does_not_memoize_owner():
         == 'recording_hours'
     )
     assert ramp.exclusion_reason(batch_ramp.read_owner_load('owner', **kwargs)) is None
-    assert client.collection.return_value.stream.call_count == 4
+    assert client.collection.return_value.stream.call_count == 2

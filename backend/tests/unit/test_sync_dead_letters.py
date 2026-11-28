@@ -165,49 +165,6 @@ def test_confirm_missing_doc_returns_none(firestore, capsys):
     assert capsys.readouterr().out == ''
 
 
-def test_ensure_confirms_pending_and_self_heals_missing(firestore, capsys):
-    confirmed = ledger.ensure_dead_letter_confirmed(
-        'job-9', uid='u1', failure_code='empty_structured_guard', firestore_client=firestore
-    )
-    assert confirmed['status'] == 'dead_letter'
-    doc = firestore.doc('job-9')
-    assert doc['attempt_count'] == 1
-    assert 'sync_backfill_dead_letter' in capsys.readouterr().out
-
-
-def test_ensure_bounds_raw_failure_code_when_recreating(firestore):
-    confirmed = ledger.ensure_dead_letter_confirmed(
-        'job-10', uid='u1', failure_code='sync_decode_failed', firestore_client=firestore
-    )
-    assert confirmed['failure_code'] == 'unknown'
-    assert firestore.doc('job-10')['failure_code'] == 'unknown'
-
-
-def test_ensure_keeps_known_failure_code_when_recreating(firestore):
-    confirmed = ledger.ensure_dead_letter_confirmed(
-        'job-11', uid='u1', failure_code='stt_failed', firestore_client=firestore
-    )
-    assert confirmed['failure_code'] == 'stt_failed'
-    assert firestore.doc('job-11')['failure_code'] == 'stt_failed'
-
-
-def test_ensure_missing_doc_without_uid_fails_closed(firestore):
-    with pytest.raises(RuntimeError):
-        ledger.ensure_dead_letter_confirmed('job-x', firestore_client=firestore)
-
-    assert firestore.doc('job-x') is None
-
-
-def test_ensure_existing_doc_uid_mismatch_fails_closed(firestore, capsys):
-    ledger.record_dead_letter_pending(job_id='job-1', uid='u1', firestore_client=firestore)
-
-    with pytest.raises(RuntimeError):
-        ledger.ensure_dead_letter_confirmed('job-1', uid='intruder', firestore_client=firestore)
-
-    assert firestore.doc('job-1')['status'] == 'pending'
-    assert capsys.readouterr().out == ''
-
-
 def test_confirm_transaction_retry_does_not_double_emit(firestore, capsys, monkeypatch):
     """A committed-but-unacknowledged write followed by a retry that observes
     ``dead_letter`` must not emit the confirmed event again."""
