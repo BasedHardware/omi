@@ -526,14 +526,14 @@ function detect_mac_lan_host() {
 # here instead of producing an app that hangs on its loading screen. This proves the Mac reaches it,
 # not the phone (a phone on another network still cannot).
 function check_local_stack_reachable() {
-  local host="$1"
+  local host="$1" api_base_url="$2"
   if [[ "${OMI_SKIP_LOCAL_STACK_CHECK:-}" == 1 ]]; then
     return 0
   fi
   local auth_port="${OMI_FIREBASE_AUTH_EMULATOR_PORT:-9099}"
-  if ! curl -s -o /dev/null --max-time 3 "http://${host}:8000/" \
+  if ! curl -s -o /dev/null --max-time 3 "$api_base_url" \
     || ! curl -s -o /dev/null --max-time 3 "http://${host}:${auth_port}/"; then
-    echo "❌ The local stack does not answer at ${host} (backend :8000, Auth emulator :${auth_port})." >&2
+    echo "❌ The local stack does not answer (backend ${api_base_url}, Auth emulator ${host}:${auth_port})." >&2
     echo "   Start it for a phone with: OMI_DEV_HOST=${host} make dev-up" >&2
     echo "   (without OMI_DEV_HOST it listens on loopback only). OMI_SKIP_LOCAL_STACK_CHECK=1 builds anyway." >&2
     return 1
@@ -599,10 +599,10 @@ function run_build_ios() {
         return 1
         ;;
     esac
-    check_local_stack_reachable "$device_host" || return 1
     # Only the build's defines change; app/.dev.env stays loopback for hermetic tests
     # (Env.apiBaseUrl prefers the define).
     local api_base_url="${OMI_LOCAL_API_BASE_URL:-http://${device_host}:8000/}"
+    check_local_stack_reachable "$device_host" "$api_base_url" || return 1
     local rewritten=()
     for arg in "${flutter_args[@]}"; do
       case "$arg" in

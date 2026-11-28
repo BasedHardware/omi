@@ -152,6 +152,22 @@ log_file="$fixture_dir/flutter.log"
     exit 1
   fi
 
+  # A configured backend URL (another port, as mobile sessions use) is what gets probed.
+  probed="$fixture_dir/probed.urls"
+  : >"$probed"
+  curl() {
+    printf '%s\n' "${@: -1}" >>"$probed"
+    return 0
+  }
+  : >"$log_file"
+  OMI_DEV_HOST=192.168.1.2 OMI_LOCAL_API_BASE_URL=http://192.168.1.2:18000/ run_build_ios dev 2>/dev/null
+  grep -Fx 'http://192.168.1.2:18000/' "$probed" >/dev/null
+  if grep -F ':8000/' "$probed" | grep -v ':18000/' >/dev/null; then
+    echo 'FAIL: probed port 8000 although OMI_LOCAL_API_BASE_URL names another' >&2
+    exit 1
+  fi
+  grep -F -- '--dart-define=OMI_API_BASE_URL=http://192.168.1.2:18000/' "$log_file" >/dev/null
+
   # pod install retries a flaky CDN, then succeeds without --repo-update.
   pod_calls="$fixture_dir/pod.calls"
   : >"$pod_calls"
