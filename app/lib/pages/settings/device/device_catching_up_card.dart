@@ -12,6 +12,7 @@ typedef DeviceCatchUpLocal = ({
   int onDeviceSeconds,
   int onPhoneSeconds,
   int pendingSeconds,
+  int checkingSeconds,
   bool hasPending,
   bool hasUploaded,
   DateTime? start,
@@ -36,6 +37,7 @@ DeviceCatchUpLocal deviceCatchUpLocal(List<Wal> wals, {DateTime? now, bool alrea
   var onDeviceSeconds = 0;
   var onPhoneSeconds = 0;
   var pendingSeconds = 0;
+  var checkingSeconds = 0;
   final spans = <(DateTime, DateTime)>[];
   final ids = <String>{};
   int? expiresAt;
@@ -48,6 +50,12 @@ DeviceCatchUpLocal deviceCatchUpLocal(List<Wal> wals, {DateTime? now, bool alrea
     if (expires != null) expiresAt = expiresAt == null ? expires : min(expiresAt, expires);
     if (w.conversationId case final id? when id.isNotEmpty) ids.add(id);
     if (w.seconds <= 0) continue;
+    // A copy of a conversation the server already created is being checked, not
+    // catching up: it gets its own calm figure and never inflates the tile.
+    if (walIsConversationCopy(w)) {
+      checkingSeconds += w.seconds;
+      continue;
+    }
     pendingSeconds += w.seconds;
     if (walIsOnDevice(w)) {
       onDeviceSeconds += w.seconds;
@@ -81,6 +89,7 @@ DeviceCatchUpLocal deviceCatchUpLocal(List<Wal> wals, {DateTime? now, bool alrea
     onDeviceSeconds: onDeviceSeconds,
     onPhoneSeconds: onPhoneSeconds,
     pendingSeconds: pendingSeconds,
+    checkingSeconds: checkingSeconds,
     hasPending: hasPending,
     hasUploaded: hasUploaded,
     start: start,
@@ -114,6 +123,7 @@ class DeviceCatchUpSummary {
   const DeviceCatchUpSummary({
     required this.status,
     this.seconds = 0,
+    this.checkingSeconds = 0,
     this.start,
     this.end,
     this.targetIds = const {},
@@ -178,6 +188,7 @@ class DeviceCatchUpSummary {
     return DeviceCatchUpSummary(
       status: status,
       seconds: seconds,
+      checkingSeconds: local.checkingSeconds,
       start: start,
       end: end,
       targetIds: ids,
@@ -190,6 +201,9 @@ class DeviceCatchUpSummary {
 
   /// Audio still catching up, in seconds: the stat tile's value.
   final int seconds;
+
+  /// Copies of conversations the server already created, being checked; not part of [seconds].
+  final int checkingSeconds;
   final DateTime? start;
   final DateTime? end;
   final Set<String> targetIds;
