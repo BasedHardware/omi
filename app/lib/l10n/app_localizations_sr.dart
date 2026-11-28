@@ -15834,7 +15834,7 @@ class AppLocalizationsSr extends AppLocalizations {
   String get experimentalDesign => 'Експериментални дизајн';
 
   @override
-  String get experimentalDesignDescription => 'Испробајте нови изглед почетног екрана и разговора пре објављивања.';
+  String get experimentalDesignDescription => 'Испробајте нови дизајн пре објављивања.';
 
   @override
   String get endConversationShort => 'Заврши';

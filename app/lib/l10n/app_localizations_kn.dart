@@ -15879,7 +15879,7 @@ class AppLocalizationsKn extends AppLocalizations {
   String get experimentalDesign => 'ಪ್ರಾಯೋಗಿಕ ವಿನ್ಯಾಸ';
 
   @override
-  String get experimentalDesignDescription => 'ಬಿಡುಗಡೆಗೆ ಮೊದಲು ಹೋಮ್ ಮತ್ತು ಸಂಭಾಷಣೆಗಳ ಹೊಸ ನೋಟವನ್ನು ಪ್ರಯತ್ನಿಸಿ.';
+  String get experimentalDesignDescription => 'ಬಿಡುಗಡೆಗೆ ಮೊದಲು ಹೊಸ ವಿನ್ಯಾಸವನ್ನು ಪ್ರಯತ್ನಿಸಿ.';
 
   @override
   String get endConversationShort => 'ಮುಗಿಸಿ';

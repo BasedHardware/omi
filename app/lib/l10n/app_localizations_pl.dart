@@ -15873,7 +15873,7 @@ class AppLocalizationsPl extends AppLocalizations {
   String get experimentalDesign => 'Eksperymentalny wygląd';
 
   @override
-  String get experimentalDesignDescription => 'Wypróbuj nowy wygląd ekranu głównego i rozmów przed wydaniem.';
+  String get experimentalDesignDescription => 'Wypróbuj nowy wygląd przed wydaniem.';
 
   @override
   String get endConversationShort => 'Zakończ';

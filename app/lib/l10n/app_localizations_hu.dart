@@ -15885,8 +15885,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get experimentalDesign => 'Kísérleti dizájn';
 
   @override
-  String get experimentalDesignDescription =>
-      'Próbáld ki a Kezdőlap és a beszélgetések új megjelenését a kiadás előtt.';
+  String get experimentalDesignDescription => 'Próbáld ki az új dizájnt a kiadás előtt.';
 
   @override
   String get endConversationShort => 'Befejezés';

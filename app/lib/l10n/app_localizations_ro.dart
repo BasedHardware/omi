@@ -15893,8 +15893,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get experimentalDesign => 'Design experimental';
 
   @override
-  String get experimentalDesignDescription =>
-      'Încearcă noul aspect al ecranului principal și al conversațiilor înainte de lansare.';
+  String get experimentalDesignDescription => 'Încearcă noul design înainte de lansare.';
 
   @override
   String get endConversationShort => 'Încheie';

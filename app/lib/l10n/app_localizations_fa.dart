@@ -15821,7 +15821,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String get experimentalDesign => 'طراحی آزمایشی';
 
   @override
-  String get experimentalDesignDescription => 'ظاهر جدید صفحه اصلی و گفتگوها را پیش از انتشار امتحان کنید.';
+  String get experimentalDesignDescription => 'طراحی جدید را پیش از انتشار امتحان کنید.';
 
   @override
   String get endConversationShort => 'پایان';

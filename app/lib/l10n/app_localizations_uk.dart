@@ -15861,7 +15861,7 @@ class AppLocalizationsUk extends AppLocalizations {
   String get experimentalDesign => 'Експериментальний дизайн';
 
   @override
-  String get experimentalDesignDescription => 'Спробуйте новий вигляд головного екрана й розмов до випуску.';
+  String get experimentalDesignDescription => 'Спробуйте новий дизайн до випуску.';
 
   @override
   String get endConversationShort => 'Завершити';

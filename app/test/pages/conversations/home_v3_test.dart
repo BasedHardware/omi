@@ -1662,6 +1662,33 @@ void main() {
       expect(find.descendant(of: pause, matching: find.byType(BackdropFilter)), findsOneWidget);
       expect(tester.getRect(pause).right, lessThan(tester.getRect(finishButton).left));
       expect(find.bySemanticsLabel('End Conversation'), findsOneWidget);
+      // Ask Omi already in its place between them, dimmed and without a tap, until the server has
+      // the conversation.
+      final ask = find.byKey(const Key('live_shell_ask_omi'));
+      expect(tester.getRect(ask).left, greaterThan(tester.getRect(pause).right));
+      expect(tester.getRect(ask).right, lessThan(tester.getRect(finishButton).left));
+      expect(tester.widget<FooterGlassSurface>(ask).onTap, isNull);
+      expect(tester.widget<Text>(find.descendant(of: ask, matching: find.text('Ask Omi'))).style?.color,
+          OmiColors.textTertiary);
+      // Star and the menu already in the top bar, faded and without a tap, for the same reason.
+      final star = find.byKey(const Key('live_shell_star'));
+      final more = find.byKey(const Key('live_shell_more'));
+      expect(tester.widget<OmiIconButton>(star).onPressed, isNull);
+      expect(tester.widget<OmiIconButton>(more).onPressed, isNull);
+      expect(tester.getRect(star).right, lessThanOrEqualTo(tester.getRect(more).left));
+      final actions = find.byKey(const Key('live_shell_actions'));
+      expect(tester.widget<TopBarGlass>(actions).dimmed, isTrue);
+      // No press bubble while they cannot be used.
+      for (final item in tester.widgetList<GlassPressItem>(
+        find.descendant(of: actions, matching: find.byType(GlassPressItem)),
+      )) {
+        expect(item.enabled, isFalse);
+      }
+      expect(
+          tester
+              .widget<FooterGlassSurface>(find.descendant(of: actions, matching: find.byType(FooterGlassSurface)))
+              .dimmed,
+          isTrue);
       await tester.tap(pause);
       await tester.pump(const Duration(milliseconds: 300));
       expect(home.capture.pauseCalls, 1);
@@ -1694,17 +1721,45 @@ void main() {
       // The page's own re-read finds the conversation: same route, now its conversation page.
       home.liveOpen = true;
       await tester.pump(const Duration(seconds: 15));
+      // Every frame of the change is a whole page. The conversation page is first built under the
+      // Listening layout, which stays on screen until that page has laid itself out, and then fades
+      // away over it while Ask Omi and the top bar's buttons fade from its unusable look to usable.
+      final ask = find.byKey(const ValueKey('detail_ask_omi'));
+      final shell = find.byKey(const Key('live_conversation_shell'));
+      double shellOpacity() => tester
+          .widget<AnimatedOpacity>(find.ancestor(of: shell, matching: find.byType(AnimatedOpacity)).first)
+          .opacity;
+      bool askDimmed() =>
+          tester.widget<FooterGlassSurface>(find.descendant(of: ask, matching: find.byType(FooterGlassSurface))).dimmed;
+      var covered = 0;
+      for (var frame = 0; frame < 12 && shellOpacity() == 1; frame++) {
+        if (find.byType(ConversationDetailPage).evaluate().isNotEmpty) {
+          covered++;
+          expect(askDimmed(), isTrue);
+        }
+        await tester.pump();
+      }
+      expect(covered, greaterThanOrEqualTo(3), reason: 'the conversation page lays out before it shows');
+      // The fade starts over a whole conversation page.
+      expect(shell, findsOneWidget);
+      expect(shellOpacity(), 0);
+      expect(ask, findsOneWidget, reason: 'no frame without the footer');
+      expect(find.byKey(const Key('conversation_star')), findsOneWidget, reason: 'no frame without the top bar');
+      expect(find.text('Press and hold a line to name who\'s speaking.'), findsOneWidget,
+          reason: 'no frame without the transcript');
+      expect(askDimmed(), isFalse);
+      expect(tester.widget<TopBarGlass>(find.byType(TopBarGlass).first).dimmed, isFalse);
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(shell, findsOneWidget, reason: 'still fading');
+      await tester.pump(LiveEpisodePageState.shellFade);
       await tester.pump();
-      await tester.pump();
-      // The tabs grow in from nothing under the header, and end at their full height.
+      expect(shell, findsNothing);
+      // The tabs came in with the page, under the fade, and stand at their full height.
       final tabs = find.byKey(const Key('conversation_tab_transcript'));
       expect(tabs, findsOneWidget);
-      final growing = tester.getSize(find.ancestor(of: tabs, matching: find.byType(SizeTransition)).first).height;
       await tester.pump(const Duration(milliseconds: 500));
-      await tester.pump(const Duration(milliseconds: 500));
-      final grown = tester.getSize(find.ancestor(of: tabs, matching: find.byType(SizeTransition)).first).height;
-      expect(growing, lessThan(grown));
-      expect(grown, greaterThan(30));
+      expect(
+          tester.getSize(find.ancestor(of: tabs, matching: find.byType(SizeTransition)).first).height, greaterThan(30));
       expect(find.byKey(const Key('live_conversation_shell')), findsNothing);
       expect(find.byType(ConversationDetailPage), findsOneWidget);
       expect(ModalRoute.of(tester.element(find.byType(ConversationDetailPage))), same(route));

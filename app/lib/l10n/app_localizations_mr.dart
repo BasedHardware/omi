@@ -15835,7 +15835,7 @@ class AppLocalizationsMr extends AppLocalizations {
   String get experimentalDesign => 'प्रायोगिक डिझाइन';
 
   @override
-  String get experimentalDesignDescription => 'प्रकाशनापूर्वी होम आणि संभाषणांचे नवीन रूप वापरून पहा.';
+  String get experimentalDesignDescription => 'प्रकाशनापूर्वी नवीन डिझाइन वापरून पहा.';
 
   @override
   String get endConversationShort => 'समाप्त';

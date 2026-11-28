@@ -15843,7 +15843,7 @@ class AppLocalizationsId extends AppLocalizations {
   String get experimentalDesign => 'Desain eksperimental';
 
   @override
-  String get experimentalDesignDescription => 'Coba tampilan baru Beranda dan percakapan sebelum dirilis.';
+  String get experimentalDesignDescription => 'Coba desain baru sebelum dirilis.';
 
   @override
   String get endConversationShort => 'Akhiri';

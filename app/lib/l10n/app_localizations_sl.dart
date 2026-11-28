@@ -15855,7 +15855,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String get experimentalDesign => 'Poskusni dizajn';
 
   @override
-  String get experimentalDesignDescription => 'Preizkusite novi videz začetnega zaslona in pogovorov pred izidom.';
+  String get experimentalDesignDescription => 'Preizkusite novi videz pred izidom.';
 
   @override
   String get endConversationShort => 'Končaj';

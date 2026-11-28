@@ -15835,7 +15835,7 @@ class AppLocalizationsSv extends AppLocalizations {
   String get experimentalDesign => 'Experimentell design';
 
   @override
-  String get experimentalDesignDescription => 'Testa det nya utseendet för Hem och konversationer innan det släpps.';
+  String get experimentalDesignDescription => 'Testa den nya designen innan den släpps.';
 
   @override
   String get endConversationShort => 'Avsluta';

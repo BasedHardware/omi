@@ -15932,8 +15932,7 @@ class AppLocalizationsEl extends AppLocalizations {
   String get experimentalDesign => 'Πειραματικός σχεδιασμός';
 
   @override
-  String get experimentalDesignDescription =>
-      'Δοκιμάστε τη νέα εμφάνιση της Αρχικής και των συνομιλιών πριν κυκλοφορήσει.';
+  String get experimentalDesignDescription => 'Δοκιμάστε τη νέα σχεδίαση πριν κυκλοφορήσει.';
 
   @override
   String get endConversationShort => 'Τέλος';

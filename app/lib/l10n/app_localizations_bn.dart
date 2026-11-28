@@ -15822,7 +15822,7 @@ class AppLocalizationsBn extends AppLocalizations {
   String get experimentalDesign => 'পরীক্ষামূলক ডিজাইন';
 
   @override
-  String get experimentalDesignDescription => 'প্রকাশের আগেই হোম ও কথোপকথনের নতুন চেহারা ব্যবহার করে দেখুন।';
+  String get experimentalDesignDescription => 'প্রকাশের আগেই নতুন ডিজাইন ব্যবহার করে দেখুন।';
 
   @override
   String get endConversationShort => 'শেষ';

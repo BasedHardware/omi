@@ -15956,7 +15956,7 @@ class AppLocalizationsTl extends AppLocalizations {
   String get experimentalDesign => 'Eksperimental na disenyo';
 
   @override
-  String get experimentalDesignDescription => 'Subukan ang bagong itsura ng Home at mga pag-uusap bago ito ilabas.';
+  String get experimentalDesignDescription => 'Subukan ang bagong disenyo bago ito ilabas.';
 
   @override
   String get endConversationShort => 'Tapusin';

@@ -15826,7 +15826,7 @@ class AppLocalizationsCs extends AppLocalizations {
   String get experimentalDesign => 'Experimentální design';
 
   @override
-  String get experimentalDesignDescription => 'Vyzkoušejte nový vzhled domovské obrazovky a konverzací před vydáním.';
+  String get experimentalDesignDescription => 'Vyzkoušejte nový design před vydáním.';
 
   @override
   String get endConversationShort => 'Ukončit';

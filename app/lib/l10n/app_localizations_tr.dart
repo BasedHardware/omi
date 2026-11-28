@@ -15838,7 +15838,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get experimentalDesign => 'Deneysel tasarım';
 
   @override
-  String get experimentalDesignDescription => 'Ana sayfa ve konuşmaların yeni görünümünü yayınlanmadan önce deneyin.';
+  String get experimentalDesignDescription => 'Yeni tasarımı yayınlanmadan önce deneyin.';
 
   @override
   String get endConversationShort => 'Bitir';

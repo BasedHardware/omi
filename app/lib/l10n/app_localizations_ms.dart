@@ -15866,7 +15866,7 @@ class AppLocalizationsMs extends AppLocalizations {
   String get experimentalDesign => 'Reka bentuk percubaan';
 
   @override
-  String get experimentalDesignDescription => 'Cuba rupa baharu Laman Utama dan perbualan sebelum ia dikeluarkan.';
+  String get experimentalDesignDescription => 'Cuba reka bentuk baharu sebelum ia dikeluarkan.';
 
   @override
   String get endConversationShort => 'Tamat';

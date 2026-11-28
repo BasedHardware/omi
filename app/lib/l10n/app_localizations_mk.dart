@@ -15892,8 +15892,7 @@ class AppLocalizationsMk extends AppLocalizations {
   String get experimentalDesign => 'Експериментален дизајн';
 
   @override
-  String get experimentalDesignDescription =>
-      'Испробајте го новиот изглед на почетниот екран и разговорите пред објавување.';
+  String get experimentalDesignDescription => 'Испробајте го новиот дизајн пред објавување.';
 
   @override
   String get endConversationShort => 'Заврши';

@@ -15596,7 +15596,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get experimentalDesign => '試験的デザイン';
 
   @override
-  String get experimentalDesignDescription => 'ホームと会話の新しいデザインをリリース前に試せます。';
+  String get experimentalDesignDescription => '新しいデザインをリリース前に試せます。';
 
   @override
   String get endConversationShort => '終了';

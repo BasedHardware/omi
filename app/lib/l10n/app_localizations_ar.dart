@@ -15740,7 +15740,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get experimentalDesign => 'التصميم التجريبي';
 
   @override
-  String get experimentalDesignDescription => 'جرّب المظهر الجديد للصفحة الرئيسية والمحادثات قبل إصداره.';
+  String get experimentalDesignDescription => 'جرّب التصميم الجديد قبل إصداره.';
 
   @override
   String get endConversationShort => 'إنهاء';

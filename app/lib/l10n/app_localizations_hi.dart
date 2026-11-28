@@ -15809,7 +15809,7 @@ class AppLocalizationsHi extends AppLocalizations {
   String get experimentalDesign => 'प्रायोगिक डिज़ाइन';
 
   @override
-  String get experimentalDesignDescription => 'रिलीज़ से पहले होम और बातचीत का नया रूप आज़माएँ।';
+  String get experimentalDesignDescription => 'रिलीज़ से पहले नया डिज़ाइन आज़माएँ।';
 
   @override
   String get endConversationShort => 'समाप्त';

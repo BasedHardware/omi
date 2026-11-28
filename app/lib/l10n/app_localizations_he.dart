@@ -15715,7 +15715,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get experimentalDesign => 'עיצוב ניסיוני';
 
   @override
-  String get experimentalDesignDescription => 'נסו את המראה החדש של מסך הבית והשיחות לפני שהוא משוחרר.';
+  String get experimentalDesignDescription => 'נסו את העיצוב החדש לפני שהוא משוחרר.';
 
   @override
   String get endConversationShort => 'סיום';

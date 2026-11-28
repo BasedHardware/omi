@@ -15822,7 +15822,7 @@ class AppLocalizationsSk extends AppLocalizations {
   String get experimentalDesign => 'Experimentálny dizajn';
 
   @override
-  String get experimentalDesignDescription => 'Vyskúšajte nový vzhľad domovskej obrazovky a konverzácií pred vydaním.';
+  String get experimentalDesignDescription => 'Vyskúšajte nový dizajn pred vydaním.';
 
   @override
   String get endConversationShort => 'Ukončiť';
