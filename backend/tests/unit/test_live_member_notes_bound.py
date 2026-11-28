@@ -309,3 +309,12 @@ def test_idle_retry_reuses_real_transaction_and_speech_wins(monkeypatch, new_spe
     assert stored['status'] == ('live' if new_speech else 'closed')
     assert stored['conversation_ids'] == ['first', 'last']
     assert schedule.call_count == int(not new_speech)
+
+
+def test_waits_reads_no_episode_state_while_episodes_are_off(monkeypatch):
+    """SCA-5535 PR2: finalization never reads episode state once the engine is off."""
+    monkeypatch.setenv('EPISODES_ENABLED', 'off')
+    monkeypatch.setattr(
+        member_notes.episodes, 'get_episode_owner_snapshot', lambda *args: pytest.fail('read episode state')
+    )
+    assert member_notes.waits('u', {'id': 'c', 'transcript_segments': [{'text': 'hi'}]}) is False
