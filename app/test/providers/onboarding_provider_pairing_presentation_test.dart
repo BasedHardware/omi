@@ -266,8 +266,8 @@ void main() {
     expect(find.byType(PairingFailureCard), findsNothing);
     await AnalyticsManager.flushPending(force: true);
     expect(adapter.names, contains('Device Scan Empty'));
-    // No discovery finished in the window, so the diagnosis must say the scan never ran.
-    expect(adapter.props['Device Scan Empty Diagnosis'], containsPair('discovery_runs', 0));
+    // No BLE scan started in the window, so the diagnosis must say so rather than reuse an old count.
+    expect(adapter.props['Device Scan Empty Diagnosis'], containsPair('scan_outcome', 'not_started'));
     expect(adapter.props['Device Scan Empty Diagnosis'], containsPair('peripherals_seen', 0));
     expect(adapter.names, isNot(contains('Device Connect Failure Shown')));
     provider.onDevices([BtDevice(id: 'omi-appeared', name: 'Omi Appeared', type: DeviceType.omi, rssi: -50)]);

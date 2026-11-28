@@ -415,9 +415,16 @@
       "phase": "point",
       "intent": null,
       "properties": {
-        "discoveryRuns": {
-          "type": "int",
-          "wire_name": "discovery_runs"
+        "scanOutcome": {
+          "type": "enum",
+          "wire_name": "scan_outcome",
+          "values": [
+            "not_started",
+            "unfinished",
+            "blocked",
+            "failed",
+            "completed"
+          ]
         },
         "peripheralsSeen": {
           "type": "int",

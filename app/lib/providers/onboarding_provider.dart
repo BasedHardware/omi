@@ -554,16 +554,16 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
   /// actually ran reports Device Scan Empty (a blocked one already reported Device Pairing Blocked).
   void _armInstructionsTimer(int epoch, {required bool scanStarted}) {
     _didNotMakeItTimer?.cancel();
-    final discoveriesAtStart = ServiceManager.instance().device.completedDiscoveries;
+    final scansAtStart = NativeBluetoothDiscoverer.scanSequence;
     _didNotMakeItTimer = Timer(const Duration(seconds: deviceScanEmptyAfterSeconds), () {
       if (_isDisposed || epoch != _scanEpoch) return;
       if (scanStarted && shouldReportEmptyDeviceScan(deviceCount: deviceList.length)) {
         PlatformManager.instance.analytics.deviceScanEmpty(afterSeconds: deviceScanEmptyAfterSeconds);
-        final runs = ServiceManager.instance().device.completedDiscoveries - discoveriesAtStart;
-        const TypedEvents().emit(DeviceScanEmptyDiagnosis(
-          discoveryRuns: runs,
-          peripheralsSeen: runs > 0 ? NativeBluetoothDiscoverer.lastPeripheralsSeen : 0,
-        ));
+        final scan = NativeBluetoothDiscoverer.scanSequence == scansAtStart
+            ? (outcome: DeviceScanEmptyDiagnosisScanOutcome.notStarted, peripheralsSeen: 0)
+            : NativeBluetoothDiscoverer.lastScan;
+        const TypedEvents()
+            .emit(DeviceScanEmptyDiagnosis(scanOutcome: scan.outcome, peripheralsSeen: scan.peripheralsSeen));
       }
       enableInstructions = true;
       notifyListeners();

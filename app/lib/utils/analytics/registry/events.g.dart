@@ -292,14 +292,24 @@ final class DeviceScanEmpty extends RegisteredEvent {
   Map<String, Object> get properties => {"after_seconds": afterSeconds};
 }
 
+enum DeviceScanEmptyDiagnosisScanOutcome {
+  notStarted("not_started"),
+  unfinished("unfinished"),
+  blocked("blocked"),
+  failed("failed"),
+  completed("completed");
+  const DeviceScanEmptyDiagnosisScanOutcome(this.wireName);
+  final String wireName;
+}
+
 final class DeviceScanEmptyDiagnosis extends RegisteredEvent {
-  const DeviceScanEmptyDiagnosis({required this.discoveryRuns, required this.peripheralsSeen});
-  final int discoveryRuns;
+  const DeviceScanEmptyDiagnosis({required this.scanOutcome, required this.peripheralsSeen});
+  final DeviceScanEmptyDiagnosisScanOutcome scanOutcome;
   final int peripheralsSeen;
   @override
   String get wireName => "Device Scan Empty Diagnosis";
   @override
-  Map<String, Object> get properties => {"discovery_runs": discoveryRuns, "peripherals_seen": peripheralsSeen};
+  Map<String, Object> get properties => {"scan_outcome": scanOutcome.wireName, "peripherals_seen": peripheralsSeen};
 }
 
 enum DeviceConnectFailureShownFailureReason {

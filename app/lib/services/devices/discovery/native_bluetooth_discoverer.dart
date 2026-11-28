@@ -7,6 +7,7 @@ import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices/bluetooth_readiness.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/devices/models.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/logger.dart';
 import 'device_discoverer.dart';
 
@@ -17,8 +18,12 @@ class NativeBluetoothDiscoverer extends DeviceDiscoverer {
   Timer? _timeoutTimer;
   Completer<void>? _scanCompleter;
 
-  /// Named peripherals the last scan heard, before the supported-device filter.
-  static int lastPeripheralsSeen = 0;
+  /// Increments when a scan starts, so a diagnosis can ignore scans from before it was armed.
+  static int scanSequence = 0;
+
+  /// Outcome of the latest scan; peripherals are counted only once it completes.
+  static ({DeviceScanEmptyDiagnosisScanOutcome outcome, int peripheralsSeen}) lastScan =
+      (outcome: DeviceScanEmptyDiagnosisScanOutcome.notStarted, peripheralsSeen: 0);
 
   @override
   String get name => 'NativeBluetooth';
@@ -28,7 +33,10 @@ class NativeBluetoothDiscoverer extends DeviceDiscoverer {
 
   @override
   Future<DeviceDiscoveryResult> discover({int timeout = 5}) async {
+    scanSequence++;
+    lastScan = (outcome: DeviceScanEmptyDiagnosisScanOutcome.unfinished, peripheralsSeen: 0);
     if (!await BluetoothReadiness.instance.ensureReady(BluetoothUse.discovery)) {
+      lastScan = (outcome: DeviceScanEmptyDiagnosisScanOutcome.blocked, peripheralsSeen: 0);
       return const DeviceDiscoveryResult(devices: [], isBlocked: true);
     }
     final List<BlePeripheral> results = [];
@@ -46,7 +54,7 @@ class NativeBluetoothDiscoverer extends DeviceDiscoverer {
     };
 
     try {
-      _hostApi.startScan(timeout, []);
+      await _hostApi.startScan(timeout, []);
 
       _timeoutTimer?.cancel();
       _timeoutTimer = Timer(Duration(seconds: timeout), () {
@@ -55,12 +63,15 @@ class NativeBluetoothDiscoverer extends DeviceDiscoverer {
       await completer.future;
 
       _hostApi.stopScan();
-      lastPeripheralsSeen = results.length;
 
       final devices = results.where(_isSupportedPeripheral).map(_peripheralToDevice).toList()
         ..sort((a, b) => b.rssi.compareTo(a.rssi));
 
+      lastScan = (outcome: DeviceScanEmptyDiagnosisScanOutcome.completed, peripheralsSeen: results.length);
       return DeviceDiscoveryResult(devices: devices);
+    } catch (_) {
+      lastScan = (outcome: DeviceScanEmptyDiagnosisScanOutcome.failed, peripheralsSeen: 0);
+      rethrow;
     } finally {
       _timeoutTimer?.cancel();
       _timeoutTimer = null;
