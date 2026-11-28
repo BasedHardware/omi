@@ -4787,5 +4787,11 @@
     "storageClearDone": "Видалено {duration}",
     "storageClearPartial": "Видалено {deleted}. {remaining} не вдалося видалити.",
     "storageClearOmiUnreachable": "{duration} досі на вашому Omi. Підключіть його та спробуйте ще раз.",
-    "storageClearFailed": "Не вдалося видалити. Спробуйте ще раз."
+    "storageClearFailed": "Не вдалося видалити. Спробуйте ще раз.",
+    "syncDetailsBeingChecked": "З записаних розмов, перевіряється",
+    "deviceCheckingCopies": "Перевірка",
+    "deviceCheckingCopiesCaption": "записаних розмов",
+    "deviceCatchUpAlsoChecking": "+ {duration} перевіряється",
+    "onTheWayCheckingTitle": "Перевіряється",
+    "onTheWayCheckingFootnote": "Копії розмов, які у вас уже є. Вони залишаться на цьому телефоні, доки сервер не підтвердить, що нічого не бракує, а потім очистяться самостійно."
 }

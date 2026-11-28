@@ -15949,4 +15949,25 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Brisanje ni uspelo. Poskusite znova.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Iz posnetih pogovorov, v preverjanju';
+
+  @override
+  String get deviceCheckingCopies => 'Preverjanje';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'posneti pogovori';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration v preverjanju';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'V preverjanju';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Kopije pogovorov, ki jih že imate. Ostanejo na tem telefonu, dokler strežnik ne potrdi, da nič ne manjka, nato pa se same izbrišejo.';
 }

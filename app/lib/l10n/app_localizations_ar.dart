@@ -15832,4 +15832,25 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'تعذر الحذف. حاول مرة أخرى.';
+
+  @override
+  String get syncDetailsBeingChecked => 'من المحادثات المسجلة، قيد التحقق';
+
+  @override
+  String get deviceCheckingCopies => 'جاري التحقق';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'محادثات مسجلة';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration قيد التحقق';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'قيد التحقق';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'نسخ من محادثات لديك بالفعل. تبقى على هذا الهاتف حتى يؤكد الخادم أن لا شيء مفقود، ثم تُمسح تلقائيًا.';
 }

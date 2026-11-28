@@ -15973,4 +15973,25 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'ಅಳಿಸಲು ಸಾಧ್ಯವಾಗಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
+
+  @override
+  String get syncDetailsBeingChecked => 'ರೆಕಾರ್ಡ್ ಮಾಡಿದ ಸಂವಾದಗಳಿಂದ, ಪರಿಶೀಲನೆ ನಡೆಯುತ್ತಿದೆ';
+
+  @override
+  String get deviceCheckingCopies => 'ಪರಿಶೀಲನೆ';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'ರೆಕಾರ್ಡ್ ಮಾಡಿದ ಸಂವಾದಗಳು';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration ಪರಿಶೀಲನೆ ನಡೆಯುತ್ತಿದೆ';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'ಪರಿಶೀಲನೆ ನಡೆಯುತ್ತಿದೆ';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'ನೀವು ಈಗಾಗಲೇ ಹೊಂದಿರುವ ಸಂವಾದಗಳ ನಕಲುಗಳು. ಸರ್ವರ್ ಏನೂ ಕಾಣೆಯಾಗಿಲ್ಲ ಎಂದು ದೃಢೀಕರಿಸುವವರೆಗೆ ಅವು ಈ ಫೋನ್‌ನಲ್ಲಿ ಇರುತ್ತವೆ, ನಂತರ ತಾವಾಗಿಯೇ ತೆರವುಗೊಳ್ಳುತ್ತವೆ.';
 }

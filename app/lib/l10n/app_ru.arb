@@ -4822,5 +4822,11 @@
     "storageClearDone": "Удалено {duration}",
     "storageClearPartial": "Удалено {deleted}. Не удалось удалить {remaining}.",
     "storageClearOmiUnreachable": "{duration} всё ещё на вашем Omi. Подключите его и попробуйте снова.",
-    "storageClearFailed": "Не удалось удалить. Попробуйте снова."
+    "storageClearFailed": "Не удалось удалить. Попробуйте снова.",
+    "syncDetailsBeingChecked": "Из записанных разговоров, на проверке",
+    "deviceCheckingCopies": "Проверка",
+    "deviceCheckingCopiesCaption": "записанных разговоров",
+    "deviceCatchUpAlsoChecking": "+ {duration} на проверке",
+    "onTheWayCheckingTitle": "На проверке",
+    "onTheWayCheckingFootnote": "Копии разговоров, которые у вас уже есть. Они остаются на этом телефоне, пока сервер не подтвердит, что ничего не пропало, а затем удаляются сами."
 }

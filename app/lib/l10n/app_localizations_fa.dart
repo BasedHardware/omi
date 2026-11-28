@@ -15914,4 +15914,25 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'حذف انجام نشد. دوباره تلاش کنید.';
+
+  @override
+  String get syncDetailsBeingChecked => 'از گفتگوهای ضبط‌شده، در حال بررسی';
+
+  @override
+  String get deviceCheckingCopies => 'در حال بررسی';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'گفتگوهای ضبط‌شده';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration در حال بررسی';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'در حال بررسی';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'نسخه‌هایی از گفتگوهایی که از قبل دارید. این نسخه‌ها روی این گوشی می‌مانند تا سرور تأیید کند هیچ چیزی کم نیست، سپس خودبه‌خود پاک می‌شوند.';
 }

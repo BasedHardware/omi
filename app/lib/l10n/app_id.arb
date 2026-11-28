@@ -4822,5 +4822,11 @@
     "storageClearDone": "Terhapus {duration}",
     "storageClearPartial": "Terhapus {deleted}. {remaining} tidak bisa dihapus.",
     "storageClearOmiUnreachable": "{duration} masih di Omi Anda. Hubungkan dan coba lagi.",
-    "storageClearFailed": "Gagal menghapus. Coba lagi."
+    "storageClearFailed": "Gagal menghapus. Coba lagi.",
+    "syncDetailsBeingChecked": "Dari percakapan yang direkam, sedang diperiksa",
+    "deviceCheckingCopies": "Memeriksa",
+    "deviceCheckingCopiesCaption": "percakapan yang direkam",
+    "deviceCatchUpAlsoChecking": "+ {duration} sedang diperiksa",
+    "onTheWayCheckingTitle": "Sedang diperiksa",
+    "onTheWayCheckingFootnote": "Salinan percakapan yang sudah Anda miliki. Salinan ini tetap ada di ponsel ini sampai server memastikan tidak ada yang kurang, lalu terhapus dengan sendirinya."
 }

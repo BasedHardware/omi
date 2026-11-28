@@ -4787,5 +4787,11 @@
     "storageClearDone": "Διαγράφηκε {duration}",
     "storageClearPartial": "Διαγράφηκε {deleted}. Δεν ήταν δυνατή η διαγραφή των {remaining}.",
     "storageClearOmiUnreachable": "{duration} βρίσκεται ακόμη στο Omi σας. Συνδέστε το και δοκιμάστε ξανά.",
-    "storageClearFailed": "Δεν ήταν δυνατή η διαγραφή. Δοκιμάστε ξανά."
+    "storageClearFailed": "Δεν ήταν δυνατή η διαγραφή. Δοκιμάστε ξανά.",
+    "syncDetailsBeingChecked": "Από ηχογραφημένες συνομιλίες, υπό έλεγχο",
+    "deviceCheckingCopies": "Έλεγχος",
+    "deviceCheckingCopiesCaption": "ηχογραφημένες συνομιλίες",
+    "deviceCatchUpAlsoChecking": "+ {duration} υπό έλεγχο",
+    "onTheWayCheckingTitle": "Υπό έλεγχο",
+    "onTheWayCheckingFootnote": "Αντίγραφα συνομιλιών που έχετε ήδη. Παραμένουν σε αυτό το τηλέφωνο μέχρι ο διακομιστής να επιβεβαιώσει ότι δεν λείπει τίποτα, και μετά σβήνουν από μόνα τους."
 }

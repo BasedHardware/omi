@@ -15919,4 +15919,25 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Smazání se nepodařilo. Zkuste to znovu.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Z nahraných konverzací, ověřuje se';
+
+  @override
+  String get deviceCheckingCopies => 'Ověřuje se';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'nahrané konverzace';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration se ověřuje';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Ověřuje se';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Kopie konverzací, které už máte. Zůstanou v tomto telefonu, dokud server nepotvrdí, že nic nechybí, a pak se samy vymažou.';
 }

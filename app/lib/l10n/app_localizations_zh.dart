@@ -15663,4 +15663,24 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get storageClearFailed => '删除失败，请重试。';
+
+  @override
+  String get syncDetailsBeingChecked => '来自已录制的对话，正在检查';
+
+  @override
+  String get deviceCheckingCopies => '检查中';
+
+  @override
+  String get deviceCheckingCopiesCaption => '已录制的对话';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration 检查中';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => '检查中';
+
+  @override
+  String get onTheWayCheckingFootnote => '您已有对话的副本。这些副本会保留在此手机上，直到服务器确认没有任何缺失，然后自动清除。';
 }

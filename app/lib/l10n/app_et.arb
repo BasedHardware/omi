@@ -4787,5 +4787,11 @@
     "storageClearDone": "Kustutati {duration}",
     "storageClearPartial": "Kustutati {deleted}. {remaining} ei õnnestunud kustutada.",
     "storageClearOmiUnreachable": "{duration} asub veel teie Omis. Ühendage see ja proovige uuesti.",
-    "storageClearFailed": "Kustutamine ei õnnestunud. Proovige uuesti."
+    "storageClearFailed": "Kustutamine ei õnnestunud. Proovige uuesti.",
+    "syncDetailsBeingChecked": "Salvestatud vestlustest, kontrollimisel",
+    "deviceCheckingCopies": "Kontrollimisel",
+    "deviceCheckingCopiesCaption": "salvestatud vestlused",
+    "deviceCatchUpAlsoChecking": "+ {duration} kontrollimisel",
+    "onTheWayCheckingTitle": "Kontrollimisel",
+    "onTheWayCheckingFootnote": "Koopiad vestlustest, mis teil juba on. Need jäävad sellesse telefoni, kuni server kinnitab, et midagi ei puudu, ja seejärel kaovad iseenesest."
 }
