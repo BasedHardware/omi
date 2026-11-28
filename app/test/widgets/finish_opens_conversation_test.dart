@@ -593,7 +593,7 @@ void main() {
     final v3 = ConversationsV3Provider(
       uid: () => 'owner',
       cached: 'owner:1',
-      fetchLive: () async => ApiSuccess(ConversationsLiveRead(v3: true, conversation: null)),
+      fetchLive: () async => const ApiSuccess(ConversationsLiveRead(v3: true, conversation: null)),
     );
     addTearDown(v3.dispose);
     final harness = await _pump(tester, capture, v3: v3);
@@ -630,7 +630,7 @@ void main() {
     final v3 = ConversationsV3Provider(
       uid: () => 'owner',
       cached: 'owner:1',
-      fetchLive: () async => ApiSuccess(ConversationsLiveRead(v3: true, conversation: null)),
+      fetchLive: () async => const ApiSuccess(ConversationsLiveRead(v3: true, conversation: null)),
     );
     addTearDown(v3.dispose);
     final harness = await _pump(tester, capture, v3: v3);

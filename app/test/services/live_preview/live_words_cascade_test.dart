@@ -180,11 +180,18 @@ void main() {
       expect(grown.single.id, 'p:a1');
     });
 
-    test('a pause of three seconds starts a new paragraph, as it does in the vendor\'s lines', () {
-      final merged = LiveWordsMerge.cascade(
-          [phrase('a1', 'first thought', 0, 1), phrase('a2', 'goes on', 1.5, 2.5), phrase('a3', 'much later', 9, 10)],
-          const []);
-      expect(textsOf(merged), ['first thought goes on', 'much later']);
+    test('only a long silence starts a new paragraph of the draft', () {
+      // Pauses to think (a few seconds on the capture clock) stay inside the paragraph, as they do
+      // in the vendor's line that replaces it; the draft breaks where the vendor's stream would
+      // have been closed for silence.
+      final merged = LiveWordsMerge.cascade([
+        phrase('a1', 'first thought', 0, 1),
+        phrase('a2', 'goes on', 1.5, 2.5),
+        phrase('a3', 'after a breath', 9, 10),
+        phrase('a4', 'much later', 30, 31),
+      ], const []);
+      expect(textsOf(merged), ['first thought goes on after a breath', 'much later']);
+      expect(LiveWordsMerge.paragraphGap, const Duration(seconds: 20));
     });
 
     test('the vendor\'s lines are never joined, and the draft after them is its own paragraph', () {
@@ -455,9 +462,9 @@ void main() {
         // after its first live word, and that word still belongs to it; nothing from before the End does.
         expect(textsOf(preview.wordsFor(startedAt: at(10.4))), ['end instant now']);
         // The conversation that End closed keeps its own words, up to the End, for its page.
-        expect(textsOf(preview.wordsFor(startedAt: at(0))), ['old conversation words here', 'straddling the']);
-        expect(textsOf(preview.wordsFor(startedAt: at(0), until: at(10))),
-            ['old conversation words here', 'straddling the']);
+        expect(textsOf(preview.wordsFor(startedAt: at(0))), ['old conversation words here straddling the']);
+        expect(
+            textsOf(preview.wordsFor(startedAt: at(0), until: at(10))), ['old conversation words here straddling the']);
       });
 
       test('words before the cut stay available for the End request, from the previous End on', () async {
