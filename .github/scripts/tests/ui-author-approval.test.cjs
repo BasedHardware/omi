@@ -609,3 +609,45 @@ test('R29 carry scans Swift in the range by content', async () => {
   await run(f);
   assert.equal(f.statuses.at(-1).state,'failure');
 });
+
+// David 2026-11-28: the PR's own UI hunks decide, not ancestry.
+function contentFixture({approvedFiles, headFiles}) {
+  const f = carryFixture({rangeFiles:[{filename:'app/lib/pages/home.dart'}], status:'diverged'});
+  f.github.rest.repos.compareCommitsWithBasehead = async args => {
+    f.calls.push(args);
+    const [, head] = args.basehead.split('...');
+    const files = head === f.approved ? approvedFiles : head === B ? headFiles
+      : [{filename:'app/lib/pages/home.dart'}];
+    return {data:{files,commits:[{sha:head}],total_commits:1,status:'diverged'}};
+  };
+  return f;
+}
+const home = (patch, extra = {}) => ({filename:'app/lib/pages/home.dart', status:'modified', patch, ...extra});
+test('a rebase keeps the approval when the PR UI hunks are the same at moved lines', async () => {
+  const f = contentFixture({
+    approvedFiles:[home('@@ -10,2 +10,3 @@\n ctx\n+Text(a)'), {filename:'backend/x.py', patch:'@@ -1 +1 @@\n+1'}],
+    headFiles:[home('@@ -40,2 +40,3 @@\n ctx\n+Text(a)'), {filename:'backend/x.py', patch:'@@ -1 +1 @@\n+2'}],
+  });
+  await run(f);
+  assert.equal(f.statuses.at(-1).state,'success');
+  assert.ok(f.calls.some(c => c.basehead === `${f.p.base.sha}...${f.approved}`));
+});
+test('content carry refuses edited, added, removed, unreadable and patchless UI changes', async () => {
+  for (const [label, approvedFiles, headFiles] of [
+    ['edited', [home('@@ -1 +1 @@\n+Text(a)')], [home('@@ -1 +1 @@\n+Text(b)')]],
+    ['added', [home('@@ -1 +1 @@\n+Text(a)')], [home('@@ -1 +1 @@\n+Text(a)'),
+      {filename:'app/lib/widgets/new.dart', status:'added', patch:'@@ -0,0 +1 @@\n+x'}]],
+    ['removed', [home('@@ -1 +1 @@\n+Text(a)'), {filename:'app/lib/widgets/w.dart', status:'added', patch:'@@ -0,0 +1 @@\n+x'}],
+      [home('@@ -1 +1 @@\n+Text(a)')]],
+    ['patchless', [home(undefined)], [home(undefined)]],
+    ['truncated', Array(300).fill(home('@@ -1 +1 @@\n+a')), Array(300).fill(home('@@ -1 +1 @@\n+a'))],
+  ]) {
+    const f = contentFixture({approvedFiles, headFiles});
+    await run(f).catch(() => {});  // a truncated head list fails the whole evaluation closed
+    assert.equal(f.statuses.at(-1).state,'failure',label);
+  }
+  const f = contentFixture({approvedFiles:[home('@@ -1 +1 @@\n+Text(a)')], headFiles:[home('@@ -1 +1 @@\n+Text(a)')]});
+  f.comments[1].push(cmd(2,'reject',f.approved));
+  await run(f);
+  assert.equal(f.statuses.at(-1).state,'failure','a later reject still withdraws');
+});
