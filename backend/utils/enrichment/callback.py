@@ -60,10 +60,13 @@ _LINEAGE_RETRY_LANGUAGE = '__stored_conversation_language__'
 
 
 @observe_sync_failures
-def enrich_conversation(uid: str, conversation_id: str, language: str, *, user_selected: bool = False):
+def enrich_conversation(
+    uid: str, conversation_id: str, language: str, *, user_selected: bool = False, first_week_forced: bool = False
+):
     """Reassess relevance and regenerate notes after sync appends."""
     from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL
     from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
+    from utils.conversations.processing_trigger import REPROCESS_TRIGGERS, reprocess_trigger
 
     conversation_data = conversations_db.get_conversation(uid, conversation_id, include_transcript_decode_status=True)
     context = PROCESS_CONTEXT.get()
@@ -241,10 +244,7 @@ def enrich_conversation(uid: str, conversation_id: str, language: str, *, user_s
     # process_conversation persists relevance_decision.trigger == 'sync_update'.
     # Intake only writes 'sync_intake' (or nothing). A later WAL segment re-enters
     # this function; that stored trigger is the already-processed signal.
-    already_sync_processed = isinstance(prior_decision, dict) and prior_decision.get('trigger') in {
-        ProcessingTrigger.SYNC_UPDATE.value,
-        ProcessingTrigger.BACKLOG_CHOICE.value,
-    }
+    already_sync_processed = isinstance(prior_decision, dict) and prior_decision.get('trigger') in REPROCESS_TRIGGERS
     # Visible rows must not accept again. A prior discard is not a visible
     # finalization, so discarded -> visible still accepts once.
     already_visible_finalized = already_sync_processed and not was_discarded
@@ -254,8 +254,9 @@ def enrich_conversation(uid: str, conversation_id: str, language: str, *, user_s
             uid=uid,
             language_code=language or 'en',
             conversation=conversation,
-            trigger=ProcessingTrigger.BACKLOG_CHOICE if user_selected else ProcessingTrigger.SYNC_UPDATE,
-            defer_derived_effects=silent_redrive,
+            trigger=reprocess_trigger(user_selected=user_selected, first_week_forced=first_week_forced),
+            defer_derived_effects=silent_redrive or first_week_forced,
+            first_party_only=first_week_forced,
             user_kept=is_user_curated(conversation_data) or REPAIR_CONTEXT.get() is not None,
             persistence_observer=_require_current_conversation_persistence,
             # Deserialize drops relevance_decision. The raw row still has it:
