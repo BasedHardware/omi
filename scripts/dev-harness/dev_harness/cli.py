@@ -654,6 +654,12 @@ def _start_process(
     backend_import: bool = False,
 ) -> None:
     existing = _service_record(cfg, service)
+    if existing is not None and existing.get("command") not in (None, command):
+        # A stack started before an upgrade: same service, different command (the default backend
+        # moved to parity_service_app). Reusing it would silently keep the old behavior.
+        print(f"{service}: recorded process runs a different command; restarting with this checkout's")
+        _stop_single_service(cfg, existing)
+        existing = None
     if existing is not None:
         healthy, detail = _service_health(cfg, service)
         if healthy:
@@ -1050,6 +1056,8 @@ def _wait_health(
             checks[local_stt.SERVICE] = (f"{local_stt.url(cfg)}/health", None)
         if local_finalize.fake_llm_enabled(cfg):
             checks[local_finalize.FAKE_LLM_SERVICE] = (f"{local_finalize.fake_llm_url(cfg)}/health", None)
+        # No port: alive is healthy. Every finished conversation goes through it.
+        checks[local_finalize.TASK_QUEUE_SERVICE] = (None, None)
     pending = dict(checks)
     start = time.time()
     # Per-service deadlines; ``timeout`` overrides the backend deadline only.
@@ -1069,7 +1077,7 @@ def _wait_health(
         for service in list(pending):
             if now >= deadlines[service]:
                 url = pending[service][0]
-                endpoint = url or f"127.0.0.1:{cfg.redis_port}"
+                endpoint = url or (f"127.0.0.1:{cfg.redis_port}" if service == "redis" else "its process")
                 failures[service] = f"not healthy after {deadlines[service] - start:.0f}s at {endpoint}"
                 pending.pop(service)
         if not pending:
@@ -1084,6 +1092,12 @@ def _wait_health(
                     pending.pop(service)
                     print(f"{service}: {failures[service]}")
                     continue
+            if service == local_finalize.TASK_QUEUE_SERVICE:
+                if record:
+                    print(f"{service}: healthy (running)")
+                    pending.pop(service)
+                    failures.pop(service, None)
+                continue
             if service == "redis":
                 if _port_open("127.0.0.1", cfg.redis_port):
                     print("redis: healthy (port-open)")

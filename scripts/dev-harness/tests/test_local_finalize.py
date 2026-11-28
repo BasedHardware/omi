@@ -269,3 +269,57 @@ def test_finish_silence_does_not_end_it_and_reports_a_missing_conversation(monke
     monkeypatch.setattr(listen_probe, "api", lambda *_a, **_k: (200, []))
     result = listen_probe.finish_conversation("http://127.0.0.1:8000", "alice", "silence", [{"id": "s"}], None, 1)
     assert result["finished"] is False and "end_http" not in result
+
+
+def test_a_backend_started_before_the_upgrade_is_restarted_not_reused(tmp_path: Path, monkeypatch) -> None:
+    """A healthy `uvicorn main:app` from an older checkout must not satisfy the new default profile."""
+    cfg = _cfg(tmp_path)
+    old = {"service": "backend", "pid": 1, "command": ["uvicorn", "main:app"]}
+    stopped: list[dict] = []
+    monkeypatch.setattr(cli, "_service_record", lambda _cfg, _service: old)
+    monkeypatch.setattr(cli, "_service_health", lambda *_a: (True, "HTTP 200"))
+    monkeypatch.setattr(cli, "_stop_single_service", lambda _cfg, record: stopped.append(record))
+    class _ReachedStart(Exception):
+        pass
+
+    def _reached(*_a):
+        raise _ReachedStart
+
+    monkeypatch.setattr(cli, "_require_port_available_or_owned", _reached)
+
+    with pytest.raises(_ReachedStart):  # went on to start a new process instead of returning early
+        cli._start_process(cfg, "backend", ["uvicorn", local_finalize.BACKEND_APP], cwd=tmp_path, log_name="b.log", port=1)
+    assert stopped == [old]
+
+
+def test_the_same_running_command_is_still_reused(tmp_path: Path, monkeypatch, capsys) -> None:
+    cfg = _cfg(tmp_path)
+    command = ["uvicorn", local_finalize.BACKEND_APP]
+    monkeypatch.setattr(cli, "_service_record", lambda *_a: {"service": "backend", "pid": 1, "command": command})
+    monkeypatch.setattr(cli, "_service_health", lambda *_a: (True, "HTTP 200"))
+    monkeypatch.setattr(cli, "_stop_single_service", lambda *_a: pytest.fail("must not restart"))
+
+    cli._start_process(cfg, "backend", list(command), cwd=tmp_path, log_name="b.log", port=1)
+    assert "already recorded as running" in capsys.readouterr().out
+
+
+def test_up_waits_for_the_task_queue(tmp_path: Path, monkeypatch) -> None:
+    cfg = _cfg(tmp_path)
+    monkeypatch.setattr(cli, "_http_ok", lambda *_a, **_k: (True, "HTTP 200"))
+    monkeypatch.setattr(cli, "_port_open", lambda *_a: True)
+    monkeypatch.setattr(cli.safety, "process_exists", lambda _pid: True)
+    monkeypatch.setattr(
+        cli, "_process_records", lambda _cfg: [{"service": local_finalize.TASK_QUEUE_SERVICE, "pid": 4242}]
+    )
+    assert cli._wait_health(cfg) == []
+
+    monkeypatch.setattr(cli, "_process_records", lambda _cfg: [])
+    monkeypatch.setattr(cli, "_HEALTH_TIMEOUTS", {**cli._HEALTH_TIMEOUTS, local_finalize.TASK_QUEUE_SERVICE: 0.0})
+    assert any(item.startswith(local_finalize.TASK_QUEUE_SERVICE) for item in cli._wait_health(cfg))
+
+
+def test_worker_attempts_follow_the_queue_settings(tmp_path: Path) -> None:
+    cfg = _cfg(tmp_path)
+    queue = local_task_queue.production_queue_settings(REPO_ROOT, local_task_queue.DEFAULT_CONCURRENCY)
+    expected = str(queue[local_finalize.FINALIZATION_QUEUE].max_attempts)
+    assert local_finalize.backend_overrides(cfg)["LISTEN_FINALIZATION_TASKS_MAX_ATTEMPTS"] == expected

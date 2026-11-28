@@ -335,6 +335,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.finish != "none" and ok:
         finish = finish_conversation(cfg.backend_url, args.uid, args.finish, segments, holding["id"], args.finish_wait)
         ok = bool(finish["finished"])
+        if args.finish == "end":
+            # The socket is closed by now, so the disconnect path alone could finish it: insist End worked.
+            ok = ok and 200 <= int(finish.get("end_http") or 0) < 300
     print(
         json.dumps(
             {

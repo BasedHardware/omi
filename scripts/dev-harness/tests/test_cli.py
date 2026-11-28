@@ -332,6 +332,7 @@ def test_wait_health_returns_services_that_exhaust_their_deadlines(
         "desktop-backend: not healthy after 60s at http://127.0.0.1:10201/health",
         "redis: not healthy after 30s at 127.0.0.1:6380",
         "fake-llm: not healthy after 45s at http://127.0.0.1:8007/health",
+        "task-queue: not healthy after 45s at its process",
     ]
 
 
@@ -344,7 +345,8 @@ def test_wait_health_discards_transient_failure_after_recovery(
     ticks = iter((0.0, 1.0, 2.0))
     monkeypatch.setattr(cli.time, "time", lambda: next(ticks))
     monkeypatch.setattr(cli.time, "sleep", lambda _seconds: None)
-    monkeypatch.setattr(cli, "_process_records", lambda _cfg: [])
+    monkeypatch.setattr(cli, "_process_records", lambda _cfg: [{"service": "task-queue", "pid": 4242}])
+    monkeypatch.setattr(cli.safety, "process_exists", lambda _pid: True)
     monkeypatch.setattr(cli, "_port_open", lambda _host, _port: True)
     outcomes = iter([(False, "connection refused")] * 7 + [(True, "ok")] * 7)
     monkeypatch.setattr(cli, "_http_ok", lambda _url, headers=None: next(outcomes))

@@ -54,7 +54,6 @@ FINALIZATION_ROUTE = "/v1/conversation-finalization-jobs/run"
 # Location and attempts are production's (runtime_env.yaml); the project and the
 # invoker are the harness's, as prod_parity localizes every *_PROJECT and *_INVOKER_SA.
 FINALIZATION_LOCATION = "us-central1"
-FINALIZATION_MAX_ATTEMPTS = "5"
 SHAPED_AGENT_MODE = "on"
 MEMORY_ENABLED = "on"
 
@@ -79,11 +78,23 @@ def handler_url(cfg: "HarnessConfig") -> str:
     return f"{cfg.backend_url}{FINALIZATION_ROUTE}"
 
 
+def _queue_settings(cfg: "HarnessConfig") -> dict[str, local_task_queue.QueueSettings]:
+    from . import parity_stack
+
+    concurrency = parity_stack._int_env(local_task_queue.CONCURRENCY_ENV, local_task_queue.DEFAULT_CONCURRENCY)
+    return local_task_queue.production_queue_settings(cfg.repo_root, concurrency)
+
+
+def finalization_max_attempts(cfg: "HarnessConfig") -> str:
+    """The worker's budget is the queue's, so a job never dead-letters while the queue would still retry."""
+    return str(_queue_settings(cfg)[FINALIZATION_QUEUE].max_attempts)
+
+
 def task_queue_env(cfg: "HarnessConfig") -> dict[str, str]:
     """The instance's queue: production's queue settings from this checkout, never a production snapshot."""
     from . import parity_stack  # imports config; config does not import this module
 
-    queues = local_task_queue.production_queue_settings(cfg.repo_root, local_task_queue.DEFAULT_CONCURRENCY)
+    queues = _queue_settings(cfg)
     return {
         local_task_queue.DB_ENV: str(cfg.layout.services_dir / "tasks" / "tasks.sqlite"),
         local_task_queue.SECRET_ENV: parity_stack.task_queue_secret(cfg),
@@ -100,7 +111,7 @@ def backend_overrides(cfg: "HarnessConfig") -> dict[str, str]:
         "LISTEN_FINALIZATION_TASKS_QUEUE": FINALIZATION_QUEUE,
         "LISTEN_FINALIZATION_TASKS_HANDLER_URL": handler_url(cfg),
         "LISTEN_FINALIZATION_TASKS_INVOKER_SA": invoker_sa(cfg),
-        "LISTEN_FINALIZATION_TASKS_MAX_ATTEMPTS": FINALIZATION_MAX_ATTEMPTS,
+        "LISTEN_FINALIZATION_TASKS_MAX_ATTEMPTS": finalization_max_attempts(cfg),
         "SYNC_TASKS_PROJECT": cfg.project_id,
         "SYNC_TASKS_LOCATION": FINALIZATION_LOCATION,
         **task_queue_env(cfg),
