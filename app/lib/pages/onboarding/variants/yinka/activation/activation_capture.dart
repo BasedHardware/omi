@@ -60,7 +60,8 @@ enum ActivationStart {
   failed,
 }
 
-/// The recording behind the first-run "Tell Omi about your day" step.
+/// The recording behind first run's "Tell Omi about your day" steps and the voice profile page
+/// (`TeachVoiceView`).
 ///
 /// Uses the app's own capture pipeline, so the dictation becomes a real conversation that is first
 /// on Home: through the reader's Omi when it is already streaming, otherwise through the phone
@@ -93,13 +94,21 @@ abstract class VoiceSampleProgress {
 }
 
 class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgress {
-  PipelineActivationCapture(BuildContext context, {this.expectDevice = false})
+  PipelineActivationCapture(BuildContext context, {this.expectDevice = false, this.standalone = false})
       : _capture = context.read<CaptureProvider>(),
         _conversations = context.read<ConversationProvider>(),
         _home = context.read<HomeProvider>();
 
   /// The reader connected an Omi: wait for it to stream rather than taking over with the phone.
   final bool expectDevice;
+
+  /// Opened from Home or Settings rather than first run. The sample replaces any existing voice
+  /// profile (the reader asked to redo it); when the page is done, Transcribe Later comes back if
+  /// the page turned it off, and live capture reconnects so it uses the new profile.
+  final bool standalone;
+
+  /// Whether this dictation's audio is kept for the voice profile.
+  bool get _learnsVoice => standalone || !SharedPreferencesUtil().hasSpeakerProfile;
 
   final CaptureProvider _capture;
   final ConversationProvider _conversations;
@@ -119,8 +128,8 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
   /// When the dictation began, to tell its conversation from the audio before it.
   DateTime? _listeningSince;
 
-  /// The dictation's own audio, kept to enroll the reader's voice (the old voice step did this;
-  /// without it Omi cannot tell the reader apart from the people they talk to). From the phone
+  /// The dictation's own audio, kept to enroll the reader's voice (without it Omi cannot tell the
+  /// reader apart from the people they talk to). From the phone
   /// microphone, or decoded from the Omi's packets, so the profile is learned on the microphone
   /// that will later hear the reader.
   final BytesBuilder _voice = BytesBuilder(copy: false);
@@ -233,7 +242,7 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
       if (_cancelled) return ActivationStart.failed;
       _device = _isDeviceRecording;
       if (_device) {
-        final keepVoice = !SharedPreferencesUtil().hasSpeakerProfile;
+        final keepVoice = _learnsVoice;
         _capture.deviceAudioTap = (packet) {
           _meter(_packetLevel(packet));
           if (!keepVoice) return;
@@ -247,7 +256,7 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
         if (!await Permission.microphone.isGranted) return ActivationStart.needsMicrophone;
         if (_cancelled) return ActivationStart.failed;
         _phoneStarted = true;
-        final keepVoice = !SharedPreferencesUtil().hasSpeakerProfile;
+        final keepVoice = _learnsVoice;
         _capture.phoneMicAudioTap = (pcm) {
           _meter(_pcmLevel(pcm));
           if (keepVoice) _keepVoice(pcm);
@@ -313,7 +322,7 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
   /// Uploads the dictation as the reader's voice profile, in the background: it never holds up the
   /// notes, and a failure only means the Home card or Settings asks for it later.
   Future<void> _enrollVoice(Uint8List pcm, String heard) async {
-    if (pcm.length < _minVoiceSeconds * _bytesPerSecond || SharedPreferencesUtil().hasSpeakerProfile) return;
+    if (pcm.length < _minVoiceSeconds * _bytesPerSecond || !_learnsVoice) return;
     if (_wordsOf(heard).length < _minVoiceWords) return;
     File? file;
     try {
@@ -325,6 +334,8 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
         _home.setSpeakerProfile(true);
         PlatformManager.instance.analytics.speechProfileUploadSucceeded();
         PlatformManager.instance.analytics.speechProfileEmbeddingStored();
+        // First run reconnects on its own when Home starts capture; a page over Home does it now.
+        if (standalone) unawaited(_capture.onRecordProfileSettingChanged());
       }
     } on SpeechProfileUploadException catch (e) {
       PlatformManager.instance.analytics.speechProfileUploadFailed(
@@ -368,6 +379,7 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
       unawaited(_enrollVoice(_voice.takeBytes(), transcript));
       // Ends the conversation now instead of after the usual silence, and adds it to Home.
       await _capture.forceProcessingCurrentConversation();
+      _handBack();
       final conversation = await created.future.timeout(timeout);
       final structured = conversation.structured;
       if (conversation.discarded) return ActivationResult(transcript: transcript);
@@ -388,8 +400,20 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
       return ActivationResult(transcript: transcript);
     } finally {
       _conversations.removeListener(watch);
+      _handBack();
     }
   }
+
+  /// First run leaves Transcribe Later off until Home's next session restores it; a standalone page
+  /// restores it as it closes (as the device tutorial does). A failed restore still self-heals on the
+  /// next device session, which restores any suspension left behind.
+  void _handBack() {
+    if (!standalone || _handedBack) return;
+    _handedBack = true;
+    unawaited(_capture.restoreBatchModeAfterOnboarding());
+  }
+
+  bool _handedBack = false;
 
   @override
   Future<void> cancel() async {
@@ -397,6 +421,7 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
     _stopListening();
     _voice.clear();
     await _stopPhone();
+    _handBack();
   }
 
   Future<void> _stopPhone() async {

@@ -2,7 +2,6 @@
 // the device search, pairing (wake, Apple's accessory sheet) and the first conversation.
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -25,6 +24,7 @@ import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/ui/ui.dart';
 
+import '../fakes.dart';
 import '../harness.dart';
 
 final onboardingScenarios = <AuditScenario>[
@@ -185,7 +185,7 @@ final onboardingScenarios = <AuditScenario>[
     page: 'lib/pages/onboarding/first_memory/first_memory_step.dart (FirstMemoryStep)',
     state: 'An Omi streaming; nothing heard yet, then a few sentences heard and the voice sample 60% in',
     run: (a) async {
-      final capture = _AuditCapture(device: true);
+      final capture = AuditVoiceCapture(device: true);
       await a.pump(FirstMemoryStep(
         key: const ValueKey('empty'),
         deviceConnected: true,
@@ -211,43 +211,12 @@ final onboardingScenarios = <AuditScenario>[
       await a.pump(FirstMemoryStep(
         deviceConnected: false,
         onDone: ({required bool made}) {},
-        capture: _AuditCapture(device: false, startResult: ActivationStart.needsMicrophone),
+        capture: AuditVoiceCapture(device: false, startResult: ActivationStart.needsMicrophone),
       ));
       await a.shot('Phone path: asks for the microphone first');
     },
   ),
 ];
-
-/// A first-memory capture that "hears" what the scenario says, with no audio or network.
-class _AuditCapture implements ActivationCapture, VoiceSampleProgress {
-  _AuditCapture({required this.device, this.startResult = ActivationStart.listening});
-
-  final bool device;
-  final ActivationStart startResult;
-  final ValueNotifier<String> _live = ValueNotifier('');
-  final ValueNotifier<double> _voice = ValueNotifier(0);
-
-  void say(String text, {required double voice}) {
-    _live.value = text;
-    _voice.value = voice;
-  }
-
-  @override
-  bool get usesDevice => device && startResult == ActivationStart.listening;
-  @override
-  ValueListenable<String> get liveText => _live;
-  @override
-  ValueListenable<double> get level => ValueNotifier(0.4);
-  @override
-  ValueListenable<double> get voiceProgress => _voice;
-  @override
-  Future<ActivationStart> start() async => startResult;
-  @override
-  Future<ActivationResult> finish({Duration timeout = const Duration(seconds: 30)}) async =>
-      ActivationResult(transcript: _live.value);
-  @override
-  Future<void> cancel() async {}
-}
 
 class _FixedPermissionsSource implements OnboardingPermissionsSource {
   _FixedPermissionsSource({this.all});

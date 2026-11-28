@@ -1,0 +1,224 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
+import 'package:omi/pages/onboarding/variants/yinka/activation/activation_capture.dart';
+import 'package:omi/pages/voice_profile/voice_profile_page.dart';
+import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/analytics/analytics_adapter.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:omi/utils/other/temp.dart';
+
+// The one voice-teaching experience: first run's step and the page Home and Settings open show the
+// same view; the page leaves on Continue, Skip and back, and records a new sample even when a
+// voice profile exists.
+
+const _fifteenWords = 'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen';
+
+class _Capture implements ActivationCapture, VoiceSampleProgress {
+  final ValueNotifier<String> live = ValueNotifier('');
+  final ValueNotifier<double> voice = ValueNotifier(0.3);
+  int finished = 0;
+  int cancelled = 0;
+
+  @override
+  bool get usesDevice => false;
+  @override
+  ValueListenable<String> get liveText => live;
+  @override
+  ValueListenable<double> get level => ValueNotifier(0);
+  @override
+  ValueListenable<double> get voiceProgress => voice;
+  @override
+  Future<ActivationStart> start() async => ActivationStart.listening;
+  @override
+  Future<ActivationResult> finish({Duration timeout = const Duration(seconds: 30)}) async {
+    finished++;
+    return ActivationResult(transcript: live.value);
+  }
+
+  @override
+  Future<void> cancel() async => cancelled++;
+}
+
+class _Events implements AnalyticsAdapter {
+  final List<(String, Map<String, Object>)> tracked = [];
+  bool _initialized = false;
+
+  Map<String, Object>? propertiesOf(String event) {
+    for (final (name, properties) in tracked) {
+      if (name == event) return properties;
+    }
+    return null;
+  }
+
+  @override
+  bool get isInitialized => _initialized;
+  @override
+  Future<void> init() async => _initialized = true;
+  @override
+  void identify({required String userId, Map<String, Object>? userProperties}) {}
+  @override
+  void alias({required String newUserId}) {}
+  @override
+  void track({required String eventName, Map<String, Object>? properties}) =>
+      tracked.add((eventName, properties ?? const {}));
+  @override
+  void setInteractionContext({String? screenName, required String target}) {}
+  @override
+  void registerSuperProperties(Map<String, Object> properties) {}
+  @override
+  void enable() {}
+  @override
+  void disable() {}
+  @override
+  void reset() {}
+}
+
+MaterialApp _app(Widget home) => MaterialApp(
+      theme: buildOmiTheme(),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: const [Locale('en')],
+      home: home,
+    );
+
+/// A screen with one button that pushes the voice profile page, the way Settings and Home do.
+Widget _host(_Capture capture) => _app(
+      Builder(
+        builder: (context) => Scaffold(
+          body: Center(
+            child: TextButton(
+              onPressed: () => routeToPage(
+                context,
+                VoiceProfilePage(entry: VoiceProfileEntry.settings, deviceConnected: false, capture: capture),
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+Future<void> _open(WidgetTester tester, _Capture capture) async {
+  await tester.pumpWidget(_host(capture));
+  await tester.tap(find.text('open'));
+  await tester.pumpAndSettle();
+  expect(find.byType(VoiceProfilePage), findsOneWidget);
+}
+
+void main() {
+  late _Events events;
+
+  setUp(() async {
+    AnalyticsManager.resetForTesting();
+    SharedPreferences.setMockInitialValues({});
+    PackageInfo.setMockInitialValues(
+      appName: 'Omi Test',
+      packageName: 'com.omi.test',
+      version: '1.0.0',
+      buildNumber: '1',
+      buildSignature: '',
+    );
+    await SharedPreferencesUtil.init();
+    events = _Events();
+    AnalyticsManager.configure(events);
+    await AnalyticsManager.init();
+  });
+
+  tearDown(AnalyticsManager.resetForTesting);
+
+  group('VoiceProfilePage', () {
+    testWidgets('Continue waits for words, hands the talk over, returns and says where the notes go', (tester) async {
+      final capture = _Capture();
+      await _open(tester, capture);
+      expect(find.text('Tell Omi about your week'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('first_memory_continue')));
+      await tester.pump();
+      expect(capture.finished, 0, reason: 'nothing heard yet');
+
+      capture.live.value = _fifteenWords;
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('first_memory_continue')));
+      await tester.pumpAndSettle();
+
+      expect(capture.finished, 1);
+      expect(capture.cancelled, 0);
+      expect(find.byType(VoiceProfilePage), findsNothing);
+      expect(find.text('Your notes are on their way to Home'), findsOneWidget);
+
+      await AnalyticsManager.flushPending(force: true);
+      expect(events.propertiesOf('Voice Profile Capture Completed'), containsPair('entry', 'settings'));
+      expect(events.propertiesOf('Voice Profile Capture Completed'), containsPair('words', 15));
+      expect(events.propertiesOf('Onboarding First Memory Completed'), isNull,
+          reason: 'the page never counts as onboarding on the dashboards');
+    });
+
+    testWidgets('Skip cancels the recording and returns without a toast', (tester) async {
+      final capture = _Capture();
+      await _open(tester, capture);
+      await tester.tap(find.byKey(const Key('first_memory_skip')));
+      await tester.pumpAndSettle();
+      expect(capture.cancelled, 1);
+      expect(capture.finished, 0);
+      expect(find.byType(VoiceProfilePage), findsNothing);
+      expect(find.text('Your notes are on their way to Home'), findsNothing);
+      await AnalyticsManager.flushPending(force: true);
+      expect(events.propertiesOf('Voice Profile Capture Skipped'), containsPair('entry', 'settings'));
+    });
+
+    testWidgets('back leaves without leaving the microphone on', (tester) async {
+      final capture = _Capture();
+      await _open(tester, capture);
+      await tester.tap(find.byType(OmiBackButton));
+      await tester.pumpAndSettle();
+      expect(find.byType(VoiceProfilePage), findsNothing);
+      expect(capture.cancelled, 1);
+      expect(capture.finished, 0);
+    });
+
+    testWidgets('records a new voice sample even when a profile exists', (tester) async {
+      SharedPreferencesUtil().hasSpeakerProfile = true;
+      await _open(tester, _Capture());
+      expect(find.text('Learning your voice'), findsOneWidget);
+    });
+  });
+
+  group('FirstMemoryStep', () {
+    testWidgets('shows the same view and reports under the onboarding names', (tester) async {
+      final capture = _Capture()..live.value = _fifteenWords;
+      bool? result;
+      await tester.pumpWidget(_app(Scaffold(
+        body:
+            FirstMemoryStep(deviceConnected: false, onDone: ({required bool made}) => result = made, capture: capture),
+      )));
+      await tester.pump();
+      expect(find.text('Tell Omi about your week'), findsOneWidget);
+      expect(find.text('Learning your voice'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('first_memory_continue')));
+      await tester.pump();
+      expect(capture.finished, 1);
+      expect(result, isTrue);
+      await AnalyticsManager.flushPending(force: true);
+      expect(events.propertiesOf('Onboarding First Memory Completed'), isNotNull);
+      expect(events.propertiesOf('Onboarding First Memory Completed')!.containsKey('entry'), isFalse);
+      expect(events.propertiesOf('Voice Profile Capture Completed'), isNull);
+    });
+
+    testWidgets('keeps an existing voice profile', (tester) async {
+      SharedPreferencesUtil().hasSpeakerProfile = true;
+      await tester.pumpWidget(_app(Scaffold(
+        body: FirstMemoryStep(deviceConnected: false, onDone: ({required bool made}) {}, capture: _Capture()),
+      )));
+      await tester.pump();
+      expect(find.text('Tell Omi about your week'), findsOneWidget);
+      expect(find.text('Learning your voice'), findsNothing);
+    });
+  });
+}
