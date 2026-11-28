@@ -24,6 +24,7 @@ import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/people_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_preview_coverage.dart';
 import 'package:omi/services/live_preview/live_words_hole.dart';
@@ -183,12 +184,14 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
         final decorated = widget.episode != null;
         // With final lines, the episode page says this in the transcript itself (the tail's catch-up).
         // Without any it sits under the view, and the legacy page's floating controls keep it on top.
-        final behind = _showsLivePreview(provider) && (!decorated || provider.segments.isEmpty)
-            ? ListenableBuilder(
-                listenable: provider.livePreview!,
-                builder: (context, _) => _quietBehindLine(provider) ?? const SizedBox.shrink(),
-              )
-            : null;
+        // Experimental design: the line is left out; the uploading pill stays hidden as with it.
+        final behind =
+            !ExperimentalDesign.of(context) && _showsLivePreview(provider) && (!decorated || provider.segments.isEmpty)
+                ? ListenableBuilder(
+                    listenable: provider.livePreview!,
+                    builder: (context, _) => _quietBehindLine(provider) ?? const SizedBox.shrink(),
+                  )
+                : null;
         return Column(
           children: [
             const CaptureRecoveryStatus(),

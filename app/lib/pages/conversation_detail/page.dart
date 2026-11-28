@@ -13,6 +13,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:omi/services/experiments/experimental_design.dart';
+import 'package:omi/widgets/footer_glass.dart';
 import 'package:omi/widgets/top_bar_glass.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api/messages.dart' show ChatPageContext;
@@ -145,7 +146,12 @@ class ConversationDetailPage extends StatefulWidget {
     this.initialTab,
     this.initialSeekStart,
     this.initialSeekEnd,
+    this.revealTabs = false,
   });
+
+  /// Experimental design: the Summary / Transcript tabs grow and fade in when the page opens,
+  /// for a page that replaces the Listening layout (which has none) in place.
+  final bool revealTabs;
 
   @override
   State<ConversationDetailPage> createState() => ConversationDetailPageState();
@@ -314,6 +320,13 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   /// Experimental design: the header scrolls away with the open tab's content.
   final _headerScroll = ConversationScrollingHeaderController(2);
 
+  late final AnimationController _tabsReveal = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 360),
+    value: widget.revealTabs ? 0 : 1,
+  );
+  late final Animation<double> _tabsRevealCurve = CurvedAnimation(parent: _tabsReveal, curve: Curves.easeOutCubic);
+
   Widget _detailTab(bool scrolls, int index, Widget tab) =>
       scrolls ? ConversationScrollingHeader.tab(_headerScroll, index, tab) : tab;
 
@@ -450,6 +463,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   @override
   void initState() {
     super.initState();
+    if (widget.revealTabs) _tabsReveal.forward();
     _routeUid = SharedPreferencesUtil().uid;
     _routeIdentityEpoch = AnalyticsManager.identityEpoch;
     AnalyticsManager.identityChanges.addListener(_onRouteIdentityChanged);
@@ -696,6 +710,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     _separation.dispose();
     _controller?.dispose();
     _headerScroll.dispose();
+    _tabsReveal.dispose();
     focusTitleField.dispose();
     focusOverviewField.dispose();
     _searchController.dispose();
@@ -1585,8 +1600,11 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     });
   }
 
+  // One group for the page's frosted controls, top bar and footer: one read of the page for all.
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => FooterGlassGroup(child: _page(context));
+
+  Widget _page(BuildContext context) {
     // Empty shell on first build (before initState's setCachedConversation
     // post-frame); after init, an unresolved conversation pops the route.
     final detailProvider = context.watch<ConversationDetailProvider>();
@@ -1734,7 +1752,19 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                     ConversationDetailHeader(onOpenRecordings: _openRecordings),
                     if (conversation.processingDeferred)
                       const Padding(padding: EdgeInsets.all(OmiSpacing.xs), child: ProcessingDeferredMarker()),
-                    ConversationDetailTabs(controller: _controller!, onTap: _onDetailTabTap),
+                    // Only a page that replaced the Listening layout animates its tabs in; any
+                    // other draws them plainly (no transition layers on a saved conversation).
+                    if (widget.revealTabs)
+                      SizeTransition(
+                        sizeFactor: _tabsRevealCurve,
+                        alignment: Alignment.topCenter,
+                        child: FadeTransition(
+                          opacity: _tabsRevealCurve,
+                          child: ConversationDetailTabs(controller: _controller!, onTap: _onDetailTabTap),
+                        ),
+                      )
+                    else
+                      ConversationDetailTabs(controller: _controller!, onTap: _onDetailTabTap),
                     ConversationActivityStrip(summaryTabVisible: selectedTab == ConversationTab.summary),
                   ];
                   // Each tab owns the page's side margin, so a section can scroll edge to edge

@@ -75,6 +75,7 @@ import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:omi/widgets/footer_glass.dart';
 import 'package:omi/widgets/top_bar_glass.dart';
 import 'package:omi/widgets/freemium_switch_dialog.dart';
 import 'package:omi/widgets/shimmer_with_timeout.dart';
@@ -972,9 +973,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
                                 bottom: homeChatBarOffset(context),
                                 // While this phone records, the row is the recording bar: the
                                 // confirmation, Undo for the first seconds, then Wrap Up.
-                                // One backdrop read for the blurred controls in the row.
-                                child: BackdropGroup(
-                                    child: Builder(
+                                child: Builder(
                                   builder: (context) => context.select<CaptureProvider, bool>(HomeRecordingBar.showsFor)
                                       ? const HomeRecordingBar()
                                       : Row(
@@ -984,7 +983,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
                                             const HomeRecordButton(),
                                           ],
                                         ),
-                                )),
+                                ),
                               ),
                             ],
                           ),
@@ -1008,7 +1007,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
     // post-frame callbacks still fire after them, so neither of those proves
     // success. A later Home then truthfully classifies as cold_start.
     BackgroundInterruptProcessLaunch.mark();
-    return PlanRefreshOnResume(child: content);
+    // One group for the page's frosted controls, top bar and footer: one read of the page for all.
+    return PlanRefreshOnResume(child: FooterGlassGroup(child: content));
   }
 
   /// Chat opens as a sheet that rises over Home (see chat_route.dart); the mic opens it listening.

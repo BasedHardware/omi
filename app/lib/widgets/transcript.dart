@@ -28,6 +28,7 @@ import 'package:omi/providers/people_provider.dart';
 import 'package:omi/utils/constants.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:provider/provider.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/ui/ui.dart';
 
 part 'transcript_playback_scroll.dart';
@@ -1032,7 +1033,8 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
     );
 
     final list = Opacity(opacity: _placingAtEnd ? 0 : 1, child: transcriptList);
-    if (!widget.followLatest) return list;
+    // Experimental design: no jump-to-latest button over the transcript.
+    if (!widget.followLatest || ExperimentalDesign.of(context)) return list;
 
     return Stack(
       children: [

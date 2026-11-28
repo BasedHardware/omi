@@ -11,6 +11,7 @@ import 'package:omi/backend/schema/episode.dart';
 import 'package:omi/backend/schema/person.dart';
 import 'package:omi/pages/conversation_capturing/capture_recovery_status.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
+import 'package:omi/pages/conversation_detail/widgets/conversation_detail_chip.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_detail_tabs.dart';
 import 'package:omi/pages/conversations/capture_state_labels.dart';
 import 'package:omi/pages/conversations/home_rows.dart';
@@ -31,11 +32,13 @@ import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/conversations/conversation_title.dart';
+import 'package:omi/utils/live_start_anchor.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/widgets/capture_sources.dart';
 import 'package:omi/widgets/conversation_bottom_bar.dart';
 import 'package:omi/widgets/footer_glass.dart';
+import 'package:omi/widgets/top_bar_glass.dart';
 
 /// Switch the home IndexedStack to Home (the conversation list) *before* popping the live route so
 /// the user lands there with no flash of the previous page.
@@ -106,6 +109,9 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
   /// conversation page follows its own conversation from here, as when opened from Home's row.
   ServerConversation? _handedOver;
   bool _released = false;
+
+  /// Whether the Listening layout was on screen before the conversation page took over.
+  bool _shellShown = false;
 
   /// The conversation in progress as Home's live row would show it: listed, not hidden, not failed.
   static ServerConversation? shownLive(ConversationsV3Provider? v3) {
@@ -237,8 +243,11 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
       capture.segments.isNotEmpty ||
       capture.photos.isNotEmpty;
 
+  // One group for the page's frosted controls, top bar and footer: one read of the page for all.
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => FooterGlassGroup(child: _page(context));
+
+  Widget _page(BuildContext context) {
     final design = ExperimentalDesign.of(context);
     if (_handedOver == null && design && !_finishing && _held == null) {
       final live = context.select<ConversationsV3Provider?, ServerConversation?>(shownLive);
@@ -254,11 +263,14 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
         key: ValueKey('live_page_conversation_${handedOver.id}'),
         conversation: handedOver,
         initialTab: ConversationTab.transcript,
+        // The Listening layout had no tabs: they grow in under the Live tag.
+        revealTabs: _shellShown,
       );
     }
     final episodes = context.watch<EpisodeProvider?>();
     if (episodes == null || !episodes.enabled) {
       if (design && context.select<ConversationsV3Provider?, bool>((p) => p?.v3 ?? false)) {
+        _shellShown = true;
         return Builder(
           builder: (context) => _conversationShell(
             context,
@@ -386,7 +398,14 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
       backgroundColor: OmiColors.surface0,
       appBar: AppBar(
         automaticallyImplyLeading: false,
-        leading: const Center(child: OmiBackButton.circled()),
+        // The conversation page's top bar: no background, Back on a glass circle.
+        forceMaterialTransparency: true,
+        clipBehavior: Clip.none,
+        leading: Center(
+          child: TopBarGlass(
+            children: [OmiBackButton.circled(color: OmiColors.textSecondary, fillColor: Colors.transparent)],
+          ),
+        ),
         titleSpacing: 0,
       ),
       body: Stack(
@@ -394,30 +413,25 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
           Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const _V3LiveTitle(),
-              ConversationDetailTabs(controller: _tabs, onTap: (_) {}, showVisibility: false),
-              Expanded(
-                child: TabBarView(
-                  controller: _tabs,
+              // The conversation page's header, as far as the phone knows it: the title and the
+              // Live tag. No tabs: there is no summary until the server has the conversation.
+              Padding(
+                padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xxs, OmiSpacing.md, OmiSpacing.sm),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Padding(
-                      key: const Key('live_conversation_shell_summary'),
-                      padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.md, OmiSpacing.md, 0),
-                      child: Align(
-                        alignment: AlignmentDirectional.topStart,
-                        child: Text(
-                          l10n.conversationSummaryWhenItEnds,
-                          style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
-                        ),
-                      ),
-                    ),
-                    LiveTranscriptView(
-                      topConversationId: widget.topConversationId,
-                      rejectSpeaker: widget.rejectSpeaker,
-                      jumpToLatestBottom: detailFloatingBarBottom(bottomInset) + detailFloatingBarHeight + 12,
-                      held: _held,
-                    ),
+                    const _V3LiveTitle(padded: false),
+                    const SizedBox(height: 14),
+                    _liveTag(context),
                   ],
+                ),
+              ),
+              Expanded(
+                child: LiveTranscriptView(
+                  topConversationId: widget.topConversationId,
+                  rejectSpeaker: widget.rejectSpeaker,
+                  jumpToLatestBottom: detailFloatingBarBottom(bottomInset) + detailFloatingBarHeight + 12,
+                  held: _held,
                 ),
               ),
             ],
@@ -478,6 +492,28 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
               ),
             ),
         ],
+      ),
+    );
+  }
+
+  final LiveStartAnchor _shellStart = LiveStartAnchor();
+
+  /// "● Live · 3m", the conversation page's tag: how long this capture has run, in whole minutes
+  /// (the page's 30-second tick moves it); "● Live" alone in the first minute.
+  Widget _liveTag(BuildContext context) {
+    context.select<CaptureProvider, DateTime?>((c) => c.liveCaptureStartedAt);
+    final l10n = context.l10n;
+    final elapsed =
+        EpisodePresentation.elapsed(null, context.read<CaptureProvider>(), DateTime.now(), anchor: _shellStart);
+    final minutes = elapsed.inMinutes;
+    final label = [l10n.live, if (minutes > 0) OmiDuration.compact(minutes * 60, l10n)].join(' · ');
+    return Semantics(
+      label: label,
+      excludeSemantics: true,
+      child: ConversationDetailChip(
+        key: const Key('live_conversation_shell_live_tag'),
+        icon: const OmiBreathingDot(),
+        label: label,
       ),
     );
   }
@@ -869,7 +905,10 @@ class _SoFarCard extends StatelessWidget {
 /// v3: the conversation in progress's title over its transcript, "Listening" (Home's live row title)
 /// until the server names it. Nothing for an account off v3.
 class _V3LiveTitle extends StatelessWidget {
-  const _V3LiveTitle();
+  const _V3LiveTitle({this.padded = true});
+
+  /// False when the caller lays the title out in a header of its own.
+  final bool padded;
 
   @override
   Widget build(BuildContext context) {
@@ -880,7 +919,7 @@ class _V3LiveTitle extends StatelessWidget {
     if (!v3) return const SizedBox.shrink();
     return Padding(
       key: const Key('live_page_v3_title'),
-      padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 16, 8),
+      padding: padded ? const EdgeInsetsDirectional.fromSTEB(16, 4, 16, 8) : EdgeInsets.zero,
       child: Text(
         title.isEmpty ? context.l10n.listening : title,
         style: OmiType.title1.copyWith(height: 1.15, letterSpacing: -0.4),

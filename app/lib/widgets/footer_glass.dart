@@ -78,6 +78,20 @@ class FooterGlassSurface extends StatelessWidget {
   }
 }
 
+/// Put the frosted controls of a page (its top bar and its footer) under one of these. They then
+/// share a single read of the page behind them. A control outside any group reads the page for
+/// itself, and every separate read is a copy of the whole screen in each frame: on an iPhone 16
+/// Pro, Home with its top bar outside the footer's group cost 1.83 ms of raster a frame and 76 %
+/// GPU load while scrolling, and 1.36 ms and 70 % with one group for the page.
+class FooterGlassGroup extends StatelessWidget {
+  const FooterGlassGroup({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => BackdropGroup(child: child);
+}
+
 /// The content behind is blurred by Flutter's own backdrop filter, then tinted. Controls under one [BackdropGroup] share a single read of the backdrop.
 class _FooterBlurSurface extends StatefulWidget {
   const _FooterBlurSurface({

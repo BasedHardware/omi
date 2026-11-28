@@ -1630,7 +1630,8 @@ void main() {
     });
   });
 
-  testWidgets('experimental design: before the server lists the conversation, the live page has the tabbed layout',
+  testWidgets(
+      'experimental design: before the server lists the conversation, the live page has the title and the Live tag, no tabs',
       (tester) async {
     ExperimentalDesign.debugOverride = true;
     addTearDown(() => ExperimentalDesign.debugOverride = null);
@@ -1647,14 +1648,13 @@ void main() {
       expect(find.byType(ConversationDetailPage), findsNothing);
       final title = find.byKey(const Key('live_page_v3_title'));
       expect(find.descendant(of: title, matching: find.text('Listening')), findsOneWidget);
-      // Summary and Transcript, opened on Transcript; Summary says when it comes.
-      expect(find.byKey(const Key('conversation_tab_summary')), findsOneWidget);
-      expect(find.byKey(const Key('conversation_tab_transcript')), findsOneWidget);
-      expect(find.text('Summary when this conversation ends').hitTestable(), findsNothing);
-      await tester.tap(find.byKey(const Key('conversation_tab_summary')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(find.text('Summary when this conversation ends').hitTestable(), findsOneWidget);
+      // No tabs until the server has the conversation (no summary before that); the Live tag
+      // under the title; no jump-to-latest button.
+      expect(find.byKey(const Key('conversation_tab_summary')), findsNothing);
+      expect(find.byKey(const Key('conversation_tab_transcript')), findsNothing);
+      final tag = find.byKey(const Key('live_conversation_shell_live_tag'));
+      expect(find.descendant(of: tag, matching: find.textContaining('Live')), findsOneWidget);
+      expect(tester.getTopLeft(tag).dy, greaterThan(tester.getBottomLeft(title).dy));
       // Pause on glass at the start, a flat red End at the end.
       final pause = find.byKey(const Key('capture_pause_button'));
       expect(tester.getSize(pause), const Size(56, 56));
@@ -1694,8 +1694,16 @@ void main() {
       home.liveOpen = true;
       await tester.pump(const Duration(seconds: 15));
       await tester.pump();
+      await tester.pump();
+      // The tabs grow in from nothing under the header, and end at their full height.
+      final tabs = find.byKey(const Key('conversation_tab_transcript'));
+      expect(tabs, findsOneWidget);
+      final growing = tester.getSize(find.ancestor(of: tabs, matching: find.byType(SizeTransition)).first).height;
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump(const Duration(milliseconds: 500));
+      final grown = tester.getSize(find.ancestor(of: tabs, matching: find.byType(SizeTransition)).first).height;
+      expect(growing, lessThan(grown));
+      expect(grown, greaterThan(30));
       expect(find.byKey(const Key('live_conversation_shell')), findsNothing);
       expect(find.byType(ConversationDetailPage), findsOneWidget);
       expect(ModalRoute.of(tester.element(find.byType(ConversationDetailPage))), same(route));
