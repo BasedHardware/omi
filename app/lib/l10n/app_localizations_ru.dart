@@ -15874,6 +15874,18 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Нажмите и удерживайте строку, чтобы указать, кто говорит.';
+
+  @override
+  String get experimentalDesign => 'Экспериментальный дизайн';
+
+  @override
+  String get experimentalDesignDescription => 'Попробуйте новый вид главного экрана и разговоров до выпуска.';
+
+  @override
+  String get endConversationShort => 'Завершить';
+
+  @override
   String get storageUploadedTitle => 'Уже загружено';
 
   @override

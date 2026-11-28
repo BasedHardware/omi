@@ -15860,6 +15860,18 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Tekan dan tahan satu baris untuk menamakan siapa yang bercakap.';
+
+  @override
+  String get experimentalDesign => 'Reka bentuk percubaan';
+
+  @override
+  String get experimentalDesignDescription => 'Cuba rupa baharu Laman Utama dan perbualan sebelum ia dikeluarkan.';
+
+  @override
+  String get endConversationShort => 'Tamat';
+
+  @override
   String get storageUploadedTitle => 'Sudah dimuat naik';
 
   @override

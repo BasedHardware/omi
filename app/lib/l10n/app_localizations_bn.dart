@@ -15816,6 +15816,18 @@ class AppLocalizationsBn extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'কে কথা বলছেন তার নাম দিতে যেকোনো লাইনে চেপে ধরে রাখুন।';
+
+  @override
+  String get experimentalDesign => 'পরীক্ষামূলক ডিজাইন';
+
+  @override
+  String get experimentalDesignDescription => 'প্রকাশের আগেই হোম ও কথোপকথনের নতুন চেহারা ব্যবহার করে দেখুন।';
+
+  @override
+  String get endConversationShort => 'শেষ';
+
+  @override
   String get storageUploadedTitle => 'ইতিমধ্যে আপলোড হয়েছে';
 
   @override

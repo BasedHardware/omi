@@ -15566,6 +15566,18 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => '长按某一行，可为说话人命名。';
+
+  @override
+  String get experimentalDesign => '实验性设计';
+
+  @override
+  String get experimentalDesignDescription => '在正式发布前试用主页和对话的新外观。';
+
+  @override
+  String get endConversationShort => '结束';
+
+  @override
   String get storageUploadedTitle => '已上传';
 
   @override

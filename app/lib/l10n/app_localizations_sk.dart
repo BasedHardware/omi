@@ -15816,6 +15816,18 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Podržaním riadka pomenujete, kto hovorí.';
+
+  @override
+  String get experimentalDesign => 'Experimentálny dizajn';
+
+  @override
+  String get experimentalDesignDescription => 'Vyskúšajte nový vzhľad domovskej obrazovky a konverzácií pred vydaním.';
+
+  @override
+  String get endConversationShort => 'Ukončiť';
+
+  @override
   String get storageUploadedTitle => 'Už nahrané';
 
   @override

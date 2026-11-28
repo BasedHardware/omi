@@ -15879,6 +15879,19 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Tartsd lenyomva a sort, hogy elnevezd a beszélőt.';
+
+  @override
+  String get experimentalDesign => 'Kísérleti dizájn';
+
+  @override
+  String get experimentalDesignDescription =>
+      'Próbáld ki a Kezdőlap és a beszélgetések új megjelenését a kiadás előtt.';
+
+  @override
+  String get endConversationShort => 'Befejezés';
+
+  @override
   String get storageUploadedTitle => 'Már feltöltve';
 
   @override

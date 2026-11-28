@@ -15887,6 +15887,19 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Ține apăsat pe un rând pentru a numi cine vorbește.';
+
+  @override
+  String get experimentalDesign => 'Design experimental';
+
+  @override
+  String get experimentalDesignDescription =>
+      'Încearcă noul aspect al ecranului principal și al conversațiilor înainte de lansare.';
+
+  @override
+  String get endConversationShort => 'Încheie';
+
+  @override
   String get storageUploadedTitle => 'Deja încărcate';
 
   @override

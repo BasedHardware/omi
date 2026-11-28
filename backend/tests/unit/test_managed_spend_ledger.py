@@ -58,8 +58,16 @@ class _FakeDocument:
             raise AlreadyExists('attempt already exists')
         self._documents[self._id] = dict(data)
 
-    def get(self, _fields: list[str] | None = None) -> _FakeSnapshot:
+    def get(self, _fields: list[str] | None = None, transaction: Any = None) -> _FakeSnapshot:
         return _FakeSnapshot(self._documents.get(self._id))
+
+    def set(self, data: dict[str, Any], merge: bool = False) -> None:
+        current = self._documents.get(self._id, {})
+        stored = dict(current) if merge else {}
+        from tests.unit.fixtures.shadow_usage_firestore import merge as merge_fields
+
+        merge_fields(stored, data)
+        self._documents[self._id] = stored
 
 
 class _FakeCollection:
@@ -70,6 +78,29 @@ class _FakeCollection:
         return _FakeDocument(self.documents, document_id)
 
 
+class _FakeTransaction:
+    _max_attempts = 1
+    _read_only = False
+
+    def _clean_up(self) -> None:
+        pass
+
+    def _begin(self, retry_id=None) -> None:
+        self._id = retry_id or 'fake-transaction'
+
+    def _commit(self) -> None:
+        pass
+
+    def _rollback(self) -> None:
+        pass
+
+    def create(self, document: _FakeDocument, data: dict[str, Any]) -> None:
+        document.create(data)
+
+    def set(self, document: _FakeDocument, data: dict[str, Any], merge: bool = False) -> None:
+        document.set(data, merge=merge)
+
+
 class _FakeFirestoreClient:
     def __init__(self, *, subscription_plan: str | None = 'basic') -> None:
         users = {UID: {'subscription': {'plan': subscription_plan}}} if subscription_plan else {}
@@ -77,6 +108,9 @@ class _FakeFirestoreClient:
 
     def collection(self, name: str) -> _FakeCollection:
         return _FakeCollection(self.collections.setdefault(name, {}))
+
+    def transaction(self) -> _FakeTransaction:
+        return _FakeTransaction()
 
     def spend_rows(self, *, uid: str, feature: str, date: str = TODAY) -> list[dict[str, Any]]:
         """The per-uid-per-feature query the proofs run (three equality filters)."""
@@ -204,6 +238,15 @@ def test_record_writes_one_immutable_row_with_the_tier_snapshot(ledger_client) -
     assert rows[0]['subscription_tier'] == 'basic'
     assert rows[0]['plan_id'] == 'basic'
     assert rows[0]['caller'] == 'desktop_proxy'
+
+
+def test_record_managed_attempt_enables_account_deletion_fence(monkeypatch, ledger_client) -> None:
+    captured: list[dict[str, Any]] = []
+    monkeypatch.setattr(ledger, 'record_llm_gateway_attempt', lambda _event, **kwargs: captured.append(kwargs) or True)
+
+    assert ledger.record_managed_attempt(_attempt())
+
+    assert captured[0]['fence_account_deletion'] is True
 
 
 def test_schedule_is_inert_when_accounting_is_off(monkeypatch) -> None:

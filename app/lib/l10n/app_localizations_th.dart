@@ -15747,6 +15747,18 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'แตะบรรทัดค้างไว้เพื่อตั้งชื่อผู้พูด';
+
+  @override
+  String get experimentalDesign => 'ดีไซน์ทดลอง';
+
+  @override
+  String get experimentalDesignDescription => 'ลองใช้หน้าตาใหม่ของหน้าหลักและบทสนทนาก่อนเปิดตัว';
+
+  @override
+  String get endConversationShort => 'จบ';
+
+  @override
   String get storageUploadedTitle => 'อัปโหลดแล้ว';
 
   @override

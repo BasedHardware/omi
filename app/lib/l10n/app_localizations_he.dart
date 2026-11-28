@@ -15709,6 +15709,18 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'לחצו לחיצה ארוכה על שורה כדי לתת שם למי שמדבר.';
+
+  @override
+  String get experimentalDesign => 'עיצוב ניסיוני';
+
+  @override
+  String get experimentalDesignDescription => 'נסו את המראה החדש של מסך הבית והשיחות לפני שהוא משוחרר.';
+
+  @override
+  String get endConversationShort => 'סיום';
+
+  @override
   String get storageUploadedTitle => 'כבר הועלה';
 
   @override

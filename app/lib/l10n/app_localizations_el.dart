@@ -15926,6 +15926,19 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Πατήστε παρατεταμένα μια γραμμή για να ονομάσετε ποιος μιλάει.';
+
+  @override
+  String get experimentalDesign => 'Πειραματικός σχεδιασμός';
+
+  @override
+  String get experimentalDesignDescription =>
+      'Δοκιμάστε τη νέα εμφάνιση της Αρχικής και των συνομιλιών πριν κυκλοφορήσει.';
+
+  @override
+  String get endConversationShort => 'Τέλος';
+
+  @override
   String get storageUploadedTitle => 'Έχει ήδη μεταφορτωθεί';
 
   @override

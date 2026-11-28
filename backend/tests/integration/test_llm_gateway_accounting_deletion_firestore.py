@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+from dataclasses import replace
 from uuid import uuid4
 
 from google.auth.credentials import AnonymousCredentials
@@ -10,6 +11,7 @@ from google.cloud.firestore_v1 import _helpers, types
 import pytest
 
 from database import llm_gateway_accounting as ledger
+from utils.llm import managed_spend_ledger
 from llm_gateway.gateway import accounting_sink
 from llm_gateway.gateway.accounting import AccountingContext, AttemptTrace, ProviderResponseMetadata, ProviderUsage
 from testing.replay_harness.env import emulator_endpoint
@@ -31,7 +33,8 @@ def client():
 
 
 @pytest.mark.asyncio
-async def test_deletion_after_provider_response_refuses_deferred_accounting(client, monkeypatch):
+@pytest.mark.parametrize('idempotency_scope', [None, 'global'], ids=['unkeyed', 'keyed'])
+async def test_deletion_after_provider_response_refuses_deferred_accounting(client, monkeypatch, idempotency_scope):
     uid = 'synthetic-owner'
     marker = client.document(f'account_deletions/{uid}')
     trace = AttemptTrace()
@@ -52,6 +55,11 @@ async def test_deletion_after_provider_response_refuses_deferred_accounting(clie
         feature='chat',
         api_surface='openai.chat_completions',
         payer='omi',
+    )
+    context = replace(
+        context,
+        idempotency_scope=idempotency_scope,
+        idempotency_environment='dev' if idempotency_scope else None,
     )
     started, release = asyncio.Event(), asyncio.Event()
     deliveries, reads = [], []
@@ -91,6 +99,29 @@ async def test_deletion_after_provider_response_refuses_deferred_accounting(clie
     assert list(client.collection(ledger.USER_DAYS_COLLECTION).stream()) == []
 
 
+def test_managed_spend_writer_refuses_deleted_account(client, monkeypatch):
+    uid = 'synthetic-managed-owner'
+    client.document(f'account_deletions/{uid}').set({'wipe_status': 'pending_deletion'})
+    monkeypatch.setattr('database._client.get_customer_firestore_client', lambda: client)
+    attempt = managed_spend_ledger.ManagedAttempt(
+        request_id='synthetic-managed-request',
+        caller='desktop_proxy',
+        user_uid=uid,
+        feature='desktop_chat',
+        api_surface='gemini_generateContent',
+        payer='omi',
+        provider='gemini',
+        configured_model='gemini-2.5-flash',
+        outcome='success',
+    )
+
+    with pytest.raises(ledger.GatewayAccountingAccountDeleted):
+        managed_spend_ledger.record_managed_attempt(attempt)
+
+    assert list(client.collection(ledger.ATTEMPTS_COLLECTION).stream()) == []
+    assert list(client.collection(ledger.USER_DAYS_COLLECTION).stream()) == []
+
+
 @pytest.mark.parametrize('status', [None, 'cancelled', 'billing_failed'])
 def test_allowed_unkeyed_encoding_matches_legacy_bytes(client, status):
     uid = 'synthetic-owner'
@@ -111,8 +142,9 @@ def test_allowed_unkeyed_encoding_matches_legacy_bytes(client, status):
 
     def encoded_rows():
         return tuple(
-            types.Document.pb(types.Document(fields=_helpers.encode_dict(ref.get().to_dict())))
-            .SerializeToString(deterministic=True)
+            types.Document.pb(types.Document(fields=_helpers.encode_dict(ref.get().to_dict()))).SerializeToString(
+                deterministic=True
+            )
             for ref in (attempt, rollup)
         )
 

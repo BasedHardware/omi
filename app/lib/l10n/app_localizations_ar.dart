@@ -15734,6 +15734,18 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'اضغط مطولاً على أي سطر لتسمية المتحدث.';
+
+  @override
+  String get experimentalDesign => 'التصميم التجريبي';
+
+  @override
+  String get experimentalDesignDescription => 'جرّب المظهر الجديد للصفحة الرئيسية والمحادثات قبل إصداره.';
+
+  @override
+  String get endConversationShort => 'إنهاء';
+
+  @override
   String get storageUploadedTitle => 'تم الرفع بالفعل';
 
   @override
