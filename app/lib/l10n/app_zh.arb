@@ -4787,5 +4787,11 @@
     "storageClearDone": "已删除 {duration}",
     "storageClearPartial": "已删除 {deleted}。{remaining} 无法删除。",
     "storageClearOmiUnreachable": "{duration} 仍在你的 Omi 上。请连接后重试。",
-    "storageClearFailed": "删除失败，请重试。"
+    "storageClearFailed": "删除失败，请重试。",
+    "syncDetailsBeingChecked": "来自已录制的对话，正在检查",
+    "deviceCheckingCopies": "检查中",
+    "deviceCheckingCopiesCaption": "已录制的对话",
+    "deviceCatchUpAlsoChecking": "+ {duration} 检查中",
+    "onTheWayCheckingTitle": "检查中",
+    "onTheWayCheckingFootnote": "您已有对话的副本。这些副本会保留在此手机上，直到服务器确认没有任何缺失，然后自动清除。"
 }

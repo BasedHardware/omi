@@ -4787,5 +4787,11 @@
     "storageClearDone": "S'ha eliminat {duration}",
     "storageClearPartial": "S'ha eliminat {deleted}. {remaining} no s'ha pogut eliminar.",
     "storageClearOmiUnreachable": "{duration} encara és al vostre Omi. Connecteu-lo i torneu-ho a provar.",
-    "storageClearFailed": "No s'ha pogut eliminar. Torneu-ho a provar."
+    "storageClearFailed": "No s'ha pogut eliminar. Torneu-ho a provar.",
+    "syncDetailsBeingChecked": "De converses enregistrades, en comprovació",
+    "deviceCheckingCopies": "Comprovant",
+    "deviceCheckingCopiesCaption": "converses enregistrades",
+    "deviceCatchUpAlsoChecking": "+ {duration} en comprovació",
+    "onTheWayCheckingTitle": "En comprovació",
+    "onTheWayCheckingFootnote": "Còpies de converses que ja teniu. Es queden en aquest telèfon fins que el servidor confirmi que no falta res, i llavors s'esborren soles."
 }

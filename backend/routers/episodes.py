@@ -252,9 +252,8 @@ def get_home_feed(
     if not home_feed_enabled():
         raise HTTPException(status_code=404, detail='Home feed is unavailable')
     try:
-        return compact_home.feed(
-            uid, limit=limit, cursor=cursor, episodes_admitted=_admitted(uid, channel, v3_enabled=v3_enabled)
-        )
+        # Episodes are retired (SCA-5535): Home is a conversation-only feed.
+        return compact_home.feed(uid, limit=limit, cursor=cursor)
     except compact_home.AccountUnavailable as error:
         compact_home.FEED_OUTCOME.labels(outcome='denied').inc()
         raise HTTPException(status_code=403, detail='Home feed account unavailable') from error

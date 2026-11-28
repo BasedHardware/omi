@@ -15986,4 +15986,25 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'తొలగించడం సాధ్యం కాలేదు. మళ్లీ ప్రయత్నించండి.';
+
+  @override
+  String get syncDetailsBeingChecked => 'రికార్డ్ చేసిన సంభాషణల నుండి, తనిఖీ అవుతోంది';
+
+  @override
+  String get deviceCheckingCopies => 'తనిఖీ';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'రికార్డ్ చేసిన సంభాషణలు';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration తనిఖీ అవుతోంది';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'తనిఖీ అవుతోంది';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'మీకు ఇప్పటికే ఉన్న సంభాషణల కాపీలు. ఏమీ లేకపోవడం లేదని సర్వర్ నిర్ధారించే వరకు అవి ఈ ఫోన్‌లో ఉంటాయి, తర్వాత స్వయంగా తొలగిపోతాయి.';
 }

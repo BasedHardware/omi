@@ -12308,5 +12308,11 @@
     "storageClearDone": "Обрисано {duration}",
     "storageClearPartial": "Обрисано {deleted}. {remaining} није могло да се обрише.",
     "storageClearOmiUnreachable": "{duration} је још увек на вашем Omi. Повежите га и покушајте поново.",
-    "storageClearFailed": "Није могуће обрисати. Покушајте поново."
+    "storageClearFailed": "Није могуће обрисати. Покушајте поново.",
+    "syncDetailsBeingChecked": "Од снимљених разговора, у провери",
+    "deviceCheckingCopies": "Провера",
+    "deviceCheckingCopiesCaption": "снимљени разговори",
+    "deviceCatchUpAlsoChecking": "+ {duration} у провери",
+    "onTheWayCheckingTitle": "У провери",
+    "onTheWayCheckingFootnote": "Копије разговора које већ имаш. Остају на овом телефону док сервер не потврди да ништа не недостаје, а затим се саме обришу."
 }

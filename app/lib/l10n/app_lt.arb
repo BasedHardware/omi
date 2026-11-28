@@ -4787,5 +4787,11 @@
     "storageClearDone": "Ištrinta {duration}",
     "storageClearPartial": "Ištrinta {deleted}. {remaining} ištrinti nepavyko.",
     "storageClearOmiUnreachable": "{duration} vis dar yra jūsų Omi įrenginyje. Prijunkite jį ir bandykite dar kartą.",
-    "storageClearFailed": "Nepavyko ištrinti. Bandykite dar kartą."
+    "storageClearFailed": "Nepavyko ištrinti. Bandykite dar kartą.",
+    "syncDetailsBeingChecked": "Iš įrašytų pokalbių, tikrinama",
+    "deviceCheckingCopies": "Tikrinama",
+    "deviceCheckingCopiesCaption": "įrašyti pokalbiai",
+    "deviceCatchUpAlsoChecking": "+ {duration} tikrinama",
+    "onTheWayCheckingTitle": "Tikrinama",
+    "onTheWayCheckingFootnote": "Jau turimų pokalbių kopijos. Jos lieka šiame telefone, kol serveris patvirtins, kad nieko netrūksta, o tada pačios išsivalo."
 }

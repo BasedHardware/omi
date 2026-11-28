@@ -67,7 +67,7 @@ from database.server_batch_audio import close_server_batch_audio
 from utils.observability.recording_rotation import record_rotation
 from utils.conversations.v3 import policy as v3_policy
 from config.conversations_v3 import recording_rotation_enabled, rotation_seconds
-from utils.episodes.boundaries import ingest_context
+from utils.boundary_evidence.boundaries import ingest_context
 from utils.episodes.batch_close import attach_admitted_batch_capture
 from routers.listen.occasion import occasion_attach_target
 from routers.listen.boundary_poll import poll_calendar, ingest_calendar

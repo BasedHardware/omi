@@ -15903,4 +15903,25 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Couldn\'t delete. Try again.';
+
+  @override
+  String get syncDetailsBeingChecked => 'From recorded conversations, being checked';
+
+  @override
+  String get deviceCheckingCopies => 'Checking';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'recorded conversations';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration being checked';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Being checked';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Copies of conversations you already have. They stay on this phone until the server confirms nothing is missing, then clear on their own.';
 }

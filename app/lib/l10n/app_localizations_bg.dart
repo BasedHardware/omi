@@ -15974,4 +15974,25 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Изтриването не успя. Опитайте отново.';
+
+  @override
+  String get syncDetailsBeingChecked => 'От записани разговори, се проверяват';
+
+  @override
+  String get deviceCheckingCopies => 'Проверка';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'записани разговори';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration се проверяват';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Проверяват се';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Копия на разговори, които вече имате. Остават на този телефон, докато сървърът потвърди, че нищо не липсва, след което се изчистват сами.';
 }

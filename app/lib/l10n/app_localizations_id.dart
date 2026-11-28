@@ -15937,4 +15937,25 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Gagal menghapus. Coba lagi.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Dari percakapan yang direkam, sedang diperiksa';
+
+  @override
+  String get deviceCheckingCopies => 'Memeriksa';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'percakapan yang direkam';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration sedang diperiksa';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Sedang diperiksa';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Salinan percakapan yang sudah Anda miliki. Salinan ini tetap ada di ponsel ini sampai server memastikan tidak ada yang kurang, lalu terhapus dengan sendirinya.';
 }

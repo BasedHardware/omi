@@ -5,7 +5,7 @@ import threading
 import time
 from typing import Callable
 
-from config.episodes import COMPOSER_CONTEXT_TIMEOUT_SECONDS
+from config.summary_context import COMPOSER_CONTEXT_TIMEOUT_SECONDS
 from config.summary_context import failure_details
 from utils.executors import get_context_executor, submit_with_context
 from utils.observability.fallback import record_fallback

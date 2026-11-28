@@ -12308,5 +12308,11 @@
     "storageClearDone": "נמחקו {duration}",
     "storageClearPartial": "נמחקו {deleted}. לא ניתן היה למחוק {remaining}.",
     "storageClearOmiUnreachable": "{duration} עדיין נמצא ב-Omi שלך. חבר אותו ונסה שוב.",
-    "storageClearFailed": "המחיקה נכשלה. נסה שוב."
+    "storageClearFailed": "המחיקה נכשלה. נסה שוב.",
+    "syncDetailsBeingChecked": "משיחות מוקלטות, בבדיקה",
+    "deviceCheckingCopies": "בבדיקה",
+    "deviceCheckingCopiesCaption": "שיחות מוקלטות",
+    "deviceCatchUpAlsoChecking": "+ {duration} בבדיקה",
+    "onTheWayCheckingTitle": "בבדיקה",
+    "onTheWayCheckingFootnote": "עותקים של שיחות שכבר יש לך. הם נשארים בטלפון הזה עד שהשרת מאשר שלא חסר כלום, ואז נמחקים מעצמם."
 }

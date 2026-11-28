@@ -4787,5 +4787,11 @@
     "storageClearDone": "Slettet {duration}",
     "storageClearPartial": "Slettet {deleted}. {remaining} kunne ikke slettes.",
     "storageClearOmiUnreachable": "{duration} er fortsatt på Omi-en din. Koble den til og prøv igjen.",
-    "storageClearFailed": "Kunne ikke slette. Prøv igjen."
+    "storageClearFailed": "Kunne ikke slette. Prøv igjen.",
+    "syncDetailsBeingChecked": "Fra opptak av samtaler, sjekkes",
+    "deviceCheckingCopies": "Sjekker",
+    "deviceCheckingCopiesCaption": "opptak av samtaler",
+    "deviceCatchUpAlsoChecking": "+ {duration} sjekkes",
+    "onTheWayCheckingTitle": "Under sjekking",
+    "onTheWayCheckingFootnote": "Kopier av samtaler du allerede har. De blir på denne telefonen til serveren bekrefter at ingenting mangler, og tømmes så automatisk."
 }

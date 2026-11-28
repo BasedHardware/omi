@@ -4787,5 +4787,11 @@
     "storageClearDone": "Đã xóa {duration}",
     "storageClearPartial": "Đã xóa {deleted}. Không thể xóa {remaining}.",
     "storageClearOmiUnreachable": "{duration} vẫn còn trên Omi của bạn. Hãy kết nối và thử lại.",
-    "storageClearFailed": "Không thể xóa. Vui lòng thử lại."
+    "storageClearFailed": "Không thể xóa. Vui lòng thử lại.",
+    "syncDetailsBeingChecked": "Từ các cuộc trò chuyện đã ghi âm, đang được kiểm tra",
+    "deviceCheckingCopies": "Đang kiểm tra",
+    "deviceCheckingCopiesCaption": "cuộc trò chuyện đã ghi âm",
+    "deviceCatchUpAlsoChecking": "+ {duration} đang được kiểm tra",
+    "onTheWayCheckingTitle": "Đang được kiểm tra",
+    "onTheWayCheckingFootnote": "Bản sao của những cuộc trò chuyện bạn đã có. Chúng sẽ ở lại trên điện thoại này cho đến khi máy chủ xác nhận không thiếu gì, sau đó tự động xóa sạch."
 }
