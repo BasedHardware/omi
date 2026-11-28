@@ -125,7 +125,7 @@ from utils.byok import get_byok_keys, set_byok_keys, set_byok_uid
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.fragment_visibility import is_user_curated
-from utils.conversations.processing_trigger import ProcessingTrigger, REPROCESS_TRIGGERS, reprocess_trigger
+from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.location import async_resolve_geolocation
 from utils.conversations.process_conversation import process_conversation
 from config.occasion_relevance import enabled as occasion_relevance_enabled
@@ -1078,6 +1078,7 @@ def _reprocess_conversation_after_update(
     """Reassess relevance and regenerate notes after sync appends."""
     from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL
     from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
+    from utils.conversations.processing_trigger import REPROCESS_TRIGGERS, reprocess_trigger
 
     conversation_data = conversations_db.get_conversation(uid, conversation_id, include_transcript_decode_status=True)
     context = PROCESS_CONTEXT.get()
@@ -1124,7 +1125,6 @@ def _reprocess_conversation_after_update(
             return sync_result('deferred')
         if not python_owns_finalization(conversation_data):
             raise processing_hold.finalization_owner_deferral()
-
         require_transcript_decoded(conversation_data)
 
     if repair_fenced(conversation_data):

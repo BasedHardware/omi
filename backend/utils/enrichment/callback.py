@@ -66,6 +66,7 @@ def enrich_conversation(
     """Reassess relevance and regenerate notes after sync appends."""
     from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL
     from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
+    from utils.conversations.processing_trigger import REPROCESS_TRIGGERS, reprocess_trigger
 
     conversation_data = conversations_db.get_conversation(uid, conversation_id, include_transcript_decode_status=True)
     context = PROCESS_CONTEXT.get()
@@ -238,21 +239,12 @@ def enrich_conversation(
         language = conversation.language or 'en'
 
     silent_redrive = is_silent_redrive(conversation_data)
-    processing_trigger = (
-        ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE
-        if first_week_forced
-        else ProcessingTrigger.BACKLOG_CHOICE if user_selected else ProcessingTrigger.SYNC_UPDATE
-    )
     was_discarded = conversation.discarded
     prior_decision = conversation_data.get('relevance_decision')
     # process_conversation persists relevance_decision.trigger == 'sync_update'.
     # Intake only writes 'sync_intake' (or nothing). A later WAL segment re-enters
     # this function; that stored trigger is the already-processed signal.
-    already_sync_processed = isinstance(prior_decision, dict) and prior_decision.get('trigger') in {
-        ProcessingTrigger.SYNC_UPDATE.value,
-        ProcessingTrigger.BACKLOG_CHOICE.value,
-        ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE.value,
-    }
+    already_sync_processed = isinstance(prior_decision, dict) and prior_decision.get('trigger') in REPROCESS_TRIGGERS
     # Visible rows must not accept again. A prior discard is not a visible
     # finalization, so discarded -> visible still accepts once.
     already_visible_finalized = already_sync_processed and not was_discarded
@@ -262,7 +254,7 @@ def enrich_conversation(
             uid=uid,
             language_code=language or 'en',
             conversation=conversation,
-            trigger=processing_trigger,
+            trigger=reprocess_trigger(user_selected=user_selected, first_week_forced=first_week_forced),
             defer_derived_effects=silent_redrive or first_week_forced,
             first_party_only=first_week_forced,
             user_kept=is_user_curated(conversation_data) or REPAIR_CONTEXT.get() is not None,
