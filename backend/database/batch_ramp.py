@@ -57,23 +57,15 @@ def read_owner_load(uid, *, firestore_client=None, now=None, incoming_audio_seco
         .stream()
     )
     job_rows = [row.to_dict() or {} for row in jobs]
-    # Legacy sync is deleted (plan C C9-C11): no upload waits in sync_backfill_pending or the
-    # sequencer any more, so only open batch units count toward owner load.
-    pending_rows: list[dict] = []
     # Incoming audio belongs to this request, not the owner. A single oversized
     # upload must not suppress certification for subsequent small uploads.
-    if exclusion_reason(owner_load(job_rows, pending_rows, now)) is not None:
+    if exclusion_reason(owner_load(job_rows, now)) is not None:
         with _exclusions_lock:
             _exclusions[key] = time.monotonic() + EXCLUSION_MEMO_SECONDS
             _exclusions.move_to_end(key)
             while len(_exclusions) > EXCLUSION_MEMO_LIMIT:
                 _exclusions.popitem(last=False)
-    return owner_load(
-        job_rows,
-        pending_rows,
-        now,
-        incoming_audio_seconds=incoming_audio_seconds,
-    )
+    return owner_load(job_rows, now, incoming_audio_seconds=incoming_audio_seconds)
 
 
 def ramp_admission_policy(

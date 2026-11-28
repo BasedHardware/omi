@@ -1,11 +1,9 @@
 """Per-upload batch intake routing outcome at the v2 sync admission seam.
 
-One upload request resolves to exactly one outcome when a fresh batch routing
-decision is made for it: the upload lands on batch, or a fresh exclusion
-(heavy-owner load, language) or the ramp cohort decision sends it to legacy.
-Uploads that follow a prior durable owner (a legacy record owner, a legacy
-content receipt, a final-pass owner, the live-record provider escape) carry no
-fresh decision and are counted by ``omi_legacy_sync_admissions_total`` instead.
+An upload request whose batch intake admits fresh work counts once as ``batch``.
+The legacy-landing outcomes went with the legacy sync deletion (plan C C9-C11).
+Uploads that follow a prior durable owner (a final-pass owner, the live-record
+provider escape) carry no fresh decision and are not counted.
 """
 
 from dataclasses import dataclass
@@ -27,9 +25,6 @@ INTAKE_OUTCOMES = Counter(
 )
 # Pre-initialise every child so rate() sees each series from the first scrape.
 INTAKE_OUTCOMES.labels(outcome='batch').inc(0)
-INTAKE_OUTCOMES.labels(outcome='heavy_excluded').inc(0)
-INTAKE_OUTCOMES.labels(outcome='language_excluded').inc(0)
-INTAKE_OUTCOMES.labels(outcome='not_cohort').inc(0)
 
 
 @dataclass

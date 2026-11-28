@@ -1,9 +1,8 @@
 """The per-upload batch intake outcome counter: one closed label per fresh routing decision.
 
-``batch`` is an upload batch intake accepted; ``heavy_excluded`` /
-``language_excluded`` are fresh exclusions that landed the upload on legacy;
-``not_cohort`` is the ramp cohort decision. An upload following a prior durable
-owner carries no fresh decision and must not be counted.
+``batch`` is an upload batch intake accepted. The legacy-landing outcomes went
+with the legacy sync deletion. An upload following a prior durable owner carries
+no fresh decision and must not be counted.
 """
 
 from unittest.mock import AsyncMock, Mock, patch
@@ -134,7 +133,7 @@ def _language_world(monkeypatch, *, owner=None):
 
 
 def test_closed_outcome_set_folds_unknown_labels():
-    assert OUTCOMES == frozenset({'batch', 'heavy_excluded', 'language_excluded', 'not_cohort'})
+    assert OUTCOMES == frozenset({'batch'})
     before = INTAKE_OUTCOMES.labels(outcome='unknown')._value.get()
     record_upload_outcome('legacy_owner')  # A durable owner is not a fresh decision.
     assert INTAKE_OUTCOMES.labels(outcome='unknown')._value.get() == before + 1

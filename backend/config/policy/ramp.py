@@ -31,15 +31,14 @@ def audio_span(payload):
     return end - start if nonnegative(start) and nonnegative(end) and end >= start else None
 
 
-def owner_load(open_rows, pending_rows, now, *, incoming_audio_seconds=0):
-    """A bounded snapshot of recent open batch units plus any waiting uploads.
+def owner_load(open_rows, now, *, incoming_audio_seconds=0):
+    """A bounded snapshot of recent open batch units plus the incoming upload's audio.
 
-    Since the legacy sync deletion (plan C C9-C11) the database reader passes no
-    pending rows; callers that still pass them count every one regardless of age. Recently admitted completed
-    and quarantined batch units do not count. A saturated read cannot certify
-    a light owner. Unknown pending durations cannot certify the audio budget.
+    Legacy pending uploads stopped counting with the legacy sync deletion (plan C
+    C9-C11): none can wait any more. Recently admitted completed and quarantined
+    batch units do not count. A saturated read cannot certify a light owner.
     """
-    unknown = len(open_rows) >= READ_LIMIT or len(pending_rows) >= READ_LIMIT
+    unknown = len(open_rows) >= READ_LIMIT
     count, seconds = 0, 0.0
     for row in open_rows:
         if row.get('client_status') == 'completed' or row.get('state') == 'quarantined':
@@ -53,15 +52,8 @@ def owner_load(open_rows, pending_rows, now, *, incoming_audio_seconds=0):
         count += 1
         duration = row.get('duration_seconds')
         # Native record_pending rows have no final duration yet; their queue
-        # slot still counts. Waiting legacy audio below has explicit bounds.
+        # slot still counts.
         if nonnegative(duration):
-            seconds += duration
-    for row in pending_rows:
-        count += 1
-        duration = audio_span(row.get('payload'))
-        if duration is None:
-            unknown = True
-        else:
             seconds += duration
     if nonnegative(incoming_audio_seconds):
         seconds += incoming_audio_seconds

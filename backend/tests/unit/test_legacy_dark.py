@@ -173,7 +173,7 @@ def test_admission_counter_bounds_labels_and_flags_violations(caplog):
     assert 'invariant_violation' in caplog.text
 
 
-def test_refusal_and_sequencer_responses_are_not_5xx():
+def test_admission_refusal_is_a_retryable_409_not_5xx():
     refused = legacy_dark.admission_refused_response()
     assert refused.status_code == 409 and 'retry-after' in refused.headers
     body = json.loads(refused.body)

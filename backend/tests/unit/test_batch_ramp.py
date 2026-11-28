@@ -24,8 +24,8 @@ def rows(count, **fields):
 
 
 def test_boundaries_and_ship_on_kill_switch():
-    assert ramp.exclusion_reason(ramp.owner_load(rows(30), [], 100000)) is None
-    assert ramp.exclusion_reason(ramp.owner_load(rows(31), [], 100000)) == 'open_backlog'
+    assert ramp.exclusion_reason(ramp.owner_load(rows(30), 100000)) is None
+    assert ramp.exclusion_reason(ramp.owner_load(rows(31), 100000)) == 'open_backlog'
     for flags in ({}, {ramp.SWITCH: 'on'}, {ramp.SWITCH: 'invalid'}):
         assert ramp.exclusion_enabled(5, flags)
     assert not ramp.exclusion_enabled(5, {ramp.SWITCH: ' OFF '})
@@ -33,26 +33,17 @@ def test_boundaries_and_ship_on_kill_switch():
         assert not ramp.exclusion_enabled(percent, {})
 
 
-def test_run24_one_twenty_hour_pending_upload_is_excluded():
-    pending = [{'payload': {'audio_start_seconds': 0, 'audio_end_seconds': 20 * 3600}}]
-    assert ramp.exclusion_reason(ramp.owner_load([], pending, 100000)) == 'recording_hours'
-    pending[0]['payload']['audio_end_seconds'] = 6 * 3600
-    assert ramp.exclusion_reason(ramp.owner_load([], pending, 100000)) is None
-
-
 def test_run25_42_open_excludes_but_completed_quarantined_old_do_not():
-    assert ramp.exclusion_reason(ramp.owner_load(rows(42), [], 100000)) == 'open_backlog'
+    assert ramp.exclusion_reason(ramp.owner_load(rows(42), 100000)) == 'open_backlog'
     closed = rows(20, client_status='completed')
     quarantined = [dict(row, state='quarantined') for row in rows(20)]
     old = [dict(row, enqueued_at=1) for row in rows(20)]
-    assert ramp.exclusion_reason(ramp.owner_load(closed + quarantined + old, [], 100000)) is None
+    assert ramp.exclusion_reason(ramp.owner_load(closed + quarantined + old, 100000)) is None
 
 
-def test_pending_count_unknown_audio_and_saturation_fail_closed():
-    assert ramp.exclusion_reason(ramp.owner_load([], [{}] * 31, 100000)) == 'open_backlog'
-    assert ramp.exclusion_reason(ramp.owner_load([], [{}], 100000)) == 'load_unavailable'
+def test_saturated_read_fails_closed():
     assert (
-        ramp.exclusion_reason(ramp.owner_load(rows(ramp.READ_LIMIT, client_status='completed'), [], 100000))
+        ramp.exclusion_reason(ramp.owner_load(rows(ramp.READ_LIMIT, client_status='completed'), 100000))
         == 'load_unavailable'
     )
     for bad in (float('nan'), float('inf'), -1, True):
@@ -60,7 +51,7 @@ def test_pending_count_unknown_audio_and_saturation_fail_closed():
 
 
 def test_incoming_long_upload_counts_before_admission():
-    assert ramp.exclusion_reason(ramp.owner_load([], [], 100000, incoming_audio_seconds=72000)) == 'recording_hours'
+    assert ramp.exclusion_reason(ramp.owner_load([], 100000, incoming_audio_seconds=72000)) == 'recording_hours'
 
 
 @pytest.mark.parametrize(
