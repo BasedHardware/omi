@@ -13,7 +13,7 @@ from database.account_deletion_marker import (
     account_deletion_firestore_client,
 )
 from database.batch_account_authority import write_account_authority
-from database.account_deletion_policy import ACCOUNT_DELETION_GRACE_STATUS
+from database.account_deletion_policy import ACCOUNT_DELETION_GRACE_STATUS, ACCOUNT_DELETION_HOLD_BLOCKED_STATUS
 from database.fsr_read_cache import cache_writer
 
 
@@ -58,7 +58,16 @@ def _mark_user_deletion_grace_intent_txn(transaction, doc_ref, wipe_job_id: str,
             'wipe_due_at': data.get('wipe_due_at'),
         }
 
-    if status in {'deleting_auth', 'pending', 'retrying', 'running', 'failed', 'billing_failed', 'completed'}:
+    if status in {
+        'deleting_auth',
+        'pending',
+        'retrying',
+        'running',
+        'failed',
+        'billing_failed',
+        'completed',
+        ACCOUNT_DELETION_HOLD_BLOCKED_STATUS,
+    }:
         return {
             'wipe_job_id': existing_job_id if isinstance(existing_job_id, str) else '',
             'dispatch_claimed': False,

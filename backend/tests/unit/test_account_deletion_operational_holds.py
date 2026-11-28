@@ -497,6 +497,35 @@ def test_registration_uses_transaction_authority_before_writing():
         )
 
 
+def test_operator_retry_reuses_the_same_reviewed_plan_for_a_parked_job():
+    from database.account_deletion_policy import blocked_deletion_wipe_can_retry
+
+    client = StrictFirestore()
+    plan_approval = approval(Blob())
+    manifest, _ = holds.shard_release_approval(UID, plan_approval)
+    key = ('account_deletions', UID)
+    client.rows[key] = {
+        'wipe_status': 'blocked_operational_hold',
+        'wipe_job_id': 'opaque-job',
+        'wipe_hold_had_approval': True,
+        'operational_hold_release_approval': manifest,
+    }
+    client.rows[('legal_hold_deletion_gates', UID)] = {
+        'schema_version': 'legal_hold_deletion_gate.v1',
+        'uid': UID,
+        'kind': 'account_deletion',
+        'token': 'operator-token',
+        'state': 'running',
+        'started_at': holds.datetime.now(holds.timezone.utc),
+    }
+    assert not blocked_deletion_wipe_can_retry(client.rows[key])
+    transaction = client.transaction()
+    operator.register_plan(transaction, client, UID, 'opaque-job', 'operator-token', plan_approval, request_retry=True)
+    assert blocked_deletion_wipe_can_retry(client.rows[key])
+    assert client.rows[key]['operational_hold_release_approval'] == manifest
+    assert not transaction.creates
+
+
 def test_registration_refuses_legal_hold_and_preserves_marker():
     client = StrictFirestore()
     client.rows[('account_deletions', UID)] = {'wipe_status': 'failed', 'wipe_job_id': 'opaque-job'}
