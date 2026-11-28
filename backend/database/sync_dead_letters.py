@@ -162,9 +162,3 @@ def confirm_dead_letter(job_id: str, *, firestore_client: Any = None) -> Optiona
     if confirmed is not None and did_transition:
         _emit_confirmed(confirmed)
     return confirmed
-
-
-def _validate_dead_letter_identity(doc: dict[str, Any], job_id: str, uid: Any) -> None:
-    """Fail closed when a ledger doc does not belong to this job/uid pair."""
-    if doc.get('job_id') != job_id or (isinstance(uid, str) and uid and doc.get('uid') != uid):
-        raise RuntimeError(f'sync dead-letter identity mismatch for job {job_id}')
