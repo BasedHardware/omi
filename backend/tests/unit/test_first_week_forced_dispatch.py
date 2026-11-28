@@ -35,3 +35,21 @@ def test_forced_close_delivery_passes_its_explicit_budget_consent(monkeypatch):
 
     assert result.outcome.value == 'done'
     assert calls == [('payer', 'conversation', 'en', True, True)]
+
+
+def test_reprocess_trigger_keeps_the_default_path_and_ranks_a_forced_close_first():
+    from utils.conversations.processing_trigger import (
+        REPROCESS_TRIGGERS,
+        ProcessingTrigger,
+        reprocess_trigger,
+    )
+
+    assert reprocess_trigger() is ProcessingTrigger.SYNC_UPDATE
+    assert reprocess_trigger(user_selected=True) is ProcessingTrigger.BACKLOG_CHOICE
+    assert reprocess_trigger(first_week_forced=True) is ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE
+    assert reprocess_trigger(user_selected=True, first_week_forced=True) is ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE
+    assert REPROCESS_TRIGGERS == {
+        ProcessingTrigger.SYNC_UPDATE.value,
+        ProcessingTrigger.BACKLOG_CHOICE.value,
+        ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE.value,
+    }

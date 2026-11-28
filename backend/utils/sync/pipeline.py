@@ -125,7 +125,7 @@ from utils.byok import get_byok_keys, set_byok_keys, set_byok_uid
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.fragment_visibility import is_user_curated
-from utils.conversations.processing_trigger import ProcessingTrigger
+from utils.conversations.processing_trigger import ProcessingTrigger, REPROCESS_TRIGGERS, reprocess_trigger
 from utils.conversations.location import async_resolve_geolocation
 from utils.conversations.process_conversation import process_conversation
 from config.occasion_relevance import enabled as occasion_relevance_enabled
@@ -1250,21 +1250,12 @@ def _reprocess_conversation_after_update(
         language = conversation.language or 'en'
 
     silent_redrive = is_silent_redrive(conversation_data)
-    processing_trigger = (
-        ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE
-        if first_week_forced
-        else ProcessingTrigger.BACKLOG_CHOICE if user_selected else ProcessingTrigger.SYNC_UPDATE
-    )
     was_discarded = conversation.discarded
     prior_decision = conversation_data.get('relevance_decision')
     # process_conversation persists relevance_decision.trigger == 'sync_update'.
     # Intake only writes 'sync_intake' (or nothing). A later WAL segment re-enters
     # this function; that stored trigger is the already-processed signal.
-    already_sync_processed = isinstance(prior_decision, dict) and prior_decision.get('trigger') in {
-        ProcessingTrigger.SYNC_UPDATE.value,
-        ProcessingTrigger.BACKLOG_CHOICE.value,
-        ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE.value,
-    }
+    already_sync_processed = isinstance(prior_decision, dict) and prior_decision.get('trigger') in REPROCESS_TRIGGERS
     # Visible rows must not accept again. A prior discard is not a visible
     # finalization, so discarded -> visible still accepts once.
     already_visible_finalized = already_sync_processed and not was_discarded
@@ -1274,7 +1265,7 @@ def _reprocess_conversation_after_update(
             uid=uid,
             language_code=language or 'en',
             conversation=conversation,
-            trigger=processing_trigger,
+            trigger=reprocess_trigger(user_selected=user_selected, first_week_forced=first_week_forced),
             defer_derived_effects=silent_redrive or first_week_forced,
             first_party_only=first_week_forced,
             user_kept=is_user_curated(conversation_data) or REPAIR_CONTEXT.get() is not None,

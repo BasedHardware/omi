@@ -89,6 +89,24 @@ PROCESSING_MODES: Mapping[ProcessingTrigger, ProcessingMode] = MappingProxyType(
 )
 
 
+# Stored relevance_decision.trigger values that mean this row already went
+# through the sync reprocess path: a later WAL segment must not accept again.
+REPROCESS_TRIGGERS = frozenset(
+    {
+        ProcessingTrigger.SYNC_UPDATE.value,
+        ProcessingTrigger.BACKLOG_CHOICE.value,
+        ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE.value,
+    }
+)
+
+
+def reprocess_trigger(*, user_selected: bool = False, first_week_forced: bool = False) -> ProcessingTrigger:
+    """The trigger for a sync-path reprocess; a forced close outranks a backlog choice."""
+    if first_week_forced:
+        return ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE
+    return ProcessingTrigger.BACKLOG_CHOICE if user_selected else ProcessingTrigger.SYNC_UPDATE
+
+
 def is_recovery_trigger(trigger: ProcessingTrigger) -> bool:
     return trigger in {ProcessingTrigger.SERVER_RECOVERY, ProcessingTrigger.SILENT_BACKFILL}
 
