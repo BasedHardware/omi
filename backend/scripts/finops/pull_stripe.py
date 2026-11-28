@@ -173,7 +173,7 @@ def pull_fees(get, raw: pathlib.Path, end: str) -> None:
     start_day = end_day - dt.timedelta(days=FEE_WINDOW_DAYS - 1)
     window = [(start_day + dt.timedelta(days=i)).isoformat() for i in range((end_day - start_day).days + 1)]
     try:
-        rows = aggregate_fees(get, window)
+        rows, split = split_fees(get, window)
     except PermissionError:
         sys.stderr.write("WARNING: %s\n" % SCOPE_HINT)
         path.write_text(json.dumps({"status": "skipped", "reason": "permission_unavailable"}))
@@ -182,9 +182,15 @@ def pull_fees(get, raw: pathlib.Path, end: str) -> None:
         sys.stderr.write("WARNING: Stripe fee line skipped: %s\n" % error)
         path.write_text(json.dumps({"status": "skipped", "reason": "error"}))
         return
-    path.write_text(json.dumps({"status": "ready", "start": window[0], "end": window[-1], "rows": rows}, indent=1))
+    path.write_text(
+        json.dumps({"status": "ready", "start": window[0], "end": window[-1], "split": split, "rows": rows}, indent=1)
+    )
     month = sum(r["fee_usd"] for r in rows[-30:])
-    sys.stderr.write("Stripe fees %s..%s: last-30-posted-days net $%.2f\n" % (window[0], window[-1], month))
+    sub = sum(r.get("subscription_fee_usd") or 0 for r in rows[-30:])
+    sys.stderr.write(
+        "Stripe fees %s..%s: last-30-posted-days net $%.2f, subscription $%.2f (split=%s)\n"
+        % (window[0], window[-1], month, sub, split)
+    )
 
 
 def fee_minor(txn: dict) -> int:
@@ -218,7 +224,86 @@ def fee_minor(txn: dict) -> int:
     return fee
 
 
-def aggregate_fees(get, window: list[str]) -> list[dict]:
+# Pinned for the fee leg only, so `charge.invoice` keeps its documented meaning
+# (the pre-2025-03-31 "basil" shape) whatever the account's default version is.
+FEE_STRIPE_VERSION = "2024-10-28.acacia"
+
+
+INVOICE_LOOKBACK_DAYS = 60  # an invoice can be finalized weeks before its (dunning) charge succeeds
+# Stripe bills these on their own balance transactions: `fee` is 0 and the cost is the debit.
+STANDALONE_FEE_TYPES = {"stripe_fee", "stripe_fx_fee", "tax_fee"}
+
+
+def standalone_fee_minor(txn: dict) -> int:
+    """A standalone Stripe fee row (Billing, Radar, Tax, FX ...): its cost is the balance
+    debit, -amount; a credit (positive amount) returns the fee. Zero for every other row."""
+    if txn.get("type") not in STANDALONE_FEE_TYPES or int(txn.get("fee") or 0):
+        return 0
+    return -int(txn.get("amount") or 0)
+
+
+def invoice_charges(get, window: list[str]) -> set[str]:
+    """Charge ids that paid an invoice (Stripe Billing collects every subscription period
+    through one), for invoices created from INVOICE_LOOKBACK_DAYS before the window."""
+    start = dt.datetime.fromisoformat(window[0] + "T00:00:00+00:00") - dt.timedelta(days=INVOICE_LOOKBACK_DAYS)
+    end_excl = dt.datetime.fromisoformat(window[-1] + "T00:00:00+00:00") + dt.timedelta(days=1)
+    charges, starting = set(), None
+    for _ in range(FEE_MAX_PAGES):
+        params = {
+            "limit": 100,
+            "status": "paid",
+            "created[gte]": int(start.timestamp()),
+            "created[lt]": int(end_excl.timestamp()),
+            "_stripe_version": FEE_STRIPE_VERSION,
+        }
+        if starting:
+            params["starting_after"] = starting
+        try:
+            page = get("/invoices", **params)
+        except SystemExit:
+            raise FeeUnavailable("stripe redirect refused") from None
+        except urllib.error.HTTPError as error:
+            if error.code in (401, 403):
+                raise PermissionError("stripe invoice permission unavailable") from None
+            raise FeeUnavailable("stripe invoices HTTP %d" % error.code) from None
+        except (OSError, ValueError):
+            raise FeeUnavailable("stripe invoices transport/JSON failure") from None
+        try:
+            data = page["data"]
+            for invoice in data:
+                charge = invoice.get("charge")
+                charge = charge.get("id") if isinstance(charge, dict) else charge
+                if charge:
+                    charges.add(charge)
+            if not page.get("has_more") or not data:
+                return charges
+            starting = data[-1]["id"]
+        except (KeyError, TypeError, AttributeError):
+            raise FeeUnavailable("invalid stripe invoice response") from None
+    raise FeeUnavailable("stripe invoice pagination did not terminate")
+
+
+def subscription_fee(txn: dict, charges: set[str] | None) -> bool:
+    """Whether a balance transaction's fee is a subscription cost (ruling (g), 2026-11-28).
+
+    Subscription = a charge/payment that paid an invoice (`charges`, from the invoice
+    list; or, when expanded, a source charge carrying `invoice`), or a Stripe Billing
+    fee (`stripe_fee` rows whose description names Billing). Everything else
+    (non-invoice charges such as one-off payments, Radar/Tax/payout and other fees) is
+    the non-software memo. Nothing unclassifiable is guessed as a subscription.
+    """
+    kind = txn.get("type")
+    if kind in ("charge", "payment"):
+        source = txn.get("source")
+        if isinstance(source, dict):
+            return bool(source.get("invoice")) or (charges is not None and source.get("id") in charges)
+        return charges is not None and source in charges
+    if kind == "stripe_fee":
+        return "billing" in str(txn.get("description") or "").lower()
+    return False
+
+
+def aggregate_fees(get, window: list[str], charges: set[str] | None = None, split: bool = False) -> list[dict]:
     """Sum fee/amount/count per UTC created day over every balance-transaction type.
 
     Each row's `fee` is summed exactly as the API represents it (see
@@ -232,7 +317,7 @@ def aggregate_fees(get, window: list[str]) -> list[dict]:
     """
     start = dt.datetime.fromisoformat(window[0] + "T00:00:00+00:00")
     end_excl = dt.datetime.fromisoformat(window[-1] + "T00:00:00+00:00") + dt.timedelta(days=1)
-    days = {day: {"fee": 0, "volume": 0, "count": 0, "foreign": 0} for day in window}
+    days = {day: {"fee": 0, "subscription_fee": 0, "volume": 0, "count": 0, "foreign": 0} for day in window}
     starting = None
     for _ in range(FEE_MAX_PAGES):
         params = {
@@ -240,6 +325,10 @@ def aggregate_fees(get, window: list[str]) -> list[dict]:
             "created[gte]": int(start.timestamp()),
             "created[lt]": int(end_excl.timestamp()),
         }
+        if split and charges is None:
+            params["expand[]"] = "data.source"
+        if split:
+            params["_stripe_version"] = FEE_STRIPE_VERSION
         if starting:
             params["starting_after"] = starting
         page = fee_page(get, params)
@@ -253,7 +342,10 @@ def aggregate_fees(get, window: list[str]) -> list[dict]:
                 if (txn.get("currency") or "usd") != "usd":
                     bucket["foreign"] += 1
                 else:
-                    bucket["fee"] += fee_minor(txn)
+                    fee = fee_minor(txn) or standalone_fee_minor(txn)
+                    bucket["fee"] += fee
+                    if split and subscription_fee(txn, charges):
+                        bucket["subscription_fee"] += fee
                     if txn.get("type") in ("charge", "payment"):
                         bucket["volume"] += int(txn.get("amount") or 0)
                 bucket["count"] += 1
@@ -270,12 +362,32 @@ def aggregate_fees(get, window: list[str]) -> list[dict]:
         {
             "date": day,
             "fee_usd": round(bucket["fee"] / 100, 6),
+            **({"subscription_fee_usd": round(bucket["subscription_fee"] / 100, 6)} if split else {}),
             "volume_usd": round(bucket["volume"] / 100, 6),
             "transaction_count": bucket["count"],
             "foreign_transaction_count": bucket["foreign"],
         }
         for day, bucket in days.items()
     ]
+
+
+def split_fees(get, window: list[str]) -> tuple[list[dict], str]:
+    """Fees with the subscription split, by the narrowest permission that works.
+
+    1) paid-invoice charge ids (Billing read), 2) expanded source charges (Charges
+    read), 3) no split: the rows carry no `subscription_fee_usd` and the ledger
+    shows both Stripe lines unavailable rather than a guess. A missing balance
+    scope still raises PermissionError from the final unsplit read.
+    """
+    try:
+        return aggregate_fees(get, window, invoice_charges(get, window), split=True), "invoice_charges"
+    except PermissionError:
+        sys.stderr.write("WARNING: Stripe invoice read unavailable; trying expanded charges\n")
+    try:
+        return aggregate_fees(get, window, None, split=True), "expanded_source"
+    except PermissionError:
+        sys.stderr.write("WARNING: Stripe charge expansion unavailable; fee split unavailable\n")
+    return aggregate_fees(get, window), "unavailable"
 
 
 def counted(sub: dict) -> bool:
@@ -374,8 +486,12 @@ def main() -> None:
     hdr = auth_header()
 
     def get(path: str, **params):
+        headers = {"Authorization": hdr}
+        version = params.pop("_stripe_version", None)
+        if version:
+            headers["Stripe-Version"] = version
         q = urllib.parse.urlencode(params, doseq=True)
-        req = urllib.request.Request("https://api.stripe.com/v1" + path + "?" + q, headers={"Authorization": hdr})
+        req = urllib.request.Request("https://api.stripe.com/v1" + path + "?" + q, headers=headers)
         try:
             with auth_http.open_authenticated(req, timeout=60) as response:
                 return json.load(response)
