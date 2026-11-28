@@ -278,7 +278,6 @@ def conversations_db():
         "utils.observability.speaker_learning_jobs": AutoMockModule("utils.observability.speaker_learning_jobs"),
         "utils.observability.fallback": AutoMockModule("utils.observability.fallback"),
         "utils.other": utils_other,
-        "utils.other.hume": AutoMockModule("utils.other.hume"),
         "utils.other.list_budget": list_budget_real,
         "utils.other.portability_read": portability_read_real,
         "utils.other.request_deadline": request_deadline_real,

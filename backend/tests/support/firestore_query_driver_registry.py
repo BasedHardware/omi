@@ -3363,8 +3363,6 @@ _add(
     )
 )
 
-_add(DriverEntry('database.tasks.get_task_by_action_request', base={'action': 'act-1', 'request_id': 'req-1'}))
-
 
 def _seed_trends_categories(client, combo, trial):
     """Queue one valid category so the nested ``topics`` streams execute.

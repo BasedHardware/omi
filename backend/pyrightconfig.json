@@ -42,7 +42,6 @@
         "scripts/pinecone_repair_validation_readiness.py",
         "scripts/product_capability_synthetics.py",
         "scripts/rag/_shared.py",
-        "scripts/rag/app.py",
         "scripts/rag/basic.py",
         "scripts/rag/current.py",
         "scripts/rag/memories.py",

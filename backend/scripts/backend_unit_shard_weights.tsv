@@ -997,8 +997,6 @@ tests/unit/test_high_priority_usage_tracking.py	3.7
 tests/unit/test_historical_graph_enrichment.py	6.7
 tests/unit/test_home_salience.py	2.7
 tests/unit/test_http_timeout_defaults.py	2.7
-tests/unit/test_hume_callback_jobid.py	10.7
-tests/unit/test_hume_job_response_model.py	2.7
 tests/unit/test_idle_parakeet_failback.py	11.7
 tests/unit/test_import_isolation.py	3.7
 tests/unit/test_import_job_status_detail_enum.py	2.7
