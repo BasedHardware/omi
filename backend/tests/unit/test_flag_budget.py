@@ -291,7 +291,7 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
     assert 'SERVER_BATCH_UNSUPPORTED_LANGUAGES' in set(env_reads((BACKEND_DIR / 'config/server_batch.py').read_text()))
     rollout = flags[rollout_name]
     assert names[rollout_name]['owner'] == rollout['owner'] == 'planscost'
-    assert names[rollout_name]['review_by'] == rollout['review_by'] == '2026-11-30'
+    assert names[rollout_name]['review_by'] == rollout['review_by'] == '2026-12-06'
     assert rollout['kind'] == 'env'
     assert rollout['lifecycle'] == 'rollout'
     assert rollout_name in env_reads((BACKEND_DIR / 'config/server_batch.py').read_text(encoding='utf-8'))
@@ -305,7 +305,7 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
         assert entry['registry'] == 'config/feature-flags.yaml'
         if name == 'BATCH_PIPELINE_PROTECTED_SHARE_ENABLED':
             assert entry['owner'] == flag['owner'] == 'Pipeline / SCA-1894'
-            assert entry['review_by'] == '2026-11-30'
+            assert entry['review_by'] == '2026-12-06'
         elif name == 'BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED':
             assert entry['owner'] == flag['owner'] == 'batch-custody / lead2'
             assert entry['review_by'] == '2026-12-16'
@@ -314,7 +314,7 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
             assert entry['review_by'] == '2026-12-13'
         elif name == 'BATCH_ORIGINAL_IDENTITY_EVIDENCE_ENABLED':
             assert entry['owner'] == flag['owner'] == 'q12-speaker-evidence'
-            assert entry['review_by'] == '2026-11-30'
+            assert entry['review_by'] == '2026-12-06'
         elif name == 'PROJECTION_PRIVACY_REFUSAL_RESUME':
             assert entry['owner'] == 'omi-pipeline / refusal-resume'
             assert entry['review_by'] == '2026-12-06'
@@ -363,7 +363,7 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
         }:
             assert entry['owner'] == flag['owner'] == 'quality-lead'
             assert entry['review_by'] == (
-                '2026-11-30' if name == 'EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED' else '2026-12-15'
+                '2026-12-06' if name == 'EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED' else '2026-12-15'
             )
         elif name == 'MCP_CONVERSATION_FETCH_DEFAULT_MAX_SEGMENTS':
             assert entry['owner'] == flag['owner'] == 'quality-lead / q12-mcp-paging'
