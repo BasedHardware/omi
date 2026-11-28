@@ -131,6 +131,7 @@ class StrictFirestoreDocument:
             supported_field_paths = [field for field in field_paths if field != 'recording']
             if supported_field_paths not in (
                 ['deleted'],
+                ['v3_manual_end', 'deleted', 'v3_finish_requested', 'v3_finalization_finish_observed_at'],
                 [
                     'v3_process_pending',
                     'v3_process_attempts',
