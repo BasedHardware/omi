@@ -230,7 +230,8 @@ def test_subscription_fees_are_invoice_charges_plus_billing_fees(stripe):
     assert split == "invoice_charges"
     assert rows[0]["fee_usd"] == 5.75 and rows[0]["subscription_fee_usd"] == 3.7
     # The invoice window opens a lookback before the fee window (charges retry late).
-    assert calls[0][1]["created[gte]"] == epoch("2026-10-01") - 35 * 86400
+    midnight = int(dt.datetime(2026, 10, 1, tzinfo=dt.timezone.utc).timestamp())
+    assert calls[0][1]["created[gte]"] == midnight - 35 * 86400
 
 
 def test_subscription_split_falls_back_to_expanded_charges_then_unavailable(stripe):
