@@ -7,6 +7,7 @@ import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/ui/ui.dart';
 
@@ -46,6 +47,7 @@ class _PermissionsPageState extends State<PermissionsPage> with WidgetsBindingOb
   }
 
   Future<void> _checkPermissions() async {
+    await AccessorySetup.instance.isActive();
     final notifications = await Permission.notification.isGranted;
     final location = await Permission.location.isGranted;
     final microphone = await Permission.microphone.isGranted;
@@ -166,12 +168,15 @@ class _PermissionsPageState extends State<PermissionsPage> with WidgetsBindingOb
                       isGranted: _locationGranted,
                       onTap: _handleLocationTap,
                     ),
-                    _buildPermissionRow(
-                      icon: FontAwesomeIcons.bluetooth,
-                      title: context.l10n.bluetooth,
-                      isGranted: _bluetoothGranted,
-                      onTap: _handleBluetoothTap,
-                    ),
+                    // iOS 18+ (AccessorySetupKit): no Bluetooth permission exists; iOS lists the
+                    // app's devices under Settings → the app → Accessories instead.
+                    if (AccessorySetup.instance.isActiveSync != true)
+                      _buildPermissionRow(
+                        icon: FontAwesomeIcons.bluetooth,
+                        title: context.l10n.bluetooth,
+                        isGranted: _bluetoothGranted,
+                        onTap: _handleBluetoothTap,
+                      ),
                     _buildPermissionRow(
                       icon: FontAwesomeIcons.microphone,
                       title: context.l10n.microphone,

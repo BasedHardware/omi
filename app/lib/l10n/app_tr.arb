@@ -4857,5 +4857,11 @@
     "firstMemoryVoiceLearned": "Omi knows your voice",
     "firstMemoryMicrophoneNeeded": "Omi needs your microphone to hear you.",
     "firstMemoryAllowMicrophone": "Allow microphone",
-    "firstMemoryCouldNotStart": "Omi couldn't start listening. You can skip this for now."
+    "firstMemoryCouldNotStart": "Omi couldn't start listening. You can skip this for now.",
+    "pairingAddDevice": "Add Device",
+    "pairingAddDeviceHint": "Turn on your device and hold it close to your phone, then tap Add Device.",
+    "pairingLookingForDevice": "Looking for your device…",
+    "pairingConnectFailed": "Couldn't connect. Keep your device close and turned on, then try again.",
+    "pairingPickerUnavailable": "The pairing window couldn't open. Try again in a moment.",
+    "pairingSetupFailed": "Setup didn't finish. Keep your device close to your phone and try again."
 }

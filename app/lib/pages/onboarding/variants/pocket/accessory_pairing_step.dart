@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
@@ -8,47 +6,53 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_wake_step.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_card.dart';
 import 'package:omi/providers/onboarding_provider.dart';
+import 'package:omi/services/devices/accessory_pairing_flow.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/widgets/connection_guide_sheet.dart';
 
-/// "Hold Omi close to your phone", then Apple's own accessory sheet (iOS 18+). The Omi the person
-/// picks is found by the app's scan and connected through the same path as a tap in the list
-/// ([OnboardingProvider.handleTap]), so saving, settling and failures behave the same.
+/// "Hold Omi close to your phone", then Apple's accessory sheet (iOS 18+, AccessorySetupKit). The
+/// device the person picks is connected by its identifier through the same path as a tap in the list
+/// ([OnboardingProvider.connectAuthorizedDevice]), so saving, settling and failures behave the same.
 ///
-/// Anything this path cannot finish (picker unavailable, the Omi not seen by the scan in time, a
-/// failed connect) hands over to the in-app list through [onUseList]; closing the sheet offers
-/// Try again, the list, or Not now.
+/// There is no scan list behind it: on iOS 18+ the sheet is the only way the app may find a new
+/// device. Closing the sheet, or a pick that does not connect, offers Try again; Not now and Having
+/// trouble stay available throughout.
 class AccessoryPairingStep extends StatefulWidget {
   const AccessoryPairingStep({
     super.key,
     required this.onConnected,
-    required this.onUseList,
     required this.onSkip,
     this.pick,
+    this.connect,
   });
 
   final VoidCallback onConnected;
-  final VoidCallback onUseList;
   final VoidCallback onSkip;
 
-  /// Tests and the visual audit replace Apple's picker.
+  /// Tests and the visual audit replace Apple's picker and the connect.
   final Future<AccessoryPick> Function()? pick;
-
-  /// How long the app's scan gets to see the picked Omi.
-  static const findTimeout = Duration(seconds: 15);
+  final Future<bool> Function(BtDevice device)? connect;
 
   @override
   State<AccessoryPairingStep> createState() => _AccessoryPairingStepState();
 }
 
-enum _Phase { picking, connecting, connected, cancelled }
-
 class _AccessoryPairingStepState extends State<AccessoryPairingStep> with SingleTickerProviderStateMixin {
   late final AnimationController _loop = AnimationController(vsync: this, duration: const Duration(milliseconds: 1800));
-  _Phase _phase = _Phase.picking;
+  late final AccessoryPairingFlow _flow = AccessoryPairingFlow(
+    // Onboarding again, or a reinstall: a device already set up for this app is used directly.
+    pick: (skip) => widget.pick?.call() ?? AccessorySetup.instance.pick(preferKnownExcluding: skip),
+    connect: (device) =>
+        widget.connect?.call(device) ?? context.read<OnboardingProvider>().connectAuthorizedDevice(device),
+    onPick: (pick) => PlatformManager.instance.analytics.track('Onboarding Accessory Picker', properties: {
+      'outcome': pick.outcome.name,
+      if (pick.device != null) 'device_type': pick.device!.type.name,
+      'known': pick.known,
+    }),
+  )..addListener(_onFlow);
   bool _left = false;
 
   @override
@@ -57,15 +61,26 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (!(MediaQuery.maybeDisableAnimationsOf(context) ?? false)) _loop.repeat();
-      unawaited(_pick());
+      _flow.start();
     });
   }
 
   @override
   void dispose() {
     _left = true;
+    _flow.removeListener(_onFlow);
+    _flow.dispose();
     _loop.dispose();
     super.dispose();
+  }
+
+  void _onFlow() {
+    if (!mounted) return;
+    setState(() {});
+    if (_flow.phase == AccessoryPairingPhase.connected) {
+      OmiHaptics.success();
+      Future.delayed(const Duration(milliseconds: 900), () => _leave(widget.onConnected));
+    }
   }
 
   void _leave(VoidCallback to) {
@@ -74,75 +89,18 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
     to();
   }
 
-  Future<void> _pick() async {
-    setState(() => _phase = _Phase.picking);
-    final pick = await (widget.pick ?? () => AccessorySetup.pickOmi(displayName: 'Omi'))();
-    if (!mounted || _left) return;
-    PlatformManager.instance.analytics.track('Onboarding Accessory Picker', properties: {'outcome': pick.outcome.name});
-    switch (pick.outcome) {
-      case AccessoryPickOutcome.picked:
-        await _connect(pick.bluetoothId!);
-      case AccessoryPickOutcome.cancelled:
-        setState(() => _phase = _Phase.cancelled);
-      case AccessoryPickOutcome.unavailable:
-        _leave(widget.onUseList);
-    }
-  }
-
-  /// Waits for the app's scan to report [bluetoothId], then connects it like a tap in the list.
-  Future<void> _connect(String bluetoothId) async {
-    setState(() => _phase = _Phase.connecting);
-    final onboarding = context.read<OnboardingProvider>();
-    final wanted = bluetoothId.toUpperCase();
-    BtDevice? match() {
-      for (final device in onboarding.deviceList) {
-        if (device.id.toUpperCase() == wanted) return device;
-      }
-      return null;
-    }
-
-    unawaited(onboarding.startQuietDeviceScan());
-    final found = Completer<BtDevice?>();
-    void watch() {
-      final device = match();
-      if (device != null && !found.isCompleted) found.complete(device);
-    }
-
-    onboarding.addListener(watch);
-    watch();
-    final device = await found.future.timeout(AccessoryPairingStep.findTimeout, onTimeout: () => null);
-    onboarding.removeListener(watch);
-    if (!mounted || _left) return;
-    if (device == null) {
-      PlatformManager.instance.analytics.track('Onboarding Accessory Not Found');
-      return _leave(widget.onUseList);
-    }
-    await onboarding.handleTap(
-      device: device,
-      isFromOnboarding: true,
-      goNext: () {
-        if (!mounted || _left) return;
-        setState(() => _phase = _Phase.connected);
-        OmiHaptics.success();
-        Future.delayed(const Duration(milliseconds: 900), () => _leave(widget.onConnected));
-      },
-    );
-    // A failed connect leaves the reason on the provider; the list shows it with its own recovery.
-    if (mounted && !_left && _phase != _Phase.connected && onboarding.pairingFailureReason != null) {
-      _leave(widget.onUseList);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final connected = _phase == _Phase.connected;
-    final cancelled = _phase == _Phase.cancelled;
-    final status = switch (_phase) {
-      _Phase.picking => l10n.pairingLookingForOmi,
-      _Phase.connecting => l10n.pairingConnecting,
-      _Phase.connected => l10n.pairingConnected,
-      _Phase.cancelled => l10n.pairingPickerClosed,
+    final phase = _flow.phase;
+    final connected = phase == AccessoryPairingPhase.connected;
+    final retry = phase == AccessoryPairingPhase.cancelled || phase == AccessoryPairingPhase.failed;
+    final status = switch (phase) {
+      AccessoryPairingPhase.idle || AccessoryPairingPhase.picking => l10n.pairingLookingForOmi,
+      AccessoryPairingPhase.connecting => l10n.pairingConnecting,
+      AccessoryPairingPhase.connected => l10n.pairingConnected,
+      AccessoryPairingPhase.cancelled => l10n.pairingPickerClosed,
+      AccessoryPairingPhase.failed => accessoryPairingFailureText(context, _flow.failure),
     };
     return OnboardingStep(
       card: OnboardingCard(
@@ -159,7 +117,7 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
             liveRegion: true,
             child: Row(
               children: [
-                if (_phase == _Phase.picking || _phase == _Phase.connecting) ...[
+                if (_flow.isBusy || phase == AccessoryPairingPhase.idle) ...[
                   const OmiSpinner(size: OmiSpinnerSize.small),
                   const SizedBox(width: OmiSpacing.xs),
                 ],
@@ -168,6 +126,7 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
                   const SizedBox(width: OmiSpacing.xs),
                 ],
                 Expanded(
+                  key: const Key('pairing_accessory_status'),
                   child: Text(status, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
                 ),
               ],
@@ -176,20 +135,14 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
         ],
         footer: [
           const SizedBox(height: OmiSpacing.xl),
-          if (cancelled) ...[
+          if (retry) ...[
             OmiButton(
               key: const Key('pairing_accessory_try_again'),
               label: l10n.tryAgain,
               expand: true,
-              onPressed: _pick,
+              onPressed: _flow.start,
             ),
             const SizedBox(height: OmiSpacing.xxs),
-            OmiButton.tertiary(
-              key: const Key('pairing_accessory_use_list'),
-              label: l10n.pairingShowNearbyList,
-              expand: true,
-              onPressed: () => _leave(widget.onUseList),
-            ),
           ],
           if (!connected)
             Row(
@@ -216,4 +169,14 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
       ),
     );
   }
+}
+
+/// The line under a failed accessory pairing (onboarding and Home's Connect page).
+String accessoryPairingFailureText(BuildContext context, AccessoryPairingFailure? failure) {
+  final l10n = context.l10n;
+  return switch (failure) {
+    AccessoryPairingFailure.pickerUnavailable => l10n.pairingPickerUnavailable,
+    AccessoryPairingFailure.setupFailed => l10n.pairingSetupFailed,
+    AccessoryPairingFailure.connectFailed || null => l10n.pairingConnectFailed,
+  };
 }

@@ -165,7 +165,6 @@ final onboardingScenarios = <AuditScenario>[
       await a.pump(AccessoryPairingStep(
         key: const ValueKey('picking'),
         onConnected: () {},
-        onUseList: () {},
         onSkip: () {},
         pick: () => pending.future,
       ));
@@ -173,12 +172,11 @@ final onboardingScenarios = <AuditScenario>[
       await a.pump(AccessoryPairingStep(
         key: const ValueKey('cancelled'),
         onConnected: () {},
-        onUseList: () {},
         onSkip: () {},
         pick: () async => const AccessoryPick(AccessoryPickOutcome.cancelled),
       ));
       expect(find.byKey(const Key('pairing_accessory_try_again')), findsOneWidget);
-      await a.shot('Sheet closed: Try again, Show nearby devices, Not now', step: 'closed');
+      await a.shot('Sheet closed: Try again, Having trouble?, Not now', step: 'closed');
     },
   ),
   AuditScenario(

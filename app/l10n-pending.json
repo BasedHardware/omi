@@ -194,6 +194,36 @@
       "key": "firstMemoryCouldNotStart",
       "en": "Omi couldn't start listening. You can skip this for now.",
       "description": "Message on the first-run recording step when recording could not start."
+    },
+    {
+      "key": "pairingAddDevice",
+      "en": "Add Device",
+      "description": "Button on the device Connect page (iPhone, iOS 18 and later) that opens Apple's accessory sheet to choose a nearby wearable to pair."
+    },
+    {
+      "key": "pairingAddDeviceHint",
+      "en": "Turn on your device and hold it close to your phone, then tap Add Device.",
+      "description": "Instruction above the Add Device button on the device Connect page. 'Add Device' is the button's label."
+    },
+    {
+      "key": "pairingLookingForDevice",
+      "en": "Looking for your device…",
+      "description": "Status line while Apple's accessory sheet is open on the device Connect page, looking for a nearby wearable."
+    },
+    {
+      "key": "pairingConnectFailed",
+      "en": "Couldn't connect. Keep your device close and turned on, then try again.",
+      "description": "Status line when the wearable chosen in Apple's accessory sheet did not connect. A Try Again button follows."
+    },
+    {
+      "key": "pairingPickerUnavailable",
+      "en": "The pairing window couldn't open. Try again in a moment.",
+      "description": "Status line when Apple's accessory sheet (the system window for choosing a wearable to pair) could not be shown. A Try Again button follows."
+    },
+    {
+      "key": "pairingSetupFailed",
+      "en": "Setup didn't finish. Keep your device close to your phone and try again.",
+      "description": "Status line when Apple's accessory sheet failed while setting up the chosen wearable. A Try Again button follows."
     }
   ]
 }

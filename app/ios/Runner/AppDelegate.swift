@@ -175,6 +175,9 @@ final class QuickActionsIconPatcher: NSObject {
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    // iOS 18+: Apple's accessory session must be active before any CBCentralManager (OmiBleManager
+    // creates its central through this session's gate). A no-op on iOS 17 and older.
+    OmiAccessorySession.shared.activate()
     OmiBluetoothLaunchDiagnostics.start()
     NotificationCenter.default.addObserver(
       self, selector: #selector(recordMemoryWarning),
@@ -355,7 +358,7 @@ final class QuickActionsIconPatcher: NSObject {
           NSLog("[OmiBle] BLE Pigeon APIs registered successfully")
       }
 
-      // Apple's accessory picker for first-run pairing (iOS 18+; reports unsupported elsewhere).
+      // Apple's accessory picker, migration and removal (iOS 18+; reports unsupported elsewhere).
       accessorySetupPlugin = OmiAccessorySetupPlugin(messenger: messenger)
 
       // Ray-Ban Meta (Meta Wearables DAT camera + Bluetooth HFP mic) — Pigeon APIs.
