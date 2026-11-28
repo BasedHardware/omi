@@ -44,16 +44,18 @@ desktop uploads without declared bounds therefore stay on legacy during a
 partial ramp. Existing batch receipt/record owners continue draining.
 
 The database reader selects batch-unit metadata only, at most 512 rows. A
-saturated read, unknown waiting duration or read error keeps new work on legacy
-and emits `omi_batch_ramp_heavy_owner_excluded_total{reason}`; fixed reasons are
+saturated read, unknown waiting duration or read error narrows the new admission
+the same way as an exclusion and emits `omi_batch_ramp_heavy_owner_excluded_total{reason}`; fixed reasons are
 `open_backlog`, `recording_hours`, `load_unavailable`. The counter counts decisions,
 not distinct owners. It has no account label. Existing batch content receipts
 and native recording owners keep their original dispatcher and continue draining;
 the exclusion must never start a legacy twin. Full rollout (`percent=100`) and
 percent-zero explicit qualification retain their existing semantics.
 
-Excluded owners continue receiving the legacy pipeline, with its existing
-sequencer, capacity and recovery gates. The lead runs their drain as a separate
+Since the legacy sync deletion (plan C C9-C11) an excluded owner's new upload has
+no legacy pipeline to fall back to: it gets the narrowed (batch-disabled) policy.
+Do not run a partial ramp until that path is re-specified (SCA-2965 follow-up).
+Before C10 the lead runs their drain as a separate
 heavy-owner qualification window: report the excluded count/reasons, open count
 and audio volume; keep the existing hard cap of 60; wait for backlog to fall;
 then run the unchanged fleet gate with the retained accepted-work census and

@@ -860,7 +860,7 @@ def test_stale_claim_release_cannot_clear_a_newer_job_after_transaction_retry():
     assert transaction.writes == []
 
 
-def test_stale_ledger_completion_and_partial_checkpoint_cannot_overwrite_new_owner():
+def test_stale_ledger_completion_cannot_overwrite_new_owner():
     """Every ledger write rechecks job ownership inside its Firestore transaction."""
     now = datetime.now(timezone.utc)
     ref = _Ref(

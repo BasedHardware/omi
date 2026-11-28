@@ -34,8 +34,8 @@ logger = logging.getLogger(__name__)
 LEGACY_FINAL_PASS_OWNER = 'legacy_final_pass_v1'
 BATCH_SYNC_OWNER = 'batch_sync_v1'
 BATCH_OWNERS = frozenset({'batch_live_v1', BATCH_SYNC_OWNER})
-# The mode is read once per request from a 30s cache; no upload request lives
-# anywhere near this long between that read and its legacy job creation.
+# Sized for the pre-C10 flip, when a request that read ``on`` could still create a
+# legacy job; the mode is now always ``dark``, so the hold is only conservative.
 FLIP_GRACE_SECONDS = 300
 
 
