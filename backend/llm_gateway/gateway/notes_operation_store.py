@@ -10,7 +10,7 @@ from google.api_core.exceptions import AlreadyExists
 from google.cloud import firestore
 
 from database.llm_gateway_accounting import ATTEMPTS_COLLECTION, USER_DAYS_COLLECTION, user_day_update
-from database.llm_usage import _canonical_plan_id
+from database.llm_usage import canonical_usage_plan_id
 from database.usage_units import gateway_shadow
 from llm_gateway.gateway.accounting import AccountingEvent
 from llm_gateway.gateway.idempotency_store import (
@@ -128,7 +128,7 @@ class NotesOperationStore(Store):
                     'subscription'
                 )
                 raw_plan = subscription.get('plan') if isinstance(subscription, dict) else None
-                plan = _canonical_plan_id(raw_plan) if isinstance(subscription, dict) else None
+                plan = canonical_usage_plan_id(raw_plan) if isinstance(subscription, dict) else None
                 tier = raw_plan.strip() if isinstance(raw_plan, str) and raw_plan.strip() else 'basic'
                 data = event | {
                     'attempt_id': self.claim.id,

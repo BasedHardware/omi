@@ -165,10 +165,20 @@ async def complete(
                     V2_POST_OUTCOMES.labels(environment, 'replay').inc()
                 return _replay(key, replay)
 
-            # If canceled before the provider returns, the claim stays fenced.
             trace = AttemptTrace(keyed=True) if v2 else None
-            response = await invoke(body, KeyedRequest(key, operation.document_id, environment, trace))
-            saved = None if response.status_code >= 500 else StoredResponse(response.status_code, bytes(response.body))
+            cancellation: asyncio.CancelledError | None = None
+            try:
+                response = await invoke(body, KeyedRequest(key, operation.document_id, environment, trace))
+            except asyncio.CancelledError as error:
+                if trace is None or trace.notes_accounting_event is None:
+                    raise
+                cancellation = error
+                response = None
+            saved = (
+                StoredResponse(response.status_code, bytes(response.body))
+                if response is not None and response.status_code < 500
+                else None
+            )
             # Only permit holders submit to this executor. Keep the permit until
             # the actual worker exits, even if the HTTP waiter is canceled.
             try:
@@ -183,6 +193,9 @@ async def complete(
             settled = asyncio.wrap_future(settlement)
             # If the HTTP waiter leaves, still observe errors on the asyncio wrapper.
             settled.add_done_callback(lambda done: None if done.cancelled() else done.exception())
+            if cancellation is not None:
+                raise cancellation
+            assert response is not None
             await _storage(asyncio.shield(settled))
             if saved is None:
                 OUTCOMES.labels('post', 'indeterminate').inc()

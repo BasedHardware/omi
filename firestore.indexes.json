@@ -7343,6 +7343,12 @@
       ]
     },
     {
+      "collectionGroup": "llm_gateway_attempts",
+      "fieldPath": "keyed_notes_result",
+      "ttl": false,
+      "indexes": []
+    },
+    {
       "collectionGroup": "sync_backfill_pending",
       "fieldPath": "payload",
       "ttl": false,
@@ -7381,12 +7387,6 @@
     {
       "collectionGroup": "batch_pipeline_prod_jobs",
       "fieldPath": "packing_observation",
-      "ttl": false,
-      "indexes": []
-    },
-    {
-      "collectionGroup": "llm_gateway_attempts",
-      "fieldPath": "keyed_notes_result",
       "ttl": false,
       "indexes": []
     },

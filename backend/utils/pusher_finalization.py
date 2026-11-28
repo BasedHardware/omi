@@ -230,7 +230,7 @@ async def process_conversation_task(
             await send_result({'conversation_id': conversation_id, 'error': 'processing_failed'})
             return
 
-        with finalization_notes_operation(job_id, claim.get('notes_gateway_protocol')):
+        with finalization_notes_operation(job_id, claim.get('notes_gateway_protocol'), claim.get('created_at')):
             disposition = await finalize_persisted_conversation(
                 uid,
                 conversation_id,

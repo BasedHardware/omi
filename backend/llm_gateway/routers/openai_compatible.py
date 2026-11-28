@@ -11,7 +11,7 @@ import httpx
 import os
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from llm_gateway.idempotency_request import NOTES_V2_ROUTE
+from utils.llm.idempotency_request import NOTES_V2_ROUTE
 from llm_gateway.gateway import idempotency
 from llm_gateway.gateway.accounting import (
     AccountingContext,
@@ -151,7 +151,7 @@ async def _create_chat_completion(
     attempt_trace = v2_trace if v2_trace is not None else AttemptTrace(keyed=keyed_request is not None)
 
     def account(context: AccountingContext) -> None:
-        if v2_trace is None:
+        if keyed_request is None or v2_trace is None:
             schedule_attempt_trace(context, attempt_trace)
         elif v2_trace.attempts:
             (attempt,) = v2_trace.attempts

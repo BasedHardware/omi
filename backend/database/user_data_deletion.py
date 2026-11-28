@@ -57,16 +57,16 @@ def purge_finalization_jobs(uid: str, client: Any) -> None:
         deleted += len(page)
 
 
-def purge_keyed_notes_attempts(uid: str, data_plane: Any) -> None:
+def purge_keyed_notes_attempts(uid: str, firestore_client: Any) -> None:
     """Erase root-level v2 receipts and claims, including on a retry after root deletion."""
     query = (
-        data_plane.collection(ATTEMPTS_COLLECTION)
+        firestore_client.collection(ATTEMPTS_COLLECTION)
         .where(filter=FieldFilter('keyed_notes_owner', '==', uid))
         .select([])
         .limit(450)
     )
     while page := list(query.stream()):
-        batch = data_plane.batch()
+        batch = firestore_client.batch()
         for row in page:
             batch.delete(row.reference)
         batch.commit()

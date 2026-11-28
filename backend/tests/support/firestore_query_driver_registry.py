@@ -257,8 +257,8 @@ BODY_DIGEST = {
     # Re-reviewed 2026-11-04: atomic blocked_byok_at metadata only; query ownership is unchanged.
     # Re-reviewed: the early user-finish admission judges the snapshot already held; no collection query
     # (cohort mode adds one cached point read of the owner's rollout_cohorts document).
-    'database.user_data_deletion.purge_user_subtree': '9bb7456a9bfd5d6f77f15cd53f67b717d7c0b797ee5338394d0d8ec51b19d10d',
-    'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '9fad8023fbdcc5a82898573d30afabcf7829ed2b7a992e3c28d3753fa2154136',
+    'database.user_data_deletion.purge_user_subtree': '6b17f607adb14a9aad2d8557c0e02215273d933a1a864f7b8f97f614c4d0d67a',
+    'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '29826f8968fdac2e1a293a960ad3823b9d7fb88e695f6a2c129be5bb975f9d06',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
     'database.firestore_query_types.FirestoreQuerySpec.build': '2c26a157a8e87be2bcfef668e3bd5cdc0a9c0d96e0b56bada98c30741c8be01a',
     # Re-reviewed: positional .where converted to filter=FieldFilter — same field/op/value shape.
@@ -584,10 +584,20 @@ _add(
 )
 
 _add(
+    DriverEntry(
+        'database.user_data_deletion.purge_keyed_notes_attempts',
+        base={'uid': UID},
+    )
+)
+
+_add(
     CoveredByEntry(
         'database.user_data_deletion.purge_user_subtree',
-        covered_by=('database.user_data_deletion.purge_finalization_jobs',),
-        reason='delegates the finalization jobs query to purge_finalization_jobs',
+        covered_by=(
+            'database.user_data_deletion.purge_finalization_jobs',
+            'database.user_data_deletion.purge_keyed_notes_attempts',
+        ),
+        reason='delegates the finalization jobs and keyed notes queries to the account sweep functions',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.user_data_deletion.purge_user_subtree'],
     )

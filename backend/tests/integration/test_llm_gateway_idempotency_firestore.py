@@ -545,7 +545,7 @@ async def test_v2_finalization_redelivery_and_admission_rollback(db, headers, mo
     from utils.conversations.finalizer import ConversationFinalizationDisposition
     from database.conversation_finalization_schema import FINALIZATION_JOBS_COLLECTION
     from database.llm_gateway_accounting import ATTEMPTS_COLLECTION, USER_DAYS_COLLECTION, _hashed_uid
-    from llm_gateway.idempotency_request import NOTES_V2_ROUTE
+    from utils.llm.idempotency_request import NOTES_V2_ROUTE
     from utils.llm.finalization_notes_operation import (
         notes_input_revision,
         route_notes_operation,
@@ -669,7 +669,7 @@ async def test_v2_finalization_redelivery_and_admission_rollback(db, headers, mo
 def test_v2_deletion_marker_prevents_result_and_rollup(db, headers, monkeypatch, sweep_first):
     from database.llm_gateway_accounting import ATTEMPTS_COLLECTION, USER_DAYS_COLLECTION, _hashed_uid
     from database.user_data_deletion import purge_keyed_notes_attempts
-    from llm_gateway.idempotency_request import NOTES_V2_ROUTE
+    from utils.llm.idempotency_request import NOTES_V2_ROUTE
 
     uid = headers['X-Omi-User-Uid']
 
@@ -706,7 +706,7 @@ def test_v2_deletion_marker_prevents_result_and_rollup(db, headers, monkeypatch,
 
 def test_v2_measures_firestore_cost_and_committed_post_collision(db, headers, monkeypatch):
     from collections import Counter
-    from llm_gateway.idempotency_request import NOTES_V2_ROUTE
+    from utils.llm.idempotency_request import NOTES_V2_ROUTE
 
     provider = FakeChatCompletionProvider()
     use_providers(monkeypatch, provider)
@@ -741,3 +741,47 @@ def test_v2_measures_firestore_cost_and_committed_post_collision(db, headers, mo
         assert changed.status_code == 409 and changed.json()['error']['code'] == 'idempotency_conflict'
     assert len(provider.calls) == 1
     assert (replays._value.get(), dispatches._value.get()) == (metrics_before[0] + 1, metrics_before[1] + 1)
+
+
+async def test_v2_provider_cancellation_settles_an_indeterminate_attempt(db, headers, monkeypatch):
+    from database.llm_gateway_accounting import ATTEMPTS_COLLECTION, USER_DAYS_COLLECTION, _hashed_uid
+    from llm_gateway.gateway.notes_operation_store import NotesOperationStore
+    from utils.llm.idempotency_request import NOTES_V2_ROUTE
+
+    entered = asyncio.Event()
+    settled = Event()
+    calls = []
+
+    class WaitingProvider(FakeChatCompletionProvider):
+        async def create_chat_completion(self, request, **kwargs):
+            calls.append(1)
+            entered.set()
+            await asyncio.Future()
+
+    use_providers(monkeypatch, WaitingProvider())
+    finish = NotesOperationStore.finish
+
+    def observe_finish(store, response, event):
+        finish(store, response, event)
+        settled.set()
+
+    monkeypatch.setattr(NotesOperationStore, 'finish', observe_finish)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url='http://testserver') as client:
+        post = asyncio.create_task(client.post(NOTES_V2_ROUTE, json=BODY, headers=headers))
+        await asyncio.wait_for(entered.wait(), timeout=10)
+        post.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await post
+        assert await asyncio.to_thread(settled.wait, 10)
+
+        retry = await client.post(NOTES_V2_ROUTE, json=BODY, headers=headers)
+        assert retry.status_code == 409
+        assert retry.json()['error']['code'] == 'idempotency_indeterminate'
+    uid = headers['X-Omi-User-Uid']
+    [attempt] = (
+        db.collection(ATTEMPTS_COLLECTION).where(filter=firestore.FieldFilter('keyed_notes_owner', '==', uid)).stream()
+    )
+    assert attempt.get('state') == 'indeterminate'
+    assert 'keyed_notes_result' not in attempt.to_dict()
+    rollup = db.collection(USER_DAYS_COLLECTION).document(f'{datetime.now(timezone.utc).date()}_{_hashed_uid(uid)}')
+    assert len(calls) == rollup.get().get('attempts') == 1
