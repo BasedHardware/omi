@@ -181,7 +181,9 @@ def test_up_waits_for_local_stt_when_enabled(monkeypatch: pytest.MonkeyPatch, tm
     probed: list[str] = []
     monkeypatch.setattr(cli, "_http_ok", lambda url, headers=None: (probed.append(url) or True, "HTTP 200"))
     monkeypatch.setattr(cli, "_port_open", lambda *_a: True)
-    monkeypatch.setattr(cli, "_process_records", lambda _cfg: [])
+    # The default stack's task queue has no port; a live record is its health.
+    monkeypatch.setattr(cli, "_process_records", lambda _cfg: [{"service": "task-queue", "pid": 4242}])
+    monkeypatch.setattr(cli.safety, "process_exists", lambda _pid: True)
 
     assert cli._wait_health(cfg) == []
     assert f"{local_stt.url(cfg)}/health" in probed
@@ -195,7 +197,9 @@ def test_up_does_not_wait_for_local_stt_when_off(monkeypatch: pytest.MonkeyPatch
     probed: list[str] = []
     monkeypatch.setattr(cli, "_http_ok", lambda url, headers=None: (probed.append(url) or True, "HTTP 200"))
     monkeypatch.setattr(cli, "_port_open", lambda *_a: True)
-    monkeypatch.setattr(cli, "_process_records", lambda _cfg: [])
+    # The default stack's task queue has no port; a live record is its health.
+    monkeypatch.setattr(cli, "_process_records", lambda _cfg: [{"service": "task-queue", "pid": 4242}])
+    monkeypatch.setattr(cli.safety, "process_exists", lambda _pid: True)
 
     assert cli._wait_health(cfg) == []
     assert not any(url.startswith(local_stt.url(cfg)) for url in probed)

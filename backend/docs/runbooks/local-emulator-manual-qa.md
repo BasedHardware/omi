@@ -97,13 +97,34 @@ make dev-listen-probe ARGS="--codec opus --language multi"   # as the pendant's 
   0.5 s.
 - **What is not:** a segment arrives after the speaker pauses (0.6 s) or after 15 s of continuous speech, not word
   by word. Every live segment is `SPEAKER_0`. Language detection (`/v2/language`) answers unavailable. Titles,
-  summaries and memories stay on the offline LLM fake (or your own `OPENAI_API_KEY` with `PROVIDER_MODE=real`).
-  The default stack has no Cloud Tasks or pusher, so a finished recording stays an in-progress conversation that
-  holds its transcript; finalizing it needs the prod-parity stack, which runs production's own STT chain and
-  refuses this switch.
+  summaries and memories come from the offline LLM fake (or your own `OPENAI_API_KEY` with `PROVIDER_MODE=real`);
+  see [Finished conversations](#finished-conversations-on-the-default-stack).
 - `make dev-listen-probe` exits 0 only when the recording's words come back (recall ≥ 0.8 for the fixture);
   pass `--wav PATH` for your own 16 kHz mono PCM16 file. `make dev-logs` shows `local-stt.log`, one line per
   utterance.
+
+### Finished conversations on the default stack
+
+A recording ends the way production ends it: the app's End (`POST /v1/conversations`) and the stream's silence
+timeout both hand the conversation to the finalization queue, and the queue's worker writes the title, summary and
+memories, after which the app lists it as finished. `make dev-up` runs:
+
+- `task-queue`: the local Cloud Tasks stand-in (`dev_harness/local_task_queue.py`, also used by prod-parity). The
+  backend gets production's `LISTEN_FINALIZATION_DISPATCH_MODE=cloud_tasks` bindings, pointed at its own
+  `/v1/conversation-finalization-jobs/run` on loopback, plus production's `OMI_SHAPED_AGENT_MODE=on` and
+  `MEMORY_ENABLED=on`, which the summary and memory steps need.
+- `fake-llm` (offline only): the pipeline lab's schema-driven fake gateway on backend port + 7. Titles and
+  overviews are synthetic text seeded from the transcript. Nothing calls a model vendor.
+
+```bash
+make dev-listen-probe ARGS="--finish end"       # stream the clip, press End, wait for completed + title (~20 s)
+make dev-listen-probe ARGS="--finish silence"   # stream the clip, stay quiet past the 120 s timeout (~2.5 min)
+```
+
+Both exit 0 only when the conversation holding the clip's words is `completed` with a title and an overview, and
+print it in the `finish` field. `task-queue.log` has one `delivered` line per finalization (`retry_in_Ns` when the
+worker failed). A conversation left in progress from before the stack started is picked up by the backend's
+startup reconciliation and finished the same way.
 
 ---
 

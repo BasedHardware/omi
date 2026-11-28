@@ -157,7 +157,8 @@ dev-restart:
 dev-logs:
 	$(BASH) scripts/dev-harness/dev-logs.sh
 
-# Stream the LibriSpeech fixture through the running stack's /v4/listen (ARGS="--codec opus" for the pendant codec).
+# Stream the LibriSpeech fixture through the running stack's /v4/listen (ARGS="--codec opus" for the pendant codec;
+# ARGS="--finish end" or "--finish silence" then checks the conversation is finished with a title).
 dev-listen-probe:
 	$(BASH) scripts/dev-harness/listen-probe.sh $(ARGS)
 
