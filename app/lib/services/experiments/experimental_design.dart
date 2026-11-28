@@ -24,7 +24,10 @@ import 'package:omi/utils/analytics/analytics_manager.dart';
 ///   page draws the conversation page's layout (Summary and Transcript) and becomes the
 ///   conversation's page in place once the server lists it (`LiveEpisodePage`);
 /// - live words (text shown before the stored transcript has it) are drawn as lines of the saved
-///   transcript: the time, then the words in the transcript's own type, with no heading over them.
+///   transcript: the time, then the words in the transcript's own type, with no heading over them;
+/// - the conversation page has no Summary tab while the server reports the conversation as going or
+///   being written and no read of it carried summary text (`SummaryTabPresence`); the tab row comes
+///   in when one does.
 ///
 /// On for a person who turns it on in Developer Settings, and for an account the Omi flag
 /// [enabledFlag] admits. Lifecycle: rollout; default off; off while the flag is unknown.
