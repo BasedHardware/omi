@@ -53,8 +53,9 @@ the exclusion must never start a legacy twin. Full rollout (`percent=100`) and
 percent-zero explicit qualification retain their existing semantics.
 
 Since the legacy sync deletion (plan C C9-C11) an excluded owner's new upload has
-no legacy pipeline to fall back to: it gets the narrowed (batch-disabled) policy.
-Do not run a partial ramp until that path is re-specified (SCA-2965 follow-up).
+no legacy pipeline to fall back to, and intake re-enables batch while legacy mode
+is dark, so the owner-load exclusion no longer narrows routing. Do not rely on a
+partial ramp to isolate heavy owners; the SCA-2965 follow-up deletes the exclusion.
 Before C10 the lead runs their drain as a separate
 heavy-owner qualification window: report the excluded count/reasons, open count
 and audio volume; keep the existing hard cap of 60; wait for backlog to fall;

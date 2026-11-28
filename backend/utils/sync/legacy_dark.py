@@ -79,7 +79,6 @@ class LegacyDarkReason(StrEnum):
     LEGACY_FINAL_PASS_REHOMED = 'legacy_final_pass_rehomed'
     LEGACY_CAPPED = 'legacy_capped'
     ADMISSION_REFUSED = 'admission_refused'
-    SEQUENCER_DARK = 'sequencer_dark'
     SEQUENCER_REGISTRATION_SKIPPED = 'sequencer_registration_skipped'
     SEQUENCER_OWNS_JOB = 'sequencer_owns_job'
     SEQUENCER_OWNER_ACTIVE = 'sequencer_owner_active'
