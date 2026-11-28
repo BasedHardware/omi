@@ -22,6 +22,7 @@ import 'dart:io';
 
 import 'package:omi/utils/analytics/analytics_manager.dart' show AnalyticsManager;
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -301,6 +302,16 @@ class CaptureController extends ChangeNotifier
   /// and returns the words shown for the conversation being ended, for the End request (`live_tail`);
   /// null when the experiment is off or there are none. Set by the composition root.
   Map<String, Object?>? Function(DateTime endedAt)? liveWordsOnEnd;
+
+  /// Experimental design: the server accepted the End pressed at that instant; the live words are cut
+  /// there only now, so an End that fails or never answers leaves them on screen.
+  void Function(DateTime endedAt)? liveWordsOnEndAccepted;
+
+  // Experimental design: the instant of an End whose request has not been answered. An End pressed
+  // again within [_endResendWindow] is the same End sent again, not a later one: the next
+  // conversation must not lose the words spoken while the first request was lost.
+  DateTime? _unansweredEndAt;
+  static const _endResendWindow = Duration(minutes: 2);
 
   @override
   void showLiveWordsInFront(bool value) {
@@ -4528,7 +4539,12 @@ class CaptureController extends ChangeNotifier
     // Reliability experiment end_open_conversation: the End happened now, not when the request leaves
     // (it waits for the disk below). Seal the speech file still being written so the audio up to this
     // moment is published, and send the moment with the request. Off: neither happens.
-    final endedAt = ReliabilityExperiments.enabled('end_open_conversation') ? DateTime.now() : null;
+    var endedAt = ReliabilityExperiments.enabled('end_open_conversation') ? DateTime.now() : null;
+    if (endedAt != null && ExperimentalDesign.enabled) {
+      final unanswered = _unansweredEndAt;
+      if (unanswered != null && endedAt.difference(unanswered) < _endResendWindow) endedAt = unanswered;
+      _unansweredEndAt = endedAt;
+    }
     if (endedAt != null) _mobileStandardBatch?.sealForEnd();
     // Reliability experiment live_words_cascade: the same instant cuts the live words, and the words shown
     // up to it go with the request. Off: null, and the live words are left as they are.
@@ -4587,6 +4603,12 @@ class CaptureController extends ChangeNotifier
         // Bind before any asynchronous publication and before awaiting the ordered stamp slot.
         final saved = outcome.response?.conversation;
         final conversationId = saved?.id;
+        if (endedAt != null && outcome.absence != ProcessAbsence.transport) {
+          // Answered: a later End is a new one. Accepted (anything but "audio not received"): the
+          // live words of the ended conversation leave the screens of the next one.
+          if (_unansweredEndAt == endedAt) _unansweredEndAt = null;
+          if (saved?.status != ConversationStatus.in_progress) liveWordsOnEndAccepted?.call(endedAt);
+        }
         close.bind(conversationId);
         _pendingProcessCloses.remove(close);
         if (!_closeStoreIsCurrent(close) || _captureControllerDisposed) return;

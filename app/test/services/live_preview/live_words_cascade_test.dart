@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
@@ -683,6 +684,53 @@ void main() {
       // The local record holds counts, never a word.
       final entry = logged.lastWhere((entry) => entry.$1 == 'end_cut').$2;
       expect(entry, {'tail_words': 4, 'tail_lines': 1, 'vendor_connected': true});
+    });
+
+    test('experimental design: an End hides nothing until the server accepts it, and a closing page holds it',
+        () async {
+      ExperimentalDesign.debugOverride = true;
+      addTearDown(() => ExperimentalDesign.debugOverride = null);
+      capture.set(state: RecordingState.deviceRecord);
+      await pumpEventQueue();
+      speak(50);
+      await pumpEventQueue();
+      engine.emit('a1', 'said before the end', true,
+          startedAt: t0, endedAt: clock, spans: line('a1', 'said before the end', 0, 1).spans);
+      final endedAt = clock;
+      // The tap: the request still carries the words, the server is still told, nothing leaves the screen.
+      expect(LiveTail.wordCount(coordinator.onEnd(endedAt)), 4);
+      expect(preview.cutAt, isNull);
+      expect(textsOf(preview.lines), ['said before the end']);
+      expect(texts(sockets.single), [
+        {'type': 'end'}
+      ]);
+      // The same End sent again (after the silent unlock) carries the same words.
+      expect(LiveTail.wordCount(coordinator.onEnd(endedAt)), 4);
+      // The page that pressed End is still on screen when the server accepts: the words stay.
+      final release = preview.holdEndCut();
+      coordinator.onEndAccepted(endedAt);
+      expect(preview.cutAt, isNull);
+      expect(textsOf(preview.lines), ['said before the end']);
+      // The page has closed.
+      release();
+      release();
+      expect(preview.cutAt, endedAt);
+      expect(preview.lines, isEmpty);
+    });
+
+    test('experimental design: an End that is never accepted leaves the words, held or not', () async {
+      ExperimentalDesign.debugOverride = true;
+      addTearDown(() => ExperimentalDesign.debugOverride = null);
+      capture.set(state: RecordingState.deviceRecord);
+      await pumpEventQueue();
+      speak(50);
+      await pumpEventQueue();
+      engine.emit('a1', 'said before the end', true, startedAt: t0, endedAt: clock);
+      final release = preview.holdEndCut();
+      coordinator.onEnd(clock);
+      release();
+      expect(preview.cutAt, isNull);
+      expect(textsOf(preview.lines), ['said before the end']);
     });
 
     test('a fault in the live-words layer never stops the End: it goes without a tail', () async {

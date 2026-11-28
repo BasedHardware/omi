@@ -352,6 +352,10 @@ class ConversationsV3Provider extends ChangeNotifier {
   ServerConversation? get live =>
       v3 && ((_finishExpired && !_finishAccepted) || _live?.id != _finishLiveId) ? _live : null;
 
+  /// Experimental design: the open conversation, also while its End is in flight ([live] hides it
+  /// from the tap on). The page being ended keeps its live words and its End button by it.
+  ServerConversation? get liveOrEnding => v3 ? _live : null;
+
   @visibleForTesting
   bool get polling => _poll != null;
 
