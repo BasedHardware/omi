@@ -550,7 +550,7 @@ private final class OmiAccessorySessionCore {
         let descriptor = ASDiscoveryDescriptor()
         if let service = entry.serviceUuid { descriptor.bluetoothServiceUUID = CBUUID(string: service) }
         if let company = entry.companyId {
-            descriptor.bluetoothCompanyIdentifier = ASBluetoothCompanyIdentifier(company)
+            descriptor.bluetoothCompanyIdentifier = ASBluetoothCompanyIdentifier(rawValue: company)
             if let blob = entry.manufacturerData {
                 descriptor.bluetoothManufacturerDataBlob = Data(blob)
                 descriptor.bluetoothManufacturerDataMask = Data(repeating: 0xFF, count: blob.count)
@@ -568,7 +568,7 @@ private final class OmiAccessorySessionCore {
         ]
         if let id = accessory.bluetoothIdentifier { result["bluetoothId"] = id.uuidString.uppercased() }
         if let service = accessory.descriptor.bluetoothServiceUUID { result["serviceUuid"] = service.uuidString }
-        let company = accessory.descriptor.bluetoothCompanyIdentifier
+        let company = accessory.descriptor.bluetoothCompanyIdentifier.rawValue
         if company != 0 { result["companyId"] = Int(company) }
         return result
     }
