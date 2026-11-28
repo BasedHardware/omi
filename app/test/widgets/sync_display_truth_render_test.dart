@@ -280,6 +280,7 @@ void main() {
         recordings: [phone(7200, 9 * 3600, conversationId: 'conv-1'), phone(3600, 6 * 3600, conversationId: 'conv-2')]);
     expect(find.textContaining('ready to sync'), findsNothing);
     expect(find.text('Being checked · 15h'), findsOneWidget);
+    expect(find.textContaining('Pending · 15h'), findsNothing, reason: 'the pending chip leaves copies out too');
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
 
