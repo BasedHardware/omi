@@ -1809,6 +1809,13 @@ class AnalyticsManager {
   void reProcessConversation(ServerConversation conversation) =>
       track('Re-process Memory', properties: getConversationEventProperties(conversation));
 
+  /// One notes regeneration: what asked for it and what the server returned.
+  void conversationReprocessRequested(
+    ConversationReprocessRequestedTrigger trigger,
+    ConversationReprocessRequestedResult result,
+  ) =>
+      const TypedEvents().emit(ConversationReprocessRequested(trigger: trigger, result: result));
+
   void developerModeEnabled() {
     const TypedEvents().emit(const DeveloperModeEnabled());
     setUserProperty('Dev Mode Enabled', true);
@@ -1946,6 +1953,10 @@ class AnalyticsManager {
 
   /// Store-update prompt (`upgrade_alert.dart`), not the subscription paywall.
   void upgradeModalDismissed() => const TypedEvents().emit(const UpgradeModalDismissed());
+
+  /// A subscription paywall closed without a purchase. Not the store-update prompt.
+  void paywallDismissed(PaywallDismissedVariant variant) =>
+      const TypedEvents().emit(PaywallDismissed(variant: variant));
 
   /// Store-update prompt (`upgrade_alert.dart`), not the subscription paywall.
   void upgradeModalClicked() => const TypedEvents().emit(const UpgradeModalClicked());

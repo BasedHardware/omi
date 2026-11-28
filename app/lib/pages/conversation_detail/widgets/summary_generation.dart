@@ -11,6 +11,7 @@ import 'package:omi/pages/conversation_detail/conversation_summary_selection.dar
 import 'package:omi/pages/conversation_detail/widgets/summarized_apps_sheet.dart';
 import 'package:omi/providers/people_provider.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/widgets/extensions/string.dart';
 
@@ -39,7 +40,8 @@ Future<void> startSummary(ConversationDetailProvider provider, String? appId) as
     if (app != null) provider.setSelectedAppForReprocessing(app);
     provider.trackLastUsedSummarizationApp(appId);
   }
-  await provider.reprocessConversation(appId: appId, forceOmi: appId == null);
+  await provider.reprocessConversation(
+      appId: appId, forceOmi: appId == null, trigger: ConversationReprocessRequestedTrigger.summaryStart);
 }
 
 /// The Omi mark drawn on the primary pill, in the pill's label colour.

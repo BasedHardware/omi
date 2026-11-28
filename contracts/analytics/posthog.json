@@ -1131,6 +1131,14 @@
    "identified": true,
    "purpose": "debug"
   },
+  "Conversation Reprocess Requested": {
+   "est_events_per_day": 267,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/conversation-reprocess.sql"
+   ]
+  },
   "Conversation Selected For Merge": {
    "est_events_per_day": 729,
    "identified": true
@@ -2232,6 +2240,14 @@
    "purpose": "product",
    "reader": [
     "contracts/analytics/consumers/mobile-instrumentation-presence.sql"
+   ]
+  },
+  "Paywall Dismissed": {
+   "est_events_per_day": 717,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/subscription-funnel.sql"
    ]
   },
   "Paywall Monthly Fallback Accepted": {

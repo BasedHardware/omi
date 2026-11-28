@@ -36,6 +36,7 @@ import 'package:omi/pages/conversation_detail/conversation_summary_generation.da
 import 'package:omi/pages/conversation_detail/conversation_summary_selection.dart';
 
 export 'package:omi/pages/conversation_detail/conversation_summary_generation.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
@@ -530,7 +531,7 @@ class ConversationDetailProvider extends ChangeNotifier
     if (_labelingSessionId == conversationId) return;
     if (conversationId != conversationOrNull?.id || !offerSpeakerSummaryRefresh) return;
     if (confirmed && !_savingSpeaker) {
-      unawaited(reprocessConversation());
+      unawaited(reprocessConversation(trigger: ConversationReprocessRequestedTrigger.speakerAuto));
       return;
     }
     _speakerSummaryRefreshTimer?.cancel();
@@ -543,7 +544,7 @@ class ConversationDetailProvider extends ChangeNotifier
       if (_isDisposed || _savingSpeaker || !offerSpeakerSummaryRefresh) return;
       // A failed or unverified regeneration remains an explicit retry only.
       _automaticSpeakerSummaryRefreshIds.remove(conversationId);
-      unawaited(reprocessConversation());
+      unawaited(reprocessConversation(trigger: ConversationReprocessRequestedTrigger.speakerAuto));
     });
   }
 
@@ -1130,7 +1131,13 @@ class ConversationDetailProvider extends ChangeNotifier
   ///
   /// [forceOmi] (with a null [appId]) asks for Omi's own notes only: the server runs neither the
   /// preferred template nor a suggestion. Without it a null [appId] keeps the legacy meaning.
-  Future<bool> reprocessConversation({String? appId, bool forceOmi = false}) async {
+  ///
+  /// [trigger] names what asked for the regeneration, for the reprocess-rate quality KPI.
+  Future<bool> reprocessConversation({
+    String? appId,
+    bool forceOmi = false,
+    ConversationReprocessRequestedTrigger trigger = ConversationReprocessRequestedTrigger.unknown,
+  }) async {
     if (conversation.id.startsWith('ondevice-') || loadingReprocessConversation || _savingSpeaker) return false;
     _speakerSummaryRefreshTimer?.cancel();
     _speakerSummaryRefreshTimer = null;
@@ -1169,6 +1176,17 @@ class ConversationDetailProvider extends ChangeNotifier
       }
       PlatformManager.instance.analytics.reProcessConversation(target);
       final updatedConversation = result.conversation;
+      PlatformManager.instance.analytics.conversationReprocessRequested(
+        trigger,
+        switch (result) {
+          ReprocessBusy() => ConversationReprocessRequestedResult.busy,
+          ReprocessRateLimited() => ConversationReprocessRequestedResult.rateLimited,
+          ReprocessTranscriptionPending() => ConversationReprocessRequestedResult.transcriptionPending,
+          _ when updatedConversation == null || !conversationHasRequestedSummary(updatedConversation, appId) =>
+            ConversationReprocessRequestedResult.failed,
+          _ => ConversationReprocessRequestedResult.success,
+        },
+      );
       if (result is ReprocessTranscriptionPending) {
         // A 409 has no copy, so remember it; a 200 copy is the server's own waiting state, shown as is.
         final waiting = result.conversation;

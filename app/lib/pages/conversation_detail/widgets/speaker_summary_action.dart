@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/ui/ui.dart';
 
@@ -17,7 +18,10 @@ class SpeakerSummaryAction extends StatelessWidget {
                 alignment: Alignment.centerLeft,
                 child: TextButton.icon(
                   key: const ValueKey('speaker-summary-refresh'),
-                  onPressed: provider.loadingReprocessConversation ? null : () => provider.reprocessConversation(),
+                  onPressed: provider.loadingReprocessConversation
+                      ? null
+                      : () =>
+                          provider.reprocessConversation(trigger: ConversationReprocessRequestedTrigger.speakerAction),
                   icon: provider.loadingReprocessConversation
                       ? const SizedBox(width: 16, height: 16, child: OmiSpinner(size: OmiSpinnerSize.small))
                       : Icon(Icons.refresh, color: OmiColors.textSecondary),

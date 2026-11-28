@@ -24,6 +24,7 @@ WHERE app_namespace = :app_namespace AND build_number = :build_number
     'Subscription Yearly Switch Confirmed',
     'Subscription Yearly Switch Succeeded',
     'Subscription Yearly Switch Failed',
-    'Subscription Yearly Switch Dismissed'
+    'Subscription Yearly Switch Dismissed',
+    'Paywall Dismissed'
   )
 GROUP BY event;
