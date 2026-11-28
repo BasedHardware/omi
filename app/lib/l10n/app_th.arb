@@ -4807,7 +4807,6 @@
     "pairingConnected": "Connected",
     "pairingPickerClosed": "The pairing window was closed.",
     "pairingReadyTitle": "Your Omi is ready",
-    "pairingShowNearbyList": "Show nearby devices",
     "firstMemoryListeningDevice": "Listening through your Omi",
     "firstMemoryListeningPhone": "Listening through your phone",
     "firstMemoryRoughDraft": "Live text is a rough draft. The saved version is cleaner.",
@@ -4821,5 +4820,11 @@
     "firstMemoryFreeTalkPhone": "Just talk. For now Omi listens through your phone.",
     "firstMemoryFreeTalkHints": "For example: what you're working on, what you do for fun, or who you'll see this week.",
     "firstMemoryTranscriptLabel": "What Omi hears",
-    "firstMemoryTranscriptPlaceholder": "Your words show up here as you talk."
+    "firstMemoryTranscriptPlaceholder": "Your words show up here as you talk.",
+    "pairingAddDevice": "Add Device",
+    "pairingAddDeviceHint": "Turn on your device and hold it close to your phone, then tap Add Device.",
+    "pairingLookingForDevice": "Looking for your device…",
+    "pairingConnectFailed": "Couldn't connect. Keep your device close and turned on, then try again.",
+    "pairingPickerUnavailable": "The pairing window couldn't open. Try again in a moment.",
+    "pairingSetupFailed": "Setup didn't finish. Keep your device close to your phone and try again."
 }

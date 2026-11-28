@@ -28029,12 +28029,6 @@ abstract class AppLocalizations {
   /// **'Your Omi is ready'**
   String get pairingReadyTitle;
 
-  /// Button on the pairing screen that switches to the in-app list of nearby devices.
-  ///
-  /// In en, this message translates to:
-  /// **'Show nearby devices'**
-  String get pairingShowNearbyList;
-
   /// Status pill on the first-run recording step when audio comes from the Omi wearable.
   ///
   /// In en, this message translates to:
@@ -28118,6 +28112,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Your words show up here as you talk.'**
   String get firstMemoryTranscriptPlaceholder;
+
+  /// Button on the device Connect page (iPhone, iOS 18 and later) that opens Apple's accessory sheet to choose a nearby wearable to pair.
+  ///
+  /// In en, this message translates to:
+  /// **'Add Device'**
+  String get pairingAddDevice;
+
+  /// Instruction above the Add Device button on the device Connect page. 'Add Device' is the button's label.
+  ///
+  /// In en, this message translates to:
+  /// **'Turn on your device and hold it close to your phone, then tap Add Device.'**
+  String get pairingAddDeviceHint;
+
+  /// Status line while Apple's accessory sheet is open on the device Connect page, looking for a nearby wearable.
+  ///
+  /// In en, this message translates to:
+  /// **'Looking for your device…'**
+  String get pairingLookingForDevice;
+
+  /// Status line when the wearable chosen in Apple's accessory sheet did not connect. A Try Again button follows.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t connect. Keep your device close and turned on, then try again.'**
+  String get pairingConnectFailed;
+
+  /// Status line when Apple's accessory sheet (the system window for choosing a wearable to pair) could not be shown. A Try Again button follows.
+  ///
+  /// In en, this message translates to:
+  /// **'The pairing window couldn\'t open. Try again in a moment.'**
+  String get pairingPickerUnavailable;
+
+  /// Status line when Apple's accessory sheet failed while setting up the chosen wearable. A Try Again button follows.
+  ///
+  /// In en, this message translates to:
+  /// **'Setup didn\'t finish. Keep your device close to your phone and try again.'**
+  String get pairingSetupFailed;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

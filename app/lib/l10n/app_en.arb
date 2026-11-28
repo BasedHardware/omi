@@ -19576,10 +19576,6 @@
     "@pairingReadyTitle": {
         "description": "Title on the pairing screen once the Omi device is connected."
     },
-    "pairingShowNearbyList": "Show nearby devices",
-    "@pairingShowNearbyList": {
-        "description": "Button on the pairing screen that switches to the in-app list of nearby devices."
-    },
     "firstMemoryListeningDevice": "Listening through your Omi",
     "@firstMemoryListeningDevice": {
         "description": "Status pill on the first-run recording step when audio comes from the Omi wearable."
@@ -19635,5 +19631,29 @@
     "firstMemoryTranscriptPlaceholder": "Your words show up here as you talk.",
     "@firstMemoryTranscriptPlaceholder": {
         "description": "Placeholder inside the live transcript box before any words have been heard."
+    },
+    "pairingAddDevice": "Add Device",
+    "@pairingAddDevice": {
+        "description": "Button on the device Connect page (iPhone, iOS 18 and later) that opens Apple's accessory sheet to choose a nearby wearable to pair."
+    },
+    "pairingAddDeviceHint": "Turn on your device and hold it close to your phone, then tap Add Device.",
+    "@pairingAddDeviceHint": {
+        "description": "Instruction above the Add Device button on the device Connect page. 'Add Device' is the button's label."
+    },
+    "pairingLookingForDevice": "Looking for your device…",
+    "@pairingLookingForDevice": {
+        "description": "Status line while Apple's accessory sheet is open on the device Connect page, looking for a nearby wearable."
+    },
+    "pairingConnectFailed": "Couldn't connect. Keep your device close and turned on, then try again.",
+    "@pairingConnectFailed": {
+        "description": "Status line when the wearable chosen in Apple's accessory sheet did not connect. A Try Again button follows."
+    },
+    "pairingPickerUnavailable": "The pairing window couldn't open. Try again in a moment.",
+    "@pairingPickerUnavailable": {
+        "description": "Status line when Apple's accessory sheet (the system window for choosing a wearable to pair) could not be shown. A Try Again button follows."
+    },
+    "pairingSetupFailed": "Setup didn't finish. Keep your device close to your phone and try again.",
+    "@pairingSetupFailed": {
+        "description": "Status line when Apple's accessory sheet failed while setting up the chosen wearable. A Try Again button follows."
     }
 }

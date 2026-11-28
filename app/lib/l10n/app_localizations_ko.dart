@@ -15754,9 +15754,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get pairingReadyTitle => 'Your Omi is ready';
 
   @override
-  String get pairingShowNearbyList => 'Show nearby devices';
-
-  @override
   String get firstMemoryListeningDevice => 'Listening through your Omi';
 
   @override
@@ -15798,4 +15795,22 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get firstMemoryTranscriptPlaceholder => 'Your words show up here as you talk.';
+
+  @override
+  String get pairingAddDevice => 'Add Device';
+
+  @override
+  String get pairingAddDeviceHint => 'Turn on your device and hold it close to your phone, then tap Add Device.';
+
+  @override
+  String get pairingLookingForDevice => 'Looking for your device…';
+
+  @override
+  String get pairingConnectFailed => 'Couldn\'t connect. Keep your device close and turned on, then try again.';
+
+  @override
+  String get pairingPickerUnavailable => 'The pairing window couldn\'t open. Try again in a moment.';
+
+  @override
+  String get pairingSetupFailed => 'Setup didn\'t finish. Keep your device close to your phone and try again.';
 }

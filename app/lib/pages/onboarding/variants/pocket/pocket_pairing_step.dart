@@ -14,10 +14,11 @@ import 'package:omi/ui/omi_tokens.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
 /// Pairing with no "do you have an Omi" question. It opens on "Turn on your Omi" ([PocketWakeStep]),
-/// then, on iOS 18+, Apple's accessory sheet ([AccessoryPairingStep]); elsewhere, or when that path
-/// cannot finish, Home's Connect page itself ([ConnectDevicePage]): the same scan, nearby device
-/// list, tap-to-connect path and help, plus "Not now". Not now leaves the step; back steps back to
-/// the wake screen, and from there leaves.
+/// then, on iOS 18+, Apple's accessory sheet ([AccessoryPairingStep]), which is the only way the app
+/// may find a new device there (AccessorySetupKit), so it never falls back to a scan list; on Android
+/// and iOS 17 and older, Home's Connect page itself ([ConnectDevicePage]): the same scan, nearby
+/// device list, tap-to-connect path and help, plus "Not now". Not now leaves the step; back steps back
+/// to the wake screen, and from there leaves.
 class PocketPairingStep extends StatefulWidget {
   const PocketPairingStep({super.key, required this.onDone});
 
@@ -34,17 +35,19 @@ class _PocketPairingStepState extends State<PocketPairingStep> {
   bool _done = false;
   _PairingView _view = _PairingView.wake;
 
-  /// Resolved once; until then Continue on the wake screen goes to the list.
-  bool _accessorySupported = false;
+  /// iOS 18+ with AccessorySetupKit; resolved once (Continue waits for it if needed).
+  bool? _accessorySetup = AccessorySetup.instance.isActiveSync;
 
   bool _advanceScheduled = false;
 
   @override
   void initState() {
     super.initState();
-    unawaited(AccessorySetup.isSupported().then((supported) {
-      if (mounted) setState(() => _accessorySupported = supported);
-    }));
+    if (_accessorySetup == null) {
+      unawaited(AccessorySetup.instance.isActive().then((active) {
+        if (mounted) setState(() => _accessorySetup = active);
+      }));
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _maybeAdvanceOnReconnect();
     });
@@ -132,15 +135,16 @@ class _PocketPairingStepState extends State<PocketPairingStep> {
     switch (_view) {
       case _PairingView.wake:
         return _onboardingPage(PocketWakeStep(
-          onNext: () => setState(() => _view = _accessorySupported ? _PairingView.accessory : _PairingView.list),
+          onNext: () async {
+            final accessorySetup = _accessorySetup ?? await AccessorySetup.instance.isActive();
+            if (!mounted) return;
+            setState(() => _view = accessorySetup ? _PairingView.accessory : _PairingView.list);
+          },
           onSkip: () => _finish(false),
         ));
       case _PairingView.accessory:
         return _onboardingPage(AccessoryPairingStep(
           onConnected: () => _finish(true),
-          onUseList: () {
-            if (mounted) setState(() => _view = _PairingView.list);
-          },
           onSkip: () => _finish(false),
         ));
       case _PairingView.list:
