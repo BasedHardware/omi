@@ -17,7 +17,7 @@ from prometheus_client import Counter, Histogram
 
 from utils.conversations.phase import ConversationPhase as C, EpisodePhase as E
 from utils.conversations.phase import derive_conversation_phase, derive_episode_phase
-from utils.episodes.metrics import reuse_or_create
+from utils.metric_collectors import reuse_or_create
 
 READERS = frozenset(
     {

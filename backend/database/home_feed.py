@@ -15,7 +15,7 @@ import hashlib
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 from google.cloud.firestore_v1.types import Write
-from config.episodes import home_hide_below_floor_rows_enabled, home_step_projection_enabled
+from config.home import home_hide_below_floor_rows_enabled, home_step_projection_enabled
 from config import episode_live_members as live_members
 from prometheus_client import Counter, Histogram
 

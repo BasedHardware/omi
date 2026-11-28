@@ -16,7 +16,7 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from database._client import get_firestore_client
 from utils import encryption
-from utils.episodes.composer_default_context import ReadBudget, bounds, live, person_ids, safe_id, text, utc
+from utils.summary_context.composer_default_context import ReadBudget, bounds, live, person_ids, safe_id, text, utc
 from utils.manual_speaker_assignments import apply_manual_assignments
 from utils.observability.fallback import record_fallback as record_fallback
 from utils.open_loops.store import OPEN_STATUSES

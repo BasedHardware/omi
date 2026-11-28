@@ -2149,7 +2149,7 @@ _add(DriverEntry('database.goals.get_goal_history', base={'uid': UID, 'goal_id':
 _add(DriverEntry('database.goals.get_user_goal', base={'uid': UID}))
 _add(
     DriverEntry(
-        'utils.episodes.composer_context_io.goals',
+        'utils.summary_context.composer_context_io.goals',
         base={'uid': UID},
         neutrals={
             'budget': (

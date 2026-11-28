@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import DeadlineExceeded
 
-from config.episodes import (
+from config.home import (
     home_transcription_deadline_seconds,
     home_transcription_max_age_seconds,
     home_transcription_presentation_gate_enabled,
