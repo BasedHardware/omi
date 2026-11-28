@@ -342,7 +342,8 @@ def test_source_scoped_replacement_is_idempotent_and_preserves_live_writer(modul
         assert len(state) == len(artifact['rows']) + 1
         assert live in state
     assert ('mercury', artifact['scopes']['mercury']) in calls
-    assert len(artifact['scopes']['mercury']) == 30
+    # Only days with 30 posted days behind them in the snapshot are priced and replaced.
+    assert artifact['scopes']['mercury'] == [DAY]
     # Successful missing model series still deletes an older stale model row.
     assert ('prometheus', [DAY]) in calls
     artifact['scopes']['meter_live'] = [DAY]
@@ -691,3 +692,19 @@ def test_spend_only_gcp_pull_skips_allocation_scans_and_scales_its_byte_cap(modu
     assert gcp.max_bytes() == gcp.MAX_BYTES
     monkeypatch.setattr(gcp, 'WINDOW_DAYS', 57)
     assert gcp.max_bytes() == 62 * 64 * 1024 * 1024 > gcp.MAX_BYTES
+
+
+def test_mercury_head_days_are_neither_written_nor_replaced(modules, tmp_path):
+    raw = tmp_path / 'raw'
+    shutil.copytree(FIXTURE, raw)
+    cash = json.loads((raw / 'mercury_vendor_spend_daily.json').read_text())
+    # A Pinecone invoice on the window's first day still prices the covered month.
+    cash['rows'].append(
+        dict(date='2026-10-06', vendor='pinecone', category='saas', amount_usd='930', transaction_count=1)
+    )
+    write(raw / 'mercury_vendor_spend_daily.json', cash)
+    artifact = modules.assemble.assemble(raw, tmp_path / 'out', '2026-10-06', DAY, DAY)
+    mercury = [r for r in artifact['rows'] if r['source'] == 'mercury']
+    assert {r['date'] for r in mercury} == {DAY} == set(artifact['scopes']['mercury'])
+    pinecone = next(r for r in mercury if r['line'] == 'pinecone')
+    assert pinecone['usd'] == pytest.approx(930 / 30) and 'interim' in pinecone['note']

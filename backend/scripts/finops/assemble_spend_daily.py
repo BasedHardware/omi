@@ -293,7 +293,15 @@ def assemble(
     config = load_map()
     cash = load_mercury.ready_snapshot(raw, config)
     if cash is not None:
-        window = [d for d in days(cash['start'], cash['end']) if d <= settled_through]
+        # Every Mercury-derived line needs the full 30 posted days before it (SaaS and
+        # infra run rates, PostHog, the prepaid run rates). Days at the head of the cash
+        # window cannot be priced from this snapshot, so this run neither writes nor
+        # replaces them: their rows stay from the run whose window last covered them.
+        window = [
+            d
+            for d in days(cash['start'], cash['end'])
+            if d <= settled_through and (dt.date.fromisoformat(d) - dt.timedelta(days=29)).isoformat() >= cash['start']
+        ]
         scopes['mercury'].update(window)
         by_vendor = defaultdict(float)
         for r in cash['rows']:
@@ -318,8 +326,6 @@ def assemble(
                     continue
                 day = r['date']
                 trailing = days((dt.date.fromisoformat(day) - dt.timedelta(days=29)).isoformat(), day)
-                if trailing[0] < cash['start']:
-                    continue  # PostHog's own run rate needs the full 30 posted days
                 posthog = sum(by_vendor[d, 'posthog'] for d in trailing) / RUN_RATE_DAYS
                 split = saas_split(saas_rule, day, amount(r['amount_usd']), posthog)
                 for line, usd in split.items():
@@ -333,7 +339,7 @@ def assemble(
                     )
         prepaid = basis['adjustments']['prepaid_run_rate']
         run_days = int(prepaid['days'])
-        pinecone_cash = {d: by_vendor[d, 'pinecone'] for d in window}
+        pinecone_cash = {d: by_vendor[d, 'pinecone'] for d in days(cash['start'], cash['end'])}
         for day in window:
             # Memo cash: tooling and seats, outside both margins (rulings b, c).
             for vendor, line in (('anthropic', 'saas_anthropic_seats'), ('xai', 'xai'), ('replicate', 'replicate')):
@@ -341,7 +347,7 @@ def assemble(
             # Prepaid vendors without a usage feed: trailing cash run rate, never
             # the payment day's cash (ruling f).
             trailing = days((dt.date.fromisoformat(day) - dt.timedelta(days=run_days - 1)).isoformat(), day)
-            if trailing[0] >= cash['start']:
+            if trailing[0] >= cash['start']:  # run_days <= 30: always true inside the window
                 for vendor, line in prepaid['vendors'].items():
                     add(
                         day,
