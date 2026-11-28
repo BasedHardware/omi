@@ -30,6 +30,8 @@ progress for good. This module gives the default stack production's mode:
   key. The backend's gateway address and the OpenAI and Anthropic SDKs' base
   addresses point at it; nothing leaves the machine.
 
+The same queue carries recorded-audio sync jobs (``dev_harness.local_sync``).
+
 Only harness-composed environments change; backend code is the production code.
 """
 
@@ -45,7 +47,7 @@ if TYPE_CHECKING:
 
 TASK_QUEUE_SERVICE = "task-queue"
 FAKE_LLM_SERVICE = "fake-llm"
-FAKE_LLM_PORT_OFFSET = 7  # backend port + 7; local-stt is +8, prod-parity +9 and up
+FAKE_LLM_PORT_OFFSET = 7  # backend port + 7; local-stt is +8, voice-embedding +9, prod-parity +9 and up
 BACKEND_APP = "dev_harness.parity_service_app:app"
 FAKE_LLM_MODULE = "testing.pipeline_lab.llm_proxy.fake_upstream"
 
@@ -85,9 +87,13 @@ def _queue_settings(cfg: "HarnessConfig") -> dict[str, local_task_queue.QueueSet
     return local_task_queue.production_queue_settings(cfg.repo_root, concurrency)
 
 
+def queue_max_attempts(cfg: "HarnessConfig", queue: str) -> int:
+    return _queue_settings(cfg)[queue].max_attempts
+
+
 def finalization_max_attempts(cfg: "HarnessConfig") -> str:
     """The worker's budget is the queue's, so a job never dead-letters while the queue would still retry."""
-    return str(_queue_settings(cfg)[FINALIZATION_QUEUE].max_attempts)
+    return str(queue_max_attempts(cfg, FINALIZATION_QUEUE))
 
 
 def task_queue_env(cfg: "HarnessConfig") -> dict[str, str]:
@@ -129,18 +135,32 @@ def backend_overrides(cfg: "HarnessConfig") -> dict[str, str]:
 
 
 def backend_env(cfg: "HarnessConfig") -> dict[str, str]:
-    from . import config
-
-    from . import local_stripe
+    from . import config, local_stripe, local_sync
 
     env = config.child_env_for(cfg)
     env.update(backend_overrides(cfg))
+    # Recorded-audio sync jobs use the same queue (local_sync).
+    env.update(local_sync.backend_overrides(cfg))
     local_stripe.apply_to_backend_env(cfg, env)
     return env
 
 
 def backend_command(cfg: "HarnessConfig") -> list[str]:
-    return [sys.executable, "-m", "uvicorn", BACKEND_APP, "--host", cfg.dev_bind_host, "--port", str(cfg.backend_port)]
+    from . import parity_stack
+
+    # The stdlib loop on macOS, as in prod-parity: the sync worker route's deadlines come from
+    # time.monotonic(), which uvloop's clock leaves behind after the Mac has slept (parity_stack._loop_args).
+    return [
+        sys.executable,
+        "-m",
+        "uvicorn",
+        BACKEND_APP,
+        "--host",
+        cfg.dev_bind_host,
+        "--port",
+        str(cfg.backend_port),
+        *parity_stack._loop_args(),
+    ]
 
 
 def dispatcher_command() -> list[str]:
