@@ -117,4 +117,18 @@ void main() {
     expect(scan.outcome, DeviceScanEmptyDiagnosisScanOutcome.notStarted);
     expect(scan.peripheralsSeen, 0);
   });
+
+  test('anonymous advertisements count as heard without becoming devices', () async {
+    advertised = [
+      BlePeripheral(uuid: 'anon-1', name: '', rssi: -70, serviceUuids: []),
+      BlePeripheral(uuid: 'anon-2', name: '', rssi: -72, serviceUuids: []),
+      BlePeripheral(uuid: 'anon-1', name: '', rssi: -69, serviceUuids: []), // Same advertiser again.
+    ];
+
+    final result = await NativeBluetoothDiscoverer().discover(timeout: 1);
+
+    expect(result.devices, isEmpty);
+    expect(NativeBluetoothDiscoverer.lastScan.outcome, DeviceScanEmptyDiagnosisScanOutcome.completed);
+    expect(NativeBluetoothDiscoverer.lastScan.peripheralsSeen, 2);
+  });
 }

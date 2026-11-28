@@ -21,7 +21,7 @@ class NativeBluetoothDiscoverer extends DeviceDiscoverer {
   /// Increments when a scan starts, so a diagnosis can ignore scans from before it was armed.
   static int scanSequence = 0;
 
-  /// Outcome of the latest scan; peripherals are counted only once it completes.
+  /// Outcome of the latest scan; distinct advertisers are counted only once it completes.
   static ({DeviceScanEmptyDiagnosisScanOutcome outcome, int peripheralsSeen}) lastScan =
       (outcome: DeviceScanEmptyDiagnosisScanOutcome.notStarted, peripheralsSeen: 0);
 
@@ -51,12 +51,14 @@ class NativeBluetoothDiscoverer extends DeviceDiscoverer {
       return const DeviceDiscoveryResult(devices: [], isBlocked: true);
     }
     final List<BlePeripheral> results = [];
+    final heard = <String>{}; // Every advertiser, named or not, for the empty-scan diagnosis.
     final completer = Completer<void>();
     _scanCompleter = completer;
 
     final previousCallback = BleBridge.instance.peripheralDiscoveredCallback;
 
     BleBridge.instance.peripheralDiscoveredCallback = (BlePeripheral peripheral) {
+      heard.add(peripheral.uuid);
       if (peripheral.name.isNotEmpty) {
         // Deduplicate by UUID
         results.removeWhere((p) => p.uuid == peripheral.uuid);
@@ -78,7 +80,7 @@ class NativeBluetoothDiscoverer extends DeviceDiscoverer {
       final devices = results.where(_isSupportedPeripheral).map(_peripheralToDevice).toList()
         ..sort((a, b) => b.rssi.compareTo(a.rssi));
 
-      lastScan = (outcome: DeviceScanEmptyDiagnosisScanOutcome.completed, peripheralsSeen: results.length);
+      lastScan = (outcome: DeviceScanEmptyDiagnosisScanOutcome.completed, peripheralsSeen: heard.length);
       return DeviceDiscoveryResult(devices: devices);
     } catch (_) {
       lastScan = (outcome: DeviceScanEmptyDiagnosisScanOutcome.failed, peripheralsSeen: 0);
