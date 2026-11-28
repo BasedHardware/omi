@@ -872,9 +872,6 @@ class AnalyticsManager {
   void deviceScanEmpty({required int afterSeconds}) =>
       const TypedEvents().emit(DeviceScanEmpty(afterSeconds: afterSeconds < 0 ? 0 : afterSeconds));
 
-  void deviceScanEmptyDiagnosis({required int discoveryRuns, required int peripheralsSeen}) => const TypedEvents()
-      .emit(DeviceScanEmptyDiagnosis(discoveryRuns: discoveryRuns, peripheralsSeen: peripheralsSeen));
-
   void deviceConnectFailed(DeviceConnectFailedErrorClass errorClass) =>
       const TypedEvents().emit(DeviceConnectFailed(errorClass: errorClass));
 
