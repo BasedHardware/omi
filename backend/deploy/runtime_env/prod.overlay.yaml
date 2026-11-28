@@ -671,7 +671,6 @@ overlay:
           HTTP_AUDIO_MERGE_RUN_TIMEOUT: {value: '600', category: rollout}
           HOME_FEED_ENABLED: {value: 'false', category: rollout}
           FAIR_USE_ENABLED: {value: 'true', category: rollout}
-          EPISODES_CLIENT_CHANNELS: {value: 'beta,store', category: rollout}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
           AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}
           # SCA-2918 locked-closure sizes: one value on every closure loader (activation manifest). The owner list
@@ -2040,7 +2039,6 @@ overlay:
           FIRST_SUMMARY_DEADLINE_SECONDS: {value: '120', category: rollout}
           FAIR_USE_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
-          BATCH_PIPELINE_PROVIDER_STT_SWEEP_MAX_AGE_DAYS: {value: '30', category: rollout}
           BATCH_PIPELINE_PROVIDER_MERGE_MEMBERSHIP_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH: {value: '1', category: rollout}
           # SCA-2918 locked-closure sizes: one value on every closure loader (activation manifest). The owner list
@@ -2082,7 +2080,8 @@ overlay:
           # because Cloud Run merges env (deleting the key would leave 'off'). Only the literal 'off' disables it.
           BATCH_PIPELINE_SERVING_PROJECTION_SWEEP: {value: 'true', category: ops_kill}
           # BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST (#25673 canary) is a private uid binding:
-          # it is omitted here so deploys keep the live value; set it on the service at deploy time.
+          # it is omitted here and carried by name (backend/deploy/ops/live_only.yaml), so omi-deployer
+          # copies the serving value. Change it through the fold-back path in runtime_env/README.md.
           # Silent read skipping on (SCA-1824 canary READBACK -13.5% reads); kill switch: set false.
           BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED: {value: 'true', category: ops_kill}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}

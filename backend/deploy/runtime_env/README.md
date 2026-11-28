@@ -24,9 +24,12 @@ the incumbent under `guard_eval`, then promotes to 100% or rolls back by itself.
 The candidate env is exactly:
 
 - this manifest's render for the service (values and Secret Manager references);
-- names listed for the service in any section of `backend/deploy/ops/live_only.yaml` (`manifest`,
-  `stale` or `review`: secrets, private cohort values such as UID allowlists, runtime-owned keys),
-  whose values are carried from the serving revision because this repository is public;
+- names listed for the service in `backend/deploy/ops/live_only.yaml`, whose values are carried
+  from the serving revision because this repository is public. All three sections are carried:
+  `manifest` (secrets, private cohort values such as UID allowlists, runtime-owned keys), `review`
+  (live knobs waiting on a decision) and `stale` (names no grep finds a reader for; some, like
+  `GROQ_API_KEY`, are read by a library). To drop a carried name, delete its entry. A name that
+  `config/feature-flags.yaml` retires is never listed there;
 - the handler URLs the workflow computes, and the record-token lease vector from the
   `RECORD_TOKEN_LEASE_*` GitHub variables (default off), as `gcp_backend.yml` binds it.
 
