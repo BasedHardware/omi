@@ -15973,27 +15973,6 @@ class AppLocalizationsHi extends AppLocalizations {
   String get firstMemoryListeningPhone => 'Listening through your phone';
 
   @override
-  String get firstMemoryTitleDevice => 'Say hi. Omi\'s already listening.';
-
-  @override
-  String get firstMemoryTitlePhone => 'Say hi to Omi';
-
-  @override
-  String get firstMemorySubtitleDevice => 'Omi records on its own, no buttons needed. Answer one of these out loud:';
-
-  @override
-  String get firstMemorySubtitlePhone => 'For now Omi listens through your phone. Answer one of these out loud:';
-
-  @override
-  String get firstMemoryPromptWork => 'What are you working on this week?';
-
-  @override
-  String get firstMemoryPromptFun => 'What do you do for fun?';
-
-  @override
-  String get firstMemoryPromptPeople => 'Who do you talk to most during the day?';
-
-  @override
   String get firstMemoryRoughDraft => 'Live text is a rough draft. The saved version is cleaner.';
 
   @override
@@ -16010,4 +15989,23 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get firstMemoryCouldNotStart => 'Omi couldn\'t start listening. You can skip this for now.';
+
+  @override
+  String get firstMemoryFreeTalkTitle => 'Tell Omi about your week';
+
+  @override
+  String get firstMemoryFreeTalkDevice => 'Just talk. Your Omi is already listening, no buttons needed.';
+
+  @override
+  String get firstMemoryFreeTalkPhone => 'Just talk. For now Omi listens through your phone.';
+
+  @override
+  String get firstMemoryFreeTalkHints =>
+      'For example: what you\'re working on, what you do for fun, or who you\'ll see this week.';
+
+  @override
+  String get firstMemoryTranscriptLabel => 'What Omi hears';
+
+  @override
+  String get firstMemoryTranscriptPlaceholder => 'Your words show up here as you talk.';
 }

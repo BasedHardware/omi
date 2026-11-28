@@ -104,10 +104,9 @@ class PressLoopIllustration extends StatelessWidget {
     final pixelRatio = MediaQuery.devicePixelRatioOf(context);
     const imageSize = 112.0;
     return ExcludeSemantics(
-      child: Container(
+      child: SizedBox(
         height: 196,
         width: double.infinity,
-        decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.xlAll),
         child: AnimatedBuilder(
           animation: animation,
           builder: (context, child) {

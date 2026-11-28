@@ -28047,48 +28047,6 @@ abstract class AppLocalizations {
   /// **'Listening through your phone'**
   String get firstMemoryListeningPhone;
 
-  /// Title of the first-run step where the user talks to their Omi wearable for the first time.
-  ///
-  /// In en, this message translates to:
-  /// **'Say hi. Omi\'s already listening.'**
-  String get firstMemoryTitleDevice;
-
-  /// Title of the first-run step where the user talks to Omi through the phone microphone (no wearable connected).
-  ///
-  /// In en, this message translates to:
-  /// **'Say hi to Omi'**
-  String get firstMemoryTitlePhone;
-
-  /// Subtitle of the first-run recording step with a wearable; followed by three example questions.
-  ///
-  /// In en, this message translates to:
-  /// **'Omi records on its own, no buttons needed. Answer one of these out loud:'**
-  String get firstMemorySubtitleDevice;
-
-  /// Subtitle of the first-run recording step without a wearable; followed by three example questions.
-  ///
-  /// In en, this message translates to:
-  /// **'For now Omi listens through your phone. Answer one of these out loud:'**
-  String get firstMemorySubtitlePhone;
-
-  /// Example question the user can answer out loud on the first-run recording step.
-  ///
-  /// In en, this message translates to:
-  /// **'What are you working on this week?'**
-  String get firstMemoryPromptWork;
-
-  /// Example question the user can answer out loud on the first-run recording step.
-  ///
-  /// In en, this message translates to:
-  /// **'What do you do for fun?'**
-  String get firstMemoryPromptFun;
-
-  /// Example question the user can answer out loud on the first-run recording step.
-  ///
-  /// In en, this message translates to:
-  /// **'Who do you talk to most during the day?'**
-  String get firstMemoryPromptPeople;
-
   /// Small note under the live transcript on the first-run recording step.
   ///
   /// In en, this message translates to:
@@ -28124,6 +28082,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Omi couldn\'t start listening. You can skip this for now.'**
   String get firstMemoryCouldNotStart;
+
+  /// Title of the first-run step where the user talks freely to Omi for the first time.
+  ///
+  /// In en, this message translates to:
+  /// **'Tell Omi about your week'**
+  String get firstMemoryFreeTalkTitle;
+
+  /// Instruction on the first-run talking step when audio comes from the Omi wearable.
+  ///
+  /// In en, this message translates to:
+  /// **'Just talk. Your Omi is already listening, no buttons needed.'**
+  String get firstMemoryFreeTalkDevice;
+
+  /// Instruction on the first-run talking step when audio comes from the phone microphone (no wearable).
+  ///
+  /// In en, this message translates to:
+  /// **'Just talk. For now Omi listens through your phone.'**
+  String get firstMemoryFreeTalkPhone;
+
+  /// Small grey example topics under the instruction on the first-run talking step.
+  ///
+  /// In en, this message translates to:
+  /// **'For example: what you\'re working on, what you do for fun, or who you\'ll see this week.'**
+  String get firstMemoryFreeTalkHints;
+
+  /// Small label above the live transcript box on the first-run talking step, next to a sound meter.
+  ///
+  /// In en, this message translates to:
+  /// **'What Omi hears'**
+  String get firstMemoryTranscriptLabel;
+
+  /// Placeholder inside the live transcript box before any words have been heard.
+  ///
+  /// In en, this message translates to:
+  /// **'Your words show up here as you talk.'**
+  String get firstMemoryTranscriptPlaceholder;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

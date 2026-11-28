@@ -48,7 +48,6 @@ class _FirstMemoryStepState extends State<FirstMemoryStep> {
   }
 
   _Phase _phase = _Phase.starting;
-  int _prompt = 0;
   bool _left = false;
   final bool _learnsVoice = !SharedPreferencesUtil().hasSpeakerProfile;
 
@@ -120,12 +119,6 @@ class _FirstMemoryStepState extends State<FirstMemoryStep> {
 
   static int _wordCount(String text) => text.trim().isEmpty ? 0 : text.trim().split(RegExp(r'\s+')).length;
 
-  List<String> _prompts(BuildContext context) => [
-        context.l10n.firstMemoryPromptWork,
-        context.l10n.firstMemoryPromptFun,
-        context.l10n.firstMemoryPromptPeople,
-      ];
-
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
@@ -139,30 +132,26 @@ class _FirstMemoryStepState extends State<FirstMemoryStep> {
             label: device ? l10n.firstMemoryListeningDevice : l10n.firstMemoryListeningPhone,
           ),
           const SizedBox(height: OmiSpacing.md),
-          Semantics(
-            header: true,
-            child: Text(device ? l10n.firstMemoryTitleDevice : l10n.firstMemoryTitlePhone, style: OmiType.title1),
+          // One instruction and a few example topics, never questions to read out: the reader just talks.
+          Semantics(header: true, child: Text(l10n.firstMemoryFreeTalkTitle, style: OmiType.title1)),
+          const SizedBox(height: OmiSpacing.xs),
+          Text(
+            device ? l10n.firstMemoryFreeTalkDevice : l10n.firstMemoryFreeTalkPhone,
+            style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, height: 1.45),
           ),
           const SizedBox(height: OmiSpacing.xs),
           Text(
-            device ? l10n.firstMemorySubtitleDevice : l10n.firstMemorySubtitlePhone,
-            style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, height: 1.45),
+            l10n.firstMemoryFreeTalkHints,
+            style: OmiType.footnote.copyWith(color: OmiColors.textTertiary, height: 1.45),
           ),
-          const SizedBox(height: OmiSpacing.md),
-          for (final (i, prompt) in _prompts(context).indexed)
-            _PromptChip(
-              key: Key('first_memory_prompt_$i'),
-              text: prompt,
-              selected: i == _prompt,
-              onTap: () => setState(() => _prompt = i),
-            ),
-          const SizedBox(height: OmiSpacing.sm),
+          const SizedBox(height: OmiSpacing.lg),
           if (_phase == _Phase.needsMicrophone)
             _Notice(text: l10n.firstMemoryMicrophoneNeeded)
           else if (_phase == _Phase.failed)
             _Notice(text: l10n.firstMemoryCouldNotStart)
           else
-            _LiveTranscript(text: _capture.liveText),
+            // Shown from the first moment, so the reader sees Omi is hearing them before words come back.
+            _LiveTranscript(text: _capture.liveText, level: _capture.level, listening: _phase == _Phase.listening),
         ],
         footer: [
           const SizedBox(height: OmiSpacing.md),
@@ -232,84 +221,124 @@ class _StatusPill extends StatelessWidget {
   }
 }
 
-class _PromptChip extends StatelessWidget {
-  const _PromptChip({super.key, required this.text, required this.selected, required this.onTap});
+/// The words as they come in, in a box that is there from the start: a sound meter and a
+/// placeholder until the first words arrive, then only the end of the text, earlier lines fading out.
+class _LiveTranscript extends StatelessWidget {
+  const _LiveTranscript({required this.text, required this.level, required this.listening});
 
-  final String text;
-  final bool selected;
-  final VoidCallback onTap;
+  final ValueListenable<String> text;
+  final ValueListenable<double> level;
+  final bool listening;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: OmiSpacing.xs),
-      child: Semantics(
-        button: true,
-        selected: selected,
-        child: GestureDetector(
-          onTap: onTap,
-          child: AnimatedContainer(
-            duration: OmiMotion.of(context).quick,
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: OmiSpacing.sm),
-            decoration: BoxDecoration(
-              color: OmiColors.surface1,
-              borderRadius: OmiRadius.lgAll,
-              border: Border.all(color: selected ? OmiColors.textPrimary : Colors.transparent, width: 1.5),
-            ),
-            child: Text(
-              text,
-              style: OmiType.subhead.copyWith(color: selected ? OmiColors.textPrimary : OmiColors.textSecondary),
-            ),
+    final light = Theme.of(context).brightness == Brightness.light;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(OmiSpacing.md),
+      decoration: BoxDecoration(
+        color: OmiColors.surface1,
+        borderRadius: OmiRadius.lgAll,
+        border: Border.all(color: OmiColors.border.withValues(alpha: light ? 0.6 : 0.4)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              _SoundMeter(level: level, live: listening),
+              const SizedBox(width: OmiSpacing.xs),
+              Text(
+                context.l10n.firstMemoryTranscriptLabel,
+                style: OmiType.caption.copyWith(color: OmiColors.textTertiary),
+              ),
+            ],
           ),
-        ),
+          const SizedBox(height: OmiSpacing.xs),
+          ValueListenableBuilder<String>(
+            valueListenable: text,
+            builder: (context, value, _) {
+              if (value.trim().isEmpty) {
+                return SizedBox(
+                  height: 96,
+                  child: Align(
+                    alignment: Alignment.topLeft,
+                    child: Text(
+                      context.l10n.firstMemoryTranscriptPlaceholder,
+                      style: OmiType.body.copyWith(color: OmiColors.textTertiary, height: 1.45),
+                    ),
+                  ),
+                );
+              }
+              return Semantics(
+                liveRegion: true,
+                label: value,
+                child: ExcludeSemantics(
+                  child: SizedBox(
+                    height: 96,
+                    width: double.infinity,
+                    child: ShaderMask(
+                      shaderCallback: (rect) => const LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Colors.transparent, Colors.white, Colors.white],
+                        stops: [0, 0.4, 1],
+                      ).createShader(rect),
+                      blendMode: BlendMode.dstIn,
+                      child: Align(
+                        alignment: Alignment.bottomLeft,
+                        child: SingleChildScrollView(
+                          reverse: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          child: Text(value, style: OmiType.body.copyWith(height: 1.45)),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
       ),
     );
   }
 }
 
-/// The words as they come in. Only the end matters, so earlier lines fade out at the top.
-class _LiveTranscript extends StatelessWidget {
-  const _LiveTranscript({required this.text});
+/// Five bars that move with how loud the audio coming in is.
+class _SoundMeter extends StatelessWidget {
+  const _SoundMeter({required this.level, required this.live});
 
-  final ValueListenable<String> text;
+  final ValueListenable<double> level;
+  final bool live;
+
+  static const _shape = [0.45, 0.8, 1.0, 0.7, 0.4];
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<String>(
-      valueListenable: text,
-      builder: (context, value, _) {
-        return Semantics(
-          liveRegion: true,
-          label: value,
-          child: ExcludeSemantics(
-            child: SizedBox(
-              height: 104,
-              width: double.infinity,
-              child: ShaderMask(
-                shaderCallback: (rect) => const LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Colors.transparent, Colors.white, Colors.white],
-                  stops: [0, 0.45, 1],
-                ).createShader(rect),
-                blendMode: BlendMode.dstIn,
-                child: Align(
-                  alignment: Alignment.bottomLeft,
-                  child: SingleChildScrollView(
-                    reverse: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    child: Text(
-                      value.isEmpty ? '' : value,
-                      style: OmiType.body.copyWith(height: 1.45),
-                    ),
+    return ExcludeSemantics(
+      child: ValueListenableBuilder<double>(
+        valueListenable: level,
+        builder: (context, value, _) {
+          final loud = live ? value.clamp(0.0, 1.0) : 0.0;
+          return Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final weight in _shape)
+                AnimatedContainer(
+                  duration: OmiMotion.of(context).quick,
+                  margin: const EdgeInsets.symmetric(horizontal: 1),
+                  width: 3,
+                  height: 4 + 12 * loud * weight,
+                  decoration: BoxDecoration(
+                    color: live ? OmiColors.success : OmiColors.textDisabled,
+                    borderRadius: OmiRadius.pillAll,
                   ),
                 ),
-              ),
-            ),
-          ),
-        );
-      },
+            ],
+          );
+        },
+      ),
     );
   }
 }

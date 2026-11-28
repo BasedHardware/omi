@@ -19588,34 +19588,6 @@
     "@firstMemoryListeningPhone": {
         "description": "Status pill on the first-run recording step when audio comes from the phone microphone."
     },
-    "firstMemoryTitleDevice": "Say hi. Omi's already listening.",
-    "@firstMemoryTitleDevice": {
-        "description": "Title of the first-run step where the user talks to their Omi wearable for the first time."
-    },
-    "firstMemoryTitlePhone": "Say hi to Omi",
-    "@firstMemoryTitlePhone": {
-        "description": "Title of the first-run step where the user talks to Omi through the phone microphone (no wearable connected)."
-    },
-    "firstMemorySubtitleDevice": "Omi records on its own, no buttons needed. Answer one of these out loud:",
-    "@firstMemorySubtitleDevice": {
-        "description": "Subtitle of the first-run recording step with a wearable; followed by three example questions."
-    },
-    "firstMemorySubtitlePhone": "For now Omi listens through your phone. Answer one of these out loud:",
-    "@firstMemorySubtitlePhone": {
-        "description": "Subtitle of the first-run recording step without a wearable; followed by three example questions."
-    },
-    "firstMemoryPromptWork": "What are you working on this week?",
-    "@firstMemoryPromptWork": {
-        "description": "Example question the user can answer out loud on the first-run recording step."
-    },
-    "firstMemoryPromptFun": "What do you do for fun?",
-    "@firstMemoryPromptFun": {
-        "description": "Example question the user can answer out loud on the first-run recording step."
-    },
-    "firstMemoryPromptPeople": "Who do you talk to most during the day?",
-    "@firstMemoryPromptPeople": {
-        "description": "Example question the user can answer out loud on the first-run recording step."
-    },
     "firstMemoryRoughDraft": "Live text is a rough draft. The saved version is cleaner.",
     "@firstMemoryRoughDraft": {
         "description": "Small note under the live transcript on the first-run recording step."
@@ -19639,5 +19611,29 @@
     "firstMemoryCouldNotStart": "Omi couldn't start listening. You can skip this for now.",
     "@firstMemoryCouldNotStart": {
         "description": "Message on the first-run recording step when recording could not start."
+    },
+    "firstMemoryFreeTalkTitle": "Tell Omi about your week",
+    "@firstMemoryFreeTalkTitle": {
+        "description": "Title of the first-run step where the user talks freely to Omi for the first time."
+    },
+    "firstMemoryFreeTalkDevice": "Just talk. Your Omi is already listening, no buttons needed.",
+    "@firstMemoryFreeTalkDevice": {
+        "description": "Instruction on the first-run talking step when audio comes from the Omi wearable."
+    },
+    "firstMemoryFreeTalkPhone": "Just talk. For now Omi listens through your phone.",
+    "@firstMemoryFreeTalkPhone": {
+        "description": "Instruction on the first-run talking step when audio comes from the phone microphone (no wearable)."
+    },
+    "firstMemoryFreeTalkHints": "For example: what you're working on, what you do for fun, or who you'll see this week.",
+    "@firstMemoryFreeTalkHints": {
+        "description": "Small grey example topics under the instruction on the first-run talking step."
+    },
+    "firstMemoryTranscriptLabel": "What Omi hears",
+    "@firstMemoryTranscriptLabel": {
+        "description": "Small label above the live transcript box on the first-run talking step, next to a sound meter."
+    },
+    "firstMemoryTranscriptPlaceholder": "Your words show up here as you talk.",
+    "@firstMemoryTranscriptPlaceholder": {
+        "description": "Placeholder inside the live transcript box before any words have been heard."
     }
 }

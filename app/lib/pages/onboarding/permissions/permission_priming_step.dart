@@ -154,7 +154,8 @@ class _PrimingCopy {
   final Widget illustration;
 }
 
-/// The picture panel at the top of a priming screen.
+/// The picture at the top of a priming screen. No panel of its own: on the light theme a white box
+/// on the grey page read as an empty frame, so the picture sits on the page itself.
 class _Hero extends StatelessWidget {
   const _Hero({required this.child});
 
@@ -162,21 +163,32 @@ class _Hero extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return SizedBox(
       height: 168,
       width: double.infinity,
-      alignment: Alignment.center,
-      padding: const EdgeInsets.all(OmiSpacing.lg),
-      decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.xlAll),
-      child: ExcludeSemantics(child: child),
+      child: Center(child: ExcludeSemantics(child: child)),
     );
   }
+}
+
+/// A card on the priming picture: white and lifted by a soft shadow on the light theme, a raised
+/// surface on the dark one.
+BoxDecoration _cardDecoration(BuildContext context, {BorderRadius? radius}) {
+  final light = Theme.of(context).brightness == Brightness.light;
+  return BoxDecoration(
+    color: light ? OmiColors.surface1 : OmiColors.surface2,
+    borderRadius: radius ?? OmiRadius.lgAll,
+    boxShadow: light
+        ? [BoxShadow(color: Colors.black.withValues(alpha: 0.08), blurRadius: 18, offset: const Offset(0, 6))]
+        : null,
+  );
 }
 
 /// The app name on the illustrated notification; a brand name, not translated.
 const _appName = 'Omi';
 
-/// A lock-screen style notification, so the reader sees what they are allowing.
+/// Lock-screen style notifications, so the reader sees what they are allowing: the real one in front
+/// and a second one peeking out behind it.
 class _NotificationPreview extends StatelessWidget {
   const _NotificationPreview({required this.sample});
 
@@ -184,33 +196,51 @@ class _NotificationPreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(OmiSpacing.sm),
-      decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.lgAll),
-      child: Row(
+    return SizedBox(
+      width: 300,
+      height: 96,
+      child: Stack(
+        alignment: Alignment.topCenter,
         children: [
-          Container(
-            width: 36,
-            height: 36,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(color: OmiColors.accent, borderRadius: OmiRadius.smAll),
-            child: Text(
-              _appName.toLowerCase(),
-              style: OmiType.caption.copyWith(color: OmiColors.onAccent, fontWeight: FontWeight.w700),
+          Positioned(
+            top: 22,
+            left: 18,
+            right: 18,
+            child: Opacity(
+              opacity: 0.55,
+              child: Container(height: 64, decoration: _cardDecoration(context)),
             ),
           ),
-          const SizedBox(width: OmiSpacing.sm),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
+          Container(
+            padding: const EdgeInsets.all(OmiSpacing.sm),
+            decoration: _cardDecoration(context),
+            child: Row(
               children: [
-                Text(
-                  _appName,
-                  style: OmiType.footnote.copyWith(fontWeight: FontWeight.w600),
+                Container(
+                  width: 36,
+                  height: 36,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(color: OmiColors.accent, borderRadius: OmiRadius.smAll),
+                  child: Text(
+                    _appName.toLowerCase(),
+                    style: OmiType.caption.copyWith(color: OmiColors.onAccent, fontWeight: FontWeight.w700),
+                  ),
                 ),
-                const SizedBox(height: 2),
-                Text(sample, style: OmiType.footnote, maxLines: 2, overflow: TextOverflow.ellipsis),
+                const SizedBox(width: OmiSpacing.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _appName,
+                        style: OmiType.footnote.copyWith(fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(sample, style: OmiType.footnote, maxLines: 2, overflow: TextOverflow.ellipsis),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),
@@ -235,7 +265,7 @@ class _PlacePreview extends StatelessWidget {
         const SizedBox(height: OmiSpacing.sm),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: OmiSpacing.xs),
-          decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.pillAll),
+          decoration: _cardDecoration(context, radius: OmiRadius.pillAll),
           child: Text(label, style: OmiType.footnote),
         ),
       ],

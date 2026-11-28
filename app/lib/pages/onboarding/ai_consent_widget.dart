@@ -71,12 +71,7 @@ class _AiConsentWidgetState extends State<AiConsentWidget> {
           _Promise(icon: FontAwesomeIcons.trashCan, text: context.l10n.consentPromiseDeleteAnytime),
           _Promise(icon: FontAwesomeIcons.ban, text: context.l10n.consentPromiseNoTraining),
           const SizedBox(height: OmiSpacing.sm),
-          // The full disclosure (where data is stored, which partners process it) stays on screen.
-          Text(
-            context.l10n.consentDataMessage,
-            style: OmiType.footnote.copyWith(color: OmiColors.textSecondary, height: 1.45),
-          ),
-          const SizedBox(height: OmiSpacing.sm),
+          // Which partners process data, and how, lives in the privacy policy (kept current there).
           RichText(
             text: TextSpan(
               style: OmiType.footnote.copyWith(color: OmiColors.textSecondary, height: 1.4),
