@@ -136,27 +136,33 @@ class WallV2Contract(unittest.TestCase):
                       for m in strip["fieldConfig"]["defaults"]["mappings"]}
             self.assertEqual(set(colors), {f".*{GOOD_MARK}.*", f".*{BAD_MARK}.*"})
 
-    def test_cost_stack_counts_every_line_and_marks_estimates(self):
-        from build_wall_dashboard import ESTIMATE_OPACITY
+    def test_cost_stack_reads_the_ledger_groups(self):
+        from build_wall_dashboard import COST_FIXED, COST_VARIABLE, LEDGER_BASIS
         board = load("omi-tv-v2")
         cost = next(p for p in board["panels"] if p["title"] == "Cost vs revenue")
         fields = [c["selector"] for c in cost["targets"][0]["columns"]]
-        for line in ["gcp", "vertexLlm", "openai", "anthropic", "sttMeasuredUsd", "sttCashUsd",
-                     "sttModulateModelledUsd", "sttEstimateUsd",
-                     "saasMeasuredUsd", "saasEstimateUsd", "revenuePerDay"]:
+        # Stack order: variable groups first, then fixed; then the lines.
+        self.assertEqual(fields[1:9], ["gcpUsage", "llm", "stt", "feesPinecone", "otherVariable",
+                                       "gcpFixed", "saasInfra", "otherFixed"])
+        for line in ["variableTotal", "revenuePerDay", "memoTotal", "ptMemo", "devMemo", "modulateModelled", "openai",
+                     "anthropic", "vertexPaygo", "soniox", "modulate", "stripeSubscription", "pinecone", "total"]:
             self.assertIn(line, fields)
+        order = next(t["options"]["indexByName"] for t in cost["transformations"] if t["id"] == "organize")
+        self.assertEqual(sorted(order, key=order.get)[1:9], [n for _, n, _ in COST_VARIABLE + COST_FIXED])
         styled = {o["matcher"]["options"]: {p["id"]: p["value"] for p in o["properties"]}
                   for o in cost["fieldConfig"]["overrides"]}
-        for name in ("STT est/model", "SaaS est."):
-            self.assertEqual(styled[name]["custom.fillOpacity"], ESTIMATE_OPACITY)
-            self.assertNotIn("custom.stacking", styled[name])  # still in the stack
         visible = set(styled) - {name for name, props in styled.items()
                                  if props.get("custom.hideFrom", {}).get("legend")}
-        self.assertEqual(visible, {"GCP", "LLM", "STT actual", "STT est/model",
-                                   "SaaS measured (Mercury)", "SaaS est.", "Revenue"})
-        # Provider detail must be hoverable but never stacked a second time.
-        for name in ("Vertex LLM", "OpenAI", "Anthropic", "STT measured",
-                     "STT cash (Mercury)", "Modulate modelled", "STT est."):
+        self.assertEqual(visible, {"GCP usage", "LLM", "STT", "Fees & Pinecone", "Other variable",
+                                   "GCP fixed", "SaaS & infra", "Other fixed", "Variable cost", "Revenue"})
+        for name in ("Variable cost", "Revenue"):  # lines, never stacked into the cost
+            self.assertEqual(styled[name]["custom.stacking"]["mode"], "none")
+            self.assertEqual(styled[name]["custom.drawStyle"], "line")
+        self.assertFalse(styled["Variable cost"]["custom.spanNulls"])  # a gap day breaks it
+        # Vendor detail and memo lines are hoverable but never stacked.
+        for name in ("Vertex/Gemini pay-go", "OpenAI", "Anthropic", "Soniox", "Modulate", "Stripe fees (subs)",
+                     "Pinecone", "Memo (not in totals)", "Vertex PT (memo)", "Dev GCP (memo)",
+                     "Modulate model (cross-check)", "All-in total"):
             self.assertEqual(styled[name]["custom.stacking"]["mode"], "none")
             self.assertEqual(styled[name]["custom.hideFrom"], {"legend": True, "tooltip": False, "viz": False})
             self.assertEqual(styled[name]["custom.lineWidth"], 0)
@@ -165,10 +171,26 @@ class WallV2Contract(unittest.TestCase):
         # Under the plot, never beside it: Health is a narrow column, and a right
         # legend squeezed the 35-day stack and revenue line into a sliver.
         self.assertEqual(cost["options"]["legend"]["placement"], "bottom")
-        self.assertIn("Soniox console", cost["description"])
-        self.assertIn("measured SaaS (Mercury)", cost["description"])
-        self.assertIn("Modulate modelled", cost["description"])
-        self.assertNotIn("FinOps modelled", cost["description"])
+        for phrase in ("omi_finops.spend_daily", "margin_daily", LEDGER_BASIS, "Memo lines are shown, never summed",
+                       "provisioned throughput", "development project", "Other variable", "÷ 30.44", "a gap",
+                       "company-overhead and one-time SaaS", "cross-check"):
+            self.assertIn(phrase, cost["description"])
+        # The legacy model's wording is gone with it.
+        for gone in ("One-time GCP", "one-time incident", "spike", "14-day median", "Soniox console", "$5.3K",
+                     "$4.8K", "est/model", "estimate as of"):
+            self.assertNotIn(gone, cost["description"])
+
+    def test_cost_rows_from_the_legacy_api_still_stack(self):
+        """Rollback (`OMI_TV_COST_SOURCE=legacy`) serves the old row shape; the
+        board maps it onto the ledger fields and passes ledger rows through."""
+        board = load("omi-tv-v2")
+        cost = next(p for p in board["panels"] if p["title"] == "Cost vs revenue")
+        selector = cost["targets"][0]["root_selector"]
+        self.assertTrue(selector.startswith('frames.cost.(costSource = "ledger" ? $ : $merge([$, {'))
+        for mapped in ('"gcpUsage": gcp', '"feesPinecone": fees', '"llm": $sum([vertexLlm', '"saasInfra": $sum([saas'):
+            self.assertIn(mapped, selector)
+        self.assertEqual(selector.count("("), selector.count(")"))
+        self.assertEqual(selector.count("["), selector.count("]"))
 
     def test_status_colors_curve_placeholder_and_data_through(self):
         from build_wall_dashboard import STATUS_BAD, STATUS_GOOD
@@ -350,8 +372,9 @@ class WallV2Contract(unittest.TestCase):
         self.assertEqual([s["value"] for s in steps], [None, 50])
         self.assertEqual(steps[1]["color"], STATUS_GOOD)
         # The definition is on the wall, not in a separate doc.
-        for phrase in ("MRR − real monthly cost", "Vertex reserved", "OpenAI, Soniox, Modulate (Mercury cash), OpenRouter and Pinecone",
-                       "Goal 50%", "60 days", "non-USD paying subscriptions", "no MRR book"):
+        for phrase in ("(revenue − variable cost) ÷ revenue", "omi_finops.margin_daily", "omi_finops.spend_daily",
+                       "provisioned throughput", "cash MRR", "trial-adjusted margin is only ever a labelled forecast",
+                       "under 3 hours old", "Goal 50%", "60 days", "no margin"):
             self.assertIn(phrase, tile["description"])
         # Cost vs revenue on Health covers the run-rate view; the duplicate
         # chart and the tiny status lines are gone (David 2026-11-06).
@@ -362,16 +385,14 @@ class WallV2Contract(unittest.TestCase):
         shopify = next(p for p in board["panels"] if p["title"] == "Shopify sales per week")
         self.assertGreaterEqual(shopify["gridPos"]["h"], 5)  # tall enough to read the bars
 
-    def test_cost_estimates_are_dated_like_the_api(self):
-        import re
-        from build_wall_dashboard import ESTIMATES_AS_OF
-        source = (HERE.parent / "lib/wall-cost.ts").read_text()
-        self.assertEqual(re.search(r'STT_AS_OF = "([\d-]+)"', source).group(1), ESTIMATES_AS_OF)
-        self.assertEqual(re.search(r'SAAS_AS_OF = "([\d-]+)"', source).group(1), ESTIMATES_AS_OF)
+    def test_cost_descriptions_name_the_ledger_not_dated_constants(self):
+        from build_wall_dashboard import LEDGER_BASIS
         board = load("omi-tv-v2")
-        for title in ("Health", "Cost vs revenue"):
+        for title in ("Health", "Cost vs revenue", "Variable margin"):
             panel = next(p for p in board["panels"] if p["title"] == title)
-            self.assertIn(f"estimate as of {ESTIMATES_AS_OF}", panel["description"])
+            self.assertIn(LEDGER_BASIS, panel["description"])
+            for gone in ("estimate as of", "configured, dated estimates", "Soniox-console", "$5.3K", "$4.8K"):
+                self.assertNotIn(gone, panel["description"])
 
     def test_platform_hues_mean_platforms(self):
         from build_wall_dashboard import PLATFORM

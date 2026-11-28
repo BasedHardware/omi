@@ -72,25 +72,33 @@ Charts read the admin-authenticated `GET /api/omi/stats/wall/series/<name>`
 - MRR history is the FinOps Stripe-book snapshot table (deduplicated by
   `snapshot_date`, known unmapped-price/JPY gaps disclosed); the final point is
   the live book, never a fixture. The MRR/ARPMAU deltas use the same-source FinOps
-  change. Cost is all-in (`lib/wall-cost.ts`, shared with the snapshot's
-  `cost.net_day` / `cost.per_mau_month`): GCP net of committed-use credits minus
-  one-time incident excess (a service-day ≥2× and ≥$500 over its 14-day median),
-  Vertex LLM, OpenAI and Anthropic invoices, STT at $5.3K/month from the
-  Soniox console (October 2026, read 2026-10-16; the dated fallback is labelled
-  "STT est.", while measured rows are labelled "STT measured") and SaaS from
-  complete, fresh Mercury daily aggregates, with the dated fixed $4.8K/month
-  fallback labelled "SaaS est.". Measured SaaS is labelled "SaaS measured
-  (Mercury)" and drawn as a solid blue-grey segment. Unsourced lines are named
-  in the reason, never dropped.
-  The cost chart groups its legend into GCP, LLM, STT actual, STT est/model,
-  measured SaaS, estimated SaaS and Revenue; provider amounts remain in the
-  tooltip and the API. These presentation groups preserve the existing dollars
-  and keep estimates/models distinct from actual spend.
-  Variable margin uses the fresh hourly meter first, then a metered live day,
-  then the latest settled day's existing calculation. Its visible source line
-  names the mode and date. A missing latest-day revenue book stays unavailable;
-  the reducer never borrows an older non-null margin. Missing prior MRR/ARPMAU
-  comparisons read `history gap`; a zero prior still has no percentage delta.
+  change. Cost and Variable margin read one ledger (SCA-5490, basis
+  `2026-11-28.1`): `omi_finops.spend_daily` (non-provisional, newest run per
+  date and source) and the `omi_finops.margin_daily` view over it
+  (`lib/services/finops-ledger.ts`, `lib/wall-ledger.ts`). Cost vs revenue
+  stacks each settled ledger day by group, variable first (GCP usage, LLM, STT,
+  Fees & Pinecone, then GCP fixed, SaaS & infra; unknown lines as Other
+  variable/fixed by their flags), with the variable total and revenue
+  (margin_daily MRR ÷ 30.44) as lines; vendor detail and memo lines (Vertex
+  PT, dev GCP, tooling, company-overhead and one-time SaaS) ride in the
+  tooltip only; every all-in `saas_*` line stacks as SaaS & infra. A
+  `crosscheck` line (the Modulate volume model) is tooltip-only and in no
+  total, memo included. A day not wholly on the
+  current basis, or not complete, is a gap: never an older method's number,
+  never $0. All-in/day, Cost / user and Margin by plan's shared pool use the
+  same ledger all-in. Variable margin headlines margin_daily's reported 7-day
+  margin on cash MRR for the latest complete day (`Settled · <date>`); the
+  hourly meter replaces it only while fresh and on the ledger basis
+  (`LEDGER_METER_BASIS`), and a stale or other-basis meter is named.
+  Kill switch: `OMI_TV_COST_SOURCE=legacy` on the admin service restores the
+  previous model (`lib/wall-cost.ts`: billing export, vendor APIs, dated
+  constants) byte for byte in the API; the board maps those legacy rows onto
+  the same stack (no fixed/memo split, no variable line) and the tile
+  descriptions keep describing the ledger. The admin reader
+  (omi-admin-billing-ro) needs `roles/bigquery.dataViewer` on the
+  `margin_daily` view, as on every table (below). The tile's reducer never
+  borrows an older non-null margin. Missing prior MRR/ARPMAU comparisons read
+  `history gap`; a zero prior still has no percentage delta.
 - Cold-load rules match the wall and converge across Cloud Run instances
   (`lib/wall-series-store.ts`). Each leg's last-good value, retry schedule and
   the day's successful reads live in one doc in the admin Firestore payload cache
