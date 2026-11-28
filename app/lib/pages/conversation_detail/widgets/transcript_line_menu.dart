@@ -197,7 +197,7 @@ class _MenuCard extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: GlassStyle.pressedFill(dark),
-        borderRadius: OmiRadius.lgAll,
+        borderRadius: OmiRadius.xlAll,
         boxShadow: [shadowFor(dark)],
       ),
       child: Material(
@@ -344,7 +344,7 @@ class _TranscriptLineMenu extends StatelessWidget {
                       constraints: BoxConstraints(maxHeight: cardHeight),
                       clipBehavior: Clip.antiAlias,
                       padding: const EdgeInsets.all(_cardPadding),
-                      decoration: BoxDecoration(color: surface, borderRadius: OmiRadius.lgAll, boxShadow: [shadow]),
+                      decoration: BoxDecoration(color: surface, borderRadius: OmiRadius.xlAll, boxShadow: [shadow]),
                       // The scrim below takes the taps: the copy of the line is for reading only.
                       child: IgnorePointer(
                         child: SingleChildScrollView(physics: const NeverScrollableScrollPhysics(), child: preview),
