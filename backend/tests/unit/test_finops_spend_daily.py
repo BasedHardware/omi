@@ -775,3 +775,17 @@ def test_margin_daily_never_sums_a_mixed_basis_day_and_needs_the_stripe_split(mo
     sql = queries[0]
     assert "IF(LOGICAL_AND(basis_version = '2026-11-28.1'), SUM(IF(in_margin_basis, usd, 0)), NULL)" in sql
     assert "COUNTIF(line = 'stripe_fees_subscription') > 0 AS complete" in sql
+
+
+def test_spend_only_cli_refuses_a_window_its_pulls_cannot_price(modules, monkeypatch, tmp_path):
+    runner = load('run_unit_cost')
+    import sys
+
+    argv = ['run_unit_cost.py', '--spend-only', '--backfill-from', '2026-08-01', '--date', '2026-11-26']
+    argv += ['--run-dir', str(tmp_path), '--allow-unsettled']
+    monkeypatch.setattr(sys, 'argv', argv)
+    monkeypatch.setattr(runner, 'sh', lambda *a, **k: pytest.fail('pulled before the window check'))
+    with pytest.raises(SystemExit, match='at most 60 days'):
+        runner.main()
+    entry = load('cloudrun_entry')
+    assert entry.SPEND_BACKFILL_CAP == runner.SPEND_ONLY_MAX_DAYS

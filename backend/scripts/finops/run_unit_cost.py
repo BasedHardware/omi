@@ -130,6 +130,9 @@ def sh(argv: list[str], log: pathlib.Path, label: str, required: bool = True) ->
 # from pull_providers.py (stt_vendor_cost_daily.json).
 SPEND_ONLY_SKIP = {"ledger", "users", "stt", "balance", "posthog"}
 SPEND_ONLY_RUN_PREFIX = "spend-only_"
+# The fixed 90-day Mercury and Stripe windows ending at --date must cover 30 posted days
+# before the first date, so one spend-only run prices at most 60 days (cloudrun_entry too).
+SPEND_ONLY_MAX_DAYS = 60
 
 
 def daterange(a: str, b: str) -> list[str]:
@@ -283,6 +286,11 @@ def main() -> None:
     skip = {s.strip() for s in a.skip.split(",") if s.strip()}
     if a.spend_only:
         skip |= SPEND_ONLY_SKIP
+        if len(dates) > SPEND_ONLY_MAX_DAYS:
+            raise SystemExit(
+                "--spend-only covers at most %d days: the 90-day Mercury and Stripe pulls end at --date"
+                % SPEND_ONLY_MAX_DAYS
+            )
     t0 = time.time()
 
     if not a.reuse_raw:
