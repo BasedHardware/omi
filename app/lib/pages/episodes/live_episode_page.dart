@@ -401,7 +401,8 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
         // The conversation page's top bar: no background, Back on a glass circle.
         forceMaterialTransparency: true,
         clipBehavior: Clip.none,
-        leading: Center(
+        leading: Align(
+          alignment: AlignmentDirectional.centerEnd,
           child: TopBarGlass(
             children: [OmiBackButton.circled(color: OmiColors.textSecondary, fillColor: Colors.transparent)],
           ),

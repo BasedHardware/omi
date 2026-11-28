@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
+import 'package:omi/widgets/top_bar_glass.dart';
 import 'package:omi/widgets/footer_glass.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -1709,6 +1710,13 @@ void main() {
       expect(ModalRoute.of(tester.element(find.byType(ConversationDetailPage))), same(route));
       expect(find.byKey(const Key('live_conversation_end')), findsOneWidget);
       expect(find.byKey(const ValueKey('detail_ask_omi')), findsOneWidget);
+      // The top bar's surfaces, the title and the footer share the page's 16pt side margins.
+      final width = tester.getSize(find.byType(ConversationDetailPage)).width;
+      final bars = find.byType(TopBarGlass);
+      expect(bars, findsNWidgets(2));
+      expect(tester.getRect(bars.first).left, 16);
+      expect(tester.getRect(bars.last).right, width - 16);
+      expect(tester.getRect(find.byKey(const Key('live_conversation_end'))).right, width - 16);
 
       // It stays that conversation's page when the server stops listing it as in progress.
       home.liveOpen = false;

@@ -1577,7 +1577,8 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     ];
     // Experimental design: one capsule in the footer's style holds the three.
     return Padding(
-      padding: EdgeInsets.only(right: glass ? OmiSpacing.sm : OmiSpacing.xxs),
+      // The capsule ends on the page's 16pt margin.
+      padding: EdgeInsets.only(right: glass ? OmiSpacing.md : OmiSpacing.xxs),
       child: glass
           ? Center(child: TopBarGlass(children: buttons))
           : Row(mainAxisSize: MainAxisSize.min, children: buttons),
@@ -1716,15 +1717,18 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
         appBar: AppBar(
           automaticallyImplyLeading: false,
           forceMaterialTransparency: ExperimentalDesign.of(context),
-          leading: Center(
-            child: ExperimentalDesign.of(context)
-                ? TopBarGlass(
+          // Experimental design: Back's circle starts on the page's 16pt margin, as the content and
+          // the footer do (centred, it sat 8pt in).
+          leading: ExperimentalDesign.of(context)
+              ? Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: TopBarGlass(
                     children: [
                       OmiBackButton.circled(color: OmiColors.textSecondary, fillColor: Colors.transparent),
                     ],
-                  )
-                : const OmiBackButton.circled(),
-          ),
+                  ),
+                )
+              : const Center(child: OmiBackButton.circled()),
           // The surfaces' shadows fall below the bar.
           clipBehavior: ExperimentalDesign.of(context) ? Clip.none : null,
           // No title: the tab bar below already names the active view, so a
