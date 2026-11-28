@@ -13,7 +13,9 @@ They use bounded labels and the existing scrape paths.
   A response with no text is an outcome, and silence or duplication still requires separate evidence.
 - `llm_gateway_margin_*` groups attempts and estimated cost by bounded cohort
   and retains attempts with indeterminate pricing. Foreground notes use already-loaded completion
-  metadata. Missing or stale checkpoints keep the attempt in the unknown revision cohort.
+  metadata. Both foreground and background notes verify the stored output stamp before
+  attributing an attempt to a previously completed revision. Missing or stale checkpoints
+  keep the attempt in the unknown revision cohort.
 
 The entire live leg lands on its UTC close day. A leg crossing midnight can therefore contribute
 seconds to a different day than the vendor invoice or usage export. Reconcile across the vendor's

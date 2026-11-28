@@ -277,10 +277,6 @@ def _loaded_completion_cohort(uid: str, row: dict[str, Any], prefix: Any, argume
     try:
         if row.get('discarded') or not (row.get(NOTES_HASH) and row.get(NOTES_OUTPUT_HASH)):
             return _completion_cohort(row, False)
-        # Foreground writes can replace the output without restamping the existing checkpoint.
-        candidate = Structured.model_validate(row.get('structured'))
-        if row[NOTES_OUTPUT_HASH] != output_fingerprint(candidate):
-            return 'unknown'
         inputs = _notes_inputs(uid, prefix, arguments)
         matched = _matches(row[NOTES_HASH], 'notes', inputs, fingerprint('notes', inputs))
         return _completion_cohort(row, matched)
@@ -364,6 +360,13 @@ def _completion_cohort(row, matched_input):
     if not row or row.get('discarded'):
         return 'unknown'
     if row.get(NOTES_HASH) and row.get(NOTES_OUTPUT_HASH):
+        # Foreground writes can replace the output without restamping the checkpoint.
+        try:
+            candidate = Structured.model_validate(row.get('structured'))
+            if row[NOTES_OUTPUT_HASH] != output_fingerprint(candidate):
+                return 'unknown'
+        except (TypeError, ValueError):
+            return 'unknown'
         return 'same_revision' if matched_input else 'changed_revision'
     if (
         row.get('v3_derived')

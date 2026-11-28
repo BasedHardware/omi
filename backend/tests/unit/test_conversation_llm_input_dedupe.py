@@ -92,6 +92,35 @@ def test_on_open_observes_loaded_checkpoint_without_reusing_it(enabled, monkeypa
     assert margin_attribution.header_for('conversation_v3_summary_open') is None
 
 
+@pytest.mark.parametrize(
+    'changed_input,stale_output,expected',
+    [(False, True, 'unknown'), (True, True, 'unknown'), (True, False, 'changed_revision')],
+)
+def test_background_notes_requires_current_output_checkpoint(
+    enabled, monkeypatch, changed_input, stale_output, expected
+):
+    from models.structured import Structured
+
+    saved = Structured(title='Saved title', overview='Saved summary')
+    previous = {'context': 'FULL TRANSCRIPT\nOriginal transcript.'}
+    stamps = {}
+    dedupe.notes('u', enabled, previous, lambda *args, **kwargs: saved, stamps)
+    stored = Structured(title='Foreground title', overview='Replacement summary') if stale_output else saved
+    row = {**stamps, 'structured': stored.model_dump()}
+    monkeypatch.setattr(dedupe, '_stored', lambda *args, **kwargs: row)
+    prefix = {'context': 'FULL TRANSCRIPT\nUpdated transcript.'} if changed_input else previous
+    result = Structured(title='Newly generated title')
+
+    def generate(*args, **kwargs):
+        assert margin_attribution.header_for('conversation_v3_summary') == f'{expected}/unknown'
+        return result
+
+    model = Mock(side_effect=generate)
+    assert dedupe.notes('u', enabled, prefix, model, {}) is result
+    model.assert_called_once_with(prefix, uid='u', open_loop_out=None)
+    assert margin_attribution.header_for('conversation_v3_summary') is None
+
+
 @pytest.mark.parametrize('words,scaled,regenerates', [(200, True, False), (6000, False, False), (6000, True, True)])
 def test_notes_v4_only_rebuys_old_checkpoint_when_scaled_packet_changes(
     enabled, monkeypatch, words, scaled, regenerates
