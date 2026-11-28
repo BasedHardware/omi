@@ -126,6 +126,29 @@ print it in the `finish` field. `task-queue.log` has one `delivered` line per fi
 worker failed). A conversation left in progress from before the stack started is picked up by the backend's
 startup reconciliation and finished the same way.
 
+### Paywall and checkout (`local-stripe`)
+
+`make dev-up` starts `local-stripe` (backend port + 6), a Stripe stand-in, and points the backend's Stripe SDK at
+it on loopback. The paywall then shows production's plan sheet: the price IDs are production's committed
+`STRIPE_*_PRICE_ID` values (`backend/deploy/runtime_env/prod.overlay.yaml`), checked against the plan catalog's
+prod ledger, and the backend's own catalog rules choose the plans (Omi Pro, with a 7-day trial for a first-time
+buyer). `make dev-status` prints the `billing:` line.
+
+- **Amounts** live in Stripe, not the repository. The stand-in reads them from
+  `scripts/dev-harness/fixtures/stripe/price_book.json`, which has Omi Pro only (US$29.99 a month, US$269.91 a
+  year, the amounts the code cites; not checked against Stripe). For exact amounts or another plan, point
+  `OMI_LOCAL_STRIPE_PRICE_BOOK` at a file of the same shape outside the checkout. A plan without an amount is
+  left out of the sheet.
+- **Checkout** opens the stand-in's page in the app's checkout webview. It shows the trial terms the backend wrote,
+  never asks for a card, and moves no money. **Start trial** creates a trialing subscription and sends the backend
+  a signed `checkout.session.completed`, the event production grants Pro on. The app then shows the user as
+  paid. **Simulate a declined card** changes nothing. **Manage subscription** opens a local portal whose Cancel and
+  Renew buttons send `customer.subscription.updated`.
+- The same flow runs on iOS and Android: the local stack sends no Google Play setup, so Android buys through
+  Stripe here too. To see first run again after a purchase, use another seeded user, or `make dev-reset`.
+- `OMI_LOCAL_STRIPE=off` turns it off (no Stripe, and the paywall shows "Unable to load plans"). Real StoreKit,
+  Play Billing or Stripe test mode need accounts and keys the harness never holds.
+
 ---
 
 <details>

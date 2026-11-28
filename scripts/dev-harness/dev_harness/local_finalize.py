@@ -131,8 +131,11 @@ def backend_overrides(cfg: "HarnessConfig") -> dict[str, str]:
 def backend_env(cfg: "HarnessConfig") -> dict[str, str]:
     from . import config
 
+    from . import local_stripe
+
     env = config.child_env_for(cfg)
     env.update(backend_overrides(cfg))
+    local_stripe.apply_to_backend_env(cfg, env)
     return env
 
 

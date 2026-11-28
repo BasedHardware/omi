@@ -123,6 +123,8 @@ _LOCAL_BACKEND_SECRET_KEYS = {
     # Signs the stack's own task-queue deliveries (dev_harness.local_task_queue);
     # generated per state root, never a provider credential.
     "OMI_HARNESS_TASK_QUEUE_SECRET",
+    # Signs the local Stripe stand-in's webhooks (dev_harness.local_stripe); a fixed placeholder.
+    "OMI_LOCAL_STRIPE_WEBHOOK_SECRET",
 }
 _OFFLINE_PROVIDER_PLACEHOLDERS = {
     "OPENAI_API_KEY": "sk-omi-local-harness-offline-not-real",

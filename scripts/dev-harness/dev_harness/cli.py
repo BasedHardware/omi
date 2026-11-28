@@ -20,7 +20,7 @@ import urllib.request
 from pathlib import Path
 from typing import Iterable
 
-from . import config, local_finalize, local_stt, parity_stack, prod_parity, providers, safety, memory_scenarios
+from . import config, local_finalize, local_stripe, local_stt, parity_stack, prod_parity, providers, safety, memory_scenarios
 
 OWNERSHIP_PREFIX = "omi-dev-harness"
 
@@ -201,6 +201,8 @@ def _service_health(cfg: config.HarnessConfig, service: str) -> tuple[bool, str]
         return _http_ok(f"{local_stt.url(cfg)}/health")
     if service == local_finalize.FAKE_LLM_SERVICE:
         return _http_ok(f"{local_finalize.fake_llm_url(cfg)}/health")
+    if service == local_stripe.SERVICE:
+        return _http_ok(f"{local_stripe.url(cfg)}/health")
     if service == "pusher" or service in parity_stack.SERVICE_PROCESSES.values():
         url, _headers = parity_stack.health_checks(cfg)[service]
         return _http_ok(str(url))
@@ -511,6 +513,8 @@ def print_config(cfg: config.HarnessConfig) -> None:
         print(line)
     if not parity_stack.enabled():
         print(local_finalize.status_line(cfg))
+    if line := local_stripe.status_line(cfg):
+        print(line)
     if cfg.dev_bind_host != "127.0.0.1":
         print(f"dev_bind_host: {cfg.dev_bind_host} (set via {config.DEV_BIND_HOST_ENV} or {config.APP_DEV_HOST_ENV})")
 
@@ -978,6 +982,17 @@ def _start_app_services(cfg: config.HarnessConfig) -> None:
             env=local_finalize.fake_llm_env(cfg),
             backend_import=True,
         )
+    if local_stripe.enabled():
+        # Before the backend: its startup price check calls Stripe.
+        _start_process(
+            cfg,
+            local_stripe.SERVICE,
+            local_stripe.command(cfg),
+            cwd=cfg.repo_root / "backend",
+            log_name=f"{local_stripe.SERVICE}.log",
+            port=local_stripe.port(cfg),
+            env=local_stripe.service_env(cfg),
+        )
     _start_process(
         cfg,
         local_finalize.TASK_QUEUE_SERVICE,
@@ -1093,6 +1108,8 @@ def _wait_health(
             checks[local_stt.SERVICE] = (f"{local_stt.url(cfg)}/health", None)
         if local_finalize.fake_llm_enabled(cfg):
             checks[local_finalize.FAKE_LLM_SERVICE] = (f"{local_finalize.fake_llm_url(cfg)}/health", None)
+        if local_stripe.enabled():
+            checks[local_stripe.SERVICE] = (f"{local_stripe.url(cfg)}/health", None)
         # No port: alive is healthy. Every finished conversation goes through it.
         checks[local_finalize.TASK_QUEUE_SERVICE] = (None, None)
     pending = dict(checks)

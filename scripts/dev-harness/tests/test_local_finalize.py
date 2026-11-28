@@ -161,7 +161,7 @@ def test_default_profile_starts_the_queue_the_fake_llm_and_the_queue_aware_backe
 
     cli._start_app_services(cfg)
 
-    assert list(started) == ["fake-llm", "task-queue", "llm-gateway", "backend", "desktop-backend"]
+    assert list(started) == ["fake-llm", "local-stripe", "task-queue", "llm-gateway", "backend", "desktop-backend"]
     assert started["task-queue"]["port"] == 0  # listens nowhere; health is "process alive"
     assert started["fake-llm"]["port"] == cfg.backend_port + local_finalize.FAKE_LLM_PORT_OFFSET
     backend = started["backend"]

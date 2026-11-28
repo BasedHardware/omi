@@ -1,0 +1,18 @@
+{
+  "_comment": [
+    "Display amounts for the local Stripe stand-in (dev_harness.local_stripe). Not a price source:",
+    "production amounts are read live from Stripe (plan_catalog.json authority.price_amount = stripe_live).",
+    "Price IDs are not here; the harness takes them from backend/deploy/runtime_env/prod.overlay.yaml.",
+    "Omi Pro's amounts are the ones the repository already cites for it (backend/utils/trial_reminder.py,",
+    "backend/utils/stripe.py CHECKOUT_LOCALE note, app_en.arb descriptions). They are unverified against",
+    "Stripe. For exact amounts, point OMI_LOCAL_STRIPE_PRICE_BOOK at a file of this shape outside the checkout.",
+    "Plus has no cited amount, so it is unpriced and left out of the sheet, as production leaves out a price",
+    "Stripe cannot return."
+  ],
+  "plans": {
+    "unlimited_v2": {
+      "month": {"unit_amount": 2999, "currency": "usd"},
+      "year": {"unit_amount": 26991, "currency": "usd"}
+    }
+  }
+}

@@ -297,7 +297,9 @@ def test_app_services_bind_to_the_resolved_dev_bind_host(monkeypatch: pytest.Mon
     cli._start_app_services(cfg)
 
     # task-queue listens nowhere; the offline fake LLM (when started) is reached on loopback only.
+    # local-stripe binds there too: the phone opens its checkout page.
     assert {service for service, _ in started} - {"fake-llm"} == {
+        "local-stripe",
         "task-queue",
         "llm-gateway",
         "backend",
@@ -332,6 +334,7 @@ def test_wait_health_returns_services_that_exhaust_their_deadlines(
         "desktop-backend: not healthy after 60s at http://127.0.0.1:10201/health",
         "redis: not healthy after 30s at 127.0.0.1:6380",
         "fake-llm: not healthy after 45s at http://127.0.0.1:8007/health",
+        "local-stripe: not healthy after 45s at http://127.0.0.1:8006/health",
         "task-queue: not healthy after 45s at its process",
     ]
 
@@ -348,7 +351,7 @@ def test_wait_health_discards_transient_failure_after_recovery(
     monkeypatch.setattr(cli, "_process_records", lambda _cfg: [{"service": "task-queue", "pid": 4242}])
     monkeypatch.setattr(cli.safety, "process_exists", lambda _pid: True)
     monkeypatch.setattr(cli, "_port_open", lambda _host, _port: True)
-    outcomes = iter([(False, "connection refused")] * 7 + [(True, "ok")] * 7)
+    outcomes = iter([(False, "connection refused")] * 8 + [(True, "ok")] * 8)
     monkeypatch.setattr(cli, "_http_ok", lambda _url, headers=None: next(outcomes))
 
     assert cli._wait_health(cfg) == []
