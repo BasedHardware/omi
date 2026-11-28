@@ -2353,7 +2353,7 @@ def test_newer_capture_finish_labels_are_reachable_or_absent():
     declined = {s.labels['reason'] for f in v3_metrics.FINISH_NEWER_DECLINED.collect() for s in f.samples}
     assert declined == set(v3_metrics.FINISH_NEWER_DECLINED_REASONS)
     paths = {s.labels['path'] for f in v3_metrics.FINISH_TO_VISIBLE.collect() for s in f.samples}
-    assert paths == {'tail', 'newer', 'newer_dual'}
+    assert paths == {'tail', 'newer', 'newer_dual', 'finalization_job'}
 
 
 def test_server_batch_redirect_reads_the_capture_ledger_once(newer_capture_route, monkeypatch):
