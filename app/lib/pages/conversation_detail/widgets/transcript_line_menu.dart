@@ -1,6 +1,7 @@
 // The menu a held transcript line opens on iPhone in the experimental design: the page blurs,
-// the line lifts on a card and its actions are listed under it. Paint and layout only; the
-// actions themselves belong to the transcript tab.
+// the line lifts on a card and its actions are listed under it. The conversation page's "more"
+// button opens the same card of actions under itself. Paint and layout only; the actions
+// themselves belong to the transcript tab and the page.
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
@@ -29,10 +30,260 @@ Future<void> showTranscriptLineMenu(
     barrierDismissible: true,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     barrierColor: Colors.transparent,
-    transitionDuration: const Duration(milliseconds: 220),
+    transitionDuration: _MenuMotion.duration,
     pageBuilder: (context, animation, _) =>
         _TranscriptLineMenu(animation: animation, lineRect: lineRect, preview: preview, actions: actions),
   );
+}
+
+/// One row of a menu card in the experimental design. A null [onTap] shows the row dimmed and
+/// dead; [startsGroup] puts a band above it, between groups of rows.
+class GlassMenuEntry {
+  const GlassMenuEntry({
+    this.key,
+    required this.title,
+    this.subtitle,
+    required this.icon,
+    required this.onTap,
+    this.destructive = false,
+    this.startsGroup = false,
+  });
+
+  final Key? key;
+  final String title;
+  final String? subtitle;
+  final Widget icon;
+  final VoidCallback? onTap;
+  final bool destructive;
+  final bool startsGroup;
+}
+
+/// The same menu for a button (experimental design, iPhone): the page blurs and dims and the
+/// actions are listed on a card under [anchor], ending on its right edge. A tap anywhere else
+/// closes it. A list taller than the screen scrolls.
+Future<void> showGlassButtonMenu(
+  BuildContext context, {
+  required Rect anchor,
+  required List<GlassMenuEntry> entries,
+}) {
+  return showGeneralDialog<void>(
+    context: context,
+    useRootNavigator: true,
+    barrierDismissible: true,
+    barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+    barrierColor: Colors.transparent,
+    transitionDuration: _MenuMotion.duration,
+    pageBuilder: (context, animation, _) => _GlassButtonMenu(animation: animation, anchor: anchor, entries: entries),
+  );
+}
+
+class _GlassButtonMenu extends StatelessWidget {
+  const _GlassButtonMenu({required this.animation, required this.anchor, required this.entries});
+
+  final Animation<double> animation;
+  final Rect anchor;
+  final List<GlassMenuEntry> entries;
+
+  static const double _menuWidth = 260;
+  static const double _gap = 8;
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final curved = _MenuMotion.cards(animation);
+    final top = (anchor.bottom + _gap).clamp(media.padding.top + _gap, media.size.height);
+    final bottom = media.padding.bottom + _gap;
+    // The card ends where the button ends, never closer to the screen edge than the menu's gap.
+    final right = (media.size.width - anchor.right).clamp(_gap, media.size.width);
+    return Material(
+      type: MaterialType.transparency,
+      child: Stack(
+        children: [
+          _MenuScrim(key: const Key('glass_button_menu_scrim'), animation: _MenuMotion.scrim(animation)),
+          Positioned(
+            top: top,
+            right: right,
+            bottom: bottom,
+            width: _menuWidth.clamp(0.0, media.size.width - right - _gap),
+            child: Align(
+              alignment: Alignment.topRight,
+              child: FadeTransition(
+                opacity: curved,
+                child: ScaleTransition(
+                  alignment: Alignment.topRight,
+                  scale: Tween<double>(begin: 0.86, end: 1).animate(curved),
+                  child: _MenuCard(key: const Key('glass_button_menu'), entries: entries),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// How a menu opens and closes. The cards answer the hold at once on a fast curve; the page behind
+/// blurs on its own, slower and even ramp. Blur is seen most at low strength (text is unreadable at
+/// a fifth of the full value), so on the cards' curve the page looked blurred within three frames.
+abstract final class _MenuMotion {
+  /// The whole opening, which is the blur's ramp; closing runs on the same clock.
+  static const Duration duration = Duration(milliseconds: 350);
+
+  // The cards open in the first 220 ms; everything closes in the last 200 ms of the way back.
+  static const double _cardsEnd = 220 / 350;
+  static const double _closeStart = 150 / 350;
+
+  static Animation<double> cards(Animation<double> route) => CurvedAnimation(
+        parent: route,
+        curve: const Interval(0, _cardsEnd, curve: Curves.easeOutCubic),
+        reverseCurve: const Interval(_closeStart, 1, curve: Curves.easeIn),
+      );
+
+  static Animation<double> scrim(Animation<double> route) =>
+      CurvedAnimation(parent: route, curve: Curves.linear, reverseCurve: const Interval(_closeStart, 1));
+}
+
+/// The blurred, dimmed page behind a menu; a tap on it closes the menu.
+class _MenuScrim extends StatelessWidget {
+  const _MenuScrim({super.key, required this.animation});
+
+  final Animation<double> animation;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Positioned.fill(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => Navigator.of(context).pop(),
+        child: AnimatedBuilder(
+          animation: animation,
+          // omi-perf-allow: blur-filter -- a transient menu route over a still page, closed by any tap; nothing scrolls under it
+          builder: (context, _) => BackdropFilter(
+            // omi-perf-allow: blur-filter -- same transient menu route
+            filter: ImageFilter.blur(sigmaX: 18 * animation.value, sigmaY: 18 * animation.value),
+            // The dimming settles a little ahead of the blur, so the page darkens without a step.
+            child: ColoredBox(
+              color: Colors.black.withValues(
+                alpha: (dark ? 0.45 : 0.18) * Curves.easeOut.transform(animation.value.clamp(0.0, 1.0)),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The card of actions: a glyph column, then the titles with a hairline between rows.
+class _MenuCard extends StatelessWidget {
+  const _MenuCard({super.key, required this.entries});
+
+  final List<GlassMenuEntry> entries;
+
+  static const double rowHeight = 46;
+  static const double _tallRowHeight = 58;
+  static const double _iconColumn = 50;
+  static const double _rowInset = 16;
+  static const double _groupBand = 6;
+
+  static BoxShadow shadowFor(bool dark) => GlassStyle.shadow(56, dark: dark, raised: true);
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: GlassStyle.pressedFill(dark),
+        borderRadius: OmiRadius.lgAll,
+        boxShadow: [shadowFor(dark)],
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var index = 0; index < entries.length; index++) ...[
+                if (index > 0 && entries[index].startsGroup)
+                  Container(height: _groupBand, color: OmiColors.textPrimary.withValues(alpha: 0.08)),
+                _row(context, entries[index], ruled: index > 0 && !entries[index].startsGroup),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _row(BuildContext context, GlassMenuEntry entry, {required bool ruled}) {
+    final ink = entry.destructive ? OmiColors.danger : OmiColors.textPrimary;
+    final height = entry.subtitle == null ? rowHeight : _tallRowHeight;
+    final onTap = entry.onTap;
+    return InkWell(
+      key: entry.key,
+      onTap: onTap == null
+          ? null
+          : () {
+              Navigator.of(context).pop();
+              onTap();
+            },
+      child: Opacity(
+        opacity: onTap == null ? 0.4 : 1,
+        child: SizedBox(
+          height: height,
+          child: Row(
+            children: [
+              // The glyph leads, in a column of its own so the titles line up.
+              SizedBox(
+                width: _iconColumn,
+                child: Center(
+                  child: IconTheme.merge(data: IconThemeData(color: ink), child: entry.icon),
+                ),
+              ),
+              Expanded(
+                child: Container(
+                  height: height,
+                  alignment: AlignmentDirectional.centerStart,
+                  margin: const EdgeInsetsDirectional.only(end: _rowInset),
+                  // The rule sits over the title only: it starts after the glyph and stops
+                  // short of the card's edge.
+                  decoration: ruled
+                      ? BoxDecoration(
+                          border: Border(
+                            top: BorderSide(color: OmiColors.textPrimary.withValues(alpha: 0.12), width: 0.5),
+                          ),
+                        )
+                      : null,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        entry.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: OmiType.body.copyWith(color: ink),
+                      ),
+                      if (entry.subtitle case final subtitle?)
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _TranscriptLineMenu extends StatelessWidget {
@@ -48,19 +299,16 @@ class _TranscriptLineMenu extends StatelessWidget {
   final Widget preview;
   final List<TranscriptLineAction> actions;
 
-  static const double _rowHeight = 46;
   static const double _gap = 8;
   static const double _cardPadding = 12;
   static const double _menuWidth = 196;
-  static const double _iconColumn = 50;
-  static const double _rowInset = 16;
 
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final curved = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic, reverseCurve: Curves.easeIn);
-    final menuHeight = actions.length * _rowHeight;
+    final curved = _MenuMotion.cards(animation);
+    final menuHeight = actions.length * _MenuCard.rowHeight;
     final top = media.padding.top + 8;
     final bottom = media.size.height - media.padding.bottom - 8;
     // The card is the line with a margin; a very long line is cut to what leaves room for the menu.
@@ -70,29 +318,14 @@ class _TranscriptLineMenu extends StatelessWidget {
     final cardWidth = (lineRect.width + _cardPadding * 2).clamp(0.0, media.size.width - cardLeft - 8);
     // The design's raised-control fill and shadow (GlassStyle), opaque enough to read text on.
     final surface = GlassStyle.pressedFill(dark);
-    final shadow = GlassStyle.shadow(56, dark: dark, raised: true);
+    final shadow = _MenuCard.shadowFor(dark);
 
     // A route has no Material above it; without one the text draws with the debug underline.
     return Material(
       type: MaterialType.transparency,
       child: Stack(
         children: [
-          Positioned.fill(
-            child: GestureDetector(
-              key: const Key('transcript_line_menu_scrim'),
-              behavior: HitTestBehavior.opaque,
-              onTap: () => Navigator.of(context).pop(),
-              child: AnimatedBuilder(
-                animation: curved,
-                // omi-perf-allow: blur-filter -- a transient menu route over a still page, closed by any tap; nothing scrolls under it
-                builder: (context, _) => BackdropFilter(
-                  // omi-perf-allow: blur-filter -- same transient menu route
-                  filter: ImageFilter.blur(sigmaX: 18 * curved.value, sigmaY: 18 * curved.value),
-                  child: ColoredBox(color: Colors.black.withValues(alpha: (dark ? 0.45 : 0.18) * curved.value)),
-                ),
-              ),
-            ),
-          ),
+          _MenuScrim(key: const Key('transcript_line_menu_scrim'), animation: _MenuMotion.scrim(animation)),
           Positioned(
             top: cardTop,
             left: cardLeft,
@@ -124,63 +357,16 @@ class _TranscriptLineMenu extends StatelessWidget {
                     child: ScaleTransition(
                       alignment: Alignment.topLeft,
                       scale: Tween<double>(begin: 0.86, end: 1).animate(curved),
-                      child: Container(
-                        clipBehavior: Clip.antiAlias,
-                        decoration: BoxDecoration(color: surface, borderRadius: OmiRadius.lgAll, boxShadow: [shadow]),
-                        child: Material(
-                          type: MaterialType.transparency,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              for (var index = 0; index < actions.length; index++)
-                                InkWell(
-                                  key: actions[index].key,
-                                  onTap: () {
-                                    Navigator.of(context).pop();
-                                    actions[index].onTap();
-                                  },
-                                  child: SizedBox(
-                                    height: _rowHeight,
-                                    child: Row(
-                                      children: [
-                                        // The glyph leads, in a column of its own so the titles line up.
-                                        SizedBox(
-                                          width: _iconColumn,
-                                          child: Center(
-                                            child: FaIcon(actions[index].icon, size: 17, color: OmiColors.textPrimary),
-                                          ),
-                                        ),
-                                        Expanded(
-                                          child: Container(
-                                            height: _rowHeight,
-                                            alignment: AlignmentDirectional.centerStart,
-                                            margin: const EdgeInsetsDirectional.only(end: _rowInset),
-                                            // The rule sits over the title only: it starts after the
-                                            // glyph and stops short of the card's edge.
-                                            decoration: index == 0
-                                                ? null
-                                                : BoxDecoration(
-                                                    border: Border(
-                                                      top: BorderSide(
-                                                          color: OmiColors.textPrimary.withValues(alpha: 0.12),
-                                                          width: 0.5),
-                                                    ),
-                                                  ),
-                                            child: Text(
-                                              actions[index].title,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: OmiType.body.copyWith(color: OmiColors.textPrimary),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
+                      child: _MenuCard(
+                        entries: [
+                          for (final action in actions)
+                            GlassMenuEntry(
+                              key: action.key,
+                              title: action.title,
+                              icon: FaIcon(action.icon, size: 17),
+                              onTap: action.onTap,
+                            ),
+                        ],
                       ),
                     ),
                   ),

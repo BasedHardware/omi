@@ -21,6 +21,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/pages/conversation_detail/widgets/live_summary_section.dart';
+import 'package:omi/pages/conversation_detail/widgets/transcript_line_menu.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/pages/episodes/live_transcript_view.dart' show LivePreviewTail;
@@ -76,6 +77,7 @@ import 'widgets/conversation_detail_header.dart';
 import 'widgets/conversation_detail_tabs.dart';
 import 'widgets/conversation_scrolling_header.dart';
 import 'widgets/detail_search_bar.dart';
+import 'summary_tab_presence.dart';
 import 'widgets/summary_tab.dart';
 import 'widgets/ask_agent_sheet.dart';
 import 'widgets/share_to_contacts_sheet.dart';
@@ -330,6 +332,42 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   Widget _detailTab(bool scrolls, int index, Widget tab) =>
       scrolls ? ConversationScrollingHeader.tab(_headerScroll, index, tab) : tab;
 
+  /// Experimental design: no Summary tab while the server still reports the conversation as going
+  /// or being written and no read of it has carried summary text ([SummaryTabPresence]).
+  bool _summaryTabHidden = false;
+
+  /// The page opened on the transcript only because its Summary tab was hidden.
+  bool _summaryWasDefault = false;
+
+  /// The tab row slides in: the page replaced the Listening layout, or its Summary tab arrived.
+  late bool _tabsAnimate = widget.revealTabs;
+
+  bool _hidesSummaryTab(ServerConversation conversation) =>
+      ExperimentalDesign.enabled &&
+      (context.read<ConversationsV3Provider?>()?.v3 ?? false) &&
+      SummaryTabPresence.hidden(conversation);
+
+  /// Called on each build with the open conversation's answer.
+  void _followSummaryTab(bool hidden) {
+    final was = _summaryTabHidden;
+    _summaryTabHidden = hidden;
+    if (hidden == was && !(hidden && _controller?.index == _summaryTabIndex)) return;
+    if (hidden) _tabsAnimate = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _summaryTabHidden != hidden) return;
+      if (hidden) {
+        _tabsReveal.value = 0;
+        if (_controller?.index == _summaryTabIndex) _controller!.index = _transcriptTabIndex;
+        return;
+      }
+      _tabsReveal.forward(from: 0);
+      if (_summaryWasDefault && !_hasExplicitTabSelection) {
+        _summaryWasDefault = false;
+        _controller?.animateTo(_summaryTabIndex);
+      }
+    });
+  }
+
   void _createTabController({required int initialIndex}) {
     _controller = TabController(length: 2, vsync: this, initialIndex: initialIndex);
     _controller!.addListener(_onTabChanged);
@@ -342,6 +380,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
         (lifecycle == null || lifecycle == AppLifecycleState.resumed) &&
         controller != null &&
         controller.index == _summaryTabIndex &&
+        !_summaryTabHidden &&
         !controller.indexIsChanging &&
         controller.offset.abs() < 0.001 &&
         !_tabScrollInProgress &&
@@ -494,9 +533,13 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     // A conversation still in progress opens on its transcript, where its content is; its Summary tab
     // only says the summary comes when it ends. When it ends the page does not switch tabs.
     final liveAtOpen = _isLiveV3(widget.conversation);
-    _createTabController(
-        initialIndex:
-            _indexForTab(widget.initialTab ?? (liveAtOpen ? ConversationTab.transcript : ConversationTab.summary)));
+    final openTab = widget.initialTab ?? (liveAtOpen ? ConversationTab.transcript : ConversationTab.summary);
+    _summaryTabHidden = _hidesSummaryTab(widget.conversation);
+    if (_summaryTabHidden) {
+      _tabsAnimate = true;
+      _summaryWasDefault = openTab == ConversationTab.summary;
+    }
+    _createTabController(initialIndex: _indexForTab(_summaryTabHidden ? ConversationTab.transcript : openTab));
     if (liveAtOpen) _hasExplicitTabSelection = true;
     selectedTab = _tabForIndex(_controller!.index);
 
@@ -1508,6 +1551,28 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     });
   }
 
+  /// The page menu's rows for the experimental design's card: the same items, in the same groups.
+  static List<GlassMenuEntry> _glassMenuEntries(List<PullDownMenuEntry> items) {
+    final entries = <GlassMenuEntry>[];
+    var startsGroup = false;
+    for (final item in items) {
+      if (item is PullDownMenuItem) {
+        entries.add(GlassMenuEntry(
+          title: item.title,
+          subtitle: item.subtitle,
+          icon: item.iconWidget ?? Icon(item.icon, size: 18),
+          onTap: item.enabled ? item.onTap : null,
+          destructive: item.isDestructive,
+          startsGroup: startsGroup,
+        ));
+        startsGroup = false;
+      } else {
+        startsGroup = true;
+      }
+    }
+    return entries;
+  }
+
   /// Header actions: Star and Share as 44pt icon buttons, then one overflow holding the summary
   /// template, Rename, Move to Folder, Recordings and the rest, Delete last. Ask Omi is the bottom bar.
   /// While the conversation is still going, Share is hidden until it ends.
@@ -1559,23 +1624,48 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                   },
           ),
         ),
-      PullDownButton(
-        itemBuilder: (context) => _menuItems(context, provider),
-        buttonBuilder: (context, showMenu) => OmiIconButton.filled(
-          key: const Key('conversation_more'),
-          fillColor: fill,
-          icon: const FaIcon(FontAwesomeIcons.ellipsisVertical, size: 16),
-          label: l10n.moreOptions,
-          color: ink,
-          onPressed: () {
-            HapticFeedback.mediumImpact();
-            PlatformManager.instance.analytics.conversationThreeDotsMenuOpened(
-              conversationId: provider.conversation.id,
-            );
-            showMenu();
-          },
+      // Experimental design, iPhone: the transcript's hold menu (blurred page, card of actions),
+      // opened under the button. Elsewhere the pull-down.
+      if (glass && Theme.of(context).platform == TargetPlatform.iOS)
+        Builder(
+          builder: (buttonContext) => OmiIconButton.filled(
+            key: const Key('conversation_more'),
+            fillColor: fill,
+            icon: const FaIcon(FontAwesomeIcons.ellipsisVertical, size: 16),
+            label: l10n.moreOptions,
+            color: ink,
+            onPressed: () {
+              HapticFeedback.mediumImpact();
+              PlatformManager.instance.analytics.conversationThreeDotsMenuOpened(
+                conversationId: provider.conversation.id,
+              );
+              final box = buttonContext.findRenderObject() as RenderBox;
+              showGlassButtonMenu(
+                context,
+                anchor: box.localToGlobal(Offset.zero) & box.size,
+                entries: _glassMenuEntries(_menuItems(context, provider)),
+              );
+            },
+          ),
+        )
+      else
+        PullDownButton(
+          itemBuilder: (context) => _menuItems(context, provider),
+          buttonBuilder: (context, showMenu) => OmiIconButton.filled(
+            key: const Key('conversation_more'),
+            fillColor: fill,
+            icon: const FaIcon(FontAwesomeIcons.ellipsisVertical, size: 16),
+            label: l10n.moreOptions,
+            color: ink,
+            onPressed: () {
+              HapticFeedback.mediumImpact();
+              PlatformManager.instance.analytics.conversationThreeDotsMenuOpened(
+                conversationId: provider.conversation.id,
+              );
+              showMenu();
+            },
+          ),
         ),
-      ),
     ];
     // Experimental design: one capsule in the footer's style holds the three.
     return Padding(
@@ -1753,6 +1843,8 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                 onTap: _closeSearchIfEmpty,
                 child: Builder(builder: (context) {
                   final scrolls = ExperimentalDesign.of(context);
+                  final summaryHidden = scrolls && _hidesSummaryTab(conversation);
+                  _followSummaryTab(summaryHidden);
                   final header = <Widget>[
                     // Title and facts, shared by both tabs (#17297), then the tab row (v3).
                     ConversationDetailHeader(onOpenRecordings: _openRecordings),
@@ -1760,7 +1852,9 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                       const Padding(padding: EdgeInsets.all(OmiSpacing.xs), child: ProcessingDeferredMarker()),
                     // Only a page that replaced the Listening layout animates its tabs in; any
                     // other draws them plainly (no transition layers on a saved conversation).
-                    if (widget.revealTabs)
+                    if (summaryHidden)
+                      const SizedBox.shrink()
+                    else if (_tabsAnimate)
                       SizeTransition(
                         sizeFactor: _tabsRevealCurve,
                         alignment: Alignment.topCenter,
@@ -1779,6 +1873,8 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                     onNotification: _onDetailTabScroll,
                     child: TabBarView(
                       controller: _controller,
+                      // No sideways swipe to a tab the page does not offer.
+                      physics: summaryHidden ? const NeverScrollableScrollPhysics() : null,
                       children: [
                         _detailTab(
                             scrolls,
