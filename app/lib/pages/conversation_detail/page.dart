@@ -21,6 +21,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/pages/conversation_detail/widgets/live_summary_section.dart';
+import 'package:omi/pages/conversation_detail/widgets/outline_menu_icon.dart';
 import 'package:omi/pages/conversation_detail/widgets/transcript_line_menu.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
@@ -1208,12 +1209,16 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
     // Grouped, with large dividers between groups: how the summary is written, then organising
     // the conversation, then finding and copying its words; developer tools (when on) sit last
     // before Delete. Star and Share live in the top bar.
+    // Experimental design: glyphs drawn as an outline where the usual one is a filled shape.
+    final outline = ExperimentalDesign.of(context);
     final summaryGroup = <PullDownMenuEntry>[
       if (!conversation.discarded && !live) ...[
         PullDownMenuItem(
           title: l10n.summaryTemplate,
           subtitle: summarySelection.isApp ? (summaryApp?.name ?? l10n.unknownApp) : null,
-          iconWidget: const FaIcon(FontAwesomeIcons.wandMagicSparkles, size: 16),
+          iconWidget: outline
+              ? const OutlineMenuIcon(OutlineGlyph.wand)
+              : const FaIcon(FontAwesomeIcons.wandMagicSparkles, size: 16),
           onTap: () {
             PlatformManager.instance.analytics.conversationThreeDotsMenuActionSelected(
               conversationId: conversation.id,
@@ -1224,7 +1229,9 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
         ),
         PullDownMenuItem(
           title: l10n.reprocessConversation,
-          iconWidget: const FaIcon(FontAwesomeIcons.arrowsRotate, size: 16),
+          iconWidget: outline
+              ? const OutlineMenuIcon(OutlineGlyph.reprocess)
+              : const FaIcon(FontAwesomeIcons.arrowsRotate, size: 16),
           onTap:
               provider.loadingReprocessConversation ? null : () => _handleMenuSelection(context, 'reprocess', provider),
         ),
@@ -1234,7 +1241,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
       if (!conversation.discarded && !live)
         PullDownMenuItem(
           title: l10n.renameConversation,
-          iconWidget: const FaIcon(FontAwesomeIcons.pen, size: 16),
+          iconWidget: FaIcon(outline ? FontAwesomeIcons.penToSquare : FontAwesomeIcons.pen, size: 16),
           onTap: () => _handleMenuSelection(context, 'rename', provider),
         ),
       if (!live) ...[
@@ -1247,8 +1254,8 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
           title: l10n.visibility,
           iconWidget: FaIcon(
             provider.conversation.visibility == ConversationVisibility.private_
-                ? FontAwesomeIcons.lock
-                : FontAwesomeIcons.globe,
+                ? (outline ? FontAwesomeIcons.eyeSlash : FontAwesomeIcons.lock)
+                : (outline ? FontAwesomeIcons.eye : FontAwesomeIcons.globe),
             size: 16,
           ),
           onTap: () => _handleMenuSelection(context, 'visibility', provider),
@@ -1266,7 +1273,9 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
       if (hasRecordings)
         PullDownMenuItem(
           title: l10n.recordings,
-          iconWidget: const FaIcon(FontAwesomeIcons.layerGroup, size: 16),
+          iconWidget: outline
+              ? const OutlineMenuIcon(OutlineGlyph.layers)
+              : const FaIcon(FontAwesomeIcons.layerGroup, size: 16),
           onTap: () => _handleMenuSelection(context, 'recordings', provider),
         ),
     ];
@@ -1287,7 +1296,9 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
         ),
       PullDownMenuItem(
         title: l10n.search,
-        iconWidget: const FaIcon(FontAwesomeIcons.magnifyingGlass, size: 16),
+        iconWidget: outline
+            ? const OutlineMenuIcon(OutlineGlyph.search)
+            : const FaIcon(FontAwesomeIcons.magnifyingGlass, size: 16),
         onTap: () {
           trackConversationAction(ConversationActionAction.search, ConversationActionSurface.overflow);
           if (_isSearching) {
@@ -1322,7 +1333,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
       if (provider.conversation.hasAudio() && !live)
         PullDownMenuItem(
           title: l10n.shareAudio,
-          iconWidget: const FaIcon(FontAwesomeIcons.share, size: 16),
+          iconWidget: FaIcon(outline ? FontAwesomeIcons.shareFromSquare : FontAwesomeIcons.share, size: 16),
           onTap: _isDownloadingAudio ? null : () => _handleMenuSelection(context, 'download_audio', provider),
         ),
     ];

@@ -37,7 +37,7 @@ Future<void> showTranscriptLineMenu(
 }
 
 /// One row of a menu card in the experimental design. A null [onTap] shows the row dimmed and
-/// dead; [startsGroup] puts a band above it, between groups of rows.
+/// dead; [startsGroup] puts a hairline above it, between groups of rows.
 class GlassMenuEntry {
   const GlassMenuEntry({
     this.key,
@@ -176,7 +176,8 @@ class _MenuScrim extends StatelessWidget {
   }
 }
 
-/// The card of actions: a glyph column, then the titles with a hairline between rows.
+/// The card of actions: a glyph, then the title. Rows of one group follow each other with no
+/// line; a hairline, inset the same from both edges of the card, parts one group from the next.
 class _MenuCard extends StatelessWidget {
   const _MenuCard({super.key, required this.entries});
 
@@ -184,9 +185,18 @@ class _MenuCard extends StatelessWidget {
 
   static const double rowHeight = 46;
   static const double _tallRowHeight = 58;
-  static const double _iconColumn = 50;
+  // The glyph sits further in than the group hairline, and close to its title.
+  static const double _iconLead = 20;
+  static const double _iconSlot = 22;
+  static const double _iconGap = 10;
   static const double _rowInset = 16;
-  static const double _groupBand = 6;
+  static const double _groupRuleSpace = 4;
+
+  /// Room above the first row and under the last, so neither sits in the card's round corners.
+  static const double edgeSpace = 8;
+
+  /// The corner of a menu card, rounder than the app's largest radius token.
+  static const BorderRadius corners = BorderRadius.all(Radius.circular(32));
 
   static BoxShadow shadowFor(bool dark) => GlassStyle.shadow(56, dark: dark, raised: true);
 
@@ -197,19 +207,25 @@ class _MenuCard extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: GlassStyle.pressedFill(dark),
-        borderRadius: OmiRadius.xlAll,
+        borderRadius: _MenuCard.corners,
         boxShadow: [shadowFor(dark)],
       ),
       child: Material(
         type: MaterialType.transparency,
         child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(vertical: edgeSpace),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               for (var index = 0; index < entries.length; index++) ...[
                 if (index > 0 && entries[index].startsGroup)
-                  Container(height: _groupBand, color: OmiColors.textPrimary.withValues(alpha: 0.08)),
-                _row(context, entries[index], ruled: index > 0 && !entries[index].startsGroup),
+                  Container(
+                    key: Key('glass_menu_group_rule_$index'),
+                    height: 0.5,
+                    margin: const EdgeInsets.symmetric(horizontal: _rowInset, vertical: _groupRuleSpace),
+                    color: OmiColors.textPrimary.withValues(alpha: 0.16),
+                  ),
+                _row(context, entries[index]),
               ],
             ],
           ),
@@ -218,7 +234,7 @@ class _MenuCard extends StatelessWidget {
     );
   }
 
-  Widget _row(BuildContext context, GlassMenuEntry entry, {required bool ruled}) {
+  Widget _row(BuildContext context, GlassMenuEntry entry) {
     final ink = entry.destructive ? OmiColors.danger : OmiColors.textPrimary;
     final height = entry.subtitle == null ? rowHeight : _tallRowHeight;
     final onTap = entry.onTap;
@@ -236,27 +252,20 @@ class _MenuCard extends StatelessWidget {
           height: height,
           child: Row(
             children: [
-              // The glyph leads, in a column of its own so the titles line up.
+              // The glyph leads, in a slot of its own so the titles line up.
+              const SizedBox(width: _iconLead),
               SizedBox(
-                width: _iconColumn,
+                width: _iconSlot,
                 child: Center(
                   child: IconTheme.merge(data: IconThemeData(color: ink), child: entry.icon),
                 ),
               ),
+              const SizedBox(width: _iconGap),
               Expanded(
                 child: Container(
                   height: height,
                   alignment: AlignmentDirectional.centerStart,
                   margin: const EdgeInsetsDirectional.only(end: _rowInset),
-                  // The rule sits over the title only: it starts after the glyph and stops
-                  // short of the card's edge.
-                  decoration: ruled
-                      ? BoxDecoration(
-                          border: Border(
-                            top: BorderSide(color: OmiColors.textPrimary.withValues(alpha: 0.12), width: 0.5),
-                          ),
-                        )
-                      : null,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -308,7 +317,7 @@ class _TranscriptLineMenu extends StatelessWidget {
     final media = MediaQuery.of(context);
     final dark = Theme.of(context).brightness == Brightness.dark;
     final curved = _MenuMotion.cards(animation);
-    final menuHeight = actions.length * _MenuCard.rowHeight;
+    final menuHeight = actions.length * _MenuCard.rowHeight + _MenuCard.edgeSpace * 2;
     final top = media.padding.top + 8;
     final bottom = media.size.height - media.padding.bottom - 8;
     // The card is the line with a margin; a very long line is cut to what leaves room for the menu.
@@ -344,7 +353,7 @@ class _TranscriptLineMenu extends StatelessWidget {
                       constraints: BoxConstraints(maxHeight: cardHeight),
                       clipBehavior: Clip.antiAlias,
                       padding: const EdgeInsets.all(_cardPadding),
-                      decoration: BoxDecoration(color: surface, borderRadius: OmiRadius.xlAll, boxShadow: [shadow]),
+                      decoration: BoxDecoration(color: surface, borderRadius: _MenuCard.corners, boxShadow: [shadow]),
                       // The scrim below takes the taps: the copy of the line is for reading only.
                       child: IgnorePointer(
                         child: SingleChildScrollView(physics: const NeverScrollableScrollPhysics(), child: preview),
