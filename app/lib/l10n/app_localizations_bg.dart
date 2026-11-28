@@ -15873,6 +15873,19 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Натиснете и задръжте ред, за да посочите кой говори.';
+
+  @override
+  String get experimentalDesign => 'Експериментален дизайн';
+
+  @override
+  String get experimentalDesignDescription =>
+      'Изпробвайте новия вид на началния екран и разговорите преди пускането му.';
+
+  @override
+  String get endConversationShort => 'Край';
+
+  @override
   String get storageUploadedTitle => 'Вече качено';
 
   @override

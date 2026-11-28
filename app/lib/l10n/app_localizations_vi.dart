@@ -15823,6 +15823,19 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Nhấn và giữ một dòng để đặt tên cho người đang nói.';
+
+  @override
+  String get experimentalDesign => 'Thiết kế thử nghiệm';
+
+  @override
+  String get experimentalDesignDescription =>
+      'Dùng thử giao diện mới của Trang chủ và các cuộc trò chuyện trước khi phát hành.';
+
+  @override
+  String get endConversationShort => 'Kết thúc';
+
+  @override
   String get storageUploadedTitle => 'Đã tải lên';
 
   @override

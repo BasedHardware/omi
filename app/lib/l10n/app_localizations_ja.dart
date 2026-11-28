@@ -15590,6 +15590,18 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => '行を長押しすると、話している人に名前を付けられます。';
+
+  @override
+  String get experimentalDesign => '試験的デザイン';
+
+  @override
+  String get experimentalDesignDescription => 'ホームと会話の新しいデザインをリリース前に試せます。';
+
+  @override
+  String get endConversationShort => '終了';
+
+  @override
   String get storageUploadedTitle => 'アップロード済み';
 
   @override

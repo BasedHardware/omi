@@ -15953,6 +15953,19 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Maintenez une ligne appuyée pour nommer la personne qui parle.';
+
+  @override
+  String get experimentalDesign => 'Design expérimental';
+
+  @override
+  String get experimentalDesignDescription =>
+      'Essayez le nouveau look de l\'accueil et des conversations avant sa sortie.';
+
+  @override
+  String get endConversationShort => 'Terminer';
+
+  @override
   String get storageUploadedTitle => 'Déjà envoyé';
 
   @override

@@ -15815,6 +15815,18 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'برای نام‌گذاری گوینده، روی یک خط فشار دهید و نگه دارید.';
+
+  @override
+  String get experimentalDesign => 'طراحی آزمایشی';
+
+  @override
+  String get experimentalDesignDescription => 'ظاهر جدید صفحه اصلی و گفتگوها را پیش از انتشار امتحان کنید.';
+
+  @override
+  String get endConversationShort => 'پایان';
+
+  @override
   String get storageUploadedTitle => 'قبلاً آپلود شده';
 
   @override

@@ -15849,6 +15849,18 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Pritisnite in pridržite vrstico, da poimenujete, kdo govori.';
+
+  @override
+  String get experimentalDesign => 'Poskusni dizajn';
+
+  @override
+  String get experimentalDesignDescription => 'Preizkusite novi videz začetnega zaslona in pogovorov pred izidom.';
+
+  @override
+  String get endConversationShort => 'Končaj';
+
+  @override
   String get storageUploadedTitle => 'Že naloženo';
 
   @override

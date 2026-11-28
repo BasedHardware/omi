@@ -15938,6 +15938,19 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Halte eine Zeile gedrückt, um zu benennen, wer spricht.';
+
+  @override
+  String get experimentalDesign => 'Experimentelles Design';
+
+  @override
+  String get experimentalDesignDescription =>
+      'Teste das neue Aussehen von Home und Unterhaltungen vor der Veröffentlichung.';
+
+  @override
+  String get endConversationShort => 'Beenden';
+
+  @override
   String get storageUploadedTitle => 'Bereits hochgeladen';
 
   @override
