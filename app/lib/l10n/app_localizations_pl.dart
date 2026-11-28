@@ -15871,6 +15871,18 @@ class AppLocalizationsPl extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Przytrzymaj wiersz, aby nazwać osobę, która mówi.';
+
+  @override
+  String get experimentalDesign => 'Eksperymentalny wygląd';
+
+  @override
+  String get experimentalDesignDescription => 'Wypróbuj nowy wygląd ekranu głównego i rozmów przed wydaniem.';
+
+  @override
+  String get endConversationShort => 'Zakończ';
+
+  @override
   String get storageUploadedTitle => 'Już przesłane';
 
   @override

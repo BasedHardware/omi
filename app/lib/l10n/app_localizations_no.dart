@@ -15830,6 +15830,18 @@ class AppLocalizationsNo extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Trykk og hold på en linje for å gi navn til den som snakker.';
+
+  @override
+  String get experimentalDesign => 'Eksperimentelt design';
+
+  @override
+  String get experimentalDesignDescription => 'Prøv det nye utseendet for Hjem og samtaler før det lanseres.';
+
+  @override
+  String get endConversationShort => 'Avslutt';
+
+  @override
   String get storageUploadedTitle => 'Allerede lastet opp';
 
   @override

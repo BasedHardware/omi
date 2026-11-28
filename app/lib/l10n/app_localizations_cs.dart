@@ -15824,6 +15824,18 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Podržením řádku pojmenujete, kdo mluví.';
+
+  @override
+  String get experimentalDesign => 'Experimentální design';
+
+  @override
+  String get experimentalDesignDescription => 'Vyzkoušejte nový vzhled domovské obrazovky a konverzací před vydáním.';
+
+  @override
+  String get endConversationShort => 'Ukončit';
+
+  @override
   String get storageUploadedTitle => 'Již nahráno';
 
   @override
