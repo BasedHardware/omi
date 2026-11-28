@@ -59,7 +59,6 @@ from utils.transcribe_decisions import (
     should_attach_to_existing_in_progress,
 )
 from utils.transcribe_store import calendar_db, conversations_db, redis_db
-from utils.conversations.recorded_time import conversation_span
 from utils.conversations.lifecycle_clocks import speech_clock, utc
 from utils.stt.speech_clock import quiet_since, rotation_due
 from database.server_batch_audio import close_server_batch_audio
