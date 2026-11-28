@@ -345,9 +345,7 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   // Computed properties for backward compatibility
   List<Wal> get missingWals => derivedWals.missing;
 
-  /// Seconds of missing audio the Offline Sync chip shows. Copies of conversations the server
-  /// already created ([walIsConversationCopy]) are left out: they are being checked, and must
-  /// never read as hours of missing audio.
+  /// Offline Sync chip seconds; copies of saved conversations ([walIsConversationCopy]) are being checked.
   int get missingWalsInSeconds => missingWals.fold(0, (sum, w) => walIsConversationCopy(w) ? sum : sum + w.seconds);
 
   /// Missing WALs that are still on device storage (SD card or Limitless flash page)
