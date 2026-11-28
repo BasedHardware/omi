@@ -15980,4 +15980,25 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'A törlés nem sikerült. Próbáld újra.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Rögzített beszélgetésekből, ellenőrzés alatt';
+
+  @override
+  String get deviceCheckingCopies => 'Ellenőrzés';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'rögzített beszélgetések';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration ellenőrzés alatt';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Ellenőrzés alatt';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Olyan beszélgetések másolatai, amik már megvannak. Addig maradnak ezen a telefonon, amíg a szerver meg nem erősíti, hogy semmi nem hiányzik, aztán maguktól törlődnek.';
 }

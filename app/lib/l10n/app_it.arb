@@ -4787,5 +4787,11 @@
     "storageClearDone": "Eliminati {duration}",
     "storageClearPartial": "Eliminati {deleted}. Impossibile eliminare {remaining}.",
     "storageClearOmiUnreachable": "{duration} è ancora sul tuo Omi. Collegalo e riprova.",
-    "storageClearFailed": "Impossibile eliminare. Riprova."
+    "storageClearFailed": "Impossibile eliminare. Riprova.",
+    "syncDetailsBeingChecked": "Da conversazioni registrate, in verifica",
+    "deviceCheckingCopies": "Verifica",
+    "deviceCheckingCopiesCaption": "conversazioni registrate",
+    "deviceCatchUpAlsoChecking": "+ {duration} in verifica",
+    "onTheWayCheckingTitle": "In verifica",
+    "onTheWayCheckingFootnote": "Copie di conversazioni che hai già. Restano su questo telefono finché il server non conferma che non manca nulla, poi si cancellano da sole."
 }

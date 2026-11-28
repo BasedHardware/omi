@@ -12308,5 +12308,11 @@
     "storageClearDone": "{duration} মুছে ফেলা হয়েছে",
     "storageClearPartial": "{deleted} মুছে ফেলা হয়েছে। {remaining} মোছা যায়নি।",
     "storageClearOmiUnreachable": "{duration} এখনও আপনার Omi-তে আছে। সংযোগ করে আবার চেষ্টা করুন।",
-    "storageClearFailed": "মোছা যায়নি। আবার চেষ্টা করুন।"
+    "storageClearFailed": "মোছা যায়নি। আবার চেষ্টা করুন।",
+    "syncDetailsBeingChecked": "রেকর্ড করা কথোপকথন থেকে, যাচাই হচ্ছে",
+    "deviceCheckingCopies": "যাচাই হচ্ছে",
+    "deviceCheckingCopiesCaption": "রেকর্ড করা কথোপকথন",
+    "deviceCatchUpAlsoChecking": "+ {duration} যাচাই হচ্ছে",
+    "onTheWayCheckingTitle": "যাচাই হচ্ছে",
+    "onTheWayCheckingFootnote": "আপনার কাছে ইতিমধ্যে থাকা কথোপকথনের কপি। এগুলো এই ফোনে থাকবে যতক্ষণ না সার্ভার নিশ্চিত করে যে কিছুই বাদ পড়েনি, তারপর নিজে থেকেই সাফ হয়ে যাবে।"
 }

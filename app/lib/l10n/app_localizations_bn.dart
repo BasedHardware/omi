@@ -15915,4 +15915,25 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'মোছা যায়নি। আবার চেষ্টা করুন।';
+
+  @override
+  String get syncDetailsBeingChecked => 'রেকর্ড করা কথোপকথন থেকে, যাচাই হচ্ছে';
+
+  @override
+  String get deviceCheckingCopies => 'যাচাই হচ্ছে';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'রেকর্ড করা কথোপকথন';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration যাচাই হচ্ছে';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'যাচাই হচ্ছে';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'আপনার কাছে ইতিমধ্যে থাকা কথোপকথনের কপি। এগুলো এই ফোনে থাকবে যতক্ষণ না সার্ভার নিশ্চিত করে যে কিছুই বাদ পড়েনি, তারপর নিজে থেকেই সাফ হয়ে যাবে।';
 }

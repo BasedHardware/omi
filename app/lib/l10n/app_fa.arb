@@ -12308,5 +12308,11 @@
     "storageClearDone": "{duration} حذف شد",
     "storageClearPartial": "{deleted} حذف شد. {remaining} قابل حذف نبود.",
     "storageClearOmiUnreachable": "{duration} هنوز روی Omi شما است. آن را متصل کنید و دوباره تلاش کنید.",
-    "storageClearFailed": "حذف انجام نشد. دوباره تلاش کنید."
+    "storageClearFailed": "حذف انجام نشد. دوباره تلاش کنید.",
+    "syncDetailsBeingChecked": "از گفتگوهای ضبط‌شده، در حال بررسی",
+    "deviceCheckingCopies": "در حال بررسی",
+    "deviceCheckingCopiesCaption": "گفتگوهای ضبط‌شده",
+    "deviceCatchUpAlsoChecking": "+ {duration} در حال بررسی",
+    "onTheWayCheckingTitle": "در حال بررسی",
+    "onTheWayCheckingFootnote": "نسخه‌هایی از گفتگوهایی که از قبل دارید. این نسخه‌ها روی این گوشی می‌مانند تا سرور تأیید کند هیچ چیزی کم نیست، سپس خودبه‌خود پاک می‌شوند."
 }

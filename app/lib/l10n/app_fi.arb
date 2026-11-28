@@ -4787,5 +4787,11 @@
     "storageClearDone": "Poistettiin {duration}",
     "storageClearPartial": "Poistettiin {deleted}. {remaining} ei voitu poistaa.",
     "storageClearOmiUnreachable": "{duration} on vielä Omi-laitteessasi. Yhdistä se ja yritä uudelleen.",
-    "storageClearFailed": "Poisto ei onnistunut. Yritä uudelleen."
+    "storageClearFailed": "Poisto ei onnistunut. Yritä uudelleen.",
+    "syncDetailsBeingChecked": "Tallennetuista keskusteluista, tarkistetaan",
+    "deviceCheckingCopies": "Tarkistetaan",
+    "deviceCheckingCopiesCaption": "tallennettuja keskusteluja",
+    "deviceCatchUpAlsoChecking": "+ {duration} tarkistetaan",
+    "onTheWayCheckingTitle": "Tarkistetaan",
+    "onTheWayCheckingFootnote": "Kopioita keskusteluista, jotka sinulla jo on. Ne säilyvät tällä puhelimella, kunnes palvelin vahvistaa, ettei mitään puutu, ja sitten poistuvat itsestään."
 }

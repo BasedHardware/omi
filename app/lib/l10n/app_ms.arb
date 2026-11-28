@@ -4787,5 +4787,11 @@
     "storageClearDone": "Dipadam {duration}",
     "storageClearPartial": "Dipadam {deleted}. {remaining} tidak dapat dipadam.",
     "storageClearOmiUnreachable": "{duration} masih pada Omi anda. Sambungkan ia dan cuba lagi.",
-    "storageClearFailed": "Tidak dapat memadam. Cuba lagi."
+    "storageClearFailed": "Tidak dapat memadam. Cuba lagi.",
+    "syncDetailsBeingChecked": "Dari perbualan yang dirakam, sedang disemak",
+    "deviceCheckingCopies": "Menyemak",
+    "deviceCheckingCopiesCaption": "perbualan yang dirakam",
+    "deviceCatchUpAlsoChecking": "+ {duration} sedang disemak",
+    "onTheWayCheckingTitle": "Sedang disemak",
+    "onTheWayCheckingFootnote": "Salinan perbualan yang anda sudah ada. Ia kekal pada telefon ini sehingga pelayan mengesahkan tiada apa-apa yang hilang, kemudian dikosongkan secara automatik."
 }

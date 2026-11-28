@@ -16031,4 +16031,25 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'நீக்க முடியவில்லை. மீண்டும் முயலுங்கள்.';
+
+  @override
+  String get syncDetailsBeingChecked => 'பதிவு செய்யப்பட்ட உரையாடல்களில் இருந்து, சரிபார்க்கப்படுகிறது';
+
+  @override
+  String get deviceCheckingCopies => 'சரிபார்க்கிறது';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'பதிவு செய்யப்பட்ட உரையாடல்கள்';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration சரிபார்க்கப்படுகிறது';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'சரிபார்க்கப்படுகிறது';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'நீங்கள் ஏற்கனவே கொண்டிருக்கும் உரையாடல்களின் நகல்கள். சர்வர் எதுவும் விடுபடவில்லை என உறுதிப்படுத்தும் வரை இவை இந்த ஃபோனில் இருக்கும், அதன்பிறகு தானாகவே நீக்கப்படும்.';
 }

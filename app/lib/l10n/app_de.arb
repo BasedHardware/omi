@@ -4787,5 +4787,11 @@
     "storageClearDone": "{duration} gelöscht",
     "storageClearPartial": "{deleted} gelöscht. {remaining} konnten nicht gelöscht werden.",
     "storageClearOmiUnreachable": "{duration} ist noch auf deinem Omi-Gerät. Verbinde es und versuche es erneut.",
-    "storageClearFailed": "Löschen fehlgeschlagen. Versuche es erneut."
+    "storageClearFailed": "Löschen fehlgeschlagen. Versuche es erneut.",
+    "syncDetailsBeingChecked": "Kopien aufgezeichneter Unterhaltungen werden geprüft",
+    "deviceCheckingCopies": "Wird geprüft",
+    "deviceCheckingCopiesCaption": "aufgezeichnete Unterhaltungen",
+    "deviceCatchUpAlsoChecking": "+ {duration} wird geprüft",
+    "onTheWayCheckingTitle": "Wird geprüft",
+    "onTheWayCheckingFootnote": "Kopien von Unterhaltungen, die Sie bereits haben. Sie bleiben auf diesem Telefon, bis der Server bestätigt, dass nichts fehlt, und werden danach von selbst gelöscht."
 }

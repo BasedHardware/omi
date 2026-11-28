@@ -15963,4 +15963,25 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Verwijderen is niet gelukt. Probeer het opnieuw.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Kopieën van opgenomen gesprekken worden gecontroleerd';
+
+  @override
+  String get deviceCheckingCopies => 'Controleren';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'opgenomen gesprekken';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration wordt gecontroleerd';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Wordt gecontroleerd';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Kopieën van gesprekken die je al hebt. Ze blijven op deze telefoon totdat de server heeft bevestigd dat er niets ontbreekt, en worden daarna vanzelf gewist.';
 }

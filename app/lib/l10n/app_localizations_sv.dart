@@ -15929,4 +15929,25 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Kunde inte radera. Försök igen.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Från inspelade konversationer, kontrolleras';
+
+  @override
+  String get deviceCheckingCopies => 'Kontrollerar';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'inspelade konversationer';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration kontrolleras';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Kontrolleras';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Kopior av konversationer du redan har. De ligger kvar på den här telefonen tills servern bekräftar att inget saknas och rensas sedan automatiskt.';
 }
