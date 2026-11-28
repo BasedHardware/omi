@@ -12,6 +12,7 @@ from utils.conversations.processing_retry import ProcessingNotCompleted
 from utils.conversations.v3 import Conflict, models, policy
 from utils.conversations.v3.triggers import enqueue
 from utils.llm.notes_observability import notes_stage
+from utils.other.request_deadline import RequestDeadlineExceeded
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -81,10 +82,29 @@ def run_external(fn, uid, language, conversation, *args, **kwargs):
             except FinalizationOwnedElsewhere:
                 raise
             except Exception as error:
+                if isinstance(error, RequestDeadlineExceeded) and persisted and persisted[-1]:
+                    # The canonical summary is already committed. Settle that
+                    # write as successful, but preserve the request's retryable
+                    # timeout for the caller if post-commit work missed its budget.
+                    try:
+                        armed = writers.settle_processing(
+                            uid,
+                            conversation.id,
+                            token,
+                            revision,
+                            conversation.finished_at,
+                            notes=True,
+                            content_hash=content_hash,
+                        )
+                    except Conflict as settle_error:
+                        raise error from settle_error
+                    raise
                 try:
                     writers.fail_processing(uid, conversation.id, token, revision, content_hash=content_hash)
                 except Conflict as settle_error:
-                    if isinstance(error, (ProcessingNotCompleted, ProcessingPersistenceFenced)):
+                    if isinstance(
+                        error, (ProcessingNotCompleted, ProcessingPersistenceFenced, RequestDeadlineExceeded)
+                    ):
                         raise error from settle_error
                     raise
                 raise

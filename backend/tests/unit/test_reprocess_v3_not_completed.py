@@ -45,7 +45,7 @@ def _conversation():
     )
 
 
-def _run_external(monkeypatch, fn, *, fail_processing=None):
+def _run_external(monkeypatch, fn, *, fail_processing=None, settle_processing=None):
     monkeypatch.setattr(processing.leases, 'acquire', lambda *a: 'token')
     monkeypatch.setattr(processing.leases, 'keepalive', lambda *a: nullcontext())
     monkeypatch.setattr(processing.leases, 'release', lambda *a: None)
@@ -54,7 +54,7 @@ def _run_external(monkeypatch, fn, *, fail_processing=None):
     monkeypatch.setattr(processing.policy, 'explicit_retry', lambda *a, **kw: False)
     monkeypatch.setattr(processing.writers, 'begin_processing', lambda *a, **kw: True)
     monkeypatch.setattr(processing.writers, 'fail_processing', fail_processing or (lambda *a, **kw: None))
-    monkeypatch.setattr(processing.writers, 'settle_processing', lambda *a, **kw: True)
+    monkeypatch.setattr(processing.writers, 'settle_processing', settle_processing or (lambda *a, **kw: True))
     monkeypatch.setattr(processing, 'enqueue', lambda *a, **kw: None)
     return processing.run_external(fn, 'u', 'en', _conversation())
 
@@ -120,6 +120,48 @@ def test_a_run_without_a_completed_status_names_the_completion_condition(monkeyp
         _run_external(monkeypatch, fn)
 
     assert raised.value.stage == 'status_not_completed'
+
+
+def test_a_deadline_after_persist_settles_the_summary_without_failing_it(monkeypatch):
+    settled = []
+    failed = []
+
+    def fn(uid, language, conversation, *, persistence_observer, **kwargs):
+        persistence_observer(True)
+        raise RequestDeadlineExceeded('request budget spent before the next step')
+
+    with pytest.raises(RequestDeadlineExceeded, match='request budget spent'):
+        _run_external(
+            monkeypatch,
+            fn,
+            fail_processing=lambda *a, **kw: failed.append((a, kw)),
+            settle_processing=lambda *a, **kw: settled.append((a, kw)) or True,
+        )
+
+    assert len(settled) == 1
+    assert settled[0][1]['notes'] is True
+    assert failed == []
+
+
+def test_a_post_persist_deadline_survives_a_settlement_conflict(monkeypatch):
+    failed = []
+
+    def fn(uid, language, conversation, *, persistence_observer, **kwargs):
+        persistence_observer(True)
+        raise RequestDeadlineExceeded('request budget spent before the next step')
+
+    def conflict(*args, **kwargs):
+        raise Conflict('processing_source_changed')
+
+    with pytest.raises(RequestDeadlineExceeded, match='request budget spent'):
+        _run_external(
+            monkeypatch,
+            fn,
+            fail_processing=lambda *a, **kw: failed.append((a, kw)),
+            settle_processing=conflict,
+        )
+
+    assert failed == []
 
 
 @pytest.fixture
