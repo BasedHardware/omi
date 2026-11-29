@@ -817,14 +817,11 @@ def test_pending_sync_dedupes_only_fully_listed_recordings(monkeypatch, enabled)
     redis.zrem.assert_not_called()
 
 
-@pytest.mark.parametrize('flag', ['HOME_PROCESSING_OWNERSHIP_ENABLED', 'HOME_LIVE_MEMBER_NOTES_DEFERRED_ENABLED'])
+@pytest.mark.parametrize('flag', ['HOME_PROCESSING_OWNERSHIP_ENABLED'])
 def test_home_kill_switches_are_independent_and_keep_optional_cohort(monkeypatch, flag):
-    from config.home_processing import ownership_enabled, live_member_notes_enabled
+    from config.home_processing import ownership_enabled
 
-    readers = {
-        'HOME_PROCESSING_OWNERSHIP_ENABLED': ownership_enabled,
-        'HOME_LIVE_MEMBER_NOTES_DEFERRED_ENABLED': live_member_notes_enabled,
-    }
+    readers = {'HOME_PROCESSING_OWNERSHIP_ENABLED': ownership_enabled}
     for key in readers:
         monkeypatch.delenv(key, raising=False)
     monkeypatch.delenv('HOME_PROCESSING_OWNERSHIP_UIDS', raising=False)

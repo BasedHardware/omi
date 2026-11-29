@@ -60,7 +60,6 @@ def harness(monkeypatch):
     monkeypatch.setenv('EPISODES_ENABLED', 'off')
     monkeypatch.setenv('CALLS_RECAP_MODE', 'off')
     # This row has no live episode; retain the enabled notes-scheduling prelude.
-    monkeypatch.delenv('HOME_LIVE_MEMBER_NOTES_DEFERRED_ENABLED', raising=False)
 
     async def fake_run_blocking(_executor, function, *args, **kwargs):
         if function is finalizer.conversations_db.get_conversation:

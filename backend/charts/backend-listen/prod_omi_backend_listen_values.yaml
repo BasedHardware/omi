@@ -135,8 +135,7 @@ env:
     value: "true"
   - name: EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED
     value: "false"
-  # Episodes are retired (SCA-5535); keep "off" until the engine is deleted. Setting "on" no longer
-  # restores Episodes (the routes ignore it) and would let relevance write episode links. Rollback is a code revert.
+  # Episodes are retired (SCA-5535): no serving code reads this any more. Episodes PR4b removes it.
   - name: EPISODES_ENABLED
     value: "off"
   - name: OCCASION_CONVERSATIONS_ENABLED

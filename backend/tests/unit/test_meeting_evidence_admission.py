@@ -47,7 +47,6 @@ def _environment(monkeypatch):
     monkeypatch.setenv('MEETING_NOTES_EVIDENCE_WAIT_SECONDS', '25')
     monkeypatch.setenv('BUCKET_SCREEN_FRAMES', BUCKET)
     # These meetings have no live episode; keep the enabled scheduling prelude.
-    monkeypatch.delenv('HOME_LIVE_MEMBER_NOTES_DEFERRED_ENABLED', raising=False)
     monkeypatch.setattr(admission, 'get_meeting_note_screenshots_enabled', lambda uid, **kw: True)
 
     async def inline(_pool, fn, *args, **kwargs):
