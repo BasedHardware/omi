@@ -2111,7 +2111,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   Future<bool> _deleteWal(Wal wal,
       {required int generation, bool accountPurge = false, LiveWalPurgeSnapshot? liveWalPurgeSnapshot}) async {
     if (!_isCurrent(generation) || !_isTrackedWal(wal)) return false;
-    final filePath = wal.filePath;
+    final recordedFilePath = wal.filePath;
+    // This name is retained only after the completed receiptless bytes were verified on disk.
+    final pendingReceiptlessName = accountPurge ? _receiptlessDirectorySyncPending[wal.id] : null;
+    final filePath =
+        pendingReceiptlessName ?? (recordedFilePath != null && recordedFilePath.isNotEmpty ? recordedFilePath : null);
     if (filePath != null && filePath.isNotEmpty) {
       try {
         final fullPath = await Wal.getFilePath(filePath);
@@ -2123,7 +2127,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           final file = File(fullPath);
           if (accountPurge &&
               LiveWalReceipt.isManagedBasename(path.basename(fullPath)) &&
-              !_confirmedDurableWalKeys.contains(_durableKey(wal))) {
+              !_confirmedDurableWalKeys.contains(_durableKey(wal)) &&
+              pendingReceiptlessName != filePath) {
             final snapshot = liveWalPurgeSnapshot;
             if (snapshot == null ||
                 !await WalFileManager.matchesPendingLiveWalPurge(file, wal, snapshot) ||
@@ -2151,6 +2156,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     }
 
     final removed = _wals.remove(wal) | _retiredWals.remove(wal) | _foreignWals.remove(wal);
+    if (removed &&
+        pendingReceiptlessName == filePath &&
+        _receiptlessDirectorySyncPending[wal.id] == pendingReceiptlessName) {
+      _receiptlessDirectorySyncPending.remove(wal.id);
+    }
     if (removed && wal.holdForUser && _isCurrent(generation)) heldRevision.value++;
     return removed;
   }

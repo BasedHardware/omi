@@ -701,6 +701,27 @@ void main() {
     expect((await WalFileManager.loadIndexedWals()).any((wal) => wal.filePath == retried.filePath), isTrue);
   }, skip: LiveWalReceipt.writeEnabled ? false : 'Receipt writer is disabled by dart-define');
 
+  test('account purge removes receiptless audio after its directory sync fails', () async {
+    LiveWalReceipt.syncDirectoryForTesting = (directory) async {
+      if (directory.path == dir.path) throw const FileSystemException('injected directory sync failure');
+    };
+    final writer = await ledger(realCensus: true);
+    await captureReceiptAudio(writer);
+    // Legacy capture uses receiptless writes; purge that same account.
+    SharedPreferencesUtil().uid = 'legacy';
+    await writer.finalizeCurrentSession();
+    final pending = writer.testWals.singleWhere((wal) => wal.recordingSessionId == 'receipt-session');
+    expect(pending.ownerUid, 'legacy');
+    expect(pending.storage, WalStorage.mem);
+    final audioFile = dir.listSync().whereType<File>().singleWhere((file) => file.path.endsWith('.bin'));
+    expect(await audioFile.exists(), isTrue);
+
+    expect(await writer.purgeAccountWals('legacy'), 1);
+
+    expect(await audioFile.exists(), isFalse);
+    expect(writer.testWals, isNot(contains(pending)));
+  }, skip: LiveWalReceipt.writeEnabled ? false : 'Receipt writer is disabled by dart-define');
+
   test('stale receipt publication failure after logout emits no publishFailed telemetry', () async {
     final entered = Completer<void>();
     final release = Completer<void>();
