@@ -12,6 +12,7 @@ from tests.unit.test_pipeline_ledger import _FakeClient, _FakeTransaction
 from models.message_event import MessageServiceStatusEvent
 from utils.conversations import lifecycle
 from utils.conversations.processing_trigger import ProcessingTrigger
+from utils import product_metrics
 from utils.sync import capture_end
 from utils.sync import processing_hold as hold
 
@@ -129,15 +130,19 @@ def test_trace_header_is_parsed_with_a_closed_gate_and_never_raises():
     [
         (
             21600,
-            {'x-app-platform': ' IOS ', 'x-app-build': '1520', 'x-app-version': '1.0.562+1367'},
-            ('le_6h', 'ios', '1520'),
+            {'x-app-platform': ' IOS ', 'x-app-build': '1637', 'x-app-version': '1.0.562+1367'},
+            ('le_6h', 'ios', '1637'),
         ),
         (21600.1, {'x-app-platform': 'android', 'x-app-version': '1.0.577+1516'}, ('gt_6h', 'android', '1516')),
-        (10, {'x-app-platform': 'other', 'x-app-build': '123'}, ('le_6h', 'unknown', 'older')),
+        (10, {'x-app-platform': 'android', 'x-app-build': '1500'}, ('le_6h', 'android', '1500')),
+        (10, {'x-app-platform': 'android', 'x-app-build': '1651'}, ('le_6h', 'android', '1651')),
+        (10, {'x-app-platform': 'ios', 'x-app-build': '1520'}, ('le_6h', 'ios', 'older')),
+        (10, {'x-app-platform': 'other', 'x-app-build': '1700'}, ('le_6h', 'unknown', 'unknown')),
         (10, {'x-app-platform': 'android', 'x-app-version': '1.0.577'}, ('le_6h', 'android', 'unknown')),
     ],
 )
 def test_upload_trace_counts_one_attempt_in_a_bounded_build_and_age_band(age, headers, labels, monkeypatch):
+    monkeypatch.setattr(product_metrics, '_release_builds', set())
     monkeypatch.setenv('SYNC_UPLOAD_WATERMARK_ENABLED', 'true')
     counter = capture_end._upload_trace_age()
     child = counter.labels(*labels)
@@ -147,6 +152,26 @@ def test_upload_trace_counts_one_attempt_in_a_bounded_build_and_age_band(age, he
     monkeypatch.setenv('SYNC_UPLOAD_WATERMARK_ENABLED', 'false')
     capture_end.observe_trace('sealed=100;gate=none', received_at=100 + age, client_headers=headers)
     assert child._value.get() == before + 1
+
+
+def test_upload_trace_build_band_reuses_exact_labels_after_the_cap(monkeypatch):
+    builds = set()
+    monkeypatch.setattr(product_metrics, '_release_builds', builds)
+    counter = capture_end._upload_trace_age()
+    exact = counter.labels('le_6h', 'ios', '1620')
+    overflow = counter.labels('le_6h', 'ios', 'other')
+    exact_before, overflow_before = exact._value.get(), overflow._value.get()
+
+    for build in [*range(1620, 1620 + capture_end.UPLOAD_TRACE_MAX_EXACT_BUILDS + 1), 1620]:
+        capture_end.observe_trace(
+            'sealed=100;gate=none',
+            received_at=110,
+            client_headers={'x-app-platform': 'ios', 'x-app-build': str(build)},
+        )
+
+    assert len(builds) == capture_end.UPLOAD_TRACE_MAX_EXACT_BUILDS
+    assert exact._value.get() == exact_before + 2
+    assert overflow._value.get() == overflow_before + 1
 
 
 class _UpdatingTransaction(_FakeTransaction):
