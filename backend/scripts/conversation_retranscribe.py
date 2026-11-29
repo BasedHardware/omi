@@ -195,14 +195,28 @@ def source_block(recording):
 
 
 def record_lane_window_closed(recording, now=None):
-    """The lane's transcription window provably closed: its deadline (or, for rows that kept only the
-    pending stamp, stamp plus the deadline length) has passed. No evidence is never closed."""
+    """The lane's transcription window provably closed. Evidence, first found wins: its deadline; the
+    pending stamp plus the deadline length; or, for rows the lane sealed without either stamp, a seal
+    that long ago with the audio closed on both device and server and no upload session open. No
+    evidence is never closed."""
     from config.home import home_transcription_deadline_seconds
 
+    length = timedelta(seconds=home_transcription_deadline_seconds())
     closes = utc(recording.get('home_transcription_deadline_at'))
     pending = utc(recording.get('home_transcription_pending_at'))
     if closes is None and pending is not None:
-        closes = pending + timedelta(seconds=home_transcription_deadline_seconds())
+        closes = pending + length
+    sealed = recording.get('record_sealed_at')
+    if (
+        closes is None
+        and pending is None
+        and type(sealed) in (int, float)
+        and math.isfinite(sealed)
+        and recording.get('record_audio_closed') is True
+        and recording.get('server_batch_audio_closed') is True
+        and not recording.get('record_upload_sessions')
+    ):
+        closes = datetime.fromtimestamp(sealed, timezone.utc) + length
     return closes is not None and closes <= (now or datetime.now(timezone.utc))
 
 

@@ -812,6 +812,31 @@ def test_apply_refuses_an_unenforceable_scope_before_any_write(apply_env, monkey
     assert not apply_env.events
 
 
+@pytest.mark.parametrize(
+    'extra,closed',
+    [
+        ({}, True),  # sealed long ago, audio closed both sides, nothing uploading
+        ({'record_upload_sessions': {'s1': {}}}, False),
+        ({'server_batch_audio_closed': False}, False),
+        ({'record_audio_closed': False}, False),
+        ({'record_sealed_at': None}, False),
+        ({'record_sealed_at': 'yesterday'}, False),
+    ],
+)
+def test_a_sealed_lane_recording_without_stamps_needs_full_closure(extra, closed):
+    sealed = {
+        'record_lane_owner': 'batch_live_v1',
+        'record_projection_revision': 1,
+        'record_sealed_at': T0.timestamp(),
+        'record_audio_closed': True,
+        'server_batch_audio_closed': True,
+        'record_upload_sessions': {},
+    }
+    assert rt.record_lane_window_closed({**sealed, **extra}) is closed
+    recent = {**sealed, 'record_sealed_at': datetime.now(timezone.utc).timestamp()}
+    assert rt.record_lane_window_closed(recent) is False
+
+
 def test_a_projected_record_lane_recording_is_redone():
     rec = recording(
         'r1',
