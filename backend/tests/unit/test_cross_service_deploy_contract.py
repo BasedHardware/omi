@@ -480,6 +480,14 @@ def test_boolean_wrapper_resolves_constant_env_key(tmp_path: Path, helper: str) 
     assert reads['SYNTHETIC_WRAPPED_SWITCH_ENABLED'].modules == {rel}
 
 
+def test_kill_switch_logger_mapping_read_is_in_inventory() -> None:
+    key = 'BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED'
+    reads = contract.scan_env_reads(contract.Source(), ['backend/config/policy/kill_switches.py'])
+
+    assert key in reads
+    assert 'backend/config/policy/kill_switches.py' in reads[key].modules
+
+
 def test_ops_kill_without_reader_still_fails(results: Results) -> None:
     key = 'SYNTHETIC_UNREAD_SWITCH_ENABLED'
     # This check reads manifest entries and the reader inventory only; reuse
@@ -539,15 +547,16 @@ def test_integration_cadence_exception_preserves_worker_role_boundary(results: R
     worker = model.deployments['helm/batch-pipeline-worker']
     expected = {
         'BATCH_PIPELINE_SERVING_SWEEP_PAGE_ROWS': ('200', '100'),
-        'BATCH_PIPELINE_SERVING_TICK_SECONDS': ('10', '20'),
+        'BATCH_PIPELINE_SERVING_TICK_SECONDS': ('20', '20'),
     }
-    cadence_gaps = {f'reader-split|prod|helm/batch-pipeline-worker/{key}' for key in expected}
-    violations = contract.check_reader_split(results.baseline)
-    assert cadence_gaps <= {v.key for v in violations}
+    gap_prefix = 'reader-split|prod|helm/batch-pipeline-worker/'
+    cadence_gaps = {gap_prefix + key for key, values in expected.items() if values[0] != values[1]}
+    observed = {v.key for v in contract.check_reader_split(results.baseline)}
+    assert observed & {gap_prefix + key for key in expected} == cadence_gaps
     for key, (admitted, retained_default) in expected.items():
         assert integration.env[key] == admitted
         assert key not in worker.env
         assert contract.effective(worker, key, results.baseline.readers) == retained_default
-    # These remain observable violations, accepted only as two exact role-specific gaps.
+    # The page-row split remains an exact role-specific gap.
     # The existing head-priority and independent-recovery mutations still reject real drift.
     assert cadence_gaps <= contract.load_known_gaps().keys()

@@ -28,6 +28,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
+import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/services/app_review_service.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 import 'package:omi/widgets/bluetooth_guidance_listener.dart';
@@ -61,6 +62,7 @@ import 'package:omi/startup/boot_crash_handlers.dart';
 import 'package:omi/startup/boot_journal.dart';
 import 'package:omi/startup/boot_recovery.dart';
 import 'package:omi/startup/boot_recovery_app.dart';
+import 'package:omi/startup/local_dev_reachability.dart';
 import 'package:omi/startup/startup_error_router.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/apps/providers/add_app_provider.dart';
@@ -128,6 +130,7 @@ import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_service.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/notification_channel_strings.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 
 /// Firebase parameters for the current flavor, resolved identically in every engine.
 FirebaseOptions _firebaseOptionsForFlavor() => Env.profile == AppEnvironmentProfile.localDev
@@ -319,8 +322,27 @@ Future _init() async {
   }
 
   await PhysicalQualification.startupStage('shared_preferences', SharedPreferencesUtil.init);
+  // The saved Developer Settings choice now; the account's flag once analytics knows who this is.
+  ExperimentalDesign.start();
   // Persisted override must be live before auth resolution and product traffic.
   BackendUrlOverride.restore(SharedPreferencesUtil().customBackendUrl);
+  // local_dev only, and only for a stack on another machine: wait for it before the first backend or
+  // Auth-emulator request. On a fresh iPhone install iOS blocks those connections until Local Network
+  // access is allowed, and a failed first account check or token refresh used to leave the app on an
+  // error. Loopback (simulator, emulator, CI's acceptance APK) and every other build skip this.
+  final localDevStack = localDevEndpointsToAwait(
+    localDevBuild: kLocalDevProfileBuild,
+    physicalQualification: PhysicalQualification.enabled,
+    apiBaseUrl: Env.apiBaseUrl,
+    authEmulatorHost: Env.profile.usesFirebaseAuthEmulator ? Env.firebaseAuthEmulatorHost : null,
+    authEmulatorPort: Env.firebaseAuthEmulatorPort,
+  );
+  if (localDevStack.isNotEmpty) {
+    await PhysicalQualification.startupStage(
+      'local_dev_reachability',
+      () => waitForLocalDevStack(endpoints: localDevStack, show: runApp),
+    );
+  }
   // ConnectivityService snapshots its health-check URLs when ServiceManager
   // initializes, so initialize it only after restoring (or clearing) the
   // persisted override. This also makes release builds pin their flavor URL
@@ -531,6 +553,9 @@ void main() {
       } else {
         WidgetsFlutterBinding.ensureInitialized();
       }
+      // Before any capture/WAL service exists. Never throws; with no selection
+      // file and no build-time selection every experiment is off.
+      await ReliabilityExperiments.load();
       await _start();
     },
     (error, stack) {
@@ -747,6 +772,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
               peopleProvider: people,
               usageProvider: usage,
               episodeProvider: episodes,
+              conversationsV3: context.read<ConversationsV3Provider>(),
             );
             return (previous?..updateExternalActions(externalActions)) ??
                 composeProductionCaptureProvider(
@@ -839,10 +865,12 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
                 child: KeyedSubtree(key: ValueKey(brightness), child: child!),
               );
               final guidedContent = BluetoothGuidanceListener(child: content);
-              return SessionReplayScope(
-                child: PlatformService.isIOS && Env.posthogApiKey != null
-                    ? RageClickContextTracker(child: guidedContent)
-                    : guidedContent,
+              return ExperimentalDesignScope(
+                child: SessionReplayScope(
+                  child: PlatformService.isIOS && Env.posthogApiKey != null
+                      ? RageClickContextTracker(child: guidedContent)
+                      : guidedContent,
+                ),
               );
             },
             home: TalkerWrapper(

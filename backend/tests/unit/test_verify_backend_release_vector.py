@@ -1116,6 +1116,39 @@ def test_latest_ready_poll_refreshes_only_lagging_services_until_convergence() -
     assert verifier.evaluate(expectation, outcome.documents) == []
 
 
+def test_latest_ready_poll_retains_the_admitted_traffic_share() -> None:
+    service = 'backend'
+    expectation = verifier.build_expectation(
+        commit_sha='a' * 40,
+        deploy_run_id='12345',
+        deploy_run_attempt='1',
+        project='based-hardware',
+        region='us-central1',
+        environment='prod',
+        cloud_run_service=service,
+    )
+    lagging = _lagging_serving_documents(expectation, service)
+    converged = _documents(expectation)
+    for snapshot in (lagging, converged):
+        snapshot[f'cloud_run/{service}']['status']['traffic'] = [
+            {'revisionName': expectation.revisions[service], 'percent': 90},
+            {'revisionName': 'backend-previous', 'percent': 10},
+        ]
+
+    outcome = verifier.poll_latest_ready_convergence(
+        expectation,
+        lagging,
+        [service],
+        wait_seconds=5,
+        interval_seconds=0.01,
+        include_listener=False,
+        expected_serving_percent=90,
+        collector=lambda commands: {key: converged[key] for key in commands},
+    )
+
+    assert outcome.converged
+
+
 def test_latest_ready_poll_times_out_when_the_pointer_never_converges() -> None:
     expectation = _expectation()
 
@@ -1917,13 +1950,9 @@ def test_backend_listen_rollout_wait_can_cover_a_real_rollout():
     )
 
 
-@pytest.mark.parametrize(
-    ('directory', 'pattern'),
-    [('backend/scripts', '*.py'), ('infra/rollout', '**/*.py'), ('.github/scripts', '**/*.py')],
-)
-def test_deploy_script_argparse_percent_escapes(directory, pattern):
-    # Deploy run 42177595382: Python 3.14 rejects bare % while building the parser.
+def _collect_deploy_script_argparse_literals(directory, pattern):
     paths = sorted((REPOSITORY_ROOT / directory).glob(pattern))
+    literals = []
     for path in paths:
         source = path.read_text(encoding='utf-8')
         if '%' not in source:
@@ -1940,5 +1969,33 @@ def test_deploy_script_argparse_percent_escapes(directory, pattern):
                     continue
                 for value in ast.walk(keyword.value):
                     if isinstance(value, ast.Constant) and isinstance(value.value, str):
-                        remainder = re.sub(r'%%|%\([^)]+\)s', '', value.value)
-                        assert '%' not in remainder, f'{path}:{value.lineno}: escape literal percent as %%'
+                        literals.append((path, value.lineno, value.value))
+    return literals
+
+
+@pytest.fixture(scope='module')
+def deploy_script_argparse_literals(request):
+    # Only scan groups selected in this worker, so the fast lane still skips backend/scripts.
+    groups = dict.fromkeys(
+        item.callspec.params['argparse_script_group']
+        for item in request.session.items
+        if isinstance(item, pytest.Function)
+        and item.getparent(pytest.Module) is request.node
+        and 'deploy_script_argparse_literals' in item.fixturenames
+    )
+    return {group: _collect_deploy_script_argparse_literals(*group) for group in groups}
+
+
+@pytest.mark.parametrize(
+    'argparse_script_group',
+    [
+        pytest.param(('backend/scripts', '*.py'), marks=pytest.mark.slow, id='backend/scripts-*.py'),
+        pytest.param(('infra/rollout', '**/*.py'), id='infra/rollout-**/*.py'),
+        pytest.param(('.github/scripts', '**/*.py'), id='.github/scripts-**/*.py'),
+    ],
+)
+def test_deploy_script_argparse_percent_escapes(argparse_script_group, deploy_script_argparse_literals):
+    # Deploy run 42177595382: Python 3.14 rejects bare % while building the parser.
+    for path, lineno, literal in deploy_script_argparse_literals[argparse_script_group]:
+        remainder = re.sub(r'%%|%\([^)]+\)s', '', literal)
+        assert '%' not in remainder, f'{path}:{lineno}: escape literal percent as %%'

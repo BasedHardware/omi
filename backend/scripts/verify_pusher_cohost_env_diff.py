@@ -37,15 +37,8 @@ ENVIRONMENTS = ("dev", "prod")
 REQUIRED_IDENTICAL_LITERALS = (
     "PUSHER_RECORD_CLOSE_NOTIFY_ENABLED",
     "PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED",
-    # Episode context, completeness and notes run on both cohosts. Missing bindings refuse the roll.
+    # Summary default context runs on both cohosts. A missing binding refuses the roll.
     "EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED",
-    "EPISODE_COMPOSER_CONTEXT_ENABLED",
-    "EPISODE_COMPOSER_DETAIL_ENABLED",
-    "EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED",
-    "EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED",
-    "EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED",
-    "EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED",
-    "EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED",
     "HOME_SETTLED_EMPTY_WIRE_ENABLED",
     "CONVERSATION_NOTES_SCALED_DETAIL_ENABLED",
     "MEMORY_ENABLED",
@@ -295,9 +288,6 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "NOTES_SHORT_CLIP_FLOOR",
             # Prod holds CPU projection off; pusher never constructs Projector.
             "BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED",
-            # Occasion stitching runs only in the /v4/listen session (routers/listen/runtime.py);
-            # pusher opens no client listen socket.
-            "OCCASION_CONVERSATIONS_ENABLED",
             # Listen mounts sync upload admission; pusher never accepts sync filenames.
             "SYNC_FUTURE_CAPTURE_CLAMP_ENABLED",
             # The unlimited_v2 backfill/import day cap is enforced by listen
@@ -386,6 +376,9 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "LISTEN_FINALIZATION_ORPHAN_STALE_SECONDS",
             # Reconnect admission is local to the /v4/listen runtime; pusher does not open client listen sockets.
             "LISTEN_RECONNECT_BUDGET_PER_MIN",
+            # The mobile batch reconnect protocol is local to the /v4/listen runtime and the
+            # backend-sync quiet-check reconciler; pusher never opens client listen sockets.
+            "LISTEN_BATCH_RECONNECT_ENABLED",
             "MCP_OAUTH_CHATGPT_CLIENT_SECRET",
             "MCP_OAUTH_CLIENTS_JSON",
             "MEMORY_TYPESENSE_COLLECTION",

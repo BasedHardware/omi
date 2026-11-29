@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
-from google.api_core.exceptions import InvalidArgument, PreconditionFailed
+from google.api_core.exceptions import Forbidden, InvalidArgument, NotFound, PreconditionFailed
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 from google.cloud.firestore_v1._helpers import encode_dict
@@ -52,8 +52,8 @@ def approval(blob):
             {
                 'bucket': 'syncing-local',
                 'object_sha256': holds.object_digest(blob.name),
-                'generation': '123',
-                'metageneration': '2',
+                'generation': str(blob.generation),
+                'metageneration': str(blob.metageneration),
             }
         ],
     }
@@ -112,6 +112,7 @@ def release(s):
 
 def test_approved_hold_released_with_cas_and_durable_intent(setup):
     s = setup
+    approved_plan_sha256 = approval(s.blob)['plan_sha256']
     writes = []
     original_set = s.receipt_ref.set.side_effect
     s.receipt_ref.set.side_effect = lambda value: (writes.append(value['state']), original_set(value))
@@ -121,7 +122,7 @@ def test_approved_hold_released_with_cas_and_durable_intent(setup):
     assert writes == ['release_pending', 'patch', 'released']
     assert s.blob.temporary_hold is False
     assert s.receipt['released_metageneration'] == '3'
-    assert s.receipt['plan_sha256'] == approval(s.blob)['plan_sha256']
+    assert s.receipt['plan_sha256'] == approved_plan_sha256
     assert UID not in str(s.receipt)
     assert s.blob.name not in str(s.receipt)
     s.gate.assert_called_with(UID, 'account_deletion', token=f'account-deletion:{UID}', firestore_client=s.client)
@@ -254,6 +255,119 @@ def test_account_purge_protects_unheld_legal_marker_outside_sync_bucket():
     blob.delete.assert_not_called()
 
 
+PREFIX = 'raw-live/synthetic-owner/conversation/'
+
+
+def _conversation_bucket():
+    objects = {}
+
+    def list_blobs(*, prefix, versions):
+        assert versions is True
+        return (blob for blob in objects.values() if blob.name.startswith(prefix))
+
+    return SimpleNamespace(name='private-sync', list_blobs=MagicMock(side_effect=list_blobs)), objects
+
+
+def _add_blob(objects, name, generation=1):
+    blob = SimpleNamespace(name=name, generation=generation, metageneration=2)
+    key = (name, generation)
+
+    def delete(**kwargs):
+        assert kwargs == {'if_generation_match': generation, 'if_metageneration_match': 2}
+        del objects[key]
+
+    blob.delete = MagicMock(side_effect=delete)
+    objects[key] = blob
+    return blob
+
+
+def test_conversation_purge_skips_object_deleted_after_listing():
+    bucket, objects = _conversation_bucket()
+    first = _add_blob(objects, PREFIX + 'first')
+    second = _add_blob(objects, PREFIX + 'second')
+
+    def concurrent_delete(**kwargs):
+        del objects[(first.name, first.generation)]
+        raise NotFound('object disappeared', errors=[{'reason': 'notFound'}])
+
+    first.delete.side_effect = concurrent_delete
+    assert holds.delete_owner_bucket_prefix(bucket, PREFIX, real_gcs=True) == 1
+    second.delete.assert_called_once()
+    assert holds.delete_owner_bucket_prefix(bucket, PREFIX, real_gcs=True) == 0
+
+
+def test_conversation_purge_skips_stale_generation_and_verifies_replacement():
+    bucket, objects = _conversation_bucket()
+    first = _add_blob(objects, PREFIX + 'first')
+    second = _add_blob(objects, PREFIX + 'second')
+
+    def concurrent_replace(**kwargs):
+        del objects[(first.name, first.generation)]
+        _add_blob(objects, first.name, generation=2)
+        raise PreconditionFailed('stale generation', errors=[{'reason': 'conditionNotMet'}])
+
+    first.delete.side_effect = concurrent_replace
+    with pytest.raises(holds.StoragePrefixPurgeError, match='left objects under the owner prefix'):
+        holds.delete_owner_bucket_prefix(bucket, PREFIX, real_gcs=True)
+    second.delete.assert_called_once()
+    objects[(first.name, 2)].delete.assert_not_called()
+    assert holds.delete_owner_bucket_prefix(bucket, PREFIX, real_gcs=True) == 1
+    assert holds.delete_owner_bucket_prefix(bucket, PREFIX, real_gcs=True) == 0
+
+
+@pytest.mark.parametrize('reason', ['objectUnderActiveHold', 'retentionPolicyNotMet'])
+def test_conversation_purge_names_protected_generation_and_continues(reason):
+    bucket, objects = _conversation_bucket()
+    protected = _add_blob(objects, PREFIX + 'protected')
+    other = _add_blob(objects, PREFIX + 'other')
+    protected.delete.side_effect = Forbidden('protected', errors=[{'reason': reason}])
+
+    with pytest.raises(holds.StoragePrefixPurgeBlocked) as blocked:
+        holds.delete_owner_bucket_prefix(bucket, PREFIX, real_gcs=True)
+    assert blocked.value.objects == {(bucket.name, protected.name, protected.generation): reason}
+    other.delete.assert_called_once()
+
+
+@pytest.mark.parametrize('foreign_object', [True, False], ids=['empty-prefix', 'empty-bucket'])
+def test_conversation_purge_with_no_matching_objects(foreign_object):
+    bucket, objects = _conversation_bucket()
+    if foreign_object:
+        foreign = _add_blob(objects, 'raw-live/another-owner/conversation/foreign')
+    assert holds.delete_owner_bucket_prefix(bucket, PREFIX, real_gcs=True) == 0
+    if foreign_object:
+        foreign.delete.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'failure',
+    [
+        Forbidden('permission denied', errors=[{'reason': 'insufficientPermissions'}]),
+        NotFound('bucket missing', errors=[{'reason': 'noSuchBucket'}]),
+        PreconditionFailed('policy violation', errors=[{'reason': 'orgPolicyConstraintFailed'}]),
+    ],
+)
+def test_conversation_purge_surfaces_provider_failure_once(failure):
+    bucket, objects = _conversation_bucket()
+    first = _add_blob(objects, PREFIX + 'first')
+    second = _add_blob(objects, PREFIX + 'second')
+    first.delete.side_effect = failure
+    with pytest.raises(holds.StoragePrefixPurgeError, match=failure.errors[0]['reason']) as error:
+        holds.delete_owner_bucket_prefix(bucket, PREFIX, real_gcs=True)
+    assert error.value.__suppress_context__
+    first.delete.assert_called_once()
+    second.delete.assert_not_called()
+
+
+def test_conversation_purge_does_not_mistake_vanished_bucket_for_vanished_object():
+    bucket, objects = _conversation_bucket()
+    first = _add_blob(objects, PREFIX + 'first')
+    missing = NotFound('bucket gone', errors=[{'reason': 'notFound'}])
+    first.delete.side_effect = missing
+    bucket.list_blobs.side_effect = [[first], missing]
+    with pytest.raises(holds.StoragePrefixPurgeError, match='list failed in private-sync: notFound'):
+        holds.delete_owner_bucket_prefix(bucket, PREFIX, real_gcs=True)
+
+
 def test_plan_requires_exact_preservation_generation():
     blob = Blob()
     proof = {(holds.object_digest(blob.name), str(blob.generation))}
@@ -382,6 +496,84 @@ def test_registration_uses_transaction_authority_before_writing():
             'operator-token',
             {**plan_approval, 'approval_ref': 'other'},
         )
+
+
+def test_operator_retry_reuses_the_same_reviewed_plan_for_a_parked_job():
+    from database.account_deletion_policy import blocked_deletion_wipe_can_retry
+
+    client = StrictFirestore()
+    plan_approval = approval(Blob())
+    manifest, _ = holds.shard_release_approval(UID, plan_approval)
+    key = ('account_deletions', UID)
+    client.rows[key] = {
+        'wipe_status': 'blocked_operational_hold',
+        'wipe_job_id': 'opaque-job',
+        'wipe_hold_had_approval': True,
+        'operational_hold_release_approval': manifest,
+    }
+    client.rows[('legal_hold_deletion_gates', UID)] = {
+        'schema_version': 'legal_hold_deletion_gate.v1',
+        'uid': UID,
+        'kind': 'account_deletion',
+        'token': 'operator-token',
+        'state': 'running',
+        'started_at': holds.datetime.now(holds.timezone.utc),
+    }
+    assert not blocked_deletion_wipe_can_retry(client.rows[key])
+    transaction = client.transaction()
+    operator.register_plan(transaction, client, UID, 'opaque-job', 'operator-token', plan_approval, request_retry=True)
+    assert blocked_deletion_wipe_can_retry(client.rows[key])
+    assert client.rows[key]['operational_hold_release_approval'] == manifest
+    assert not transaction.creates
+
+
+def test_new_reviewed_plan_replaces_stale_approval_for_parked_job():
+    from database.account_deletion_policy import blocked_deletion_wipe_can_retry
+
+    client = StrictFirestore()
+    previous_approval = approval(Blob())
+    previous_manifest, previous_shards = holds.shard_release_approval(UID, previous_approval)
+    key = ('account_deletions', UID)
+    client.rows[key] = {
+        'wipe_status': 'blocked_operational_hold',
+        'wipe_job_id': 'opaque-job',
+        'wipe_hold_had_approval': True,
+        'operational_hold_release_approval': previous_manifest,
+    }
+    for prefix, shard in previous_shards.items():
+        client.rows[('account_deletions', UID, holds.OPERATIONAL_HOLD_RELEASE_PLAN_SHARDS, prefix)] = shard
+    client.rows[('legal_hold_deletion_gates', UID)] = {
+        'schema_version': 'legal_hold_deletion_gate.v1',
+        'uid': UID,
+        'kind': 'account_deletion',
+        'token': 'operator-token',
+        'state': 'running',
+        'started_at': holds.datetime.now(holds.timezone.utc),
+    }
+
+    replacement_blob = Blob()
+    replacement_blob.generation = 456
+    replacement_blob.metageneration = 7
+    replacement_approval = approval(replacement_blob)
+    replacement_manifest, replacement_shards = holds.shard_release_approval(UID, replacement_approval)
+    transaction = client.transaction()
+    operator.register_plan(
+        transaction,
+        client,
+        UID,
+        'opaque-job',
+        'operator-token',
+        replacement_approval,
+    )
+
+    marker = client.rows[key]
+    assert marker['operational_hold_release_approval'] == replacement_manifest
+    assert marker['wipe_hold_retry_requested'] is True
+    assert blocked_deletion_wipe_can_retry(marker)
+    for prefix, shard in replacement_shards.items():
+        assert client.rows[('account_deletions', UID, holds.OPERATIONAL_HOLD_RELEASE_PLAN_SHARDS, prefix)] == shard
+    assert transaction.sets
+    assert transaction.updates[-1][1]['operational_hold_release_approval'] == replacement_manifest
 
 
 def test_registration_refuses_legal_hold_and_preserves_marker():

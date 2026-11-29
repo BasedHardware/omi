@@ -31,6 +31,10 @@ class EmptyFailureOutcome(Enum):
     BLOCKED = 'blocked'
     OWNER_MISMATCH = 'owner_mismatch'
     STALE = 'stale'
+    # The row's content version moved on while this attempt ran, so its empty
+    # output is not evidence about the current content. No strike is charged;
+    # the caller re-arms the row for the newer version.
+    SUPERSEDED = 'superseded'
     # The strike write itself could not land (expired transaction id or exhausted
     # contention). Nothing was recorded, so the caller must re-arm the row for a
     # bounded retry instead of failing the request.
@@ -60,12 +64,25 @@ def claim_from_snapshot(client: Any, uid: str, conversation_id: str, row: dict[s
     return True
 
 
-def record_empty_failure(client: Any, collection: str, document_id: str, owner: str, token: str) -> EmptyFailureOutcome:
+def record_empty_failure(
+    client: Any,
+    collection: str,
+    document_id: str,
+    owner: str,
+    token: str,
+    *,
+    expected_version: int | None = None,
+) -> EmptyFailureOutcome:
     """Cap empty-output retries and remove terminal debt atomically.
 
     Never touch structured content, including a summary committed before a
     lost acknowledgement. All reads precede writes, and both owner and task
     token must still match before this attempt can record a failure.
+
+    ``expected_version`` fences the strike to the content the callback actually
+    ran on: a sync append bumps ``version`` without rotating the task token, so
+    without this fence an empty output from older content would spend a strike
+    against newer content and could block a summary that would have succeeded.
     """
     outbox = client.collection(collection).document(document_id)
 
@@ -74,6 +91,8 @@ def record_empty_failure(client: Any, collection: str, document_id: str, owner: 
         old = outbox.get(transaction=transaction).to_dict() or {}
         if old.get('owner') != owner or old.get('task_token') != token or old.get('dormant'):
             return EmptyFailureOutcome.STALE
+        if expected_version is not None and old.get('version') != expected_version:
+            return EmptyFailureOutcome.SUPERSEDED
         reference = (
             client.collection('users').document(old['uid']).collection('conversations').document(old['conversation_id'])
         )
@@ -88,7 +107,24 @@ def record_empty_failure(client: Any, collection: str, document_id: str, owner: 
             return EmptyFailureOutcome.OWNER_MISMATCH
         failures = min(MAX_EMPTY_FAILURES, old.get('summary_empty_failures', 0) + 1)
         blocked = failures >= MAX_EMPTY_FAILURES
-        updates: dict[str, Any] = {'summary_empty_failures': failures, 'summary_empty_outcome': 'empty_output'}
+        updates: dict[str, Any] = {
+            'summary_empty_failures': failures,
+            'summary_empty_outcome': 'empty_output',
+            'summary_empty_version': old.get('version'),
+        }
+        first_week = old.get('first_week_summary')
+        conversation_updates: dict[str, Any] = {}
+        if isinstance(first_week, dict):
+            attempts = old.get('first_week_attempts')
+            attempts = attempts if type(attempts) is int and attempts > 0 else 0
+            updates.update(first_week_attempts=attempts + 1, first_week_last_class='attempt_failed')
+            conversation_updates.update(
+                first_week_summary=first_week,
+                first_week_attempts=attempts + 1,
+                first_week_last_class='attempt_failed',
+            )
+            if 'first_week_outcome' not in conversation:
+                conversation_updates['first_week_outcome'] = None
         if blocked:
             blocked_reason = (
                 EMPTY_LIFETIME_BLOCKED_REASON
@@ -96,8 +132,7 @@ def record_empty_failure(client: Any, collection: str, document_id: str, owner: 
                 else EMPTY_BLOCKED_REASON
             )
             if not enriched:
-                transaction.update(
-                    reference,
+                conversation_updates.update(
                     {
                         'summary_empty_failures': failures,
                         'summary_blocked_reason': blocked_reason,
@@ -111,6 +146,8 @@ def record_empty_failure(client: Any, collection: str, document_id: str, owner: 
                 summary_seen=enriched,
                 summary_blocked_reason=None if enriched else blocked_reason,
             )
+        if conversation_updates:
+            transaction.update(reference, conversation_updates)
         transaction.update(outbox, updates)
         return EmptyFailureOutcome.BLOCKED if blocked else EmptyFailureOutcome.RETRY
 
@@ -125,3 +162,58 @@ def record_empty_failure(client: Any, collection: str, document_id: str, owner: 
             raise
         logger.warning('event=summary_empty_failure outcome=unavailable reason=%s', firestore_failure_reason(error))
         return EmptyFailureOutcome.UNAVAILABLE
+
+
+def record_first_week_attempt_failure(
+    client: Any,
+    collection: str,
+    document_id: str,
+    owner: str,
+    token: str,
+    *,
+    expected_version: int | None = None,
+) -> bool:
+    """Persist a failed first-week generation attempt under the active lease fence."""
+    outbox = client.collection(collection).document(document_id)
+
+    @firestore.transactional
+    def commit(transaction: Any) -> bool:
+        old = outbox.get(transaction=transaction).to_dict() or {}
+        if old.get('owner') != owner or old.get('task_token') != token or old.get('dormant'):
+            return False
+        if expected_version is not None and old.get('version') != expected_version:
+            return False
+        first_week = old.get('first_week_summary')
+        if not isinstance(first_week, dict):
+            return False
+        uid = old.get('uid')
+        conversation_id = old.get('conversation_id')
+        if not isinstance(uid, str) or not uid or not isinstance(conversation_id, str) or not conversation_id:
+            return False
+        reference = client.collection('users').document(uid).collection('conversations').document(conversation_id)
+        conversation = reference.get(transaction=transaction).to_dict() or {}
+        if not python_owns_finalization(conversation):
+            return False
+        # A callback may have committed a usable summary and then lost its ack.
+        if conversation.get('summary_output_present') or conversation.get('summary_completed_at'):
+            return False
+        if conversation.get('summary_processing_owner') != owner:
+            return False
+        attempts = old.get('first_week_attempts')
+        attempts = attempts if type(attempts) is int and attempts > 0 else 0
+        next_attempts = attempts + 1
+        transaction.update(
+            outbox,
+            {'first_week_attempts': next_attempts, 'first_week_last_class': 'attempt_failed'},
+        )
+        conversation_updates: dict[str, Any] = {
+            'first_week_summary': first_week,
+            'first_week_attempts': next_attempts,
+            'first_week_last_class': 'attempt_failed',
+        }
+        if 'first_week_outcome' not in conversation:
+            conversation_updates['first_week_outcome'] = None
+        transaction.update(reference, conversation_updates)
+        return True
+
+    return bool(run_transactional(client, commit))
