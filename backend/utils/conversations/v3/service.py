@@ -68,7 +68,7 @@ from utils.conversations.v3 import (
     context,
 )
 from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
-from utils.conversations.v3 import live_tail
+from utils.conversations.v3 import live_tail, size_gate
 from utils.conversations.v3 import capture_device
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -737,37 +737,6 @@ async def _after_projection(
                 await _maybe_publish_live_title(uid, key, token, row)
 
 
-# A row the real-size gate widened is written only below these (Firestore: 1,048,487-byte property,
-# 1 MiB document), leaving room for later custody appends and retained fields.
-GATE_FIELD_LIMIT = 768 * 1024
-GATE_DOCUMENT_LIMIT = 900 * 1024
-
-
-def _gate_overflow(uid, windows, recordings, existing):
-    """Stretch keys of gate-widened windows whose fresh or unlocked row would not store under the limits.
-
-    Sizes the row about to be written (after ownership routing) with the commit's own codec. Locked rows
-    keep main's behaviour. Any failure to build or size counts as an overflow: the estimate's cuts are
-    then written.
-    """
-    failed = set()
-    for window in windows:
-        keys = window.get(planner.SIZE_GATE_FIELD)
-        if not keys or keys <= failed:
-            continue
-        prior = existing.get(window.get('existing_id'))
-        if prior is not None and not planner.is_unlocked(prior):
-            continue
-        try:
-            row = planner.build(uid, window, recordings, prior, allocated={})
-            field, document = store.stored_size(uid, row, prior)
-        except Exception:
-            field = document = GATE_DOCUMENT_LIMIT + 1
-        if field > GATE_FIELD_LIMIT or document > GATE_DOCUMENT_LIMIT:
-            failed |= keys
-    return frozenset(failed)
-
-
 async def _plan_projection(
     uid,
     groups,
@@ -833,7 +802,7 @@ async def _plan_projection(
             windows = planner.preserve_finished_windows(
                 proposed, immutable, recordings, protect_provisional=custom_timing, ownership=ownership
             )
-        overflow = await run_blocking(db_executor, _gate_overflow, uid, windows, recordings, immutable)
+        overflow = await run_blocking(db_executor, size_gate.overflow, uid, windows, recordings, immutable)
         if not overflow - ungated:
             break
         logger.info('event=v3_transcript_size_gate_fallback stretches=%d', len(overflow - ungated))

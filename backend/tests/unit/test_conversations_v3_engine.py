@@ -1118,8 +1118,8 @@ def custody_sources():
 
 @pytest.mark.asyncio
 async def test_gate_widened_row_that_would_not_store_is_written_with_main_cuts(monkeypatch, caplog):
-    from database import conversations_v3 as store
-    from utils.conversations.v3 import service, visibility
+    from database import conversations_v3_row_codec as row_codec
+    from utils.conversations.v3 import service, size_gate, visibility
     from utils.conversations.v3.outline import SILENCE
 
     monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
@@ -1135,7 +1135,7 @@ async def test_gate_widened_row_that_would_not_store_is_written_with_main_cuts(m
 
     (widened,) = fresh({})  # the probe of the whole window fits; ownership then routes the linked lines away
     assert len(widened['lines']) == 1024 and widened[planner.SIZE_GATE_FIELD]
-    assert store.stored_size('u', planner.build('u', widened, recordings))[0] > service.GATE_FIELD_LIMIT
+    assert row_codec.stored_size('u', planner.build('u', widened, recordings))[0] > size_gate.GATE_FIELD_LIMIT
     main = [ids([w['lines']])[0] for w in fresh(None)]
     assert len(main) > 1
 
@@ -1164,7 +1164,7 @@ async def test_gate_widened_row_that_would_not_store_is_written_with_main_cuts(m
     assert 'event=v3_transcript_size_gate_fallback' in caplog.text
     assert [[s['id'] for s in row['transcript_segments']] for row in rows if row['id'] != 'locked'] == main
     for row in rows:
-        field, document = store.stored_size('u', row, existing.get(row['id']))
+        field, document = row_codec.stored_size('u', row, existing.get(row['id']))
         assert field < FIELD_LIMIT and document < 1024 * 1024
 
 

@@ -27,7 +27,7 @@ CAP = timedelta(hours=2)
 TRANSCRIPT_BUDGET = 900 * 1024
 # A window the estimate would cut stays whole when its probed stored field is at most this. The probe is a
 # pre-routing estimate (custody routing can restore dropped evidence), so the reconcile pass also checks the
-# real row before it writes and falls back to the estimate's cuts (service._gate_overflow).
+# real row before it writes and falls back to the estimate's cuts (size_gate.overflow).
 REAL_SIZE_BUDGET = 384 * 1024
 # Real-size probes per stretch per planning pass, and the longest window probed; beyond either, main's cut.
 PROBE_LIMIT = 2

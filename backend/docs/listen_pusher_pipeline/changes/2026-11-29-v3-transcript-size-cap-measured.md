@@ -18,7 +18,7 @@ The probe sizes a pre-routing window, and ownership routing can restore evidence
 drop removed (a fresh subset grew from 363 KB to 953 KB in the review's custody case). So the gate is on
 only in the reconcile pass, which checks every gate-widened fresh or unlocked row before anything is
 built or written: the row is built after routing and sized with the commit's own codec
-(`conversations_v3.encode_row`, transcript inline). Over 768 KiB field or 900 KiB document, that stretch
+(`conversations_v3_row_codec.encode_row`, transcript inline). Over 768 KiB field or 900 KiB document, that stretch
 is planned again with exactly the estimate's cuts (`event=v3_transcript_size_gate_fallback`). Locked
 rows, atomic segments and backfill keep main's behaviour. `event=v3_transcript_size_cap_split` is logged
 only when a size cut or merge block actually happens; expect it to fall from about 1,300-1,470/day on

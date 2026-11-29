@@ -33,6 +33,7 @@ from database.transcript_pointer import (
     run_preloaded_transaction_with_contention_retry,
 )
 from database import conversations, conversations_v3_leases as leases
+from database.conversations_v3_row_codec import encode_row
 from database import conversations_v3_commit_cost as commit_cost
 from database import conversations_v3_collisions as collisions
 from database.conversations_v3_finish_predecessors import attach as attach_finish_predecessors
@@ -61,10 +62,9 @@ from config.conversations_v3 import (
     skip_unchanged_writes_enabled,
     stretch_cohesion_enabled,
 )
-from utils.conversations import speaker_grouping_storage, terminal_settled
+from utils.conversations import terminal_settled
 from utils.conversations.v3 import Conflict, UnlockedPage, metrics, policy, preview_wakes, request_log_trace_id
 from utils.observability.fallback import record_fallback
-from utils.open_loops.extraction import OPEN_LOOP_EXTRACTIONS_COMPRESSED_FIELD, OPEN_LOOP_EXTRACTIONS_FIELD
 
 logger = logging.getLogger(__name__)
 
@@ -1102,64 +1102,6 @@ BATCH_WRITE_BYTES = 8 * 1024 * 1024
 # Documents one transaction writes: its rows, every loaded source's claim update and the lease. Kept under
 # Firestore's 500-write commit cap now that a closure can hold hundreds of short windows.
 BATCH_MAX_WRITES = 450
-
-
-def encode_row(uid, row, prior=None, *, allow_offload=True):
-    """The stored document ``commit_projection`` writes for a planned row (``prior``: its stored copy)."""
-    clean = {k: v for k, v in row.items() if not k.startswith('_v3_') and k != 'updated_at'}
-    # A prior row carries its stored open-loop extractions as the protected blob (the read
-    # path never decodes them); the codec accepts only the decoded object.
-    blob = clean.pop(OPEN_LOOP_EXTRACTIONS_FIELD, None)
-    marker = clean.pop(OPEN_LOOP_EXTRACTIONS_COMPRESSED_FIELD, None)
-    level = clean.get('data_protection_level') or 'standard'
-    encoded = conversations._prepare_conversation_for_write(  # pyright: ignore[reportPrivateUsage] -- reuse the authoritative encryption codec
-        clean, uid, level, allow_offload=allow_offload
-    )
-    if blob:
-        prior_level = (prior or {}).get('data_protection_level') or 'standard'
-        if marker and prior_level == level:
-            encoded[OPEN_LOOP_EXTRACTIONS_FIELD] = blob
-            encoded[OPEN_LOOP_EXTRACTIONS_COMPRESSED_FIELD] = marker
-        else:
-            retained = conversations.decode_open_loop_extractions(uid, blob, bool(marker))
-            encoded.update(
-                conversations._prepare_conversation_for_write(  # pyright: ignore[reportPrivateUsage]
-                    {OPEN_LOOP_EXTRACTIONS_FIELD: retained}, uid, level
-                )
-            )
-    return home_visibility_index.stamp(encoded)
-
-
-def _firestore_bytes(value):
-    # Firestore's storage size: strings are UTF-8 + 1, numbers and timestamps 8, maps count their keys.
-    if value is None or isinstance(value, bool):
-        return 1
-    if isinstance(value, (int, float, datetime)):
-        return 8
-    if isinstance(value, bytes):
-        return len(value)
-    if isinstance(value, str):
-        return len(value.encode()) + 1
-    if isinstance(value, dict):
-        return sum(len(str(key).encode()) + 1 + _firestore_bytes(item) for key, item in value.items())
-    if isinstance(value, (list, tuple)):
-        return sum(map(_firestore_bytes, value))
-    return len(str(value).encode()) + 1
-
-
-# Document name, the 32-byte document overhead and fields the commit stamps afterwards.
-DOCUMENT_SLACK_BYTES = 4 * 1024
-
-
-def stored_size(uid, row, prior=None):
-    """(``transcript_segments`` bytes, upper document bytes) of ``row`` written by ``commit_projection``.
-
-    The commit's own codec with the transcript kept inline (an offload only shrinks it) and no fallback
-    telemetry (the commit reports its own). Sidecar ciphertext and expiries differ per encode by a few bytes.
-    """
-    with speaker_grouping_storage.quiet():
-        encoded = encode_row(uid, row, prior, allow_offload=False)
-    return _firestore_bytes(encoded.get('transcript_segments')), _firestore_bytes(encoded) + DOCUMENT_SLACK_BYTES
 
 
 def size_error(error):
