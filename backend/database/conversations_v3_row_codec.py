@@ -43,18 +43,23 @@ HARD_DOCUMENT_LIMIT = 1024 * 1024
 
 
 def staged_sizes(data, path):
-    """(largest property bytes, document bytes) of a payload exactly as a transaction stages it."""
-    from utils.firestore_document_size import estimate_firestore_document_bytes as size
+    """(largest field value bytes, document bytes) of a payload as Firestore stores it (storage-size rules)."""
+    from utils.firestore_document_size import estimate_firestore_document_bytes, estimate_firestore_value_bytes
 
-    largest = max((size({key: value}, None) for key, value in data.items()), default=0)
-    return largest, size(data, path)
+    largest = max((estimate_firestore_value_bytes(value) for value in data.values()), default=0)
+    return largest, estimate_firestore_document_bytes(data, path)
 
 
 def guard_staged(data, path):
-    """Refuse, before it is sent, a staged write Firestore would reject for size, the same way Firestore does."""
+    """Refuse, before it is sent, a staged write Firestore would reject for size, the same way Firestore does.
+
+    The error is Firestore's ``InvalidArgument`` with its document-size message, so the caller parks exactly as on a
+    real rejection, and it names the rejected document (``conversation_id``) for the one-seed size quarantine.
+    """
     from google.api_core.exceptions import InvalidArgument
 
     field, document = staged_sizes(data, path)
     if field > HARD_FIELD_LIMIT or document > HARD_DOCUMENT_LIMIT:
-        # The message Firestore uses, so the caller parks exactly as on a real rejection (store.size_error).
-        raise InvalidArgument(f'Document {path} exceeds the maximum allowed size ({field} B field, {document} B)')
+        error = InvalidArgument(f'Document {path} exceeds the maximum allowed size ({field} B field, {document} B)')
+        error.conversation_id = path.rsplit('/', 1)[-1]  # pyright: ignore[reportAttributeAccessIssue]
+        raise error

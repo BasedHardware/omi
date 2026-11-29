@@ -367,22 +367,29 @@ def _join_sitdown(lines: list, entries: list[dict[str, Any]]) -> list[dict[str, 
     return result
 
 
-def _keep_published(lines, entries, ownership):
-    """Outline entries with no topic start inside a published live card longer than main's budget.
+def _published_estimate(row):
+    # Main's estimate of what a stored row published: its own stored lines, whatever its sources say today.
+    return sum(_transcript_bytes({'segment': segment}) for segment in row.get('transcript_segments') or [])
 
-    A later outline may name a new topic anywhere; one that starts inside a stored, open card holding more than
-    ``MAIN_TRANSCRIPT_BUDGET`` (a card only the larger budget creates) would move its published speech to another
-    card. Such a topic becomes a section of the topic before it, so the card keeps its extent and claims and only
-    grows. Topics that start after its lines still cut, and smaller live cards keep main's topic cuts.
+
+def _keep_published(lines, entries, ownership, size_cap):
+    """Outline entries with no topic start inside a published live card larger than main's budget.
+
+    A later outline may name a new topic anywhere; one that starts inside a stored, open card whose published lines
+    exceed ``MAIN_TRANSCRIPT_BUDGET`` by main's estimate (a card only the larger budget creates) would move its
+    published speech to another card. Such a topic becomes a section of the topic before it, so the card keeps its
+    extent and claims and only grows. The card is classified by what it published, not by today's source revisions;
+    current ownership only locates it. Topics after its lines still cut; smaller live cards, and every card with the
+    size cap off, keep main's topic cuts.
     """
-    if ownership is None or len(entries) < 2:
+    if not size_cap or ownership is None or len(entries) < 2:
         return entries
     owners = [ownership.owner_of(line) for line in lines]
-    owned = {}
-    for line, owner in zip(lines, owners):
-        if owner is not None and is_unlocked(owner) and not owner.get('deleted'):
-            owned[owner['id']] = owned.get(owner['id'], 0) + _transcript_bytes(line)
-    protected = {rid for rid, size in owned.items() if size > MAIN_TRANSCRIPT_BUDGET}
+    protected = {
+        owner['id']
+        for owner in {id(o): o for o in owners if o is not None}.values()
+        if is_unlocked(owner) and not owner.get('deleted') and _published_estimate(owner) > MAIN_TRANSCRIPT_BUDGET
+    }
     result = []
     for entry in entries:
         index = entry['first_line'] - 1
@@ -407,7 +414,7 @@ def _cohesive_groups(
     for group, entries in zip(groups, outlines):
         if not entries:
             continue
-        entries = _keep_published(group['lines'], entries, ownership)
+        entries = _keep_published(group['lines'], entries, ownership, size_cap)
         manual = _cohesive_manual_group(group)
         cut_points = [entry['first_line'] - 1 for entry in entries]
         cut_points.extend(
@@ -493,7 +500,7 @@ def windows(
         native_tail = (
             group['lines'][-1] if group.get('native_manual_end') and not group.get('legacy_manual_end') else None
         )
-        entries = _keep_published(group['lines'], entries, ownership)
+        entries = _keep_published(group['lines'], entries, ownership, size_cap)
         if len(entries) > 1 and _cohesive_manual_group(group):
             entries = _as_sections(entries)
         for index, entry in enumerate(entries):

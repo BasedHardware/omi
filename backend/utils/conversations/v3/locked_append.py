@@ -37,10 +37,13 @@ def split(window, prior):
 
 
 def overflows(uid, row, prior):
-    """Whether the grown locked ``row`` would pass Firestore's hard limits or lose speaker evidence as the commit
-    writes it (a degraded encode is retried once). A failed encode is not an overflow: main's normal path."""
-    encoded, field, document, kept = size_check.prepare(uid, row, prior, quiet=True)
-    if encoded is None or (kept and size_check.storable(field, document)):
+    """Whether the grown locked ``row`` would pass Firestore's hard limits or lose speaker evidence to capacity as the
+    commit writes it. A codec that keeps failing (exception, encryption or authentication) is not an overflow: the
+    row takes main's normal append path, and the writer reports its own degradation."""
+    encoded, field, document, kept, failed = size_check.prepare(uid, row, prior)
+    if encoded is None or (not kept and failed):
+        return False
+    if kept and size_check.storable(field, document):
         return False
     logger.info(
         'event=v3_locked_late_append outcome=continuation field_bytes=%d doc_bytes=%d evidence_kept=%s',
@@ -49,6 +52,15 @@ def overflows(uid, row, prior):
         kept,
     )
     return True
+
+
+def as_locked(prior):
+    """``prior`` as the builder sees a locked row: its stored transcript and claims are retained, new lines appended."""
+    return {
+        **prior,
+        'status': 'completed' if prior.get('status') == 'in_progress' else prior.get('status'),
+        'v3_unlocked': False,
+    }
 
 
 def continuations(window, late):

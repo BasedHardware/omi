@@ -457,6 +457,9 @@ def size_error_document(error):
 
     Pure string checks on store's size marker (no store call): this runs on the event loop.
     """
+    named = getattr(error, 'conversation_id', None)  # a staged write the commit refused before sending it
+    if isinstance(named, str) and named:
+        return named
     text = str(error) if error is not None else ''
     match = _SIZE_ERROR_DOCUMENT.search(text) if store.DOCUMENT_TOO_LARGE in text else None
     return match.group(1) if match else None
@@ -863,6 +866,16 @@ async def _plan_projection(
             revoked_native = bool(prior and prior['id'] in revoked_native_ids)
             # A manual window that never produced notes may still be open by the natural clock.
             current_window = {**prior, 'status': 'in_progress'} if prior and revoked_native else prior
+            if prior and prior['id'] in frozen:
+                # A published row whose rebuild would pass a hard limit keeps its stored transcript and claims: it is
+                # built as a locked row over the lines it holds, so End and processing still run on it, and only its
+                # new speech moves, to bounded successors (v3/size_check, v3/locked_append).
+                held, late = locked_append.split(window, prior)
+                windows.extend(locked_append.continuations(window, late))
+                if not held:
+                    continue
+                window = {**window, 'lines': held}
+                current_window = locked_append.as_locked(prior)
             row = planner.build(
                 uid,
                 window,
@@ -871,11 +884,6 @@ async def _plan_projection(
                 allocated=allocated,
                 manual_end_home_visible=manual_end_home_visible_enabled(),
             )
-            if prior and prior['id'] in frozen:
-                # A published row whose rebuild would pass a hard limit stays exactly as stored, with its claims;
-                # only its new speech moves, to bounded successors (v3/size_check, v3/locked_append).
-                windows.extend(locked_append.continuations(window, locked_append.split(window, prior)[1]))
-                continue
             if prior and not planner.is_unlocked(prior) and not prior.get('deleted') and not revoked_native:
                 # A locked row that late speech would grow past Firestore's hard limits, or make lose speaker
                 # evidence, keeps what it published; the new speech goes to continuation rows (v3/locked_append).

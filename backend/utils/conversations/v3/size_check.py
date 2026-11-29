@@ -26,10 +26,10 @@ from database.conversations_v3_row_codec import (
     HARD_DOCUMENT_LIMIT,
     HARD_FIELD_LIMIT,
     encode_row,
+    staged_sizes,
 )
 from utils.conversations import speaker_grouping_storage, terminal_settled
 from utils.conversations.v3 import planner
-from utils.firestore_document_size import estimate_firestore_document_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -42,12 +42,15 @@ ATTEMPTS = 5
 
 
 def sizes(uid, row, prior):
-    """(encoded document, ``transcript_segments`` bytes, document bytes) of ``row`` as the commit writes it: the
-    commit codec, plus the settle stamp ``commit_projection`` adds to a row it moves onto completed."""
+    """(encoded document, largest field value bytes, document bytes) of ``row`` as the commit stages it: the commit
+    codec, then the settle stamp ``commit_projection`` adds (as configured for ``uid``), measured by Firestore's
+    storage-size rules (``staged_sizes``, the same measure as the commit's own guard)."""
     encoded = encode_row(uid, row, prior, allow_offload=False)
-    field = estimate_firestore_document_bytes({'transcript_segments': encoded.get('transcript_segments')}, None)
-    staged = terminal_settled.stamp(prior or {}, dict(encoded), now=datetime.now(timezone.utc), enabled=True)
-    return encoded, field, estimate_firestore_document_bytes(staged, f"users/{uid}/conversations/{row['id']}")
+    staged = terminal_settled.stamp(
+        prior or {}, dict(encoded), now=datetime.now(timezone.utc), enabled=terminal_settled.serving(uid)
+    )
+    field, document = staged_sizes(staged, f"users/{uid}/conversations/{row['id']}")
+    return encoded, field, document
 
 
 def fits(field, document):
@@ -85,23 +88,24 @@ def evidence_kept(uid, row, encoded):
     )
 
 
-def prepare(uid, row, prior, *, quiet=False):
-    """(encoded, field bytes, document bytes, evidence kept) of ``row``; a degraded encode is retried once.
+def prepare(uid, row, prior):
+    """(encoded, field bytes, document bytes, evidence kept, codec failed) of ``row``, encoded quietly (a candidate
+    is not a write: the writer reports its own degradation for the payload it stores).
 
-    ``encoded`` is None when the codec fails. The caller caches ``encoded`` only when it is storable and kept.
+    An encode exception or a degraded result (a placement missing from the bytes) is retried once. ``codec failed``
+    tells a codec error (exception, encryption or authentication failure) from an intentional capacity drop, which
+    is deterministic. ``encoded`` is None when the codec raised twice.
     """
-    result = None, -1, -1, False
+    result = None, -1, -1, False, True
     for _ in range(2):
-        try:
-            if quiet:
-                with speaker_grouping_storage.quiet():
-                    encoded, field, document = sizes(uid, row, prior)
-            else:
+        with speaker_grouping_storage.quiet() as failures:
+            try:
                 encoded, field, document = sizes(uid, row, prior)
-        except Exception:
-            return None, -1, -1, False
-        result = encoded, field, document, evidence_kept(uid, row, encoded)
-        if result[3]:
+            except Exception:
+                continue
+            kept = evidence_kept(uid, row, encoded)
+        result = encoded, field, document, kept, bool(failures)
+        if kept:
             return result
     return result
 
@@ -117,11 +121,14 @@ def check(uid, rows, existing):
         if row.get('deleted'):
             continue
         prior = existing.get(row['id'])
-        encoded, field, document, kept = prepare(uid, row, prior)
+        encoded, field, document, kept, failed = prepare(uid, row, prior)
         if encoded is not None and kept and storable(field, document):
             row[CHECKED_ENCODING] = encoded
         locked = prior is not None and not planner.is_unlocked(prior)
-        if not locked and (encoded is None or not kept or not fits(field, document)):
+        # A codec that keeps failing is left to the normal writer (main's path); only a capacity loss or a size
+        # past the soft limits replans the stretch.
+        lost = encoded is not None and not kept and not failed
+        if not locked and (lost or (encoded is not None and not fits(field, document))):
             logger.info(
                 'event=v3_transcript_size_check outcome=fallback field_bytes=%d doc_bytes=%d evidence_kept=%s',
                 max(field, 0),

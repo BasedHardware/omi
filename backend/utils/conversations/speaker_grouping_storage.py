@@ -31,16 +31,29 @@ PREDICTION_TTL_SECONDS = 30 * 24 * 60 * 60
 
 
 _QUIET: ContextVar[bool] = ContextVar('speaker_grouping_quiet', default=False)
+_FAILURES: ContextVar[list[str] | None] = ContextVar('speaker_grouping_failures', default=None)
 
 
 @contextmanager
 def quiet():
-    """The writer's behaviour without its fallback telemetry: a measure of copies that are never stored."""
-    token = _QUIET.set(True)
+    """The writer's behaviour without its fallback telemetry: a measure of copies that are never stored.
+
+    Yields a list that receives one entry per codec failure (an encryption or authentication error, as opposed to
+    an intentional capacity drop) while quiet; the writer behaves exactly as it does outside.
+    """
+    failures: list[str] = []
+    token, recorded = _QUIET.set(True), _FAILURES.set(failures)
     try:
-        yield
+        yield failures
     finally:
+        _FAILURES.reset(recorded)
         _QUIET.reset(token)
+
+
+def _codec_failed(kind: str) -> None:
+    failures = _FAILURES.get()
+    if failures is not None:
+        failures.append(kind)
 
 
 def _unavailable(outcome: str) -> None:
@@ -141,6 +154,7 @@ def _protect_timing_markers(pending, uid: str) -> None:
             marker['segments'][segment['id']] = {'id': provider['id'], 'provider': provider['provider']}
             budget += size
         except Exception:
+            _codec_failed('timing')
             continue  # Transcript survives; unauthenticated provenance cannot choose a store.
     total = 0
     decoded_bytes = 0
@@ -153,6 +167,8 @@ def _protect_timing_markers(pending, uid: str) -> None:
             if size > MAX_BYTES or decoded_bytes + size > MAX_TIMING_TOTAL_BYTES:
                 continue
             encrypted: Any = encryption.encrypt(payload, uid)
+            if not isinstance(encrypted, str) or encrypted == payload:
+                _codec_failed('timing')
             if (
                 isinstance(encrypted, str)
                 and encrypted != payload
@@ -163,6 +179,7 @@ def _protect_timing_markers(pending, uid: str) -> None:
                 total += len(encrypted)
                 decoded_bytes += size
         except Exception:
+            _codec_failed('timing')
             continue
 
 
@@ -218,16 +235,18 @@ def protect_segments(segments: list[Any], uid: str) -> None:
             (segment, encryption.encrypt(payload, uid) if payload else existing)
             for segment, payload, existing in serialized
         ]
-        if (
-            any(not isinstance(value, str) for _, value in encrypted)
-            or sum(len(value) for _, value in encrypted) > MAX_ENCODED_BYTES
-        ):
+        if any(not isinstance(value, str) for _, value in encrypted):
+            _codec_failed('sidecar')
+            raise ValueError('capacity')
+        if sum(len(value) for _, value in encrypted) > MAX_ENCODED_BYTES:
             raise ValueError('capacity')
         if any(value == payload for (_, payload, _), (_, value) in zip(serialized, encrypted) if payload):
             raise ValueError('encryption')
         for segment, value in encrypted:
             segment[FIELD] = value
-    except Exception:
+    except Exception as error:
+        if not (isinstance(error, ValueError) and str(error) == 'capacity'):
+            _codec_failed('sidecar')
         _unavailable('evidence_dropped')
         _protect_timing_markers(pending, uid)
 

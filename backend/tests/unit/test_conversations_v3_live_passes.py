@@ -1524,3 +1524,127 @@ async def test_reoutline_at_end_keeps_a_published_live_card(strict, monkeypatch,
     put_recording(strict, segments, status='completed', landed=landed)
     assert await run(strict, monkeypatch, landed + timedelta(minutes=10), outline_entries=split) == 'committed'
     assert visible(strict)[card] == lines
+
+
+@pytest.mark.asyncio
+async def test_frozen_card_still_settles_at_end(strict, monkeypatch):
+    """Round-9 review: after the revision froze the open card, the sources end and are re-armed with no new lines.
+    The card keeps its stored lines and claims, and still moves to processing with its notes owed, as main moves
+    its live tail; no source is left owing nothing while the card stays open."""
+    scaled_budgets(monkeypatch)
+    size_guard(monkeypatch, factor=10)
+    a, b = entropy_lines('a', 25, 28, 1), entropy_lines('b', 25, 28, 2)
+    at_b = T0 + timedelta(seconds=a[-1]['end'] + 5)
+    landed = at_b + timedelta(seconds=b[-1]['end'])
+    put_source(strict, 'r', T0, a, status='in_progress', landed=landed)
+    put_source(strict, 'r2', at_b, b, status='in_progress', landed=landed)
+    assert await run(strict, monkeypatch, landed + timedelta(seconds=30)) == 'committed'
+    (card,) = derived(strict)
+    published = [(s['id'], s['text']) for s in decoded(card)]
+    revised = {'r': entropy_lines('a', 25, 61, 3), 'r2': entropy_lines('b', 25, 61, 4)}
+    for status, when in (('in_progress', timedelta(minutes=1)), ('completed', timedelta(minutes=2))):
+        for rid, lines in revised.items():
+            put_source(strict, rid, strict.rows[path(rid)]['started_at'], lines, status=status, landed=landed + when)
+            strict.rows[path(rid)]['v3_pending'] = True  # re-armed, no new lines on the second pass
+        claims = deepcopy(strict.rows[path('r')]['claims'])
+        assert (
+            await run(
+                strict, monkeypatch, landed + when + timedelta(minutes=10 if status == 'completed' else 0, seconds=30)
+            )
+            == 'committed'
+        )
+        kept = next(row for row in derived(strict) if row['id'] == card['id'])
+        assert [(s['id'], s['text']) for s in decoded(kept)] == published
+        assert all(claim in strict.rows[path('r')]['claims'] for claim in claims)
+    assert kept['status'] != 'in_progress' and kept.get('v3_process_pending') is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', ['published_small_revised_large', 'published_large_revised_small', 'size_cap_off'])
+async def test_reoutline_protection_follows_what_the_card_published(strict, monkeypatch, case):
+    """Round-9 review: protection is decided by the card's stored lines, not today's source revisions. A card
+    published under main's budget re-outlines as on main even when its sources grow past it; one published past it
+    keeps its extent even when its sources shrink; with the size cap off, main's topic cut always applies."""
+    from tests.unit.test_conversations_v3_engine import dinner_segments
+
+    scaled_budgets(monkeypatch)
+    monkeypatch.setenv('CONVERSATIONS_V3_STRETCH_COHESION', 'off')
+    if case == 'size_cap_off':
+        monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'off')
+    segments = dinner_segments(lines=40 if case == 'published_small_revised_large' else 70)
+    landed = T0 + timedelta(seconds=segments[-1]['end'])
+    put_recording(strict, segments, status='in_progress', landed=landed)
+    assert await run(strict, monkeypatch, landed + timedelta(seconds=30)) == 'committed'
+    ((card, lines),) = visible(strict).items()
+    revised = deepcopy(segments)
+    for segment in revised:
+        segment['text'] = (
+            ' '.join([segment['text']] * 4) if case == 'published_small_revised_large' else segment['text'][:12]
+        )
+    topic = {'kind': 'conversation', 'line': '', 'sections': []}
+    half = len(lines) // 2 + 1
+    split = [
+        {'first_line': 1, 'title': 'Talk', 'people': ['Ana'], **topic},
+        {'first_line': half, 'title': 'New', 'people': ['Bo'], **topic},
+    ]
+    put_recording(strict, revised, status='completed', landed=landed)
+    assert await run(strict, monkeypatch, landed + timedelta(minutes=10), outline_entries=split) == 'committed'
+    after = visible(strict)
+    if case == 'published_large_revised_small':
+        assert after == {card: lines}
+    else:
+        assert after[card] == lines[: half - 1] and len(after) == 2  # the topic cut applies, as on main
+
+
+@pytest.mark.asyncio
+async def test_a_probe_only_codec_failure_keeps_main_append(strict, monkeypatch, caplog):
+    """Round-9 review: sidecar encryption fails only while the late-append probe encodes. That is a codec error, not
+    capacity: the storable late speech appends to the locked card exactly as on main (712, not 702 + 10)."""
+    from types import SimpleNamespace
+
+    from tests.unit.test_conversations_v3_engine import dinner_segments
+    from utils.conversations import speaker_grouping_storage
+    from utils.conversations.v3 import locked_append
+
+    scaled_budgets(monkeypatch)
+    first = dinner_segments(lines=70, minutes=30)
+    last = T0 + timedelta(seconds=first[-1]['end'])
+    put_recording(strict, first, status='completed', landed=last)
+    assert await run(strict, monkeypatch, last + timedelta(minutes=10)) == 'committed'
+    (card,) = derived(strict)
+    strict.rows[path(card['id'])].update({service.planner.CUT_FIELD: last + timedelta(seconds=280), 'manual_end': True})
+    real = speaker_grouping_storage.encryption
+    failing = [False]
+
+    def encrypt(payload, uid):
+        if failing[0]:
+            raise RuntimeError('transient')
+        return real.encrypt(payload, uid)
+
+    monkeypatch.setattr(speaker_grouping_storage, 'encryption', SimpleNamespace(encrypt=encrypt, decrypt=real.decrypt))
+    overflows = locked_append.overflows
+
+    def probe_fails(*args):
+        failing[0] = True
+        try:
+            return overflows(*args)
+        finally:
+            failing[0] = False
+
+    monkeypatch.setattr(locked_append, 'overflows', probe_fails)
+    late = dinner_segments(lines=10, minutes=1)
+    for index, segment in enumerate(late):
+        segment.update(id=f'late-{index}', start=2.0 + 20 * index, end=2.0 + 20 * index + 15)
+    put_source(
+        strict,
+        'r2',
+        last + timedelta(seconds=1),
+        late,
+        status='completed',
+        landed=last + timedelta(minutes=20),
+        level='standard',
+    )
+    with caplog.at_level('INFO'):
+        assert await run(strict, monkeypatch, last + timedelta(minutes=30)) == 'committed'
+    assert [len(decoded(row)) for row in derived(strict)] == [80]
+    assert 'v3_locked_late_append' not in caplog.text

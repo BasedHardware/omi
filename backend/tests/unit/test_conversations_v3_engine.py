@@ -1307,6 +1307,8 @@ async def test_evidence_only_sidecars_keep_falls_back_to_main_cuts(monkeypatch, 
         rows = await plan_rows(monkeypatch, groups, {'a': first, 'b': second})
     main = await main_rows(monkeypatch, groups, {'a': first, 'b': second})
     assert 'evidence_kept=False' in caplog.text
+    # Rejected candidates are encoded quietly: no speaker-grouping fallback telemetry, as on main.
+    assert 'from=speaker_grouping' not in caplog.text and 'outcome=evidence_dropped' not in caplog.text
     assert row_ids(rows) == row_ids(main)
     found = placements(rows)
     assert len(found) == 48 and all(value[0] == 'soniox' for value in found.values())
@@ -1353,6 +1355,26 @@ async def test_sidecar_failure_during_the_check_is_never_cached(monkeypatch, fai
     assert (CHECKED_ENCODING in row) is (failures == 1)
     found = placements([row])  # the carried bytes, or the commit's own encode when nothing was cached
     assert len(found) == 8 and all(value[1] is not None for value in found.values())
+
+
+def test_staged_sizes_measure_field_values_exactly_and_name_the_rejected_row():
+    """Round-9 review: Firestore bounds a field's value (storage size), not a one-field document. A source-shaped
+    update with a 1,048,257 B value in a 1,048,452 B document stores; one past 1,048,487 B is refused before it is
+    sent, with Firestore's size message and the rejected row's id for the one-seed size quarantine."""
+    from database import conversations_v3 as store
+    from database.conversations_v3_row_codec import HARD_FIELD_LIMIT, guard_staged, staged_sizes
+    from utils.conversations.v3 import service
+
+    path = 'users/u/conversations/rec-1'
+    near = {'transcript_segments': 'x' * 1_048_256, 'v3_pending': True}
+    field, document = staged_sizes(near, path)
+    assert field == 1_048_257 and document <= 1024 * 1024
+    guard_staged(near, path)  # stores
+    over = {**near, 'transcript_segments': 'x' * HARD_FIELD_LIMIT}
+    with pytest.raises(Exception) as rejected:
+        guard_staged(over, path)
+    assert store.size_error(rejected.value) == 'document'
+    assert service.size_error_document(rejected.value) == 'rec-1'
 
 
 @pytest.mark.asyncio
