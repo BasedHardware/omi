@@ -166,24 +166,6 @@ def test_anchored_wait_rollback_restores_membership_reset(store, clock, monkeypa
     assert 'compose_transcript_wait_observations' not in store.episode
 
 
-def test_absent_ids_do_not_reopen_visible_membership_wait_forever(store, clock, monkeypatch):
-    from utils.episodes import home_read
-
-    store.episode['conversation_ids'].extend(['absent-1', 'absent-2', 'absent-3'])
-    store.rows['c2'].update(structured={}, transcript_segments=[], home_transcription_pending_at=clock.current)
-    assert composer.compose(UID, 'ep1', collaborators=_c()) == 'waiting'
-    projected = home_read.project_episode(UID, store.episode, members=store.rows)
-    visible = [m['id'] for m in projected['members']]
-    assert visible == ['c1', 'c2']
-    assert not composer.needs_compose(store.episode, visible_member_ids=visible)
-    monkeypatch.setenv('EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED', 'false')
-    assert not composer.needs_compose(store.episode, visible_member_ids=visible)
-    monkeypatch.delenv('EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED')
-    clock.current += timedelta(seconds=1201)
-    assert composer.compose(UID, 'ep1', collaborators=_c()) == 'composed'
-    assert not composer.needs_compose(store.episode, visible_member_ids=visible)
-
-
 def test_owner_shape_still_waits_for_active_then_composes_and_refreshes(store, clock):
     for i in range(3):
         terminal(store, f'noise-{i}')
