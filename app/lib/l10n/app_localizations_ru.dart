@@ -15995,4 +15995,7 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'Копии разговоров, которые у вас уже есть. Они остаются на этом телефоне, пока сервер не подтвердит, что ничего не пропало, а затем удаляются сами.';
+
+  @override
+  String get cancelCheckMyOmi => 'Проверить мой Omi';
 }

@@ -15978,4 +15978,7 @@ class AppLocalizationsBe extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'Копіі размоў, якія ў вас ужо ёсць. Яны застаюцца на гэтым тэлефоне, пакуль сервер не пацвердзіць, што нічога не страчана, а затым выдаляюцца самі.';
+
+  @override
+  String get cancelCheckMyOmi => 'Праверыць мой Omi';
 }

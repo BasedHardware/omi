@@ -2922,6 +2922,29 @@ final class SubscriptionCancelAbandoned extends RegisteredEvent {
   Map<String, Object> get properties => {"step": step, "reason": reason.wireName};
 }
 
+enum SubscriptionCancelHelpTappedReason {
+  tooExpensive("too_expensive"),
+  notUsingEnough("not_using_enough"),
+  missingFeatures("missing_features"),
+  audioQuality("audio_quality"),
+  batteryDrain("battery_drain"),
+  foundAlternative("found_alternative"),
+  other("other"),
+  none("none"),
+  unknown("unknown");
+  const SubscriptionCancelHelpTappedReason(this.wireName);
+  final String wireName;
+}
+
+final class SubscriptionCancelHelpTapped extends RegisteredEvent {
+  const SubscriptionCancelHelpTapped({required this.reason});
+  final SubscriptionCancelHelpTappedReason reason;
+  @override
+  String get wireName => "Subscription Cancel Help Tapped";
+  @override
+  Map<String, Object> get properties => {"reason": reason.wireName};
+}
+
 enum SubscriptionYearlySwitchShownSurface {
   home("home"),
   plans("plans");

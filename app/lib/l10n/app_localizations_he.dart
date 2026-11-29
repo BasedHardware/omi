@@ -15827,4 +15827,7 @@ class AppLocalizationsHe extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'עותקים של שיחות שכבר יש לך. הם נשארים בטלפון הזה עד שהשרת מאשר שלא חסר כלום, ואז נמחקים מעצמם.';
+
+  @override
+  String get cancelCheckMyOmi => 'בדיקת ה-Omi שלי';
 }

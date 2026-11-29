@@ -16022,4 +16022,7 @@ class AppLocalizationsCa extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'Còpies de converses que ja teniu. Es queden en aquest telèfon fins que el servidor confirmi que no falta res, i llavors s\'esborren soles.';
+
+  @override
+  String get cancelCheckMyOmi => 'Comprova el meu Omi';
 }

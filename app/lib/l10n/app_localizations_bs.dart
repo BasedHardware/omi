@@ -15968,4 +15968,7 @@ class AppLocalizationsBs extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'Kopije razgovora koje već imate. Ostaju na ovom telefonu dok server ne potvrdi da ništa ne nedostaje, a zatim se same očiste.';
+
+  @override
+  String get cancelCheckMyOmi => 'Provjeri moj Omi';
 }
