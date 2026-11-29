@@ -1,22 +1,27 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/settings/widgets/cancel_subscription_sheet.dart';
+import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
+import '../helpers/sfpro_font_fixtures.dart';
 import '../spine/c7_registry_test.dart' show RecordingAdapter;
 
-// Check My Omi on the cancel feedback step: only for the two reasons a device check can fix,
-// opens the device page, comes back with the typed text, and never adds a step to cancelling.
+// Check My Omi on the cancel feedback step: only for the two reasons a device check can fix and only
+// with a connected or remembered Omi; opens the device page, comes back with the typed text, and never
+// adds a step to cancelling.
 
 class _Usage extends UsageProvider {
   _Usage() : super(deviceTimeZone: () async => 'UTC');
@@ -25,31 +30,60 @@ class _Usage extends UsageProvider {
   Future<void> fetchSubscription({bool fresh = false}) async {}
 }
 
+/// Only what the gate reads; the real provider needs the BLE service stack.
+class _FakeDevice extends ChangeNotifier implements DeviceProvider {
+  _FakeDevice({this.connectedDevice, this.pairedDevice});
+  @override
+  BtDevice? connectedDevice;
+  @override
+  BtDevice? pairedDevice;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+final _omi = BtDevice(name: 'Omi', id: 'AA:BB', type: DeviceType.omi, rssi: 0);
+final _plaud = BtDevice(name: 'Plaud', id: 'CC:DD', type: DeviceType.plaud, rssi: 0);
+final _forgotten = BtDevice(name: '', id: '', type: DeviceType.omi, rssi: 0);
+
 const _devicePageText = 'device page';
 final _link = find.byKey(const ValueKey('cancel_check_my_omi'));
 
 Finder _button(String label) => find.widgetWithText(OmiButton, label);
 
-Future<AppLocalizations> _pumpFlow(WidgetTester tester, {double textScale = 1.0}) async {
-  tester.view.physicalSize = const Size(402, 874);
+/// [saved] is the pairing the app persisted; [device] the provider, null when not mounted yet.
+Future<AppLocalizations> _pumpFlow(
+  WidgetTester tester, {
+  double textScale = 1.0,
+  BtDevice? saved,
+  bool savedOmi = true,
+  DeviceProvider? device,
+  Size size = const Size(402, 874),
+  FakeViewPadding padding = const FakeViewPadding(top: 62, bottom: 34),
+  double keyboard = 0,
+  Locale locale = const Locale('en'),
+}) async {
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
-  tester.view.padding = const FakeViewPadding(top: 62, bottom: 34);
+  tester.view.padding = padding;
+  tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
   tester.platformDispatcher.textScaleFactorTestValue = textScale;
   addTearDown(tester.view.reset);
   addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-  await tester.pumpWidget(ChangeNotifierProvider<UsageProvider>.value(
-    value: _Usage(),
-    child: MaterialApp(
-      locale: const Locale('en'),
-      localizationsDelegates: AppLocalizations.localizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      theme: buildOmiTheme(brightness: Brightness.light),
-      home: CancelSubscriptionFlow(
-        loadOffer: () async => null,
-        devicePage: () => const Scaffold(appBar: _DeviceBar(), body: Text(_devicePageText)),
-      ),
+  final pairing = saved ?? (savedOmi ? _omi : null);
+  if (pairing != null) SharedPreferencesUtil().btDevice = pairing;
+  Widget app = MaterialApp(
+    locale: locale,
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    theme: buildOmiTheme(brightness: Brightness.light),
+    home: CancelSubscriptionFlow(
+      loadOffer: () async => null,
+      devicePage: () => const Scaffold(appBar: _DeviceBar(), body: Text(_devicePageText)),
     ),
-  ));
+  );
+  if (device != null) app = ChangeNotifierProvider<DeviceProvider>.value(value: device, child: app);
+  await tester.pumpWidget(ChangeNotifierProvider<UsageProvider>.value(value: _Usage(), child: app));
   await tester.pumpAndSettle();
   return AppLocalizations.of(tester.element(find.byType(CancelSubscriptionFlow)));
 }
@@ -72,8 +106,28 @@ Future<void> _pickReason(WidgetTester tester, String label, AppLocalizations l10
   await tester.pumpAndSettle();
 }
 
+/// Real SF Pro metrics (as on iPhone) instead of the square test glyphs, so wrapping and heights at
+/// the largest text size are the ones readers get. Fonts load per test isolate: this file only.
+Future<void> _loadSfPro() async {
+  for (final family in [
+    '.SF UI Text',
+    '.SF Pro Text',
+    'SF Pro Display',
+    'CupertinoSystemText',
+    'FlutterTest',
+    'Roboto'
+  ]) {
+    final loader = FontLoader(family);
+    for (final weight in ['REGULAR', 'MEDIUM', 'BOLD']) {
+      loader.addFont(sfProFont('SFPRODISPLAY$weight.OTF'));
+    }
+    await loader.load();
+  }
+}
+
 void main() {
   late RecordingAdapter analytics;
+  setUpAll(_loadSfPro);
   setUp(() async {
     AnalyticsManager.resetForTesting();
     SharedPreferences.setMockInitialValues({});
@@ -157,9 +211,7 @@ void main() {
 
     expect(_button(l10n.continueButton).hitTestable(), findsOneWidget);
     expect(_button(l10n.skipForNow).hitTestable(), findsOneWidget);
-    // The test font draws every glyph as a square, so only the wrapping labels are checked here; the
-    // simulator shot at the largest size covers Continue with the real font.
-    for (final label in [l10n.skipForNow, l10n.cancelCheckMyOmi]) {
+    for (final label in [l10n.continueButton, l10n.skipForNow, l10n.cancelCheckMyOmi]) {
       final text = find.descendant(of: find.byType(OmiButton), matching: find.text(label));
       expect(tester.renderObject<RenderParagraph>(text).didExceedMaxLines, isFalse, reason: '$label is cut off');
     }
@@ -168,4 +220,98 @@ void main() {
     expect(_link.hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  group('device gate', () {
+    Future<void> expectLink(WidgetTester tester, bool shows,
+        {DeviceProvider? device, bool savedOmi = false, BtDevice? saved}) async {
+      for (final key in withLink) {
+        final l10n = await _pumpFlow(tester, device: device, savedOmi: savedOmi, saved: saved);
+        await _pickReason(tester, reasons[key]!(l10n), l10n);
+        expect(_link, shows ? findsOneWidget : findsNothing, reason: key);
+        await tester.pumpWidget(const SizedBox());
+      }
+    }
+
+    testWidgets('no device: no link, Skip For Now reaches the confirm step in one tap', (tester) async {
+      await expectLink(tester, false, savedOmi: false);
+      final l10n = await _pumpFlow(tester, savedOmi: false);
+      await _pickReason(tester, l10n.cancelReasonAudioQuality, l10n);
+      expect(_link, findsNothing);
+      await tester.tap(_button(l10n.skipForNow));
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.keepSubscription), findsOneWidget);
+    });
+
+    testWidgets('forgotten device: no link', (tester) async {
+      await expectLink(tester, false, saved: _forgotten, device: _FakeDevice(pairedDevice: _forgotten));
+    });
+
+    testWidgets('a remembered device that is not an Omi: no link', (tester) async {
+      await expectLink(tester, false, saved: _plaud, device: _FakeDevice(pairedDevice: _plaud));
+    });
+
+    testWidgets('saved Omi before the device provider hydrates it: link shows', (tester) async {
+      await expectLink(tester, true, savedOmi: true, device: _FakeDevice());
+    });
+
+    testWidgets('remembered Omi, disconnected: link shows', (tester) async {
+      await expectLink(tester, true, device: _FakeDevice(pairedDevice: _omi));
+    });
+
+    testWidgets('connected Omi: link shows', (tester) async {
+      await expectLink(tester, true, device: _FakeDevice(connectedDevice: _omi));
+    });
+  });
+
+  // Largest text, keyboard open, a wrapping locale on small phones: the pinned footer would leave no room
+  // for the field, so the whole step scrolls; the field and both actions stay readable and tappable.
+  for (final c in [
+    (size: const Size(320, 568), locale: const Locale('de'), keyboard: 270.0),
+    (size: const Size(320, 568), locale: const Locale('fr'), keyboard: 270.0),
+    (size: const Size(320, 568), locale: const Locale('en'), keyboard: 260.0),
+    (size: const Size(375, 667), locale: const Locale('fr'), keyboard: 300.0),
+    (size: const Size(375, 667), locale: const Locale('de'), keyboard: 300.0),
+  ]) {
+    testWidgets(
+        'largest text + keyboard ${c.size.width.toInt()}x${c.size.height.toInt()} ${c.locale}: field and '
+        'actions stay usable', (tester) async {
+      final l10n = await _pumpFlow(tester,
+          textScale: 53 / 17,
+          size: c.size,
+          padding: const FakeViewPadding(top: 20),
+          keyboard: c.keyboard,
+          locale: c.locale);
+      await _pickReason(tester, l10n.cancelReasonNotUsing, l10n);
+      expect(tester.takeException(), isNull, reason: 'layout overflow');
+      final visibleBottom = c.size.height - c.keyboard;
+
+      final field = find.byType(TextField);
+      await tester.ensureVisible(field);
+      await tester.pumpAndSettle();
+      final fieldRect = tester.getRect(field);
+      expect(fieldRect.top, lessThan(visibleBottom - 40), reason: 'field not visible above the keyboard');
+      expect(fieldRect.bottom, greaterThan(kToolbarHeight + 20 + 40), reason: 'field scrolled under the app bar');
+
+      for (final label in [l10n.continueButton, l10n.skipForNow, l10n.cancelCheckMyOmi]) {
+        final button = _button(label);
+        await tester.ensureVisible(button);
+        await tester.pumpAndSettle();
+        final r = tester.getRect(button);
+        expect(r.top, greaterThanOrEqualTo(kToolbarHeight + 20), reason: '$label under the app bar');
+        expect(r.bottom, lessThanOrEqualTo(visibleBottom), reason: '$label under the keyboard');
+        expect(button.hitTestable(), findsOneWidget, reason: label);
+      }
+      final skip = find.descendant(of: find.byType(OmiButton), matching: find.text(l10n.skipForNow));
+      expect(tester.renderObject<RenderParagraph>(skip).didExceedMaxLines, isFalse);
+
+      await tester.ensureVisible(_button(l10n.skipForNow));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.tap(_button(l10n.skipForNow));
+      // The pushed confirm step takes focus from the field, so the keyboard closes.
+      tester.view.viewInsets = FakeViewPadding.zero;
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.justAMoment), findsOneWidget);
+    });
+  }
 }

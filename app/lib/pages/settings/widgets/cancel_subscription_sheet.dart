@@ -5,9 +5,12 @@ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/backend/http/api/payment.dart' as payment_api;
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/gen/payments_wire.g.dart' as wire;
 import 'package:omi/pages/settings/device_settings.dart';
 import 'package:omi/pages/settings/widgets/leave_flow_widgets.dart';
+import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -140,6 +143,16 @@ class _CancelSubscriptionFlowState extends State<CancelSubscriptionFlow> {
 /// Reasons a device check might fix; only these offer Check My Omi on the feedback step.
 const _deviceCheckReasons = {'not_using_enough', 'audio_quality'};
 
+/// A connected Omi, or one the app remembers (the saved pairing counts before the provider hydrates
+/// it), as the quiet payer row checks. Without one, Device Settings has nothing to check.
+bool _hasOmi(DeviceProvider? device) {
+  final connected = device?.connectedDevice;
+  if (connected != null) return connected.type == DeviceType.omi;
+  final paired = device?.pairedDevice;
+  final omi = paired != null && paired.id.isNotEmpty ? paired : SharedPreferencesUtil().btDevice;
+  return omi.id.isNotEmpty && omi.type == DeviceType.omi;
+}
+
 class _CancelFeedbackStep extends StatelessWidget {
   const _CancelFeedbackStep({required this.flow});
 
@@ -169,13 +182,16 @@ class _CancelFeedbackStep extends StatelessWidget {
     void next() => routeToPage(context, _CancelConfirmStep(flow: flow));
     final reason = flow.reason;
     final field = LeaveFlowTextField(controller: flow.details, maxLength: 300);
+    final offerCheck =
+        reason != null && _deviceCheckReasons.contains(reason) && context.select<DeviceProvider?, bool>(_hasOmi);
 
     return LeaveFlowStepScaffold(
       step: 1,
       stepCount: _stepCount,
       title: title,
       subtitle: subtitle,
-      body: reason == null || !_deviceCheckReasons.contains(reason)
+      scrollActionsWhenCramped: true,
+      body: !offerCheck
           ? field
           : Column(
               crossAxisAlignment: CrossAxisAlignment.start,
