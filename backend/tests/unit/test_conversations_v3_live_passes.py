@@ -1075,8 +1075,8 @@ async def test_merged_row_is_stored_as_the_bytes_it_was_checked_as_on_every_atte
     checked = {}
     check = size_merge.check
 
-    def capture(uid, rows, existing):
-        failed = check(uid, rows, existing)
+    def capture(uid, rows, existing, *accepted):
+        failed = check(uid, rows, existing, *accepted)
         checked.update({row['id']: deepcopy(row[CHECKED_ENCODING]) for row in rows if CHECKED_ENCODING in row})
         return failed
 

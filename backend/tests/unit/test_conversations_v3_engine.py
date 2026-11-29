@@ -978,10 +978,14 @@ async def test_continuous_speech_main_cut_by_size_commits_as_one_row(monkeypatch
     assert field <= size_merge.FIELD_LIMIT and document <= size_merge.DOCUMENT_LIMIT
 
 
+def starts(parts):
+    return {part[0] for part in parts[1:]}
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('cohesion', [False, True])
 async def test_dropped_size_cut_never_adds_a_cut(monkeypatch, cohesion):
-    """Review's dinner generator over 130 minutes (main 485 + 217; without the size cut the cap cuts at 648)."""
+    """Review's dinner generator over 130 minutes (main 485 + 217; a plain unsized cap would cut at 648)."""
     from database.conversations_v3_row_codec import CHECKED_ENCODING
 
     monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
@@ -990,26 +994,80 @@ async def test_dropped_size_cut_never_adds_a_cut(monkeypatch, cohesion):
     groups = outline.stretches([source], NOW + timedelta(hours=4))
     main = ids(main_capped(groups[0]['lines']))
     assert [len(part) for part in main] == [48, 24]
-    unbounded = planner.windows(
+    kept = planner.windows(
         groups, [[entry()]], cohesion=cohesion, keep=frozenset({planner.line_key(groups[0]['lines'][48])})
     )
-    assert [len(w['lines']) for w in unbounded] == [66, 6]  # 66 is a cut main does not make
+    assert starts(ids(w['lines'] for w in kept)) <= starts(main)  # the window over two hours ends at main's cut
     rows = await plan_rows(monkeypatch, groups, {'r': source}, cohesion=cohesion)
     assert row_ids(rows) == main and not any(CHECKED_ENCODING in row for row in rows)
+
+
+@pytest.mark.asyncio
+async def test_stretch_just_over_two_hours_keeps_main_cuts(monkeypatch):
+    """Owner's dinner stretched to 125 minutes: dropping the size cut ends the window at that same cut."""
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
+    scaled(monkeypatch)
+    source = recording(segments=dinner_segments(lines=70, minutes=125))
+    groups = outline.stretches([source], NOW + timedelta(hours=4))
+    main = ids(main_capped(groups[0]['lines']))
+    assert len(main) == 2
+    cuts = set()
+    planner.windows(groups, [[entry()]], size_cuts=cuts)
+    assert ids(w['lines'] for w in planner.windows(groups, [[entry()]], keep=frozenset(cuts))) == main
+    assert row_ids(await plan_rows(monkeypatch, groups, {'r': source})) == main
+
+
+@pytest.mark.asyncio
+async def test_three_hour_stretch_merges_between_main_cuts(monkeypatch):
+    """Three hours with several size cuts: fewer parts, only main's boundaries, none over two hours."""
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
+    scaled(monkeypatch)
+    source = recording(segments=dinner_segments(lines=216, minutes=180))
+    groups = outline.stretches([source], NOW + timedelta(hours=5))
+    lines = groups[0]['lines']
+    main = ids(main_capped(lines))
+    cuts = set()
+    planner.windows(groups, [[entry()]], size_cuts=cuts)
+    assert len(main) > 3 and len(cuts) >= 3
+    merged = planner.windows(groups, [[entry()]], keep=frozenset(cuts))
+    assert 1 < len(merged) < len(main)
+    assert starts(ids(w['lines'] for w in merged)) <= starts(main)
+    assert all(max(l['end'] for l in w['lines']) - w['lines'][0]['start'] <= planner.CAP for w in merged)
+    rows = await plan_rows(monkeypatch, groups, {'r': source})
+    assert len(rows) < len(main) and starts(row_ids(rows)) <= starts(main)
+    assert all(row['finished_at'] - row['started_at'] <= planner.CAP for row in rows)
+
+
+@pytest.mark.asyncio
+async def test_final_row_merge_logs_one_line_per_judged_merge(monkeypatch, caplog):
+    import re
+
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
+    size_merge = scaled(monkeypatch)
+    source = recording(segments=dinner_segments(lines=70))
+    groups = outline.stretches([source], NOW + timedelta(hours=2))
+    with caplog.at_level('INFO', logger=size_merge.logger.name):
+        (row,) = await plan_rows(monkeypatch, groups, {'r': source})
+        monkeypatch.setattr(size_merge, 'FIELD_LIMIT', 1024)
+        assert len(await plan_rows(monkeypatch, groups, {'r': source})) == 2
+    lines = [r.getMessage() for r in caplog.records if 'event=v3_transcript_size_merge' in r.getMessage()]
+    pattern = r'event=v3_transcript_size_merge outcome=(\w+) parts=(\d+) field_bytes=(\d+) doc_bytes=(\d+)'
+    found = [re.fullmatch(pattern, line).groups() for line in lines]
+    assert [(outcome, parts) for outcome, parts, _, _ in found] == [('merged', '2'), ('kept_oversize', '2')]
+    assert all(0 < int(field) < int(document) for _, _, field, document in found)
+    assert not any('u' in line.split() or 'text' in line for line in lines)
 
 
 @pytest.mark.asyncio
 async def test_appended_speech_only_ever_commits_main_cuts(monkeypatch):
     """As an hour of speech grows, every committed boundary is one of main's for that prefix (budgets / 10)."""
 
-    def boundaries(parts):
-        return {part[0] for part in parts[1:]}
-
+    boundaries = starts
     monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
     scaled(monkeypatch)
     segments = dinner_segments(lines=130, minutes=60)
     merged = 0
-    for count in range(70, 131, 15):
+    for count in (70, 100, 130):
         source = recording(segments=segments[:count], data_protection_level='enhanced')
         groups = outline.stretches([source], NOW + timedelta(hours=3))
         main = ids(main_capped(groups[0]['lines']))

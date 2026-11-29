@@ -30,25 +30,42 @@ FIELD_LIMIT = 768 * 1024
 DOCUMENT_LIMIT = 900 * 1024
 # Plans tried per pass. Each failed attempt drops at least one stretch, and every attempt is one plan and build.
 ATTEMPTS = 3
-# Transient (``_v3_``): the stretch index of a merged window and of its row.
+# Transient (``_v3_``): ``(stretch index, main parts it joins)`` of a merged window and of its row.
 STRETCH_FIELD = '_v3_size_merged'
+
+
+def _log(outcome, parts, field=0, document=0):
+    # One line per merged row the final-row check judged; no uid or content.
+    logger.info(
+        'event=v3_transcript_size_merge outcome=%s parts=%d field_bytes=%d doc_bytes=%d',
+        outcome,
+        parts,
+        field,
+        document,
+    )
 
 
 def _starts(windows):
     return {planner.line_key(window['lines'][0]) for window in windows}
 
 
-def check(uid, rows, existing):
-    """Stretch indexes whose merged rows would not store; every passing merged row gets its checked encoding."""
+def check(uid, rows, existing, accepted=None):
+    """Stretch indexes whose merged rows would not store; every passing merged row gets its checked encoding.
+
+    Each rejected row logs its outcome; ``accepted`` (a list) receives ``(parts, field, document)`` of each
+    passing row, logged by the caller once its plan is the one committed.
+    """
     failed = set()
     for row in rows:
-        index = row.get(STRETCH_FIELD)
-        if index is None or index in failed:
+        mark = row.get(STRETCH_FIELD)
+        if mark is None or mark[0] in failed:
             continue
+        index, parts = mark
         row.pop(CHECKED_ENCODING, None)
         prior = existing.get(row['id'])
         if prior is not None and (prior.get('deleted') or not planner.is_unlocked(prior)):
             failed.add(index)
+            _log('kept_locked', parts)
             continue
         try:
             encoded = encode_row(uid, row, prior, allow_offload=False)
@@ -56,13 +73,17 @@ def check(uid, rows, existing):
             document = estimate_firestore_document_bytes(encoded, f"users/{uid}/conversations/{row['id']}")
         except Exception:
             failed.add(index)
+            _log('kept_error', parts)
             continue
         if field > FIELD_LIMIT or document > DOCUMENT_LIMIT:
             failed.add(index)
+            _log('kept_oversize', parts, field, document)
             continue
         row[CHECKED_ENCODING] = encoded
+        if accepted is not None:
+            accepted.append((index, parts, field, document))
     for row in rows:
-        if row.get(STRETCH_FIELD) in failed:
+        if (row.get(STRETCH_FIELD) or (None,))[0] in failed:
             row.pop(CHECKED_ENCODING, None)
     return failed
 
@@ -84,20 +105,23 @@ async def merged_rows(uid, groups, base, cuts, existing, plan, build):
         bad = {stretch.get(key) for key in (starts - main) | (main - starts - keep)}
         merged = set()
         for window in windows:
-            if any(planner.line_key(line) in keep for line in window['lines'][1:]):
-                window[STRETCH_FIELD] = stretch.get(planner.line_key(window['lines'][0]))
-                merged.add(window[STRETCH_FIELD])
+            joined = sum(planner.line_key(line) in keep for line in window['lines'][1:])
+            if joined:
+                index = stretch.get(planner.line_key(window['lines'][0]))
+                window[STRETCH_FIELD] = (index, joined + 1)
+                merged.add(index)
         if not bad:
-            effects = []
+            effects, accepted = [], []
             rows = await build(windows, merge, reserved, effects)
-            bad = merged - {row.get(STRETCH_FIELD) for row in rows}
-            bad |= await run_blocking(db_executor, check, uid, rows, existing)
+            bad = merged - {(row.get(STRETCH_FIELD) or (None,))[0] for row in rows}
+            bad |= await run_blocking(db_executor, check, uid, rows, existing, accepted)
             if not bad:
                 if not merged:
                     return None
                 for effect in effects:
                     await run_blocking(db_executor, effect)
-                logger.info('event=v3_transcript_size_cut_merged stretches=%d', len(merged))
+                for _, parts, field, document in accepted:
+                    _log('merged', parts, field, document)
                 return rows
         narrowed = {key for key in keep if stretch.get(key) not in bad}
         if not narrowed or narrowed == keep:

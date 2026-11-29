@@ -65,7 +65,8 @@ def _capped(lines, sections=(), ownership=None, *, size_cap=False, size_cuts=Non
     stretch's lines never cuts it.
 
     ``size_cuts`` (a set) collects the boundaries only the size budget made (``line_key`` of the first line
-    after each). A boundary in ``keep`` is not made: the window runs on and the budget counts from there.
+    after each). A boundary in ``keep`` is not made: the window runs on and the budget counts from there. A
+    window that then passes two hours ends at its last kept cut, one of main's, and the cap restarts there.
     """
     parts, offset = [], 0
     sizes = list(map(_transcript_bytes, lines)) if size_cap else []
@@ -84,9 +85,11 @@ def _capped(lines, sections=(), ownership=None, *, size_cap=False, size_cuts=Non
         limit = lines[offset]['start'] + CAP
         cut, latest = None, lines[offset]['end']
         size = sizes[offset] if size_cap else 0
-        kept = False
+        kept = None  # the last kept size cut of this window
         for i in range(offset + 1, len(lines)):
             if latest > limit:
+                if kept is not None:
+                    cut = kept  # end at main's size cut, never at a new two-hour cut
                 break
             cut = i
             next_size = sizes[i] if size_cap else 0
@@ -96,12 +99,14 @@ def _capped(lines, sections=(), ownership=None, *, size_cap=False, size_cuts=Non
                     if size_cuts is not None:
                         size_cuts.add(line_key(lines[i]))
                     break
-                kept, size = True, 0
+                kept, size = i, 0
             size += next_size
             latest = max(latest, lines[i]['end'])
         else:
-            if kept and latest <= limit:
-                break  # the rest is one window: its only cut was a kept size cut
+            if kept is not None:
+                if latest <= limit:
+                    break  # the rest is one window: its only cuts were kept size cuts
+                cut = kept
         if cut is None and len(lines) - offset == 1 and latest <= limit:
             break  # a source segment is atomic
         if cut is None:

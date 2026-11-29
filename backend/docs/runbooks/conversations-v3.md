@@ -258,7 +258,8 @@ continuation path; only unpublished windows split, and locked rows keep their bo
 The estimate over-counts ordinary speech several times, so a pass that made such size cuts plans once more
 without them (`v3/size_merge`) and commits a merged fresh or unlocked row only when every boundary is one of
 main's and the commit codec's encoding of the final row is at most 768 KiB field and 900 KiB document; the commit
-writes exactly that encoding (`event=v3_transcript_size_cut_merged`). Otherwise main's rows are written.
+writes exactly that encoding. Otherwise main's rows are written. Each judged merge logs
+`event=v3_transcript_size_merge outcome=merged|kept_oversize|kept_error|kept_locked parts=<n> field_bytes=<int> doc_bytes=<int>`.
 Count `event=v3_transcript_size_cap_split` log lines to see splits. A commit Firestore still
 rejects for size (whole document or one property) parks the owner as `document_too_large`
 instead of retrying. To roll back, set `CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP=off` on builder
