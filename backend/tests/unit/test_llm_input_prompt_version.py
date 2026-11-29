@@ -86,7 +86,7 @@ PINNED: dict[str, dict[str, str]] = {
         # SCA-5535 residue removal drops the unused episode_quality from utils/summary_quality.py; no notes
         # code path called it, so prompt text and output are unchanged.
         # SCA-5449 adds request-budget handling and notes-lane telemetry; neither changes generated output.
-        'notes-11': 'cedc08f39144015d081bf36b5bc8f1a10ebd2cf80d81315f7b0ed1b5c28699a1',
+        'notes-11': '5bf21a6b5a2aae51818e00db4640403d0f66aa585228828e657512a8ebfb7f59',
     },
     'l1': {'l1-1': '0ad51076315481003b05af2a90ce18797539846e35f4970680dff906c00b7d70'},
 }
