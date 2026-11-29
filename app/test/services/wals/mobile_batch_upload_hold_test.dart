@@ -393,13 +393,15 @@ void main() {
     expect(await File('${directory.path}/${file.filePath}').readAsBytes(), [1, 0, 0, 0, 1]);
   });
 
-  for (final (name, single, missing, hasSeal) in [
-    ('batch', false, false, true),
-    ('mixed index', false, true, false),
-    ('single-file retry', true, false, true),
-    ('legacy single-file retry', true, true, false),
+  for (final (name, single, missing, hasSeal, previousHold) in [
+    ('batch after restart', false, false, true, false),
+    ('mixed index after restart', false, true, false, false),
+    ('single-file retry after restart', true, false, true, false),
+    ('legacy single-file retry after restart', true, true, false, false),
+    ('batch released by the kill switch', false, false, false, true),
+    ('single-file retry after the kill switch', true, false, false, true),
   ]) {
-    test('$name uses the oldest represented WAL seal and its explicit none state after restart', () async {
+    test('$name supplies seal age only for a matching explicit none state', () async {
       final directory = await custodyDirectory();
       addTearDown(() => directory.delete(recursive: true));
       final fileCounts = <int>[];
@@ -423,6 +425,15 @@ void main() {
         },
       );
       final ledger = await custodyLedger(gate: gate, now: () => now);
+      var holdEnabled = previousHold;
+      final hold = MobileBatchUploadHold(
+        enabled: () => holdEnabled,
+        wake: () {},
+        foreground: false,
+        now: () => _start.add(const Duration(seconds: 90)),
+      );
+      addTearDown(hold.clear);
+      if (previousHold) ledger.mobileBatchUploadHold = hold;
       final oldestStamp = _start.add(const Duration(seconds: 90)).millisecondsSinceEpoch;
       final oldest = _wal(1, 30)..sealedAtMs = single && missing ? null : oldestStamp;
       final later = _wal(31, 30)
@@ -430,12 +441,15 @@ void main() {
       for (final wal in [oldest, if (!single) later]) {
         await File('${directory.path}/${wal.filePath}').writeAsBytes([1, 0, 0, 0, 1]);
         await ledger.addExternalWal(wal, admittedGeneration: ledger.sessionGeneration);
+        if (previousHold) _publish(hold, wal);
       }
-      final restarted = await custodyLedger(gate: gate, now: () => now);
+      final uploader = previousHold ? ledger : await custodyLedger(gate: gate, now: () => now);
+      holdEnabled = false;
+      hold.tick();
       if (single) {
-        await restarted.syncWal(wal: (await restarted.getAllWals()).single);
+        await uploader.syncWal(wal: (await uploader.getAllWals()).single);
       } else {
-        await restarted.syncAll();
+        await uploader.syncAll();
       }
       expect(fileCounts, [single ? 1 : 2]);
       final headers = UploadTrace(now: () => now).holdHeadersAtSend(traces.single, holdEnabled: false);

@@ -153,9 +153,12 @@ void main() {
     expect(stamp, greaterThan((wal.timerStart + wal.seconds) * 1000));
     expect(sealed, [stamp]);
     final index = wal.toJson();
-    expect(Wal.fromJson(index).sealedAtMs, stamp);
+    final stamped = Wal.fromJson(index);
+    expect(stamped.sealedAtMs, stamp);
     expect(Wal.fromJson({...index, 'sealed_at_ms': 'invalid'}).sealedAtMs, isNull);
-    expect(Wal.fromJson(index..remove('sealed_at_ms')).sealedAtMs, isNull);
+    final legacy = Wal.fromJson(index..remove('sealed_at_ms'));
+    expect(legacy.sealedAtMs, isNull);
+    expect(legacy.persistentFingerprint, isNot(stamped.persistentFingerprint));
   });
 
   test('old servers and missing capability stay streaming', () async {

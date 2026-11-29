@@ -40,22 +40,25 @@ void main() {
   });
 
   for (final state in ['none', 'bg300', 'fg_preview300', 'fg60']) {
-    test('WAL seal age is sent for $state and when hold is disabled', () {
+    test('WAL seal age for $state matches the reported state at each send', () {
+      final wasHeld = state != 'none';
       trace.prepare(
         firstFilePath: '/a.bin',
         oldestId: 'w1',
         sealedAtSeconds: 1900,
         holdState: state,
+        holdSealedAtMs: wasHeld ? 1999600 : null,
         sealedAtMs: 1999500,
       );
       final upload = trace.take('/a.bin');
       expect(trace.holdHeadersAtSend(upload, holdEnabled: true), {
         'X-Omi-Upload-Hold': state,
+        if (wasHeld) 'X-Omi-Upload-Hold-Age-Ms': '400',
         'X-Omi-Upload-Wal-Seal-Age-Ms': '500',
       });
       expect(trace.holdHeadersAtSend(upload, holdEnabled: false), {
         'X-Omi-Upload-Hold': 'none',
-        'X-Omi-Upload-Wal-Seal-Age-Ms': '500',
+        if (!wasHeld) 'X-Omi-Upload-Wal-Seal-Age-Ms': '500',
       });
     });
   }

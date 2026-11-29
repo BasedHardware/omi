@@ -1333,6 +1333,7 @@ class Wal {
     h = _mixFingerprint(h, downloadSeqEnd ?? -1);
     h = _mixFingerprint(h, downloadFileBytes ?? -1);
     h = _mixFingerprint(h, fileSha256?.hashCode ?? 0);
+    h = _mixFingerprint(h, sealedAtMs ?? -1);
     if (mobileBatchHold case final hold?) h = _mixFingerprint(h, hold.hashCode);
     h = _mixFingerprint(h, liveFileWriteId?.hashCode ?? 0);
     h = _mixFingerprint(h, identityHashCode(geolocation));
