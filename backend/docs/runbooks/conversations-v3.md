@@ -256,10 +256,12 @@ before its estimated encoded `transcript_segments` (enhanced encryption included
 900 KiB, below Firestore's 1,048,487-byte per-field limit. Splits use the duration cap's
 continuation path; only unpublished windows split, and locked rows keep their boundaries.
 The estimate over-counts ordinary speech several times, so a pass that made such size cuts plans once more
-without them (`v3/size_merge`) and commits a merged fresh or unlocked row only when every boundary is one of
-main's and the commit codec's encoding of the final row is at most 768 KiB field and 900 KiB document; the commit
-writes exactly that encoding. Otherwise main's rows are written. Each judged merge logs
-`event=v3_transcript_size_merge outcome=merged|kept_oversize|kept_error|kept_locked parts=<n> field_bytes=<int> doc_bytes=<int>`.
+without them (`v3/size_merge`). It commits a merged fresh or unlocked row only when every boundary is one of
+main's, the merged row keeps main's speaker placements, and every row of that plan encodes with the commit codec
+to at most 400 KiB field and 480 KiB document; the commit writes exactly those encodings. Otherwise main's rows
+are written. A stored row spanning one of main's size cuts (merged earlier) is planned as locked at its extent.
+Each judged merge logs `event=v3_transcript_size_merge outcome=merged|kept_oversize|kept_error|kept_locked|
+kept_evidence|kept_sibling parts=<n> field_bytes=<int> doc_bytes=<int>`.
 Count `event=v3_transcript_size_cap_split` log lines to see splits. A commit Firestore still
 rejects for size (whole document or one property) parks the owner as `document_too_large`
 instead of retrying. To roll back, set `CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP=off` on builder

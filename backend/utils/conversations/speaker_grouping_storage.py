@@ -10,6 +10,8 @@ Compact batch timing provenance is deduplicated by unit and bounded per conversa
 import json
 import logging
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 from models.transcript_segment import GROUPING_INTERNAL_FIELDS, strip_grouping_internal_fields
@@ -28,7 +30,22 @@ MAX_TIMING_TOTAL_ENCODED_BYTES = 384 * 1024
 PREDICTION_TTL_SECONDS = 30 * 24 * 60 * 60
 
 
+_QUIET: ContextVar[bool] = ContextVar('speaker_grouping_quiet', default=False)
+
+
+@contextmanager
+def quiet():
+    """The writer's behaviour without its fallback telemetry: a measure of copies that are never stored."""
+    token = _QUIET.set(True)
+    try:
+        yield
+    finally:
+        _QUIET.reset(token)
+
+
 def _unavailable(outcome: str) -> None:
+    if _QUIET.get():
+        return
     try:
         record_fallback(
             component='other',

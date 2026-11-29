@@ -1059,6 +1059,15 @@ async def _plan_projection(
 
     size_cuts = set()
     windows, merge, reserved = await plan(size_cuts=size_cuts)
+    for _ in range(size_merge.ATTEMPTS if size_cuts and not derive else 0):
+        # A stored row spanning one of main's size cuts was merged by an earlier pass: it keeps its lines,
+        # planned as locked at its stored extent (main's locked-run rule), and main's cuts apply after it.
+        pins = size_merge.pinned(groups, size_cuts, ownership)
+        if not pins:
+            break
+        ownership.locked_ids |= pins
+        size_cuts = set()
+        windows, merge, reserved = await plan(size_cuts=size_cuts)
     if size_cuts and not derive and merge is None:
         # Main made pure size cuts: drop those the merged rows provably store without (v3/size_merge).
         merged = await size_merge.merged_rows(uid, groups, windows, size_cuts, existing, plan, build)

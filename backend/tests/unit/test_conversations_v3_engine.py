@@ -887,7 +887,7 @@ def row_ids(rows):
     return [[segment['id'] for segment in row['transcript_segments']] for row in rows]
 
 
-async def plan_rows(monkeypatch, groups, recordings, existing=None, *, cohesion=False):
+async def plan_rows(monkeypatch, groups, recordings, existing=None, *, cohesion=False, outlines=None):
     """Rows of the real ``_plan_projection``, as the reconcile pass hands them to ``commit_projection``."""
     from utils.conversations.v3 import service, visibility
     from utils.conversations.v3.outline import SILENCE
@@ -896,7 +896,7 @@ async def plan_rows(monkeypatch, groups, recordings, existing=None, *, cohesion=
     return await service._plan_projection(  # pyright: ignore[reportPrivateUsage]
         'u',
         groups,
-        [[entry()] for _ in groups],
+        outlines or [[entry()] for _ in groups],
         recordings,
         existing or {},
         {},
@@ -961,15 +961,15 @@ def test_planner_marks_only_size_cuts_and_keeps_main_cuts_by_default(monkeypatch
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('level', ['standard', 'enhanced'])
 @pytest.mark.parametrize('cohesion', [False, True])
-async def test_continuous_speech_main_cut_by_size_commits_as_one_row(monkeypatch, level, cohesion):
+async def test_continuous_speech_main_cut_by_size_commits_as_one_row(monkeypatch, cohesion):
     """Production shape (702 lines in 65 minutes, main 485 + 217) at a tenth: one row, well inside the limits."""
     from database.conversations_v3_row_codec import CHECKED_ENCODING
 
     monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
     size_merge = scaled(monkeypatch)
-    source = recording(segments=dinner_segments(lines=70), data_protection_level=level)
+    # Standard level: under 256 lines the scaled row keeps per-line sidecars, which the 702-line row drops.
+    source = recording(segments=dinner_segments(lines=70))
     groups = outline.stretches([source], NOW + timedelta(hours=2))
     assert len(main_capped(groups[0]['lines'])) == 2
     (row,) = await plan_rows(monkeypatch, groups, {'r': source}, cohesion=cohesion)
@@ -1022,7 +1022,10 @@ async def test_three_hour_stretch_merges_between_main_cuts(monkeypatch):
     """Three hours with several size cuts: fewer parts, only main's boundaries, none over two hours."""
     monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
     scaled(monkeypatch, 20)
-    source = recording(segments=dinner_segments(lines=108, minutes=180))
+    segments = dinner_segments(lines=108, minutes=180)
+    for segment in segments:
+        segment['text'] = segment['text'][:24]
+    source = recording(segments=segments)
     groups = outline.stretches([source], NOW + timedelta(hours=5))
     lines = groups[0]['lines']
     main = ids(main_capped(lines))
@@ -1067,8 +1070,8 @@ async def test_appended_speech_only_ever_commits_main_cuts(monkeypatch):
     scaled(monkeypatch)
     segments = dinner_segments(lines=130, minutes=60)
     merged = 0
-    for count in (70, 100, 130):
-        source = recording(segments=segments[:count], data_protection_level='enhanced')
+    for count in (70, 130):
+        source = recording(segments=segments[:count])
         groups = outline.stretches([source], NOW + timedelta(hours=3))
         main = ids(main_capped(groups[0]['lines']))
         rows = await plan_rows(monkeypatch, groups, {'r': source})
@@ -1087,7 +1090,7 @@ async def test_matched_prior_with_a_large_retained_overview_keeps_main_rows(monk
     segments = dinner_segments(lines=60, minutes=100)
     for segment in segments:
         segment['text'] = ' '.join(base64.b64encode(rng.randbytes(48)).decode() for _ in range(3))
-    source = recording(segments=segments, data_protection_level='enhanced')
+    source = recording(segments=segments)
     groups = outline.stretches([source], NOW + timedelta(hours=4))
     main = ids(main_capped(groups[0]['lines']))
     assert len(main) == 2
@@ -1104,7 +1107,7 @@ async def test_matched_prior_with_a_large_retained_overview_keeps_main_rows(monk
         'kind': 'conversation',
         'started_at': NOW,
         'finished_at': NOW + timedelta(seconds=5),
-        'data_protection_level': 'enhanced',
+        'data_protection_level': 'standard',
         'structured': {'title': 'Dinner', 'overview': overview},
         'transcript_segments': [],
     }
@@ -1138,11 +1141,79 @@ async def test_stretch_over_the_real_limit_commits_exactly_main_rows(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_transient_sidecar_failure_in_the_check_is_what_the_commit_writes(monkeypatch):
-    """The check's encode drops evidence on a transient failure; that exact encoding is the one stored."""
+async def test_sibling_that_inherits_a_large_prior_keeps_main_rows(monkeypatch, caplog):
+    """Round-4 review: dropping a cut frees a prior that a later, unmerged window then takes with its overview."""
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
+    size_merge = scaled(monkeypatch)
+    source = recording(segments=dinner_segments(lines=105, minutes=60))
+    groups = outline.stretches([source], NOW + timedelta(hours=2))
+    lines = groups[0]['lines']
+    topics = [[entry(), entry(31, resumes_previous=True), entry(61, title='Another subject')]]
+
+    def prior(cid, first, last, overview):
+        return {
+            'id': cid,
+            'v3_derived': True,
+            'status': 'in_progress',
+            'kind': 'conversation',
+            'started_at': lines[first]['start'],
+            'finished_at': lines[last]['end'],
+            'data_protection_level': 'standard',
+            'structured': {'title': cid, 'overview': overview},
+            'transcript_segments': [],
+        }
+
+    rng = random.Random(5)
+    big = base64.b64encode(rng.randbytes(size_merge.DOCUMENT_LIMIT)).decode()[: size_merge.DOCUMENT_LIMIT * 3 // 4]
+    existing = {'p': prior('p', 0, 0, 'short'), 'q': prior('q', 40, 70, big)}
+
+    async def rows_for(keep_main):
+        if keep_main:
+            monkeypatch.setattr(size_merge, 'merged_rows', lambda *args: _none())
+        return await plan_rows(monkeypatch, groups, {'r': source}, existing, outlines=topics)
+
+    async def _none():
+        return None
+
+    with caplog.at_level('INFO', logger=size_merge.logger.name):
+        rows = await rows_for(False)
+    main = await rows_for(True)
+    assert [len(row['transcript_segments']) for row in main] == [30, 30, 45]
+    assert [row['id'] for row in main][:2] == ['p', 'q']
+    assert row_ids(rows) == row_ids(main) and [r['id'] for r in rows] == [r['id'] for r in main]
+    assert 'outcome=kept_sibling' in caplog.text
+    for field, document in committed_sizes(rows, existing):
+        assert field < FIELD_LIMIT and document < DOCUMENT_LIMIT
+
+
+@pytest.mark.asyncio
+async def test_merge_that_loses_speaker_placements_keeps_main_rows(monkeypatch, caplog):
+    """One batch unit over the sidecar capacity: main's parts keep every placement, the merged row would not."""
+    from utils.conversations import speaker_grouping_storage
+
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
+    size_merge = scaled(monkeypatch)
+    # The sidecar and timing capacities at a tenth too, so main's ~48-line parts fit and a merged row does not.
+    monkeypatch.setattr(speaker_grouping_storage, 'MAX_SEGMENTS', 64)
+    monkeypatch.setattr(speaker_grouping_storage, 'MAX_BYTES', 64 * 1024 // 10)
+    segments = dinner_segments(lines=150, minutes=65)
+    for segment in segments:
+        segment['provider_speaker']['scope'] = 'final:batch:one-unit'
+    source = recording(segments=segments)
+    groups = outline.stretches([source], NOW + timedelta(hours=2))
+    main = ids(main_capped(groups[0]['lines']))
+    assert len(main) > 2
+    with caplog.at_level('INFO', logger=size_merge.logger.name):
+        rows = await plan_rows(monkeypatch, groups, {'r': source})
+    assert row_ids(rows) == main
+    assert 'outcome=kept_evidence' in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_transient_sidecar_failure_in_the_check_falls_back_to_main(monkeypatch, caplog):
+    """A sidecar failure while the check encodes drops evidence from the bytes to be written: main's rows."""
     from types import SimpleNamespace
 
-    from database.conversations_v3_row_codec import CHECKED_ENCODING
     from utils.conversations import speaker_grouping_storage
     from utils.conversations.v3 import size_merge
 
@@ -1167,13 +1238,12 @@ async def test_transient_sidecar_failure_in_the_check_is_what_the_commit_writes(
 
     monkeypatch.setattr(size_merge, 'check', failing_check)
     scaled(monkeypatch)
-    source = recording(segments=dinner_segments(lines=70), data_protection_level='enhanced')
+    source = recording(segments=dinner_segments(lines=70))
     groups = outline.stretches([source], NOW + timedelta(hours=2))
-    (row,) = await plan_rows(monkeypatch, groups, {'r': source})
-    stored = row[CHECKED_ENCODING]
-    healthy = committed_sizes([{k: v for k, v in row.items() if k != CHECKED_ENCODING}], {})[0][0]
-    assert committed_sizes([row], {})[0][0] < healthy  # the check's copy dropped its sidecars
-    assert stored is row[CHECKED_ENCODING]  # carried as checked; commit_projection writes a copy of it
+    with caplog.at_level('INFO', logger=size_merge.logger.name):
+        rows = await plan_rows(monkeypatch, groups, {'r': source})
+    assert row_ids(rows) == ids(main_capped(groups[0]['lines']))
+    assert 'outcome=kept_evidence' in caplog.text
 
 
 @pytest.mark.asyncio

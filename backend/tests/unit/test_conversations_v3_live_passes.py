@@ -1106,3 +1106,97 @@ async def test_merged_row_is_stored_as_the_bytes_it_was_checked_as_on_every_atte
     assert len(written) == 2
     assert all(stored == checked[row['id']]['transcript_segments'] for stored in written)
     assert row['transcript_segments'] == checked[row['id']]['transcript_segments']
+
+
+def scaled_merge(monkeypatch):
+    """Main's estimate budget and the merge limits / 10: the merge path on a tenth of the lines."""
+    from utils.conversations.v3 import size_merge
+
+    monkeypatch.setattr(service.planner, 'TRANSCRIPT_BUDGET', service.planner.TRANSCRIPT_BUDGET // 10)
+    monkeypatch.setattr(size_merge, 'FIELD_LIMIT', size_merge.FIELD_LIMIT // 10)
+    monkeypatch.setattr(size_merge, 'DOCUMENT_LIMIT', size_merge.DOCUMENT_LIMIT // 10)
+
+
+@pytest.mark.asyncio
+async def test_published_merged_card_keeps_its_lines_as_speech_grows(strict, monkeypatch):
+    """Round-4 review (700 lines, then 1,000): the merged open card never shrinks; later speech gets a new card."""
+    from tests.unit.test_conversations_v3_engine import dinner_segments
+
+    scaled_merge(monkeypatch)
+    segments = dinner_segments(lines=140, minutes=60)
+    first = segments[:70]
+    end = T0 + timedelta(seconds=first[-1]['end'])
+    put_recording(strict, first, status='in_progress', landed=end)
+    assert await reconcile_at(strict, monkeypatch, end + timedelta(seconds=30)) == 'committed'
+    (card,) = derived(strict)
+    published = [s['id'] for s in card['transcript_segments']]
+    assert published == [s['id'] for s in first]  # main would have cut it near line 48
+
+    end = T0 + timedelta(seconds=segments[-1]['end'])
+    put_recording(strict, segments, status='in_progress', landed=end)
+    assert await reconcile_at(strict, monkeypatch, end + timedelta(seconds=30)) == 'committed'
+    rows = derived(strict)
+    same = next(row for row in rows if row['id'] == card['id'])
+    assert [s['id'] for s in same['transcript_segments']] == published
+    later = [s['id'] for row in rows if row['id'] != card['id'] for s in row['transcript_segments']]
+    assert later == [s['id'] for s in segments[70:]]
+
+
+@pytest.mark.asyncio
+async def test_late_speech_into_a_merged_locked_card_stays_under_the_limits(strict, monkeypatch):
+    """Round-4 review: late speech as large as a merged, locked card lands in it under Firestore's limits / 10."""
+    from database.conversations_v3_row_codec import CHECKED_ENCODING
+    from tests.unit.test_conversations_v3_engine import dinner_segments
+    from utils.firestore_document_size import estimate_firestore_document_bytes as size
+
+    scaled_merge(monkeypatch)
+    original_set = StrictFirestoreTransaction.set
+    largest = []
+
+    def limited_set(tx, ref, row, **kwargs):
+        if row.get('v3_derived'):
+            field = size({'transcript_segments': row.get('transcript_segments')}, None)
+            document = size(row, '/'.join(ref.path))
+            largest.append((field, document))
+            if field > 1048487 // 10 or document > 1024 * 1024 // 10:
+                raise InvalidArgument('The value of property "transcript_segments" is longer than 1048487 bytes')
+        return original_set(tx, ref, row, **kwargs)
+
+    monkeypatch.setattr(StrictFirestoreTransaction, 'set', limited_set)
+    first = dinner_segments(lines=70, minutes=30)
+    end = T0 + timedelta(seconds=first[-1]['end'])
+    put_recording(strict, first, status='completed', landed=end)
+    assert await reconcile_at(strict, monkeypatch, end + timedelta(minutes=10)) == 'committed'
+    (card,) = derived(strict)
+    assert len(card['transcript_segments']) == 70 and CHECKED_ENCODING not in card
+    claims = deepcopy(strict.rows[path('r')]['claims'])
+
+    # A second recording lands late with as much speech again, all inside the locked card's window.
+    late = [
+        {
+            **segment,
+            'id': f"late-{segment['id']}",
+            'text': ' '.join(reversed(segment['text'].split())),
+            'start': segment['start'] + 3,
+            'end': segment['start'] + 4,
+        }
+        for segment in dinner_segments(lines=70, minutes=30)[:-1]
+    ]
+    strict.rows[path('r2')] = {
+        'id': 'r2',
+        'recording': True,
+        'source': 'omi',
+        'status': 'completed',
+        'started_at': T0,
+        'finished_at': T0 + timedelta(seconds=late[-1]['end']),
+        'data_protection_level': 'standard',
+        'transcript_segments': late,
+        'v3_pending': True,
+        'v3_pending_since': end + timedelta(minutes=20),
+        'v3_speech_landed_at': end + timedelta(minutes=20),
+    }
+    assert await reconcile_at(strict, monkeypatch, end + timedelta(minutes=30)) == 'committed'
+    (grown,) = derived(strict)
+    assert grown['id'] == card['id'] and len(grown['transcript_segments']) == 70 + len(late)
+    assert all(claim in strict.rows[path('r')]['claims'] for claim in claims)
+    assert max(field for field, _ in largest) <= 1048487 // 10
