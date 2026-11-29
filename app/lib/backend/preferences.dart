@@ -28,6 +28,7 @@ import 'package:omi/services/capture/capture_policy.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:omi/utils/conversation_cache_decode.dart';
+import 'package:omi/utils/conversation_cache_encode.dart';
 import 'package:omi/env/physical_qualification.dart';
 
 part 'preferences_memory_deletes.dart';
@@ -1219,9 +1220,22 @@ class SharedPreferencesUtil {
 
   set cachedConversations(List<ServerConversation> value) {
     _cachedConversationsGeneration++;
-    final conversations = _excludeConfirmedConversationDeletes(value).map((row) => jsonEncode(row.toJson())).toList();
+    final conversations = encodeConversationCacheSnapshot(_excludeConfirmedConversationDeletes(value));
     saveStringList('cachedConversations', conversations);
+    saveString(_cachedConversationsOwnerKey, uid);
   }
+
+  /// The account [cachedConversations] holds rows for. Every writer sets it after the rows, so a
+  /// write a kill cut short leaves the previous stamp or none, and Home shows the skeleton rather
+  /// than rows of an account that may no longer be signed in.
+  static const String _cachedConversationsOwnerKey = 'cachedConversationsOwner';
+
+  String get cachedConversationsOwner => getString(_cachedConversationsOwnerKey);
+
+  /// Whether Home can count on rows for [ownerUid] before reading them. True only for a cache this
+  /// account wrote: one from before accounts were stamped, or another account's, is not.
+  bool hasCachedConversationsFor(String ownerUid) =>
+      ownerUid.isNotEmpty && cachedConversationsOwner == ownerUid && getStringList('cachedConversations').isNotEmpty;
 
   /// Bumped by every cache write and by [clear]; an older background write
   /// never lands over a newer write or a sign-out clear.
@@ -1307,20 +1321,20 @@ class SharedPreferencesUtil {
   static int cachedConversationsBackgroundEncodeThreshold = 20;
 
   /// Same as the [cachedConversations] setter, but encodes a large list off the
-  /// UI isolate. The cache holds full transcripts and is refreshed on resume.
+  /// UI isolate. Rows are stored as Home draws them, without transcripts.
   Future<void> cacheConversations(List<ServerConversation> value) async {
     final generation = ++_cachedConversationsGeneration;
     final session = _conversationCacheReadSession;
     final ownerUid = uid;
+    bool current() => session == _conversationCacheReadSession && uid == ownerUid;
     final snapshot = List<ServerConversation>.of(_excludeConfirmedConversationDeletes(value));
-    final encoded = await offUiIsolate(() => [for (final c in snapshot) jsonEncode(c.toJson())],
+    final encoded = await offUiIsolate(() => encodeConversationCacheSnapshot(snapshot),
         size: snapshot.length,
         threshold: cachedConversationsBackgroundEncodeThreshold,
         debugName: 'conversation_cache_encode');
-    if (generation != _cachedConversationsGeneration || session != _conversationCacheReadSession || uid != ownerUid) {
-      return;
-    }
-    await saveStringList('cachedConversations', encoded);
+    if (generation != _cachedConversationsGeneration || !current()) return;
+    if (!await saveStringList('cachedConversations', encoded) || !current()) return;
+    await saveString(_cachedConversationsOwnerKey, ownerUid);
   }
 
   /// Removes a confirmed deletion from both the current cache and any legacy
@@ -1605,6 +1619,7 @@ class SharedPreferencesUtil {
     calendarEnabled = false;
     _preferences?.remove('cachedMemories');
     if (ownerUid.isNotEmpty) _preferences?.remove(_userScopedKey('cachedMemories', ownerUid));
+    _preferences?.remove(_cachedConversationsOwnerKey);
   }
 
   String _userScopedKey(String baseKey, String ownerUid) => '$baseKey:$ownerUid';
