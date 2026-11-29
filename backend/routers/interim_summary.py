@@ -70,17 +70,33 @@ class InterimSummaryRequest(BaseModel):
     language: Optional[str] = Field(default=None, max_length=MAX_LABEL_CHARS)
 
 
-def _transcript(segments: list[dict], text: Optional[str]) -> str:
+def _without_transcript_tags(text: str) -> str:
+    return text.replace('<transcript>', '').replace('</transcript>', '')
+
+
+def _transcript(segments: list[InterimSegment] | list[dict], text: Optional[str]) -> str:
+    # Walk backward so we keep the latest text without assembling the discarded prefix.
     lines = []
-    for segment in segments:
-        body = str(segment.get('text') or '').strip()
+    remaining = MAX_TRANSCRIPT_CHARS
+    for segment in reversed(segments):
+        if isinstance(segment, InterimSegment):
+            body, is_user, speaker = segment.text.strip(), segment.is_user, segment.speaker
+        else:
+            body = str(segment.get('text') or '').strip()
+            is_user, speaker = segment.get('is_user'), segment.get('speaker')
         if body:
-            label = 'User' if segment.get('is_user') else (segment.get('speaker') or 'Speaker')
-            lines.append(f'{label}: {body}')
-    joined = '\n'.join(lines) or (text or '').strip()
-    # The transcript is fenced as data; drop tag look-alikes so it cannot close its own fence.
-    joined = joined.replace('<transcript>', '').replace('</transcript>', '')
-    return joined[-MAX_TRANSCRIPT_CHARS:]
+            label = 'User' if is_user else (speaker or 'Speaker')
+            line = _without_transcript_tags(f'{label}: {body}')
+            if lines:
+                line += '\n'
+            tail = line[-remaining:]
+            lines.append(tail)
+            remaining -= len(tail)
+            if remaining == 0:
+                break
+    if lines:
+        return ''.join(reversed(lines))
+    return _without_transcript_tags((text or '').strip())[-MAX_TRANSCRIPT_CHARS:]
 
 
 def _stored_segments(uid: str, conversation_id: str) -> list[dict]:
@@ -185,7 +201,8 @@ async def _stream(uid: str, conversation_id: str, llm: BaseChatModel, messages: 
         200: {
             'description': 'Server-sent event stream: start, delta, done or error events of the Quick Summary.',
             'content': {'text/event-stream': {'schema': {'type': 'string'}}},
-        }
+        },
+        413: {'description': 'Combined transcript segment text exceeds the character limit.'},
     },
 )
 async def interim_summary(
@@ -193,7 +210,9 @@ async def interim_summary(
     request: InterimSummaryRequest,
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, 'conversations:interim-summary')),
 ):
-    transcript = _transcript([segment.model_dump() for segment in request.segments], request.text)
+    if sum(len(segment.text) for segment in request.segments) > MAX_TRANSCRIPT_CHARS:
+        raise HTTPException(status_code=413, detail='Transcript exceeds the total segment text limit')
+    transcript = _transcript(request.segments, request.text)
     if not transcript:
         stored = await run_blocking(db_executor, _stored_segments, uid, conversation_id)
         transcript = _transcript(stored, None)

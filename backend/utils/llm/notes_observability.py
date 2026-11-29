@@ -1,6 +1,7 @@
 """Content-free note receipts and a shared deadline for episode repairs."""
 
 import logging
+from asyncio import CancelledError
 from contextlib import contextmanager
 from time import monotonic
 from contextvars import ContextVar
@@ -150,7 +151,8 @@ def notes_observation(*, rollout_arm: str | None = None, rollout_lane: str = "le
     try:
         yield run
         succeeded = True
-    except Exception:
+    except (Exception, CancelledError, GeneratorExit):
+        # The async worker closes its suspended generator when cancelled.
         run.error = True
         raise
     finally:

@@ -34,7 +34,6 @@ from utils.conversations.capture_containment import (
 from utils.conversations.shared_speech import measure_shared_speech
 from utils.observability.fallback import record_fallback
 from utils.product_metrics import record_product_event
-from utils.episodes.finalize import schedule_group_attachments
 
 logger = logging.getLogger(__name__)
 MIN_OVERLAP_SECONDS = 60.0
@@ -265,8 +264,6 @@ def _group_confirmed_captures(uid: str, conversation: Any, candidate: CaptureRec
                     other.conversation_id: other_fingerprint,
                 },
             )
-            if group_id:
-                schedule_group_attachments(uid, [candidate.conversation_id, other.conversation_id])
             record_product_event('capture_group_joined', outcome='applied' if group_id else 'conflict')
             if group_id and isinstance(own_row, dict):
                 primary = min((candidate, other), key=lambda row: row.primary_rank)

@@ -9121,6 +9121,7 @@ export interface OmiApiPaths {
       responses: {
         "200": unknown;
         "401": void;
+        "413": void;
         "422": HTTPValidationError;
       };
     };

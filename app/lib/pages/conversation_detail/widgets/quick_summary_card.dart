@@ -83,7 +83,7 @@ class QuickSummarySliver extends StatefulWidget {
 
   final ServerConversation conversation;
 
-  /// Called every [pollInterval] while shown, so the page picks up the full summary.
+  /// Refreshes the full summary while shown, for up to 20 polling intervals.
   final Future<void> Function()? onPoll;
   final Duration pollInterval;
 
@@ -114,8 +114,10 @@ class QuickSummarySliver extends StatefulWidget {
 }
 
 class _QuickSummarySliverState extends State<QuickSummarySliver> {
+  static const _maxPollTicks = 20;
   StreamSubscription<InterimSummaryEvent>? _subscription;
   Timer? _poll;
+  bool _pollInFlight = false;
   String _text = '';
   bool _failed = false;
 
@@ -132,7 +134,19 @@ class _QuickSummarySliverState extends State<QuickSummarySliver> {
     } else {
       _subscription = _open().listen(_onEvent, onError: (Object _) => _onEvent(const InterimSummaryError('stream')));
     }
-    if (widget.onPoll != null) _poll = Timer.periodic(widget.pollInterval, (_) => widget.onPoll!());
+    if (widget.onPoll != null) _poll = Timer.periodic(widget.pollInterval, _pollForFullSummary);
+  }
+
+  Future<void> _pollForFullSummary(Timer timer) async {
+    if (timer.tick >= _maxPollTicks) timer.cancel();
+    final refresh = widget.onPoll;
+    if (refresh == null || _pollInFlight) return;
+    _pollInFlight = true;
+    try {
+      await refresh();
+    } finally {
+      _pollInFlight = false;
+    }
   }
 
   Stream<InterimSummaryEvent> _open() {
@@ -195,12 +209,17 @@ class _QuickSummarySliverState extends State<QuickSummarySliver> {
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.only(top: OmiSpacing.xs, bottom: OmiSpacing.lg),
-            child: Row(key: const Key('quick_summary_full_pending'), children: [
-              OmiSpinner(size: OmiSpinnerSize.small, color: OmiColors.textTertiary),
-              const SizedBox(width: OmiSpacing.xs),
-              Text(context.l10n.quickSummaryWritingFullSummary,
-                  style: OmiType.caption.copyWith(color: OmiColors.textTertiary)),
-            ]),
+            child: Row(
+              key: const Key('quick_summary_full_pending'),
+              children: [
+                OmiSpinner(size: OmiSpinnerSize.small, color: OmiColors.textTertiary),
+                const SizedBox(width: OmiSpacing.xs),
+                Text(
+                  context.l10n.quickSummaryWritingFullSummary,
+                  style: OmiType.caption.copyWith(color: OmiColors.textTertiary),
+                ),
+              ],
+            ),
           ),
         ),
       ],
@@ -222,13 +241,16 @@ class _SectionPlaceholder extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.only(top: 27, bottom: OmiSpacing.sm),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _bar(160, 16),
-        const SizedBox(height: OmiSpacing.md),
-        _bar(double.infinity, 12),
-        const SizedBox(height: OmiSpacing.xs),
-        _bar(220, 12),
-      ]),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _bar(160, 16),
+          const SizedBox(height: OmiSpacing.md),
+          _bar(double.infinity, 12),
+          const SizedBox(height: OmiSpacing.xs),
+          _bar(220, 12),
+        ],
+      ),
     );
   }
 }

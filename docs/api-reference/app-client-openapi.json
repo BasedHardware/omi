@@ -55068,6 +55068,9 @@
           "401": {
             "$ref": "#/components/responses/Error401"
           },
+          "413": {
+            "description": "Combined transcript segment text exceeds the character limit."
+          },
           "422": {
             "content": {
               "application/json": {

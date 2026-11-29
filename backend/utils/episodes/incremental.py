@@ -31,8 +31,8 @@ from config.episodes import (
     JEV_TIMEOUT_SECONDS,
     MOMENT_TEXT_MAX_CHARS,
     episode_moment_output_validator_enabled,
-    episode_output_language_pinned,
 )
+from config.output_language import episode_output_language_pinned
 from config.refactor_modes import serving_for, shadow_or_serve
 from database.auth import get_user_name
 from utils.episodes.moment_render import render_segments

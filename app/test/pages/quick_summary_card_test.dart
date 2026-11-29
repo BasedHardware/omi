@@ -49,8 +49,10 @@ void main() {
   });
 
   test('splits the streamed Markdown into a title and note sections', () {
-    final parsed = parseQuickSummary('# Launch moved\n\n## Launch date\n- Now Thursday the 20th\n'
-        '- Budget stays \$8,000\n\n## Next steps\n- Daniel drafts the email');
+    final parsed = parseQuickSummary(
+      '# Launch moved\n\n## Launch date\n- Now Thursday the 20th\n'
+      '- Budget stays \$8,000\n\n## Next steps\n- Daniel drafts the email',
+    );
     expect(parsed.title, 'Launch moved');
     expect(parsed.sections.map((s) => s.heading), ['Launch date', 'Next steps']);
     expect(parsed.sections.first.bodyMarkdown, '- Now Thursday the 20th\n- Budget stays \$8,000');
@@ -63,10 +65,15 @@ void main() {
   testWidgets('streams in the notes layout, publishes its title, and keeps the full summary pending', (tester) async {
     final events = StreamController<InterimSummaryEvent>();
     var polls = 0;
-    await tester.pumpWidget(_host([
-      QuickSummarySliver(
-          conversation: _conversation('c1'), streamSummary: () => events.stream, onPoll: () async => polls++),
-    ]));
+    await tester.pumpWidget(
+      _host([
+        QuickSummarySliver(
+          conversation: _conversation('c1'),
+          streamSummary: () => events.stream,
+          onPoll: () async => polls++,
+        ),
+      ]),
+    );
     expect(find.text('Quick Summary'), findsNothing, reason: 'no separate card label: it looks like the notes');
     expect(find.text('Writing the full summary…'), findsOneWidget);
 
@@ -101,38 +108,74 @@ void main() {
     expect(find.text('Same summary'), findsOneWidget);
   });
 
+  testWidgets('polls one refresh at a time and stops after the polling window', (tester) async {
+    const interval = Duration(seconds: 3);
+    final firstRefresh = Completer<void>();
+    var polls = 0;
+    await tester.pumpWidget(
+      _host([
+        QuickSummarySliver(
+          conversation: _conversation('bounded'),
+          streamSummary: Stream<InterimSummaryEvent>.empty,
+          onPoll: () async {
+            if (++polls == 1) await firstRefresh.future;
+          },
+        ),
+      ]),
+    );
+
+    await tester.pump(interval);
+    expect(polls, 1);
+    await tester.pump(interval);
+    expect(polls, 1);
+    firstRefresh.complete();
+    await tester.pump();
+    for (var tick = 3; tick <= 20; tick++) {
+      await tester.pump(interval);
+    }
+    expect(polls, 19);
+    await tester.pump(interval);
+    expect(polls, 19);
+  });
+
   testWidgets('an error shows only that the full summary is coming', (tester) async {
-    await tester.pumpWidget(_host([
-      QuickSummarySliver(
-        conversation: _conversation('c3'),
-        streamSummary: () => Stream.value(const InterimSummaryError('HTTP 503')),
-      ),
-    ]));
+    await tester.pumpWidget(
+      _host([
+        QuickSummarySliver(
+          conversation: _conversation('c3'),
+          streamSummary: () => Stream.value(const InterimSummaryError('HTTP 503')),
+        ),
+      ]),
+    );
     await tester.pump();
     expect(find.text('Writing the full summary…'), findsOneWidget);
     expect(QuickSummarySliver.takeHandoff('c3'), isFalse, reason: 'nothing was shown to fade over');
   });
 
   testWidgets('a transport or decode failure shows the same fallback', (tester) async {
-    await tester.pumpWidget(_host([
-      QuickSummarySliver(
-        conversation: _conversation('c3e'),
-        streamSummary: () => Stream.error(const FormatException('bad payload')),
-      ),
-    ]));
+    await tester.pumpWidget(
+      _host([
+        QuickSummarySliver(
+          conversation: _conversation('c3e'),
+          streamSummary: () => Stream.error(const FormatException('bad payload')),
+        ),
+      ]),
+    );
     await tester.pump();
     expect(find.text('Writing the full summary…'), findsOneWidget);
     expect(QuickSummarySliver.takeHandoff('c3e'), isFalse);
   });
 
   testWidgets('the full summary fades in once after a Quick Summary, and not on later opens', (tester) async {
-    await tester.pumpWidget(_host([
-      QuickSummarySliver(
-        conversation: _conversation('c4'),
-        streamSummary: () =>
-            Stream.fromIterable(const [InterimSummaryDelta('## Topic\n- point'), InterimSummaryDone()]),
-      ),
-    ]));
+    await tester.pumpWidget(
+      _host([
+        QuickSummarySliver(
+          conversation: _conversation('c4'),
+          streamSummary: () =>
+              Stream.fromIterable(const [InterimSummaryDelta('## Topic\n- point'), InterimSummaryDone()]),
+        ),
+      ]),
+    );
     await tester.pump();
 
     const full = SliverToBoxAdapter(child: Text('Full summary'));

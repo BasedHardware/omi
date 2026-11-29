@@ -19,7 +19,6 @@ source files.
 | Bounded list reads | `list_budget.py` | Request-scoped time and document budget for list GET reads (`FC-bounded-read-exceeds-request-budget`). |
 | Request timeout | `timeout.py` | `TimeoutMiddleware`, the per-request wall-clock budget. |
 | Background execution primitives | `task.py`, `jobs.py`, `deferred_delete.py`, `backoff.py` | `safe_create_task`, job start helper, single-thread deferred deletion, jittered backoff. Small and dependency-free. |
-| Hume emotion API client | `hume.py` | Typed response models and the client for Hume batch jobs. |
 
 ## Rules that hold across the package
 
@@ -32,5 +31,5 @@ source files.
   `utils.observability.fallback.record_fallback` with component
   `daily_summary`.
 - Anything that grows a new concern should move out rather than add a row
-  here. Candidates already identified: `hume.py` (integration client),
+  here. Candidates already identified:
   `chat_file.py` (chat feature), and the storage pair (a `storage/` package).

@@ -420,7 +420,6 @@ def test_max_hold_budget_denial_settles_merge_refresh_without_rearming(world, mo
     monkeypatch.setattr(callback, 'repair_fenced', lambda _: False)
     monkeypatch.setattr(callback, 'claim_from_snapshot', lambda *_: True)
     monkeypatch.setattr(callback, 'get_firestore_client', lambda: world.store)
-    monkeypatch.setattr(callback, 'schedule_after_finalization', lambda *_: None)
     monkeypatch.setattr(callback.time, 'time', lambda: 3700)
 
     def denied(_uid, _language, conversation, *, persistence_observer, **_kwargs):

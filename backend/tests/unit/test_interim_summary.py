@@ -200,6 +200,20 @@ def test_transcript_keeps_the_tail_and_cannot_close_its_fence():
     assert '</transcript>' not in transcript
 
 
+def test_aggregate_segment_text_is_rejected_before_assembly(harness, monkeypatch):
+    def unexpected_assembly(*_args):
+        pytest.fail('Oversized segments reached the transcript assembler')
+
+    monkeypatch.setattr(route, '_transcript', unexpected_assembly)
+    segments = [{'text': 'x' * route.MAX_SEGMENT_CHARS}] * (route.MAX_TRANSCRIPT_CHARS // route.MAX_SEGMENT_CHARS + 1)
+
+    response = harness['client'].post(PATH, json={'segments': segments})
+
+    assert response.status_code == 413
+    assert harness['reads'] == []
+    assert harness['llm_calls'] == []
+
+
 def test_rate_limit_policy_is_registered():
     assert RATE_POLICIES['conversations:interim-summary'] == (60, 3600)
 

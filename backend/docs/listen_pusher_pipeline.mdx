@@ -1764,7 +1764,10 @@ logging is unchanged.
 Soniox streams final token deltas whose network-frame boundaries can split a
 word. Its adapter retains the pending word across frames, preserving subword
 text until whitespace, a speaker change, a gap of at least three seconds, or
-the provider's `<end>`/`<fin>` marker establishes a boundary. A 4,096-character
+the provider's `<end>`/`<fin>` marker establishes a boundary. The same response
+can also establish it: a non-final spoken token that starts with whitespace
+right after the finals, or, with no spoken text left non-final,
+`total_audio_proc_ms` at least one second past the retained word. A 4,096-character
 limit bounds accumulation; non-final and translated tokens do not enter the
 spoken transcript. Segment times use the provider's `start_ms` and `end_ms`,
 minus speech-profile preroll, rather than extending to the next token's start.

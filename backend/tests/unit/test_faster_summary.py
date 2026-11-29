@@ -1,5 +1,6 @@
 """The faster summary experiment keeps account assignment and outcome counts stable."""
 
+from asyncio import CancelledError
 from unittest.mock import Mock
 
 import pytest
@@ -40,3 +41,30 @@ def test_denominator_includes_errors_and_empty_outputs(monkeypatch, arm):
     ]
     latency.labels.assert_called_once_with(arm=arm, lane='v3')
     latency.labels.return_value.observe.assert_called_once()
+
+
+@pytest.mark.parametrize('arm', ['cohort', 'control'])
+def test_cancelled_attempts_are_counted_as_errors(monkeypatch, arm):
+    outcomes = Mock()
+    latency = Mock()
+    monkeypatch.setattr(observability, 'ROLLOUT_OUTCOMES', outcomes)
+    monkeypatch.setattr(observability, 'ROLLOUT_LATENCY', latency)
+
+    with pytest.raises(CancelledError):
+        with observability.notes_observation(rollout_arm=arm, rollout_lane='v3'):
+            raise CancelledError
+
+    def suspended_attempt():
+        with observability.notes_observation(rollout_arm=arm, rollout_lane='v3'):
+            yield
+
+    attempt = suspended_attempt()
+    next(attempt)
+    attempt.close()
+
+    assert outcomes.labels.call_count == 2
+    for call in outcomes.labels.call_args_list:
+        assert call.kwargs == dict(arm=arm, lane='v3', outcome='error')
+    assert outcomes.labels.return_value.inc.call_count == 2
+    latency.labels.assert_not_called()
+    assert observability.current_run() is None

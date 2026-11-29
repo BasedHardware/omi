@@ -441,7 +441,42 @@ void main() {
         extras: [ChangeNotifierProvider<ConversationProvider>.value(value: conversations)],
       );
       expect(find.textContaining('1 recording'), findsOneWidget);
-      expect(find.text('Next'), findsOneWidget, reason: 'the WAL still waits locally; server work cannot hide it');
+      // The copy of a conversation the server already created is listed, but as being checked:
+      // still visible (server work cannot hide it), never queued as Next.
+      expect(find.text('Being checked'), findsOneWidget,
+          reason: 'the WAL still waits locally; server work cannot hide it');
+      expect(find.text('Next'), findsNothing);
+    });
+
+    testWidgets('copies of saved conversations fold into Being checked and never take Next', (tester) async {
+      Wal at(int offset, int minutes) => Wal(
+            timerStart: _baseSeconds + offset,
+            codec: BleAudioCodec.opus,
+            seconds: minutes * 60,
+            status: WalStatus.miss,
+            storage: WalStorage.disk,
+            device: 'pendant',
+          );
+      // Hours apart, so they are two recordings, not one block.
+      final waiting = at(0, 5);
+      final copy = at(3 * 3600, 30)..conversationId = 'conv-1';
+      await _pumpPage(tester, _FakeSync(wals: [waiting, copy]));
+      final summary = find.byKey(const Key('on_the_way_checking_summary'));
+      expect(summary, findsOneWidget);
+      expect(find.descendant(of: summary, matching: find.textContaining('1 recording')), findsOneWidget);
+      expect(find.text('Next'), findsOneWidget, reason: 'the real waiting recording is still Next');
+      expect(find.byKey(const Key('on_the_way_checking_footnote')), findsOneWidget);
+      expect(
+          find.byWidgetPredicate(
+              (w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('on_the_way_checking_day_')),
+          findsNothing,
+          reason: 'collapsed until tapped');
+      await tester.tap(summary);
+      await tester.pumpAndSettle();
+      expect(
+          find.byWidgetPredicate(
+              (w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('on_the_way_checking_day_')),
+          findsOneWidget);
     });
 
     testWidgets('one recording straddling an upload batch is listed once, by its least advanced part', (tester) async {

@@ -8,6 +8,7 @@ import time
 import importlib
 from datetime import datetime, timezone
 
+from config.episodes import episodes_enabled_for
 from config.home_processing import live_member_notes_enabled, bounded_member_notes_enabled
 from database import episodes, live_member_notes
 from database.outbox_firestore import ENRICHMENT_OUTBOX
@@ -87,6 +88,10 @@ def _settle_idle_owner(uid, owner):
 
 
 def waits(uid: str, row: dict, trigger=ProcessingTrigger.SYNC_UPDATE) -> bool:
+    # Episodes are retired (SCA-5535): with the engine off no live episode can own
+    # this recording, so finalization never reads episode state.
+    if not episodes_enabled_for(uid):
+        return False
     if not live_member_notes_enabled(uid) or trigger in EXPLICIT or not row.get('id'):
         return False
     try:
@@ -141,6 +146,8 @@ def before_notes(uid, conversation, trigger, *, finalization_fence=None):
 
 def before_model(uid, conversation, trigger, *, finalization_fence=None):
     """The timeout's extra paid attempt is fenced separately from worker retries."""
+    if not episodes_enabled_for(uid):
+        return
     if not bounded_member_notes_enabled() or not live_member_notes_enabled(uid) or trigger in EXPLICIT:
         return
     if finalization_fence is None:

@@ -81,6 +81,11 @@ class ConversationBottomBar extends StatefulWidget {
   /// Opens Ask Omi about this conversation; the detail bar's Ask button and Ask Omi bar.
   final VoidCallback? onAskOmi;
 
+  /// Experimental design: Ask Omi drawn as shown-but-not-usable-yet (the Listening layout's look).
+  /// The page that replaced the Listening layout starts with it and drops it, so the button fades
+  /// to usable in place.
+  final bool askDimmed;
+
   /// Reads the conversation's playback URLs; [getConversationAudioSignedUrls] unless a test fakes it.
   final Future<ApiResult<AudioUrlsResponse>> Function(String conversationId)? fetchAudioUrls;
 
@@ -100,6 +105,7 @@ class ConversationBottomBar extends StatefulWidget {
     this.onSeekFunctionReady,
     this.onAudioInteraction,
     this.onAskOmi,
+    this.askDimmed = false,
     this.fetchAudioUrls,
     this.playbackController,
   });
@@ -1015,7 +1021,22 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
                 borderRadius: OmiRadius.pillAll,
                 onTap: _askOmi,
                 child: FooterGlassSurface(
-                    height: 56, raised: true, onTap: _askOmi, child: Text(label, style: OmiType.headline)),
+                  height: 56,
+                  raised: true,
+                  swell: !widget.askDimmed,
+                  dimmed: widget.askDimmed,
+                  onTap: _askOmi,
+                  child: AnimatedDefaultTextStyle(
+                    duration: GlassStyle.dimFade,
+                    // Over the inherited style, as a plain Text would be: the app's font stays.
+                    style: DefaultTextStyle.of(context).style.merge(
+                          widget.askDimmed
+                              ? OmiType.headline.copyWith(color: OmiColors.textTertiary)
+                              : OmiType.headline,
+                        ),
+                    child: Text(label, maxLines: 1),
+                  ),
+                ),
               )
             : Ink(
                 height: 56,
