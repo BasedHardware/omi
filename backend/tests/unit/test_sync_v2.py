@@ -24,7 +24,6 @@ from utils import dream_vocabulary  # noqa: F401 - retain shared keyterms across
 from utils import firestore_document_size  # noqa: F401 - retain pure size estimate across legacy package stubs
 from utils.enrichment import admission  # noqa: F401 - retain shared custody types across package stubs
 from utils.conversations import size_limit as actual_size_limit
-from utils.conversations import episode_attach_key  # noqa: F401 - retain pure identity across legacy package stubs
 from utils import manual_speaker_assignments  # noqa: F401 - retain pure policy across legacy package stubs
 from utils.stt import speaker_identity  # noqa: F401 - retain allocator across legacy package stubs
 from utils.stt import sync_speaker_evidence  # noqa: F401 - retain pure evidence policy across legacy package stubs
@@ -1300,14 +1299,6 @@ def _install_sync_observability_stubs(saved_modules):
     )
     sys.modules['utils.metrics'] = MagicMock(OMI_SYNC_DISPATCH_ATTEMPTS_TOTAL=MagicMock())
 
-    # The pipeline schedules the episodes finalize hook at module scope; the
-    # fire-and-forget hook itself is no sync-coordinator concern, so the whole
-    # package stubs like observability above (MagicMock('utils') is not a package).
-    saved_modules.setdefault('utils.episodes', sys.modules.get('utils.episodes'))
-    episodes_pkg = types.ModuleType('utils.episodes')
-    episodes_pkg.__path__ = []  # type: ignore[attr-defined]
-    sys.modules['utils.episodes'] = episodes_pkg
-    install_package_submodule_stubs('utils.episodes', saved_modules)
     return fallback_mod
 
 

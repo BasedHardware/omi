@@ -215,11 +215,11 @@ func TestSpeakerClockAcceptsOnlyStoredRounding(t *testing.T) {
 
 func TestEqualSpeakerValuesStillRequireBothWitnesses(t *testing.T) {
 	py, g := captureRun(t, "0.2", 1), captureRun(t, "0.2", 1)
-	if diffs, _ := compareObservationsForRun(py, g, nil, nil); len(diffs) != 0 {
+	if diffs := compareObservationsForRun(py, g, nil, nil); len(diffs) != 0 {
 		t.Fatalf("equal, witnessed capture yielded findings: %+v", diffs)
 	}
 	g.SpeakerTrace = nil
-	diffs, _ := compareObservationsForRun(py, g, nil, nil)
+	diffs := compareObservationsForRun(py, g, nil, nil)
 	var resolverReported, envelopeReported bool
 	for _, d := range diffs {
 		if d.Kind != "invalid_binding" || d.Reason != "" {
@@ -242,11 +242,11 @@ func TestUnsampledSpeakerBuilderNeedsResolverWitnessWithoutAnEnvelope(t *testing
 	delete(py.Derived, speakerDoc)
 	delete(g.Derived, speakerDoc)
 	g.SpeakerTrace.Evidence = nil
-	if diffs, _ := compareObservationsForRun(py, g, nil, nil); len(diffs) != 0 {
+	if diffs := compareObservationsForRun(py, g, nil, nil); len(diffs) != 0 {
 		t.Fatalf("unsampled builder yielded findings: %+v", diffs)
 	}
 	g.SpeakerTrace = nil
-	diffs, _ := compareObservationsForRun(py, g, nil, nil)
+	diffs := compareObservationsForRun(py, g, nil, nil)
 	if len(diffs) != 1 || diffs[0].Path != "/go"+clockPath || diffs[0].FailureReason != "speaker_resolver_unverified" {
 		t.Fatalf("expected only the missing Go resolver witness, got %+v", diffs)
 	}
