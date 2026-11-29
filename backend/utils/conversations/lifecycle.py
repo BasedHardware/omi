@@ -11,7 +11,7 @@ from __future__ import annotations
 from utils.observability.sync_phases import sync_phase
 from config.batch_pipeline import live_record_enabled_for, record_capture_eligible
 from config import server_batch
-from config.episodes import home_transcription_deadline_seconds
+from config.home import home_transcription_deadline_seconds
 from config.policy import resolve_batch_policy
 from database.batch_ramp import ramp_admission_policy
 
@@ -551,13 +551,17 @@ def _run_processing_lease_heartbeat(
 
 
 @contextmanager
-def processing_admission_guard(uid: str, conversation_id: str, *, rollback_on_failure: bool = True):
+def processing_admission_guard(
+    uid: str, conversation_id: str, *, rollback_on_failure: bool = True, log_errors: bool = True
+):
     """Guard an inline (in-request) processing run against stranding its admission.
 
     Wrap the synchronous ``process_conversation`` call with this; if it raises,
     the lifecycle owner rolls the admission back to ``in_progress`` and re-raises.
     A rollback error (e.g. the conversation was deleted mid-processing) is
     logged instead of replacing the original processing exception.
+    With rollback disabled, a producer that logs its own failure can also
+    disable this guard's error log.
 
     While the guarded block runs, a daemon heartbeat renews the server-owned
     admission lease (``processing_admitted_at``). A live — even slow — processor
@@ -619,7 +623,7 @@ def processing_admission_guard(uid: str, conversation_id: str, *, rollback_on_fa
                 conversation_id,
                 rolled_back,
             )
-        else:
+        elif log_errors:
             log_failure(
                 'synchronous conversation processing failed uid=%s conversation=%s (no rollback: producer owns recovery)',
                 uid,

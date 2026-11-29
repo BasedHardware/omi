@@ -219,7 +219,8 @@ async def test_owner_followups_never_discover_global_rows_even_with_other_owed_w
     runner.candidates = Mock(side_effect=AssertionError('request scanned global follow-ups'))
     started = []
 
-    async def finish(segment):
+    async def finish(segment, *, source):
+        assert source == 'targeted'
         started.append(segment)
 
     monkeypatch.setattr(runner, 'run', finish)

@@ -1,7 +1,7 @@
 """Explicit naming across a recording; never joins embeddings or different scopes.
 
-Episode membership and indexed scopes are augmented by bounded legacy
-origin/session queries. Completeness requires creation-time index provenance;
+Indexed speaking scopes are augmented by bounded legacy origin/session
+queries. Completeness requires creation-time index provenance;
 later index repairs cannot certify a legacy lineage. No migration is needed.
 """
 
@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 from config.recording_speakers import MAX_SCOPES, MAX_MEMBERS, SCOPE_INDEX_AT_CREATION_FIELD, check_budget, enabled
 
-from database import conversations as conversations_db, episodes as episodes_db
+from database import conversations as conversations_db
 from database.recording_speakers import scope_conversation_ids, legacy_recording_conversation_ids
 from models.transcript_segment import TranscriptSegment
 from models.recording_speakers import RecordingSpeakerRequest
@@ -39,55 +39,26 @@ def _current_conversation(uid, conversation_id):
     raise LookupError('Conversation not found')
 
 
-def members(uid, conversation_id, *, episode_id=None, extra_scopes=()):
+def members(uid, conversation_id, *, extra_scopes=()):
     anchor = _current_conversation(uid, conversation_id)
     conversation_id = anchor['id']
     if anchor.get('v3_derived') is True:
         if anchor.get('is_locked'):
             raise PermissionError('Conversation is locked')
-        if episode_id:
-            raise ValueError('Conversation is no longer in this recording')
         # Source scopes can span several product windows. The copy already owns
         # exactly the speech that its transcript and speaker picker may expose.
         check_budget(1, len(anchor.get('transcript_segments') or []))
-        return None, [dict(anchor, transcript_segments=assignment_segments(anchor))], 'complete'
+        return [dict(anchor, transcript_segments=assignment_segments(anchor))], 'complete'
     if not enabled():
-        return None, [dict(anchor, transcript_segments=assignment_segments(anchor))], 'partial'
-    episode = (
-        episodes_db.get_episode(uid, episode_id)
-        if episode_id
-        else episodes_db.get_episode_for_conversation(uid, conversation_id)
-    )
-    if episode_id and not episode:
-        raise LookupError('Episode not found')
+        return [dict(anchor, transcript_segments=assignment_segments(anchor))], 'partial'
     if anchor.get('is_locked'):
         raise PermissionError('Conversation is locked')
     scopes = ({s.get('speaker_id_scope') for s in anchor.get('transcript_segments') or []} | set(extra_scopes)) - {
         None,
         '',
     }
-    coverage = 'complete' if episode else 'partial'
-    excluded_ids = set()
-    if episode:
-        excluded_ids = set(episode.get('discarded_conversation_ids') or []) | set(
-            episode.get('duplicate_conversation_ids') or []
-        )
-        ids = list(dict.fromkeys([*(episode.get('conversation_ids') or []), *sorted(excluded_ids)]))
-        check_budget(len(ids))
-        if conversation_id not in ids:
-            raise ValueError('Conversation is no longer in this recording')
-        rows = [
-            dict(row, id=cid)
-            for cid in ids
-            if (
-                row := (
-                    anchor
-                    if cid == conversation_id
-                    else read_product_conversation(conversations_db.get_conversation, uid, cid)
-                )
-            )
-        ]
-    elif scopes:
+    coverage = 'partial'
+    if scopes:
         indexed = set(scope_conversation_ids(uid, scopes))
         external = anchor.get('external_data') or {}
         origin = external.get('recording_origin_id') or external.get('recording_session_id')
@@ -108,17 +79,13 @@ def members(uid, conversation_id, *, episode_id=None, extra_scopes=()):
     rows = [
         row
         for row in rows
-        if row
-        and row['id'] not in excluded_ids
-        and not row.get('deleted')
-        and not row.get('is_locked')
-        and not is_relevance_discarded(row)
+        if row and not row.get('deleted') and not row.get('is_locked') and not is_relevance_discarded(row)
     ]
     if len(rows) != len(ids) or any(row.get(SCOPE_INDEX_AT_CREATION_FIELD) is not True for row in rows):
         coverage = 'partial'
     if coverage == 'partial':
         record_fallback(component='other', from_mode='other', to_mode='incumbent', reason='other', outcome='degraded')
-    return episode, [dict(row, transcript_segments=assignment_segments(row)) for row in rows], coverage
+    return [dict(row, transcript_segments=assignment_segments(row)) for row in rows], coverage
 
 
 def _recorded_start(row):
@@ -129,7 +96,7 @@ def _recorded_start(row):
 
 
 def transcript(uid, conversation_id):
-    episode, rows, coverage = members(uid, conversation_id)
+    rows, coverage = members(uid, conversation_id)
     if any(row.get('is_locked') for row in rows):
         raise PermissionError('Conversation is locked')
     rows.sort(key=lambda row: (_recorded_start(row) or 0, row['id']))
@@ -138,7 +105,8 @@ def transcript(uid, conversation_id):
     # Only fields needed by the picker. Avoid exposing server receipt/evidence internals.
     return {
         'enabled': enabled(),
-        'episode_id': episode['id'] if episode else None,
+        # Episodes are retired (SCA-5535); the field stays for released clients.
+        'episode_id': None,
         'coverage': coverage,
         'conversations': [
             {
@@ -157,9 +125,9 @@ def transcript(uid, conversation_id):
     }
 
 
-def assign(uid, conversation_id, body: RecordingSpeakerRequest, background_tasks, *, episode_id=None):
+def assign(uid, conversation_id, body: RecordingSpeakerRequest, background_tasks):
     check_budget(len({s.conversation_id for s in body.selections}), sum(len(s.segment_ids) for s in body.selections))
-    episode, rows, coverage = members(uid, conversation_id, episode_id=episode_id)
+    rows, coverage = members(uid, conversation_id)
     by_id = {row['id']: row for row in rows}
     selections = [
         (
@@ -186,19 +154,16 @@ def assign(uid, conversation_id, body: RecordingSpeakerRequest, background_tasks
     )
     if len(selected_scopes) > MAX_SCOPES:
         check_budget(MAX_MEMBERS + 1)
-    if episode is None:
-        # A selected sibling may contain a later scope absent in the open row.
-        # Only that selected scope may expand discovery, never a speaker number.
-        anchor_scopes = {
-            s.get('speaker_id_scope')
-            for s in (by_id.get(conversation_id) or _current_conversation(uid, conversation_id)).get(
-                'transcript_segments'
-            )
-            or []
-        }
-        if selected_scopes - anchor_scopes:
-            _, rows, coverage = members(uid, conversation_id, extra_scopes=selected_scopes)
-            by_id = {row['id']: row for row in rows}
+    # A selected sibling may contain a later scope absent in the open row.
+    # Only that selected scope may expand discovery, never a speaker number.
+    anchor_scopes = {
+        s.get('speaker_id_scope')
+        for s in (by_id.get(conversation_id) or _current_conversation(uid, conversation_id)).get('transcript_segments')
+        or []
+    }
+    if selected_scopes - anchor_scopes:
+        rows, coverage = members(uid, conversation_id, extra_scopes=selected_scopes)
+        by_id = {row['id']: row for row in rows}
     targets = {}
     voice_cache, segment_voice_cache, expanded = {}, {}, set()
 
@@ -305,7 +270,7 @@ def assign(uid, conversation_id, body: RecordingSpeakerRequest, background_tasks
     if {row['conversation_id'] for row in applied if not row.get('error')} != set(by_id):
         coverage = 'partial'
     return {
-        'episode_id': episode['id'] if episode else None,
+        'episode_id': None,
         'coverage': coverage,
         'conversations': applied,
         'applied_count': sum(row['applied_count'] for row in applied),

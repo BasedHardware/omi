@@ -42,6 +42,7 @@ SUMMARY = SimpleNamespace(structured={'overview': 'Synthetic committed summary'}
 @pytest.fixture
 def rows(state, monkeypatch):  # noqa: F811
     monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'false')
+    monkeypatch.setenv('FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED', 'false')
     monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id: False)
     from database import conversations as conversations_db
 
@@ -111,7 +112,16 @@ def wrong_key_conversation(monkeypatch):
     return store, path, conversation
 
 
-def test_wrong_key_transcript_keeps_ciphertext_and_retries(rows, client, monkeypatch, wrong_key_conversation):
+def test_wrong_key_transcript_parks_in_one_delivery_with_ciphertext_kept(
+    rows, client, monkeypatch, wrong_key_conversation
+):
+    """SCA-4178: an undecodable stored transcript is permanent, not a pending callback.
+
+    One delivery reaches a counted terminal park: the row keeps its reason without being
+    retired or re-woken, the ciphertext is byte-for-byte intact, no provider step runs, and
+    a redelivery does no work. The old shape answered 409 ``callback_pending``, which the
+    queue retried 868 times into the 72 h age gate (13,890 Firestore operations).
+    """
     store, path, conversation = wrong_key_conversation
     ciphertext = conversation['transcript_segments']
     assert isinstance(ciphertext, str) and ciphertext
@@ -123,19 +133,67 @@ def test_wrong_key_transcript_keeps_ciphertext_and_retries(rows, client, monkeyp
     monkeypatch.setattr(callback.lifecycle_service, 'rule_discard_outcome', discard)
     monkeypatch.setattr(callback, 'occasion_relevance_enabled', lambda: False)
     decode_failures_before = TRANSCRIPT_DECODE_FAILURES._value.get()
+    state_rows, tasks = rows
+    wakes_before = len(tasks)
 
-    token = rows[0][KEY]['task_token']
-    response = client.post('/v2/enrichment/run', json={'kind': 'enrichment', 'key': KEY, 'task_token': token})
+    token = state_rows[KEY]['task_token']
+    payload = {'kind': 'enrichment', 'key': KEY, 'task_token': token}
+    response = client.post('/v2/enrichment/run', json=payload)
 
-    assert response.status_code == 409
-    assert response.json() == {'status': 'retry', 'reason': 'callback_pending'}
-    assert rows[0][KEY]['lease_until'] == 0 and rows[0][KEY]['task_token'] == token
+    assert response.status_code == 200
+    assert response.json() == {'status': 'discarded', 'reason': 'transcript_unreadable'}
+    row = state_rows[KEY]
+    assert row['dormant'] and row['due_at'] is None and row['task_due_at'] is None
+    assert row['lease_until'] == 0 and row['owner'] is None
+    assert row['held_reason'] == 'transcript_unreadable' and row['held_at'] is not None
+    assert row['uid'] == 'u' and row['conversation_id'] == 'c'  # kept findable for a later revision
+    assert len(tasks) == wakes_before  # terminal: no successor wake
     assert store.rows[path]['transcript_segments'].encode('utf-8') == ciphertext.encode('utf-8')
     assert store.rows[path] == conversation
     assert TRANSCRIPT_DECODE_FAILURES._value.get() == decode_failures_before + 1
     process.assert_not_called()
     claim_summary.assert_not_called()
     discard.assert_not_called()
+
+    # A Cloud Tasks redelivery of the parked row is consumed as stale without another attempt.
+    redelivery = client.post('/v2/enrichment/run', json=payload)
+    assert redelivery.status_code == 200
+    assert redelivery.json()['status'] == 'stale'
+    assert TRANSCRIPT_DECODE_FAILURES._value.get() == decode_failures_before + 1
+    assert state_rows[KEY]['held_reason'] == 'transcript_unreadable'
+    assert store.rows[path] == conversation
+
+
+def test_wrong_key_transcript_parks_the_legacy_handler_row_too(rows, wrong_key_conversation):
+    """The batch/finalization binding parks the same row on its first delivery."""
+    store, path, conversation = wrong_key_conversation
+    ciphertext = conversation['transcript_segments']
+    state_rows, tasks = rows
+    token = state_rows[KEY]['task_token']
+
+    assert reprocess.run(KEY, token, callback.enrich_conversation, now=10_000.0) == 'held'
+    row = state_rows[KEY]
+    assert row['dormant'] and row['due_at'] is None and row['lease_until'] == 0 and row['owner'] is None
+    assert row['held_reason'] == 'transcript_unreadable'
+    assert len(tasks) == 1  # no successor wake
+    assert store.rows[path]['transcript_segments'].encode('utf-8') == ciphertext.encode('utf-8')
+    assert store.rows[path] == conversation
+    assert reprocess.run(KEY, token, callback.enrich_conversation, now=10_001.0) == 'stale'
+    assert len(tasks) == 1
+
+
+def test_a_new_content_revision_reopens_the_unreadable_park(rows, client, wrong_key_conversation):
+    """The guard still never discards: new bytes get their own classification."""
+    state_rows, tasks = rows
+    token = state_rows[KEY]['task_token']
+    client.post('/v2/enrichment/run', json={'kind': 'enrichment', 'key': KEY, 'task_token': token})
+    assert state_rows[KEY]['dormant'] and state_rows[KEY]['held_reason'] == 'transcript_unreadable'
+
+    reprocess.mark('u', 'c', 'en', now=10_500.0)
+    row = state_rows[KEY]
+    assert not row['dormant'] and row.get('held_reason') is None and row.get('held_at') is None
+    assert row['due_at'] is not None
+    assert tasks[-1]['task_token'] == row['task_token']
 
 
 @pytest.mark.parametrize('reuse_snapshot', ['true', 'false'])
@@ -821,7 +879,11 @@ def test_priority_lookup_reads_only_conversation_clocks(state, monkeypatch, fini
     monkeypatch.setenv('ENRICHMENT_ROUTE', 'enrichment_queue')
     monkeypatch.setenv('ENRICHMENT_FRESH_TASKS_QUEUE', 'enrichment-fresh')
     assert outbox._recent_conversation('u', 'c', 10_000)
-    document.get.assert_called_once_with(field_paths=['finished_at', 'created_at'], timeout=2, retry=None)
+    document.get.assert_called_once_with(
+        field_paths=['finished_at', 'created_at', 'started_at', 'first_week_summary', 'processing_tier'],
+        timeout=2,
+        retry=None,
+    )
 
 
 def test_priority_metadata_failure_leaves_new_work_on_existing_queue(split_binding, monkeypatch):
@@ -1302,6 +1364,14 @@ def _provider_sweep(monkeypatch, sweep, sweep_running=lambda *, now: (3, 0), swe
     )
 
 
+@pytest.fixture(autouse=True)
+def _first_week_off(monkeypatch):
+    """Maintenance tests opt in to the first-week ticks explicitly; they read Firestore otherwise."""
+    import config.summary_guarantee as summary_guarantee
+
+    monkeypatch.setattr(summary_guarantee, 'first_week_enabled', lambda: False)
+
+
 @pytest.mark.parametrize('near_expiry', [2, None], ids=['current', 'legacy'])
 def test_maintenance_sweeps_the_outbox_and_admits_summary_debt(rows, monkeypatch, near_expiry):
     from services import summary_debt_repair
@@ -1390,6 +1460,38 @@ def test_maintenance_isolates_a_held_sweep_failure_and_honours_its_kill_switch(r
     counts = route.maintain(1000.0)
     held.assert_not_called()
     assert counts['provider_stt_held_errors'] == 0 and counts['summary_debt_admitted'] == 1
+
+
+@pytest.mark.parametrize('closeout_raises', [False, True])
+def test_maintenance_runs_first_week_closeout_and_forced_close(rows, monkeypatch, closeout_raises):
+    """The first-week ticks moved here from the deleted legacy sequencer sweep (SCA-4790, SCA-4806)."""
+    import config.summary_guarantee as summary_guarantee
+    from database.outbox import SweepCounts
+    from services import first_week_forced_close, first_week_summary_closeout, summary_debt_repair
+
+    monkeypatch.setattr(ENRICHMENT_OUTBOX, 'sweep', lambda *, now, limit=100: SweepCounts(0, 0, 0, 0))
+    _provider_sweep(monkeypatch, lambda *, now, limit=100: SweepCounts(0, 0, 0, 0))
+    monkeypatch.setattr(
+        summary_debt_repair,
+        'tick',
+        lambda *, now: {'scanned': 0, 'admitted': 0, 'near_expiry_admitted': 0, 'errors': 0, 'expired_seen': 0},
+    )
+    monkeypatch.setattr(summary_guarantee, 'first_week_enabled', lambda: True)
+    closeout = Mock(return_value={'scanned': 2, 'closed': 1, 'errors': 0, 'lease_busy': 0})
+    if closeout_raises:
+        closeout.side_effect = RuntimeError('synthetic')
+    forced = Mock(return_value={'forced': 1, 'skipped': 3, 'errors': 0, 'disabled': 0})
+    monkeypatch.setattr(first_week_summary_closeout, 'tick', closeout)
+    monkeypatch.setattr(first_week_forced_close, 'tick', forced)
+
+    counts = route.maintain(1000.0)
+
+    closeout.assert_called_once_with()
+    forced.assert_called_once_with()
+    assert counts['first_week_scanned'] == (0 if closeout_raises else 2)
+    assert counts['first_week_closed'] == (0 if closeout_raises else 1)
+    assert counts['first_week_errors'] == (1 if closeout_raises else 0)
+    assert counts['first_week_forced'] == 1 and counts['first_week_force_skipped'] == 3
 
 
 def _oversized_write_rejection():

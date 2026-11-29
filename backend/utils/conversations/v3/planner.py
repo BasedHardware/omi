@@ -1,6 +1,7 @@
 """Boundary and late-speech policy for derived conversations."""
 
 from config.conversations_v3 import transcript_size_cap_enabled
+from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
 from utils.conversations.v3 import policy, visibility
 from utils.conversations.v3.outline import SILENCE, playback_origin, sitdown as is_sitdown
@@ -284,6 +285,7 @@ def windows(groups, outlines, *, cohesion=False, silence_gap=SILENCE, defer_topi
                         group.get('manual_end') and end == len(group['lines']) and part_index == len(capped) - 1
                     ),
                     '_native_manual_tail': native_tail,
+                    '_finalization_finish_source': group.get('_finalization_finish_source'),
                     'native_manual_end': native_tail is not None and any(line is native_tail for line in part),
                     '_keep_unmatched_together': bool(
                         group.get('_keep_unmatched_together')
@@ -331,6 +333,7 @@ def windows(groups, outlines, *, cohesion=False, silence_gap=SILENCE, defer_topi
                         prior['_stretch_words'] = word_count(prior['lines'])
                     prior['finished'] = candidate['finished']
                     prior['manual_end'] = candidate['manual_end']
+                    prior['_finalization_finish_source'] = candidate['_finalization_finish_source']
                     if defer_topic_lock:
                         prior['_defer_lock'] = candidate.get('_defer_lock', False)
                         if candidate.get('_defer_lock'):
@@ -652,9 +655,18 @@ def build(uid, window, recordings, existing=None, *, allocated=None, manual_end_
     if manual_end and (finish_sources or prior.get(FINISH_WINDOW_FIELD) == cid):
         row[FINISH_WINDOW_FIELD] = cid
         # The Finish stamp follows the cut to the card that shows it, once: a row keeps the first stamp it got.
-        stamps = [source[FINISH_STAMP_FIELD] for source in finish_sources if source.get(FINISH_STAMP_FIELD)]
+        stamps = [
+            stamp
+            for source in finish_sources
+            if isinstance(stamp := source.get(FINISH_STAMP_FIELD), dict) and stamp.get('path') != FINALIZATION_JOB_PATH
+        ]
         if stamps and not row.get(FINISH_STAMP_FIELD):
             row[FINISH_STAMP_FIELD] = stamps[0]
+    if manual_end and window.get('manual_end') and not row.get(FINISH_STAMP_FIELD):
+        source_id = native_binding['recording_id'] if native_binding else window.get('_finalization_finish_source')
+        stamp = recordings.get(source_id, {}).get(FINISH_STAMP_FIELD)
+        if isinstance(stamp, dict) and stamp.get('path') == FINALIZATION_JOB_PATH:
+            row[FINISH_STAMP_FIELD] = {**stamp, 'recording_id': source_id}
     row['_v3_claims'] = claims
     if retained or window.get('_held_provisional'):
         for rid in row['v3_recording_ids']:
@@ -925,6 +937,7 @@ def preserve_finished_windows(planned, existing, recordings=None, *, protect_pro
                     target['_defer_lock'] = False
                 if line is window['lines'][-1] and window.get('manual_end'):
                     target['manual_end'] = True
+                    target['_finalization_finish_source'] = window.get('_finalization_finish_source')
                     if line is window.get('_native_manual_tail'):
                         target['_native_manual_tail'] = line
                         target['native_manual_end'] = True

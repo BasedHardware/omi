@@ -289,7 +289,42 @@ def maintain(now: float) -> dict[str, int]:
         summary_debt_errors=summary['errors'],
         summary_debt_expired_seen=summary['expired_seen'],
     )
+    counts.update(_first_week_tick())
     return counts
+
+
+def _first_week_tick() -> dict[str, int]:
+    """First-week summary closeout (SCA-4790) and its forced attempt (SCA-4806).
+
+    Moved from the deleted legacy sequencer sweep. Each tick holds its own lease and scan
+    budget, so a slow first-week page never consumes the repair phases' budget.
+    """
+    from config.summary_guarantee import first_week_enabled
+    from services import first_week_forced_close, first_week_summary_closeout
+
+    if not first_week_enabled():
+        return {}
+    try:
+        first_week = first_week_summary_closeout.tick()
+    except Exception as error:
+        logger.error('event=first_week_closeout outcome=error exception_type=%s', type(error).__name__)
+        first_week = {'scanned': 0, 'closed': 0, 'errors': 1}
+    # Forced attempt for a capacity-refused row, before its window closes. Its own admission cap.
+    try:
+        forced = first_week_forced_close.tick()
+    except Exception as error:
+        logger.error('event=first_week_forced_close outcome=error exception_type=%s', type(error).__name__)
+        forced = {'forced': 0, 'skipped': 0, 'errors': 1, 'disabled': 0}
+    return {
+        'first_week_scanned': first_week['scanned'],
+        'first_week_closed': first_week['closed'],
+        'first_week_errors': first_week['errors'],
+        'first_week_lease_busy': first_week.get('lease_busy', 0),
+        'first_week_forced': forced['forced'],
+        'first_week_force_skipped': forced['skipped'],
+        'first_week_force_errors': forced['errors'],
+        'first_week_force_disabled': forced.get('disabled', 0),
+    }
 
 
 @router.post('/v2/enrichment/sweep', include_in_schema=False)

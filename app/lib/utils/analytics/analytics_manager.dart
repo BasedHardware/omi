@@ -27,6 +27,7 @@ import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/device_health_telemetry.dart';
 import 'package:omi/utils/analytics/intercom.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
+import 'package:omi/services/experiments/reliability_flags.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/auth/sign_in_failure.dart';
@@ -258,6 +259,7 @@ class AnalyticsManager {
           // Failed refreshes keep this account's last Omi answers; missing keys use caller defaults.
           ApiFailure() => null,
         },
+        exposedFlags: ReliabilityFlags.keys.values.toSet(),
       );
     }
     final adapter = _adapter;
@@ -589,9 +591,11 @@ class AnalyticsManager {
   }
 
   /// Off-path refresh updates the account's Omi flag snapshot.
-  Future<bool> refreshBooleanFeatureFlag(String key) async =>
+  /// Set [requireSuccessfulReload] when a cached answer cannot authorize the operation.
+  Future<bool> refreshBooleanFeatureFlag(String key, {bool requireSuccessfulReload = false}) async =>
       await _readFlag((a) async {
-        await a.reloadFeatureFlags();
+        final reloaded = await a.reloadFeatureFlags();
+        if (requireSuccessfulReload && !reloaded) return false;
         return a is AnalyticsBooleanFlagAdapter &&
             (a as AnalyticsBooleanFlagAdapter).isBooleanFeatureEnabledCached(key);
       }, timeout: const Duration(seconds: 6)) ??

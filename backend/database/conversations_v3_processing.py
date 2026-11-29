@@ -2,6 +2,11 @@
 
 from database import conversations_v3_leases as leases
 from database.conversations_v3_fence import permits_native_source, wake_repairs
+from utils.conversations.v3.finish_stamp import (
+    FINALIZATION_FINISH_OBSERVED_AT,
+    FINALIZATION_JOB_PATH,
+    finalization_finish_stamp,
+)
 from utils.conversations.v3.live import FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD, finish_stamp_sample
 from utils.conversations.v3 import metrics
 
@@ -50,6 +55,28 @@ def _observe_first_notes(row):
             _lane(row), summary_delivery.processed_latencies(row.get('finished_at'), row.get('arrival_at'), time.time())
         )
     )
+
+
+def _claim_finalization_finish(tx, collection, stamp, now):
+    """Claim this request on its source recording so regrouped output rows share one observation."""
+    source_id = stamp.get('recording_id')
+    at = stamp.get('at')
+    anchor = finalization_finish_stamp(at, now)
+    if not anchor or not isinstance(source_id, str) or not source_id or '/' in source_id:
+        return None
+    source = collection.document(source_id)
+    fields = ['recording', 'v3_manual_end', 'deleted', FINISH_STAMP_FIELD, FINALIZATION_FINISH_OBSERVED_AT]
+    recording = source.get(transaction=tx, field_paths=fields).to_dict() or {}
+    if (
+        recording.get('recording') is not True
+        or recording.get('v3_manual_end') is not True
+        or conversations.is_soft_deleted(recording)
+        or recording.get(FINISH_STAMP_FIELD) != anchor
+        or recording.get(FINALIZATION_FINISH_OBSERVED_AT) == at
+    ):
+        return None
+    tx.update(source, {FINALIZATION_FINISH_OBSERVED_AT: at})
+    return finish_stamp_sample(anchor, now)
 
 
 def _live_scope(row):
@@ -324,7 +351,8 @@ def settle_processing(
     conversation-created delivery obligation.
     """
     client = firestore_client or store.get_firestore_client()
-    ref = store.user_conversations(client, uid).document(cid)
+    collection = store.user_conversations(client, uid)
+    ref = collection.document(cid)
     held = leases.lease_ref(client, uid, 'summary-' + cid)
     # The committed attempt's Finish-to-visible sample; each attempt of the transaction body resets it.
     finish_latency: list = []
@@ -380,7 +408,6 @@ def settle_processing(
             and row.get('manual_end')
             and not row.get('backfilled')
             and not row.get('discarded')
-            and not row.get('v3_manual_end_home_counted')
         ):
             # Same row filters as the Home feed (database/home_feed._visible) for a derived row.
             visible = (
@@ -388,11 +415,19 @@ def settle_processing(
                 and not is_relevance_discarded(row)
                 and conversations.is_visible_conversation(row, hide_home=True, presentation=True)
             )
-            kind = row.get('kind') if row.get('kind') in metrics.MANUAL_END_KINDS else 'other'
-            manual_visibility = ('visible' if visible else 'hidden', kind)
-            # The response target of a live-window Finish first shows as a finished Home card here, once per row
-            # (v3_manual_end_home_counted). A stamp older than FINISH_STAMP_MAX_AGE is dropped, not observed.
-            sample = finish_stamp_sample(row.get(FINISH_STAMP_FIELD), datetime.now(timezone.utc)) if visible else None
+            first_home_settle = not row.get('v3_manual_end_home_counted')
+            if first_home_settle:
+                kind = row.get('kind') if row.get('kind') in metrics.MANUAL_END_KINDS else 'other'
+                manual_visibility = ('visible' if visible else 'hidden', kind)
+            stamp = row.get(FINISH_STAMP_FIELD)
+            sample = None
+            if visible and isinstance(stamp, dict):
+                now = datetime.now(timezone.utc)
+                if stamp.get('path') == FINALIZATION_JOB_PATH:
+                    if written or row.get('v3_notes_written'):
+                        sample = _claim_finalization_finish(tx, collection, stamp, now)
+                elif first_home_settle:
+                    sample = finish_stamp_sample(stamp, now)
             if sample is not None:
                 finish_latency.append(sample)
         tx.update(

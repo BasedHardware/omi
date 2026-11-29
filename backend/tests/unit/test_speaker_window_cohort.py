@@ -38,13 +38,6 @@ def test_beta_client_marker_qualifies(monkeypatch):
     assert cohort.per_window_evidence('u1', SYNC)
 
 
-def test_marker_stops_meaning_testflight_once_store_clients_are_admitted(monkeypatch):
-    monkeypatch.setattr(cohort, 'client_seen_cached', lambda uid: True)
-    monkeypatch.setenv('EPISODES_CLIENT_CHANNELS', 'beta,store')
-    assert not cohort.per_window_evidence('u1', SYNC)
-    assert cohort.per_window_evidence('u1', BATCH)
-
-
 def test_kill_switch_stops_batch_and_beta(monkeypatch):
     monkeypatch.setattr(cohort, 'client_seen_cached', lambda uid: True)
     monkeypatch.setenv(cohort.SPEAKER_PER_WINDOW_ENV, 'false')

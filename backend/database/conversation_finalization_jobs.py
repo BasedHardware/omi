@@ -19,7 +19,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 from config import listen_reconnect, server_batch
-from config.episodes import home_transcription_deadline_seconds
+from config.home import home_transcription_deadline_seconds
 from config.firestore_read_levers import lever_enabled
 from config.account_cutover import cutover_enforcement_enabled
 from config.listen_quiet_finalization import enabled as quiet_finalization_enabled
@@ -29,13 +29,18 @@ from database import conversations as conversations_db
 from database import account_cutover as account_cutover_db
 from database.read_boundary import MalformedDocError
 from database.conversation_finalization_values import parse_timestamp, uid_from_conversation_path
-from database.conversation_terminal_effects import refresh_terminal_visibility_after_commit
+from database.conversation_terminal_effects import (
+    begin_terminal_transaction_attempt,
+    refresh_terminal_visibility_after_commit,
+    terminal_title_drop_after_commit,
+)
 from database import recording_sessions as recording_sessions_db
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
 from database.quiet_check_retirement import stop_quiet_check_for_conversation, stop_quiet_checks_for_job
 from database._client import document_id_from_seed, get_firestore_client
 from database.conversation_terminal_title import (
     dead_letter_conversation_updates,
+    publish_terminal_title_drops,
     prepare_calendar_probe,
     recover_deferred_processing_failure_txn,
     kept_row_terminal_update,
@@ -62,6 +67,7 @@ from utils.account_cutover.fence import background_job_should_skip_account
 from utils.conversations.terminal_relevance import stamp_terminal_decision
 from database.server_batch_capture_handoff import capture_allowed, manual_stop_patch
 from utils.conversations import terminal_settled
+from utils.conversations.v3.finish_stamp import FINISH_STAMP_FIELD, finalization_finish_stamp
 from utils.conversations.processing_trigger import (
     PROCESSING_MODES,
     ProcessingTrigger,
@@ -92,6 +98,16 @@ TERMINAL_JOB_STATUSES = frozenset({'completed', 'dead_letter'})
 NONTERMINAL_JOB_STATUSES = frozenset({'queued', 'leased', 'blocked_byok'})
 DEFAULT_LEASE_SECONDS = 1500
 DEFAULT_RECONCILE_STALE_SECONDS = 300
+LIVE_ARCHIVE_UNCOMMITTED = 'live_archive_uncommitted'
+LIVE_ARCHIVE_RECHECK_INTERVAL = timedelta(seconds=10)
+# Past this bound an uncommitted archive takes the counted not-closed retry again.
+LIVE_ARCHIVE_MAX_WAIT = timedelta(minutes=10)
+
+
+class LiveArchiveWaitExpired(Exception):
+    """The live archive stayed uncommitted for LIVE_ARCHIVE_MAX_WAIT; the job was not written."""
+
+
 OWNERSHIP_RECHECK_INTERVAL = timedelta(hours=1)
 # Bound transport failures separately from accepted worker claims. Holding the
 # job leaves its latest task valid; transport failure is not processing failure.
@@ -1192,6 +1208,10 @@ def _complete_server_batch_capture_txn(
         if current.get('recording') is True and _is_client_finalize(job) and server_batch.manual_end_marker_enabled()
         else {}
     )
+    if manual_end_update and not current.get(FINISH_STAMP_FIELD):
+        stamp = finalization_finish_stamp(job.get('created_at'), now)
+        if stamp is not None:
+            manual_end_update[FINISH_STAMP_FIELD] = stamp
     # Capture close settles the row before transcription or notes: the stamp means settled, not summarized.
     transaction.update(
         conversation_ref,
@@ -1653,9 +1673,10 @@ def _mark_finalization_retryable_txn(
     if not count_attempt and failure_code not in {
         'record_owner_contention',
         'live_episode_notes',
+        LIVE_ARCHIVE_UNCOMMITTED,
         FINALIZATION_OWNER_REFUSAL,
     }:
-        raise ValueError('only ownership and live episode settlement waits may defer without a processing attempt')
+        raise ValueError('only ownership and live content waits may defer without a processing attempt')
     snapshot = job_ref.get(transaction=transaction)
     if not getattr(snapshot, 'exists', False):
         return False
@@ -1664,7 +1685,15 @@ def _mark_finalization_retryable_txn(
         return False
     attempt_count = int(job.get('attempt_count') or 0) + int(count_attempt)
     park = failure_code == FINALIZATION_OWNER_REFUSAL and not count_attempt and ownership_target_id is not None
-    retry_after = OWNERSHIP_RECHECK_INTERVAL if park else get_finalization_reconcile_stale_after()
+    waiting_for_archive = failure_code == LIVE_ARCHIVE_UNCOMMITTED and not count_attempt
+    wait_started = parse_timestamp(job.get('live_archive_wait_started_at')) or now
+    if waiting_for_archive and now >= wait_started + LIVE_ARCHIVE_MAX_WAIT:
+        raise LiveArchiveWaitExpired(failure_code)
+    retry_after = get_finalization_reconcile_stale_after()
+    if park:
+        retry_after = OWNERSHIP_RECHECK_INTERVAL
+    elif waiting_for_archive:
+        retry_after = LIVE_ARCHIVE_RECHECK_INTERVAL
     transaction.update(
         job_ref,
         {
@@ -1674,8 +1703,14 @@ def _mark_finalization_retryable_txn(
             'attempt_count': attempt_count,
             'reconcile_after_at': now + retry_after,
             'last_failure_code': failure_code,
+            # The delivery yielded its lease. Let the explicit due time drive replay.
+            **(
+                {'dispatch_requested_at': firestore.DELETE_FIELD, 'live_archive_wait_started_at': wait_started}
+                if waiting_for_archive
+                else {}
+            ),
             **({'finalization_waiting_on_owner': ownership_target_id} if park else {}),
-            # A contention-only delivery did no processing. Refund its durable
+            # A deferred delivery did no processing. Refund its durable
             # worker slot too, or the next claim would count it as a killed worker.
             **(
                 {'worker_claim_count': max(0, int(job.get('worker_claim_count') or 0) - 1)}
@@ -1819,6 +1854,7 @@ def _mark_finalization_dead_letter_txn(
     time_zone_for_uid: Callable[[str], str | None] | None = None,
     calendar_probe: Callable[[Mapping[str, Any]], bool | None] | None = None,
 ) -> bool:
+    begin_terminal_transaction_attempt()
     snapshot = job_ref.get(transaction=transaction)
     if not getattr(snapshot, 'exists', False):
         return False
@@ -1941,19 +1977,20 @@ def mark_finalization_dead_letter(
             calendar_probe = prepare_calendar_probe(job['uid'], row_snapshot.to_dict() or {})
     transaction = client.transaction()
     transactional = firestore.transactional(_mark_finalization_dead_letter_txn)
-    closed = transactional(
-        transaction,
-        _job_ref(client, job_id),
-        dispatch_generation,
-        lease_epoch,
-        retry_count,
-        _now(),
-        lambda uid, conversation_id: _conversation_ref(client, uid, conversation_id),
-        client.collection(FINALIZATION_PROJECTION_COLLECTION),
-        failure_code,
-        lambda uid: user_time_zone(client, uid),
-        calendar_probe,
-    )
+    with terminal_title_drop_after_commit(publish_terminal_title_drops):
+        closed = transactional(
+            transaction,
+            _job_ref(client, job_id),
+            dispatch_generation,
+            lease_epoch,
+            retry_count,
+            _now(),
+            lambda uid, conversation_id: _conversation_ref(client, uid, conversation_id),
+            client.collection(FINALIZATION_PROJECTION_COLLECTION),
+            failure_code,
+            lambda uid: user_time_zone(client, uid),
+            calendar_probe,
+        )
     if closed:
         stop_quiet_checks_for_job(job_id, firestore_client=client)
     return closed
@@ -1982,6 +2019,7 @@ def _terminalize_exhausted_requeued_job_txn(
     conversation close reuse the exact field set and helpers of
     ``_mark_finalization_dead_letter_txn``.
     """
+    begin_terminal_transaction_attempt()
     del expected_status  # the CAS below only ever admits 'queued'; kept for call-site parity
     snapshot = job_ref.get(transaction=transaction)
     if not getattr(snapshot, 'exists', False):
@@ -2069,18 +2107,19 @@ def terminalize_exhausted_requeued_job(
     client = _client(firestore_client)
     transaction = client.transaction()
     transactional = firestore.transactional(_terminalize_exhausted_requeued_job_txn)
-    closed = transactional(
-        transaction,
-        _job_ref(client, job_id),
-        expected_status,
-        expected_dispatch_generation,
-        expected_lease_epoch,
-        failure_code,
-        _now(),
-        lambda uid, conversation_id: _conversation_ref(client, uid, conversation_id),
-        client.collection(FINALIZATION_PROJECTION_COLLECTION),
-        lambda uid: user_time_zone(client, uid),
-    )
+    with terminal_title_drop_after_commit(publish_terminal_title_drops):
+        closed = transactional(
+            transaction,
+            _job_ref(client, job_id),
+            expected_status,
+            expected_dispatch_generation,
+            expected_lease_epoch,
+            failure_code,
+            _now(),
+            lambda uid, conversation_id: _conversation_ref(client, uid, conversation_id),
+            client.collection(FINALIZATION_PROJECTION_COLLECTION),
+            lambda uid: user_time_zone(client, uid),
+        )
     if closed:
         stop_quiet_checks_for_job(job_id, firestore_client=client)
     return closed
@@ -2419,6 +2458,7 @@ def _claim_finalization_replay_txn(
     time_zone_for_uid: Callable[[str], str | None] | None = None,
     terminal_owner_allowed: Callable[[Any, Mapping[str, Any]], bool] | None = None,
 ) -> FinalizationIntent:
+    begin_terminal_transaction_attempt()
     snapshot = job_ref.get(transaction=transaction)
     if not getattr(snapshot, 'exists', False):
         return {
@@ -2480,6 +2520,10 @@ def _claim_finalization_replay_txn(
         if isinstance(lease_expires_at, datetime) and lease_expires_at > now:
             return _intent_from_job(job_ref.id, job)
     if status == 'queued':
+        if job.get('last_failure_code') == LIVE_ARCHIVE_UNCOMMITTED:
+            due = parse_timestamp(job.get('reconcile_after_at'))
+            if due is not None and now < due:
+                return _intent_from_job(job_ref.id, job)
         dispatch_requested_at = job.get('dispatch_requested_at')
         if job.get('requires_byok'):
             activity = [
@@ -2633,18 +2677,19 @@ def claim_finalization_replay(
     client = _client(firestore_client)
     transaction = client.transaction()
     transactional = firestore.transactional(_claim_finalization_replay_txn)
-    intent = transactional(
-        transaction,
-        _job_ref(client, job_id),
-        stale_after,
-        _now(),
-        client.collection(FINALIZATION_PROJECTION_COLLECTION),
-        byok_only,
-        lambda uid, cid: _conversation_ref(client, uid, cid),
-        max_attempts,
-        lambda uid: user_time_zone(client, uid),
-        lambda txn, job: _replay_terminal_owner_allowed(txn, job, client),
-    )
+    with terminal_title_drop_after_commit(publish_terminal_title_drops):
+        intent = transactional(
+            transaction,
+            _job_ref(client, job_id),
+            stale_after,
+            _now(),
+            client.collection(FINALIZATION_PROJECTION_COLLECTION),
+            byok_only,
+            lambda uid, cid: _conversation_ref(client, uid, cid),
+            max_attempts,
+            lambda uid: user_time_zone(client, uid),
+            lambda txn, job: _replay_terminal_owner_allowed(txn, job, client),
+        )
     if intent['created'] and intent['status'] == 'dead_letter':
         stop_quiet_checks_for_job(job_id, firestore_client=client)
     return intent
@@ -3481,6 +3526,7 @@ def _abandon_byok_finalization_job_txn(
     ``complete_orphan_conversation`` makes, so the user's recording stays
     retrievable and reprocessable with their own keys instead of being hidden.
     """
+    begin_terminal_transaction_attempt()
     snapshot = job_ref.get(transaction=transaction)
     if not getattr(snapshot, 'exists', False):
         return _byok_abandonment('missing')
@@ -3607,18 +3653,19 @@ def abandon_byok_finalization_job(
     now = _now()
     transaction = client.transaction()
     transactional = firestore.transactional(_abandon_byok_finalization_job_txn)
-    result = transactional(
-        transaction,
-        _job_ref(client, job_id),
-        expected_status,
-        expected_dispatch_generation,
-        expected_lease_epoch,
-        now - abandoned_after,
-        now,
-        lambda uid, conversation_id: _conversation_ref(client, uid, conversation_id),
-        client.collection(FINALIZATION_PROJECTION_COLLECTION),
-        lambda uid: user_time_zone(client, uid),
-    )
+    with terminal_title_drop_after_commit(publish_terminal_title_drops):
+        result = transactional(
+            transaction,
+            _job_ref(client, job_id),
+            expected_status,
+            expected_dispatch_generation,
+            expected_lease_epoch,
+            now - abandoned_after,
+            now,
+            lambda uid, conversation_id: _conversation_ref(client, uid, conversation_id),
+            client.collection(FINALIZATION_PROJECTION_COLLECTION),
+            lambda uid: user_time_zone(client, uid),
+        )
     if result['status'] == 'abandoned':
         stop_quiet_checks_for_job(job_id, firestore_client=client)
     return result
