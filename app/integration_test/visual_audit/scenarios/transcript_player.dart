@@ -174,9 +174,65 @@ Map<String, dynamic> _denseUrls(double seconds) => {
 
 /// The real detail page on its Transcript tab, its audio answered by the fixture and the native
 /// player faked; speaker writes are answered locally.
-Future<_AuditAudio> _pumpPlayer(AuditRun a) async {
-  final conversation = _call();
-  a.server.audioUrls[conversation.id] = _denseUrls(260);
+/// A 32 s conversation sliced from a longer recording, like the one David reported: its audio
+/// files are the recording's parts (8.45 s ending before it, 60.7 s from 11.55 s before it to 17 s
+/// after it), while its own artifact captured 33.194 s.
+ServerConversation _slicedCall() {
+  final startedAt = DateTime(2026, 11, 28, 21, 1);
+  return ServerConversation(
+    id: 'audit-player-sliced',
+    createdAt: startedAt,
+    startedAt: startedAt,
+    status: ConversationStatus.completed,
+    structured: Structured('Video on air quality', 'Watched a short video about burning trash and air quality.',
+        emoji: '\u{1F4FA}', category: 'personal'),
+    transcriptSegments: [
+      _line('0', 0, 7, 'Okay, we are going to watch this video for a while.', mine: true, speaker: 0),
+      _line('1', 7, 12, 'Who lives here is forced to just breathe that air.'),
+      _line('2', 12, 21, 'It is not just the burning of trash that makes this some of the worst air on earth.'),
+      _line('3', 21, 32, 'Most of it comes from traffic and the brick kilns outside the city.'),
+    ],
+    audioFiles: [
+      AudioFile(
+        id: 'recording-part-1',
+        uid: 'audit',
+        conversationId: 'audit-player-sliced',
+        chunkTimestamps: [],
+        duration: 8.45,
+        startedAt: startedAt.subtract(const Duration(seconds: 20)),
+      ),
+      AudioFile(
+        id: 'recording-part-2',
+        uid: 'audit',
+        conversationId: 'audit-player-sliced',
+        chunkTimestamps: [],
+        duration: 60.7,
+        startedAt: startedAt.subtract(const Duration(milliseconds: 11550)),
+      ),
+    ],
+  );
+}
+
+Map<String, dynamic> _slicedUrls() => {
+      'audio_files': [
+        {'id': 'recording-part-1', 'status': 'pending', 'duration': 8.45},
+        {'id': 'recording-part-2', 'status': 'pending', 'duration': 60.7},
+      ],
+      'conversation_audio': {
+        'status': 'cached',
+        'signed_url': 'https://audio.invalid/audit-player-sliced.mp3',
+        'content_type': 'audio/mpeg',
+        'captured_duration': 33.194,
+        'duration': 33.194,
+        'spans': [
+          {'file_id': 'recording-part-2', 'wall_offset': 0.0, 'artifact_offset': 0.0, 'len': 33.194},
+        ],
+      },
+    };
+
+Future<_AuditAudio> _pumpPlayer(AuditRun a, {bool sliced = false}) async {
+  final conversation = sliced ? _slicedCall() : _call();
+  a.server.audioUrls[conversation.id] = sliced ? _slicedUrls() : _denseUrls(260);
   final audio = _AuditAudio()..install(a.tester);
   final people = PeopleProvider(loadPeople: () async => const PeopleListResponse(people: []));
   await a.tester.runAsync(people.setPeople);
@@ -244,6 +300,21 @@ final transcriptPlayerScenarios = <AuditScenario>[
       await a.tap(find.byKey(const Key('detail_audio_back_to_current')));
       await a.tap(find.bySemanticsLabel('Pause'));
       await a.shot('Tap Pause: the bar folds back to one row', step: 'paused');
+    },
+  ),
+  AuditScenario(
+    id: 'conversation-detail-player-sliced-recording',
+    title: 'Transcript player: a conversation sliced from a longer recording fills the waveform',
+    page: _bar,
+    state: 'A 32 s conversation whose audio files are 8.45 s and 60.7 s recording parts; its artifact is 33.194 s',
+    run: (a) async {
+      final audio = await _pumpPlayer(a, sliced: true);
+      await _scrollTo(a, 0);
+      await a.shot('Open it: the waveform spans the 32 s talked, not the 69 s of recording parts', step: 'idle');
+      await _playAt(a, audio, 16.6);
+      await a.shot('Play to the middle: the playhead is halfway along a full-width waveform, 0:16 left',
+          step: 'playing');
+      await a.tap(find.bySemanticsLabel('Pause'));
     },
   ),
   AuditScenario(

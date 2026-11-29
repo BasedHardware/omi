@@ -51,6 +51,15 @@ const int _waveformBars = 36;
 /// same amount while it is expanded, so the last line stays clear of the bar.
 const double kDetailPlayerExpandedExtra = 44;
 
+/// The detail player's corner radius at [height]: a capsule as the one-row bar (56 pt, radius 28),
+/// easing to a card's [OmiRadius.xl] as it grows to two rows. A capsule two rows tall would turn
+/// its ends into deep semicircles that squeeze the waveform row.
+double detailPlayerCornerRadius(double height) {
+  const collapsed = 56.0;
+  final t = ((height - collapsed) / kDetailPlayerExpandedExtra).clamp(0.0, 1.0);
+  return collapsed / 2 + (OmiRadius.xl - collapsed / 2) * t;
+}
+
 /// [speed] as the player shows it: "1×", "1.5×", "2×", in the reader's number format (English digits
 /// for a locale intl has no number data for).
 String formatPlaybackSpeed(double speed, String locale) {
@@ -279,14 +288,24 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     });
   }
 
+  /// The waveform's window once the audio is loaded: the mapped wall end (or the playable parts'
+  /// own length when nothing can be mapped), widened only by the conversation's own transcript, so
+  /// a short saved recording still shows the lines it did not catch (#19243). The audio files'
+  /// metadata never widens it: a conversation sliced from a longer recording lists that recording's
+  /// parts, which run far past the conversation and would leave the audio in a corner of the bar.
+  double _loadedWallEnd(ServerConversation? conversation) {
+    final resolved = _timelineMapper?.wallDuration ?? _totalDuration.inMilliseconds / 1000;
+    final segments = conversation?.transcriptSegments ?? const <TranscriptSegment>[];
+    final spoken = segments.isEmpty ? 0.0 : segments.map((segment) => segment.end).reduce(math.max);
+    return math.max(resolved, spoken);
+  }
+
   void _refreshWaveformMetadata() {
     if (!_isAudioInitialized) {
       _calculateTotalDuration();
       return;
     }
-    final metadata = _conversationMetadata(widget.conversation);
-    final resolvedWallEnd = _timelineMapper?.wallDuration ?? _totalDuration.inMilliseconds / 1000;
-    final wallEnd = math.max(metadata.wallEnd, resolvedWallEnd);
+    final wallEnd = _loadedWallEnd(widget.conversation);
     if (wallEnd == _wallEndSeconds) return;
     _wallEndSeconds = wallEnd;
     final urls = _resolvedUrls;
@@ -399,37 +418,15 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
   ({double wallEnd, Duration total, List<Duration> offsets}) _conversationMetadata(ServerConversation? conversation) {
     final offsets = <Duration>[];
     if (conversation == null) return (wallEnd: 0, total: Duration.zero, offsets: offsets);
-    final segments = conversation.transcriptSegments;
-    var wallEnd = segments.isEmpty ? 0.0 : segments.map((segment) => segment.end).reduce(math.max);
-    final conversationStart = conversation.startedAt ?? conversation.createdAt;
-    final sortedFiles = ConversationPlaybackPlan.sortedFiles(conversation.audioFiles);
-    for (final file in sortedFiles) {
-      final startedAt = file.startedAt;
-      if (startedAt != null) {
-        final fileWallEnd = startedAt.difference(conversationStart).inMilliseconds / 1000 + file.duration;
-        if (fileWallEnd > wallEnd) wallEnd = fileWallEnd;
-      }
+    final estimate = estimateConversationAudio(conversation);
+    for (final offset in estimate.partOffsets) {
+      offsets.add(Duration(milliseconds: (offset * 1000).toInt()));
     }
-    final stamp = conversation.conversationAudio;
-    if (stamp != null && stamp.spans.isNotEmpty) {
-      // Dense-artifact timeline: the total is the actual captured audio length
-      // (the MP3 has inter-part gaps and lead-in silence collapsed out), so the
-      // scrubber matches what the user can hear. Transcript-segment taps still
-      // map their wall timestamp to the MP3 position via the spans manifest.
-      final mappedEnd = AudioTimelineMapper(stamp.spans).wallDuration;
-      if (mappedEnd > wallEnd) wallEnd = mappedEnd;
-      return (
-        wallEnd: wallEnd,
-        total: Duration(milliseconds: (stamp.capturedDuration * 1000).toInt()),
-        offsets: offsets,
-      );
-    }
-    double totalSeconds = 0;
-    for (final audioFile in sortedFiles) {
-      offsets.add(Duration(milliseconds: (totalSeconds * 1000).toInt()));
-      totalSeconds += audioFile.duration;
-    }
-    return (wallEnd: wallEnd, total: Duration(milliseconds: (totalSeconds * 1000).toInt()), offsets: offsets);
+    return (
+      wallEnd: estimate.wallEnd,
+      total: Duration(milliseconds: (estimate.audioSeconds * 1000).toInt()),
+      offsets: offsets,
+    );
   }
 
   Duration _getCombinedPosition(int? currentIndex, Duration trackPosition) {
@@ -789,11 +786,9 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     _timelineMapper = plan.mapper;
     _trackStartOffsets = plan.partOffsets;
     _totalDuration = plan.duration;
-    // The waveform spans the resolved wall timeline: the mapped wall end, or
-    // the playable parts' own length when nothing can be mapped — either can
-    // run past the cached metadata's estimate.
-    final resolvedWallEnd = plan.mapper?.wallDuration ?? plan.duration.inMilliseconds / 1000;
-    if (resolvedWallEnd > _wallEndSeconds) _wallEndSeconds = resolvedWallEnd;
+    // The waveform now spans the resolved audio, not the before-load estimate (which may have been
+    // wider or narrower): see _loadedWallEnd.
+    _wallEndSeconds = _loadedWallEnd(conversation);
     _isAudioInitialized = true;
     _resolvedUrls = urls;
     // Only now, with the mapper adopted, do collapsed gaps have a wall range.
@@ -1269,7 +1264,9 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
       duration: motion.standard,
       curve: OmiMotion.standardCurve,
       builder: (context, animatedHeight, child) {
-        final clipped = ClipRect(
+        final radius = detailPlayerCornerRadius(animatedHeight);
+        final clipped = ClipRRect(
+          borderRadius: BorderRadius.circular(radius),
           child: OverflowBox(
             alignment: Alignment.bottomCenter,
             minHeight: 0,
@@ -1278,11 +1275,11 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
           ),
         );
         return ExperimentalDesign.of(context)
-            ? FooterGlassSurface(height: animatedHeight, raised: true, swell: false, child: clipped)
+            ? FooterGlassSurface(height: animatedHeight, radius: radius, raised: true, swell: false, child: clipped)
             : Container(
                 key: const Key('detail_audio_surface'),
                 height: animatedHeight,
-                decoration: _barDecoration,
+                decoration: _barDecoration.copyWith(borderRadius: BorderRadius.circular(radius)),
                 child: clipped,
               );
       },
@@ -1704,6 +1701,71 @@ class _SkipGlyph extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The detail player's before-load estimate of a conversation's audio, from the conversation
+/// alone: [wallEnd] is the waveform window's end on the transcript clock, [audioSeconds] the length
+/// the time-left label starts from, [partOffsets] where each part would start in a part playlist.
+///
+/// A conversation's audio files can be whole recording parts that started before it and ran on
+/// after it (a conversation sliced from a longer recording). Each part counts only where it overlaps
+/// the conversation's own time on the transcript clock: from its first line to the later of its
+/// last line and its finish; with no transcript, from the clock's origin to the finish
+/// (`started_at` can be the session origin, see [ServerConversation.getDurationInSeconds]). With
+/// neither, the parts count whole. The dense
+/// artifact's spans, when the conversation already carries them, are the audio itself and win.
+({double wallEnd, double audioSeconds, List<double> partOffsets}) estimateConversationAudio(
+  ServerConversation conversation,
+) {
+  final segments = conversation.transcriptSegments;
+  final start = conversation.startedAt ?? conversation.createdAt;
+  final spokenFrom = segments.isEmpty ? 0.0 : segments.map((segment) => segment.start).reduce(math.min);
+  final spokenTo = segments.isEmpty ? 0.0 : segments.map((segment) => segment.end).reduce(math.max);
+  final finished = conversation.finishedAt;
+  final finishedAt = finished == null ? null : finished.difference(start).inMilliseconds / 1000;
+  // Where the conversation starts and ends on the transcript clock: its first line (else the clock's
+  // origin) to the later of its last line and its finish.
+  final double? rangeFrom = segments.isNotEmpty ? math.max(0, spokenFrom) : (finishedAt != null ? 0.0 : null);
+  final double? rangeTo = segments.isNotEmpty ? math.max(spokenTo, finishedAt ?? 0) : finishedAt;
+  final bounded = rangeFrom != null && rangeTo != null && rangeTo > rangeFrom;
+
+  final stamp = conversation.conversationAudio;
+  if (stamp != null && stamp.spans.isNotEmpty) {
+    // Dense artifact: inter-part gaps and lead-in silence are collapsed out, so the time left runs
+    // on the captured length and the window on the mapped wall end.
+    return (
+      wallEnd: math.max(spokenTo, AudioTimelineMapper(stamp.spans).wallDuration),
+      audioSeconds: stamp.capturedDuration,
+      partOffsets: const [],
+    );
+  }
+
+  var wallEnd = spokenTo;
+  var audioSeconds = 0.0;
+  var playlistSeconds = 0.0;
+  final partOffsets = <double>[];
+  for (final file in ConversationPlaybackPlan.sortedFiles(conversation.audioFiles)) {
+    partOffsets.add(playlistSeconds);
+    playlistSeconds += file.duration;
+    final startedAt = file.startedAt;
+    if (startedAt == null) {
+      audioSeconds += file.duration;
+      continue;
+    }
+    final from = startedAt.difference(start).inMilliseconds / 1000;
+    final to = from + file.duration;
+    if (bounded) {
+      final overlap = math.min(to, rangeTo) - math.max(from, rangeFrom);
+      if (overlap > 0) {
+        audioSeconds += overlap;
+        wallEnd = math.max(wallEnd, math.min(to, rangeTo));
+      }
+    } else {
+      audioSeconds += file.duration;
+      wallEnd = math.max(wallEnd, to);
+    }
+  }
+  return (wallEnd: wallEnd, audioSeconds: audioSeconds, partOffsets: partOffsets);
 }
 
 /// How the detail player plays a conversation, decided from the playback URLs: the dense

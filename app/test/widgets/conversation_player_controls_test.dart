@@ -17,6 +17,7 @@ import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/providers/conversation_provider.dart' show conversationLocalDayKey;
+import 'package:omi/ui/ui.dart' show OmiRadius;
 import 'package:omi/utils/audio/audio_timeline_mapper.dart';
 import 'package:omi/utils/audio/conversation_playback_controller.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -596,6 +597,150 @@ void main() {
       await _flush(tester);
       expect(fake.calls, contains('play'), reason: 'Play still plays');
       await _remove(tester);
+    });
+  });
+
+  group('waveform window', () {
+    /// A 32 s conversation sliced from a longer recording: its audio files are the recording's
+    /// parts (8.45 s ending before it starts, and 60.7 s running from 11.55 s before it to 17 s
+    /// after it), while its own artifact captured 33.194 s.
+    ServerConversation sliced({bool transcript = true}) => ServerConversation(
+          id: 'sliced',
+          createdAt: _start,
+          startedAt: _start,
+          structured: Structured('A slice', ''),
+          audioFiles: [
+            AudioFile(
+              id: 'p1',
+              uid: 'u',
+              conversationId: 'sliced',
+              chunkTimestamps: const [],
+              duration: 8.45,
+              startedAt: _start.subtract(const Duration(seconds: 20)),
+            ),
+            AudioFile(
+              id: 'p2',
+              uid: 'u',
+              conversationId: 'sliced',
+              chunkTimestamps: const [],
+              duration: 60.7,
+              startedAt: _start.subtract(const Duration(milliseconds: 11550)),
+            ),
+          ],
+          transcriptSegments: transcript ? [_segment('l0', 0, 14), _segment('l1', 14, 32)] : const [],
+        );
+
+    final slicedUrls = ApiSuccess(
+      AudioUrlsResponse(
+        files: [
+          AudioFileUrlInfo(id: 'p1', status: 'pending', signedUrl: null, contentType: null, duration: 8.45),
+          AudioFileUrlInfo(id: 'p2', status: 'pending', signedUrl: null, contentType: null, duration: 60.7),
+        ],
+        conversationAudio: ConversationAudioUrlInfo(
+          status: 'cached',
+          signedUrl: 'https://audio.test/sliced.mp3',
+          capturedDuration: 33.194,
+          spans: const [ConversationAudioSpan(fileId: 'p2', wallOffset: 0, artifactOffset: 0, len: 33.194)],
+        ),
+      ),
+    );
+
+    double progress(WidgetTester tester) =>
+        (tester.widget<CustomPaint>(find.byKey(const Key('detail_audio_waveform'))).painter as dynamic).progress
+            as double;
+
+    testWidgets(
+        'recording parts longer than the conversation give a window of the conversation, before and after '
+        'load', (tester) async {
+      final fake = _FakeAudioDevice();
+      final controller = await _pumpDetail(tester, sliced(), spans: _oneSpan, fake: fake, urls: slicedUrls);
+
+      // Before load: the parts count only where they overlap the conversation's 0–32 s.
+      expect(find.text('-0:32'), findsOneWidget, reason: 'not -1:09, the two recording parts in full');
+      controller.seek(16);
+      await tester.pump();
+      expect(progress(tester), moreOrLessEquals(16 / 32, epsilon: 0.001), reason: 'the window is the 32 s talked');
+
+      await _play(tester, fake);
+      fake.emit(playing: true, positionSec: 16.597);
+      await _flush(tester);
+      expect(
+        progress(tester),
+        moreOrLessEquals(0.5, epsilon: 0.001),
+        reason: 'loaded, the window is the artifact\'s 33.194 s: halfway through the audio is halfway along the bar',
+      );
+      expect(find.text('-0:16'), findsOneWidget, reason: 'the time left runs on the captured 33 s');
+      await _remove(tester);
+    });
+
+    testWidgets('after load the window shrinks to the audio when the estimate ran wider', (tester) async {
+      final fake = _FakeAudioDevice();
+      // No transcript and no finish time: nothing bounds the parts before load.
+      final controller =
+          await _pumpDetail(tester, sliced(transcript: false), spans: _oneSpan, fake: fake, urls: slicedUrls);
+      controller.seek(4.15);
+      await tester.pump();
+      expect(progress(tester), moreOrLessEquals(4.15 / 49.15, epsilon: 0.001), reason: 'before load: the parts\' end');
+
+      await _play(tester, fake);
+      fake.emit(playing: true, positionSec: 33.194 / 4);
+      await _flush(tester);
+      expect(progress(tester), moreOrLessEquals(0.25, epsilon: 0.001), reason: 'loaded: the mapped 33.194 s');
+      expect(find.text('-0:24'), findsOneWidget);
+      await _remove(tester);
+    });
+
+    test('the estimate clamps parts to the conversation; a finish time extends it past the last line', () {
+      final estimate = estimateConversationAudio(sliced());
+      expect(estimate.wallEnd, 32);
+      expect(estimate.audioSeconds, moreOrLessEquals(32, epsilon: 0.001));
+
+      final finished = sliced();
+      final longer = ServerConversation(
+        id: finished.id,
+        createdAt: finished.createdAt,
+        startedAt: finished.startedAt,
+        finishedAt: _start.add(const Duration(seconds: 40)),
+        structured: finished.structured,
+        audioFiles: finished.audioFiles,
+        transcriptSegments: finished.transcriptSegments,
+      );
+      final extended = estimateConversationAudio(longer);
+      expect(extended.wallEnd, 40, reason: 'trailing audio after the last line is still the conversation');
+      expect(extended.audioSeconds, moreOrLessEquals(40, epsilon: 0.001));
+
+      final unbounded = estimateConversationAudio(sliced(transcript: false));
+      expect(unbounded.wallEnd, moreOrLessEquals(49.15, epsilon: 0.001));
+      expect(unbounded.audioSeconds, moreOrLessEquals(8.45 + 60.7, epsilon: 0.001));
+    });
+  });
+
+  group('player shape', () {
+    testWidgets('a capsule as one row; a 24 pt rounded rectangle as two, with the waveform at the side padding',
+        (tester) async {
+      final fake = _FakeAudioDevice();
+      await _pumpDetail(tester, _conversation('c11', _lines), spans: _oneSpan, fake: fake);
+      BorderRadius radius() =>
+          ((tester.widget<Container>(find.byKey(const Key('detail_audio_surface'))).decoration as BoxDecoration)
+              .borderRadius as BorderRadius);
+      expect(radius().topLeft.x, 28, reason: 'collapsed: today\'s capsule');
+
+      await _play(tester, fake);
+      await tester.pumpAndSettle();
+      expect(radius().topLeft.x, OmiRadius.xl, reason: 'expanded: a card radius, not 50 pt semicircles');
+      final surface = tester.getRect(find.byKey(const Key('detail_audio_surface')));
+      final waveform = tester.getRect(find.byKey(const Key('detail_audio_waveform')));
+      // 16 pt of side padding inside the bar's 1 pt border.
+      expect(waveform.left - surface.left, moreOrLessEquals(16 + 1, epsilon: 0.5), reason: 'normal side padding');
+      final ask = tester.getRect(find.byKey(const ValueKey('detail_ask_omi_round')));
+      expect(ask.bottom, moreOrLessEquals(surface.bottom, epsilon: 0.5), reason: 'Ask stays level with the bottom row');
+      await _remove(tester);
+    });
+
+    test('the radius eases from 28 to 24 as the bar grows', () {
+      expect(detailPlayerCornerRadius(56), 28);
+      expect(detailPlayerCornerRadius(56 + kDetailPlayerExpandedExtra), OmiRadius.xl);
+      expect(detailPlayerCornerRadius(56 + kDetailPlayerExpandedExtra / 2), 26);
     });
   });
 }

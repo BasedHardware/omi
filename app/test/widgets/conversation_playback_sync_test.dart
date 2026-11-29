@@ -165,11 +165,14 @@ void _fakeAudioPlatform(WidgetTester tester, _FakeAudioDevice fake) {
   });
 }
 
-ServerConversation _conversation({List<TranscriptSegment>? segments, List<AudioFile>? audioFiles}) =>
+/// [lastsSeconds] gives the conversation a finish time: its own time then runs to the later of its
+/// last line and that finish, and the before-load waveform window covers it.
+ServerConversation _conversation({List<TranscriptSegment>? segments, List<AudioFile>? audioFiles, int? lastsSeconds}) =>
     ServerConversation(
       id: 'conv-sync',
       createdAt: _start,
       startedAt: _start,
+      finishedAt: lastsSeconds == null ? null : _start.add(Duration(seconds: lastsSeconds)),
       structured: Structured('A call', ''),
       audioFiles: audioFiles ?? [_file('a', duration: 120, startsAfterSeconds: 0)],
       transcriptSegments: segments ?? const [],
@@ -493,7 +496,8 @@ void main() {
     final segments = [for (var i = 0; i < 6; i++) _segment('seg$i', i * 10.0, i * 10.0 + 8, speakerId: i % 2)];
     await _pumpDetail(
       tester,
-      _conversation(segments: segments),
+      // Two minutes long, its lines in the first one: the window covers the whole 120 s.
+      _conversation(segments: segments, lastsSeconds: 120),
       fake: fake,
       fetch: (_) async {
         fetches++;
@@ -766,7 +770,7 @@ void main() {
     final segments = [for (var i = 0; i < 6; i++) _segment('seg$i', i * 10.0, i * 10.0 + 8, speakerId: i % 2)];
     await _pumpDetail(
       tester,
-      _conversation(segments: segments),
+      _conversation(segments: segments, lastsSeconds: 120),
       fake: fake,
       fetch: (_) => release.future,
     );
@@ -1080,8 +1084,9 @@ void main() {
     final painter = tester.widget<CustomPaint>(find.byKey(const Key('detail_audio_waveform'))).painter as dynamic;
     expect(
       (painter.dimRanges as List).cast<(double, double)>(),
-      contains((360 / 420, 1.0)),
-      reason: 'the unavailable part renders dimmed at its wall position',
+      contains((360 / 398, 1.0)),
+      reason: 'the unavailable part renders dimmed at its wall position; the window ends with the '
+          'conversation\'s last line (398 s), not the part\'s file end (420 s)',
     );
     expect(find.byType(SnackBar), findsNothing);
     await _removeDetail(tester);
@@ -1532,7 +1537,8 @@ void main() {
     }
 
     final files = [_file('a', duration: 10, startsAfterSeconds: 0)];
-    final conversation = _conversation(segments: [_segment('s0', 0, 10)], audioFiles: files);
+    // Two minutes long, so the part added later falls inside the conversation.
+    final conversation = _conversation(segments: [_segment('s0', 0, 10)], audioFiles: files, lastsSeconds: 120);
     final harness = await _pumpDetail(tester, conversation, fake: fake, fetch: fetch);
     expect(find.text('-0:10'), findsOneWidget);
 
