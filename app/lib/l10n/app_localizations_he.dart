@@ -15829,9 +15829,6 @@ class AppLocalizationsHe extends AppLocalizations {
       'עותקים של שיחות שכבר יש לך. הם נשארים בטלפון הזה עד שהשרת מאשר שלא חסר כלום, ואז נמחקים מעצמם.';
 
   @override
-  String get playbackSpeed => 'Playback Speed';
-
-  @override
   String playbackSkipBack(String seconds) {
     return 'Back $seconds seconds';
   }
@@ -15853,4 +15850,9 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get speakerClipStop => 'Stop clip';
+
+  @override
+  String playbackSpeedChange(String speed) {
+    return 'Change speed to $speed';
+  }
 }

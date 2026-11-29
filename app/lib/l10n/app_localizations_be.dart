@@ -15980,9 +15980,6 @@ class AppLocalizationsBe extends AppLocalizations {
       'Копіі размоў, якія ў вас ужо ёсць. Яны застаюцца на гэтым тэлефоне, пакуль сервер не пацвердзіць, што нічога не страчана, а затым выдаляюцца самі.';
 
   @override
-  String get playbackSpeed => 'Playback Speed';
-
-  @override
   String playbackSkipBack(String seconds) {
     return 'Back $seconds seconds';
   }
@@ -16004,4 +16001,9 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get speakerClipStop => 'Stop clip';
+
+  @override
+  String playbackSpeedChange(String speed) {
+    return 'Change speed to $speed';
+  }
 }

@@ -15952,9 +15952,6 @@ class AppLocalizationsMr extends AppLocalizations {
       'तुमच्याकडे आधीच असलेल्या संभाषणांच्या प्रती. सर्व्हर काहीही कमी नाही याची खात्री देईपर्यंत त्या या फोनवर राहतात आणि नंतर आपोआप साफ होतात.';
 
   @override
-  String get playbackSpeed => 'Playback Speed';
-
-  @override
   String playbackSkipBack(String seconds) {
     return 'Back $seconds seconds';
   }
@@ -15976,4 +15973,9 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get speakerClipStop => 'Stop clip';
+
+  @override
+  String playbackSpeedChange(String speed) {
+    return 'Change speed to $speed';
+  }
 }

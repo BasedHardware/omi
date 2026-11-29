@@ -16002,9 +16002,6 @@ class AppLocalizationsHu extends AppLocalizations {
       'Olyan beszélgetések másolatai, amik már megvannak. Addig maradnak ezen a telefonon, amíg a szerver meg nem erősíti, hogy semmi nem hiányzik, aztán maguktól törlődnek.';
 
   @override
-  String get playbackSpeed => 'Playback Speed';
-
-  @override
   String playbackSkipBack(String seconds) {
     return 'Back $seconds seconds';
   }
@@ -16026,4 +16023,9 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get speakerClipStop => 'Stop clip';
+
+  @override
+  String playbackSpeedChange(String speed) {
+    return 'Change speed to $speed';
+  }
 }

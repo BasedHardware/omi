@@ -15990,9 +15990,6 @@ class AppLocalizationsPl extends AppLocalizations {
       'Kopie rozmów, które już masz. Pozostają na tym telefonie, dopóki serwer nie potwierdzi, że nic nie brakuje, a potem znikają same.';
 
   @override
-  String get playbackSpeed => 'Playback Speed';
-
-  @override
   String playbackSkipBack(String seconds) {
     return 'Back $seconds seconds';
   }
@@ -16014,4 +16011,9 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get speakerClipStop => 'Stop clip';
+
+  @override
+  String playbackSpeedChange(String speed) {
+    return 'Change speed to $speed';
+  }
 }

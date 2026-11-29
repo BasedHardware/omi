@@ -15978,9 +15978,6 @@ class AppLocalizationsLv extends AppLocalizations {
       'Sarunu kopijas, kas jums jau ir. Tās paliek šajā telefonā, līdz serveris apstiprina, ka nekas nepietrūkst, pēc tam notīrās pašas.';
 
   @override
-  String get playbackSpeed => 'Playback Speed';
-
-  @override
   String playbackSkipBack(String seconds) {
     return 'Back $seconds seconds';
   }
@@ -16002,4 +15999,9 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get speakerClipStop => 'Stop clip';
+
+  @override
+  String playbackSpeedChange(String speed) {
+    return 'Change speed to $speed';
+  }
 }

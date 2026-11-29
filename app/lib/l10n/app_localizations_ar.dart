@@ -15855,9 +15855,6 @@ class AppLocalizationsAr extends AppLocalizations {
       'نسخ من محادثات لديك بالفعل. تبقى على هذا الهاتف حتى يؤكد الخادم أن لا شيء مفقود، ثم تُمسح تلقائيًا.';
 
   @override
-  String get playbackSpeed => 'Playback Speed';
-
-  @override
   String playbackSkipBack(String seconds) {
     return 'Back $seconds seconds';
   }
@@ -15879,4 +15876,9 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get speakerClipStop => 'Stop clip';
+
+  @override
+  String playbackSpeedChange(String speed) {
+    return 'Change speed to $speed';
+  }
 }

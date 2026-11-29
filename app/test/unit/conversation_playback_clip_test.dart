@@ -104,6 +104,21 @@ void main() {
     });
   });
 
+  test('the player is expanded only while loaded audio plays', () {
+    final controller = ConversationPlaybackController(segments: _lines);
+    addTearDown(controller.dispose);
+    expect(controller.playerExpanded, isFalse);
+    controller.reportPlayback(wallSeconds: 0, playing: false, loaded: true);
+    expect(controller.playerExpanded, isFalse);
+    controller.reportPlayback(wallSeconds: 1, playing: true, loaded: true);
+    expect(controller.playerExpanded, isTrue);
+    controller.reportPlayback(wallSeconds: 2, playing: false, loaded: true);
+    expect(controller.playerExpanded, isFalse);
+    controller.reportPlayback(wallSeconds: 2, playing: true, loaded: true);
+    controller.playerDetached();
+    expect(controller.playerExpanded, isFalse, reason: 'a torn-down player folds the bar');
+  });
+
   group('Back to Current', () {
     test('shows only while audio plays and the reader has scrolled away', () {
       final (:controller, calls: _) = _loaded();

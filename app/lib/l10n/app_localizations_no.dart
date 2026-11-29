@@ -15949,9 +15949,6 @@ class AppLocalizationsNo extends AppLocalizations {
       'Kopier av samtaler du allerede har. De blir på denne telefonen til serveren bekrefter at ingenting mangler, og tømmes så automatisk.';
 
   @override
-  String get playbackSpeed => 'Playback Speed';
-
-  @override
   String playbackSkipBack(String seconds) {
     return 'Back $seconds seconds';
   }
@@ -15973,4 +15970,9 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get speakerClipStop => 'Stop clip';
+
+  @override
+  String playbackSpeedChange(String speed) {
+    return 'Change speed to $speed';
+  }
 }

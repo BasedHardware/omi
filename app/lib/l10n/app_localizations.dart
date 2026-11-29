@@ -27951,12 +27951,6 @@ abstract class AppLocalizations {
   /// **'Copies of conversations you already have. They stay on this phone until the server confirms nothing is missing, then clear on their own.'**
   String get onTheWayCheckingFootnote;
 
-  /// Title of the sheet that picks how fast a conversation recording plays (0.75x to 2x), and the screen-reader name of the speed button on the audio player.
-  ///
-  /// In en, this message translates to:
-  /// **'Playback Speed'**
-  String get playbackSpeed;
-
   /// Screen-reader name and tooltip of the audio player's button that jumps back in the recording. {seconds} is a number such as 15.
   ///
   /// In en, this message translates to:
@@ -27986,6 +27980,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Stop clip'**
   String get speakerClipStop;
+
+  /// Screen-reader name of the audio player's speed button, which changes the playback speed on each tap (1x, 1.5x, 2x, then back to 1x). Says what the next tap does. {speed} is the speed it will change to, such as '1.5×'.
+  ///
+  /// In en, this message translates to:
+  /// **'Change speed to {speed}'**
+  String playbackSpeedChange(String speed);
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

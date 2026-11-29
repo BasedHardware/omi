@@ -93,6 +93,10 @@ class ConversationPlaybackController extends ChangeNotifier {
   bool get isLoaded => _isLoaded;
   bool get isFollowing => _isFollowing;
 
+  /// The detail player is in its two-row form: audio loaded and playing. The transcript's foot
+  /// and the page's fade make room for the taller bar while this holds.
+  bool get playerExpanded => _isLoaded && _isPlaying;
+
   /// The player could not load or play (the bar shows why). A clip in the
   /// naming sheet, which covers the bar, says so too.
   bool get playbackFailed => _failed;

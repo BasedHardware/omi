@@ -4836,10 +4836,10 @@
     "deviceCatchUpAlsoChecking": "+ {duration} tjekkes",
     "onTheWayCheckingTitle": "Tjekkes",
     "onTheWayCheckingFootnote": "Kopier af samtaler, du allerede har. De bliver på denne telefon, indtil serveren bekræfter, at intet mangler, og derefter ryddes de af sig selv.",
-    "playbackSpeed": "Playback Speed",
     "playbackSkipBack": "Back {seconds} seconds",
     "playbackSkipForward": "Forward {seconds} seconds",
     "speakerTalkTime": "Talk time {duration}",
     "speakerClipPlay": "Play clip at {time}",
-    "speakerClipStop": "Stop clip"
+    "speakerClipStop": "Stop clip",
+    "playbackSpeedChange": "Change speed to {speed}"
 }

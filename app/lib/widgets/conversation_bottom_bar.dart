@@ -46,10 +46,10 @@ enum ConversationTab { transcript, summary }
 /// Bars in the detail player's waveform.
 const int _waveformBars = 36;
 
-/// Height of the skip/speed row that sits over the detail player once its audio is loaded, plus
-/// the gap under it. The transcript leaves this much more room at its foot so its last line can
-/// scroll clear of the row.
-const double kDetailPlayerTransportReach = 44 + 6;
+/// How much taller the detail player grows while audio plays: a second row (back 15 s, pause,
+/// forward 15 s, speed) under the waveform. The transcript's foot and the page's fade grow by the
+/// same amount while it is expanded, so the last line stays clear of the bar.
+const double kDetailPlayerExpandedExtra = 44;
 
 /// [speed] as the player shows it: "1×", "1.25×", in the reader's number format (English digits
 /// for a locale intl has no number data for).
@@ -1046,7 +1046,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
       // End is on both tabs: beside Ask Omi, or beside the player's round Ask button.
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
-        child: Row(children: [
+        child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
           if (exp) LiveConversationPauseButton(conversation: widget.conversation!),
           if (showPlayer) ...[
             Expanded(child: KeyedSubtree(key: const ValueKey('detail_audio_player'), child: _buildPlayer())),
@@ -1065,6 +1065,8 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
       padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
       child: showPlayer
           ? Row(
+              // The Ask button stays level with the bar's bottom row when the player expands.
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Expanded(
                   child: KeyedSubtree(key: const ValueKey('detail_audio_player'), child: _buildPlayer()),
@@ -1169,23 +1171,72 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     );
   }
 
-  /// Play/pause, the recording's waveform (tap or drag to seek) and the time left.
-  /// Over the bar, once the audio is loaded: back 15 s, the speed and forward 15 s. Pills float
-  /// above those: Back to Current while audio plays and the reader owns the scroll (its arrow
-  /// points at the playing line), Try Again after an inline failure.
+  /// While audio plays the player shows its transport; paused or idle it is one row.
+  bool get _expanded => _isAudioInitialized && _effectivePlaying;
+
+  /// The detail player. Paused or idle it is one row: play, the recording's waveform (tap or drag
+  /// to seek) and the time left. While audio plays the same bar grows into two rows: the waveform
+  /// and time on top, and back 15 s, pause, forward 15 s and the speed below; pausing folds it
+  /// back. Pills float above the bar in both states: Back to Current while audio plays and the
+  /// reader owns the scroll (its arrow points at the playing line), Try Again after a failure.
   Widget _buildPlayer() {
     final controller = widget.playbackController;
-    const playerPadding = EdgeInsetsDirectional.only(start: 4, end: OmiSpacing.md);
-    final controls = Row(
-      children: [
-        _buildPlayPauseButton(),
-        const SizedBox(width: 8),
-        Expanded(child: _buildWaveform()),
-      ],
+    final expanded = _expanded;
+    const collapsedHeight = 56.0;
+    final height = expanded ? collapsedHeight + kDetailPlayerExpandedExtra : collapsedHeight;
+    final Widget controls = expanded
+        ? Padding(
+            key: const ValueKey('detail_audio_expanded'),
+            padding: const EdgeInsetsDirectional.symmetric(horizontal: OmiSpacing.xs),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(start: OmiSpacing.xs, end: OmiSpacing.xs),
+                  child: _buildWaveform(),
+                ),
+                _buildTransportRow(),
+              ],
+            ),
+          )
+        : Padding(
+            key: const ValueKey('detail_audio_collapsed'),
+            padding: const EdgeInsetsDirectional.only(start: 4, end: OmiSpacing.md),
+            child: Row(
+              children: [
+                _buildPlayPauseButton(),
+                const SizedBox(width: 8),
+                Expanded(child: _buildWaveform()),
+              ],
+            ),
+          );
+    // The bar grows upward from its resting edge. Its content sits on the bottom edge, so the
+    // transport row stays put while the waveform row is revealed above it.
+    final motion = OmiMotion.of(context);
+    final Widget player = TweenAnimationBuilder<double>(
+      tween: Tween<double>(end: height),
+      duration: motion.standard,
+      curve: OmiMotion.standardCurve,
+      builder: (context, animatedHeight, child) {
+        final clipped = ClipRect(
+          child: OverflowBox(
+            alignment: Alignment.bottomCenter,
+            minHeight: 0,
+            maxHeight: double.infinity,
+            child: child,
+          ),
+        );
+        return ExperimentalDesign.of(context)
+            ? FooterGlassSurface(height: animatedHeight, raised: true, swell: false, child: clipped)
+            : Container(
+                key: const Key('detail_audio_surface'),
+                height: animatedHeight,
+                decoration: _barDecoration,
+                child: clipped,
+              );
+      },
+      child: SizedBox(height: height, child: Center(child: controls)),
     );
-    final Widget player = ExperimentalDesign.of(context)
-        ? FooterGlassSurface(height: 56, raised: true, swell: false, padding: playerPadding, child: controls)
-        : Container(height: 56, padding: playerPadding, decoration: _barDecoration, child: controls);
     if (controller == null && _failure == null) return player;
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -1224,84 +1275,72 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
             );
           },
         ),
-        if (controller != null && _isAudioInitialized) _buildTransport(),
         player,
       ],
     );
   }
 
-  /// Back 15 s, the playback speed and forward 15 s, in a capsule like the player's.
-  Widget _buildTransport() {
+  /// The expanded player's lower row: back 15 s, pause and forward 15 s in the middle, the speed
+  /// at the trailing edge. The two sides share what is left equally, so the three stay centred on
+  /// any width; on a narrow phone the speed scales down rather than overflowing.
+  Widget _buildTransportRow() {
     final l10n = context.l10n;
     final canSkip = _timelineMapper != null;
-    final speedText = formatPlaybackSpeed(_speed, Localizations.localeOf(context).toString());
-    final row = Row(
-      mainAxisSize: MainAxisSize.min,
+    final locale = Localizations.localeOf(context).toString();
+    final speedText = formatPlaybackSpeed(_speed, locale);
+    final next = nextPlaybackSpeed(_speed);
+    return Row(
+      key: const Key('detail_audio_transport'),
       children: [
+        const Spacer(),
         OmiIconButton(
           key: const Key('detail_audio_skip_back'),
           icon: const _SkipGlyph(forward: false),
           label: l10n.playbackSkipBack('${kPlaybackSkipSeconds.toInt()}'),
           onPressed: canSkip ? () => _skip(-kPlaybackSkipSeconds) : null,
         ),
-        Semantics(
-          button: true,
-          label: l10n.playbackSpeed,
-          value: speedText,
-          excludeSemantics: true,
-          onTap: _openSpeedSheet,
-          child: OmiButton.tertiary(
-            key: const Key('detail_audio_speed'),
-            size: OmiButtonSize.compact,
-            label: speedText,
-            onPressed: _openSpeedSheet,
-          ),
-        ),
+        const SizedBox(width: OmiSpacing.xxs),
+        _buildPlayPauseButton(),
+        const SizedBox(width: OmiSpacing.xxs),
         OmiIconButton(
           key: const Key('detail_audio_skip_forward'),
           icon: const _SkipGlyph(forward: true),
           label: l10n.playbackSkipForward('${kPlaybackSkipSeconds.toInt()}'),
           onPressed: canSkip ? () => _skip(kPlaybackSkipSeconds) : null,
         ),
+        Expanded(
+          child: Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Semantics(
+                button: true,
+                label: l10n.playbackSpeedChange(formatPlaybackSpeed(next, locale)),
+                value: speedText,
+                excludeSemantics: true,
+                onTap: _cycleSpeed,
+                child: OmiButton(
+                  key: const Key('detail_audio_speed'),
+                  variant: OmiButtonVariant.tertiary,
+                  size: OmiButtonSize.compact,
+                  // A fixed width keeps the row still as the label changes between 1×, 1.5× and 2×.
+                  width: 52,
+                  label: speedText,
+                  onPressed: _cycleSpeed,
+                ),
+              ),
+            ),
+          ),
+        ),
       ],
-    );
-    const padding = EdgeInsets.symmetric(horizontal: OmiSpacing.xs);
-    final Widget capsule = ExperimentalDesign.of(context)
-        ? FooterGlassSurface(height: 44, raised: true, swell: false, padding: padding, child: row)
-        : Container(height: 44, padding: padding, decoration: _barDecoration, child: row);
-    return Padding(
-      key: const Key('detail_audio_transport'),
-      padding: const EdgeInsets.only(bottom: kDetailPlayerTransportReach - 44),
-      child: capsule,
     );
   }
 
-  /// The six speeds as a row of choices; picking one applies it and closes the sheet.
-  void _openSpeedSheet() {
+  /// One tap moves to the next speed: 1× → 1.5× → 2× → 1×.
+  void _cycleSpeed() {
     widget.onAudioInteraction?.call();
-    final locale = Localizations.localeOf(context).toString();
-    showOmiSheet<void>(
-      context: context,
-      title: context.l10n.playbackSpeed,
-      builder: (sheetContext) => Padding(
-        padding: const EdgeInsets.only(bottom: OmiSpacing.md),
-        child: Wrap(
-          spacing: OmiSpacing.xs,
-          children: [
-            for (final speed in kPlaybackSpeeds)
-              OmiFilterChip(
-                key: Key('detail_audio_speed_$speed'),
-                label: formatPlaybackSpeed(speed, locale),
-                selected: speed == _speed,
-                onSelected: () {
-                  if (mounted) _setSpeed(speed);
-                  Navigator.of(sheetContext).pop();
-                },
-              ),
-          ],
-        ),
-      ),
-    );
+    OmiHaptics.selection();
+    _setSpeed(nextPlaybackSpeed(_speed));
   }
 
   /// Play/pause: a 40 pt circle in the primary ink, labelled for screen readers.

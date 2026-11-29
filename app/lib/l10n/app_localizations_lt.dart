@@ -15969,9 +15969,6 @@ class AppLocalizationsLt extends AppLocalizations {
       'Jau turimų pokalbių kopijos. Jos lieka šiame telefone, kol serveris patvirtins, kad nieko netrūksta, o tada pačios išsivalo.';
 
   @override
-  String get playbackSpeed => 'Playback Speed';
-
-  @override
   String playbackSkipBack(String seconds) {
     return 'Back $seconds seconds';
   }
@@ -15993,4 +15990,9 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get speakerClipStop => 'Stop clip';
+
+  @override
+  String playbackSpeedChange(String speed) {
+    return 'Change speed to $speed';
+  }
 }

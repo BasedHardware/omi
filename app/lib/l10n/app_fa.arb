@@ -12315,10 +12315,10 @@
     "deviceCatchUpAlsoChecking": "+ {duration} در حال بررسی",
     "onTheWayCheckingTitle": "در حال بررسی",
     "onTheWayCheckingFootnote": "نسخه‌هایی از گفتگوهایی که از قبل دارید. این نسخه‌ها روی این گوشی می‌مانند تا سرور تأیید کند هیچ چیزی کم نیست، سپس خودبه‌خود پاک می‌شوند.",
-    "playbackSpeed": "Playback Speed",
     "playbackSkipBack": "Back {seconds} seconds",
     "playbackSkipForward": "Forward {seconds} seconds",
     "speakerTalkTime": "Talk time {duration}",
     "speakerClipPlay": "Play clip at {time}",
-    "speakerClipStop": "Stop clip"
+    "speakerClipStop": "Stop clip",
+    "playbackSpeedChange": "Change speed to {speed}"
 }

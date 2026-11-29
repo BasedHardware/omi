@@ -15953,9 +15953,6 @@ class AppLocalizationsTr extends AppLocalizations {
       'Zaten sahip olduğunuz konuşmaların kopyaları. Sunucu hiçbir şeyin eksik olmadığını onaylayana kadar bu telefonda kalır, ardından kendiliğinden temizlenir.';
 
   @override
-  String get playbackSpeed => 'Playback Speed';
-
-  @override
   String playbackSkipBack(String seconds) {
     return 'Back $seconds seconds';
   }
@@ -15977,4 +15974,9 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get speakerClipStop => 'Stop clip';
+
+  @override
+  String playbackSpeedChange(String speed) {
+    return 'Change speed to $speed';
+  }
 }

@@ -16024,9 +16024,6 @@ class AppLocalizationsCa extends AppLocalizations {
       'Còpies de converses que ja teniu. Es queden en aquest telèfon fins que el servidor confirmi que no falta res, i llavors s\'esborren soles.';
 
   @override
-  String get playbackSpeed => 'Playback Speed';
-
-  @override
   String playbackSkipBack(String seconds) {
     return 'Back $seconds seconds';
   }
@@ -16048,4 +16045,9 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get speakerClipStop => 'Stop clip';
+
+  @override
+  String playbackSpeedChange(String speed) {
+    return 'Change speed to $speed';
+  }
 }

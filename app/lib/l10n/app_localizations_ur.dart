@@ -15956,9 +15956,6 @@ class AppLocalizationsUr extends AppLocalizations {
       'بات چیتوں کی کاپیاں جو آپ کے پاس پہلے سے موجود ہیں۔ یہ اس فون پر اس وقت تک رہیں گی جب تک سرور تصدیق نہ کر لے کہ کچھ بھی غائب نہیں، پھر خود بخود صاف ہو جائیں گی۔';
 
   @override
-  String get playbackSpeed => 'Playback Speed';
-
-  @override
   String playbackSkipBack(String seconds) {
     return 'Back $seconds seconds';
   }
@@ -15980,4 +15977,9 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get speakerClipStop => 'Stop clip';
+
+  @override
+  String playbackSpeedChange(String speed) {
+    return 'Change speed to $speed';
+  }
 }

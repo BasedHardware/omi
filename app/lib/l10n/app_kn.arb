@@ -12315,10 +12315,10 @@
     "deviceCatchUpAlsoChecking": "+ {duration} ಪರಿಶೀಲನೆ ನಡೆಯುತ್ತಿದೆ",
     "onTheWayCheckingTitle": "ಪರಿಶೀಲನೆ ನಡೆಯುತ್ತಿದೆ",
     "onTheWayCheckingFootnote": "ನೀವು ಈಗಾಗಲೇ ಹೊಂದಿರುವ ಸಂವಾದಗಳ ನಕಲುಗಳು. ಸರ್ವರ್ ಏನೂ ಕಾಣೆಯಾಗಿಲ್ಲ ಎಂದು ದೃಢೀಕರಿಸುವವರೆಗೆ ಅವು ಈ ಫೋನ್‌ನಲ್ಲಿ ಇರುತ್ತವೆ, ನಂತರ ತಾವಾಗಿಯೇ ತೆರವುಗೊಳ್ಳುತ್ತವೆ.",
-    "playbackSpeed": "Playback Speed",
     "playbackSkipBack": "Back {seconds} seconds",
     "playbackSkipForward": "Forward {seconds} seconds",
     "speakerTalkTime": "Talk time {duration}",
     "speakerClipPlay": "Play clip at {time}",
-    "speakerClipStop": "Stop clip"
+    "speakerClipStop": "Stop clip",
+    "playbackSpeedChange": "Change speed to {speed}"
 }

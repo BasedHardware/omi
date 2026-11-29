@@ -4794,10 +4794,10 @@
     "deviceCatchUpAlsoChecking": "+ {duration} जांच में",
     "onTheWayCheckingTitle": "जांच हो रही है",
     "onTheWayCheckingFootnote": "आपके पास पहले से मौजूद बातचीत की कॉपियां। ये इस फ़ोन पर तब तक रहती हैं जब तक सर्वर यह पुष्टि नहीं कर देता कि कुछ भी गायब नहीं है, और फिर अपने आप हट जाती हैं।",
-    "playbackSpeed": "Playback Speed",
     "playbackSkipBack": "Back {seconds} seconds",
     "playbackSkipForward": "Forward {seconds} seconds",
     "speakerTalkTime": "Talk time {duration}",
     "speakerClipPlay": "Play clip at {time}",
-    "speakerClipStop": "Stop clip"
+    "speakerClipStop": "Stop clip",
+    "playbackSpeedChange": "Change speed to {speed}"
 }

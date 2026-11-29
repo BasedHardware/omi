@@ -19529,10 +19529,6 @@
     "@onTheWayCheckingFootnote": {
         "description": "Explanation under the 'Being checked' section on the On the Way page. Reassuring, plain language."
     },
-    "playbackSpeed": "Playback Speed",
-    "@playbackSpeed": {
-        "description": "Title of the sheet that picks how fast a conversation recording plays (0.75x to 2x), and the screen-reader name of the speed button on the audio player."
-    },
     "playbackSkipBack": "Back {seconds} seconds",
     "@playbackSkipBack": {
         "description": "Screen-reader name and tooltip of the audio player's button that jumps back in the recording. {seconds} is a number such as 15.",
@@ -19572,5 +19568,14 @@
     "speakerClipStop": "Stop clip",
     "@speakerClipStop": {
         "description": "Screen-reader name of the button that stops a speaker's voice clip that is playing, in the sheet that names a speaker."
+    },
+    "playbackSpeedChange": "Change speed to {speed}",
+    "@playbackSpeedChange": {
+        "description": "Screen-reader name of the audio player's speed button, which changes the playback speed on each tap (1x, 1.5x, 2x, then back to 1x). Says what the next tap does. {speed} is the speed it will change to, such as '1.5×'.",
+        "placeholders": {
+            "speed": {
+                "type": "String"
+            }
+        }
     }
 }

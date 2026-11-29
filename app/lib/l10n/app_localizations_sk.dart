@@ -15939,9 +15939,6 @@ class AppLocalizationsSk extends AppLocalizations {
       'Kópie konverzácií, ktoré už máte. Zostávajú v tomto telefóne, kým server nepotvrdí, že nič nechýba, a potom sa vymažú automaticky.';
 
   @override
-  String get playbackSpeed => 'Playback Speed';
-
-  @override
   String playbackSkipBack(String seconds) {
     return 'Back $seconds seconds';
   }
@@ -15963,4 +15960,9 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get speakerClipStop => 'Stop clip';
+
+  @override
+  String playbackSpeedChange(String speed) {
+    return 'Change speed to $speed';
+  }
 }

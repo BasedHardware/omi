@@ -1,5 +1,6 @@
-// The detail player's transport: playback speed (kept across conversations), back/forward 15 s
-// on the heard-audio clock, and the Back to Current pill while audio plays.
+// The detail player's transport: one row paused, two rows while playing (back/forward 15 s on the
+// heard-audio clock, pause, a tap-to-cycle speed kept across conversations), and the Back to
+// Current pill while audio plays.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -253,49 +254,127 @@ void main() {
     await SharedPreferencesUtil.init();
   });
 
-  group('playback speed', () {
-    testWidgets('the speed and skip row appears once the audio loads', (tester) async {
+  group('expanding player', () {
+    testWidgets('one row idle, two rows while playing, one row again when paused', (tester) async {
       final fake = _FakeAudioDevice();
       await _pumpDetail(tester, _conversation('c1', _lines), spans: _oneSpan, fake: fake);
-      expect(find.byKey(const Key('detail_audio_transport')), findsNothing, reason: 'nothing to skip before audio');
+      final surface = find.byKey(const Key('detail_audio_surface'));
+      expect(tester.getSize(surface).height, 56, reason: 'idle: today\'s single row');
+      expect(find.byKey(const Key('detail_audio_collapsed')), findsOneWidget);
+      expect(find.byKey(const Key('detail_audio_transport')), findsNothing);
 
       await _play(tester, fake);
-      expect(find.byKey(const Key('detail_audio_transport')), findsOneWidget);
-      expect(find.text('1×'), findsOneWidget);
-      expect(find.bySemanticsLabel('Back 15 seconds'), findsOneWidget);
-      expect(find.bySemanticsLabel('Forward 15 seconds'), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(surface).height, 56 + kDetailPlayerExpandedExtra, reason: 'playing: two rows');
+      expect(find.byKey(const Key('detail_audio_expanded')), findsOneWidget);
+      final transport = find.byKey(const Key('detail_audio_transport'));
+      for (final control in ['Back 15 seconds', 'Pause', 'Forward 15 seconds']) {
+        expect(find.descendant(of: transport, matching: find.bySemanticsLabel(control)), findsOneWidget,
+            reason: control);
+      }
+      expect(find.text('1\u00d7'), findsOneWidget);
+      final waveformTop = tester.getTopLeft(find.byKey(const Key('detail_audio_waveform'))).dy;
+      expect(waveformTop, lessThan(tester.getTopLeft(transport).dy), reason: 'the waveform row sits on top');
+
+      await tester.tap(find.bySemanticsLabel('Pause'));
+      await _flush(tester);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(surface).height, 56, reason: 'pausing folds the bar back to one row');
+      expect(find.byKey(const Key('detail_audio_transport')), findsNothing);
+      expect(find.bySemanticsLabel('Play'), findsOneWidget);
       await _remove(tester);
     });
 
-    testWidgets('choosing a speed applies it to the player and remembers it', (tester) async {
+    testWidgets('the two-row player fits a 360 pt phone at every speed without overflowing', (tester) async {
+      tester.view.physicalSize = const Size(360, 780);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       final fake = _FakeAudioDevice();
       await _pumpDetail(tester, _conversation('c1', _lines), spans: _oneSpan, fake: fake);
       await _play(tester, fake);
-
-      await tester.tap(find.byKey(const Key('detail_audio_speed')));
       await tester.pumpAndSettle();
-      expect(find.text('Playback Speed'), findsOneWidget);
-      for (final label in ['0.75×', '1×', '1.25×', '1.5×', '1.75×', '2×']) {
-        expect(find.text(label), findsWidgets, reason: '$label is offered');
+      for (var i = 0; i < 3; i++) {
+        expect(tester.takeException(), isNull);
+        await tester.tap(find.byKey(const Key('detail_audio_speed')));
+        await _flush(tester);
       }
+      final transport = tester.getRect(find.byKey(const Key('detail_audio_transport')));
+      final pause = tester.getCenter(find.bySemanticsLabel('Pause'));
+      expect(pause.dx, moreOrLessEquals(transport.center.dx, epsilon: 1), reason: 'pause sits in the middle');
+      await _remove(tester);
+    });
 
-      await tester.tap(find.byKey(const Key('detail_audio_speed_1.5')));
-      await tester.pumpAndSettle();
+    testWidgets('the height change animates over the standard motion duration', (tester) async {
+      final fake = _FakeAudioDevice();
+      await _pumpDetail(tester, _conversation('c1', _lines), spans: _oneSpan, fake: fake);
+      await _play(tester, fake);
+      // _play pumps for a few frames; restart from a collapsed bar to watch the growth.
+      await tester.tap(find.bySemanticsLabel('Pause'));
       await _flush(tester);
-      expect(find.text('Playback Speed'), findsNothing, reason: 'picking a speed closes the sheet');
-      expect(fake.calls, contains('speed:1.5'));
-      expect(SharedPreferencesUtil().playbackSpeed, 1.5);
-      expect(find.text('1.5×'), findsOneWidget);
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('Play'));
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      final mid = tester.getSize(find.byKey(const Key('detail_audio_surface'))).height;
+      expect(mid, greaterThan(56));
+      expect(mid, lessThan(56 + kDetailPlayerExpandedExtra));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byKey(const Key('detail_audio_surface'))).height, 56 + kDetailPlayerExpandedExtra);
+      await _remove(tester);
+    });
+  });
+
+  group('playback speed', () {
+    testWidgets('a tap cycles 1x, 1.5x, 2x, 1x, applies each to the player and remembers it', (tester) async {
+      final fake = _FakeAudioDevice();
+      await _pumpDetail(tester, _conversation('c1', _lines), spans: _oneSpan, fake: fake);
+      await _play(tester, fake);
+      await tester.pumpAndSettle();
+      final speed = find.byKey(const Key('detail_audio_speed'));
+      expect(find.bySemanticsLabel('Change speed to 1.5\u00d7'), findsOneWidget,
+          reason: 'the screen-reader label says what the tap does');
+
+      final seen = <String>[];
+      for (final (expected, stored) in [('1.5\u00d7', 1.5), ('2\u00d7', 2.0), ('1\u00d7', 1.0)]) {
+        await tester.tap(speed);
+        await _flush(tester);
+        expect(find.text(expected), findsOneWidget);
+        expect(SharedPreferencesUtil().playbackSpeed, stored);
+        seen.add(fake.calls.lastWhere((c) => c.startsWith('speed:')));
+      }
+      expect(seen, ['speed:1.5', 'speed:2.0', 'speed:1.0']);
+      expect(find.bySemanticsLabel('Change speed to 1.5\u00d7'), findsOneWidget);
+      expect(find.text('Playback Speed'), findsNothing, reason: 'no sheet: the tap is the whole interaction');
       await _remove(tester);
     });
 
     testWidgets('the remembered speed carries to the next conversation', (tester) async {
-      SharedPreferencesUtil().playbackSpeed = 1.75;
+      SharedPreferencesUtil().playbackSpeed = 2.0;
       final fake = _FakeAudioDevice();
       await _pumpDetail(tester, _conversation('c2', _lines), spans: _oneSpan, fake: fake);
       await _play(tester, fake);
-      expect(fake.calls, contains('speed:1.75'));
-      expect(find.text('1.75×'), findsOneWidget);
+      expect(fake.calls, contains('speed:2.0'));
+      expect(find.text('2\u00d7'), findsOneWidget);
+      expect(find.bySemanticsLabel('Change speed to 1\u00d7'), findsOneWidget);
+      await _remove(tester);
+    });
+
+    testWidgets('a stored speed that is no longer offered plays at 1x', (tester) async {
+      SharedPreferencesUtil().playbackSpeed = 1.25;
+      final fake = _FakeAudioDevice();
+      await _pumpDetail(tester, _conversation('c3', _lines), spans: _oneSpan, fake: fake);
+      await _play(tester, fake);
+      expect(
+        fake.calls.where((c) => c.startsWith('speed:') && c != 'speed:1.0'),
+        isEmpty,
+        reason: 'the stale 1.25 never reaches the player',
+      );
+      expect(find.text('1\u00d7'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('detail_audio_speed')));
+      await _flush(tester);
+      expect(fake.calls, contains('speed:1.5'), reason: 'the next tap continues the cycle from 1x');
+      expect(SharedPreferencesUtil().playbackSpeed, 1.5);
       await _remove(tester);
     });
 
@@ -317,7 +396,8 @@ void main() {
   });
 
   group('skip', () {
-    testWidgets('back and forward move 15 s of heard audio and clamp at both ends', (tester) async {
+    testWidgets('back and forward from the expanded bar move 15 s of heard audio and clamp at both ends',
+        (tester) async {
       final fake = _FakeAudioDevice();
       await _pumpDetail(tester, _conversation('c4', _lines), spans: _oneSpan, fake: fake);
       await _play(tester, fake);

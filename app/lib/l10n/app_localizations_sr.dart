@@ -15950,9 +15950,6 @@ class AppLocalizationsSr extends AppLocalizations {
       'Копије разговора које већ имаш. Остају на овом телефону док сервер не потврди да ништа не недостаје, а затим се саме обришу.';
 
   @override
-  String get playbackSpeed => 'Playback Speed';
-
-  @override
   String playbackSkipBack(String seconds) {
     return 'Back $seconds seconds';
   }
@@ -15974,4 +15971,9 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get speakerClipStop => 'Stop clip';
+
+  @override
+  String playbackSpeedChange(String speed) {
+    return 'Change speed to $speed';
+  }
 }

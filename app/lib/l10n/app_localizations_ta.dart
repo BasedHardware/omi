@@ -16053,9 +16053,6 @@ class AppLocalizationsTa extends AppLocalizations {
       'நீங்கள் ஏற்கனவே கொண்டிருக்கும் உரையாடல்களின் நகல்கள். சர்வர் எதுவும் விடுபடவில்லை என உறுதிப்படுத்தும் வரை இவை இந்த ஃபோனில் இருக்கும், அதன்பிறகு தானாகவே நீக்கப்படும்.';
 
   @override
-  String get playbackSpeed => 'Playback Speed';
-
-  @override
   String playbackSkipBack(String seconds) {
     return 'Back $seconds seconds';
   }
@@ -16077,4 +16074,9 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get speakerClipStop => 'Stop clip';
+
+  @override
+  String playbackSpeedChange(String speed) {
+    return 'Change speed to $speed';
+  }
 }

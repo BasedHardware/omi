@@ -15949,9 +15949,6 @@ class AppLocalizationsFi extends AppLocalizations {
       'Kopioita keskusteluista, jotka sinulla jo on. Ne säilyvät tällä puhelimella, kunnes palvelin vahvistaa, ettei mitään puutu, ja sitten poistuvat itsestään.';
 
   @override
-  String get playbackSpeed => 'Playback Speed';
-
-  @override
   String playbackSkipBack(String seconds) {
     return 'Back $seconds seconds';
   }
@@ -15973,4 +15970,9 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get speakerClipStop => 'Stop clip';
+
+  @override
+  String playbackSpeedChange(String speed) {
+    return 'Change speed to $speed';
+  }
 }

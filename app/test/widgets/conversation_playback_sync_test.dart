@@ -224,9 +224,11 @@ Future<_DetailHarness> _pumpDetail(
       home: ChangeNotifierProvider<ConversationDetailProvider>.value(
         value: provider,
         child: Scaffold(
-          body: Column(
+          // As on the detail page, the bar floats over the transcript: its height (one row paused,
+          // two while playing) never resizes the list's viewport.
+          body: Stack(
             children: [
-              Expanded(
+              Positioned.fill(
                 child: ListenableBuilder(
                   listenable: controller,
                   builder: (context, _) {
@@ -249,15 +251,20 @@ Future<_DetailHarness> _pumpDetail(
                   },
                 ),
               ),
-              ConversationBottomBar(
-                mode: ConversationBottomBarMode.detail,
-                selectedTab: ConversationTab.transcript,
-                onTabSelected: (_) {},
-                onStopPressed: () {},
-                conversation: conversation,
-                fetchAudioUrls: fetch,
-                playbackController: controller,
-                onSeekFunctionReady: (fn) => harness.seekToSegment = fn,
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: ConversationBottomBar(
+                  mode: ConversationBottomBarMode.detail,
+                  selectedTab: ConversationTab.transcript,
+                  onTabSelected: (_) {},
+                  onStopPressed: () {},
+                  conversation: conversation,
+                  fetchAudioUrls: fetch,
+                  playbackController: controller,
+                  onSeekFunctionReady: (fn) => harness.seekToSegment = fn,
+                ),
               ),
             ],
           ),
@@ -1381,6 +1388,9 @@ void main() {
     expect(fake.calls, isEmpty, reason: 'a transcript refresh issues no native load/pause/seek');
     expect(fetches, 1);
 
+    // Playing, the bar grows to two rows over the standard motion duration; let it finish so the
+    // waveform row is on screen.
+    await tester.pump(const Duration(milliseconds: 300));
     final box = tester.getRect(find.byKey(const Key('detail_audio_waveform')));
     await tester.tapAt(Offset(box.left + box.width / 2, box.center.dy));
     await _flushPlatform(tester);

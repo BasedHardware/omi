@@ -15685,9 +15685,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get onTheWayCheckingFootnote => '您已有对话的副本。这些副本会保留在此手机上，直到服务器确认没有任何缺失，然后自动清除。';
 
   @override
-  String get playbackSpeed => 'Playback Speed';
-
-  @override
   String playbackSkipBack(String seconds) {
     return 'Back $seconds seconds';
   }
@@ -15709,4 +15706,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get speakerClipStop => 'Stop clip';
+
+  @override
+  String playbackSpeedChange(String speed) {
+    return 'Change speed to $speed';
+  }
 }

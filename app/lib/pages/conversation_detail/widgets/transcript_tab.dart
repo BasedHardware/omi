@@ -38,7 +38,7 @@ import 'package:omi/utils/constants.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/reliability_experiments.dart';
-import 'package:omi/widgets/conversation_bottom_bar.dart' show kDetailPlayerTransportReach;
+import 'package:omi/widgets/conversation_bottom_bar.dart' show kDetailPlayerExpandedExtra;
 import 'package:omi/widgets/expandable_text.dart';
 import 'package:omi/widgets/transcript.dart';
 import 'package:omi/widgets/speaker_label.dart';
@@ -653,9 +653,13 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
         final live = context.select<ConversationsV3Provider?, bool>((v3) => v3?.v3 ?? false) &&
             conversation.v3?.tileState == ConversationTileState.live;
         final followLatest = live && !followPlayback && _selection == null;
-        // What the page's floating bar and the fade above it cover at the foot of the list.
-        final barReach =
-            detailFloatingBarBottom(MediaQuery.viewPaddingOf(context).bottom) + detailFloatingBarHeight + _barFade;
+        // What the page's floating bar and the fade above it cover at the foot of the list. While
+        // audio plays the player is two rows tall, and the foot grows with it.
+        final expandedExtra = controller?.playerExpanded == true ? kDetailPlayerExpandedExtra : 0.0;
+        final barReach = detailFloatingBarBottom(MediaQuery.viewPaddingOf(context).bottom) +
+            detailFloatingBarHeight +
+            expandedExtra +
+            _barFade;
         // Review's "Who said this?" for this conversation sits above the lines it asks about.
         final reviewQuestion = context.watch<ReviewProvider?>()?.speakerQuestionIn(conversation.id);
         playback?.updateSegments(segments);
@@ -703,10 +707,9 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
           unresolvedSpeakers: conversation.speakerResolution?.status == 'unavailable',
           // A saved conversation ends with room to spare. One still in progress is read at its end,
           // so its newest line sits just above the bar instead of a third of the way up the screen.
-          // A saved conversation with audio also clears the skip/speed row over the player.
           bottomMargin: live
-              ? (barReach + OmiSpacing.lg - TranscriptWidget.footerHeight).clamp(0.0, 150.0).toDouble()
-              : 150 + (playback != null && conversation.hasAudio() ? kDetailPlayerTransportReach : 0),
+              ? (barReach + OmiSpacing.lg - TranscriptWidget.footerHeight).clamp(0.0, 150.0 + expandedExtra).toDouble()
+              : 150 + expandedExtra,
           searchQuery: widget.searchQuery,
           currentResultIndex: widget.currentResultIndex,
           onTapWhenSearchEmpty: widget.onTapWhenSearchEmpty,

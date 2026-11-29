@@ -15935,9 +15935,6 @@ class AppLocalizationsDa extends AppLocalizations {
       'Kopier af samtaler, du allerede har. De bliver på denne telefon, indtil serveren bekræfter, at intet mangler, og derefter ryddes de af sig selv.';
 
   @override
-  String get playbackSpeed => 'Playback Speed';
-
-  @override
   String playbackSkipBack(String seconds) {
     return 'Back $seconds seconds';
   }
@@ -15959,4 +15956,9 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get speakerClipStop => 'Stop clip';
+
+  @override
+  String playbackSpeedChange(String speed) {
+    return 'Change speed to $speed';
+  }
 }

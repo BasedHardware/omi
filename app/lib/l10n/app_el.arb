@@ -4794,10 +4794,10 @@
     "deviceCatchUpAlsoChecking": "+ {duration} υπό έλεγχο",
     "onTheWayCheckingTitle": "Υπό έλεγχο",
     "onTheWayCheckingFootnote": "Αντίγραφα συνομιλιών που έχετε ήδη. Παραμένουν σε αυτό το τηλέφωνο μέχρι ο διακομιστής να επιβεβαιώσει ότι δεν λείπει τίποτα, και μετά σβήνουν από μόνα τους.",
-    "playbackSpeed": "Playback Speed",
     "playbackSkipBack": "Back {seconds} seconds",
     "playbackSkipForward": "Forward {seconds} seconds",
     "speakerTalkTime": "Talk time {duration}",
     "speakerClipPlay": "Play clip at {time}",
-    "speakerClipStop": "Stop clip"
+    "speakerClipStop": "Stop clip",
+    "playbackSpeedChange": "Change speed to {speed}"
 }

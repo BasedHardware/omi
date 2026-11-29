@@ -2124,8 +2124,8 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
 class _DetailBarBackdrop extends StatelessWidget {
   const _DetailBarBackdrop({required this.barBottom, this.soft = false, this.playback});
 
-  /// The Transcript tab's player: once its audio loads, the skip/speed row rises over the bar and
-  /// the fade starts above that row instead.
+  /// The Transcript tab's player: while audio plays the bar grows to two rows, and the solid page
+  /// colour and the fade above it grow with it, over the bar's own animation.
   final ConversationPlaybackController? playback;
 
   /// Under a glass bar: the text fades out towards the bar over a longer run and is never fully
@@ -2144,7 +2144,12 @@ class _DetailBarBackdrop extends StatelessWidget {
     if (playback == null) return _backdrop(0);
     return ListenableBuilder(
       listenable: playback,
-      builder: (context, _) => _backdrop(playback.isLoaded ? kDetailPlayerTransportReach : 0),
+      builder: (context, _) => TweenAnimationBuilder<double>(
+        tween: Tween<double>(end: playback.playerExpanded ? kDetailPlayerExpandedExtra : 0),
+        duration: OmiMotion.of(context).standard,
+        curve: OmiMotion.standardCurve,
+        builder: (context, raised, _) => _backdrop(raised),
+      ),
     );
   }
 

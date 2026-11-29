@@ -16009,9 +16009,6 @@ class AppLocalizationsTe extends AppLocalizations {
       'మీకు ఇప్పటికే ఉన్న సంభాషణల కాపీలు. ఏమీ లేకపోవడం లేదని సర్వర్ నిర్ధారించే వరకు అవి ఈ ఫోన్‌లో ఉంటాయి, తర్వాత స్వయంగా తొలగిపోతాయి.';
 
   @override
-  String get playbackSpeed => 'Playback Speed';
-
-  @override
   String playbackSkipBack(String seconds) {
     return 'Back $seconds seconds';
   }
@@ -16033,4 +16030,9 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get speakerClipStop => 'Stop clip';
+
+  @override
+  String playbackSpeedChange(String speed) {
+    return 'Change speed to $speed';
+  }
 }

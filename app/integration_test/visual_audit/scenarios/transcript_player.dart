@@ -1,5 +1,6 @@
-// The conversation player on the Transcript tab: back/forward 15 s and the playback speed over the
-// waveform bar, Back to Current while audio plays and the reader has scrolled away, and the
+// The conversation player on the Transcript tab: one row paused, two rows while playing (back/forward
+// 15 s, pause, tap-to-cycle speed), Back to Current while audio plays and the reader has scrolled
+// away, and the
 // name-a-speaker sheet's talk time and voice clips. The native audio player is faked; the fixture
 // backend answers the playback URLs.
 import 'package:flutter/material.dart';
@@ -217,7 +218,7 @@ Future<void> _playAt(AuditRun a, _AuditAudio audio, double position) async {
 final transcriptPlayerScenarios = <AuditScenario>[
   AuditScenario(
     id: 'conversation-detail-player-controls',
-    title: 'Transcript player: skip 15 s, playback speed, Back to Current',
+    title: 'Transcript player: one row paused, two rows playing, speed cycle, Back to Current',
     page: _bar,
     state: 'A 4:20 call with its audio served by the fixture; the native player is faked and held at a position',
     run: (a) async {
@@ -226,25 +227,23 @@ final transcriptPlayerScenarios = <AuditScenario>[
       await a.shot('Open the transcript: one bar, the waveform player and Ask', step: 'idle');
 
       await _playAt(a, audio, 25);
-      await a.shot('Tap Play: back 15 s, the speed and forward 15 s rise over the player; the line plays',
+      await a.shot('Tap Play: the bar grows to two rows, waveform on top, back 15 s, pause, forward 15 s and 1x',
           step: 'playing');
 
       await a.tap(find.byKey(const Key('detail_audio_speed')));
-      await a.shot('Tap the speed: six speeds, the current one filled', step: 'speed');
-      await a.tap(find.byKey(const Key('detail_audio_speed_1.5')));
-      await a.shot('Pick 1.5x: the sheet closes and the player says 1.5x', step: 'speed-set');
+      await a.shot('Tap 1x: it plays at 1.5x; the next taps go to 2x and back to 1x', step: 'speed-cycled');
 
       // The reader scrolls down past the playing line while the audio keeps going.
       await a.tester.drag(_transcriptList, const Offset(0, -500));
       await a.settle();
       audio.emit(playing: true, position: 27);
       await a.settle();
-      await a.shot('Scroll away while it plays: Back to Current points up at the playing line', step: 'jump');
+      await a.shot('Scroll away while it plays: Back to Current, above the bar, points up at the playing line',
+          step: 'jump');
 
       await a.tap(find.byKey(const Key('detail_audio_back_to_current')));
-      await a.shot('Tap Back to Current: the playing line returns to the top third and follow resumes',
-          step: 'returned');
       await a.tap(find.bySemanticsLabel('Pause'));
+      await a.shot('Tap Pause: the bar folds back to one row', step: 'paused');
     },
   ),
   AuditScenario(

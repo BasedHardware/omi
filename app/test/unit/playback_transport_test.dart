@@ -17,31 +17,34 @@ double _skip(double from, double delta, {AudioTimelineMapper? mapper, double wal
 
 void main() {
   group('playback speed', () {
-    test('offers 0.75x to 2x in quarter steps, slowest first', () {
-      expect(kPlaybackSpeeds, [0.75, 1.0, 1.25, 1.5, 1.75, 2.0]);
+    test('a tap cycles 1x, 1.5x, 2x and back to 1x', () {
+      expect(kPlaybackSpeeds, [1.0, 1.5, 2.0]);
+      expect(nextPlaybackSpeed(1.0), 1.5);
+      expect(nextPlaybackSpeed(1.5), 2.0);
+      expect(nextPlaybackSpeed(2.0), 1.0);
     });
 
-    test('a stored speed snaps to the nearest offered one; unusable values read as 1x', () {
+    test('a stored speed that is not offered reads as 1x', () {
       expect(normalizePlaybackSpeed(1.5), 1.5);
-      expect(normalizePlaybackSpeed(1.3), 1.25);
-      expect(normalizePlaybackSpeed(3), 2.0);
-      expect(normalizePlaybackSpeed(0.5), 0.75);
-      expect(normalizePlaybackSpeed(0), 1.0);
-      expect(normalizePlaybackSpeed(-2), 1.0);
-      expect(normalizePlaybackSpeed(double.nan), 1.0);
+      expect(normalizePlaybackSpeed(2.0), 2.0);
+      for (final stale in [0.75, 1.25, 1.75, 1.3, 3, 0, -2, double.nan, double.infinity]) {
+        expect(normalizePlaybackSpeed(stale.toDouble()), 1.0, reason: '$stale');
+      }
+      expect(nextPlaybackSpeed(1.25), 1.5, reason: 'a stale 1.25 counts as 1x, so the next tap is 1.5x');
     });
   });
 
   group('speed label', () {
     test('drops trailing zeros and follows the reader\'s decimal separator', () {
       expect(formatPlaybackSpeed(1.0, 'en'), '1\u00d7');
-      expect(formatPlaybackSpeed(1.25, 'en'), '1.25\u00d7');
+      expect(formatPlaybackSpeed(1.5, 'en'), '1.5\u00d7');
+      expect(formatPlaybackSpeed(2.0, 'en'), '2\u00d7');
       expect(formatPlaybackSpeed(1.5, 'de'), '1,5\u00d7');
     });
 
     test('every app locale formats without throwing', () {
       for (final locale in [...AppLocalizations.supportedLocales.map((l) => l.toString()), 'xx']) {
-        expect(formatPlaybackSpeed(0.75, locale), endsWith('\u00d7'), reason: locale);
+        expect(formatPlaybackSpeed(1.5, locale), endsWith('\u00d7'), reason: locale);
       }
     });
   });

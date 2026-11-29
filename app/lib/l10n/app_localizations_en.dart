@@ -15926,9 +15926,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'Copies of conversations you already have. They stay on this phone until the server confirms nothing is missing, then clear on their own.';
 
   @override
-  String get playbackSpeed => 'Playback Speed';
-
-  @override
   String playbackSkipBack(String seconds) {
     return 'Back $seconds seconds';
   }
@@ -15950,4 +15947,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get speakerClipStop => 'Stop clip';
+
+  @override
+  String playbackSpeedChange(String speed) {
+    return 'Change speed to $speed';
+  }
 }
