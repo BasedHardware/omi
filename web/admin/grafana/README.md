@@ -83,31 +83,43 @@ Charts read the admin-authenticated `GET /api/omi/stats/wall/series/<name>`
   PT, dev GCP, tooling, company-overhead and one-time SaaS) ride in the
   tooltip only; every all-in `saas_*` line stacks as SaaS & infra. A
   `crosscheck` line (the Modulate volume model) is tooltip-only and in no
-  total, memo included. A day not wholly on the
-  current basis, or not complete, is a gap: never an older method's number,
-  never $0. All-in/day, Cost / user and Margin by plan's shared pool use the
-  same ledger all-in. Variable margin headlines margin_daily's reported 7-day
-  margin on cash MRR for the latest complete day (`Settled · <date>`); the
-  hourly meter replaces it only while fresh and on the ledger basis
-  (`LEDGER_METER_BASIS`), and a stale or other-basis meter is named.
-  The lines and margin_daily's totals come from ONE BigQuery statement (one
-  table snapshot); a day whose unrounded line sum misses margin_daily's
-  all-in or variable total by more than $0.01 is a gap with its reason. The
-  ledger leg is re-read every 45 minutes while D−2 is absent, incomplete or
-  off-basis (the finops job loads it around 15:30Z), not once per UTC day; the
-  data-through line names the newest renderable ledger day (`cost through …`).
-  An unreadable ledger reads `Ledger unavailable` under the tile.
+  total, memo included. One usable-day rule (`ledgerDayGap`) serves the
+  chart, the tile, All-in/day, Cost / user and Margin by plan's shared pool: a
+  day is usable when margin_daily calls it `current_basis` and `complete`, its
+  unrounded line sum reconciles with margin_daily's all-in and variable totals
+  within $0.01, and its `variable_margin_pct_7d` is not null. Any other day is
+  a gap with its reason: never an older method's number, never $0. The lines
+  and the totals come from ONE BigQuery statement (one table snapshot).
+  Variable margin's big number is always the latest usable day's
+  `variable_margin_pct_7d` (reported, cash MRR); the hourly margin meter is
+  not read in ledger mode and never supplies or extends it. The line under the
+  tile reads `Settled · <date>`, plus `· <date> gap` when a newer day is not
+  usable; `No usable ledger day` when none is; `Ledger unavailable` when the
+  ledger cannot be read or margin_daily returns no rows (with or without
+  spend rows; an empty view is an answer, so it replaces a cached value, while
+  a failed query keeps the last good value ≤24 h). The ledger leg is re-read
+  every 45 minutes all day (`LEDGER_REFRESH_MS`), since the producer loads
+  D−2 around 15:30Z and may publish a corrected run later; a failed re-read
+  backs off as every leg does (60 s doubling, ≤30 min). The data-through line
+  adds `cost through <newest usable day>`, `cost ledger: no usable day` or
+  `cost ledger unavailable`.
   Kill switch: `OMI_TV_COST_SOURCE=legacy` on the admin service restores the
   previous model (`lib/wall-cost.ts`: billing export, vendor APIs, dated
   constants) byte for byte in the API, and the board draws it exactly as
   before: Cost vs revenue keeps the pre-ledger target, fields and overrides
   (target A, over legacy rows) beside the ledger target B (rows with
-  `costSource: "ledger"`), and the descriptions keep the pre-ledger text after
-  the ledger text. `test_fixtures/pre_ledger_panels.json` pins the pre-ledger
-  panels; `verify_cost_panel_local.py` runs both targets in Grafana 13.1.3 +
-  Infinity 4.1.1 (whose JSONata errors on an empty result) and records
-  `test_fixtures/cost_panel_grafana_frames.json`: same legacy frame as before,
-  pixel-identical legacy render, no error on an empty cost frame. The admin reader
+  `costSource: "ledger"`). The Health, Cost vs revenue and Variable margin
+  descriptions are hidden query variables (`${healthHelp}`, `${costHelp}`,
+  `${marginHelp}`) that read the health series and pick the ledger text when
+  the API serves its ledger-only `costSource` frame, else the pre-ledger
+  description byte for byte. `test_fixtures/pre_ledger_panels.json` pins the
+  pre-ledger panels; `verify_cost_panel_local.py` runs both targets and the
+  help variables in Grafana 13.1.3 + Infinity 4.1.1 (whose JSONata errors on
+  an empty result and yields null for a top-level object constructor) and
+  records `test_fixtures/cost_panel_grafana_frames.json`: same legacy frame as
+  before, pixel-identical legacy render, no error on an empty cost frame, each
+  variable's resolved text, and legacy tooltips identical to the pre-ledger
+  panels' tooltips. The admin reader
   (omi-admin-billing-ro) needs `roles/bigquery.dataViewer` on the
   `margin_daily` view, as on every table (below). The tile's reducer never
   borrows an older non-null margin. Missing prior MRR/ARPMAU comparisons read

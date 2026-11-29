@@ -22,16 +22,15 @@ import {
 import { isoDay, shiftDay } from "./qualified-activity";
 
 export { LEDGER_BASIS };
-/** The hourly margin meter may headline only on this basis. */
-export const LEDGER_METER_BASIS = "2026-11-28.1";
 /** Month factor of the ledger contract (margin_daily's revenue_day_usd). */
 export const LEDGER_DAYS_PER_MONTH = 30.44;
 
 /** Per-day tolerance between the summed line rows and margin_daily's totals. */
 export const LEDGER_RECONCILE_USD = 0.01;
-/** While the newest settled day (D−2) is not renderable, the ledger leg is
- * re-read this often instead of once per UTC day (the finops job loads D−2
- * around 15:30Z). spend_daily + margin_daily scan well under 1 MB a read. */
+/** The ledger leg is re-read this often all day, not once per UTC day: the
+ * finops job loads D−2 around 15:30Z and may publish a corrected run later
+ * the same day (review r2). One date-bounded statement, well under 1 MB
+ * scanned, capped at 200 MiB billed: about 32 reads a day. */
 export const LEDGER_REFRESH_MS = 45 * 60_000;
 
 export type TvCostSource = "ledger" | "legacy";
@@ -139,7 +138,10 @@ export interface LedgerDayState {
   gap: string | null;
 }
 
-/** Why a ledger day cannot render, or null when it can. */
+/** Why a ledger day is not usable, or null when it is. ONE rule for every
+ * ledger consumer (the cost chart, All-in/day, Cost / user, Margin by plan and
+ * the Variable margin tile, review r2): current basis AND complete AND the
+ * stack reconciles with margin_daily within $0.01 AND a 7-day margin exists. */
 export function ledgerDayGap(
   margin: LedgerMarginDay | null,
   lines: LedgerLine[]
@@ -189,7 +191,25 @@ export function ledgerDayGap(
     return `stack ≠ margin_daily variable (${usd(variable)} vs ${usd(
       margin.variableUsd
     )})`;
+  if (margin.variableMarginPct7d == null)
+    return "no 7-day margin (a day in its window is missing or incomplete)";
   return null;
+}
+
+/** The ledger as read, or undefined when it cannot stand behind a number:
+ * not read, or margin_daily returned no rows (spend rows alone are not a
+ * ledger, review r2). Every consumer goes through this. */
+export function usableLedger(
+  ledger: LedgerHistory | undefined
+): LedgerHistory | undefined {
+  return ledger && ledger.margin.length > 0 ? ledger : undefined;
+}
+
+function linesByDay(ledger: LedgerHistory | undefined) {
+  const lines = new Map<string, LedgerLine[]>();
+  for (const l of ledger?.lines ?? [])
+    lines.set(l.day, [...(lines.get(l.day) ?? []), l]);
+  return lines;
 }
 
 /** Newest ledger day that renders (no gap), or null. Displayed freshness is
@@ -198,24 +218,13 @@ export function ledgerThrough(ledger: LedgerHistory | undefined) {
   return Array.from(ledgerAllInByDay(ledger).keys()).sort().at(-1) ?? null;
 }
 
-/** The ledger leg's newest settled day is renderable: no early re-read needed.
- * `today` is the UTC day (YYYY-MM-DD); the finops job settles D−2. */
-export function ledgerSettled(
-  ledger: LedgerHistory | undefined,
-  today: string
-) {
-  const through = ledgerThrough(ledger);
-  return (
-    through != null && through >= isoDay(shiftDay(new Date(ts(today)), -2))
-  );
-}
-
 /** Every calendar day from `days − 1` before the newest ledger day to it, each
  * with its rows and gap reason. A day with no row at all is a gap. */
 export function ledgerDays(
   ledger: LedgerHistory | undefined,
   days: number
 ): LedgerDayState[] {
+  ledger = usableLedger(ledger);
   if (!ledger) return [];
   const all = [
     ...ledger.margin.map((m) => m.day),
@@ -224,9 +233,7 @@ export function ledgerDays(
   const last = all.at(-1);
   if (!last) return [];
   const margin = new Map(ledger.margin.map((m) => [m.day, m]));
-  const lines = new Map<string, LedgerLine[]>();
-  for (const l of ledger.lines)
-    lines.set(l.day, [...(lines.get(l.day) ?? []), l]);
+  const lines = linesByDay(ledger);
   const end = new Date(ts(last));
   return Array.from({ length: days }, (_, i) => {
     const day = isoDay(shiftDay(end, i - days + 1));
@@ -238,9 +245,8 @@ export function ledgerDays(
 
 /** Ledger all-in USD per renderable day (gap days absent, never 0). */
 export function ledgerAllInByDay(ledger: LedgerHistory | undefined) {
-  const lines = new Map<string, LedgerLine[]>();
-  for (const l of ledger?.lines ?? [])
-    lines.set(l.day, [...(lines.get(l.day) ?? []), l]);
+  ledger = usableLedger(ledger);
+  const lines = linesByDay(ledger);
   const out = new Map<string, number>();
   for (const m of ledger?.margin ?? [])
     if (ledgerDayGap(m, lines.get(m.day) ?? []) == null)
@@ -292,22 +298,14 @@ export function ledgerCostFrame(
   });
 }
 
-export interface MeterTileLike {
-  asOf: string;
-  variableMarginPct: number;
-  basisVersion: string | null;
-}
-
 export interface LedgerMargin {
   rows: Row[];
   /** The visible source line under the tile. */
   source: string;
   /** Longer status (API only). */
   status: string;
-  /** The settled day the tile headlines (null: none complete). */
+  /** The usable day the tile headlines (null: unavailable). */
   headlineDay: string | null;
-  /** The meter supplies the headline (fresh and on the ledger basis). */
-  meterHeadline: boolean;
 }
 
 const shortDay = (day: string) =>
@@ -316,119 +314,83 @@ const shortDay = (day: string) =>
     day: "numeric",
     timeZone: "UTC",
   });
-const hour = (iso: string) => iso.slice(0, 16).replace("T", " ") + "Z";
-
-/** A margin_daily day whose reported 7-day margin can be shown. */
-const reportable = (m: LedgerMarginDay) =>
-  m.currentBasis && m.complete && m.variableMarginPct7d != null;
 
 /**
- * The Variable margin series: margin_daily's reported variable margin on cash
- * MRR (`variable_margin_pct_7d`, ruling h) per settled day, ending at the
- * latest day that has one; that day is the headline. The hourly meter may
- * headline (an extra live row at its hour) only while fresh AND on
- * LEDGER_METER_BASIS; otherwise the source line says `Settled · <date>` and
- * names the stale or mismatched meter.
+ * The Variable margin tile (ruling, review r2): the headline is ALWAYS the
+ * latest usable day's margin_daily `variable_margin_pct_7d` (reported, cash
+ * MRR), usable by `ledgerDayGap`, the rule the cost chart uses. The hourly
+ * meter never supplies it and never adds a point. The series ends at that
+ * day; its source line names the date, and a newer day that is not usable is
+ * named as a gap. No usable day, or no readable ledger, is no headline.
  */
 export function ledgerVariableMargin(
   ledger: LedgerHistory | undefined,
-  meter: MeterTileLike | null,
-  meterFresh: boolean,
   opts: { days: number; targetPct: number }
 ): LedgerMargin {
-  const margin = [...(ledger?.margin ?? [])].sort((a, b) =>
-    a.day.localeCompare(b.day)
-  );
-  const headline = margin.filter(reportable).at(-1) ?? null;
-  const shown = (
-    headline ? margin.filter((m) => m.day <= headline.day) : margin
-  ).slice(-opts.days);
-  const meterOnBasis = meter?.basisVersion === LEDGER_METER_BASIS;
-  const meterHeadline = !!meter && meterFresh && meterOnBasis;
-  const rows: Row[] = shown.map((m) => {
-    const ok = reportable(m);
-    const mrr = m.mrrUsd;
-    return {
-      date: ts(m.day),
-      marginPct: ok ? round(m.variableMarginPct7d, 1) : null,
-      allInMarginPct:
-        m.currentBasis && m.complete ? round(m.allInMarginPct7d, 1) : null,
-      dayMarginPct:
-        m.currentBasis && m.complete ? round(m.variableMarginPct, 1) : null,
-      live: 0,
-      costPerMonth:
-        ok && m.variableUsd7d != null
-          ? round(m.variableUsd7d * LEDGER_DAYS_PER_MONTH, 0)
-          : null,
-      allInPerMonth:
-        ok && m.allInUsd7d != null
-          ? round(m.allInUsd7d * LEDGER_DAYS_PER_MONTH, 0)
-          : null,
-      mrr: round(mrr, 0),
-      goalCost:
-        mrr != null && mrr > 0
-          ? round(mrr * (1 - opts.targetPct / 100), 0)
-          : null,
-      basisVersion: m.basisVersion,
-    };
-  });
-  if (meterHeadline)
-    rows.push({
-      date: meter!.asOf,
-      marginPct: round(meter!.variableMarginPct, 1),
-      allInMarginPct: null,
-      dayMarginPct: null,
-      live: 1,
-      costPerMonth: null,
-      allInPerMonth: null,
-      mrr: null,
-      goalCost: null,
-      basisVersion: meter!.basisVersion,
-    });
-  const meterNote = !meter
-    ? ""
-    : !meterOnBasis
-    ? ` · meter basis ${meter.basisVersion ?? "none"} ≠ ${LEDGER_METER_BASIS}`
-    : !meterFresh
-    ? " · meter stale"
-    : "";
-  const source = meterHeadline
-    ? `Hourly meter · ${meter!.asOf.slice(5, 16).replace("T", " ")}Z`
-    : headline
-    ? `Settled · ${shortDay(headline.day)}${meterNote}`
-    : !ledger
-    ? `Ledger unavailable${meterNote}`
-    : `No complete ledger week${meterNote}`;
-  const gaps = margin.filter((m) => !m.currentBasis || !m.complete).length;
+  ledger = usableLedger(ledger);
+  const lines = linesByDay(ledger);
+  const margin = [...(ledger?.margin ?? [])]
+    .sort((a, b) => a.day.localeCompare(b.day))
+    .map((m) => ({ m, gap: ledgerDayGap(m, lines.get(m.day) ?? []) }));
+  const headline = margin.filter((d) => d.gap == null).at(-1)?.m ?? null;
+  const newest = margin.at(-1) ?? null;
+  const rows: Row[] = headline
+    ? margin
+        .filter(({ m }) => m.day <= headline.day)
+        .slice(-opts.days)
+        .map(({ m, gap }) => {
+          const ok = gap == null;
+          const mrr = m.mrrUsd;
+          return {
+            date: ts(m.day),
+            marginPct: ok ? round(m.variableMarginPct7d, 1) : null,
+            allInMarginPct: ok ? round(m.allInMarginPct7d, 1) : null,
+            dayMarginPct: ok ? round(m.variableMarginPct, 1) : null,
+            live: 0,
+            costPerMonth:
+              ok && m.variableUsd7d != null
+                ? round(m.variableUsd7d * LEDGER_DAYS_PER_MONTH, 0)
+                : null,
+            allInPerMonth:
+              ok && m.allInUsd7d != null
+                ? round(m.allInUsd7d * LEDGER_DAYS_PER_MONTH, 0)
+                : null,
+            mrr: round(mrr, 0),
+            goalCost:
+              mrr != null && mrr > 0
+                ? round(mrr * (1 - opts.targetPct / 100), 0)
+                : null,
+            basisVersion: m.basisVersion,
+            gap,
+          };
+        })
+    : [];
+  const newerGap =
+    headline && newest && newest.m.day > headline.day ? newest : null;
+  const source = !ledger
+    ? "Ledger unavailable"
+    : !headline
+    ? "No usable ledger day"
+    : `Settled · ${shortDay(headline.day)}${
+        newerGap ? ` · ${shortDay(newerGap.m.day)} gap` : ""
+      }`;
   const pct = (v: number | null | undefined) =>
     v == null ? "—" : `${v.toFixed(1)}%`;
-  const meterStatus = !meter
-    ? "Margin meter row unavailable"
-    : !meterOnBasis
-    ? `Margin meter basis ${
-        meter.basisVersion ?? "none"
-      } is not ${LEDGER_METER_BASIS}: no meter headline`
-    : meterFresh
-    ? `Headline: margin meter hour ${hour(meter.asOf)} (basis ${
-        meter.basisVersion
-      })`
-    : `Margin meter stale since ${hour(meter.asOf)}: no meter headline`;
-  const status = [
-    `Ledger basis ${LEDGER_BASIS}: omi_finops.spend_daily via margin_daily`,
-    "reported variable margin on cash MRR, 7-day",
-    headline
-      ? `settled through ${headline.day}: variable ${pct(
-          headline.variableMarginPct7d
-        )}, all-in ${pct(headline.allInMarginPct7d)}`
-      : "no complete 7-day window on the current basis",
-    `${gaps} of ${margin.length} ledger days old method or incomplete (gaps)`,
-    meterStatus,
-  ].join(" · ");
-  return {
-    rows,
-    source,
-    status,
-    headlineDay: headline?.day ?? null,
-    meterHeadline,
-  };
+  const unusable = margin.filter((d) => d.gap != null).length;
+  const status = !ledger
+    ? "Ledger unavailable: omi_finops.margin_daily not read or returned no rows"
+    : [
+        `Ledger basis ${LEDGER_BASIS}: omi_finops.spend_daily via margin_daily`,
+        "reported variable margin on cash MRR, 7-day",
+        headline
+          ? `headline ${headline.day}: variable ${pct(
+              headline.variableMarginPct7d
+            )}, all-in ${pct(headline.allInMarginPct7d)}`
+          : "no usable day",
+        newerGap ? `${newerGap.m.day} not usable: ${newerGap.gap}` : null,
+        `${unusable} of ${margin.length} ledger days not usable (gaps)`,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+  return { rows, source, status, headlineDay: headline?.day ?? null };
 }

@@ -78,10 +78,9 @@ import { LiveDoc } from "./wall-live";
 import { fetchLedgerHistory, LedgerHistory } from "./services/finops-ledger";
 import {
   LEDGER_BASIS,
-  LEDGER_METER_BASIS,
   LEDGER_REFRESH_MS,
-  ledgerSettled,
   ledgerThrough,
+  usableLedger,
   ledgerAllInByDay,
   ledgerCostFrame,
   ledgerVariableMargin,
@@ -1355,22 +1354,23 @@ function ledgerHealthFrames(
 ) {
   const allInByDay = ledgerAllInByDay(legs.ledger);
   const cost = ledgerCostFrame(legs.ledger, HEALTH_COST_DAYS);
-  const meter = legs.meter ?? null;
-  const margin = ledgerVariableMargin(
-    legs.ledger,
-    meter,
-    freshMeterExpiry(meter, now) != null,
-    {
-      days: VARIABLE_MARGIN_SERIES_DAYS,
-      targetPct: VARIABLE_MARGIN_TARGET * 100,
-    }
-  );
+  // The tile is the ledger's alone: the hourly meter is not read in ledger
+  // mode and never supplies the headline (review r2 ruling).
+  const margin = ledgerVariableMargin(legs.ledger, {
+    days: VARIABLE_MARGIN_SERIES_DAYS,
+    targetPct: VARIABLE_MARGIN_TARGET * 100,
+  });
   const marginByPlan = marginFramesFromTotals(legs, allInByDay, now);
   const through = marginByPlan.length
     ? String(marginByPlan.at(-1)!.date).slice(0, 10)
     : null;
-  const unavailable = legs.ledger ? "" : " · margin ledger unavailable";
+  const unavailable = usableLedger(legs.ledger)
+    ? ""
+    : " · margin ledger unavailable";
   return {
+    // Ledger-mode marker: the board picks its help text by this frame's
+    // presence; the legacy payload never carries it.
+    costSource: [{ source: "ledger", basis: LEDGER_BASIS }],
     cost,
     costPerMau: costPerMauRows(legs, snapshot, now, allInByDay),
     marginByPlan,
@@ -1385,12 +1385,12 @@ function ledgerHealthFrames(
     estimates: [] as Row[],
     variableMargin: margin.rows,
     variableMarginSource: [{ text: margin.source }],
-    // Settled ledger days only; the hourly meter is the one live figure.
+    // Settled ledger days only: no live estimate, no meter.
     marginLive: [] as Row[],
     marginLiveStatus: [
       { text: `Live estimate not used (ledger mode, settled days only)` },
     ],
-    variableMarginStatus: [{ text: margin.status + unavailable }],
+    variableMarginStatus: [{ text: margin.status }],
   };
 }
 
@@ -1931,10 +1931,9 @@ function nextEntry(
 }
 
 /** The leg needs no refill for the UTC `day`. Every leg is read once per day;
- * the margin ledger is also re-read every LEDGER_REFRESH_MS while its newest
- * settled day (D−2) is absent, incomplete or off-basis, so a load that lands
- * after the morning read is shown the same day (review r1 P2). A failed
- * re-read keeps the last good value under the usual bounded backoff. */
+ * the margin ledger is re-read every LEDGER_REFRESH_MS all day, because the
+ * producer can load D−2 or publish a corrected run at any hour (review r2). A
+ * failed re-read keeps the last good value under the usual bounded backoff. */
 function legSettled(
   name: LegName,
   entry: LegEntry | null | undefined,
@@ -1943,10 +1942,7 @@ function legSettled(
 ) {
   if (!(entry?.day === day && entry.complete)) return false;
   if (name !== "ledger") return true;
-  return (
-    ledgerSettled(entry.value as LedgerHistory | undefined, day) ||
-    now - entry.at < LEDGER_REFRESH_MS
-  );
+  return now - entry.at < LEDGER_REFRESH_MS;
 }
 
 /** In-process single flight for starting a leg. */
@@ -2174,8 +2170,9 @@ export function dataStatus(
   entries: (LegEntry | null | undefined)[],
   filling: number,
   /** Ledger mode: the newest renderable ledger day, which is the cost's own
-   * freshness (the leg's read day is not). */
-  ledger?: { through: string | null }
+   * freshness (the leg's read day is not); `usable` false when the ledger was
+   * not read or margin_daily returned no rows. */
+  ledger?: { through: string | null; usable: boolean }
 ) {
   const days = entries
     .filter((e): e is LegEntry => e?.value !== undefined)
@@ -2199,9 +2196,11 @@ export function dataStatus(
     });
   const cost = !ledger
     ? ""
+    : !ledger.usable
+    ? " · cost ledger unavailable"
     : ledger.through
     ? ` · cost through ${short(ledger.through)}`
-    : " · cost ledger: no settled day";
+    : " · cost ledger: no usable day";
   return {
     through,
     text: `${label} (UTC)${cost}${filling ? ` · ${filling} filling` : ""}`,
@@ -2341,7 +2340,8 @@ export async function seriesPayload(
   } else if (wall?.refreshing || wall?.retryableFailures) refreshing = true;
   // A finished partial snapshot is retried in 30s: keep it unsettled so the
   // proxy does not pin the gap (or a retained stat) for its settled TTL.
-  if (name === "health") {
+  // Ledger mode draws settled ledger days only: no live doc, no meter.
+  if (name === "health" && tvCostSource() === "legacy") {
     // Metered live days ride on the health legs: read directly (not a lazily
     // filled leg), bounded by the store wait; any failure is no live days.
     legs.live = await withTimeout(
@@ -2356,13 +2356,7 @@ export async function seriesPayload(
     ).catch(() => null);
     // The proxy must expire a meter headline at the same instant as the
     // renderer, even when its historical legs remain usable for 24 hours.
-    // In ledger mode a meter off the ledger basis never headlines, so its
-    // freshness does not bound the body.
-    const meterExpiry =
-      tvCostSource() === "ledger" &&
-      legs.meter?.basisVersion !== LEDGER_METER_BASIS
-        ? null
-        : freshMeterExpiry(legs.meter, now);
+    const meterExpiry = freshMeterExpiry(legs.meter, now);
     if (meterExpiry != null) staleUntil = Math.min(staleUntil, meterExpiry);
   }
   const frames = assembleSeries(name, legs, wall, now);
@@ -2374,14 +2368,19 @@ export async function seriesPayload(
     const filling = states.filter(
       (s) => s.doc?.entry?.value === undefined && (s.flight || s.busy)
     ).length;
-    const ledgerEntry =
-      tvCostSource() === "ledger" ? local.get("ledger")?.doc?.entry : undefined;
+    const ledgerValue =
+      tvCostSource() === "ledger"
+        ? (local.get("ledger")?.doc?.entry?.value as LedgerHistory | undefined)
+        : null;
     status = dataStatus(
       states.map((s) => s.doc?.entry),
       filling,
-      ledgerEntry?.value !== undefined
-        ? { through: ledgerThrough(ledgerEntry.value as LedgerHistory) }
-        : undefined
+      ledgerValue === null
+        ? undefined
+        : {
+            through: ledgerThrough(ledgerValue),
+            usable: usableLedger(ledgerValue) !== undefined,
+          }
     );
     // The TV's one freshness line (no diagnostics table on the wall); the
     // rollup detail below stays in the API's status and gaps.

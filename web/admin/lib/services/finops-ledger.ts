@@ -205,5 +205,10 @@ export async function fetchLedgerHistory(
       true
     );
   }
+  // Zero margin_daily rows is a successful read of an empty ledger, not an
+  // outage: it is returned as is (and so replaces a cached good value), and
+  // `usableLedger` turns it into "Ledger unavailable" everywhere, with or
+  // without spend rows (review r2). Only a failed query keeps the last good
+  // value under the leg backoff.
   return parseLedger(rows[0]?.ledger ?? "{}");
 }

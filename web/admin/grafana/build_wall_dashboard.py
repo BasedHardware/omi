@@ -313,7 +313,6 @@ ALL_IN = (f"Cost comes from one ledger, omi_finops.spend_daily (read through the
           f"wholly on basis {LEDGER_BASIS}, or that the ledger does not call complete, is a gap: never an "
           "older method's number, never $0. ")
 
-LEGACY_NOTE = "Rollback (OMI_TV_COST_SOURCE=legacy) serves the pre-ledger model instead, as before: "
 # The pre-ledger text, verbatim: the legacy target (OMI_TV_COST_SOURCE=legacy) still draws that model.
 LEGACY_ALL_IN = ("All-in cost counts every line: GCP net of committed-use credits (one-time incidents excluded), "
           "Vertex/Gemini LLM, OpenAI and Anthropic invoices, STT and SaaS. STT uses the dated $5.3K/month "
@@ -428,9 +427,7 @@ def columns():
         (8, margin_by_plan()),
     ]
     health = [
-        stat("Health", ALL_IN + "All-in/day: the newest complete ledger day (the last bar of Cost vs revenue), variable + fixed; change vs the day before, relative %, up is bad. "
-                       + LEGACY_NOTE + LEGACY_ALL_IN + "All-in/day: the settled day D−2, every line of the all-in stack above (it excludes the margin-only lines OpenRouter and Pinecone); relative % change, up is bad. "
-                       + UPTIME,
+        stat("Health", "${healthHelp}",
              [("headline", "netCost", "All-in/day", "currencyUSD", 2),
               ("uptime", "headline", "Uptime", "percent", 1)]),
         (12, cost_vs_revenue()),
@@ -514,15 +511,16 @@ VARIABLE_MARGIN = (f"Variable margin, reported (basis {LEDGER_BASIS}, ruling 202
                    "provisioned throughput (PT), the development project's GCP, developer/agent tooling and "
                    "company-overhead or one-time SaaS. Revenue = cash MRR, the Stripe "
                    "plan book (margin_daily mrr_usd ÷ 30.44 a day); a trial-adjusted margin is only ever a labelled "
-                   "forecast, never this number. The big number is the latest settled day whose 7 days are all on "
-                   "the current basis and complete; the line below says Settled and that date. The hourly margin "
-                   "meter (omi_finops.margin_meter_hourly) replaces it only while its newest row is under 3 hours "
-                   f"old and on basis {LEDGER_BASIS}; a stale or other-basis meter is named on that line instead. "
-                   "The sparkline is the daily 7-day series over 60 days; a day the ledger cannot price on the "
-                   f"current basis is a gap, never an older method's number. Goal {MARGIN_GOAL_PCT:g}%: green at or "
-                   "above, red below. With no complete week the tile shows no margin. The all-in 7-day margin and "
-                   "each day's own margin ride in the API (variableMargin allInMarginPct, dayMarginPct; "
-                   "variableMarginStatus).")
+                   "forecast, never this number. The big number is always the latest usable ledger day's 7-day "
+                   "margin. A day is usable when it is on the current basis, complete, its cost stack reconciles with "
+                   "margin_daily within $0.01 (the rule that gaps Cost vs revenue) and its 7-day window is complete. "
+                   "The line below says Settled and that date; a newer day that is not usable is named there as a "
+                   "gap (Settled · Nov 25 · Nov 26 gap). With no usable day the tile shows no margin and the line "
+                   "says No usable ledger day; when the ledger cannot be read, or margin_daily returns no rows, it "
+                   "says Ledger unavailable. The hourly margin meter is not used. The sparkline is the daily 7-day "
+                   f"series over 60 days, gapped on days that are not usable. Goal {MARGIN_GOAL_PCT:g}%: green at or "
+                   "above, red below. The all-in 7-day margin and each day's own margin ride in the API "
+                   "(variableMargin allInMarginPct, dayMarginPct; variableMarginStatus).")
 
 # The pre-ledger definition, verbatim (what the tile shows under OMI_TV_COST_SOURCE=legacy).
 LEGACY_VARIABLE_MARGIN = ("Variable margin (approved 2026-10-24, definition 2026-10-23): (MRR − real monthly cost) ÷ MRR. "
@@ -543,7 +541,6 @@ LEGACY_VARIABLE_MARGIN = ("Variable margin (approved 2026-10-24, definition 2026
                    f"Goal {MARGIN_GOAL_PCT:g}%: green at or above, red below. When the latest day has no MRR book snapshot the "
                    "headline shows no value (no MRR book) unless a fresh margin-meter row supplies it (the meter uses its own revenue basis), never the previous day's margin. The variableMarginStatus frame "
                    "names each line's source; a missing or stale vendor line is disclosed there, never silently dropped.")
-VARIABLE_MARGIN += " " + LEGACY_NOTE + LEGACY_VARIABLE_MARGIN
 
 
 def variable_margin_stat():
@@ -552,7 +549,7 @@ def variable_margin_stat():
     The reducer is `last`, NOT `lastNotNull`: a day without an MRR book
     snapshot nulls that day's margin, and the headline must show that absence
     (the explicit no-value marker) rather than an older non-null margin."""
-    panel = {"type": "stat", "title": "Variable margin", "description": VARIABLE_MARGIN, "datasource": DS,
+    panel = {"type": "stat", "title": "Variable margin", "description": "${marginHelp}", "datasource": DS,
              "targets": [target("health", "variableMargin", [("marginPct", "Variable margin", "number")])],
              "fieldConfig": {"defaults": {"unit": "percent", "decimals": 1, "noValue": "no margin",
                                           # Below the goal is red; at/above is green.
@@ -695,8 +692,11 @@ LEDGER_COST = ("Bars: the all-in cost of each settled ledger day, stacked variab
                "Other variable or Other fixed by its flags, never dropped. A day whose stack does not add up to "
                "margin_daily's totals within $0.01 is a gap. White dashed line: variable cost. Violet line: "
                "revenue = margin_daily MRR (cash, the Stripe plan book) ÷ 30.44. Vendor detail, the memo lines "
-               "(PT, dev GCP, tooling) and the cross-check are in the tooltip only. An empty day is a gap (old "
-               "method, incomplete or unreconciled ledger day). ")
+               "(PT, dev GCP, tooling) and the cross-check are in the tooltip only. An empty day is a gap: old "
+               "method, incomplete, unreconciled, or no 7-day margin yet (a day in its window is missing). This is "
+               "the same usable-day rule as the Variable margin tile, so the chart and the tile never disagree "
+               "about a day. When the ledger cannot be read or margin_daily returns no rows, the chart is empty "
+               "and the tile says Ledger unavailable. ")
 
 
 def cost_vs_revenue():
@@ -706,7 +706,6 @@ def cost_vs_revenue():
     time, so the other target is an explicit empty array (never an empty
     JSONata result, which Infinity reports as a query error)."""
     panel = legacy_cost_panel()
-    legacy_description = panel["description"]
     legacy = panel["targets"][0]
     body = legacy["root_selector"].removeprefix("frames.cost.")
     legacy["root_selector"] = legacy_selector(body)
@@ -724,8 +723,54 @@ def cost_vs_revenue():
     # one frame (the inactive target has no fields), and the legacy render is
     # pixel-identical to the pre-ledger panel (verify_cost_panel_local.py).
     panel["transformations"] = [{"id": "merge", "options": {}}, organize(COST_ORDER)]
-    panel["description"] = ALL_IN + LEDGER_COST + LEGACY_NOTE + legacy_description
+    panel["description"] = "${costHelp}"
     return panel
+
+
+# Help text per mode (review r2): the API serves one model at a time, and the
+# rollback must read exactly as before, so each description is a hidden query
+# variable that picks the ledger text when the health series carries the
+# ledger-only `costSource` frame and the pre-ledger text, verbatim, otherwise.
+# The legacy API payload is unchanged (it never carries `costSource`).
+HEALTH_ALL_IN_DAY = ("All-in/day: the newest usable ledger day (the last bar of Cost vs revenue), variable + fixed; "
+                     "change vs the day before, relative %, up is bad. ")
+LEGACY_HEALTH_ALL_IN_DAY = ("All-in/day: the settled day D−2, every line of the all-in stack above (it excludes the "
+                            "margin-only lines OpenRouter and Pinecone); relative % change, up is bad. ")
+
+
+def help_texts():
+    """name → (ledger text, pre-ledger text). The pre-ledger texts are the
+    pinned panels' descriptions byte for byte (test_fixtures)."""
+    return {"healthHelp": (ALL_IN + HEALTH_ALL_IN_DAY + UPTIME, LEGACY_ALL_IN + LEGACY_HEALTH_ALL_IN_DAY + UPTIME),
+            "costHelp": (ALL_IN + LEDGER_COST, legacy_cost_panel()["description"]),
+            "marginHelp": (VARIABLE_MARGIN, LEGACY_VARIABLE_MARGIN)}
+
+
+def help_selector(ledger, legacy):
+    """One row, one `text` column, in both API shapes.
+
+    Infinity 4.1.1's backend JSONata (verified in Grafana 13.1.3,
+    verify_cost_panel_local.py) yields a null cell for a top-level object or
+    array constructor, `$.{…}`, `frames.{…}` and `frames.x[0].{…}`; it yields
+    the text when the object is mapped from a `$sift` of the response's own
+    frames. The sift keeps exactly one frame (the first key), so the result is
+    one row; the health series always has frames in both shapes. `costSource`
+    is a ledger-only frame: the legacy API is unchanged and never emits it."""
+    return ('$sift(frames, function($v, $k){$k = $keys($$.frames)[0]})'
+            f'.{{"text": $exists($$.frames.costSource) ? {json.dumps(ledger, ensure_ascii=False)} '
+            f': {json.dumps(legacy, ensure_ascii=False)}}}')
+
+
+def help_variable(name, ledger, legacy):
+    query = target("health", "costSource", [("text", "text", "string")], "variable")
+    query["root_selector"] = help_selector(ledger, legacy)
+    return {"type": "query", "name": name, "label": name, "datasource": DS,
+            "query": {"queryType": "infinity", "infinityQuery": query, "query": "", "refId": "variable"},
+            "definition": f"{name}: help text for the serving cost model",
+            # Hidden, kept out of the URL (kiosk links), re-read with the
+            # board so a rollback switches the text on the next refresh.
+            "hide": 2, "skipUrlSync": True, "refresh": 2, "includeAll": False, "multi": False,
+            "sort": 0, "regex": "", "options": [], "current": {}}
 
 
 def disconnect_after(days):
@@ -832,7 +877,8 @@ def build_wall_board():
             y += h
         assert y == WALL_H, (name, y)  # every column fills the TV exactly, no scroll
     return _board("omi-tv-v2", "Omi TV · v3", panels,
-                  "Growth → Activation → Retention → Revenue → Health. Stats above native charts; v2 metric definitions via /api/omi/stats/wall/series. Every chart's latest point is the stat above it. The data-through day is the line under Health.")
+                  "Growth → Activation → Retention → Revenue → Health. Stats above native charts; v2 metric definitions via /api/omi/stats/wall/series. Every chart's latest point is the stat above it. The data-through day is the line under Health.",
+                  [help_variable(name, *texts) for name, texts in help_texts().items()])
 
 
 def build_funnel_board():
@@ -846,12 +892,12 @@ def build_funnel_board():
                   "Device vs organic funnel, weekly activation and platform split. Its own rotation board: it fills the 1920×1080 kiosk.")
 
 
-def _board(uid, title, panels, description):
+def _board(uid, title, panels, description, variables=()):
     for i, panel in enumerate(panels, 1):
         panel["id"] = i
     return {"uid": uid, "title": title, "schemaVersion": 39, "version": 1, "timezone": "utc",
             "refresh": "5m", "editable": True, "graphTooltip": 1, "tags": ["omi-tv", "v3"],
-            "time": {"from": "now-182d", "to": "now"}, "timepicker": {"hidden": True}, "templating": {"list": []},
+            "time": {"from": "now-182d", "to": "now"}, "timepicker": {"hidden": True}, "templating": {"list": list(variables)},
             "annotations": {"list": []}, "panels": panels, "links": [], "description": description}
 
 

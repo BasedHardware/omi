@@ -16,7 +16,10 @@ data, no credentials) and records the frames to
 - an empty cost frame is no query error for either target.
 
 With `--shell <chrome-headless-shell>` it also renders the pre-ledger and new
-panels on the legacy fixture and records whether the PNGs are pixel-identical.
+panels on the legacy fixture and records whether the PNGs are pixel-identical,
+and, over the DevTools pipe, hovers each help-variable panel (Health, Cost vs
+revenue, Variable margin) in a legacy and a ledger board and records the
+description tooltip text Grafana actually shows.
 
 Needs a Docker socket in the calling shell and the grafana/grafana:13.1.3 image.
 It refuses to reuse an existing container name and removes only the container
@@ -25,9 +28,9 @@ it started. Usage: python3 web/admin/grafana/verify_cost_panel_local.py [--shell
 from __future__ import annotations
 import argparse
 import copy
-import functools
 import http.server
 import json
+import os
 import struct
 import subprocess
 import sys
@@ -99,7 +102,10 @@ class Fixtures(http.server.BaseHTTPRequestHandler):
         if mode not in FIXTURES:
             self.send_error(404)
             return
-        body = json.dumps({"name": "health", "frames": {"cost": FIXTURES[mode]}}).encode()
+        frames = {"cost": FIXTURES[mode]}
+        if mode == "ledger":  # ledger mode's marker frame (lib/wall-series.ts)
+            frames["costSource"] = [{"source": "ledger", "basis": "2026-11-28.1"}]
+        body = json.dumps({"name": "health", "frames": frames}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
@@ -121,6 +127,131 @@ def at_mode(panel, mode, pid):
     p.pop("hideTimeOverride", None)
     p.update(id=pid, gridPos={"x": 0, "y": 12 * pid, "w": 12, "h": 12})
     return p
+
+
+def rewrite(value, mode):
+    """Point every series URL inside a panel or variable at the fixture `mode`."""
+    return json.loads(json.dumps(value).replace("http://127.0.0.1:8899", f"{HOST}/{mode}"))
+
+
+class DevTools:
+    """Chrome DevTools Protocol over --remote-debugging-pipe (fd 3 in, fd 4
+    out, NUL-framed JSON): no websocket client or browser library needed."""
+
+    def __init__(self, shell):
+        to_browser, self._write = os.pipe()
+        self._read, from_browser = os.pipe()
+
+        def fds():
+            # Through fresh copies, so a pipe that already sits on 3 or 4 is
+            # neither clobbered nor left close-on-exec; dup2 copies inherit.
+            inbound, outbound = os.dup(to_browser), os.dup(from_browser)
+            os.dup2(inbound, 3)
+            os.dup2(outbound, 4)
+        self.proc = subprocess.Popen([shell, "--headless", "--disable-gpu", "--hide-scrollbars",
+                                      "--remote-debugging-pipe", "--window-size=1920,1080", "about:blank"],
+                                     close_fds=False, preexec_fn=fds,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        os.close(to_browser)
+        os.close(from_browser)
+        self._buffer, self._id, self.session = b"", 0, None
+
+    def call(self, method, **params):
+        self._id += 1
+        message = {"id": self._id, "method": method, "params": params}
+        if self.session and not method.startswith("Target."):
+            message["sessionId"] = self.session
+        os.write(self._write, json.dumps(message).encode() + b"\0")
+        while True:
+            while b"\0" not in self._buffer:
+                chunk = os.read(self._read, 1 << 16)
+                if not chunk:
+                    raise RuntimeError("browser closed the DevTools pipe")
+                self._buffer += chunk
+            raw, self._buffer = self._buffer.split(b"\0", 1)
+            reply = json.loads(raw)
+            if reply.get("id") == self._id:
+                if "error" in reply:
+                    raise RuntimeError(f"{method}: {reply['error']}")
+                return reply.get("result", {})
+
+    def open(self, url):
+        target = self.call("Target.createTarget", url=url)["targetId"]
+        self.session = self.call("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
+
+    def eval(self, expression):
+        result = self.call("Runtime.evaluate", expression=expression, returnByValue=True, awaitPromise=True)
+        return result.get("result", {}).get("value")
+
+    def wait(self, expression, seconds=60):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if self.eval(expression):
+                return True
+            time.sleep(0.5)
+        return False
+
+    def close(self):
+        self.proc.kill()
+        self.proc.wait()
+
+
+# The description tooltip of the panel titled `title`: hover the header's
+# info icon and read the tooltip Grafana renders.
+ICON = """(() => {
+  const header = [...document.querySelectorAll('h2')].find(h => h.textContent.trim() === TITLE);
+  if (!header) return null;
+  const panel = header.closest('section, [data-testid*="panel"]') || header.parentElement.parentElement;
+  const icon = [...panel.querySelectorAll('svg, button, [role="button"], [aria-label]')]
+    .find(el => /info|description/i.test((el.getAttribute('aria-label') || '') + ' ' +
+                                          (el.getAttribute('data-testid') || '') + ' ' + (el.className?.baseVal ?? el.className ?? '')));
+  if (!icon) return null;
+  const r = icon.getBoundingClientRect();
+  return [r.x + r.width / 2, r.y + r.height / 2];
+})()"""
+TOOLTIP = "(() => { const t = document.querySelector('[role=\"tooltip\"]'); return t ? t.innerText : null; })()"
+
+
+def tooltip_text(devtools, title):
+    point = devtools.eval(ICON.replace("TITLE", json.dumps(title)))
+    if not point:
+        return None
+    devtools.call("Input.dispatchMouseEvent", type="mouseMoved", x=1, y=1)
+    devtools.call("Input.dispatchMouseEvent", type="mouseMoved", x=point[0], y=point[1])
+    devtools.wait(TOOLTIP, 10)
+    text = devtools.eval(TOOLTIP)
+    devtools.call("Input.dispatchMouseEvent", type="mouseMoved", x=1, y=1)
+    return text
+
+
+HELP_PANELS = {"Health": "healthHelp", "Cost vs revenue": "costHelp", "Variable margin": "marginHelp"}
+
+
+VALUES = """(() => {
+  const vars = window.__grafanaSceneContext?.state?.$variables?.state?.variables || [];
+  return Object.fromEntries(vars.map(v => [v.state.name, v.state.value]));
+})()"""
+
+
+def help_board(mode):
+    """The live board's help variables and the three panels they describe;
+    mode "pre_ledger" is the pinned pre-PR panels, descriptions hard-coded."""
+    if mode == "pre_ledger":
+        pinned = json.loads((HERE / "test_fixtures/pre_ledger_panels.json").read_text())["panels"]
+        panels, variables = [rewrite(dict(pinned[t]), "legacy") for t in HELP_PANELS], []
+    else:
+        wall = builder.build_wall_board()
+        panels = [rewrite(dict(p), mode) for p in wall["panels"] if p["title"] in HELP_PANELS]
+        variables = rewrite(wall["templating"]["list"], mode)
+    for i, p in enumerate(panels):
+        p.update(id=i + 1, gridPos={"x": 8 * i, "y": 0, "w": 8, "h": 10})
+    uid = f"help-{mode.replace('_', '-')}"
+    return {"uid": uid, "title": uid, "schemaVersion": 39, "timezone": "utc",
+            "panels": panels, "templating": {"list": variables},
+            "time": {"from": "2026-11-18T00:00:00Z", "to": "2026-11-28T00:00:00Z"}}
+
+
+HELP_MODES = ("pre_ledger", "legacy", "ledger")
 
 
 def query(panel):
@@ -158,7 +289,8 @@ def pixels(path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--shell", help="chrome-headless-shell binary, to compare legacy renders")
+    parser.add_argument("--shell", help="chrome-headless-shell binary: legacy render and help-text checks")
+    parser.add_argument("--keep", action="store_true", help="leave the container running (debugging)")
     args = parser.parse_args()
     fixtures = json.loads((HERE / "test_fixtures/pre_ledger_panels.json").read_text())
     pre, new = fixtures["panels"]["Cost vs revenue"], builder.cost_vs_revenue()
@@ -184,10 +316,14 @@ def main():
                 "apiVersion: 1\nproviders:\n  - name: cost-verify\n    type: file\n"
                 "    options:\n      path: /var/lib/grafana/boards\n")
             (tmp / "board.json").write_text(json.dumps(board))
+            for mode in HELP_MODES:
+                (tmp / f"help-{mode}.json").write_text(json.dumps(help_board(mode)))
             run("docker", "cp", str(tmp / "ds.yaml"), f"{NAME}:/etc/grafana/provisioning/datasources/omi.yaml")
             run("docker", "cp", str(tmp / "prov.yaml"), f"{NAME}:/etc/grafana/provisioning/dashboards/omi.yaml")
             run("docker", "exec", NAME, "mkdir", "-p", "/var/lib/grafana/boards")
             run("docker", "cp", str(tmp / "board.json"), f"{NAME}:/var/lib/grafana/boards/board.json")
+            for mode in HELP_MODES:
+                run("docker", "cp", str(tmp / f"help-{mode}.json"), f"{NAME}:/var/lib/grafana/boards/help-{mode}.json")
         run("docker", "restart", NAME)
         deadline = time.monotonic() + 300
         while True:
@@ -222,11 +358,35 @@ def main():
                                 f"&from={FROM_MS}&to={TO_MS}&tz=UTC&theme=dark"], check=True, capture_output=True)
                 shots.append(out)
             golden["legacy_render_pixel_identical"] = pixels(shots[0]) == pixels(shots[1])
+            golden["help_values"], golden["help_rendered"] = {}, {}
+            for mode in HELP_MODES:
+                uid = help_board(mode)["uid"]
+                devtools = DevTools(args.shell)
+                try:
+                    devtools.open(f"http://127.0.0.1:{GRAFANA_PORT}/d/{uid}/{uid}?orgId=1&kiosk"
+                                  f"&from={FROM_MS}&to={TO_MS}&tz=UTC")
+                    devtools.wait("document.querySelectorAll('h2').length >= 3", 90)
+                    time.sleep(3)
+                    if mode != "pre_ledger":
+                        golden["help_values"][mode] = devtools.eval(VALUES)
+                    golden["help_rendered"][mode] = {title: tooltip_text(devtools, title) for title in HELP_PANELS}
+                finally:
+                    devtools.close()
+            texts = builder.help_texts()
+            for mode, which in (("ledger", 0), ("legacy", 1)):
+                for name, pair in texts.items():
+                    if golden["help_values"][mode].get(name) != pair[which]:
+                        raise SystemExit(f"{mode} {name}: Grafana resolved a different text")
+            if golden["help_rendered"]["legacy"] != golden["help_rendered"]["pre_ledger"]:
+                raise SystemExit("legacy help tooltips differ from the pre-PR panels' tooltips")
+            if not all(golden["help_rendered"]["ledger"].values()):
+                raise SystemExit("a ledger help tooltip rendered empty")
         GOLDEN.write_text(json.dumps(golden, indent=1, ensure_ascii=False) + "\n")
         print(f"wrote {GOLDEN.relative_to(HERE.parent.parent.parent)}")
     finally:
         server.shutdown()
-        subprocess.run(["docker", "rm", "-f", NAME], capture_output=True)
+        if not args.keep:
+            subprocess.run(["docker", "rm", "-f", NAME], capture_output=True)
 
 
 if __name__ == "__main__":
