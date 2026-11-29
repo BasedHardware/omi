@@ -25,28 +25,34 @@ from utils.conversations.speaker_grouping_storage import FIELD as GROUPING_SIDEC
 
 CAP = timedelta(hours=2)
 TRANSCRIPT_BUDGET = 900 * 1024
+# A window the estimate would cut stays whole when its real stored field is at most this. Half the
+# 1,048,487-byte property limit absorbs evidence restored for a routed subset (about +18%), late speech,
+# the row's other fields and standard vs enhanced encoding. Two hours of dense speech is about 540 KB.
+REAL_SIZE_BUDGET = 512 * 1024
 logger = logging.getLogger(__name__)
 
 
-def _encoded_transcript_bytes(lines):
+def _transcript_bytes(line):
+    # The write codec compresses JSON and may hex-encode and base64-encrypt
+    # it (8/3 expansion). Budget without assuming any compression savings.
+    segment = {**line['segment'], 'start': 0.0, 'end': 0.0}
+    return 3 * (len(json.dumps(segment)) + 64)
+
+
+def _stored_transcript_bytes(lines):
     """Length of the inline ``transcript_segments`` field the derived-row writer stores for these lines.
 
-    Mirrors ``database.conversations._prepare_conversation_for_write``: the real ``protect_segments`` (on a
-    deep copy) moves speaker provenance into encrypted sidecars, ``_protect_json_value`` zlib-compresses the
-    JSON, and enhanced protection hex-encodes it and AES-GCM encrypts it: base64(nonce 12 + ciphertext +
-    tag 16). The level is known only in ``build``, so this always measures enhanced, the larger encoding.
-    Sidecar ciphertext is random, so it is replaced by same-length seeded filler: the measure stays
-    deterministic (a cut never moves between passes) and within a few bytes of a real encode.
+    The real ``protect_segments`` runs on a deep copy (speaker provenance moves into encrypted sidecars),
+    then zlib JSON and the enhanced length ``4 * ceil((2C + 28) / 3)``, the larger encoding, for every row.
+    Sidecar ciphertext is replaced by same-length seeded filler so the measure is deterministic.
     """
-    if not lines:
-        return 0
     start = lines[0]['start']
     segments = []
     for line in lines:
         segment = deepcopy(line['segment'])
         segment.update(start=(line['start'] - start).total_seconds(), end=(line['end'] - start).total_seconds())
         segments.append(segment)
-    protect_segments(segments, 'v3-transcript-size-probe', report=False)
+    protect_segments(segments, 'v3-transcript-size-probe', probe=True)
     for segment in segments:
         sidecar = segment.get(GROUPING_SIDECAR)
         if isinstance(sidecar, str):
@@ -56,64 +62,24 @@ def _encoded_transcript_bytes(lines):
     return 4 * -(-(2 * compressed + 28) // 3)
 
 
-def _oversize(lines):
-    return _encoded_transcript_bytes(lines) >= TRANSCRIPT_BUDGET
+def _stored_fits(lines):
+    """Whether a window the estimate would cut stores under ``REAL_SIZE_BUDGET``; any failure says no."""
+    try:
+        size = _stored_transcript_bytes(lines)
+    except Exception:
+        return False
+    return 0 < size <= REAL_SIZE_BUDGET
 
 
-class _Sizes:
-    """Encoded sizes of ``lines[a:b]``, each measured once per ``_capped`` call."""
-
-    def __init__(self, lines):
-        self.lines, self.memo = lines, {}
-
-    def __call__(self, a, b):
-        if (a, b) not in self.memo:
-            self.memo[a, b] = _encoded_transcript_bytes(self.lines[a:b])
-        return self.memo[a, b]
-
-    def fits(self, a, b):
-        return self(a, b) < TRANSCRIPT_BUDGET
-
-
-def _size_cut(sizes, offset, cut):
-    """The longest prefix ``lines[offset:k]`` (``k <= cut``) under the budget; one line is atomic.
-
-    Encoded size grows almost linearly with raw JSON, so the search starts at the proportional guess and
-    gallops outward before bisecting: a handful of encodes, not one per line.
-    """
-    if cut - offset == 1:
-        return cut
-    whole = sizes(offset, cut)
-    if whole < TRANSCRIPT_BUDGET:
-        return cut
-    logger.info('event=v3_transcript_size_cap_split')
-    raw = [0]
-    for line in sizes.lines[offset:cut]:
-        raw.append(raw[-1] + len(json.dumps(line['segment'])))
-    target = raw[-1] * TRANSCRIPT_BUDGET / whole
-    # Invariant: the answer k is in [low, high]; lines[offset:low] is kept (it fits, or is one atomic line).
-    low, high = offset + 1, cut - 1
-    guess = min(high, max(low, offset + next(i for i, total in enumerate(raw) if total >= target)))
-    step = 1
-    if sizes.fits(offset, guess):
-        low = guess
-        while low + step <= high and sizes.fits(offset, low + step):
-            low += step
-            step *= 2
-        high = min(high, low + step - 1)
-    else:
-        high = guess - 1
-        while high - step >= low and not sizes.fits(offset, high - step + 1):
-            high -= step
-            step *= 2
-        low = max(low, high - step + 1)
-    while low < high:
-        middle = (low + high + 1) // 2
-        if sizes.fits(offset, middle):
-            low = middle
-        else:
-            high = middle - 1
-    return low
+def _time_cut(lines, offset):
+    # The end of the window starting at ``offset`` that only the two-hour cap would cut.
+    limit = lines[offset]['start'] + CAP
+    latest = lines[offset]['end']
+    for i in range(offset + 1, len(lines)):
+        if latest > limit:
+            return i - 1
+        latest = max(latest, lines[i]['end'])
+    return len(lines) - 1 if latest > limit else len(lines)
 
 
 def word_count(lines):
@@ -144,34 +110,51 @@ def _capped(lines, sections=(), ownership=None, *, size_cap=False):
     or a held turn is revised, and the cap counts from there. A locked row that owns none of the
     stretch's lines never cuts it.
     """
-    parts, offset, sizes = [], 0, _Sizes(lines)
-    # Time first (cheap); the size check encodes the whole remainder once and searches only when it overflows.
-    while max(line['end'] for line in lines[offset:]) - lines[offset]['start'] > CAP or (
-        size_cap and len(lines) - offset > 1 and not sizes.fits(offset, len(lines))
-    ):
+    parts, offset = [], 0
+    sizes = list(map(_transcript_bytes, lines)) if size_cap else []
+    remaining = sum(sizes)
+    # The estimate cuts; a window it would cut is measured once with the real codec and kept whole if small.
+    stored_fits = {}
+    while remaining > TRANSCRIPT_BUDGET or max(line['end'] for line in lines[offset:]) - lines[offset]['start'] > CAP:
         cut = ownership.locked_run_end(lines, offset) if ownership is not None else None
         if cut is not None:
             if cut == len(lines):
                 break  # the locked row owns the rest
             parts.append(lines[offset:cut])
+            if size_cap:
+                remaining -= sum(sizes[offset:cut])
             offset = cut
             continue
         # The longest prefix whose latest end (overlapping turns included) stays within the cap.
         limit = lines[offset]['start'] + CAP
         cut, latest = None, lines[offset]['end']
+        size = sizes[offset] if size_cap else 0
+        sized = size_cap
         for i in range(offset + 1, len(lines)):
             if latest > limit:
                 break
             cut = i
+            next_size = sizes[i] if size_cap else 0
+            if sized and size + next_size > TRANSCRIPT_BUDGET:
+                window = (offset, _time_cut(lines, offset))
+                if window not in stored_fits:
+                    stored_fits[window] = _stored_fits(lines[slice(*window)])
+                if not stored_fits[window]:
+                    logger.info('event=v3_transcript_size_cap_split')
+                    break
+                sized = False
+            size += next_size
             latest = max(latest, lines[i]['end'])
         else:
-            if latest <= limit:
-                cut = len(lines)  # within the cap; only the size budget cuts this stretch
+            if size_cap and not sized and latest <= limit:
+                break  # the stored rest fits: only the estimate was over the budget
+        if cut is None and len(lines) - offset == 1 and latest <= limit:
+            break  # a source segment is atomic
         if cut is None:
             raise ValueError('single_transcript_segment_exceeds_two_hours')
-        if size_cap:
-            cut = _size_cut(sizes, offset, cut)
         parts.append(lines[offset:cut])
+        if size_cap:
+            remaining -= sum(sizes[offset:cut])
         offset = cut
     parts.append(lines[offset:])
     return parts
@@ -383,10 +366,21 @@ def windows(groups, outlines, *, cohesion=False, silence_gap=SILENCE, defer_topi
                     candidate['_stretch_partition'] = first_result
                 # A model can undo a topic split within a stretch. Keep a cap boundary even without cohesion.
                 prior = result[-1] if result else None
-                resumes = bool(
+                oversize = bool(
+                    prior
+                    and size_cap
+                    and entry.get('resumes_previous')
+                    and sum(map(_transcript_bytes, (*prior['lines'], *part))) > TRANSCRIPT_BUDGET
+                    and not _stored_fits([*prior['lines'], *part])
+                )
+                if oversize:
+                    # The size budget, not the outline, keeps this resumed topic a separate card.
+                    logger.info('event=v3_transcript_size_cap_split')
+                if (
                     prior
                     and (not (cohesion or group.get('after_window_cap')) or len(result) > first_result)
                     and entry.get('resumes_previous')
+                    and not oversize
                     and not prior.get('manual_end')
                     and prior['kind'] == candidate['kind']
                     and prior.get('people') == candidate.get('people')
@@ -394,12 +388,7 @@ def windows(groups, outlines, *, cohesion=False, silence_gap=SILENCE, defer_topi
                     and max(max(line['end'] for line in prior['lines']), max(line['end'] for line in part))
                     - prior['lines'][0]['start']
                     <= CAP
-                )
-                if resumes and prior is not None and size_cap and _oversize([*prior['lines'], *part]):
-                    # The size budget, not the outline, keeps this resumed topic a separate card.
-                    logger.info('event=v3_transcript_size_cap_split')
-                    resumes = False
-                if resumes and prior is not None:
+                ):
                     if cohesion:
                         prior['sections'] = _as_sections([prior, candidate], primary=prior)[0]['sections']
                     prior['lines'].extend(part)

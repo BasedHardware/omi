@@ -860,73 +860,176 @@ def dinner_segments(lines=702, minutes=65):
     return segments
 
 
+def main_capped(lines):
+    """main's estimate cut (no ownership), the reference the gate falls back to."""
+    parts, offset = [], 0
+    sizes = [planner._transcript_bytes(line) for line in lines]  # pyright: ignore[reportPrivateUsage]
+    remaining = sum(sizes)
+    while (
+        remaining > planner.TRANSCRIPT_BUDGET
+        or max(line['end'] for line in lines[offset:]) - lines[offset]['start'] > planner.CAP
+    ):
+        limit = lines[offset]['start'] + planner.CAP
+        cut, latest, size = None, lines[offset]['end'], sizes[offset]
+        for i in range(offset + 1, len(lines)):
+            if latest > limit:
+                break
+            cut = i
+            if size + sizes[i] > planner.TRANSCRIPT_BUDGET:
+                break
+            size += sizes[i]
+            latest = max(latest, lines[i]['end'])
+        if cut is None and len(lines) - offset == 1 and latest <= limit:
+            break
+        parts.append(lines[offset:cut])
+        remaining -= sum(sizes[offset:cut])
+        offset = cut
+    parts.append(lines[offset:])
+    return parts
+
+
+def ids(parts):
+    return [[line['segment']['id'] for line in part] for part in parts]
+
+
+def stretch_lines(segments, hours=3):
+    (group,) = outline.stretches([recording(segments=segments)], NOW + timedelta(hours=hours))
+    return group['lines']
+
+
+def evidence_segments(count, words, seed=7):
+    """High-entropy lines that each carry live speaker evidence; 257+ lines overflow the sidecar capacity."""
+    rng = random.Random(seed)
+    segments = []
+    for i in range(count):
+        text = ' '.join(base64.b64encode(rng.randbytes(21)).decode() for _ in range(words))
+        segments.append(
+            {
+                'id': f'{rng.getrandbits(128):032x}',
+                'text': text,
+                'speaker': 'SPEAKER_01',
+                'speaker_id': 1,
+                'is_user': False,
+                'start': i * 10.0,
+                'end': i * 10.0 + 9,
+                'translations': [{'lang': 'es', 'text': text[:200]}],
+                'provider_speaker': {'provider': 'deepgram', 'id': 1, 'scope': f'live:{i:06d}', 'timing_store': 'live'},
+            }
+        )
+    return segments
+
+
 @pytest.mark.parametrize('cohesion', [False, True])
 def test_normal_long_speech_is_not_cut_by_the_size_cap(monkeypatch, cohesion):
-    """A 65-minute, 702-line conversation is about a third of the field limit once encoded; it stays whole."""
+    """A 65-minute, 702-line conversation stores far under the field limit; main's estimate cut it near line 400."""
     segments = dinner_segments()
-    # The old per-line estimate (3 * (json + 64)) put this past the budget near line 400.
-    assert (
-        sum(3 * (len(json.dumps({**s, 'start': 0.0, 'end': 0.0})) + 64) for s in segments) > planner.TRANSCRIPT_BUDGET
-    )
     source = recording(segments=segments)
     groups = outline.stretches([source], NOW + timedelta(hours=2))
+    assert len(main_capped(groups[0]['lines'])) == 2
     monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
     (window,) = planner.windows(groups, [[entry()]], cohesion=cohesion)
     assert len(window['lines']) == len(segments)
     row = planner.build('u', window, {'r': source})
     for level in ('standard', 'enhanced'):
-        assert stored_field_bytes(row, level) < FIELD_LIMIT // 2
+        assert stored_field_bytes(row, level) < planner.REAL_SIZE_BUDGET
 
 
-def test_size_cap_measures_the_writer_encoding():
-    """The measure is the writer's enhanced field (sidecars included), so it bounds both protection levels."""
+def test_size_gate_measures_the_writer_encoding():
+    """The gate's measure is the writer's enhanced field (sidecars included), so it bounds both levels."""
     source = recording(segments=dinner_segments())
     (window,) = planner.windows(outline.stretches([source], NOW + timedelta(hours=2)), [[entry()]])
     row = planner.build('u', window, {'r': source})
     protected = deepcopy(row['transcript_segments'])
     protect_segments(protected, 'u')
-    # The fixture exercises the trap: provenance leaves the segments for an incompressible encrypted sidecar.
     assert not any('provider_speaker' in s for s in protected)
     assert sum(len(s.get(GROUPING_SIDECAR) or '') for s in protected) > 10_000
-    measured = planner._encoded_transcript_bytes(window['lines'])  # pyright: ignore[reportPrivateUsage]
-    assert measured == planner._encoded_transcript_bytes(window['lines'])  # pyright: ignore[reportPrivateUsage]
-    real = len(conversations_db._protect_json_value(protected, 'u', 'enhanced'))  # pyright: ignore[reportPrivateUsage]
-    assert abs(real - measured) <= measured // 100
+    measured = planner._stored_transcript_bytes(window['lines'])  # pyright: ignore[reportPrivateUsage]
+    assert measured == planner._stored_transcript_bytes(window['lines'])  # pyright: ignore[reportPrivateUsage]
     assert abs(stored_field_bytes(row, 'enhanced') - measured) <= measured // 100
     assert stored_field_bytes(row, 'standard') < measured // 2
-    # Compressing the segments as the planner sees them would under-predict the stored field.
-    naive = len(zlib.compress(json.dumps(row['transcript_segments']).encode()))
-    assert 4 * -(-(2 * naive + 28) // 3) < real * 0.9
+
+
+def test_window_over_the_real_budget_is_cut_exactly_as_main():
+    lines = stretch_lines(evidence_segments(257, 58))
+    assert planner._stored_transcript_bytes(lines) > planner.REAL_SIZE_BUDGET  # pyright: ignore[reportPrivateUsage]
+    expected = ids(main_capped(lines))
+    assert len(expected) > 1
+    assert ids(planner._capped(lines, size_cap=True)) == expected  # pyright: ignore[reportPrivateUsage]
+
+
+def test_gated_window_stays_storable_after_its_subset_regains_evidence():
+    """257 lines drop evidence at sidecar capacity; a routed 256-line subset restores it and grows."""
+    segments = evidence_segments(257, 32)
+    source = recording(segments=segments)
+    groups = outline.stretches([source], NOW + timedelta(hours=3))
+    assert len(main_capped(groups[0]['lines'])) > 1
+    (window,) = planner.windows(groups, [[entry()]])
+    assert len(window['lines']) == 257
+    subset = {**window, 'lines': window['lines'][1:]}
+    whole = stored_field_bytes(planner.build('u', window, {'r': source}), 'enhanced')
+    restored = stored_field_bytes(planner.build('u', subset, {'r': source}), 'enhanced')
+    assert whole <= planner.REAL_SIZE_BUDGET < restored  # the capacity transition the gate must absorb
+    assert restored < FIELD_LIMIT * 2 // 3
+
+
+@pytest.mark.parametrize('fault', ['measure', 'encrypt'])
+def test_size_probe_failure_falls_back_to_main_cut(monkeypatch, fault):
+    from utils.conversations import speaker_grouping_storage
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError('probe')
+
+    lines = stretch_lines(evidence_segments(256, 24))  # within sidecar capacity: evidence is encrypted
+    assert len(planner._capped(lines, size_cap=True)) == 1  # pyright: ignore[reportPrivateUsage]
+    if fault == 'measure':
+        monkeypatch.setattr(planner, 'protect_segments', boom)
+    else:
+        monkeypatch.setattr(speaker_grouping_storage.encryption, 'encrypt', boom)
+    expected = ids(main_capped(lines))
+    assert len(expected) > 1
+    assert ids(planner._capped(lines, size_cap=True)) == expected  # pyright: ignore[reportPrivateUsage]
+
+
+def test_appending_speech_only_removes_cuts_main_would_make():
+    """Every gate cut is one of main's cuts, and a cut once made stays put as speech is appended."""
+
+    def cuts(parts):
+        return {sum(map(len, parts[: i + 1])) for i in range(len(parts) - 1)}
+
+    lines = stretch_lines(dinner_segments(lines=1300, minutes=60))
+    previous = set()
+    for count in range(700, len(lines) + 1, 150):
+        prefix = lines[:count]
+        made = cuts(planner._capped(prefix, size_cap=True))  # pyright: ignore[reportPrivateUsage]
+        assert made <= cuts(main_capped(prefix))
+        assert previous <= made
+        previous = made
+    assert previous
 
 
 @pytest.mark.parametrize('level', ['standard', 'enhanced'])
 @pytest.mark.parametrize('cohesion', [False, True])
 def test_oversized_speech_splits_before_the_stored_field_passes_the_limit(monkeypatch, level, cohesion, caplog):
     rng = random.Random(2918)
-    segments = dinner_segments(lines=300, minutes=60)
+    segments = dinner_segments(lines=450, minutes=60)
     for segment in segments:
         segment['text'] = ' '.join(base64.b64encode(rng.randbytes(21)).decode() for _ in range(120))
     source = recording(segments=segments, data_protection_level=level)
     groups = outline.stretches([source], NOW + timedelta(hours=2))
     monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'off')
     (whole,) = planner.windows(groups, [[entry()]], cohesion=cohesion)
-    assert stored_field_bytes(planner.build('u', whole, {'r': source}), 'enhanced') > FIELD_LIMIT
+    assert stored_field_bytes(planner.build('u', whole, {'r': source}), level) > FIELD_LIMIT
 
     monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
     with caplog.at_level('INFO', logger=planner.logger.name):
         planned = planner.windows(groups, [[entry()]], cohesion=cohesion)
     assert 'event=v3_transcript_size_cap_split' in caplog.text
-    assert len(planned) > 1
+    assert ids(w['lines'] for w in planned) == ids(main_capped(groups[0]['lines']))
     rows = [planner.build('u', window, {'r': source}) for window in planned]
     assert [s['id'] for row in rows for s in row['transcript_segments']] == [s['id'] for s in segments]
     for row in rows:
         assert row['data_protection_level'] == level
         assert stored_field_bytes(row, level) < FIELD_LIMIT
-    # Each cut keeps the longest prefix that fits, not a conservative fraction of it.
-    for window in planned[:-1]:
-        assert (
-            planner._encoded_transcript_bytes(window['lines']) > planner.TRANSCRIPT_BUDGET * 0.95
-        )  # pyright: ignore[reportPrivateUsage]
 
 
 def test_one_oversized_line_before_the_two_hour_cut_stays_atomic(monkeypatch):

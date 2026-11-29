@@ -3,7 +3,7 @@
   "id": "FC-size-cap-measures-proxy-not-stored-encoding",
   "family": "cross-boundary-contract",
   "violated_contract": "A size cap that protects a storage limit must measure the bytes the writer actually stores (its compression, encryption and sidecars). A per-item uncompressed proxy several times the stored size splits ordinary content, such as a long conversation cut mid-speech at a quarter of the field limit.",
-  "canonical_prevention": "Measure the candidate with the writer's own encoding steps (or their exact length formula) on the whole part first, and search for a cut only when that measurement exceeds the budget. Test with production-shaped metadata that ordinary content stays whole and that genuinely oversized content still stores below the limit at every protection level, through the real writer.",
+  "canonical_prevention": "Keep the conservative, monotone proxy as the cutting mechanism, and gate it: when the proxy would cut, measure the candidate once with the writer's own encoding steps and keep it whole only when the stored size is well under the limit (half, to absorb subset re-encoding, late speech and other fields); any measurement failure keeps the proxy cut. Test with production-shaped metadata that ordinary content stays whole, that oversized content is cut exactly as before and still stores below the limit at every protection level through the real writer, and that gated content survives subset re-encoding.",
   "canonical_prevention_artifact": [
     "backend/tests/unit/test_conversations_v3_engine.py"
   ],
