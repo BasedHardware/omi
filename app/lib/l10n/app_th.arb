@@ -4794,10 +4794,10 @@
     "deviceCatchUpAlsoChecking": "+ {duration} กำลังตรวจสอบ",
     "onTheWayCheckingTitle": "กำลังตรวจสอบ",
     "onTheWayCheckingFootnote": "สำเนาของการสนทนาที่คุณมีอยู่แล้ว ข้อมูลเหล่านี้จะอยู่ในโทรศัพท์เครื่องนี้จนกว่าเซิร์ฟเวอร์จะยืนยันว่าไม่มีอะไรขาดหาย จากนั้นจะล้างอัตโนมัติ",
-    "playbackSkipBack": "Back {seconds} seconds",
-    "playbackSkipForward": "Forward {seconds} seconds",
-    "speakerTalkTime": "Talk time {duration}",
-    "speakerClipPlay": "Play clip at {time}",
-    "speakerClipStop": "Stop clip",
-    "playbackSpeedChange": "Change speed to {speed}"
+    "playbackSkipBack": "ย้อนกลับ {seconds} วินาที",
+    "playbackSkipForward": "ไปข้างหน้า {seconds} วินาที",
+    "speakerTalkTime": "เวลาพูด {duration}",
+    "speakerClipPlay": "เล่นคลิปที่ {time}",
+    "speakerClipStop": "หยุดคลิป",
+    "playbackSpeedChange": "เปลี่ยนความเร็วเป็น {speed}"
 }

@@ -4794,10 +4794,10 @@
     "deviceCatchUpAlsoChecking": "+ {duration} sa kontroluje",
     "onTheWayCheckingTitle": "Kontroluje sa",
     "onTheWayCheckingFootnote": "Kópie konverzácií, ktoré už máte. Zostávajú v tomto telefóne, kým server nepotvrdí, že nič nechýba, a potom sa vymažú automaticky.",
-    "playbackSkipBack": "Back {seconds} seconds",
-    "playbackSkipForward": "Forward {seconds} seconds",
-    "speakerTalkTime": "Talk time {duration}",
-    "speakerClipPlay": "Play clip at {time}",
-    "speakerClipStop": "Stop clip",
-    "playbackSpeedChange": "Change speed to {speed}"
+    "playbackSkipBack": "Pretočiť späť o {seconds} sekúnd",
+    "playbackSkipForward": "Pretočiť dopredu o {seconds} sekúnd",
+    "speakerTalkTime": "Čas hovorenia {duration}",
+    "speakerClipPlay": "Prehrať klip od {time}",
+    "speakerClipStop": "Zastaviť klip",
+    "playbackSpeedChange": "Zmeniť rýchlosť na {speed}"
 }

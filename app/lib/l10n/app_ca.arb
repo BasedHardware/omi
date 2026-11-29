@@ -4794,10 +4794,10 @@
     "deviceCatchUpAlsoChecking": "+ {duration} en comprovació",
     "onTheWayCheckingTitle": "En comprovació",
     "onTheWayCheckingFootnote": "Còpies de converses que ja teniu. Es queden en aquest telèfon fins que el servidor confirmi que no falta res, i llavors s'esborren soles.",
-    "playbackSkipBack": "Back {seconds} seconds",
-    "playbackSkipForward": "Forward {seconds} seconds",
-    "speakerTalkTime": "Talk time {duration}",
-    "speakerClipPlay": "Play clip at {time}",
-    "speakerClipStop": "Stop clip",
-    "playbackSpeedChange": "Change speed to {speed}"
+    "playbackSkipBack": "Enrere {seconds} segons",
+    "playbackSkipForward": "Endavant {seconds} segons",
+    "speakerTalkTime": "Temps de parla {duration}",
+    "speakerClipPlay": "Reprodueix el fragment a {time}",
+    "speakerClipStop": "Atura el fragment",
+    "playbackSpeedChange": "Canvia la velocitat a {speed}"
 }

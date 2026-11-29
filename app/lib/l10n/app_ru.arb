@@ -4829,10 +4829,10 @@
     "deviceCatchUpAlsoChecking": "+ {duration} на проверке",
     "onTheWayCheckingTitle": "На проверке",
     "onTheWayCheckingFootnote": "Копии разговоров, которые у вас уже есть. Они остаются на этом телефоне, пока сервер не подтвердит, что ничего не пропало, а затем удаляются сами.",
-    "playbackSkipBack": "Back {seconds} seconds",
-    "playbackSkipForward": "Forward {seconds} seconds",
-    "speakerTalkTime": "Talk time {duration}",
-    "speakerClipPlay": "Play clip at {time}",
-    "speakerClipStop": "Stop clip",
-    "playbackSpeedChange": "Change speed to {speed}"
+    "playbackSkipBack": "Перемотать назад на {seconds} сек.",
+    "playbackSkipForward": "Перемотать вперёд на {seconds} сек.",
+    "speakerTalkTime": "Время речи {duration}",
+    "speakerClipPlay": "Воспроизвести фрагмент с {time}",
+    "speakerClipStop": "Остановить фрагмент",
+    "playbackSpeedChange": "Изменить скорость на {speed}"
 }

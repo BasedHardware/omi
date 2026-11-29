@@ -16011,29 +16011,29 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String playbackSkipBack(String seconds) {
-    return 'Back $seconds seconds';
+    return 'Derulează înapoi cu $seconds secunde';
   }
 
   @override
   String playbackSkipForward(String seconds) {
-    return 'Forward $seconds seconds';
+    return 'Derulează înainte cu $seconds secunde';
   }
 
   @override
   String speakerTalkTime(String duration) {
-    return 'Talk time $duration';
+    return 'Timp de vorbire $duration';
   }
 
   @override
   String speakerClipPlay(String time) {
-    return 'Play clip at $time';
+    return 'Redă fragmentul de la $time';
   }
 
   @override
-  String get speakerClipStop => 'Stop clip';
+  String get speakerClipStop => 'Oprește fragmentul';
 
   @override
   String playbackSpeedChange(String speed) {
-    return 'Change speed to $speed';
+    return 'Schimbă viteza la $speed';
   }
 }

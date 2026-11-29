@@ -4794,10 +4794,10 @@
     "deviceCatchUpAlsoChecking": "+ {duration} wordt gecontroleerd",
     "onTheWayCheckingTitle": "Wordt gecontroleerd",
     "onTheWayCheckingFootnote": "Kopieën van gesprekken die je al hebt. Ze blijven op deze telefoon totdat de server heeft bevestigd dat er niets ontbreekt, en worden daarna vanzelf gewist.",
-    "playbackSkipBack": "Back {seconds} seconds",
-    "playbackSkipForward": "Forward {seconds} seconds",
-    "speakerTalkTime": "Talk time {duration}",
-    "speakerClipPlay": "Play clip at {time}",
-    "speakerClipStop": "Stop clip",
-    "playbackSpeedChange": "Change speed to {speed}"
+    "playbackSkipBack": "{seconds} seconden terug",
+    "playbackSkipForward": "{seconds} seconden vooruit",
+    "speakerTalkTime": "Spreektijd {duration}",
+    "speakerClipPlay": "Fragment afspelen vanaf {time}",
+    "speakerClipStop": "Fragment stoppen",
+    "playbackSpeedChange": "Snelheid wijzigen naar {speed}"
 }

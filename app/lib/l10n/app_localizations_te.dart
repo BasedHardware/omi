@@ -16010,29 +16010,29 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String playbackSkipBack(String seconds) {
-    return 'Back $seconds seconds';
+    return '$seconds సెకన్లు వెనక్కి';
   }
 
   @override
   String playbackSkipForward(String seconds) {
-    return 'Forward $seconds seconds';
+    return '$seconds సెకన్లు ముందుకు';
   }
 
   @override
   String speakerTalkTime(String duration) {
-    return 'Talk time $duration';
+    return 'మాట్లాడిన సమయం $duration';
   }
 
   @override
   String speakerClipPlay(String time) {
-    return 'Play clip at $time';
+    return '$time వద్ద క్లిప్‌ను ప్లే చేయండి';
   }
 
   @override
-  String get speakerClipStop => 'Stop clip';
+  String get speakerClipStop => 'క్లిప్‌ను ఆపండి';
 
   @override
   String playbackSpeedChange(String speed) {
-    return 'Change speed to $speed';
+    return 'వేగాన్ని $speedకి మార్చండి';
   }
 }

@@ -4794,10 +4794,10 @@
     "deviceCatchUpAlsoChecking": "+ {duration} în curs de verificare",
     "onTheWayCheckingTitle": "În curs de verificare",
     "onTheWayCheckingFootnote": "Copii ale conversațiilor pe care le ai deja. Rămân pe acest telefon până când serverul confirmă că nu lipsește nimic, apoi se șterg singure.",
-    "playbackSkipBack": "Back {seconds} seconds",
-    "playbackSkipForward": "Forward {seconds} seconds",
-    "speakerTalkTime": "Talk time {duration}",
-    "speakerClipPlay": "Play clip at {time}",
-    "speakerClipStop": "Stop clip",
-    "playbackSpeedChange": "Change speed to {speed}"
+    "playbackSkipBack": "Derulează înapoi cu {seconds} secunde",
+    "playbackSkipForward": "Derulează înainte cu {seconds} secunde",
+    "speakerTalkTime": "Timp de vorbire {duration}",
+    "speakerClipPlay": "Redă fragmentul de la {time}",
+    "speakerClipStop": "Oprește fragmentul",
+    "playbackSpeedChange": "Schimbă viteza la {speed}"
 }

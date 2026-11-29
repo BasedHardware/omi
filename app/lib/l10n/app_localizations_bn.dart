@@ -15939,29 +15939,29 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String playbackSkipBack(String seconds) {
-    return 'Back $seconds seconds';
+    return '$seconds সেকেন্ড পিছনে';
   }
 
   @override
   String playbackSkipForward(String seconds) {
-    return 'Forward $seconds seconds';
+    return '$seconds সেকেন্ড সামনে';
   }
 
   @override
   String speakerTalkTime(String duration) {
-    return 'Talk time $duration';
+    return 'কথা বলার সময় $duration';
   }
 
   @override
   String speakerClipPlay(String time) {
-    return 'Play clip at $time';
+    return '$time থেকে ক্লিপ চালান';
   }
 
   @override
-  String get speakerClipStop => 'Stop clip';
+  String get speakerClipStop => 'ক্লিপ থামান';
 
   @override
   String playbackSpeedChange(String speed) {
-    return 'Change speed to $speed';
+    return 'গতি পরিবর্তন করে $speed করুন';
   }
 }

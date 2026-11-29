@@ -15686,29 +15686,29 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String playbackSkipBack(String seconds) {
-    return 'Back $seconds seconds';
+    return '后退 $seconds 秒';
   }
 
   @override
   String playbackSkipForward(String seconds) {
-    return 'Forward $seconds seconds';
+    return '前进 $seconds 秒';
   }
 
   @override
   String speakerTalkTime(String duration) {
-    return 'Talk time $duration';
+    return '发言时长 $duration';
   }
 
   @override
   String speakerClipPlay(String time) {
-    return 'Play clip at $time';
+    return '播放 $time 处的片段';
   }
 
   @override
-  String get speakerClipStop => 'Stop clip';
+  String get speakerClipStop => '停止播放片段';
 
   @override
   String playbackSpeedChange(String speed) {
-    return 'Change speed to $speed';
+    return '将速度调至 $speed';
   }
 }

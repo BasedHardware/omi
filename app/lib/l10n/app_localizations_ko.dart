@@ -15716,29 +15716,29 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String playbackSkipBack(String seconds) {
-    return 'Back $seconds seconds';
+    return '$seconds초 뒤로';
   }
 
   @override
   String playbackSkipForward(String seconds) {
-    return 'Forward $seconds seconds';
+    return '$seconds초 앞으로';
   }
 
   @override
   String speakerTalkTime(String duration) {
-    return 'Talk time $duration';
+    return '발화 시간 $duration';
   }
 
   @override
   String speakerClipPlay(String time) {
-    return 'Play clip at $time';
+    return '$time에서 클립 재생';
   }
 
   @override
-  String get speakerClipStop => 'Stop clip';
+  String get speakerClipStop => '클립 정지';
 
   @override
   String playbackSpeedChange(String speed) {
-    return 'Change speed to $speed';
+    return '재생 속도를 $speed로 변경';
   }
 }

@@ -4794,10 +4794,10 @@
     "deviceCatchUpAlsoChecking": "+ {duration} 확인 중",
     "onTheWayCheckingTitle": "확인 중",
     "onTheWayCheckingFootnote": "이미 있는 대화의 복사본입니다. 서버가 누락된 항목이 없는지 확인할 때까지 이 휴대폰에 남아 있다가 자동으로 지워집니다.",
-    "playbackSkipBack": "Back {seconds} seconds",
-    "playbackSkipForward": "Forward {seconds} seconds",
-    "speakerTalkTime": "Talk time {duration}",
-    "speakerClipPlay": "Play clip at {time}",
-    "speakerClipStop": "Stop clip",
-    "playbackSpeedChange": "Change speed to {speed}"
+    "playbackSkipBack": "{seconds}초 뒤로",
+    "playbackSkipForward": "{seconds}초 앞으로",
+    "speakerTalkTime": "발화 시간 {duration}",
+    "speakerClipPlay": "{time}에서 클립 재생",
+    "speakerClipStop": "클립 정지",
+    "playbackSpeedChange": "재생 속도를 {speed}로 변경"
 }

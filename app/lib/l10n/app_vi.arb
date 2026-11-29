@@ -4794,10 +4794,10 @@
     "deviceCatchUpAlsoChecking": "+ {duration} đang được kiểm tra",
     "onTheWayCheckingTitle": "Đang được kiểm tra",
     "onTheWayCheckingFootnote": "Bản sao của những cuộc trò chuyện bạn đã có. Chúng sẽ ở lại trên điện thoại này cho đến khi máy chủ xác nhận không thiếu gì, sau đó tự động xóa sạch.",
-    "playbackSkipBack": "Back {seconds} seconds",
-    "playbackSkipForward": "Forward {seconds} seconds",
-    "speakerTalkTime": "Talk time {duration}",
-    "speakerClipPlay": "Play clip at {time}",
-    "speakerClipStop": "Stop clip",
-    "playbackSpeedChange": "Change speed to {speed}"
+    "playbackSkipBack": "Lùi lại {seconds} giây",
+    "playbackSkipForward": "Tiến lên {seconds} giây",
+    "speakerTalkTime": "Thời gian nói {duration}",
+    "speakerClipPlay": "Phát đoạn ghi âm tại {time}",
+    "speakerClipStop": "Dừng đoạn ghi âm",
+    "playbackSpeedChange": "Đổi tốc độ thành {speed}"
 }

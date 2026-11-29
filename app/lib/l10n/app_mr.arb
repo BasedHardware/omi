@@ -12315,10 +12315,10 @@
     "deviceCatchUpAlsoChecking": "+ {duration} तपासले जात आहे",
     "onTheWayCheckingTitle": "तपासले जात आहे",
     "onTheWayCheckingFootnote": "तुमच्याकडे आधीच असलेल्या संभाषणांच्या प्रती. सर्व्हर काहीही कमी नाही याची खात्री देईपर्यंत त्या या फोनवर राहतात आणि नंतर आपोआप साफ होतात.",
-    "playbackSkipBack": "Back {seconds} seconds",
-    "playbackSkipForward": "Forward {seconds} seconds",
-    "speakerTalkTime": "Talk time {duration}",
-    "speakerClipPlay": "Play clip at {time}",
-    "speakerClipStop": "Stop clip",
-    "playbackSpeedChange": "Change speed to {speed}"
+    "playbackSkipBack": "{seconds} सेकंद मागे",
+    "playbackSkipForward": "{seconds} सेकंद पुढे",
+    "speakerTalkTime": "बोलण्याचा वेळ {duration}",
+    "speakerClipPlay": "{time} वरील क्लिप प्ले करा",
+    "speakerClipStop": "क्लिप थांबवा",
+    "playbackSpeedChange": "गती {speed} वर बदला"
 }

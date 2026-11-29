@@ -12315,10 +12315,10 @@
     "deviceCatchUpAlsoChecking": "+ {duration} తనిఖీ అవుతోంది",
     "onTheWayCheckingTitle": "తనిఖీ అవుతోంది",
     "onTheWayCheckingFootnote": "మీకు ఇప్పటికే ఉన్న సంభాషణల కాపీలు. ఏమీ లేకపోవడం లేదని సర్వర్ నిర్ధారించే వరకు అవి ఈ ఫోన్‌లో ఉంటాయి, తర్వాత స్వయంగా తొలగిపోతాయి.",
-    "playbackSkipBack": "Back {seconds} seconds",
-    "playbackSkipForward": "Forward {seconds} seconds",
-    "speakerTalkTime": "Talk time {duration}",
-    "speakerClipPlay": "Play clip at {time}",
-    "speakerClipStop": "Stop clip",
-    "playbackSpeedChange": "Change speed to {speed}"
+    "playbackSkipBack": "{seconds} సెకన్లు వెనక్కి",
+    "playbackSkipForward": "{seconds} సెకన్లు ముందుకు",
+    "speakerTalkTime": "మాట్లాడిన సమయం {duration}",
+    "speakerClipPlay": "{time} వద్ద క్లిప్‌ను ప్లే చేయండి",
+    "speakerClipStop": "క్లిప్‌ను ఆపండి",
+    "playbackSpeedChange": "వేగాన్ని {speed}కి మార్చండి"
 }

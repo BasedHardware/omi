@@ -16051,29 +16051,29 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String playbackSkipBack(String seconds) {
-    return 'Back $seconds seconds';
+    return 'Πίσω $seconds δευτερόλεπτα';
   }
 
   @override
   String playbackSkipForward(String seconds) {
-    return 'Forward $seconds seconds';
+    return 'Μπροστά $seconds δευτερόλεπτα';
   }
 
   @override
   String speakerTalkTime(String duration) {
-    return 'Talk time $duration';
+    return 'Χρόνος ομιλίας $duration';
   }
 
   @override
   String speakerClipPlay(String time) {
-    return 'Play clip at $time';
+    return 'Αναπαραγωγή αποσπάσματος στο $time';
   }
 
   @override
-  String get speakerClipStop => 'Stop clip';
+  String get speakerClipStop => 'Διακοπή αποσπάσματος';
 
   @override
   String playbackSpeedChange(String speed) {
-    return 'Change speed to $speed';
+    return 'Αλλαγή ταχύτητας σε $speed';
   }
 }

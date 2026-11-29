@@ -4829,10 +4829,10 @@
     "deviceCatchUpAlsoChecking": "+ {duration} sprawdzane",
     "onTheWayCheckingTitle": "Sprawdzanie",
     "onTheWayCheckingFootnote": "Kopie rozmów, które już masz. Pozostają na tym telefonie, dopóki serwer nie potwierdzi, że nic nie brakuje, a potem znikają same.",
-    "playbackSkipBack": "Back {seconds} seconds",
-    "playbackSkipForward": "Forward {seconds} seconds",
-    "speakerTalkTime": "Talk time {duration}",
-    "speakerClipPlay": "Play clip at {time}",
-    "speakerClipStop": "Stop clip",
-    "playbackSpeedChange": "Change speed to {speed}"
+    "playbackSkipBack": "Cofnij o {seconds} s",
+    "playbackSkipForward": "Przewiń o {seconds} s do przodu",
+    "speakerTalkTime": "Czas mówienia {duration}",
+    "speakerClipPlay": "Odtwórz fragment od {time}",
+    "speakerClipStop": "Zatrzymaj fragment",
+    "playbackSpeedChange": "Zmień prędkość na {speed}"
 }

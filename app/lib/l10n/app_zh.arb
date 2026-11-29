@@ -4794,10 +4794,10 @@
     "deviceCatchUpAlsoChecking": "+ {duration} 检查中",
     "onTheWayCheckingTitle": "检查中",
     "onTheWayCheckingFootnote": "您已有对话的副本。这些副本会保留在此手机上，直到服务器确认没有任何缺失，然后自动清除。",
-    "playbackSkipBack": "Back {seconds} seconds",
-    "playbackSkipForward": "Forward {seconds} seconds",
-    "speakerTalkTime": "Talk time {duration}",
-    "speakerClipPlay": "Play clip at {time}",
-    "speakerClipStop": "Stop clip",
-    "playbackSpeedChange": "Change speed to {speed}"
+    "playbackSkipBack": "后退 {seconds} 秒",
+    "playbackSkipForward": "前进 {seconds} 秒",
+    "speakerTalkTime": "发言时长 {duration}",
+    "speakerClipPlay": "播放 {time} 处的片段",
+    "speakerClipStop": "停止播放片段",
+    "playbackSpeedChange": "将速度调至 {speed}"
 }

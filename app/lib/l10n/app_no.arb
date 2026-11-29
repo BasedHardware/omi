@@ -4794,10 +4794,10 @@
     "deviceCatchUpAlsoChecking": "+ {duration} sjekkes",
     "onTheWayCheckingTitle": "Under sjekking",
     "onTheWayCheckingFootnote": "Kopier av samtaler du allerede har. De blir på denne telefonen til serveren bekrefter at ingenting mangler, og tømmes så automatisk.",
-    "playbackSkipBack": "Back {seconds} seconds",
-    "playbackSkipForward": "Forward {seconds} seconds",
-    "speakerTalkTime": "Talk time {duration}",
-    "speakerClipPlay": "Play clip at {time}",
-    "speakerClipStop": "Stop clip",
-    "playbackSpeedChange": "Change speed to {speed}"
+    "playbackSkipBack": "Hopp {seconds} sekunder tilbake",
+    "playbackSkipForward": "Hopp {seconds} sekunder fram",
+    "speakerTalkTime": "Taletid {duration}",
+    "speakerClipPlay": "Spill av klippet fra {time}",
+    "speakerClipStop": "Stopp klippet",
+    "playbackSpeedChange": "Endre hastighet til {speed}"
 }

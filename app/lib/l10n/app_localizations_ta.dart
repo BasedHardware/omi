@@ -16054,29 +16054,29 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String playbackSkipBack(String seconds) {
-    return 'Back $seconds seconds';
+    return '$seconds வினாடிகள் பின்செல்';
   }
 
   @override
   String playbackSkipForward(String seconds) {
-    return 'Forward $seconds seconds';
+    return '$seconds வினாடிகள் முன்னேறு';
   }
 
   @override
   String speakerTalkTime(String duration) {
-    return 'Talk time $duration';
+    return 'பேசிய நேரம் $duration';
   }
 
   @override
   String speakerClipPlay(String time) {
-    return 'Play clip at $time';
+    return '$time நேரத்தில் கிளிப்பை இயக்கு';
   }
 
   @override
-  String get speakerClipStop => 'Stop clip';
+  String get speakerClipStop => 'கிளிப்பை நிறுத்து';
 
   @override
   String playbackSpeedChange(String speed) {
-    return 'Change speed to $speed';
+    return 'வேகத்தை $speed ஆக மாற்று';
   }
 }

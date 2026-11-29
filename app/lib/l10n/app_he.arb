@@ -12315,10 +12315,10 @@
     "deviceCatchUpAlsoChecking": "+ {duration} בבדיקה",
     "onTheWayCheckingTitle": "בבדיקה",
     "onTheWayCheckingFootnote": "עותקים של שיחות שכבר יש לך. הם נשארים בטלפון הזה עד שהשרת מאשר שלא חסר כלום, ואז נמחקים מעצמם.",
-    "playbackSkipBack": "Back {seconds} seconds",
-    "playbackSkipForward": "Forward {seconds} seconds",
-    "speakerTalkTime": "Talk time {duration}",
-    "speakerClipPlay": "Play clip at {time}",
-    "speakerClipStop": "Stop clip",
-    "playbackSpeedChange": "Change speed to {speed}"
+    "playbackSkipBack": "{seconds} שניות אחורה",
+    "playbackSkipForward": "{seconds} שניות קדימה",
+    "speakerTalkTime": "זמן דיבור {duration}",
+    "speakerClipPlay": "הפעלת הקטע ב־{time}",
+    "speakerClipStop": "עצירת הקטע",
+    "playbackSpeedChange": "שינוי המהירות ל־{speed}"
 }

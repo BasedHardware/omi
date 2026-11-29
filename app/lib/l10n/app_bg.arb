@@ -4794,10 +4794,10 @@
     "deviceCatchUpAlsoChecking": "+ {duration} се проверяват",
     "onTheWayCheckingTitle": "Проверяват се",
     "onTheWayCheckingFootnote": "Копия на разговори, които вече имате. Остават на този телефон, докато сървърът потвърди, че нищо не липсва, след което се изчистват сами.",
-    "playbackSkipBack": "Back {seconds} seconds",
-    "playbackSkipForward": "Forward {seconds} seconds",
-    "speakerTalkTime": "Talk time {duration}",
-    "speakerClipPlay": "Play clip at {time}",
-    "speakerClipStop": "Stop clip",
-    "playbackSpeedChange": "Change speed to {speed}"
+    "playbackSkipBack": "Назад с {seconds} секунди",
+    "playbackSkipForward": "Напред с {seconds} секунди",
+    "speakerTalkTime": "Време за говорене {duration}",
+    "speakerClipPlay": "Пусни откъса от {time}",
+    "speakerClipStop": "Спри откъса",
+    "playbackSpeedChange": "Промени скоростта на {speed}"
 }

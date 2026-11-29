@@ -12315,10 +12315,10 @@
     "deviceCatchUpAlsoChecking": "+ {duration} у провери",
     "onTheWayCheckingTitle": "У провери",
     "onTheWayCheckingFootnote": "Копије разговора које већ имаш. Остају на овом телефону док сервер не потврди да ништа не недостаје, а затим се саме обришу.",
-    "playbackSkipBack": "Back {seconds} seconds",
-    "playbackSkipForward": "Forward {seconds} seconds",
-    "speakerTalkTime": "Talk time {duration}",
-    "speakerClipPlay": "Play clip at {time}",
-    "speakerClipStop": "Stop clip",
-    "playbackSpeedChange": "Change speed to {speed}"
+    "playbackSkipBack": "Уназад {seconds} секунди",
+    "playbackSkipForward": "Напред {seconds} секунди",
+    "speakerTalkTime": "Време говора {duration}",
+    "speakerClipPlay": "Пусти исечак на {time}",
+    "speakerClipStop": "Заустави исечак",
+    "playbackSpeedChange": "Промени брзину на {speed}"
 }

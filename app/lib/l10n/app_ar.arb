@@ -4794,10 +4794,10 @@
     "deviceCatchUpAlsoChecking": "+ {duration} قيد التحقق",
     "onTheWayCheckingTitle": "قيد التحقق",
     "onTheWayCheckingFootnote": "نسخ من محادثات لديك بالفعل. تبقى على هذا الهاتف حتى يؤكد الخادم أن لا شيء مفقود، ثم تُمسح تلقائيًا.",
-    "playbackSkipBack": "Back {seconds} seconds",
-    "playbackSkipForward": "Forward {seconds} seconds",
-    "speakerTalkTime": "Talk time {duration}",
-    "speakerClipPlay": "Play clip at {time}",
-    "speakerClipStop": "Stop clip",
-    "playbackSpeedChange": "Change speed to {speed}"
+    "playbackSkipBack": "للخلف {seconds} ثانية",
+    "playbackSkipForward": "للأمام {seconds} ثانية",
+    "speakerTalkTime": "مدة التحدث {duration}",
+    "speakerClipPlay": "تشغيل المقطع عند {time}",
+    "speakerClipStop": "إيقاف المقطع",
+    "playbackSpeedChange": "غيّر السرعة إلى {speed}"
 }

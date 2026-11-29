@@ -4794,10 +4794,10 @@
     "deviceCatchUpAlsoChecking": "+ {duration} kontrolleras",
     "onTheWayCheckingTitle": "Kontrolleras",
     "onTheWayCheckingFootnote": "Kopior av konversationer du redan har. De ligger kvar på den här telefonen tills servern bekräftar att inget saknas och rensas sedan automatiskt.",
-    "playbackSkipBack": "Back {seconds} seconds",
-    "playbackSkipForward": "Forward {seconds} seconds",
-    "speakerTalkTime": "Talk time {duration}",
-    "speakerClipPlay": "Play clip at {time}",
-    "speakerClipStop": "Stop clip",
-    "playbackSpeedChange": "Change speed to {speed}"
+    "playbackSkipBack": "Tillbaka {seconds} sekunder",
+    "playbackSkipForward": "Framåt {seconds} sekunder",
+    "speakerTalkTime": "Taltid {duration}",
+    "speakerClipPlay": "Spela upp klipp vid {time}",
+    "speakerClipStop": "Stoppa klipp",
+    "playbackSpeedChange": "Ändra hastighet till {speed}"
 }

@@ -4794,10 +4794,10 @@
     "deviceCatchUpAlsoChecking": "+ {duration} tiek pārbaudītas",
     "onTheWayCheckingTitle": "Notiek pārbaude",
     "onTheWayCheckingFootnote": "Sarunu kopijas, kas jums jau ir. Tās paliek šajā telefonā, līdz serveris apstiprina, ka nekas nepietrūkst, pēc tam notīrās pašas.",
-    "playbackSkipBack": "Back {seconds} seconds",
-    "playbackSkipForward": "Forward {seconds} seconds",
-    "speakerTalkTime": "Talk time {duration}",
-    "speakerClipPlay": "Play clip at {time}",
-    "speakerClipStop": "Stop clip",
-    "playbackSpeedChange": "Change speed to {speed}"
+    "playbackSkipBack": "Pāriet {seconds} sekundes atpakaļ",
+    "playbackSkipForward": "Pāriet {seconds} sekundes uz priekšu",
+    "speakerTalkTime": "Runāšanas laiks {duration}",
+    "speakerClipPlay": "Atskaņot fragmentu no {time}",
+    "speakerClipStop": "Apturēt fragmentu",
+    "playbackSpeedChange": "Mainīt ātrumu uz {speed}"
 }

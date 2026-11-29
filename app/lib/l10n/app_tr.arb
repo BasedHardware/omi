@@ -4829,10 +4829,10 @@
     "deviceCatchUpAlsoChecking": "+ {duration} kontrol ediliyor",
     "onTheWayCheckingTitle": "Kontrol ediliyor",
     "onTheWayCheckingFootnote": "Zaten sahip olduğunuz konuşmaların kopyaları. Sunucu hiçbir şeyin eksik olmadığını onaylayana kadar bu telefonda kalır, ardından kendiliğinden temizlenir.",
-    "playbackSkipBack": "Back {seconds} seconds",
-    "playbackSkipForward": "Forward {seconds} seconds",
-    "speakerTalkTime": "Talk time {duration}",
-    "speakerClipPlay": "Play clip at {time}",
-    "speakerClipStop": "Stop clip",
-    "playbackSpeedChange": "Change speed to {speed}"
+    "playbackSkipBack": "{seconds} saniye geri",
+    "playbackSkipForward": "{seconds} saniye ileri",
+    "speakerTalkTime": "Konuşma süresi {duration}",
+    "speakerClipPlay": "{time} konumundaki klibi oynat",
+    "speakerClipStop": "Klibi durdur",
+    "playbackSpeedChange": "Hızı {speed} olarak değiştir"
 }

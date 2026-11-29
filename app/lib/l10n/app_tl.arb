@@ -12315,10 +12315,10 @@
     "deviceCatchUpAlsoChecking": "+ {duration} ang sinusuri",
     "onTheWayCheckingTitle": "Sinusuri",
     "onTheWayCheckingFootnote": "Mga kopya ng mga pag-uusap na mayroon ka na. Mananatili ang mga ito sa teleponong ito hanggang kumpirmahin ng server na walang kulang, pagkatapos ay magbubura mag-isa.",
-    "playbackSkipBack": "Back {seconds} seconds",
-    "playbackSkipForward": "Forward {seconds} seconds",
-    "speakerTalkTime": "Talk time {duration}",
-    "speakerClipPlay": "Play clip at {time}",
-    "speakerClipStop": "Stop clip",
-    "playbackSpeedChange": "Change speed to {speed}"
+    "playbackSkipBack": "Bumalik ng {seconds} segundo",
+    "playbackSkipForward": "Sumulong ng {seconds} segundo",
+    "speakerTalkTime": "Oras ng pagsasalita {duration}",
+    "speakerClipPlay": "I-play ang clip sa {time}",
+    "speakerClipStop": "Ihinto ang clip",
+    "playbackSpeedChange": "Baguhin ang bilis sa {speed}"
 }

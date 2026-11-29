@@ -4829,10 +4829,10 @@
     "deviceCatchUpAlsoChecking": "+ {duration} sedang diperiksa",
     "onTheWayCheckingTitle": "Sedang diperiksa",
     "onTheWayCheckingFootnote": "Salinan percakapan yang sudah Anda miliki. Salinan ini tetap ada di ponsel ini sampai server memastikan tidak ada yang kurang, lalu terhapus dengan sendirinya.",
-    "playbackSkipBack": "Back {seconds} seconds",
-    "playbackSkipForward": "Forward {seconds} seconds",
-    "speakerTalkTime": "Talk time {duration}",
-    "speakerClipPlay": "Play clip at {time}",
-    "speakerClipStop": "Stop clip",
-    "playbackSpeedChange": "Change speed to {speed}"
+    "playbackSkipBack": "Mundur {seconds} detik",
+    "playbackSkipForward": "Maju {seconds} detik",
+    "speakerTalkTime": "Waktu bicara {duration}",
+    "speakerClipPlay": "Putar klip pada {time}",
+    "speakerClipStop": "Hentikan klip",
+    "playbackSpeedChange": "Ubah kecepatan ke {speed}"
 }

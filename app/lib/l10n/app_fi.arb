@@ -4794,10 +4794,10 @@
     "deviceCatchUpAlsoChecking": "+ {duration} tarkistetaan",
     "onTheWayCheckingTitle": "Tarkistetaan",
     "onTheWayCheckingFootnote": "Kopioita keskusteluista, jotka sinulla jo on. Ne säilyvät tällä puhelimella, kunnes palvelin vahvistaa, ettei mitään puutu, ja sitten poistuvat itsestään.",
-    "playbackSkipBack": "Back {seconds} seconds",
-    "playbackSkipForward": "Forward {seconds} seconds",
-    "speakerTalkTime": "Talk time {duration}",
-    "speakerClipPlay": "Play clip at {time}",
-    "speakerClipStop": "Stop clip",
-    "playbackSpeedChange": "Change speed to {speed}"
+    "playbackSkipBack": "{seconds} sekuntia taaksepäin",
+    "playbackSkipForward": "{seconds} sekuntia eteenpäin",
+    "speakerTalkTime": "Puheaika {duration}",
+    "speakerClipPlay": "Toista äänileike kohdasta {time}",
+    "speakerClipStop": "Pysäytä äänileike",
+    "playbackSpeedChange": "Vaihda nopeudeksi {speed}"
 }

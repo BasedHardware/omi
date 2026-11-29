@@ -4794,10 +4794,10 @@
     "deviceCatchUpAlsoChecking": "+ {duration} in verifica",
     "onTheWayCheckingTitle": "In verifica",
     "onTheWayCheckingFootnote": "Copie di conversazioni che hai già. Restano su questo telefono finché il server non conferma che non manca nulla, poi si cancellano da sole.",
-    "playbackSkipBack": "Back {seconds} seconds",
-    "playbackSkipForward": "Forward {seconds} seconds",
-    "speakerTalkTime": "Talk time {duration}",
-    "speakerClipPlay": "Play clip at {time}",
-    "speakerClipStop": "Stop clip",
-    "playbackSpeedChange": "Change speed to {speed}"
+    "playbackSkipBack": "Indietro di {seconds} secondi",
+    "playbackSkipForward": "Avanti di {seconds} secondi",
+    "speakerTalkTime": "Tempo di parola {duration}",
+    "speakerClipPlay": "Riproduci il clip a {time}",
+    "speakerClipStop": "Interrompi il clip",
+    "playbackSpeedChange": "Cambia velocità a {speed}"
 }

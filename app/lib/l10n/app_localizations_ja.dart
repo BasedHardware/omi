@@ -15710,29 +15710,29 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String playbackSkipBack(String seconds) {
-    return 'Back $seconds seconds';
+    return '$seconds秒戻る';
   }
 
   @override
   String playbackSkipForward(String seconds) {
-    return 'Forward $seconds seconds';
+    return '$seconds秒進む';
   }
 
   @override
   String speakerTalkTime(String duration) {
-    return 'Talk time $duration';
+    return '発話時間 $duration';
   }
 
   @override
   String speakerClipPlay(String time) {
-    return 'Play clip at $time';
+    return '$timeからクリップを再生';
   }
 
   @override
-  String get speakerClipStop => 'Stop clip';
+  String get speakerClipStop => 'クリップを停止';
 
   @override
   String playbackSpeedChange(String speed) {
-    return 'Change speed to $speed';
+    return '再生速度を$speedに変更';
   }
 }
