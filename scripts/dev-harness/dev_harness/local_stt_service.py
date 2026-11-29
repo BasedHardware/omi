@@ -65,6 +65,10 @@ EDGE_PAD_S = 0.25  # silence around each utterance; TDT can drop a word that sta
 MIN_MODEL_INPUT_S = 1.0
 MAX_UPLOAD_BYTES = 256 * 1024 * 1024
 MAX_STREAMS = 8
+# Utterances a live stream may have waiting for the model. Past this the oldest is dropped and logged:
+# the stream stays near real time instead of falling further behind for the rest of the session, and
+# the drain after finalize stays inside the backend's 5 s wait.
+MAX_LIVE_BACKLOG = 4
 THREADS_ENV = "OMI_HARNESS_LOCAL_STT_THREADS"
 ASR_REPO = "nvidia/parakeet-tdt-0.6b-v3"
 ASR_FILE = "parakeet-tdt-0.6b-v3.nemo"
@@ -258,6 +262,18 @@ class Transcriber:
         }
 
 
+def enqueue_live(pending: "asyncio.Queue[Any]", utterance: Any, limit: int = MAX_LIVE_BACKLOG) -> int:
+    """Queue a live utterance, dropping the oldest waiting ones past ``limit``. Returns how many were dropped."""
+    dropped = 0
+    while pending.qsize() >= limit:
+        pending.get_nowait()
+        dropped += 1
+    pending.put_nowait(utterance)
+    if dropped:
+        logger.warning("harness_local_stt event=live_backlog_dropped dropped=%d depth=%d", dropped, limit)
+    return dropped
+
+
 async def _live_segment(transcriber: Transcriber, executor: Executor, utterance: Utterance) -> dict[str, Any] | None:
     """One live utterance on the live executor, ahead of any file utterance waiting for the model."""
     began = time.monotonic()
@@ -398,7 +414,9 @@ def build_app(
             # backend closed the socket (1006, keepalive ping timeout) while a sync backlog decoded.
             while (utterance := await pending.get()) is not None:
                 segment = await _live_segment(transcriber, live_executor, utterance)
-                if segment is None or websocket.closed:
+                if websocket.closed:
+                    return  # nobody can receive the rest; stop holding live priority on the model
+                if segment is None:
                     continue
                 try:
                     await websocket.send_str(json.dumps(segment))
@@ -406,13 +424,23 @@ def build_app(
                     return
 
         decoder = asyncio.create_task(decode())
+
+        def decoder_ended(task: "asyncio.Task[None]") -> None:
+            if not task.cancelled() and task.exception() is not None:
+                logger.error(
+                    "harness_local_stt event=decode_failed exception_type=%s", type(task.exception()).__name__
+                )
+
+        decoder.add_done_callback(decoder_ended)
         logger.info("harness_local_stt event=stream_open sample_rate=%d", sample_rate)
         try:
             await websocket.send_json({"type": "ready"})
             async for message in websocket:
                 if message.type == WSMsgType.BINARY:
+                    if decoder.done():
+                        break  # the decoder died (logged): stop buffering audio nobody will decode
                     for utterance in endpointer.feed(resample(pcm16_to_float(message.data), sample_rate)):
-                        pending.put_nowait(utterance)
+                        enqueue_live(pending, utterance)
                 elif message.type == WSMsgType.TEXT and message.data == "finalize":
                     finalize = True
                     break
@@ -420,13 +448,15 @@ def build_app(
                     break
             if not websocket.closed:
                 for utterance in endpointer.flush():
-                    pending.put_nowait(utterance)
+                    enqueue_live(pending, utterance)
                 pending.put_nowait(None)
-                await decoder
+                if not decoder.done():
+                    await decoder
                 if finalize and not websocket.closed:
                     await websocket.close(code=1000)
         finally:
-            decoder.cancel()  # the client left: nobody reads what is still queued
+            if not decoder.done():
+                decoder.cancel()  # the client left: nobody reads what is still queued
             active["streams"] -= 1
             logger.info("harness_local_stt event=stream_closed finalize=%s", finalize)
         return websocket

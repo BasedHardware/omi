@@ -403,3 +403,13 @@ def test_the_live_executor_is_shut_down_with_the_app() -> None:
         if type(cell.cell_contents).__name__ == "ThreadPoolExecutor"
     )
     assert executor._shutdown
+
+
+def test_a_live_backlog_past_the_limit_drops_the_oldest() -> None:
+    async def scenario() -> None:
+        pending: asyncio.Queue = asyncio.Queue()
+        dropped = [service.enqueue_live(pending, n, limit=3) for n in range(5)]
+        assert dropped == [0, 0, 0, 1, 1]
+        assert [pending.get_nowait() for _ in range(pending.qsize())] == [2, 3, 4]
+
+    asyncio.run(scenario())
