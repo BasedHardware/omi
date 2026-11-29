@@ -48,7 +48,7 @@ from database.batch_pipeline_projection_finish import (
     PROJECTION_FINISH_DUE_FIELD,
     PROJECTION_FINISH_STATES,
     projection_finish_state_fields,
-    hold_ready_finish_fields,
+    count_hold_field_changes,
     record_hold_field_changes,
 )
 from database.batch_pipeline_privacy import assert_batch_write_allowed, BatchPrivacyBlocked, BatchPrivacyReason
@@ -667,8 +667,16 @@ class ProjectionStore:
             if held:
                 # Ready receipts have completed their follow-ups even when a
                 # sibling is held. Settle their hints without inventing holds.
+                field_diffs: dict[str, int] = {}
                 rows = ready if group_ready else [(session.result_ref, policy, session.entry)]
-                return held, hold_ready_finish_fields(transaction, rows, now)
+                for ref, ready_policy, before in rows:
+                    fields = {
+                        'projection_state': 'ready',
+                        **projection_finish_state_fields('ready', now, async_projection=ready_policy.async_projection),
+                    }
+                    transaction.update(ref, fields)
+                    count_hold_field_changes(field_diffs, before, fields)
+                return held, field_diffs
             return held, {}
 
         held, field_diffs = self.run(commit, policy=policy)

@@ -50,20 +50,12 @@ def projection_finish_entry_fields(state: str | None, now: float, *, async_proje
     }
 
 
-def hold_ready_finish_fields(transaction, rows, now: float) -> dict[str, int]:
-    """Stage the ready writes and return field changes from their transaction preimages."""
-    field_diffs: dict[str, int] = {}
-    for ref, policy, before in rows:
-        fields = {
-            'projection_state': 'ready',
-            **projection_finish_state_fields('ready', now, async_projection=policy.async_projection),
-        }
-        transaction.update(ref, fields)
-        for field, value in fields.items():
-            previous = before.get(field)
-            changed = type(previous) is not type(value) or previous != value
-            field_diffs[field] = field_diffs.get(field, 0) + changed
-    return field_diffs
+def count_hold_field_changes(field_diffs: dict[str, int], before: dict, fields: dict) -> None:
+    """Add, per field, whether a staged hold update differs from its transaction preimage."""
+    for field, value in fields.items():
+        previous = before.get(field)
+        changed = type(previous) is not type(value) or previous != value
+        field_diffs[field] = field_diffs.get(field, 0) + changed
 
 
 def record_hold_field_changes(field_diffs: dict[str, int]) -> None:
