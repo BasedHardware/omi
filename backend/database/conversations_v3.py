@@ -1323,7 +1323,7 @@ def commit_projection(
     }
 
     def prepare(row):
-        # A row v3/size_merge widened is written as exactly the bytes it was checked as, on every attempt.
+        # A row v3/size_check sized is written as exactly the bytes it was checked as, on every attempt.
         checked = row.get(CHECKED_ENCODING)
         return copy.deepcopy(checked) if checked is not None else encode_row(uid, row, existing.get(row['id']))
 

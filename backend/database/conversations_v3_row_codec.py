@@ -1,7 +1,7 @@
 """The stored document ``commit_projection`` writes for a planned v3 row.
 
-One codec for the commit and the merge check (``utils/conversations/v3/size_merge``). A row that check
-accepted carries its checked encoding in ``CHECKED_ENCODING``, and the commit writes exactly those bytes.
+One codec for the commit and the size check before it (``utils/conversations/v3/size_check``). A row that
+check sized carries its encoding in ``CHECKED_ENCODING``, and the commit writes exactly those bytes.
 """
 
 from database import conversations, home_visibility_index
