@@ -22,21 +22,28 @@ called from `outline.stretches` (every builder, backfill and re-derive pass):
 - Each `sync:`-scoped line is compared with the projection's other lines (any scope but `sync:` and
   `legacy-conversation:`) by three-word phrases (a contraction is one word), in recorded time: a phrase counts
   only against the same phrase at most 10 s away (word times spread evenly over each line's span).
-- A run of six or more words the other lines already hold is a repeat and is hidden. What is left is kept when
-  it is a run of three or more words (speech only the copy heard), with the line's span cut in proportion; a cut-off
-  word or two at a line break is dropped with the repeat.
+- A repeat is a run of six or more of the line's words that continues word by word through the other lines
+  (running on from the end of one line into the start of the next). Phrases from two unrelated sentences never
+  join into one. What is left is kept when it is a run of three or more words (speech only the copy heard); a
+  cut-off word or two at a line break goes with the repeat.
 - Each phrase occurrence of another line accounts for one repeat, nearest first and in time order. Sync lines
-  the projection already hides (an exact duplicate, a deleted span) spend their phrases too. So a sentence said
-  again after the live stream dropped stays.
+  the projection already hides (an exact duplicate, a deleted span) spend every phrase they match, however short.
+  So a sentence said again after the live stream dropped stays.
 - Only lines the existing duplicate rule kept can cover: when that rule keeps a sync line and drops live's twin,
   the sync line is not hidden as well. A live line the user deleted still covers its copy.
 
-Stored recording segments are never changed. An open conversation is rebuilt from the projection on each pass,
-so it shows the change at once. A finished conversation only gains lines (`planner.build`): it keeps every line
-it already stored, so one that already shows a copy keeps it. For a `sync:` line whose id it already holds it
-keeps the stored variant, whole or trimmed, so neither this change nor flipping the kill switch adds the line a
-second time. Off shows every hidden line again on the next projection; a line a finished conversation stored
-trimmed stays trimmed.
+Only what the conversation shows changes. A hidden line stays in the projection, marked
+(`sync_repeats.HIDDEN`), and a trimmed line keeps its segment id and recorded span with shorter text. Grouping,
+ownership (`planner.Ownership`, `preserve_finished_windows`), audio claims and playback pieces therefore see
+exactly the lines they saw before, so a conversation whose only audio is the pendant copy keeps its playback.
+`planner.build` leaves hidden lines out of the transcript (a new window of nothing but hidden lines keeps them),
+`planner.word_count` does not count them, and refinement compares only shown lines.
+
+Stored recording segments are never changed. An open conversation is rebuilt on each pass, so it shows the change
+at once. A finished conversation only gains lines (`planner.build`): one that already shows a copy keeps it, and
+for a `sync:` line whose id it already holds it keeps the stored variant, whole or trimmed. Off shows hidden lines
+again on the next projection, in the same conversation (they are still inside its claims); a line a finished
+conversation stored trimmed stays trimmed.
 
 ## Risk
 
@@ -56,5 +63,6 @@ trimmed stays trimmed.
   `assign_in_transaction` (the shape the lab cannot produce) and the unbound copy row, synthetic text with the
   incident's line breaks.
 - `tests/unit/test_conversations_v3_sync_repeats.py`: full, partial and no cover, genuine repeats, two people
-  with the same opening words, the window boundary, the kill switch, and a finished conversation rebuilt across
-  a flip of the switch.
+  with the same opening words, phrases from unrelated sentences, short duplicates spending their words, the window
+  boundary, the kill switch, and a finished conversation routed through `preserve_finished_windows` and rebuilt
+  across a flip of the switch.

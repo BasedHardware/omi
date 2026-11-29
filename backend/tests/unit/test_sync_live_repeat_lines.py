@@ -123,10 +123,11 @@ def append_safety_wal():
 
 
 def projected(rows):
-    from utils.conversations.v3 import outline
+    from utils.conversations.v3 import outline, sync_repeats
 
     now = datetime.fromtimestamp(T, timezone.utc) + timedelta(hours=1)
-    return [line['text'] for group in outline.stretches(rows, now) for line in group['lines']]
+    hidden = sync_repeats.HIDDEN
+    return [line['text'] for group in outline.stretches(rows, now) for line in group['lines'] if not line.get(hidden)]
 
 
 @pytest.mark.parametrize(

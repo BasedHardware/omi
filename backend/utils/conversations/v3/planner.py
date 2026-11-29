@@ -32,7 +32,8 @@ def _transcript_bytes(line):
 
 
 def word_count(lines):
-    return sum(text_word_count(line.get('text') or '') for line in lines)
+    """Words the lines show: a sync repeat ``sync_repeats`` hid is not shown, so it does not count."""
+    return sum(text_word_count(line.get('text') or '') for line in lines if not line.get(sync_repeats.HIDDEN))
 
 
 def late_rewrite(*, previous_words, new_words, ended_at, now, rewrites):
@@ -404,14 +405,19 @@ def build(uid, window, recordings, existing=None, *, allocated=None, manual_end_
             end = max(end, held_end)
     cid = existing['id'] if existing else str(uuid5(NAMESPACE_URL, f'v3:{uid}:{start.isoformat()}'))
     first = recordings[lines[0]['conversation_id']]
+    retained = existing and not is_unlocked(existing)
+    # A sync line whose words another capture already shows stays in the window (claims, pieces, ownership) but
+    # not in the transcript. A new window of nothing else keeps them: a conversation always shows its speech.
+    shown = [line for line in lines if not line.get(sync_repeats.HIDDEN)]
+    if not shown and not retained:
+        shown = lines
     segments = []
-    for line in lines:
+    for line in shown:
         segment = deepcopy(line['segment'])
         segment.update(start=(line['start'] - start).total_seconds(), end=(line['end'] - start).total_seconds())
         segments.append(segment)
     pieces, files, claims = [], [], {}
     published = window.get('_published', {})
-    retained = existing and not is_unlocked(existing)
     for rid in dict.fromkeys(line['conversation_id'] for line in lines):
         recording = recordings[rid]
         owned = [line for line in lines if line['conversation_id'] == rid]

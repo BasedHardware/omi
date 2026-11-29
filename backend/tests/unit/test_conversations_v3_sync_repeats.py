@@ -46,12 +46,14 @@ def copy(*lines, scope='sync:wal-1', **extra):
     return rec('copy', *(seg(a, b, text, scope) for a, b, text in lines), **extra)
 
 
-def shown(*rows):
-    return [(line['conversation_id'], line['text']) for group in outline.stretches(list(rows), NOW) for line in group['lines']]  # fmt: skip
-
-
 def projected_lines(*rows):
+    """Every line of the projection, hidden ones included (they keep grouping, ownership and audio)."""
     return [line for group in outline.stretches(list(rows), NOW) for line in group['lines']]
+
+
+def shown(*rows):
+    """What the conversation's transcript shows."""
+    return [(line['conversation_id'], line['text']) for line in projected_lines(*rows) if not line.get(sync_repeats.HIDDEN)]  # fmt: skip
 
 
 def test_fully_covered_copy_line_is_dropped():
@@ -67,12 +69,20 @@ def test_partly_covered_copy_line_keeps_only_the_words_live_missed():
     )
     assert shown(*rows) == [('live', LIVE_LINE), ('copy', 'Can you call the caterer before lunch?')]
     trimmed = projected_lines(*rows)[1]
-    # Its span shrinks in proportion to the words it keeps (6 of 13), so playback seeks near them.
-    assert trimmed['start'] == T0 + timedelta(seconds=0.5 + 10 * 6 / 13)
-    assert trimmed['end'] == T0 + timedelta(seconds=10.5)
+    # Only the text changes: id and recorded span stay as stored, so ownership, claims and playback do not move.
+    assert (trimmed['start'], trimmed['end']) == (T0 + timedelta(seconds=0.5), T0 + timedelta(seconds=10.5))
     assert trimmed['segment']['text'] == 'Can you call the caterer before lunch?'
-    assert trimmed['segment']['start'] == pytest.approx(0.5 + 10 * 6 / 13)
-    assert trimmed['segment']['id'] == 'copy-0'
+    assert (trimmed['segment']['id'], trimmed['segment']['start'], trimmed['segment']['end']) == ('copy-0', 0.5, 10.5)
+
+
+def test_a_hidden_line_keeps_its_place_in_the_projection():
+    """Grouping, ownership, audio claims and playback pieces read the projection: a hidden copy line stays in
+    it, unchanged and marked, and only the transcript leaves it out."""
+    rows = live((0.0, 6.0, LIVE_LINE)), copy((2.4, 6.3, 'to Thursday because the venue is booked on Wednesday. And'))
+    copy_line = next(line for line in projected_lines(*rows) if line['conversation_id'] == 'copy')
+    assert copy_line[sync_repeats.HIDDEN] is True
+    assert copy_line['text'] == 'to Thursday because the venue is booked on Wednesday. And'
+    assert planner.word_count(projected_lines(*rows)) == len(LIVE_LINE.split())
 
 
 def test_new_words_between_two_repeats_are_kept():
@@ -123,7 +133,7 @@ def test_genuine_repeat_after_the_live_stream_dropped_is_kept():
         ),
     )
     assert shown(*rows) == [('live', LIVE_LINE), ('copy', LIVE_LINE)]
-    assert projected_lines(*rows)[1]['start'] == T0 + timedelta(seconds=12.0)
+    assert [line['start'] for line in projected_lines(*rows) if line['conversation_id'] == 'copy' and not line.get(sync_repeats.HIDDEN)] == [T0 + timedelta(seconds=12.0)]  # fmt: skip
 
 
 def test_known_limit_a_repeat_inside_the_window_loses_the_words_the_copy_missed():
@@ -215,8 +225,8 @@ def test_hide_reports_what_it_hid():
         sync_repeats.Cover(T0, T0 + timedelta(seconds=8), LIVE_LINE + ' Please bring the signed contract along.')
     ]
     kept = sync_repeats.hide(lines, covering, report=report)
-    assert [line['text'] for line in kept] == ['See you there.']
-    assert report == {'dropped': 1, 'trimmed': 1}
+    assert [line['text'] for line in kept if not line.get(sync_repeats.HIDDEN)] == ['See you there.']
+    assert len(kept) == 2 and report == {'hidden': 1, 'trimmed': 1}
 
 
 def test_an_exact_copy_hidden_as_a_duplicate_still_spends_its_live_words():
@@ -226,7 +236,7 @@ def test_an_exact_copy_hidden_as_a_duplicate_still_spends_its_live_words():
         (-0.7, 5.3, LIVE_LINE), (8.0, 14.0, LIVE_LINE), started=T0 + timedelta(seconds=1)
     )
     assert shown(*rows) == [('live', LIVE_LINE), ('copy', LIVE_LINE)]
-    assert projected_lines(*rows)[1]['start'] == T0 + timedelta(seconds=9.0)
+    assert [line['start'] for line in projected_lines(*rows) if line['conversation_id'] == 'copy' and not line.get(sync_repeats.HIDDEN)] == [T0 + timedelta(seconds=9.0)]  # fmt: skip
 
 
 def test_a_live_line_dropped_as_the_copys_duplicate_never_hides_the_copy():
@@ -244,11 +254,12 @@ def test_two_people_starting_with_the_same_words_keep_both_lines():
     assert shown(*rows)[-1] == ('copy', "I don't know what happened after that.")
 
 
+ENTRY = {'first_line': 1, 'title': 'A plan', 'line': 'A plan.', 'kind': 'conversation', 'emoji': '🛠',
+         'people': [], 'sections': []}  # fmt: skip
+
+
 def window_of(*rows):
-    group = outline.stretches(list(rows), NOW)[0]
-    entry = {'first_line': 1, 'title': 'A plan', 'line': 'A plan.', 'kind': 'conversation', 'emoji': '🛠',
-             'people': [], 'sections': []}  # fmt: skip
-    return planner.windows([group], [[entry]])[0]
+    return planner.windows([outline.stretches(list(rows), NOW)[0]], [[ENTRY]])[0]
 
 
 @pytest.mark.parametrize('first, then', [('off', 'on'), ('on', 'off')])
@@ -269,3 +280,87 @@ def test_a_finished_conversation_never_shows_one_copy_line_twice(monkeypatch, fi
     monkeypatch.setenv(sync_repeats.SYNC_REPEAT_DEDUPE_ENV, then)
     rebuilt = planner.build('synthetic', window_of(*rows), recordings, stored)
     assert [s for s in rebuilt['transcript_segments'] if sync_repeats.is_sync(s)] == copies
+
+
+def test_phrases_from_two_unrelated_sentences_never_join_into_a_repeat():
+    """Codex review: "please call Alice" and "before Friday morning" each appear live, but never one after the
+    other; the sync-only sentence that joins them is new speech."""
+    rows = (
+        live(
+            (0.0, 4.0, 'Please call Alice when you get home.'),
+            (4.0, 8.0, "Let's finish the report before Friday morning."),
+        ),
+        copy((8.0, 11.0, 'Please call Alice before Friday morning.')),
+    )
+    assert shown(*rows)[-1] == ('copy', 'Please call Alice before Friday morning.')
+
+
+def test_a_repeat_runs_on_from_one_live_line_into_the_next():
+    rows = (
+        live((0.0, 3.0, 'We should move the planning meeting.'), (3.0, 6.0, 'The venue is booked on Wednesday.')),
+        copy((1.0, 6.0, 'the planning meeting the venue is booked on Wednesday.')),
+    )
+    assert [rid for rid, _ in shown(*rows)] == ['live', 'live']
+
+
+def test_short_copies_hidden_as_duplicates_still_spend_their_live_words():
+    """Codex review: the copy's own short lines are exact duplicates the projection hides first; the sentence
+    said again afterwards, heard only by the copy, must stay."""
+    rows = (
+        live((0.0, 2.0, 'Please call Alice tomorrow.'), (2.0, 4.0, 'We need her approval.')),
+        copy(
+            (-0.9, 1.1, 'Please call Alice tomorrow.'),
+            (1.1, 3.1, 'We need her approval.'),
+            (4.1, 8.1, 'Please call Alice tomorrow. We need her approval.'),
+            started=T0 + timedelta(seconds=0.9),
+        ),
+    )
+    assert shown(*rows)[-1] == ('copy', 'Please call Alice tomorrow. We need her approval.')
+
+
+@pytest.mark.parametrize('first, then', [('on', 'off'), ('off', 'on')])
+def test_a_finished_conversation_keeps_its_copy_lines_across_a_switch_flip(monkeypatch, first, then):
+    """Codex review: the production path routes lines through ``preserve_finished_windows`` before ``build``.
+    A trimmed or hidden line keeps its id and span, so after a flip every line is still owned by the finished
+    conversation (no second card), which keeps the variant it stored."""
+    rows = (
+        live((0.0, 6.0, LIVE_LINE)),
+        copy(
+            (2.4, 6.3, 'to Thursday because the venue is booked on Wednesday. And'),
+            (6.5, 14.0, 'the venue is booked on Wednesday. Can you call the caterer before lunch?'),
+        ),
+    )
+    monkeypatch.setenv(sync_repeats.SYNC_REPEAT_DEDUPE_ENV, first)
+    recordings = {row['id']: deepcopy(row) for row in rows}
+    window = window_of(*rows)
+    stored = dict(planner.build('synthetic', window, recordings), status='completed')
+    # The commit writes each recording's claims for the conversation, as production does.
+    for rid, spans in stored.pop('_v3_claims').items():
+        recordings[rid]['claims'] = [{**span, 'conversation_id': stored['id']} for span in spans]
+    monkeypatch.setenv(sync_repeats.SYNC_REPEAT_DEDUPE_ENV, then)
+    planned = planner.windows([outline.stretches(list(rows), NOW)[0]], [[ENTRY]])
+    routed = planner.preserve_finished_windows(planned, {stored['id']: stored}, recordings)
+    assert [w.get('existing_id') for w in routed] == [stored['id']]
+    rebuilt = planner.build('synthetic', routed[0], recordings, stored)
+    before = {s['id']: s['text'] for s in stored['transcript_segments']}
+    after = {s['id']: s['text'] for s in rebuilt['transcript_segments']}
+    # Every stored line keeps its stored text (the trimmed one stays trimmed), and nothing shows twice.
+    assert {sid: after[sid] for sid in before} == before
+    assert len(rebuilt['transcript_segments']) == len(after)
+    if then == 'off':
+        # The line that was hidden comes back, in the same conversation.
+        assert set(after) - set(before) == {'copy-0'}
+    else:
+        assert after == before
+
+
+def test_a_fully_hidden_copy_still_gives_the_conversation_its_audio():
+    """The pendant copy can be the conversation's only stored audio (cloud audio off, live lane). Hiding all of
+    its lines must not drop the recording from the conversation or shrink its claim."""
+    rows = live((0.0, 6.0, LIVE_LINE)), copy((2.4, 6.3, 'to Thursday because the venue is booked on Wednesday. And'))
+    built = planner.build('synthetic', window_of(*rows), {row['id']: row for row in rows})
+    assert [s['text'] for s in built['transcript_segments']] == [LIVE_LINE]
+    assert set(built['v3_recording_ids']) == {'live', 'copy'}
+    assert [(c['start'], c['end']) for c in built['_v3_claims']['copy']] == [
+        (T0 + timedelta(seconds=2.4), T0 + timedelta(seconds=6.3))
+    ]

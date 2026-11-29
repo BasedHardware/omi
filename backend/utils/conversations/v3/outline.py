@@ -329,7 +329,8 @@ def stretches(
                 }
             )
     if dedupe_sync_repeats:
-        # A device-sync copy re-transcribed with other line breaks: its repeat of these lines is hidden.
+        # A device-sync copy re-transcribed with other line breaks: its repeat of these lines is marked hidden
+        # (left out of the transcript only) or trimmed to the words only the copy holds.
         lines = sync_repeats.hide(lines, covering, spent=spent)
     lines.sort(key=lambda line: (line['start'], line['conversation_id']))
     groups = []
@@ -551,7 +552,10 @@ def stretches(
             group['locked'] = group['finished'] = group['outline_ready'] = False
         group['fingerprint'] = hashlib.sha256(
             json.dumps(
-                [{k: line[k] for k in ('start', 'end', 'text', 'conversation_id')} for line in group['lines']],
+                [
+                    {k: line[k] for k in ('start', 'end', 'text', 'conversation_id', sync_repeats.HIDDEN) if k in line}
+                    for line in group['lines']
+                ],
                 default=str,
                 sort_keys=True,
             ).encode()
