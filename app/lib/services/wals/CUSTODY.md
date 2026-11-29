@@ -51,7 +51,8 @@ provider's scan: keeping that dependency would strand overflow once Home becomes
    `fetchSyncJobStatus`, and the custody endpoint path outside the ledger and HTTP-client namespace.
 2. **Delete only on confirmation.** A custody file is deleted only when its upload job completes,
    when the live transcript covers it (`confirmSessionTranscription`), when the user deletes it,
-   or when a Watch copy is proven redundant (invariant 5), or under the narrowly scoped
+   or when a Watch copy is proven redundant (invariant 5), when a pendant playback copy (never
+   custody; [below](#pendant-playback-copies)) ages out, or under the narrowly scoped
    [stranded-orphan exception](#stranded-orphan-reclaim) to INV-CAP-1. Undo on Home's recording bar is a user
    delete: `LocalWalSyncImpl.discardRecording` (`wal_discard.dart`) drops the live tail and the
    WALs of that one recording session, never another recording's. A WAL of it that is uploading
@@ -143,6 +144,33 @@ Under every policy, retention never deletes:
   because from-segments uploads text only.
 
 Deletion still goes through `_deleteWal`. Guard: `test/unit/local_audio_retention_test.dart`.
+
+## Pendant playback copies
+
+Ruling David 2026-11-29 amends rule 2. On installs with the 7-day policy, live pendant frames the
+socket delivered are no longer dropped at once. `pendant_playback_copy.dart` appends them to rolling
+5-minute files in the app cache (`omi_playback/`, outside Documents), indexed as `playbackCopy`
+rows (`synced`, `syncedAt == 0`, id `playback_<device>_<start>`).
+
+A copy is never custody:
+- it is never uploaded, stamped into a conversation (`_canStampConversationWal`,
+  `stampConversationId`), judged for transcript repair (`_captureCommitEligible`) or counted as
+  pending;
+- the orphan census never sees it.
+
+Retention deletes copies by recording age, the cap and low disk, before any confirmed audio.
+Sign-out deletes them, and account purge removes them with the account. An OS-cleared file is a
+missing file: playback falls back to the server and retention drops the row.
+
+INV-CAP-1: the writer runs after acceptance and delivery, off the capture queue. A disk or write
+failure drops the copy, never a frame. It never takes an admission reservation and never sets
+`_pendantBlockedByStorage`. A new file needs the 512 MiB custody reserve plus 1.5 GiB free.
+
+No copies are made while frames are already kept: "Always", local STT and on-device routes, or
+phone-only sessions. Phone mic and Watch already keep live safety copies.
+
+Kill switch: PostHog `pendant_playback_copy_off` (only `true` stops new copies).
+Guard: `test/unit/pendant_playback_copy_test.dart`.
 
 ## Local playback (reader only)
 

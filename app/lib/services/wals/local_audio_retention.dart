@@ -5,8 +5,9 @@ import 'package:omi/services/wals/wal.dart';
 /// The 7-day / 2 GB on-phone audio policy for new installs (ruling David 2026-11-29). Pure: it
 /// decides which retained recordings may go and in what order; `LocalWalSyncImpl` deletes them.
 ///
-/// Only confirmed, retained audio (`synced` with `syncedAt > 0`) is ever deletable here, and never
-/// the only copy of a conversation's audio (an on-device result has no server audio).
+/// Only two kinds of file are ever deletable here: pendant playback copies (never custody; they go
+/// first) and confirmed, retained audio (`synced` with `syncedAt > 0`), never the only copy of a
+/// conversation's audio (an on-device result has no server audio).
 /// Custody (waiting, uploading, failed, refused), on-device pending, Transcribe Later holds,
 /// transport-only `syncedAt == 0` rows and sole copies are never selected (CUSTODY rule 2).
 class LocalAudioRetention {
@@ -57,6 +58,8 @@ class LocalAudioRetention {
   /// Whether retention may ever delete [wal].
   static bool deletable(Wal wal) {
     if (wal.storage != WalStorage.disk) return false;
+    // A playback copy is never custody: always deletable, and deleted first.
+    if (wal.playbackCopy) return true;
     return wal.status == WalStatus.synced &&
         wal.syncedAt > 0 &&
         wal.onDeviceConversation == null &&
@@ -81,7 +84,7 @@ class LocalAudioRetention {
     final kept = <Wal>[];
     for (final wal in candidates) {
       final recordedEnd = wal.timerStart + wal.seconds;
-      final confirmedLongEnough = wal.syncedAt <= nowSeconds - confirmationGraceSeconds;
+      final confirmedLongEnough = wal.playbackCopy || wal.syncedAt <= nowSeconds - confirmationGraceSeconds;
       if (recordedEnd <= cutoff && confirmedLongEnough) {
         chosen.add(wal);
       } else {
@@ -107,5 +110,9 @@ class LocalAudioRetention {
     return chosen;
   }
 
-  static int _oldestFirst(Wal a, Wal b) => (a.timerStart + a.seconds).compareTo(b.timerStart + b.seconds);
+  /// Playback copies before confirmed audio, then the oldest recording first.
+  static int _oldestFirst(Wal a, Wal b) {
+    if (a.playbackCopy != b.playbackCopy) return a.playbackCopy ? -1 : 1;
+    return (a.timerStart + a.seconds).compareTo(b.timerStart + b.seconds);
+  }
 }

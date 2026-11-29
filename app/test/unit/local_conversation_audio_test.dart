@@ -115,6 +115,27 @@ void main() {
         LocalAudioCoverage.none);
   });
 
+  test('a stamped custody file and an unstamped playback copy of the same pendant play together', () {
+    final copy = Wal(
+      timerStart: _startSeconds + 60,
+      codec: BleAudioCodec.opus,
+      seconds: 120,
+      status: WalStatus.synced,
+      storage: WalStorage.disk,
+      device: 'omi-1',
+      filePath: '$walPlaybackCopyDirectory/audio_playback_omi-1.bin',
+      ownerUid: _owner,
+      playbackCopy: true,
+    );
+    final audio = LocalConversationAudio.match(
+      _conversation(),
+      [_wal(0, 60, conversationId: 'conv-1', status: WalStatus.miss), copy],
+      ownerUid: _owner,
+    );
+    expect(audio.coverage, LocalAudioCoverage.full);
+    expect(audio.parts.map((p) => p.wal.playbackCopy), [false, true]);
+  });
+
   test('a file stamped to another conversation is never borrowed by time', () {
     final audio = LocalConversationAudio.match(
       _conversation(),

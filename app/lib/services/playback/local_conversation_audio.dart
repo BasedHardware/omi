@@ -75,20 +75,20 @@ class LocalConversationAudio {
     final playable = wals.where((wal) => _playable(wal, ownerUid)).toList();
 
     // Stamped files are the conversation's own lineage (live snapshot cut, on-device result).
-    var candidates = playable.where((wal) => _stampedFor(wal, conversation.id)).toList();
-    if (candidates.isEmpty) {
-      // Unstamped audio (drained or offline uploads bind on the server by time): only a trusted
-      // clock may be placed by time, never an app-estimated one.
-      final endSeconds = _endSeconds(conversation, startSeconds);
-      candidates = playable
-          .where((wal) =>
-              wal.clockRun == null &&
-              walTimerStartPlausible(wal.timerStart) &&
-              wal.conversationId == null &&
-              wal.timerStart + wal.seconds > startSeconds - windowSlackSeconds &&
-              wal.timerStart < endSeconds + windowSlackSeconds)
-          .toList();
-    }
+    // Unstamped audio (drained or offline uploads that the server binds by time, and pendant
+    // playback copies, which are never stamped) joins them by a trusted clock only: never an
+    // app-estimated one, never a file stamped to another conversation.
+    final endSeconds = _endSeconds(conversation, startSeconds);
+    final candidates = playable
+        .where((wal) =>
+            _stampedFor(wal, conversation.id) ||
+            (wal.clockRun == null &&
+                walTimerStartPlausible(wal.timerStart) &&
+                wal.conversationId == null &&
+                wal.onDeviceConversation == null &&
+                wal.timerStart + wal.seconds > startSeconds - windowSlackSeconds &&
+                wal.timerStart < endSeconds + windowSlackSeconds))
+        .toList();
     if (candidates.isEmpty) return none;
 
     // One device per conversation: never interleave a phone copy and its pendant twin.

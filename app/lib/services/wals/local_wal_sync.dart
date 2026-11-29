@@ -95,6 +95,7 @@ part 'wal_discard.dart';
 part 'wal_orphan_recovery.dart';
 part 'wal_orphan_reclaim.dart';
 part 'conversation_wal_snapshot.dart';
+part 'pendant_playback_copy.dart';
 
 class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   MobileBatchUploadHold? mobileBatchUploadHold;
@@ -374,6 +375,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     // logout path still has the signing-out uid available (clearUserData runs
     // before prefs are cleared). Unstamped records otherwise fall through the
     // load filter as "shared" and would reappear in the next account.
+    _dropPlaybackCopiesForSignOut();
     for (final wal in _wals) {
       wal.ownerUid ??= _currentWalOwnerUid();
     }
@@ -425,6 +427,17 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   final Future<int?> Function()? _freeDiskBytesOverride;
   final Future<int?> Function(Wal wal)? _walFileLengthOverride;
   final Future<Object?> Function()? _retentionPayloadOverride;
+  final bool Function()? _playbackCopyEnabledOverride;
+  final Future<String?> Function(String? filePath)? _playbackCopyPathOverride;
+
+  /// Pendant playback copies (`pendant_playback_copy.dart`): one write queue, the open file's row.
+  Future<void> _playbackCopyQueue = Future.value();
+  Wal? _playbackCopyWal;
+  int _playbackCopySavedSeconds = 0;
+
+  /// Completes when every queued playback-copy write has landed (tests).
+  @visibleForTesting
+  Future<void> get playbackCopyIdle => _playbackCopyQueue;
   final Future<void> Function(Duration duration)? _sleepOverride;
   final WalBacklogTelemetry _backlogTelemetry;
   late final MobileHeldWalSignal _heldWalSignal = MobileHeldWalSignal(
@@ -548,6 +561,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     Future<int?> Function()? freeDiskBytes,
     Future<int?> Function(Wal wal)? walFileLength,
     Future<Object?> Function()? retentionPayload,
+    bool Function()? playbackCopyEnabled,
+    Future<String?> Function(String? filePath)? playbackCopyPath,
     Future<void> Function(Duration duration)? sleep,
     PendantRingCustody? custody,
     Future<DeviceConnection?> Function(String deviceId)? connectionResolver,
@@ -574,6 +589,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         _freeDiskBytesOverride = freeDiskBytes,
         _walFileLengthOverride = walFileLength,
         _retentionPayloadOverride = retentionPayload,
+        _playbackCopyEnabledOverride = playbackCopyEnabled,
+        _playbackCopyPathOverride = playbackCopyPath,
         _sleepOverride = sleep,
         _custody = custody ?? PendantRingCustody.shared,
         _connectionResolver = connectionResolver;
@@ -1215,6 +1232,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           listener.onWalSynced(wal);
         }
         _notifyUpdated(generation);
+      } else if (evidenceFrames.isNotEmpty && _isPendantFrame(evidenceFrames.first)) {
+        // Delivered live: not custody. A playback copy only (new-install policy).
+        _keepPlaybackCopy(evidenceFrames, endSeconds: timerEnd);
       }
     }
 
@@ -1242,7 +1262,12 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           _keepsLiveSafetyCopy ||
           SharedPreferencesUtil().unlimitedLocalStorageEnabled ||
           runSynced.any((synced) => !synced);
-      if (!shouldStored) continue;
+      if (!shouldStored) {
+        if (_isPendantFrame(runFrames.first)) {
+          _keepPlaybackCopy(runFrames, endSeconds: (selectionStartSeconds + run.end / _framesPerSecond).floor());
+        }
+        continue;
+      }
       final syncedOffset = syncedPrefixCount(runSynced);
       final frameCount = run.end - run.start;
       final holdTransportTail = _holdNewTransportTail(retainUnconfirmed, syncedOffset, frameCount);
@@ -1376,6 +1401,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     var shouldStore = retainUnconfirmed || SharedPreferencesUtil().unlimitedLocalStorageEnabled;
     if (!shouldStore) shouldStore = synced.any((s) => !s);
     if (!shouldStore) {
+      _keepPlaybackCopy(frames, endSeconds: _now().millisecondsSinceEpoch ~/ 1000);
       _removeFrameIndices(indices);
       return false;
     }
@@ -2314,6 +2340,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         // unacknowledged streamed tail copy as server-confirmed.
         _wals = List.from(_wals)..add(tailWal);
       }
+    } else if (evidenceFrames.isNotEmpty && _isPendantFrame(evidenceFrames.first)) {
+      _keepPlaybackCopy(evidenceFrames, endSeconds: timerEnd);
     }
 
     return (frames: chunkFrameCount, stored: shouldStored);
@@ -2338,7 +2366,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       // Transport-only synced copies (socket sends, never server-confirmed)
       // must bind to the conversation so confirmSessionTranscription can judge
       // them: covered → synced retention, uncovered → repair upload.
-      final transportSynced = wal.status == WalStatus.synced && wal.syncedAt == 0;
+      final transportSynced = wal.status == WalStatus.synced && wal.syncedAt == 0 && !wal.playbackCopy;
       if ((wal.status != WalStatus.miss && !transportSynced) || wal.conversationId != null) continue;
       final walRecording = wal.recordingSessionId;
       final foreignRecording = walRecording != null && walRecording.isNotEmpty && walRecording != recordingId;
