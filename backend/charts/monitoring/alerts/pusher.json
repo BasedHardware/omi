@@ -486,7 +486,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(kube_deployment_status_replicas{deployment=\"prod-omi-pusher\"})",
+          "expr": "sum(kube_deployment_status_replicas{deployment=~\"prod-omi-pusher(-slot-b)?\"})",
           "instant": false,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
@@ -1461,7 +1461,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (pod) ((container_memory_working_set_bytes{namespace=\"prod-omi-backend\",container!=\"\",image!=\"\"} and (time() - timestamp(container_memory_working_set_bytes{namespace=\"prod-omi-backend\",container!=\"\",image!=\"\"}) < 120)) * on (namespace,pod) group_left(workload,workload_type) (namespace_workload_pod:kube_pod_owner:relabel{namespace=\"prod-omi-backend\",workload=\"prod-omi-pusher\",workload_type=~\"deployment\"} and (time() - timestamp(namespace_workload_pod:kube_pod_owner:relabel{namespace=\"prod-omi-backend\",workload=\"prod-omi-pusher\",workload_type=~\"deployment\"}) < 120))) / 3758096384",
+          "expr": "sum by (pod) ((container_memory_working_set_bytes{namespace=\"prod-omi-backend\",container!=\"\",image!=\"\"} and (time() - timestamp(container_memory_working_set_bytes{namespace=\"prod-omi-backend\",container!=\"\",image!=\"\"}) < 120)) * on (namespace,pod) group_left(workload,workload_type) (namespace_workload_pod:kube_pod_owner:relabel{namespace=\"prod-omi-backend\",workload=~\"prod-omi-pusher(-slot-b)?\",workload_type=~\"deployment\"} and (time() - timestamp(namespace_workload_pod:kube_pod_owner:relabel{namespace=\"prod-omi-backend\",workload=~\"prod-omi-pusher(-slot-b)?\",workload_type=~\"deployment\"}) < 120))) / 3758096384",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,

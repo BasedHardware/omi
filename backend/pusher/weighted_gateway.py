@@ -147,6 +147,7 @@ class Gateway:
                 'share': route.share,
                 'dispatch': route.dispatch,
                 'lease_until': route.lease_until,
+                'upstreams': {slot: str(url.origin()) for slot, url in self.upstreams.items()},
             }
         )
 

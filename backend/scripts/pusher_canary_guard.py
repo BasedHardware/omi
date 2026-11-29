@@ -106,12 +106,14 @@ def safety_failure(evidence: StageEvidence) -> str | None:
     return None
 
 
-def evaluate(evidence: StageEvidence) -> Verdict:
+def evaluate(evidence: StageEvidence, *, attempts_floor: int = MIN_ATTEMPTS) -> Verdict:
     """Score the first window selected by sample counts alone.
 
     A WAIT is only for a bake or floor still open. At the deadline, incomplete
     evidence must restore the incumbent just as a failed comparison would.
     """
+    if type(attempts_floor) is not int or attempts_floor < 1:
+        return Verdict('RESTORE', 'invalid Pusher attempt floor')
     minimum = STAGES.get(evidence.share)
     elapsed = evidence.end - evidence.start
     deadline = evidence.start + MAX_STAGE_SECONDS
@@ -125,7 +127,7 @@ def evaluate(evidence: StageEvidence) -> Verdict:
 
     candidate, incumbent = evidence.candidate, evidence.incumbent
     settled = evidence.read_at >= evidence.end + OUTCOME_SETTLEMENT_SECONDS
-    counts_ready = min(candidate.total, incumbent.total) >= MIN_ATTEMPTS
+    counts_ready = min(candidate.total, incumbent.total) >= attempts_floor
     if elapsed < minimum or not settled or not counts_ready:
         if evidence.read_at >= deadline:
             return Verdict('RESTORE', 'settled sample floor missed by deadline')

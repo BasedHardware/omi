@@ -1,3 +1,6 @@
+{{- if and (hasKey .Values "weightedRehearsal") (or (hasPrefix "prod-" .Release.Name) (hasPrefix "prod-" .Release.Namespace)) }}
+{{- fail "Pusher weighted rehearsal settings are development-only" }}
+{{- end }}
 {{- $gateway := .Values.weightedGateway }}
 {{- if $gateway.enabled }}
 {{- $name := printf "%s-ws-gateway" (include "pusher.fullname" . | trunc 52 | trimSuffix "-") }}

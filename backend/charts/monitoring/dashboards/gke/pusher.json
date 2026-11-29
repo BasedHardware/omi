@@ -722,7 +722,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(kube_deployment_status_replicas{deployment=\"prod-omi-pusher\"})",
+          "expr": "sum(kube_deployment_status_replicas{deployment=~\"prod-omi-pusher(-slot-b)?\"})",
           "instant": false,
           "legendFormat": "Replicas",
           "range": true,
@@ -822,7 +822,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(kube_deployment_status_replicas{deployment=\"prod-omi-pusher\"})",
+          "expr": "sum(kube_deployment_status_replicas{deployment=~\"prod-omi-pusher(-slot-b)?\"})",
           "instant": false,
           "legendFormat": "Current replicas",
           "range": true,
@@ -834,7 +834,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "kube_horizontalpodautoscaler_spec_min_replicas{horizontalpodautoscaler=\"prod-omi-pusher\"}",
+          "expr": "kube_horizontalpodautoscaler_spec_min_replicas{horizontalpodautoscaler=~\"prod-omi-pusher(-slot-b)?\"}",
           "hide": false,
           "instant": false,
           "legendFormat": "Min replicas",
@@ -847,7 +847,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "kube_horizontalpodautoscaler_spec_max_replicas{horizontalpodautoscaler=\"prod-omi-pusher\"}",
+          "expr": "kube_horizontalpodautoscaler_spec_max_replicas{horizontalpodautoscaler=~\"prod-omi-pusher(-slot-b)?\"}",
           "hide": false,
           "instant": false,
           "legendFormat": "Max replicas",
@@ -1318,7 +1318,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "kube_horizontalpodautoscaler_status_target_metric{horizontalpodautoscaler=\"prod-omi-pusher\",metric_name=\"pusher_active_ws_connections_per_pod\"}",
+          "expr": "kube_horizontalpodautoscaler_status_target_metric{horizontalpodautoscaler=~\"prod-omi-pusher(-slot-b)?\",metric_name=\"pusher_active_ws_connections_per_pod\"}",
           "instant": false,
           "legendFormat": "{{metric_name}} - Current",
           "range": true,
@@ -1330,7 +1330,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "kube_horizontalpodautoscaler_spec_target_metric{horizontalpodautoscaler=\"prod-omi-pusher\",metric_name=\"pusher_active_ws_connections_per_pod\"}",
+          "expr": "kube_horizontalpodautoscaler_spec_target_metric{horizontalpodautoscaler=~\"prod-omi-pusher(-slot-b)?\",metric_name=\"pusher_active_ws_connections_per_pod\"}",
           "hide": false,
           "instant": false,
           "legendFormat": "{{metric_name}} - Target",
@@ -1435,7 +1435,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(\n    node_namespace_pod_container:container_cpu_usage_seconds_total:sum_rate5m{namespace=\"prod-omi-backend\"}\n  * on(namespace,pod)\n    group_left(workload, workload_type) namespace_workload_pod:kube_pod_owner:relabel{namespace=\"prod-omi-backend\", workload=\"prod-omi-pusher\", workload_type=~\"deployment\"}\n) by (pod)\n/sum(\n    kube_pod_container_resource_limits{job=\"kube-state-metrics\", namespace=\"prod-omi-backend\", resource=\"cpu\"}\n  * on(namespace,pod)\n    group_left(workload, workload_type) namespace_workload_pod:kube_pod_owner:relabel{namespace=\"prod-omi-backend\", workload=\"prod-omi-pusher\", workload_type=~\"deployment\"}\n) by (pod)\n",
+          "expr": "sum(\n    node_namespace_pod_container:container_cpu_usage_seconds_total:sum_rate5m{namespace=\"prod-omi-backend\"}\n  * on(namespace,pod)\n    group_left(workload, workload_type) namespace_workload_pod:kube_pod_owner:relabel{namespace=\"prod-omi-backend\", workload=~\"prod-omi-pusher(-slot-b)?\", workload_type=~\"deployment\"}\n) by (pod)\n/sum(\n    kube_pod_container_resource_limits{job=\"kube-state-metrics\", namespace=\"prod-omi-backend\", resource=\"cpu\"}\n  * on(namespace,pod)\n    group_left(workload, workload_type) namespace_workload_pod:kube_pod_owner:relabel{namespace=\"prod-omi-backend\", workload=~\"prod-omi-pusher(-slot-b)?\", workload_type=~\"deployment\"}\n) by (pod)\n",
           "hide": false,
           "instant": false,
           "legendFormat": "{{pod}}",
@@ -1540,7 +1540,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(\n    container_memory_working_set_bytes{namespace=\"prod-omi-backend\", container!=\"\", image!=\"\"}\n  * on(namespace,pod)\n    group_left(workload, workload_type) namespace_workload_pod:kube_pod_owner:relabel{namespace=\"prod-omi-backend\", workload=\"prod-omi-pusher\", workload_type=~\"deployment\"}\n) by (pod)\n/sum(\n    kube_pod_container_resource_limits{job=\"kube-state-metrics\", namespace=\"prod-omi-backend\", resource=\"memory\"}\n  * on(namespace,pod)\n    group_left(workload, workload_type) namespace_workload_pod:kube_pod_owner:relabel{namespace=\"prod-omi-backend\", workload=\"prod-omi-pusher\", workload_type=~\"deployment\"}\n) by (pod)\n",
+          "expr": "sum(\n    container_memory_working_set_bytes{namespace=\"prod-omi-backend\", container!=\"\", image!=\"\"}\n  * on(namespace,pod)\n    group_left(workload, workload_type) namespace_workload_pod:kube_pod_owner:relabel{namespace=\"prod-omi-backend\", workload=~\"prod-omi-pusher(-slot-b)?\", workload_type=~\"deployment\"}\n) by (pod)\n/sum(\n    kube_pod_container_resource_limits{job=\"kube-state-metrics\", namespace=\"prod-omi-backend\", resource=\"memory\"}\n  * on(namespace,pod)\n    group_left(workload, workload_type) namespace_workload_pod:kube_pod_owner:relabel{namespace=\"prod-omi-backend\", workload=~\"prod-omi-pusher(-slot-b)?\", workload_type=~\"deployment\"}\n) by (pod)\n",
           "hide": false,
           "instant": false,
           "legendFormat": "{{pod}}",

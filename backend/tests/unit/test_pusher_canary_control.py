@@ -134,3 +134,14 @@ def test_finalized_route_routes_to_candidate_after_the_old_lease_expires():
     weighted = advance(Route('a', 90, 'dispatch-1', 200), 'dispatch-1', 100, 100)
     stable = finalize(weighted, 'dispatch-1', 101)
     assert stable.slot(0, 2000) == 'b'
+
+
+def test_heartbeat_never_extends_the_hard_dispatch_expiry():
+    now = 100
+    first = advance(Route('a'), 'dispatch', 10, now, dispatch_until=250)
+    assert first.lease_until == 220
+    second = advance(first, 'dispatch', 10, 175)
+    assert second.lease_until == second.dispatch_until == 250
+    assert second.slot(0, 250) == 'a'
+    with pytest.raises(ValueError, match='expiry cannot be changed'):
+        advance(first, 'dispatch', 10, 175, dispatch_until=350)

@@ -19,19 +19,22 @@ class Route:
     share: int = 0
     dispatch: str = ''
     lease_until: int = 0
+    dispatch_until: int = 0
 
     def __post_init__(self):
         if self.stable not in SLOTS or type(self.share) is not int or self.share not in SHARES:
             raise ValueError('invalid Pusher route slot or share')
-        if type(self.lease_until) is not int:
+        if type(self.lease_until) is not int or type(self.dispatch_until) is not int:
             raise ValueError('invalid Pusher route lease')
         if type(self.dispatch) is not str:
             raise ValueError('invalid Pusher route dispatch')
         if self.share == 0:
-            if self.dispatch or self.lease_until:
+            if self.dispatch or self.lease_until or self.dispatch_until:
                 raise ValueError('stable route must have no weighted dispatch or lease')
         elif not DISPATCH_ID.fullmatch(self.dispatch) or self.lease_until <= 0:
             raise ValueError('weighted route must identify a dispatch and lease deadline')
+        if self.dispatch_until and self.dispatch_until < self.lease_until:
+            raise ValueError('Pusher lease extends beyond its dispatch expiry')
 
     @property
     def candidate(self) -> str:
@@ -86,7 +89,7 @@ def plan_write(snapshot: RouteSnapshot, expected: Route, desired: Route) -> list
     ]
 
 
-def advance(expected: Route, dispatch: str, target_share: int, now: int) -> Route:
+def advance(expected: Route, dispatch: str, target_share: int, now: int, *, dispatch_until: int | None = None) -> Route:
     """Advance one reviewed stage or renew that stage's route lease."""
     if type(target_share) is not int or target_share not in SHARES[1:]:
         raise ValueError('target share is outside the reviewed Pusher stage plan')
@@ -94,7 +97,15 @@ def advance(expected: Route, dispatch: str, target_share: int, now: int) -> Rout
         raise ValueError('weighted route lease expired or is owned by another dispatch')
     if SHARES.index(target_share) - SHARES.index(expected.share) not in (0, 1):
         raise ValueError('Pusher route must advance by one stage')
-    return Route(expected.stable, target_share, dispatch, now + MAX_ROUTE_LEASE_SECONDS)
+    if expected.share and dispatch_until is not None and dispatch_until != expected.dispatch_until:
+        raise ValueError('Pusher dispatch expiry cannot be changed')
+    outer_expiry = expected.dispatch_until if dispatch_until is None else dispatch_until
+    lease_until = now + MAX_ROUTE_LEASE_SECONDS
+    if outer_expiry:
+        lease_until = min(lease_until, outer_expiry)
+    if lease_until <= now:
+        raise ValueError('Pusher dispatch expired')
+    return Route(expected.stable, target_share, dispatch, lease_until, outer_expiry)
 
 
 def finalize(expected: Route, dispatch: str, now: int) -> Route:
