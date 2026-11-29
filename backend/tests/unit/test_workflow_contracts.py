@@ -2300,6 +2300,8 @@ if args[:3] == ['container', 'images', 'describe']:
     ref = args[3]
     tag = ref.rsplit(':', 1)[-1]
     tags = json.load(open(os.environ['STUB_GIT_TAGS']))
+    if tag in tags and '--format=value(image_summary.digest)' in args:
+        print(os.environ.get('STUB_GCLOUD_DIGEST', 'sha256:' + 'e' * 64))
     sys.exit(0 if tag in tags else 1)
 if args[:2] == ['config', 'get-value']:
     print(os.environ.get('STUB_GCLOUD_PROJECT', '(unset)'))
@@ -2350,6 +2352,92 @@ def _run_step(run: str, env: dict[str, str], substitutions: dict[str, str], tmp_
                     key, value = line.split('=', 1)
                     outputs[key] = value
     return proc, outputs
+
+
+def _listen_digest_env(tmp_path, bin_dir, *, reference, source, label=None, **listen):
+    """A digest deploy: the registry answers only for ``reference`` and labels it ``label`` (default ``source``)."""
+    docker = bin_dir / 'docker'
+    docker.write_text(
+        '#!/bin/bash\n'
+        f'[[ "$1 $2 $3 $4" == "buildx imagetools inspect {reference}" ]] || exit 1\n'
+        f'echo {source if label is None else label}\n',
+        encoding='utf-8',
+    )
+    docker.chmod(0o755)
+    return (
+        {'PATH': f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+        | _listen_env(tmp_path, {source[:7]: source, source: source}, **listen)
+        | {'REQUESTED_TAG': '', 'REQUESTED_IMAGE_REFERENCE': reference}
+    )
+
+
+def test_listen_image_reference_admits_only_a_contained_listen_digest(tmp_path):
+    step = _workflow_run_step('gcp_backend_listen_helm.yml', 'Resolve backend-listen image tag')
+    assert step['env']['REQUESTED_IMAGE_REFERENCE'] == '${{ github.event.inputs.image_reference }}'
+    run = step['run']
+    bin_dir = _stub_bin(tmp_path)
+    digest = 'sha256:' + 'a' * 64
+    source = 'c' * 40
+    reference = f'gcr.io/test-project/backend@{digest}'
+    running = 'gcr.io/test-project/backend:abc1234'
+
+    case = tmp_path / 'admitted'
+    env = _listen_digest_env(case, bin_dir, reference=reference, source=source, image=running)
+    proc, outputs = _run_step(run, env, _LISTEN_SUBSTITUTIONS, case)
+    assert proc.returncode == 0, proc.stderr
+    # The digest is what Helm pins, the exporter follows it, and the index gate reads the image's commit.
+    assert outputs == {
+        'BACKEND_LISTEN_SOURCE_SHA': source,
+        'BACKEND_LISTEN_IMAGE_DIGEST': digest,
+        'neg_coverage_exporter_image_digest': digest,
+    }
+    assert f'Deploying image digest {reference} ' in proc.stdout
+
+    # No running release is needed: a digest deploy never reads the serving tag.
+    case = tmp_path / 'admitted-without-release'
+    env = _listen_digest_env(case, bin_dir, reference=reference, source=source, image='')
+    proc, outputs = _run_step(run, env, _LISTEN_SUBSTITUTIONS, case)
+    assert proc.returncode == 0, proc.stderr
+    assert outputs['BACKEND_LISTEN_IMAGE_DIGEST'] == digest
+
+    refused = {
+        'with-image-tag': ({'REQUESTED_TAG': source[:7]}, {}, 'mutually exclusive'),
+        'other-project': ({'REQUESTED_IMAGE_REFERENCE': f'gcr.io/other-project/backend@{digest}'}, {}, 'exactly'),
+        'other-image': ({'REQUESTED_IMAGE_REFERENCE': f'gcr.io/test-project/pusher@{digest}'}, {}, 'exactly'),
+        'tag-reference': ({'REQUESTED_IMAGE_REFERENCE': 'gcr.io/test-project/backend:abc1234'}, {}, 'exactly'),
+        'short-digest': ({'REQUESTED_IMAGE_REFERENCE': reference[:-1]}, {}, 'exactly'),
+        'trailing-text': ({'REQUESTED_IMAGE_REFERENCE': reference + ' x'}, {}, 'exactly'),
+        'unlabelled': ({}, {'label': ''}, 'cohort-aware commit'),
+        'short-label': ({}, {'label': source[:7]}, 'cohort-aware commit'),
+        'not-contained': ({}, {'ancestors': []}, 'cohort-aware commit'),
+    }
+    for name, (overrides, stub, message) in refused.items():
+        case = tmp_path / name
+        env = _listen_digest_env(case, bin_dir, reference=reference, source=source, image=running, **stub)
+        proc, outputs = _run_step(run, env | overrides, _LISTEN_SUBSTITUTIONS, case)
+        assert proc.returncode == 1, name
+        assert message in proc.stderr, name
+        assert outputs == {}, name
+
+    case = tmp_path / 'pre-cohort'
+    env = _listen_digest_env(case, bin_dir, reference=reference, source=source, image=running)
+    (case / 'cohort-commits.json').write_text(json.dumps([]), encoding='utf-8')
+    env |= {'STUB_GIT_COHORT_PATH_COMMITS': str(case / 'cohort-commits.json')}
+    proc, outputs = _run_step(run, env, _LISTEN_SUBSTITUTIONS, case)
+    assert proc.returncode == 1
+    assert 'cohort-aware commit' in proc.stderr
+    assert outputs == {}
+
+    # The exporter job takes the same digest and never a tag.
+    workflow = yaml.safe_load(
+        (BACKEND_DIR.parent / '.github/workflows/gcp_backend_listen_helm.yml').read_text(encoding='utf-8')
+    )
+    exporter = workflow['jobs']['deploy-neg-coverage-exporter']
+    assert 'neg_coverage_exporter_image_digest' in exporter['if']
+    deploy = exporter['steps'][-1]
+    assert deploy['env'] == {'IMAGE_DIGEST': '${{ needs.helm-upgrade.outputs.neg_coverage_exporter_image_digest }}'}
+    assert deploy['run'].count('--set-string "image.digest=${IMAGE_DIGEST}" --set-string image.tag= \\\n') == 2
+    assert 'image.tag=${' not in deploy['run']
 
 
 def _listen_env(tmp_path: Path, tags: dict, *, image='', ancestors=None):
@@ -2420,7 +2508,15 @@ def test_listen_deploy_tag_resolution_executes_against_stubbed_tools(tmp_path):
     assert proc.returncode == 0, proc.stderr
     assert outputs['BACKEND_LISTEN_IMAGE_TAG'] == 'ddddddd'
     assert outputs['BACKEND_LISTEN_SOURCE_SHA'] == 'd' * 40
-    assert outputs['neg_coverage_exporter_image_tag'] == 'ddddddd'
+    # The exporter is pinned by the digest the admitted tag resolves to.
+    assert outputs['neg_coverage_exporter_image_digest'] == 'sha256:' + 'e' * 64
+
+    case = tmp_path / 'explicit-tag-without-digest'
+    env |= {'STUB_GCLOUD_DIGEST': ''}
+    proc, outputs = _run_step(run, env, _LISTEN_SUBSTITUTIONS, case)
+    assert proc.returncode == 1
+    assert 'does not exist' in proc.stderr
+    assert 'neg_coverage_exporter_image_digest' not in outputs
 
     case = tmp_path / 'kept-digest'
     digest = 'sha256:' + 'a' * 64
