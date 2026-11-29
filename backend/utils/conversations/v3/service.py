@@ -1079,7 +1079,7 @@ async def _plan_projection(
     # Every row is sized with the commit codec before it is written (v3/size_check). A stretch with a row that
     # would not store is planned with main's estimate budget; a published row that fallback would cut is locked
     # at its stored extent first.
-    fallback = {}
+    fallback, effects, rows = {}, [], []
     for attempt in range(size_check.ATTEMPTS):
         last = attempt + 1 == size_check.ATTEMPTS
         cuts = set(), set()
