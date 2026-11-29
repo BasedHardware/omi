@@ -78,15 +78,15 @@ PINNED: dict[str, dict[str, str]] = {
         'notes-9': 'd150f39c05377979d9f7f42055f44b7abc9f1b548c06f12229d2e9482d25d135',
         'notes-10': 'f30e589568d4f2050e800e032e2edff2d9c9117d48a2138db22bd48721d37450',
         # The async notes runner changes scheduling while keeping the same prompt inputs and output schema.
-        # notes-11 digest refreshed in place: the v3 stage marker only records which notes lane ran,
-        # for the refusal log. It cannot change the model's output, so the version is not bumped and
-        # existing notes-11 checkpoints stay reusable.
         # SCA-4146 refreshes the digest for deadline classification only. Keep completed checkpoints reusable.
         # SCA-5535 refreshes it again for an import-path move in utils/llm/output_language.py (the pin moved
         # from config.episodes to config.output_language); prompt text and output are unchanged.
         # SCA-5535 PR4a drops an unused TYPE_CHECKING import of the deleted episode_evidence module from
         # utils/llm/conversation_processing.py; prompt text and output are unchanged.
-        'notes-11': '1c57fcc7a48ea28b9a5a888edf8140fd700c58bf26b17ec485bd59c90edcc4a8',
+        # SCA-5535 residue removal drops the unused episode_quality from utils/summary_quality.py; no notes
+        # code path called it, so prompt text and output are unchanged.
+        # SCA-5449 adds request-budget handling and notes-lane telemetry; neither changes generated output.
+        'notes-11': 'cedc08f39144015d081bf36b5bc8f1a10ebd2cf80d81315f7b0ed1b5c28699a1',
     },
     'l1': {'l1-1': '0ad51076315481003b05af2a90ce18797539846e35f4970680dff906c00b7d70'},
 }

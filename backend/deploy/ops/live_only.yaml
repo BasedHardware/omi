@@ -116,6 +116,7 @@ prod:
     BATCH_PIPELINE_RECOVERY_UID_ALLOWLIST: [backend, backend-integration, backend-sync, backend-sync-backfill]
     BATCH_PIPELINE_UID_ALLOWLIST: [backend, backend-integration, backend-sync, backend-sync-backfill]
     DEMAND_PROCESSING_UID_ALLOWLIST: [backend, backend-integration, backend-sync, backend-sync-backfill]
+    DREAM_AGENT_FULL_CONTEXT_UIDS: [backend-sync, backend-sync-backfill]
     DREAM_AGENT_UID_ALLOWLIST: [backend, backend-integration, backend-sync, backend-sync-backfill]
     FAIR_USE_EXEMPT_UIDS: [backend-sync, backend-sync-backfill]
     MEDIA_NOISE_MODE_SERVE_UID_SHA256S: [backend, backend-integration, backend-sync, backend-sync-backfill]

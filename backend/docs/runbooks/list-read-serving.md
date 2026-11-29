@@ -158,18 +158,30 @@ Controls:
 
 Rollout:
 
-1. Confirm the index is ready and every conversation writer serves the stamping
-   code (SCA-4236), then set `OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT=100`.
-2. Watch `omi_home_index_audit_rows_total`. Any `missing` or `false` row is a
-   writer that did not stamp, so the index would hide that row from Home. Stop
-   and fix the writer.
-3. After a clean day, add named owners, then ramp
-   `OMI_HOME_VISIBILITY_INDEX_PERCENT` through 1, 10, 50 and 100, one full lookback per
-   stage. Watch `omi_home_index_pages_total` and `omi_home_index_storage_rows_total`
-   by arm and branch, and `conversation_list_read` `home_branch`, `docs` and `rows`.
-   Indexed `recent` pages should read about one document per row.
-4. Roll back with `OMI_HOME_VISIBILITY_INDEX_ENABLED=false`. Keep the index,
-   the writer stamps and the stored cutoffs.
+1. Confirm the index is ready, every conversation writer serves the stamping
+   code (SCA-4236), and the released Home client qualifies for the negotiated
+   cursor. Keep `OMI_HOME_VISIBILITY_INDEX_OWNERS` empty and
+   `OMI_HOME_VISIBILITY_INDEX_PERCENT=0`.
+2. With explicit approval for the read-capped shadow, set
+   `OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT=100`. Watch
+   `omi_home_index_audit_rows_total`. Any `missing` or `false` row is a writer
+   that did not stamp, so the index would hide that row from Home. Stop and fix
+   the writer. Require a clean full day across legacy-served owners.
+3. The bit audit only checks legacy-served owners; it cannot validate an owner
+   admitted to the indexed branch. Separately compare ordered page IDs at the
+   same logical frontier, including cutoff-boundary and continuation pages.
+   Require zero confirmed mismatches before admitting any owner.
+4. Pipeline records the serving, audit, client and ordered-shadow evidence.
+   Require Margin GO under SCA-3891. Release may then add named owners and ramp
+   `OMI_HOME_VISIBILITY_INDEX_PERCENT` through 1, 10, 50 and 100, one full
+   lookback per stage. Watch `omi_home_index_pages_total` and
+   `omi_home_index_storage_rows_total` by arm and branch, plus
+   `conversation_list_read` `home_branch`, `docs` and `rows`. Indexed `recent`
+   pages should read about one document per row; also watch list latency,
+   truncation and 5xx.
+5. Roll back by removing the named owner and rolling the backend; the
+   `forbidden_env` entry removes any stale Cloud Run value. Keep the index,
+   writer stamps and stored cutoffs.
 
 The owner-level backfill (`scripts/backfill_home_visibility_index.py`) is no longer
 needed for admission. It remains available to repair bits a writer missed.

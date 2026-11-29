@@ -1,6 +1,7 @@
 """Closed, content-free fleet beacon contract. No customer storage or labels."""
 
 import json
+import math
 import re
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -57,7 +58,15 @@ def max_series() -> int:
     histograms = sum(len(item['buckets']) + 1 for item in spec['histograms'].values()) * axes
     # Upload includes unknown platform/channel, four outcomes, total + created.
     uploads = 2 * 4 * (len(spec['platforms']) + 1) * (len(spec['build_channels']) + 1)
-    return events + histograms + uploads + 2 * len(REASONS)
+    snapshot = spec['sync_backlog']
+    mobile_axes = len(snapshot['platforms']) * len(snapshot['build_channels'])
+    build_bands = len(snapshot['builds']) + 2  # older and unknown
+    amounts = mobile_axes * build_bands * sum(len(edges) + 1 for edges in snapshot['amounts'].values())
+    accepted = 2 * mobile_axes * build_bands  # total + created
+    ring = snapshot['ring']
+    ring_axes = mobile_axes * len(ring['drain_cohorts']) * len(ring['firmware_bands'])
+    ring_samples = sum(len(edges) + 1 for edges in ring['observations'].values()) + 2 * len(ring['pass_outcomes'])
+    return events + histograms + uploads + 2 * len(REASONS) + amounts + accepted + ring_axes * ring_samples
 
 
 def validate_summary(payload: Any, *, now: datetime | None = None) -> tuple[dict[str, Any], bool]:
@@ -94,6 +103,16 @@ def validate_summary(payload: Any, *, now: datetime | None = None) -> tuple[dict
         raise FleetValidationError('invalid_window')
     if (end - now).total_seconds() > 300:
         raise FleetValidationError('invalid_window')
+    if 'sync_backlog' in payload:
+        start_utc = start.astimezone(timezone.utc)
+        if start_utc != start_utc.replace(minute=0, second=0, microsecond=0):
+            raise FleetValidationError('invalid_window')
+        snapshot = payload['sync_backlog']
+        ring = snapshot.get('ring', {})
+        observations = [snapshot[key] for key in spec['sync_backlog']['amounts'] if key in snapshot]
+        observations.extend(ring[key] for key in spec['sync_backlog']['ring']['observations'] if key in ring)
+        if any(type(value) not in (int, float) or not math.isfinite(value) for value in observations):
+            raise FleetValidationError('invalid_schema')
     seen = set()
     total = 0
     clamped = False
