@@ -57,7 +57,6 @@ FIELDS = (
 )
 API = '/api/v1/provisioning/alert-rules'
 SONIOX_DAILY_HOURS_UID = 'omi-batch-soniox-daily-hours'
-APP_ALERT_RULES_API = '/apis/rules.alerting.grafana.app/v1beta1/namespaces/default/alertrules'
 CANARY_UIDS = ('omi-datasource-prometheus', 'omi-datasource-cloud-monitoring', 'omi-datasource-gmp')
 EXPRESSION_DATASOURCES = ('__expr__', '-100')
 
@@ -202,7 +201,6 @@ class Grafana:
         method: str = 'GET',
         *,
         editable: bool = False,
-        allow_not_found: bool = False,
     ):
         headers = {
             'Authorization': 'Bearer ' + self.token,
@@ -221,8 +219,6 @@ class Grafana:
             with urllib.request.build_opener(NoRedirect()).open(request, timeout=30) as response:
                 data = response.read(8_000_001)
         except urllib.error.HTTPError as exc:
-            if allow_not_found and exc.code == 404:
-                return None
             raise ValueError(f'Grafana {method} {path}: HTTP {exc.code}') from None
         except OSError:
             raise ValueError(f'Grafana {method} {path}: connection failed') from None
@@ -236,32 +232,6 @@ class Grafana:
     def rules(self) -> dict[str, dict]:
         payload = self.request(API)
         return {} if payload == [] else index_rules(payload)
-
-    def app_alert_rules(self) -> list[dict]:
-        payload = self.request(APP_ALERT_RULES_API + '?limit=1')
-        if not isinstance(payload, dict) or not isinstance(payload.get('items'), list):
-            raise ValueError('Grafana App Platform alert-rule API returned an invalid list')
-        return payload['items']
-
-    def app_alert_rule(self, uid: str) -> dict | None:
-        resource = self.request(
-            APP_ALERT_RULES_API + '/' + urllib.parse.quote(uid, safe=''),
-            allow_not_found=True,
-        )
-        if resource is None:
-            return None
-        metadata = resource.get('metadata') if isinstance(resource, dict) else None
-        if (
-            not isinstance(resource, dict)
-            or resource.get('kind') != 'AlertRule'
-            or not isinstance(metadata, dict)
-            or metadata.get('name') != uid
-            or not isinstance(metadata.get('resourceVersion'), str)
-            or not metadata['resourceVersion']
-            or not isinstance(resource.get('spec'), dict)
-        ):
-            raise ValueError(f'{uid}: Grafana App Platform returned an invalid alert resource')
-        return resource
 
 
 def drift(desired: dict[str, dict], live: dict[str, dict]) -> list[str]:
@@ -277,6 +247,45 @@ def drift(desired: dict[str, dict], live: dict[str, dict]) -> list[str]:
     for uid in sorted(live.keys() - desired.keys()):
         result.append(f'{uid}: live but uncommitted (retained)')
     return result
+
+
+def _rule_provenance(rule: dict) -> str:
+    provenance = rule.get('provenance', '')
+    if not isinstance(provenance, str):
+        raise ValueError('Grafana returned an invalid rule provenance')
+    return provenance
+
+
+def _rule_group(rule: dict) -> tuple[str, str]:
+    folder_uid, group_name = rule.get('folderUID'), rule.get('ruleGroup')
+    if not isinstance(folder_uid, str) or not folder_uid or not isinstance(group_name, str) or not group_name:
+        raise ValueError('Grafana returned an invalid alert rule group')
+    return folder_uid, group_name
+
+
+def _rule_matches(live: dict | None, expected: dict, provenance: str) -> bool:
+    return live is not None and comparable(live) == comparable(expected) and _rule_provenance(live) == provenance
+
+
+def _group_provenance(
+    live: dict[str, dict],
+    group: tuple[str, str],
+    *,
+    fallback: str,
+    exclude_uid: str | None = None,
+    uid: str = SONIOX_DAILY_HOURS_UID,
+) -> str:
+    values = {
+        _rule_provenance(rule)
+        for rule_uid, rule in live.items()
+        if rule_uid != exclude_uid and (rule.get('folderUID'), rule.get('ruleGroup')) == group
+    }
+    if len(values) > 1:
+        raise ValueError(f'{uid}: live rule group has mixed provenance')
+    value = next(iter(values), fallback)
+    if value not in ('', 'api'):
+        raise ValueError(f'{uid}: rule group belongs to another provisioner')
+    return value
 
 
 def probe_datasources(api: Grafana, rules: dict[str, dict]) -> list[str]:
@@ -341,140 +350,6 @@ def probe_datasources(api: Grafana, rules: dict[str, dict]) -> list[str]:
     return failures
 
 
-def _app_rule_semantics(resource: dict) -> dict:
-    """Drop only server-maintained metadata before comparing App Platform objects."""
-    result = copy.deepcopy(resource)
-    result.pop('status', None)
-    metadata = result.get('metadata')
-    if not isinstance(metadata, dict):
-        return result
-    for key in ('namespace', 'uid', 'resourceVersion', 'generation', 'creationTimestamp', 'managedFields'):
-        metadata.pop(key, None)
-    annotations = metadata.get('annotations')
-    if isinstance(annotations, dict):
-        for key in ('grafana.app/createdBy', 'grafana.app/updatedBy', 'grafana.app/updatedTimestamp'):
-            annotations.pop(key, None)
-    return result
-
-
-def _rule_group_interval(api: Grafana, rule: dict) -> str:
-    path = (
-        '/api/v1/provisioning/folder/'
-        + urllib.parse.quote(rule['folderUID'], safe='')
-        + '/rule-groups/'
-        + urllib.parse.quote(rule['ruleGroup'], safe='')
-    )
-    group = api.request(path)
-    interval = group.get('interval') if isinstance(group, dict) else None
-    if isinstance(interval, int) and not isinstance(interval, bool) and interval > 0:
-        return f'{interval}s'
-    if isinstance(interval, str) and interval.strip():
-        return interval.strip()
-    raise ValueError(f'{rule["ruleGroup"]}: could not read the Grafana rule-group interval')
-
-
-def _app_alert_resource(
-    rule: dict,
-    interval: str,
-    existing: dict | None = None,
-    *,
-    provenance: str = 'api',
-) -> dict:
-    metadata = {'name': rule['uid']}
-    annotations = {}
-    labels = {}
-    if existing is not None:
-        current_metadata = existing.get('metadata', {})
-        annotations = copy.deepcopy(current_metadata.get('annotations', {}))
-        labels = copy.deepcopy(current_metadata.get('labels', {}))
-        if not isinstance(annotations, dict) or not isinstance(labels, dict):
-            raise ValueError(f'{rule["uid"]}: malformed Grafana resource metadata')
-        for key in ('grafana.app/createdBy', 'grafana.app/updatedBy', 'grafana.app/updatedTimestamp'):
-            annotations.pop(key, None)
-        metadata['resourceVersion'] = current_metadata['resourceVersion']
-    annotations['grafana.app/folder'] = rule['folderUID']
-    if provenance == 'api':
-        annotations['grafana.com/provenance'] = 'api'
-    elif provenance == '':
-        annotations.pop('grafana.com/provenance', None)
-    else:
-        raise ValueError(f'{rule["uid"]}: rule belongs to another provisioner')
-    metadata['annotations'] = annotations
-    if labels:
-        metadata['labels'] = labels
-
-    expressions = {}
-    for query in rule.get('data') or []:
-        ref_id = query.get('refId')
-        if not isinstance(ref_id, str) or not ref_id or ref_id in expressions:
-            raise ValueError(f'{rule["uid"]}: invalid or duplicate expression reference')
-        expression = {}
-        if 'queryType' in query:
-            expression['queryType'] = query['queryType']
-        if 'datasourceUid' in query:
-            expression['datasourceUID'] = query['datasourceUid']
-        relative_range = query.get('relativeTimeRange')
-        if isinstance(relative_range, dict):
-            converted = {}
-            for side in ('from', 'to'):
-                value = relative_range.get(side)
-                if isinstance(value, int) and not isinstance(value, bool):
-                    converted[side] = f'{value}s'
-                elif isinstance(value, str) and value:
-                    converted[side] = value
-                else:
-                    raise ValueError(f'{rule["uid"]}: invalid expression time range')
-            expression['relativeTimeRange'] = converted
-        model = query.get('model')
-        if not isinstance(model, dict):
-            raise ValueError(f'{rule["uid"]}: expression model is missing')
-        expression['model'] = copy.deepcopy(model)
-        if ref_id == rule.get('condition'):
-            expression['source'] = True
-        expressions[ref_id] = expression
-    if not expressions or rule.get('condition') not in expressions:
-        raise ValueError(f'{rule["uid"]}: alert condition does not identify an expression')
-
-    spec = {
-        'title': rule['title'],
-        'trigger': {'interval': interval},
-        'expressions': expressions,
-    }
-    for source, target in (
-        ('for', 'for'),
-        ('keep_firing_for', 'keepFiringFor'),
-        ('noDataState', 'noDataState'),
-        ('execErrState', 'execErrState'),
-        ('isPaused', 'paused'),
-        ('labels', 'labels'),
-        ('annotations', 'annotations'),
-    ):
-        if source in rule and rule[source] is not None:
-            spec[target] = copy.deepcopy(rule[source])
-    notification = rule.get('notification_settings')
-    if isinstance(notification, dict):
-        settings = {'type': 'SimplifiedRouting'}
-        for source, target in (
-            ('receiver', 'receiver'),
-            ('group_by', 'groupBy'),
-            ('group_wait', 'groupWait'),
-            ('group_interval', 'groupInterval'),
-            ('repeat_interval', 'repeatInterval'),
-            ('mute_time_intervals', 'muteTimeIntervals'),
-            ('active_time_intervals', 'activeTimeIntervals'),
-        ):
-            if source in notification:
-                settings[target] = copy.deepcopy(notification[source])
-        spec['notificationSettings'] = settings
-
-    return {
-        'apiVersion': 'rules.alerting.grafana.app/v1beta1',
-        'kind': 'AlertRule',
-        'metadata': metadata,
-        'spec': spec,
-    }
-
-
 def _write_soniox_snapshot(path: Path, snapshot: dict) -> None:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, 'w') as handle:
@@ -500,37 +375,28 @@ def prepare_soniox_alert(
     if not isinstance(rule, dict):
         raise ValueError(f'{uid}: committed alert is missing')
 
-    # Check the versioned API before saving a rollback artifact. Release must
-    # separately confirm unified alert-rule storage: legacy storage can ignore
-    # resourceVersion even when this API endpoint is present.
-    api.app_alert_rules()
+    # Production uses Grafana's legacy provisioning API. Capture and later
+    # verify the same representation the provisioner writes.
     legacy_live = api.rules()
-    previous = api.app_alert_rule(uid)
-    if (uid in legacy_live) != (previous is not None):
-        raise ValueError(f'{uid}: legacy and versioned Grafana APIs disagree; refusing to prepare')
+    previous = legacy_live.get(uid)
     if previous is not None:
-        previous_annotations = previous['metadata'].get('annotations', {})
-        if previous_annotations.get('grafana.app/folder') != rule['folderUID']:
+        if previous.get('folderUID') != rule['folderUID']:
             raise ValueError(f'{uid}: existing rule is in a different folder')
-        trigger = previous.get('spec', {}).get('trigger')
-        interval = trigger.get('interval') if isinstance(trigger, dict) else None
-        if not isinstance(interval, str) or not interval:
-            raise ValueError(f'{uid}: existing rule has no evaluation interval')
+        previous_provenance = _rule_provenance(previous)
+        if previous_provenance not in ('', 'api'):
+            raise ValueError(f'{uid}: rule belongs to another provisioner')
+        _group_provenance(
+            legacy_live,
+            _rule_group(previous),
+            fallback=previous_provenance,
+        )
     else:
-        interval = _rule_group_interval(api, rule)
+        previous_provenance = 'api'
 
-    group = (rule['folderUID'], rule['ruleGroup'])
-    group_provenance = None
-    for live_rule in legacy_live.values():
-        if (live_rule.get('folderUID'), live_rule.get('ruleGroup')) != group:
-            continue
-        current_provenance = live_rule.get('provenance', '')
-        if current_provenance not in ('', 'api'):
-            raise ValueError(f'{uid}: rule group belongs to another provisioner')
-        if group_provenance is not None and current_provenance != group_provenance:
-            raise ValueError(f'{uid}: live rule group has mixed provenance')
-        group_provenance = current_provenance
-    target_provenance = group_provenance if group_provenance is not None else 'api'
+    group = _rule_group(rule)
+    target_provenance = _group_provenance(legacy_live, group, fallback=previous_provenance)
+    if previous is not None and target_provenance != previous_provenance:
+        raise ValueError(f'{uid}: moving a rule across provenance boundaries requires separate migration')
 
     # Reuse the same receiver, folder, provenance, and canary gates as the
     # existing provisioner before producing an artifact for a production run.
@@ -559,20 +425,19 @@ def prepare_soniox_alert(
         if failures:
             raise ValueError('\n'.join(failures))
 
-    desired_resource = _app_alert_resource(rule, interval, previous, provenance=target_provenance)
     _write_soniox_snapshot(
         backup,
         {
-            'schema_version': 2,
+            'schema_version': 3,
             'source_sha': source_sha,
             'source_run_id': source_run_id,
-            'rules': [legacy_live[uid]] if uid in legacy_live else [],
+            'rules': [previous] if previous is not None else [],
             'created_uids': [] if previous is not None else [uid],
             'soniox_alert_rollback': {
                 'uid': uid,
                 'desired': definition(rule),
-                'previous_resource': previous,
-                'desired_resource': desired_resource,
+                'previous_rule': previous,
+                'desired_provenance': target_provenance,
             },
         },
     )
@@ -583,28 +448,39 @@ def apply_soniox_snapshot(api: Grafana, snapshot: dict, expected_desired: dict) 
     uid = rollback['uid']
     if definition(expected_desired) != rollback['desired']:
         raise ValueError('committed Soniox definition differs from the uploaded pre-apply snapshot')
-    previous = rollback['previous_resource']
-    desired = copy.deepcopy(rollback['desired_resource'])
-    current = api.app_alert_rule(uid)
-    path = APP_ALERT_RULES_API + '/' + urllib.parse.quote(uid, safe='')
+    previous = rollback['previous_rule']
+    provenance = rollback['desired_provenance']
+    if provenance not in ('', 'api'):
+        raise ValueError(f'{uid}: snapshot has unsupported rule provenance')
+    live = api.rules()
+    current = live.get(uid)
     if previous is None:
         if current is not None:
             raise ValueError('live Soniox rule changed since the pre-apply snapshot; refusing to create')
-        api.request(APP_ALERT_RULES_API, desired, 'POST')
     else:
-        captured_version = previous['metadata']['resourceVersion']
-        if (
-            current is None
-            or current['metadata']['resourceVersion'] != captured_version
-            or _app_rule_semantics(current) != _app_rule_semantics(previous)
-        ):
+        previous_provenance = _rule_provenance(previous)
+        if not _rule_matches(current, previous, previous_provenance):
             raise ValueError('live Soniox rule changed since the pre-apply snapshot; refusing to update')
-        desired['metadata']['resourceVersion'] = captured_version
-        api.request(path, desired, 'PUT')
+        _group_provenance(
+            live,
+            _rule_group(previous),
+            fallback=previous_provenance,
+        )
+        if _rule_group(previous) == _rule_group(expected_desired) and previous_provenance != provenance:
+            raise ValueError('live Soniox rule provenance differs from the uploaded snapshot')
 
-    applied = api.app_alert_rule(uid)
-    if applied is None or _app_rule_semantics(applied) != _app_rule_semantics(rollback['desired_resource']):
-        raise ValueError('Soniox alert read-back differs from the requested versioned resource')
+    group = _rule_group(expected_desired)
+    if _group_provenance(live, group, fallback=provenance, exclude_uid=uid) != provenance:
+        raise ValueError('live Soniox rule-group provenance changed since the pre-apply snapshot')
+
+    path = API + '/' + urllib.parse.quote(uid, safe='') if previous is not None else API
+    api.request(
+        path, definition(expected_desired), 'PUT' if previous is not None else 'POST', editable=provenance == ''
+    )
+
+    applied = api.rules().get(uid)
+    if not _rule_matches(applied, expected_desired, provenance):
+        raise ValueError('Soniox alert read-back differs from the requested legacy rule')
 
 
 def load_soniox_snapshot(path: Path, expected_sha: str, expected_run_id: str) -> dict:
@@ -616,16 +492,41 @@ def load_soniox_snapshot(path: Path, expected_sha: str, expected_run_id: str) ->
     rollback = snapshot.get('soniox_alert_rollback') if isinstance(snapshot, dict) else None
     if (
         not isinstance(snapshot, dict)
-        or snapshot.get('schema_version') != 2
+        or snapshot.get('schema_version') != 3
         or snapshot.get('source_sha') != expected_sha
         or str(snapshot.get('source_run_id')) != expected_run_id
         or not isinstance(rollback, dict)
         or rollback.get('uid') != SONIOX_DAILY_HOURS_UID
         or not isinstance(rollback.get('desired'), dict)
-        or not isinstance(rollback.get('desired_resource'), dict)
-        or (rollback.get('previous_resource') is not None and not isinstance(rollback.get('previous_resource'), dict))
+        or rollback['desired'].get('uid') != SONIOX_DAILY_HOURS_UID
+        or rollback.get('desired_provenance') not in ('', 'api')
+        or 'previous_rule' not in rollback
+        or (rollback.get('previous_rule') is not None and not isinstance(rollback.get('previous_rule'), dict))
     ):
         raise ValueError('Soniox snapshot does not match this source run or supported schema')
+    previous = rollback['previous_rule']
+    rules = snapshot.get('rules')
+    created_uids = snapshot.get('created_uids')
+    if (
+        not isinstance(rules, list)
+        or any(not isinstance(rule, dict) for rule in rules)
+        or len(rules) > 1
+        or not isinstance(created_uids, list)
+        or any(not isinstance(uid, str) for uid in created_uids)
+        or created_uids != ([] if previous is not None else [SONIOX_DAILY_HOURS_UID])
+    ):
+        raise ValueError('Soniox snapshot contains an invalid legacy preimage')
+    captured = [rule for rule in rules if rule.get('uid') == SONIOX_DAILY_HOURS_UID]
+    if captured != rules or captured != ([] if previous is None else [previous]):
+        raise ValueError('Soniox snapshot legacy preimage does not match its inverse')
+    if previous is not None:
+        if _rule_provenance(previous) not in ('', 'api'):
+            raise ValueError('Soniox snapshot contains unsupported preimage provenance')
+        if (
+            _rule_group(previous) == _rule_group(rollback['desired'])
+            and _rule_provenance(previous) != rollback['desired_provenance']
+        ):
+            raise ValueError('Soniox snapshot changes provenance within the same rule group')
     return snapshot
 
 
@@ -640,7 +541,7 @@ def reconcile(
     canary_rules: dict[str, dict] | None = None,
 ) -> list[str]:
     if soniox_alert_only and backup is not None:
-        raise ValueError('Soniox writes require prepare, artifact upload, and versioned apply steps')
+        raise ValueError('Soniox writes require prepare, artifact upload, and single-rule apply steps')
     live = api.rules()
     # The Redis phone cutover has its own approval and readback scope.
     bulk_desired = {uid: rule for uid, rule in desired.items() if uid != REDIS_PAGER_UID}
@@ -842,16 +743,15 @@ def main() -> int:
                     source_sha=args.source_sha,
                     source_run_id=args.source_run_id,
                 )
-                print('Prepared the version-bound Soniox alert preimage; no Grafana write occurred')
+                print('Prepared the legacy Soniox alert preimage; no Grafana write occurred')
             else:
                 snapshot = load_soniox_snapshot(args.backup_file, args.source_sha, args.source_run_id)
                 print(
-                    'WARNING: Grafana resourceVersion preconditions are advisory on legacy alert-rule '
-                    'storage; the pre-write drift check and post-write read-back do not close the '
-                    'concurrent-edit window.'
+                    'WARNING: legacy Grafana provisioning writes are unconditional; the immediate '
+                    'pre-write drift check and read-back do not close the concurrent-edit window.'
                 )
                 apply_soniox_snapshot(api, snapshot, rules[SONIOX_DAILY_HOURS_UID])
-                print('Applied and verified the Soniox alert with its captured resource version')
+                print('Applied and verified the Soniox alert through the legacy provisioning API')
             return 0
         if (
             args.soniox_alert_only
