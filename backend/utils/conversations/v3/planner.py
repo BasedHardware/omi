@@ -7,8 +7,10 @@ from utils.conversations.v3 import policy, visibility
 from utils.conversations.v3.outline import SILENCE, playback_origin, sitdown as is_sitdown
 from utils.conversations.v3.word_floor import text_word_count
 
+import base64
 import json
 import logging
+import random
 import zlib
 
 from collections.abc import Iterator
@@ -19,6 +21,7 @@ from difflib import SequenceMatcher
 from itertools import groupby
 from typing import Any
 from utils.conversations.final_pass_split import unsplit_lines
+from utils.conversations.speaker_grouping_storage import FIELD as GROUPING_SIDECAR, protect_segments
 
 CAP = timedelta(hours=2)
 TRANSCRIPT_BUDGET = 900 * 1024
@@ -28,28 +31,29 @@ logger = logging.getLogger(__name__)
 def _encoded_transcript_bytes(lines):
     """Length of the inline ``transcript_segments`` field the derived-row writer stores for these lines.
 
-    Mirrors ``database.conversations._prepare_conversation_for_write``: ``protect_segments`` moves speaker
-    provenance into encrypted sidecars (incompressible), ``_protect_json_value`` zlib-compresses the JSON,
-    and enhanced protection hex-encodes it and AES-GCM encrypts it to base64(nonce 12 + ciphertext + tag 16).
-    Encrypted lengths do not depend on the key, so a fixed probe uid measures them. The level is known
-    only in ``build``, so this measures enhanced, the larger encoding. Canonicalization only trims text.
+    Mirrors ``database.conversations._prepare_conversation_for_write``: the real ``protect_segments`` (on a
+    deep copy) moves speaker provenance into encrypted sidecars, ``_protect_json_value`` zlib-compresses the
+    JSON, and enhanced protection hex-encodes it and AES-GCM encrypts it: base64(nonce 12 + ciphertext +
+    tag 16). The level is known only in ``build``, so this always measures enhanced, the larger encoding.
+    Sidecar ciphertext is random, so it is replaced by same-length seeded filler: the measure stays
+    deterministic (a cut never moves between passes) and within a few bytes of a real encode.
     """
     if not lines:
         return 0
-    from utils.conversations.speaker_grouping_storage import protect_segments
-
     start = lines[0]['start']
-    segments = [
-        {
-            **line['segment'],
-            'start': (line['start'] - start).total_seconds(),
-            'end': (line['end'] - start).total_seconds(),
-        }
-        for line in lines
-    ]
+    segments = []
+    for line in lines:
+        segment = deepcopy(line['segment'])
+        segment.update(start=(line['start'] - start).total_seconds(), end=(line['end'] - start).total_seconds())
+        segments.append(segment)
     protect_segments(segments, 'v3-transcript-size-probe', report=False)
+    for segment in segments:
+        sidecar = segment.get(GROUPING_SIDECAR)
+        if isinstance(sidecar, str):
+            filler = random.Random(f"{segment.get('id')}:{len(sidecar)}").randbytes(len(sidecar))
+            segment[GROUPING_SIDECAR] = base64.b64encode(filler).decode()[: len(sidecar)]
     compressed = len(zlib.compress(json.dumps(segments).encode('utf-8')))
-    return 4 * -(-(12 + 2 * compressed + 16) // 3)
+    return 4 * -(-(2 * compressed + 28) // 3)
 
 
 def _oversize(lines):
@@ -77,6 +81,8 @@ def _size_cut(sizes, offset, cut):
     Encoded size grows almost linearly with raw JSON, so the search starts at the proportional guess and
     gallops outward before bisecting: a handful of encodes, not one per line.
     """
+    if cut - offset == 1:
+        return cut
     whole = sizes(offset, cut)
     if whole < TRANSCRIPT_BUDGET:
         return cut

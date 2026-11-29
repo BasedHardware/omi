@@ -10,6 +10,7 @@ import zlib
 import pytest
 
 from database import conversations as conversations_db
+from utils.conversations.speaker_grouping_storage import FIELD as GROUPING_SIDECAR, protect_segments
 from utils.conversations.v3 import outline, planner
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
 
@@ -879,13 +880,23 @@ def test_normal_long_speech_is_not_cut_by_the_size_cap(monkeypatch, cohesion):
 
 def test_size_cap_measures_the_writer_encoding():
     """The measure is the writer's enhanced field (sidecars included), so it bounds both protection levels."""
-    source = recording(segments=dinner_segments(lines=200, minutes=20))
-    (window,) = planner.windows(outline.stretches([source], NOW + timedelta(hours=1)), [[entry()]])
+    source = recording(segments=dinner_segments())
+    (window,) = planner.windows(outline.stretches([source], NOW + timedelta(hours=2)), [[entry()]])
     row = planner.build('u', window, {'r': source})
+    protected = deepcopy(row['transcript_segments'])
+    protect_segments(protected, 'u')
+    # The fixture exercises the trap: provenance leaves the segments for an incompressible encrypted sidecar.
+    assert not any('provider_speaker' in s for s in protected)
+    assert sum(len(s.get(GROUPING_SIDECAR) or '') for s in protected) > 10_000
     measured = planner._encoded_transcript_bytes(window['lines'])  # pyright: ignore[reportPrivateUsage]
-    # Random nonces inside the sidecars move the compressed length by a few bytes.
-    assert abs(stored_field_bytes(row, 'enhanced') - measured) <= measured // 200
+    assert measured == planner._encoded_transcript_bytes(window['lines'])  # pyright: ignore[reportPrivateUsage]
+    real = len(conversations_db._protect_json_value(protected, 'u', 'enhanced'))  # pyright: ignore[reportPrivateUsage]
+    assert abs(real - measured) <= measured // 100
+    assert abs(stored_field_bytes(row, 'enhanced') - measured) <= measured // 100
     assert stored_field_bytes(row, 'standard') < measured // 2
+    # Compressing the segments as the planner sees them would under-predict the stored field.
+    naive = len(zlib.compress(json.dumps(row['transcript_segments']).encode()))
+    assert 4 * -(-(2 * naive + 28) // 3) < real * 0.9
 
 
 @pytest.mark.parametrize('level', ['standard', 'enhanced'])
@@ -916,6 +927,19 @@ def test_oversized_speech_splits_before_the_stored_field_passes_the_limit(monkey
         assert (
             planner._encoded_transcript_bytes(window['lines']) > planner.TRANSCRIPT_BUDGET * 0.95
         )  # pyright: ignore[reportPrivateUsage]
+
+
+def test_one_oversized_line_before_the_two_hour_cut_stays_atomic(monkeypatch):
+    rng = random.Random(1)
+    huge = base64.b64encode(rng.randbytes(600 * 1024)).decode()
+    segments = [
+        {'id': 'big', 'text': huge, 'start': 0, 'end': 10},
+        {'id': 'a', 'text': 'one long turn past the two-hour mark', 'start': 15, 'end': 7215},
+    ]
+    source = recording(segments=segments)
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
+    planned = planner.windows(outline.stretches([source], NOW + timedelta(hours=3)), [[entry()]])
+    assert [[line['segment']['id'] for line in window['lines']] for window in planned] == [['big'], ['a']]
 
 
 def test_finish_stamp_follows_the_cut_to_its_card_once():
