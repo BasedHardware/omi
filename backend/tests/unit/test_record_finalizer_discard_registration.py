@@ -299,8 +299,6 @@ async def test_concurrent_restore_before_fanout_retries_and_retains_obligation(h
             return False
         if function is finalizer.complete_explicit:
             return None
-        if function is finalizer._episode_after_finalization:
-            return None
         if function is finalizer.lifecycle_service.complete_finalization_fanout:
             calls.append(function)
             return True

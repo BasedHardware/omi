@@ -6,7 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Body
 
 from models.boundary_evidence import BoundarySignal
-from utils.episodes import boundary_store
+from utils.boundary_evidence import boundary_store
 from utils.executors import db_executor, run_blocking
 from utils.other.endpoints import get_current_user_uid, with_rate_limit
 

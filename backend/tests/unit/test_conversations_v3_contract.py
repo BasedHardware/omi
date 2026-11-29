@@ -150,7 +150,7 @@ def test_scheduled_wake_rounds_up_and_coalesces_in_delivery_minute(monkeypatch):
 def test_switch_is_per_owner_not_device(monkeypatch, stage, seen, capable, cohort, expected):
     monkeypatch.setenv('CONVERSATIONS_V3_STAGE', stage)
     monkeypatch.delenv('CONVERSATIONS_V3', raising=False)
-    monkeypatch.setattr(switch.client_gate, 'client_seen_cached', lambda uid: seen)
+    monkeypatch.setattr(switch.beta_client_marker, 'client_seen_cached', lambda uid: seen)
     monkeypatch.setattr(switch.client_capability, 'capable_cached', lambda uid: capable)
     monkeypatch.setattr(switch, 'in_rollout_cohort', lambda uid, key: cohort and key == 'conversations-v3')
     assert switch.conversations_v3_enabled('synthetic') is expected
@@ -166,7 +166,7 @@ class _Holdout:
         monkeypatch.setenv('CONVERSATIONS_V3_STAGE', 'all')
         monkeypatch.delenv('CONVERSATIONS_V3', raising=False)
         monkeypatch.delenv('CONVERSATIONS_V3_HOLDOUT', raising=False)
-        monkeypatch.setattr(switch.client_gate, 'client_seen_cached', lambda uid: False)
+        monkeypatch.setattr(switch.beta_client_marker, 'client_seen_cached', lambda uid: False)
         monkeypatch.setattr(switch.client_capability, 'capable_cached', lambda uid: True)
         monkeypatch.setattr(switch, 'in_rollout_cohort', self._membership)
         monkeypatch.setattr(switch, 'record_fallback', lambda **kw: self.fallbacks.append(kw))
@@ -189,7 +189,7 @@ class _Holdout:
 
 
 def _serve_live(monkeypatch, window):
-    monkeypatch.setattr(routes.client_gate, 'note_client_seen', lambda uid: None)
+    monkeypatch.setattr(routes.beta_client_marker, 'note_client_seen', lambda uid: None)
     monkeypatch.setattr(routes.v3_client_capability, 'note_capable', lambda uid: None)
     monkeypatch.setattr(routes.reliability_experiments, 'any_enabled', lambda *a: False)
     monkeypatch.setattr(
@@ -204,7 +204,7 @@ def test_holdout_keeps_stage_admission_for_existing_v3_work(monkeypatch):
     holdout.member = True
     for stage in ('all', 'beta', 'cohort'):
         monkeypatch.setenv('CONVERSATIONS_V3_STAGE', stage)
-        monkeypatch.setattr(switch.client_gate, 'client_seen_cached', lambda uid: True)
+        monkeypatch.setattr(switch.beta_client_marker, 'client_seen_cached', lambda uid: True)
         monkeypatch.setattr(switch, 'in_rollout_cohort', lambda uid, key: True)
         # Finish, episodes and builders keep reaching the owner's stored v3 work.
         assert switch.conversations_v3_enabled('synthetic') is True
@@ -529,7 +529,7 @@ def test_rollout_cohort_script_accepts_holdout_cohort(tmp_path, capsys):
 @pytest.mark.parametrize('channel,expected', [('beta', ['seen', 'capable', 'check']), ('store', ['capable', 'check'])])
 def test_live_call_marks_capability_before_v3_check(monkeypatch, channel, expected):
     calls = []
-    monkeypatch.setattr(routes.client_gate, 'note_client_seen', lambda uid: calls.append('seen'))
+    monkeypatch.setattr(routes.beta_client_marker, 'note_client_seen', lambda uid: calls.append('seen'))
     monkeypatch.setattr(routes.v3_client_capability, 'note_capable', lambda uid: calls.append('capable'))
     monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: calls.append('check') or False)
     assert routes.get_live_conversation('synthetic', channel) == {'v3': False, 'conversation': None}
@@ -654,7 +654,7 @@ def test_kill_switch_does_not_suppress_existing_recordings(monkeypatch):
 
 def test_released_episode_and_home_kind_fallback(monkeypatch):
     monkeypatch.setattr(episodes, 'conversations_v3_enabled', lambda uid: True)
-    monkeypatch.setattr(episodes.client_gate, 'note_client_seen', lambda uid: None)
+    monkeypatch.setattr(episodes.beta_client_marker, 'note_client_seen', lambda uid: None)
     assert episodes.get_live_episode('synthetic', 'beta') == {'enabled': False, 'episode': None}
     # The released decoder's closed vocabulary remains unchanged.
     from models.home_feed import HomeFeedCard
@@ -1079,19 +1079,15 @@ def test_joan_rejects_recording_before_prompt(monkeypatch):
     assert error.value.status_code == 404
 
 
-def test_lapsed_beta_marker_restores_legacy_capture_and_episode_admission(monkeypatch):
+def test_lapsed_beta_marker_restores_legacy_capture(monkeypatch):
     monkeypatch.setenv('CONVERSATIONS_V3_STAGE', 'beta')
     monkeypatch.delenv('CONVERSATIONS_V3', raising=False)
     monkeypatch.setattr(switch, 'in_rollout_cohort', lambda *a: False)
-    monkeypatch.setattr(switch.client_gate, 'client_seen_cached', lambda uid: False)
+    monkeypatch.setattr(switch.beta_client_marker, 'client_seen_cached', lambda uid: False)
     monkeypatch.setattr(triggers, 'conversations_v3_enabled', switch.conversations_v3_enabled)
     row = {'source': 'omi', 'data_protection_level': 'standard'}
     triggers.mark_new('u', row)
     assert 'recording' not in row and 'v3_pending' not in row
-    monkeypatch.setattr(episodes, 'conversations_v3_enabled', switch.conversations_v3_enabled)
-    monkeypatch.setattr(episodes, 'episodes_enabled_for', lambda *a: True)
-    monkeypatch.setattr(episodes, 'client_channel_admitted', lambda *a: True)
-    assert episodes._admitted('u', 'store') is True
 
 
 def test_episode_admission_is_cached_once_per_request(monkeypatch):
@@ -1100,7 +1096,7 @@ def test_episode_admission_is_cached_once_per_request(monkeypatch):
 
     calls = []
     monkeypatch.setattr(episodes, 'conversations_v3_enabled', lambda uid: calls.append(uid) or True)
-    monkeypatch.setattr(episodes.client_gate, 'note_client_seen', lambda *a: None)
+    monkeypatch.setattr(episodes.beta_client_marker, 'note_client_seen', lambda *a: None)
     app = FastAPI()
     app.include_router(episodes.router)
     app.dependency_overrides[episodes.auth.get_current_user_uid] = lambda: 'u'

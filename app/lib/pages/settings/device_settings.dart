@@ -746,6 +746,7 @@ extension _DeviceLiveSections on _DeviceSettingsState {
                           onDeviceSeconds: local.onDeviceSeconds,
                           phoneQueueSeconds: local.onPhoneSeconds,
                           catchUpSeconds: catchUp?.seconds,
+                          checkingSeconds: catchUp?.checkingSeconds ?? 0,
                           // Uploads need only a connection; that is the one thing it can wait on.
                           catchUpCaption: online ? l10n.deviceCatchUpOnItsWay : l10n.deviceCatchUpWhenOnline,
                           onOpenCatchUp: () => routeToPage(context, OnTheWayPage(pendingWork: _pendingWork)),

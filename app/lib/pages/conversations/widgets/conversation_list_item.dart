@@ -24,6 +24,8 @@ import 'package:omi/pages/conversations/home/home_model.dart' show conversationS
 import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/conversations/home/home_swipe_delete.dart';
 import 'package:omi/pages/conversations/widgets/conversation_state_tile.dart';
+import 'package:omi/pages/conversations/widgets/live_running_length.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/pages/on_device/on_device_provenance_section.dart';
 import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/pages/held_audio/held_audio_views.dart';
@@ -746,15 +748,23 @@ class _ConversationListItemState extends State<ConversationListItem> {
       ConversationTileState.live => Builder(
           key: const ValueKey('conversation_row_status_live'),
           builder: (context) {
-            final duration = _getConversationDuration(context);
-            // Keyed like the meta row's live length: the row's one live length, found the same way.
-            // An untitled live row already reads "Listening" as its title: the line under it says Live.
-            if (awaitsLiveTitle(widget.conversation, title: widget.conversation.structured.title.decodeString)) {
-              return Text([l10n.live, if (duration.isNotEmpty) duration].join(' · '),
+            Widget line(BuildContext context, String duration) {
+              // Keyed like the meta row's live length: the row's one live length, found the same way.
+              // An untitled live row already reads "Listening" as its title: the line under it says Live.
+              if (awaitsLiveTitle(widget.conversation, title: widget.conversation.structured.title.decodeString)) {
+                return Text([l10n.live, if (duration.isNotEmpty) duration].join(' · '),
+                    key: const Key('conversation_row_live_length'), style: style, maxLines: 1);
+              }
+              return Text(duration.isEmpty ? l10n.listening : l10n.listeningWithDuration(duration),
                   key: const Key('conversation_row_live_length'), style: style, maxLines: 1);
             }
-            return Text(duration.isEmpty ? l10n.listening : l10n.listeningWithDuration(duration),
-                key: const Key('conversation_row_live_length'), style: style, maxLines: 1);
+
+            // The experimental layout keeps the live duration ticking while the row stays mounted.
+            final startedAt = widget.conversation.startedAt;
+            if (ExperimentalDesign.of(context) && startedAt != null) {
+              return LiveRunningLength(startedAt: startedAt, builder: line);
+            }
+            return line(context, _getConversationDuration(context));
           }),
       // Past its deadline a step stops claiming all is well (HomeDeadlines).
       ConversationTileState.transcribing ||

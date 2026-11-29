@@ -4,6 +4,7 @@ import 'package:flutter/semantics.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/pages/conversations/home/home_model.dart' show homeTileState;
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/conversations/early_title.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -21,6 +22,14 @@ class ConversationStateTile extends StatefulWidget {
   final ServerConversation conversation;
 
   static const double extent = 36;
+
+  static double extentOf(BuildContext context) => ExperimentalDesign.of(context) ? 44 : extent;
+
+  static BoxDecoration decorationOf(BuildContext context) => BoxDecoration(
+        color: OmiColors.surface2,
+        borderRadius: OmiRadius.mdAll,
+        border: ExperimentalDesign.of(context) ? Border.all(color: OmiColors.border, width: 0.5) : null,
+      );
 
   /// Reliability experiment `early_title_icon`: whether a row still in the pipeline already shows its
   /// emoji, because the server has fixed its title and emoji ([titledBeforeSummary]); the row's status
@@ -72,15 +81,20 @@ class _ConversationStateTileState extends State<ConversationStateTile> {
           Text(
             conversation.structured.getEmoji(),
             key: const Key('conversation_tile_emoji'),
-            style: OmiType.title3.copyWith(fontWeight: FontWeight.w500),
+            style: OmiType.title3.copyWith(
+              fontSize: ExperimentalDesign.of(context) ? 24 : null,
+              fontWeight: FontWeight.w500,
+              height: ExperimentalDesign.of(context) ? 1 : null,
+              leadingDistribution: ExperimentalDesign.of(context) ? TextLeadingDistribution.even : null,
+            ),
           ),
           null,
         ),
     };
     final tile = Container(
-      width: ConversationStateTile.extent,
-      height: ConversationStateTile.extent,
-      decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.mdAll),
+      width: ConversationStateTile.extentOf(context),
+      height: ConversationStateTile.extentOf(context),
+      decoration: ConversationStateTile.decorationOf(context),
       alignment: Alignment.center,
       child: OmiCrossFade(
         alignment: Alignment.center,

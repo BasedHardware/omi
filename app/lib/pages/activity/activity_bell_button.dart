@@ -25,7 +25,10 @@ import 'package:omi/widgets/header_circle_button.dart';
 /// and that Activity has not shown yet, and, for as long as any is there, a recording kept only on
 /// this phone (it may be the only copy of the audio, so seeing it once is not enough).
 class ActivityBellButton extends StatelessWidget {
-  const ActivityBellButton({super.key, this.seen, this.pendingWork, this.captureMonitor});
+  const ActivityBellButton({super.key, this.seen, this.pendingWork, this.captureMonitor, this.fillColor});
+
+  /// The circle's colour; the header's default when null.
+  final Color? fillColor;
 
   final ActivitySeen? seen;
 
@@ -62,6 +65,7 @@ class ActivityBellButton extends StatelessWidget {
         final hasNew = (state.hasNew.value && state.describesCurrentOwner) || attention;
         final button = HeaderCircleButton(
           key: const ValueKey('home_activity_button'),
+          color: fillColor,
           semanticLabel: hasNew
               ? (attention ? context.l10n.activityAttentionSemantics : context.l10n.activityNewSemantics)
               : context.l10n.activity,

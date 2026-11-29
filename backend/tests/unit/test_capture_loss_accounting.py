@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from utils.observability import capture_loss as metrics
+from utils.other.from_segments_timing import mark_from_segments_persisted
 
 START = datetime(2026, 10, 7, tzinfo=timezone.utc)
 
@@ -104,6 +105,7 @@ def persistence_hook(record, settlements=None, *, historical=False, v3_backfille
         type_ignores=[],
     )
     namespace = {
+        'mark_from_segments_persisted': mark_from_segments_persisted,
         'record_capture_loss': record,
         'persistence_observer': None,
         'derived_effects_disposition_observer': None,

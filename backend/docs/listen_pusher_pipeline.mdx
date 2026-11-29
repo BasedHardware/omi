@@ -1764,7 +1764,10 @@ logging is unchanged.
 Soniox streams final token deltas whose network-frame boundaries can split a
 word. Its adapter retains the pending word across frames, preserving subword
 text until whitespace, a speaker change, a gap of at least three seconds, or
-the provider's `<end>`/`<fin>` marker establishes a boundary. A 4,096-character
+the provider's `<end>`/`<fin>` marker establishes a boundary. The same response
+can also establish it: a non-final spoken token that starts with whitespace
+right after the finals, or, with no spoken text left non-final,
+`total_audio_proc_ms` at least one second past the retained word. A 4,096-character
 limit bounds accumulation; non-final and translated tokens do not enter the
 spoken transcript. Segment times use the provider's `start_ms` and `end_ms`,
 minus speech-profile preroll, rather than extending to the next token's start.
@@ -2167,7 +2170,7 @@ all three of these, each overridable:
 - at least 15 shared trigrams (`CROSS_DEVICE_GROUP_MIN_SHARED_TRIGRAMS`);
 - containment of at least 0.25 (`CROSS_DEVICE_GROUP_MIN_CONTAINMENT`).
 
-**Complementary containment (`CAPTURE_GROUP_CONTAINMENT_MODE`, default `shadow`).**
+**Complementary containment (`CAPTURE_GROUP_CONTAINMENT_MODE`, default `off`; retired 2026-11-28, was `shadow`).**
 Sparse ASR substitutions and interleaved turns can break enough exact trigrams
 to reject a complementary pair. The
 containment detector (`utils/conversations/capture_containment.py`) covers that
@@ -2285,8 +2288,9 @@ The group `id` is minted independently of any member, so the primary (the
 longest window) can move without changing the event identity. A capture joins
 an existing group through any member. Two different groups are never bridged
 by one pair. The group is capped at 12 members. Every member is re-read inside
-the transaction, so a discard, a deletion, a separation or a window change
-fences the join.
+the transaction, so a discard, a deletion, a separation or a stored-window
+change after the confirming read fences the join. A recorded span that moved
+since discovery abstains before the join (`abstained`).
 
 Processing writes (`upsert_conversation_with_lifecycle`,
 `persist_processing_result_with_lifecycle`) strip `capture_group`, so a stale
@@ -2299,7 +2303,9 @@ Grouping is presentation metadata only. Transcripts, discard state
 and membership stay per capture. Clients render one row per group from
 the members they have loaded and keep every member reachable.
 `omi_product_event_total{event="capture_group_joined"}` counts the outcomes:
-`applied`, `none` (window match without shared speech) and `conflict`. A
+`applied`, `none` (window match without shared speech), `abstained` (a
+member's recorded span moved after discovery, so the pair is not grouped on
+stale evidence) and `conflict`. A
 failure records `duplicate_capture_check → separate_captures` and never blocks
 finalization.
 
@@ -6668,22 +6674,23 @@ mobile therefore hides the cloud re-transcription action for these recordings.
 
 ### Continued iOS from-segments processing
 
-`FROM_SEGMENTS_CONTINUED_PROCESSING_MODE` defaults to `off`. Release can use
-`shadow` with `FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_PERCENT` (default 0)
+`FROM_SEGMENTS_CONTINUED_PROCESSING_MODE` defaults to `off` and controls the
+async notes path. Release can use `shadow` with
+`FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_PERCENT` (default 0)
 or `FROM_SEGMENTS_CONTINUED_PROCESSING_MODE_SERVE_UID_SHA256S` (default empty)
 to enable the behavior for a cohort. `serve` enables it for keyed iOS uploads.
 The Backend revision needs CPU available between HTTP requests for the worker
 to continue after a response.
 
 The 25-second HTTP deadline bounds intake and the enrichment wait for keyed uploads.
-During continued processing, an admitted worker keeps its existing processing
-claim while enrichment runs under a separate budget. An HTTP budget cut uses
+An admitted keyed iOS worker keeps its existing processing claim while enrichment
+runs under a separate budget, including with the continuation rollout off. An HTTP budget cut uses
 `request_budget_exhausted`. A keyed replay that finds a live claim uses
 `from_segments_processing_in_flight` with the same retryable 503 body and
 headers in every rollout mode. A replay of a completed row returns the existing
 conversation response, independent of enrichment capacity. An aged claim can be retaken
 only if the lease observed at intake still matches, using the stored transcript.
-See the [SCA-4146 change note](listen_pusher_pipeline/changes/2026-11-25-from-segments-continued-processing.md).
+See the [SCA-4146 change note](listen_pusher_pipeline/changes/2026-11-28-keyed-ios-from-segments-budget.md).
 
 ### Mobile Standard batch admission (default off)
 

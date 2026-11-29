@@ -373,7 +373,6 @@ FIELD_SITES = {
     ],
     # Home visibility defaults and response metadata only; no lifecycle writes.
     'database/home_feed.py': [
-        ('_visible', 'status', "'completed'", ('status',)),
         (
             'feed.project',
             'status',
@@ -3523,7 +3522,6 @@ FIELD_SITES = {
         ('_store_budget_waiting', 'status', 'ConversationStatus.completed', ('status',)),
         ('_store_deferred_conversation', 'status', 'ConversationStatus.completed', ('status',)),
         ('_store_deferred_conversation', 'status', 'ConversationStatus.processing', ('status',)),
-        ('process_user_expression_measurement_callback', 'status', 'task_status', ('status',)),
     ],
     'utils/conversations/summary_delivery.py': [
         (
@@ -3555,7 +3553,12 @@ FIELD_SITES = {
             'current + deadline_seconds()',
             ('summary_blocked_reason', 'summary_due_at', 'summary_empty_failures', 'summary_empty_rearms'),
         ),
-        ('stamp_projection_debt', 'summary_due_at', 'accepted + deadline_seconds()', ('summary_due_at',)),
+        (
+            'stamp_projection_debt',
+            'summary_due_at',
+            'accepted + summary_deadline_seconds(write)',
+            ('summary_due_at',),
+        ),
         ('stamp_projection_debt', 'summary_first_pending_at', 'accepted', ('summary_first_pending_at',)),
     ],
     # The one settled stamp every completed-status writer splats or applies (not the claim's family).
@@ -4563,10 +4566,6 @@ FIELD_SITES = {
     ],
     'utils/other/endpoints.py': [
         ('enforce_account_deletion_http_access', 'status', 'status', ('code', 'retryable', 'status'))
-    ],
-    'utils/other/hume.py': [
-        ('HumeClient.request_user_expression_mersurement', 'status', 'resp.status_code', ('message', 'status')),
-        ('HumeJobCallbackModel.__init__', 'status', 'status', ('status',)),
     ],
     'utils/processing_backlog.py': [
         ('allowance_increased.limit', 'status', "'active'", ('current_period_end', 'status'))
