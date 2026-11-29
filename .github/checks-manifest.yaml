@@ -1029,6 +1029,11 @@ checks:
     triggers: [".github/scripts/measure_ci_budget.py", ".github/scripts/test_measure_ci_budget.py", ".github/workflows/ci-budget-audit.yml"]
     lanes: ["local", "ci"]
     reason: "weekly audit must skip unused jobs, detect over-budget p50, and update one tracking issue"
+  - id: backend-unit-scope-contract
+    command: ["python3", ".github/actions/ci-tier/test_backend_unit_scope.py"]
+    triggers: [".github/actions/ci-tier/backend_unit_scope.py", ".github/actions/ci-tier/test_backend_unit_scope.py", ".github/workflows/backend-unit-tests.yml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "the Backend unit suite check reports on every pull request so it can be required; out of scope is decided from the workflow's own push paths and any doubt runs the suite"
   - id: backend-unit-plan-contract
     command: ["python3", ".github/actions/ci-tier/test_plan_backend_unit_selection.py"]
     triggers: [".github/actions/ci-tier/plan_backend_unit_selection.sh", ".github/actions/ci-tier/test_plan_backend_unit_selection.py", ".github/workflows/backend-unit-tests.yml", ".github/checks-manifest.yaml"]
