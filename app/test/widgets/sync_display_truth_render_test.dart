@@ -199,7 +199,10 @@ Future<void> _capture(WidgetTester tester, String name) async {
 }
 
 void main() {
-  final now = DateTime.now();
+  // Midday, so recordings minutes "ago" never cross midnight into a collapsed Yesterday group
+  // (with the wall clock this test failed every night between 00:00 and about 01:00).
+  final today = DateTime.now();
+  final now = DateTime(today.year, today.month, today.day, 12);
   List<Wal> rows() {
     Wal row(int ago, int seconds, WalStatus status, {WalStorage storage = WalStorage.disk}) => Wal(
           timerStart: now.subtract(Duration(seconds: ago)).millisecondsSinceEpoch ~/ 1000,
