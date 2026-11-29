@@ -1,10 +1,12 @@
-// Local-dev startup gate: a `local_dev` build waits for the Mac's dev stack before its first backend
-// or Auth-emulator request, instead of failing that request while iOS still shows the Local Network
-// prompt.
+// Local-dev startup gate: a `local_dev` build whose stack is on another machine (a phone talking to
+// the Mac over Wi-Fi) waits for that stack before its first backend or Auth-emulator request,
+// instead of failing that request while iOS still shows the Local Network prompt.
 //
-// Every other build skips it: `kLocalDevProfileBuild` is a compile-time constant, so production,
-// mobile_beta and real-server dev builds never probe, never wait and never show this screen.
+// Every other build skips it, and so does a local_dev build that talks to loopback (a simulator or an
+// emulator, including CI's Android acceptance APK): iOS never asks about loopback, and that build has
+// to boot to sign-in even when nothing answers.
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 
@@ -46,6 +48,30 @@ List<LocalDevEndpoint> localDevStackEndpoints({
   ];
 }
 
+/// `localhost`, `127.0.0.0/8` or `::1`.
+bool isLoopbackHost(String host) {
+  if (host.toLowerCase() == 'localhost') return true;
+  return InternetAddress.tryParse(host)?.isLoopback ?? false;
+}
+
+/// What startup waits for: nothing outside a `local_dev` build or in a physical-qualification run,
+/// and otherwise only the stack endpoints on a non-loopback host, the ones iOS's Local Network
+/// permission can block.
+List<LocalDevEndpoint> localDevEndpointsToAwait({
+  required bool localDevBuild,
+  required bool physicalQualification,
+  required String? apiBaseUrl,
+  String? authEmulatorHost,
+  int? authEmulatorPort,
+}) {
+  if (!localDevBuild || physicalQualification || apiBaseUrl == null || apiBaseUrl.isEmpty) return const [];
+  return localDevStackEndpoints(
+    apiBaseUrl: apiBaseUrl,
+    authEmulatorHost: authEmulatorHost,
+    authEmulatorPort: authEmulatorPort,
+  ).where((endpoint) => !isLoopbackHost(endpoint.uri.host)).toList(growable: false);
+}
+
 typedef LocalDevEndpointProbe = Future<bool> Function(LocalDevEndpoint endpoint);
 
 /// One GET on a fresh client, so a connection opened while iOS was still blocking the local network
@@ -78,10 +104,14 @@ enum LocalDevReachabilityPhase {
 
   /// Every endpoint answered. Startup continues.
   reachable,
+
+  /// The developer chose Continue anyway. Startup continues without the stack.
+  skipped,
 }
 
 /// Retries the stack every [retryInterval] for [autoRetryWindow], then waits for a manual [retry],
-/// which starts a new window. [reachable] completes the first time every endpoint answers.
+/// which starts a new window. [done] completes when every endpoint answers or on
+/// [continueWithoutStack].
 class LocalDevReachability extends ChangeNotifier {
   LocalDevReachability({
     required this.endpoints,
@@ -95,52 +125,51 @@ class LocalDevReachability extends ChangeNotifier {
   final Duration retryInterval;
   final Duration autoRetryWindow;
 
-  final Completer<void> _reachable = Completer<void>();
+  final Completer<void> _done = Completer<void>();
   LocalDevReachabilityPhase _phase = LocalDevReachabilityPhase.checking;
   LocalDevEndpoint? _unreachable;
-  int _attempts = 0;
   int _window = 0;
   bool _inFlight = false;
   bool _disposed = false;
 
-  Future<void> get reachable => _reachable.future;
+  /// Completes once startup may continue: the stack answered, or the developer skipped it.
+  Future<void> get done => _done.future;
   LocalDevReachabilityPhase get phase => _phase;
 
   /// The first endpoint that did not answer on the last check.
   LocalDevEndpoint? get unreachable => _unreachable;
 
-  /// Checks run so far, the first silent one included.
-  int get attempts => _attempts;
+  bool get _finished => _done.isCompleted || _disposed;
 
   int get _autoAttempts => (autoRetryWindow.inMilliseconds / retryInterval.inMilliseconds).floor();
 
-  /// One check of every endpoint, in order. True when all of them answered.
+  /// One check of every endpoint, in parallel. True when all of them answered.
   Future<bool> check() async {
-    _attempts++;
+    if (_finished) return false;
     _inFlight = true;
     _setPhase(LocalDevReachabilityPhase.checking);
+    final List<bool> answered;
     try {
-      for (final endpoint in endpoints) {
-        if (!await _probe(endpoint)) {
-          if (_disposed) return false;
-          _unreachable = endpoint;
-          _setPhase(LocalDevReachabilityPhase.retrying);
-          return false;
-        }
-      }
+      answered = await Future.wait(endpoints.map(_probe));
     } finally {
       _inFlight = false;
     }
-    if (_disposed) return false;
+    // Continue anyway may have landed while the probes ran; it wins.
+    if (_finished) return false;
+    final failed = answered.indexOf(false);
+    if (failed != -1) {
+      _unreachable = endpoints[failed];
+      _setPhase(LocalDevReachabilityPhase.retrying);
+      return false;
+    }
     _unreachable = null;
-    _setPhase(LocalDevReachabilityPhase.reachable);
-    if (!_reachable.isCompleted) _reachable.complete();
+    _finish(LocalDevReachabilityPhase.reachable);
     return true;
   }
 
   /// Retries on [retryInterval] until the stack answers or [autoRetryWindow] runs out.
   void startAutoRetry() {
-    if (_disposed || _reachable.isCompleted) return;
+    if (_finished) return;
     final window = ++_window;
     _setPhase(LocalDevReachabilityPhase.retrying);
     unawaited(_autoRetry(window));
@@ -149,9 +178,9 @@ class LocalDevReachability extends ChangeNotifier {
   Future<void> _autoRetry(int window) async {
     for (var i = 0; i < _autoAttempts; i++) {
       await Future<void>.delayed(retryInterval);
-      if (_disposed || window != _window || _reachable.isCompleted) return;
+      if (_finished || window != _window) return;
       if (await check()) return;
-      if (_disposed || window != _window) return;
+      if (_finished || window != _window) return;
     }
     _setPhase(LocalDevReachabilityPhase.stopped);
   }
@@ -159,10 +188,22 @@ class LocalDevReachability extends ChangeNotifier {
   /// Manual Retry: check now, then start a new automatic window if it still fails.
   Future<void> retry() async {
     // A check already running answers for this tap too.
-    if (_disposed || _reachable.isCompleted || _inFlight) return;
+    if (_finished || _inFlight) return;
     _window++; // Ends the running window, so two loops never probe at once.
     if (await check()) return;
     startAutoRetry();
+  }
+
+  /// Continue anyway: start the app without the stack (it is off, or another host is wanted).
+  void continueWithoutStack() {
+    if (_finished) return;
+    _window++;
+    _finish(LocalDevReachabilityPhase.skipped);
+  }
+
+  void _finish(LocalDevReachabilityPhase phase) {
+    _setPhase(phase);
+    if (!_done.isCompleted) _done.complete();
   }
 
   void _setPhase(LocalDevReachabilityPhase phase) {
@@ -179,11 +220,11 @@ class LocalDevReachability extends ChangeNotifier {
   }
 }
 
-/// Holds startup until the local dev stack answers.
+/// Holds startup until the local dev stack answers or the developer continues without it.
 ///
 /// The first check is silent, so a stack that answers straight away shows nothing. Otherwise [show]
-/// receives the waiting screen (`runApp` in `main.dart`), which stays up until the stack answers and
-/// the caller carries on to the real app.
+/// receives the waiting screen (`runApp` in `main.dart`). It stays up, saying the app is starting,
+/// until the caller replaces it with the real app.
 Future<void> waitForLocalDevStack({
   required List<LocalDevEndpoint> endpoints,
   required void Function(Widget app) show,
@@ -201,7 +242,7 @@ Future<void> waitForLocalDevStack({
   if (await reachability.check()) return;
   show(LocalDevReachabilityApp(reachability: reachability));
   reachability.startAutoRetry();
-  await reachability.reachable;
+  await reachability.done;
 }
 
 /// English only, on purpose: the local_dev profile is a developer build that never ships, and this
@@ -217,8 +258,16 @@ abstract final class LocalDevReachabilityCopy {
       "Can't reach the local dev stack at $hostPort. Check that the stack is running and that Omi has "
       'Local Network access in Settings › Privacy & Security › Local Network, then tap Retry.';
 
+  static const startingTitle = 'Starting Omi';
+
+  static String connected(String hostPort) => 'Connected to the local dev stack at $hostPort.';
+
+  static String skipped(String hostPort) =>
+      'Continuing without the local dev stack. Requests to $hostPort fail until it answers.';
+
   static const retrying = 'Retrying';
   static const retry = 'Retry';
+  static const continueAnyway = 'Continue anyway';
 }
 
 /// The waiting screen. Self-contained like the startup failure screen: no providers, no theme lookups
@@ -262,49 +311,85 @@ class _LocalDevReachabilityBody extends StatelessWidget {
   Widget build(BuildContext context) {
     final endpoint = reachability.unreachable ?? reachability.endpoints.first;
     final phase = reachability.phase;
+    // The stack answered (or was skipped) and the rest of startup is running: say so, not "Can't reach".
+    final starting = phase == LocalDevReachabilityPhase.reachable || phase == LocalDevReachabilityPhase.skipped;
     final stopped = phase == LocalDevReachabilityPhase.stopped;
+    final message = switch (phase) {
+      LocalDevReachabilityPhase.reachable => LocalDevReachabilityCopy.connected(endpoint.hostPort),
+      LocalDevReachabilityPhase.skipped => LocalDevReachabilityCopy.skipped(endpoint.hostPort),
+      LocalDevReachabilityPhase.stopped => LocalDevReachabilityCopy.stopped(endpoint.hostPort),
+      _ => LocalDevReachabilityCopy.waiting(endpoint.hostPort),
+    };
     return Column(
       key: const Key('local_dev_reachability'),
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ExcludeSemantics(child: Icon(Icons.wifi_off_rounded, size: 40, color: OmiColors.textTertiary)),
+        ExcludeSemantics(
+          child: Icon(
+            starting ? Icons.wifi_rounded : Icons.wifi_off_rounded,
+            size: 40,
+            color: OmiColors.textTertiary,
+          ),
+        ),
         const SizedBox(height: OmiSpacing.md),
         Semantics(
           header: true,
-          child: Text(LocalDevReachabilityCopy.title, style: OmiType.title2, textAlign: TextAlign.center),
+          child: Text(
+            starting ? LocalDevReachabilityCopy.startingTitle : LocalDevReachabilityCopy.title,
+            key: const Key('local_dev_reachability_title'),
+            style: OmiType.title2,
+            textAlign: TextAlign.center,
+          ),
         ),
         const SizedBox(height: OmiSpacing.xs),
         Text(
-          stopped
-              ? LocalDevReachabilityCopy.stopped(endpoint.hostPort)
-              : LocalDevReachabilityCopy.waiting(endpoint.hostPort),
+          message,
           key: const Key('local_dev_reachability_message'),
           textAlign: TextAlign.center,
           style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, height: 1.4),
         ),
-        const SizedBox(height: OmiSpacing.xs),
-        SelectableText(
-          endpoint.uri.toString(),
-          textAlign: TextAlign.center,
-          style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
-        ),
+        if (!starting) ...[
+          const SizedBox(height: OmiSpacing.xs),
+          SelectableText(
+            endpoint.uri.toString(),
+            textAlign: TextAlign.center,
+            style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
+          ),
+        ],
         const SizedBox(height: OmiSpacing.xl),
         if (!stopped) ...[
-          const Center(child: OmiSpinner(size: OmiSpinnerSize.small, label: LocalDevReachabilityCopy.retrying)),
-          const SizedBox(height: OmiSpacing.md),
-        ],
-        FilledButton(
-          key: const Key('local_dev_reachability_retry'),
-          style: FilledButton.styleFrom(
-            backgroundColor: OmiColors.accent,
-            foregroundColor: OmiColors.onAccent,
-            minimumSize: const Size.fromHeight(50),
-            shape: const RoundedRectangleBorder(borderRadius: OmiRadius.pillAll),
+          Center(
+            child: OmiSpinner(
+              size: OmiSpinnerSize.small,
+              label: starting ? LocalDevReachabilityCopy.startingTitle : LocalDevReachabilityCopy.retrying,
+            ),
           ),
-          onPressed: () => unawaited(reachability.retry()),
-          child: Text(LocalDevReachabilityCopy.retry, style: OmiType.headline.copyWith(color: OmiColors.onAccent)),
-        ),
+          if (!starting) const SizedBox(height: OmiSpacing.md),
+        ],
+        if (!starting) ...[
+          FilledButton(
+            key: const Key('local_dev_reachability_retry'),
+            style: FilledButton.styleFrom(
+              backgroundColor: OmiColors.accent,
+              foregroundColor: OmiColors.onAccent,
+              minimumSize: const Size.fromHeight(50),
+              shape: const RoundedRectangleBorder(borderRadius: OmiRadius.pillAll),
+            ),
+            onPressed: () => unawaited(reachability.retry()),
+            child: Text(LocalDevReachabilityCopy.retry, style: OmiType.headline.copyWith(color: OmiColors.onAccent)),
+          ),
+          const SizedBox(height: OmiSpacing.xs),
+          TextButton(
+            key: const Key('local_dev_reachability_continue'),
+            style: TextButton.styleFrom(
+              foregroundColor: OmiColors.textPrimary,
+              minimumSize: const Size.fromHeight(44),
+            ),
+            onPressed: reachability.continueWithoutStack,
+            child: Text(LocalDevReachabilityCopy.continueAnyway, style: OmiType.headline),
+          ),
+        ],
       ],
     );
   }

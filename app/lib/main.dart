@@ -326,20 +326,21 @@ Future _init() async {
   ExperimentalDesign.start();
   // Persisted override must be live before auth resolution and product traffic.
   BackendUrlOverride.restore(SharedPreferencesUtil().customBackendUrl);
-  // local_dev only: wait for the Mac's stack before the first backend or Auth-emulator request. On a
-  // fresh install iOS blocks those connections until Local Network access is allowed, and a failed
-  // first account check or token refresh used to leave the app on an error. Other builds skip this.
-  if (kLocalDevProfileBuild && !PhysicalQualification.enabled) {
+  // local_dev only, and only for a stack on another machine: wait for it before the first backend or
+  // Auth-emulator request. On a fresh iPhone install iOS blocks those connections until Local Network
+  // access is allowed, and a failed first account check or token refresh used to leave the app on an
+  // error. Loopback (simulator, emulator, CI's acceptance APK) and every other build skip this.
+  final localDevStack = localDevEndpointsToAwait(
+    localDevBuild: kLocalDevProfileBuild,
+    physicalQualification: PhysicalQualification.enabled,
+    apiBaseUrl: Env.apiBaseUrl,
+    authEmulatorHost: Env.profile.usesFirebaseAuthEmulator ? Env.firebaseAuthEmulatorHost : null,
+    authEmulatorPort: Env.firebaseAuthEmulatorPort,
+  );
+  if (localDevStack.isNotEmpty) {
     await PhysicalQualification.startupStage(
       'local_dev_reachability',
-      () => waitForLocalDevStack(
-        endpoints: localDevStackEndpoints(
-          apiBaseUrl: Env.apiBaseUrl!,
-          authEmulatorHost: Env.profile.usesFirebaseAuthEmulator ? Env.firebaseAuthEmulatorHost : null,
-          authEmulatorPort: Env.firebaseAuthEmulatorPort,
-        ),
-        show: runApp,
-      ),
+      () => waitForLocalDevStack(endpoints: localDevStack, show: runApp),
     );
   }
   // ConnectivityService snapshots its health-check URLs when ServiceManager
