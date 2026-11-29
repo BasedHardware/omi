@@ -163,6 +163,8 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
+    'database.conversations.get_home_hybrid_conversations': 'f536592379af7d110aa675f996b00fbff3399e8f5ce65387e9ec798608c285c1',
+    'database.home_visibility_index._certify': '7f785d2bdb22f2cf0ab4f7cc8b01da1ede8c0506c65205f1d83fed33648ddc0d',
     'llm_gateway.gateway.idempotency._request_body': '821d003b89db821c83bd02ba648b9f4a0fba5081d9e450a7cac38192b6382abd',
     'database.legal_holds.list_legal_holds': 'adb83d85cbbabaa98a4d435147d92e2139b4e483c19a9c09e695c5f7fa4c517b',
     'utils.support.holds._events': '360ff57663deaf3c17c934276f219cce74f4a468dc28c8a1145623524625927e',
@@ -1481,98 +1483,6 @@ _add(
         neutrals={'diagnostics': (None, 'caller-owned diagnostic sink; no filter, order or projection effect')},
     )
 )
-_add(DriverEntry('database.episode_timeline.between', base={'uid': UID, 'start': T0, 'end': T1}))
-_add(
-    DriverEntry(
-        'database.episode_timeline.check_window',
-        domains={'candidate_limit': [128, 2]},
-        base={
-            'transaction': ref_transaction(),
-            'uid': UID,
-            'episode': {'id': 'recorded-1', 'started_at': T0, 'last_activity_at': T1},
-        },
-        neutrals={
-            'rows': (None, 'preloaded rows reuse the recorded_candidates query shape'),
-            'fence_row': (None, 'preloaded timeline fence document; no query shape effect'),
-        },
-    )
-)
-_add(
-    DriverEntry(
-        'database.episode_timeline.recorded_candidates',
-        domains={'candidate_limit': [128, 2]},
-        base={'uid': UID, 'started': T0, 'finished': T1},
-        neutrals={'transaction': (None, 'same query shape inside or outside a transaction')},
-    )
-)
-_add(
-    DriverEntry(
-        'database.episode_timeline.attach_recorded',
-        neutrals={
-            'attach_row': (None, 'optional semantic memo; no candidate query effect'),
-            'pending_at': (T0, 'membership deadline metadata only; no query filter or ordering effect'),
-            'deadline_floor': (T0, 'membership deadline metadata only; no query filter or ordering effect'),
-            'detach_from': (None, 'document gets for the old provisional membership; no query shape effect'),
-            'admission': (False, 'member document refusal guard; no query filter or ordering effect'),
-            'finalizing_conversation_id': ('recorded-1', 'transactional deletion document gets only'),
-        },
-        base={
-            'uid': UID,
-            'conversation_id': 'recorded-1',
-            'source': 'omi',
-            'started': T0,
-            'finished': T1,
-            'choose': lambda rows, start, end: None,
-            'new_episode': {'id': 'recorded-1'},
-        },
-        patchers=(_stub('database.episodes.seal', {'id': 'recorded-1'}),),
-    )
-)
-_add(
-    DriverEntry(
-        'database.episode_timeline._attach_recorded_window',
-        base={
-            'uid': UID,
-            'conversation_id': 'recorded-1',
-            'source': 'omi',
-            'started': T0,
-            'finished': T1,
-            'choose': lambda rows, start, end: None,
-            'new_episode': {'id': 'recorded-1'},
-        },
-        neutrals={
-            'expected_episode_id': (None, 'membership fence; never changes the recorded-candidates query shape'),
-            'transaction': (None, 'reuse the enclosing transaction read phase; same query shape'),
-            'candidates': (None, 'attempt-local reuse of the registered recorded_candidates builder'),
-            'fence_row': (None, 'preloaded timeline fence document; no query shape effect'),
-            'pending_at': (T0, 'membership deadline metadata only; no query filter or ordering effect'),
-            'deadline_floor': (T0, 'membership deadline metadata only; no query filter or ordering effect'),
-            'detach_from': (None, 'document gets for the old provisional membership; no query shape effect'),
-        },
-        patchers=(_stub('database.episodes.seal', {'id': 'recorded-1'}),),
-    )
-)
-_add(
-    DriverEntry(
-        'database.episode_timeline.attach_existing_recorded',
-        base={
-            'uid': UID,
-            'conversation_id': 'recorded-1',
-            'source': 'desktop',
-            'started': T0,
-            'finished': T1,
-            'episode_id': 'owner',
-            'choose': lambda rows, start, end: {'id': 'owner'},
-        },
-        patchers=(
-            _stub(
-                'database.episodes.unseal',
-                {'id': 'owner', 'started_at': T0, 'last_activity_at': T1, 'status': 'live', 'state_version': 1},
-            ),
-            _stub('database.episodes.seal', {'id': 'owner'}),
-        ),
-    )
-)
 _add(
     DriverEntry(
         'database.recording_speakers.scope_conversation_ids',
@@ -1651,6 +1561,40 @@ _add(
             'page_envelope': _PAGE_ENVELOPE,
             'cursor_page': _CURSOR_PAGE,
         },
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.conversations.get_home_hybrid_conversations',
+        ('database.conversations.get_conversations_without_photos',),
+        'Reads only through get_conversations_without_photos with home_branch recent then tail '
+        '(profiles main-list-home-recent and main-list-home-tail).',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.conversations.get_home_hybrid_conversations'],
+    )
+)
+_add(
+    DriverEntry(
+        'database.home_visibility_index.cutoff',
+        base={'uid': UID},
+        neutrals={'now': (T0, 'certification clock; compared after the read, never part of the query')},
+        # The process memo would answer a repeat run without any read; every run certifies fresh.
+        patchers=(
+            lambda client: unittest.mock.patch.object(
+                importlib.import_module('database.home_visibility_index'),
+                '_cutoffs',
+                importlib.import_module('database.home_visibility_index')._Cutoffs(),
+            ),
+        ),
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.home_visibility_index._certify',
+        ('database.home_visibility_index.cutoff',),
+        'The cutoff driver runs certification: one descending created_at probe, limit 1, field mask created_at.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.home_visibility_index._certify'],
     )
 )
 _add(DriverEntry('database.conversations.get_in_progress_conversation', base={'uid': UID}))

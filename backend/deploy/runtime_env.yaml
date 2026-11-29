@@ -27,9 +27,6 @@ environments:
           CONVERSATIONS_V3_RECORDING_ROTATION: {value: 'off', category: rollout}
           CONVERSATIONS_V3_ROTATION_MIN_SECONDS: {value: '180', category: rollout}
           CONVERSATIONS_V3_ROTATION_MAX_SECONDS: {value: '300', category: rollout}
-          HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED:
-            value: 'true'
-            category: ops_kill
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
             value: 'true'
             category: ops_kill
@@ -395,28 +392,7 @@ environments:
           EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED:
             value: 'true'
             category: ops_kill
-          EPISODE_COMPOSER_CONTEXT_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSER_DETAIL_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED:
-            value: 'true'
-            category: ops_kill
           HOME_SETTLED_EMPTY_WIRE_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED:
-            value: 'false'
-            category: ops_kill
-          EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED:
             value: 'true'
             category: ops_kill
           CONVERSATION_NOTES_SCALED_DETAIL_ENABLED:
@@ -505,9 +481,6 @@ environments:
             category: ops_kill
           CONVERSATION_TERMINAL_FAMILY_MODE:
             value: 'on'
-            category: ops_kill
-          HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED:
-            value: 'true'
             category: ops_kill
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
             value: 'true'
@@ -637,28 +610,7 @@ environments:
           EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED:
             value: 'true'
             category: ops_kill
-          EPISODE_COMPOSER_CONTEXT_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSER_DETAIL_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED:
-            value: 'true'
-            category: ops_kill
           HOME_SETTLED_EMPTY_WIRE_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED:
-            value: 'false'
-            category: ops_kill
-          EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED:
             value: 'true'
             category: ops_kill
           CONVERSATION_NOTES_SCALED_DETAIL_ENABLED:
@@ -1041,9 +993,6 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
-            HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED:
-              value: 'true'
-              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1341,28 +1290,7 @@ environments:
             EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED:
               value: 'true'
               category: ops_kill
-            EPISODE_COMPOSER_CONTEXT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSER_DETAIL_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED:
-              value: 'true'
-              category: ops_kill
             HOME_SETTLED_EMPTY_WIRE_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED:
-              value: 'false'
-              category: ops_kill
-            EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED:
               value: 'true'
               category: ops_kill
             CONVERSATION_NOTES_SCALED_DETAIL_ENABLED:
@@ -1471,9 +1399,6 @@ environments:
               value: 'on'
               category: ops_kill
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
-              value: 'true'
-              category: ops_kill
-            HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED:
               value: 'true'
               category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
@@ -1763,28 +1688,7 @@ environments:
             EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED:
               value: 'true'
               category: ops_kill
-            EPISODE_COMPOSER_CONTEXT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSER_DETAIL_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED:
-              value: 'true'
-              category: ops_kill
             HOME_SETTLED_EMPTY_WIRE_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED:
-              value: 'false'
-              category: ops_kill
-            EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED:
               value: 'true'
               category: ops_kill
             CONVERSATION_NOTES_SCALED_DETAIL_ENABLED:
@@ -1892,9 +1796,6 @@ environments:
               value: 'on'
               category: ops_kill
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
-              value: 'true'
-              category: ops_kill
-            HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED:
               value: 'true'
               category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
@@ -2170,28 +2071,7 @@ environments:
             EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED:
               value: 'true'
               category: ops_kill
-            EPISODE_COMPOSER_CONTEXT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSER_DETAIL_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED:
-              value: 'true'
-              category: ops_kill
             HOME_SETTLED_EMPTY_WIRE_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED:
-              value: 'false'
-              category: ops_kill
-            EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED:
               value: 'true'
               category: ops_kill
             CONVERSATION_NOTES_SCALED_DETAIL_ENABLED:
@@ -2303,9 +2183,6 @@ environments:
               value: 'on'
               category: ops_kill
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
-              value: 'true'
-              category: ops_kill
-            HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED:
               value: 'true'
               category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
@@ -2540,28 +2417,7 @@ environments:
             EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED:
               value: 'true'
               category: ops_kill
-            EPISODE_COMPOSER_CONTEXT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSER_DETAIL_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED:
-              value: 'true'
-              category: ops_kill
             HOME_SETTLED_EMPTY_WIRE_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED:
-              value: 'false'
-              category: ops_kill
-            EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED:
               value: 'true'
               category: ops_kill
             CONVERSATION_NOTES_SCALED_DETAIL_ENABLED:
@@ -2965,9 +2821,6 @@ environments:
           CONVERSATIONS_V3_RECORDING_ROTATION: {value: 'off', category: rollout}
           CONVERSATIONS_V3_ROTATION_MIN_SECONDS: {value: '180', category: rollout}
           CONVERSATIONS_V3_ROTATION_MAX_SECONDS: {value: '300', category: rollout}
-          HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED:
-            value: 'true'
-            category: ops_kill
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
             value: 'true'
             category: ops_kill
@@ -3364,32 +3217,7 @@ environments:
           EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED:
             value: 'true'
             category: ops_kill
-          EPISODE_COMPOSER_CONTEXT_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSER_DETAIL_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED:
-            value: 'true'
-            category: ops_kill
           HOME_SETTLED_EMPTY_WIRE_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED:
-            value: 'false'
-            category: ops_kill
-          EPISODES_ENABLED:
-            value: 'off'
-            category: ops_kill
-          OCCASION_CONVERSATIONS_ENABLED: {value: 'off', category: rollout}
-          EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED:
             value: 'true'
             category: ops_kill
           CONVERSATION_NOTES_SCALED_DETAIL_ENABLED:
@@ -3573,9 +3401,6 @@ environments:
           CONVERSATION_TERMINAL_FAMILY_MODE:
             value: 'on'
             category: ops_kill
-          HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED:
-            value: 'true'
-            category: ops_kill
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
             value: 'true'
             category: ops_kill
@@ -3713,31 +3538,7 @@ environments:
           EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED:
             value: 'true'
             category: ops_kill
-          EPISODE_COMPOSER_CONTEXT_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSER_DETAIL_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED:
-            value: 'true'
-            category: ops_kill
           HOME_SETTLED_EMPTY_WIRE_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED:
-            value: 'false'
-            category: ops_kill
-          EPISODES_ENABLED:
-            value: 'off'
-            category: ops_kill
-          EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED:
             value: 'true'
             category: ops_kill
           CONVERSATION_NOTES_SCALED_DETAIL_ENABLED:
@@ -4076,6 +3877,7 @@ environments:
       services:
         backend:
           forbidden_env:
+          - OMI_HOME_VISIBILITY_INDEX_OWNERS
           - BATCH_HELD_POLL_SKIP_ENABLED
           - BATCH_PROJECTION_FINISH_BACKOFF_ENABLED
           - DREAM_AGENT_PAID_PERCENT
@@ -4160,9 +3962,6 @@ environments:
               value: 'on'
               category: ops_kill
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
-              value: 'true'
-              category: ops_kill
-            HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED:
               value: 'true'
               category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
@@ -4520,37 +4319,10 @@ environments:
             EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED:
               value: 'true'
               category: ops_kill
-            EPISODE_COMPOSER_CONTEXT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSER_DETAIL_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_WAIT_SECONDS:
-              value: '1200'
-              category: config
             FIRST_SUMMARY_DEADLINE_SECONDS:
               value: '60'
               category: config
-            EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED:
-              value: 'true'
-              category: ops_kill
             HOME_SETTLED_EMPTY_WIRE_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED:
-              value: 'false'
-              category: ops_kill
-            EPISODES_ENABLED:
-              value: 'off'
-              category: ops_kill
-            EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED:
               value: 'true'
               category: ops_kill
             CONVERSATION_NOTES_SCALED_DETAIL_ENABLED:
@@ -4579,6 +4351,7 @@ environments:
               value: 'true'
               category: ops_kill
             SYNC_FUTURE_CAPTURE_CLAMP_ENABLED: {value: 'false', category: rollout}
+            SYNC_PROCESSING_QUIET_SECONDS: {value: '120', category: rollout}
             RECORD_SEAL_REPAIR_FRESH_ENABLED:
               value: 'true'
               category: ops_kill
@@ -4810,9 +4583,6 @@ environments:
               value: 'on'
               category: ops_kill
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
-              value: 'true'
-              category: ops_kill
-            HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED:
               value: 'true'
               category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
@@ -5144,31 +4914,7 @@ environments:
             EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED:
               value: 'true'
               category: ops_kill
-            EPISODE_COMPOSER_CONTEXT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSER_DETAIL_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED:
-              value: 'true'
-              category: ops_kill
             HOME_SETTLED_EMPTY_WIRE_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED:
-              value: 'false'
-              category: ops_kill
-            EPISODES_ENABLED:
-              value: 'off'
-              category: ops_kill
-            EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED:
               value: 'true'
               category: ops_kill
             CONVERSATION_NOTES_SCALED_DETAIL_ENABLED:
@@ -5377,6 +5123,7 @@ environments:
             SYNC_JOB_COMPLETED_TTL_SECONDS: {value: '21600', category: rollout}
             SYNC_JOB_METRIC_ONCE_TTL_SECONDS: {value: '3600', category: rollout}
             SYNC_LEGACY_COMPLETION_CONVERGENCE: {value: 'true', category: rollout}
+            SYNC_PROCESSING_QUIET_SECONDS: {value: '120', category: rollout}
             SYNC_TASKS_MAX_ATTEMPTS:
               value: '5'
               category: reliability
@@ -5440,9 +5187,6 @@ environments:
               category: ops_kill
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'false'
-              category: ops_kill
-            HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED:
-              value: 'true'
               category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
@@ -5769,31 +5513,7 @@ environments:
             EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED:
               value: 'true'
               category: ops_kill
-            EPISODE_COMPOSER_CONTEXT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSER_DETAIL_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED:
-              value: 'true'
-              category: ops_kill
             HOME_SETTLED_EMPTY_WIRE_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED:
-              value: 'false'
-              category: ops_kill
-            EPISODES_ENABLED:
-              value: 'off'
-              category: ops_kill
-            EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED:
               value: 'true'
               category: ops_kill
             CONVERSATION_NOTES_SCALED_DETAIL_ENABLED:
@@ -5983,6 +5703,7 @@ environments:
             SYNC_JOB_COMPLETED_TTL_SECONDS: {value: '21600', category: rollout}
             SYNC_JOB_METRIC_ONCE_TTL_SECONDS: {value: '3600', category: rollout}
             SYNC_LEGACY_COMPLETION_CONVERGENCE: {value: 'true', category: rollout}
+            SYNC_PROCESSING_QUIET_SECONDS: {value: '120', category: rollout}
             SYNC_TASKS_MAX_ATTEMPTS:
               value: '5'
               category: reliability
@@ -6050,9 +5771,6 @@ environments:
               category: ops_kill
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'false'
-              category: ops_kill
-            HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED:
-              value: 'true'
               category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
@@ -6311,9 +6029,9 @@ environments:
             CONVERSATIONS_V3_FAST_FINISH_CHUNKED:
               value: 'on'
               category: ops_kill
-            CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT: {value: '25', category: rollout}
+            CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT: {value: '100', category: rollout}
             CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS:
-              value: '7200'
+              value: '1000000000'
               category: config
             CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
             BATCH_PIPELINE_SERVING_SWEEP_PAGE_ROWS: {value: '200', category: rollout}
@@ -6340,31 +6058,7 @@ environments:
             EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED:
               value: 'true'
               category: ops_kill
-            EPISODE_COMPOSER_CONTEXT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSER_DETAIL_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED:
-              value: 'true'
-              category: ops_kill
             HOME_SETTLED_EMPTY_WIRE_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED:
-              value: 'false'
-              category: ops_kill
-            EPISODES_ENABLED:
-              value: 'off'
-              category: ops_kill
-            EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED:
               value: 'true'
               category: ops_kill
             CONVERSATION_NOTES_SCALED_DETAIL_ENABLED:
@@ -6403,6 +6097,7 @@ environments:
               value: 'true'
               category: ops_kill
             SYNC_FUTURE_CAPTURE_CLAMP_ENABLED: {value: 'true', category: rollout}
+            SYNC_PROCESSING_QUIET_SECONDS: {value: '120', category: rollout}
             RECORD_SEAL_REPAIR_FRESH_ENABLED:
               value: 'true'
               category: ops_kill
@@ -6609,9 +6304,6 @@ environments:
               category: ops_kill
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'false'
-              category: ops_kill
-            HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED:
-              value: 'true'
               category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
@@ -6899,31 +6591,7 @@ environments:
             EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED:
               value: 'true'
               category: ops_kill
-            EPISODE_COMPOSER_CONTEXT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSER_DETAIL_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED:
-              value: 'true'
-              category: ops_kill
             HOME_SETTLED_EMPTY_WIRE_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED:
-              value: 'false'
-              category: ops_kill
-            EPISODES_ENABLED:
-              value: 'off'
-              category: ops_kill
-            EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED:
               value: 'true'
               category: ops_kill
             CONVERSATION_NOTES_SCALED_DETAIL_ENABLED:
@@ -6962,6 +6630,7 @@ environments:
               value: 'true'
               category: ops_kill
             SYNC_FUTURE_CAPTURE_CLAMP_ENABLED: {value: 'true', category: rollout}
+            SYNC_PROCESSING_QUIET_SECONDS: {value: '120', category: rollout}
             RECORD_SEAL_REPAIR_FRESH_ENABLED:
               value: 'true'
               category: ops_kill

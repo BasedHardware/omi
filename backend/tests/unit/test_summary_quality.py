@@ -1,8 +1,5 @@
 """Synthetic contracts for generated notes; no packet data or provider access."""
 
-import json
-from datetime import datetime, timezone
-
 import pytest
 
 from utils.summary_quality import (
@@ -18,7 +15,6 @@ from utils.summary_quality import (
 @pytest.fixture(scope='module', autouse=True)
 def load_contract_dependencies():
     # Model/client module loading belongs to setup, outside the fast-unit call budget.
-    from utils.episodes import composer, incremental  # noqa: F401
     from utils.llm import notes_output  # noqa: F401
 
 
@@ -138,39 +134,11 @@ def test_episode_moment_identity_preserves_title_and_filters_nested_points():
     assert new['moments'][0]['heading'] == 'New approval wording'  # caller snapshot stays intact
 
 
-def test_incremental_parser_and_apply_share_contract():
-    from utils.episodes.state import apply_update, parse_update
-
-    parsed = parse_update(
-        json.dumps(
-            {
-                'title': 'New moment',
-                'moment_heading': '—',
-                'bullets': [
-                    'Audio gaps prevent a recap.',
-                    'The pilot budget is $8,000.',
-                ],
-            }
-        ),
-        known_item_ids=[],
-    )
-    assert parsed.moment_heading
-    result = apply_update(
-        {'title': 'Pilot budget'}, parsed, conversation_id='a', segment_offset=10, now=datetime.now(timezone.utc)
-    )
-    assert result['title'] == 'Pilot budget'
-    assert result['bullets'] == ['The pilot budget is $8,000.']
-
-
 def test_all_prompt_paths_carry_specificity_and_no_mechanics_contract():
-    from utils.episodes import composer, incremental
     from utils.llm.conversation_notes_prompts import conversation_notes_static_instructions
     from utils.llm.notes_agent_prompt import instructions_for_run
 
     prompts = [
-        composer.SYSTEM_PROMPT,
-        incremental.PROMPT_PREFIX,
-        incremental._moment_prompt('en'),
         conversation_notes_static_instructions('{}'),
         instructions_for_run(),
     ]
@@ -178,7 +146,6 @@ def test_all_prompt_paths_carry_specificity_and_no_mechanics_contract():
         assert NOTE_QUALITY_RULES in prompt
         assert 'number with its referent' in prompt
         assert 'Do not invent names' in prompt
-    assert 'actions in the third person' not in incremental.PROMPT_PREFIX
 
 
 def test_composer_boundary_drift_keeps_visible_heading_and_identity_once():
@@ -212,42 +179,10 @@ def test_composer_boundary_drift_keeps_visible_heading_and_identity_once():
     assert moments[1]['id'] == 'fresh2' and moments[1]['heading'] == 'A distinct chapter'
 
 
-def test_episode_storage_discard_clears_titles_instead_of_restoring_seen_content():
-    from database.episodes import _merge_state
-
-    old = {
-        'title': 'Pilot budget',
-        'started_at': datetime.now(timezone.utc),
-        'conversation_ids': ['a'],
-        'moments': [{'conversation_id': 'a', 'start_offset': 0, 'heading': 'Approval'}],
-    }
-    result = _merge_state(old, {'discarded_conversation_ids': ['a']})
-    assert result['title'] == '' and result['moments'] == []
-
-
-def test_episode_storage_records_repair_but_freezes_valid_title():
-    from database.episodes import _merge_state
-
-    old = {'title': 'Missing transcript', 'started_at': datetime.now(timezone.utc)}
-    result = _merge_state(old, {'title': 'Pilot budget'})
-    assert result['title_change_reason'] == 'invalid_title_repaired' and result['title_changed_at']
-    assert _merge_state(result, {'title': 'Reworded budget'})['title'] == 'Pilot budget'
-
-
-def test_explicit_empty_evidence_clear_keeps_no_old_title():
-    from database.episodes import _merge_state
-
-    old = {'title': 'Pilot budget', 'started_at': datetime.now(timezone.utc)}
-    result = _merge_state(old, {'title': '', 'bullets': [], 'moments': []})
-    assert result['title'] == '' and result['moments'] == []
-
-
 @pytest.mark.parametrize('trusted', [False, True])
-def test_episode_prompt_renderers_reuse_owner_authority_and_keep_unknown_speech(monkeypatch, trusted):
-    from utils.episodes import composer, incremental
+def test_owner_authority_projection_keeps_unknown_speech(monkeypatch, trusted):
     from utils.conversations.transcript_for_llm import owner_safe_transcript_segments
     from utils.conversations.owner_attribution import speaker_role_map
-    from zoneinfo import ZoneInfo
 
     monkeypatch.setenv('SPEAKER_ROLE_PROJECTION_ENABLED', 'true')
     monkeypatch.setenv('NOTES_PACKET_V2_MODE', 'off')
@@ -276,16 +211,7 @@ def test_episode_prompt_renderers_reuse_owner_authority_and_keep_unknown_speech(
     assert (roles.for_segment(segments[0]).role == 'primary_user') is trusted
     safe, _ = owner_safe_transcript_segments(segments)
     assert bool(safe[0]['is_user']) is trusted and len(safe) == 2
-    lines = composer.transcript_lines(
-        {'started_at': datetime.now(timezone.utc), 'transcript_segments': segments}, 'Riley', ZoneInfo('UTC')
-    )
-    rendered = '\n'.join(text for _, text in lines)
-    assert ('Riley:' in rendered) is trusted
-    assert 'I prefer a smaller pilot.' in rendered
-    live = incremental.render_moment(segments, owner_name='Riley').text
-    assert ('Riley:' in live) is trusted
-    assert 'I prefer a smaller pilot.' in live
-    assert segments[0]['is_user'] is True  # prompt-only copy; persisted labels untouched
+    assert segments[0]['is_user'] is True  # projection is a copy; persisted labels untouched
 
 
 @pytest.mark.parametrize(
@@ -307,7 +233,6 @@ def test_subject_matter_evidence_and_audio_products_are_preserved(text):
 
 def test_japanese_availability_backstop_and_generic_same_call_signal():
     from utils.llm.notes_output import NotesOutput
-    from utils.episodes.state import parse_update
 
     japanese = '文字起こしがないため、会議の内容を要約できません。'
     assert safe_body(japanese) == ''
@@ -327,21 +252,6 @@ def test_japanese_availability_backstop_and_generic_same_call_signal():
         assert output.title and output.title != text
         assert output.overview == '予算は8万円。' and not output.sections
         assert 'quality_flags' not in output.to_structured().model_dump()
-        update = parse_update(
-            json.dumps(
-                {
-                    'title': '予算',
-                    'moment_heading': text,
-                    'bullets': [text, '予算は8万円。'],
-                    'quality_flags': [
-                        {'field': 'moment_heading', 'kind': 'capture_availability'},
-                        {'field': 'bullets.0', 'kind': 'capture_availability'},
-                    ],
-                }
-            ),
-            known_item_ids=[],
-        )
-        assert update.moment_heading and update.bullets == ['予算は8万円。']
 
 
 def test_same_call_signal_cannot_remove_tasks_or_whole_chapters():

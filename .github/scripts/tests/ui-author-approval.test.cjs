@@ -2,7 +2,7 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
 const {join} = require('node:path');
-const {decision} = require('../ui-author-approval.cjs');
+const {decision, swiftUI} = require('../ui-author-approval.cjs');
 const actor = {id:9387252};
 const nik = {id:43514161};
 const pr = {user:{id:1},head:{sha:'a'.repeat(40)},commits:1,changed_files:1};
@@ -466,7 +466,7 @@ test('other large generated Swift is scanned at both immutable refs without a wa
   assert.equal(f.statuses.at(-1).state,'success');
   assert.deepEqual(f.refs,[f.p.base.sha,f.p.head.sha]);
   assert.deepEqual(f.blobs,[f.metadata.sha,f.metadata.sha]);
-  const ui = largeSwiftFixture('import SwiftUI\n');
+  const ui = largeSwiftFixture('import SwiftUI\nstruct Big: View {}\n');
   await run(ui);
   assert.equal(ui.statuses.at(-1).state,'failure');
   ui.comments[1].push(approve); await run(ui);
@@ -505,7 +505,7 @@ test('generated API outputs alone pass without approval or Swift source fetches'
   await run(f);
   assert.equal(f.statuses.at(-1).state,'success');
   assert.equal(f.comments[1].length,0);
-  const large = largeSwiftFixture('import SwiftUI\n',generatedApiFiles.at(-1));
+  const large = largeSwiftFixture('import SwiftUI\nstruct Big: View {}\n',generatedApiFiles.at(-1));
   await run(large);
   assert.equal(large.statuses.at(-1).state,'success');
   assert.deepEqual(large.refs,[]);
@@ -536,7 +536,7 @@ test('renames to or from the exempt Swift output still inspect the other Swift p
     f.github.rest.repos.getContent = async ({path,ref}) => {
       assert.equal(path,'desktop/macos/Desktop/Sources/Services/Custom.swift');
       refs.push(ref);
-      const source = 'import SwiftUI';
+      const source = 'import SwiftUI\nstruct Custom: View {}';
       return {data:{encoding:'base64',size:Buffer.byteLength(source),content:Buffer.from(source).toString('base64')}};
     };
     await run(f);
@@ -604,7 +604,7 @@ test('R29 carry refuses UI changes, rebases, unreadable ranges and later rejects
 });
 test('R29 carry scans Swift in the range by content', async () => {
   const f = carryFixture({rangeFiles:[{filename:'desktop/macos/Desktop/Sources/Chrome/Custom.swift'}]});
-  const source = 'import SwiftUI';
+  const source = 'import SwiftUI\nstruct Custom: View {}';
   f.github.rest.repos.getContent = async () => ({data:{encoding:'base64',size:Buffer.byteLength(source),content:Buffer.from(source).toString('base64')}});
   await run(f);
   assert.equal(f.statuses.at(-1).state,'failure');
@@ -680,4 +680,71 @@ test('a stack carry compares the PR UI change against main, not the lane tip', a
   g.github.rest.git.getRef = f.github.rest.git.getRef;
   await run(g);
   assert.equal(g.statuses.at(-1).state,'success');
+});
+
+// David 2026-11-29: the gate fires on what a user sees, and stays closed when unsure.
+test('Swift that only imports a UI framework is not UI; anything that can draw is', () => {
+  for (const source of [
+    'import AppKit\nfinal class Opener { func open(_ url: URL) { NSWorkspace.shared.open(url) } }',
+    'import AppKit\nlet pasteboard = NSPasteboard.general\nlet apps = NSRunningApplication.runningApplications(withBundleIdentifier: id)',
+    'import SwiftUI\nfinal class Store: ObservableObject { @Published var count = 0 }',
+    'import Foundation\nstruct DesktopBoundarySignal: Encodable, Equatable, Sendable {}',
+  ]) assert.equal(swiftUI(source),false,source);
+  for (const source of [
+    'import SwiftUI\nstruct Card: View { var body: some View { EmptyView() } }',
+    'import SwiftUI\nextension Store { var tint: Color { .red } }',
+    'import SwiftUI\nfinal class Model: ObservableObject { @State var open = false }',
+    'import SwiftUI\nfunc label() -> Text { Text("Hi") }',
+    'import AppKit\nfunc warn() { let alert = NSAlert(); alert.runModal() }',
+    'import AppKit\nlet item = NSStatusBar.system.statusItem(withLength: 24)',
+    'import AppKit\nfunc tint() -> NSColor { .systemRed }',
+    'import Cocoa\nfunc front() { NSApp.activate(ignoringOtherApps: true) }',
+    'import AppKit\nfinal class Chrome: NSPanel {}',
+    'final class Bare: Base, NSViewController {}',
+    'import SwiftUI\nextension Thing { func style() -> some ShapeStyle { .tint } }',
+    // Rendering policy with no view in the file: sizes, radii and positions decide what is drawn.
+    'import SwiftUI\nenum NodeVisualPolicy { static func radius(zoom: CGFloat) -> CGFloat { zoom > 1 ? 16 : 12 } }',
+    'import AppKit\nimport SwiftUI\nstruct RenderPlanner { let viewportSize: CGSize; let maximumNodeLimit = 1_200 }',
+    'import AppKit\nfunc origin(in frame: NSRect) -> NSPoint { frame.origin }',
+  ]) assert.equal(swiftUI(source),true,source);
+});
+test('a Swift file that imports AppKit for a non-drawing API needs no approval', async () => {
+  const f = fixture();
+  f.github.rest.repos.compareCommitsWithBasehead = async () => ({data:{files:[{filename:'desktop/macos/Desktop/Sources/AppState/AppState+ListenEvents.swift'}],commits:[],total_commits:0}});
+  const reply = source => async () => ({data:{encoding:'base64',size:Buffer.byteLength(source),content:Buffer.from(source).toString('base64')}});
+  f.github.rest.repos.getContent = reply('import AppKit\nfunc open(_ url: URL) { NSWorkspace.shared.open(url) }');
+  await run(f); assert.equal(f.statuses.at(-1).state,'success');
+  // Drawing at either side of the diff keeps the requirement.
+  f.github.rest.repos.getContent = async ({ref}) => reply(ref === f.p.base.sha
+    ? 'import AppKit\nfunc warn() { NSAlert().runModal() }' : 'import AppKit\nfunc warn() {}')();
+  await run(f); assert.equal(f.statuses.at(-1).state,'failure');
+});
+test('test sources are not UI; the views they test are', async () => {
+  const gated = p => decision({...pr,user:actor},[{filename:p}],[],[]).allowed === false;
+  for (const filename of ['web/app/src/components/settings/PlansSheet.checkout.test.tsx',
+    'desktop/windows/src/renderer/src/BarApp.test.tsx', 'web/app/src/components/__tests__/Row.tsx',
+    'desktop/windows/src/renderer/src/chat.spec.tsx']) assert.equal(gated(filename),false,filename);
+  for (const filename of ['web/app/src/components/settings/PlansSheet.tsx', 'desktop/windows/src/renderer/src/BarApp.tsx',
+    'web/app/src/components/Contest.tsx', 'web/app/src/components/latest.tsx', 'app/lib/pages/test/page.dart',
+    'desktop/macos/Desktop/Sources/Views/SpeedTestView.swift']) assert.equal(gated(filename),true,filename);
+  // A rename between a test and a view is a view change.
+  assert.equal(decision({...pr,user:actor},[{filename:'web/app/src/components/Row.test.tsx',
+    previous_filename:'web/app/src/components/Row.tsx'}],[],[]).allowed,false);
+  // macOS tests are not fetched or scanned, even when they build views.
+  const f = fixture();
+  f.github.rest.repos.compareCommitsWithBasehead = async () => ({data:{files:[{filename:'desktop/macos/Desktop/Tests/ChatViewTests.swift'}],commits:[],total_commits:0}});
+  f.github.rest.repos.getContent = async () => assert.fail('test sources are not read');
+  await run(f); assert.equal(f.statuses.at(-1).state,'success');
+});
+test('generated l10n output stays gated, with or without its .arb source', () => {
+  const out = ['app/lib/l10n/app_localizations.dart','app/lib/l10n/app_localizations_de.dart'].map(filename => ({filename}));
+  assert.equal(decision({...pr,user:actor},out,[],[]).allowed,false);
+  assert.equal(decision({...pr,user:actor},[{filename:'app/lib/l10n/app_en.arb'},...out],[],[]).allowed,false);
+});
+test('a later hand edit to generated l10n output drops a carried approval', async () => {
+  const arb = patch => ({filename:'app/lib/l10n/app_en.arb', status:'modified', patch});
+  const out = patch => ({filename:'app/lib/l10n/app_localizations_en.dart', status:'modified', patch});
+  const edited = contentFixture({approvedFiles:[arb('@@ -1 +1 @@\n+"a": "A"'), out('@@ -10 +10 @@\n+String get a => "A";')],
+    headFiles:[arb('@@ -1 +1 @@\n+"a": "A"'), out('@@ -10 +10 @@\n+String get a => "Changed by hand";')]});
+  await run(edited); assert.equal(edited.statuses.at(-1).state,'failure');
 });
