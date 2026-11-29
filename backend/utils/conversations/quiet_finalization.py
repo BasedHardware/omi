@@ -161,13 +161,15 @@ def run(job_id: str, generation: int, *, firestore_client: Any = None) -> str:
                 **guards,
             )
         except EmptyExitChanged:
-            checks_db.stop_quiet_check(
+            # Count the repair handoff only if this worker's generation retired
+            # it; a successor that already advanced the fence counts its own.
+            if checks_db.stop_quiet_check(
                 job_id,
                 check['dispatch_generation'],
                 failure_code='record_orphan_repair',
                 firestore_client=firestore_client,
-            )
-            checks_db.record_quiet_outcome(check['uid'], 'no_content')
+            ):
+                checks_db.record_quiet_outcome(check['uid'], 'no_content')
             return 'deferred'
         if deleted:
             # Counted once the deletion commits: a failed retirement below
@@ -177,13 +179,14 @@ def run(job_id: str, generation: int, *, firestore_client: Any = None) -> str:
         elif quiet_empty_exit_enabled():
             # A failed empty admission has no attempt budget. Keep custody and
             # hand it to repair rather than repeatedly dispatching a refusal.
-            checks_db.stop_quiet_check(
+            # Counted only when this generation's retirement commits.
+            if checks_db.stop_quiet_check(
                 job_id,
                 check['dispatch_generation'],
                 failure_code='record_orphan_repair',
                 firestore_client=firestore_client,
-            )
-            checks_db.record_quiet_outcome(check['uid'], 'no_content')
+            ):
+                checks_db.record_quiet_outcome(check['uid'], 'no_content')
         return 'empty_deleted' if deleted else 'deferred'
     CONVERSATION_ORPHANED_UNFINALIZED.inc()
     try:

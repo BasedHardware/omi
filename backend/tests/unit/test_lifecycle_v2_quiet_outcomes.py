@@ -276,3 +276,38 @@ def test_empty_deletion_counts_empty(quiet_store, monkeypatch, outcomes, deleted
     result = quiet_tests.quiet.run(JOB_ID, 1, firestore_client=quiet_store)
     assert result == ('empty_deleted' if deleted else 'deferred')
     assert outcomes() == ({(_arm(), 'empty', 'backend-sync'): counted} if counted else {})
+
+
+@pytest.mark.parametrize('changed', [False, True])
+def test_repair_handoff_lost_to_a_successor_is_not_counted(quiet_store, monkeypatch, outcomes, changed):
+    # A slow empty-deletion attempt overlaps its dispatched successor: the
+    # successor advances dispatch_generation first, so this worker's fenced
+    # retirement is a no-op and it must not count a terminal it did not take.
+    _empty_row(quiet_store)
+    monkeypatch.setenv('LIFECYCLE_V2_MODE', 'serve')
+    monkeypatch.setenv('QUIET_EMPTY_EXIT_ENABLED', 'true')
+    quiet_tests.quiet.arm('synthetic', 'old', 120, firestore_client=quiet_store)
+    quiet_tests._advance(monkeypatch, 301)
+
+    def slow_delete(*a, **k):
+        job = quiet_tests._job(quiet_store)
+        job['dispatch_generation'] = int(job['dispatch_generation']) + 1
+        if changed:
+            raise quiet_tests.quiet.EmptyExitChanged()
+        return False
+
+    monkeypatch.setattr(quiet_tests.lifecycle, 'delete_empty_recording_conversation', slow_delete)
+    assert quiet_tests.quiet.run(JOB_ID, 1, firestore_client=quiet_store) == 'deferred'
+    assert quiet_tests._job(quiet_store)['status'] != 'quiet_done'
+    assert outcomes() == {}
+
+
+@pytest.mark.parametrize('generation_matches', [True, False])
+def test_stop_quiet_check_reports_whether_it_retired(quiet_store, monkeypatch, generation_matches):
+    quiet_tests.quiet.arm('synthetic', 'old', 120, firestore_client=quiet_store)
+    generation = quiet_tests._job(quiet_store)['dispatch_generation']
+    retired = checks.stop_quiet_check(
+        JOB_ID, generation if generation_matches else generation + 1, firestore_client=quiet_store
+    )
+    assert retired is generation_matches
+    assert (quiet_tests._job(quiet_store)['status'] == 'quiet_done') is generation_matches

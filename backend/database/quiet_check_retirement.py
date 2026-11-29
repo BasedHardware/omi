@@ -81,18 +81,25 @@ def restore_quiet_check_in_transaction(
 
 def stop_quiet_check(
     job_id: str, generation: int, *, failure_code: str | None = None, firestore_client: Any = None
-) -> None:
-    """A delivered worker may retire only its own generation."""
+) -> bool:
+    """A delivered worker may retire only its own generation.
+
+    Returns whether this call committed the retirement. False means the
+    generation fence failed (a successor already owns the check) or the job is
+    not a quiet check, so the caller did not take the terminal transition.
+    """
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = client.collection('conversation_finalization_jobs').document(job_id)
 
     @firestore.transactional
-    def stop(transaction: Any) -> None:
+    def stop(transaction: Any) -> bool:
         job = ref.get(transaction=transaction).to_dict() or {}
         if job.get('kind') == 'listen_quiet_check' and job.get('dispatch_generation') == generation:
             _retire(transaction, ref, failure_code=failure_code)
+            return True
+        return False
 
-    stop(client.transaction())
+    return bool(stop(client.transaction()))
 
 
 def stop_quiet_check_for_conversation(uid: str, conversation_id: str, *, firestore_client: Any = None) -> bool:

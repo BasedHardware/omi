@@ -29,7 +29,8 @@ No uid, digest or bucket ever reaches a label. One reader per process, so at mos
   admission committed.
 - In `quiet_finalization.run`: a committed SERVER_RECOVERY admission (`content`; its intent commit retires the
   check, so the reserved successor wake is stale), a committed empty deletion (`empty`), and the empty repair
-  handoff after its retirement (`empty`). Without these two, the series would be biased. Cohort-arm empty rows keep
+  handoff only when this worker's generation-fenced `stop_quiet_check` actually retired it (`empty`; it now
+  returns whether it committed, so a worker that lost the fence to its successor counts nothing). Without these two, the series would be biased. Cohort-arm empty rows keep
   their obligation and end in the deletion. Control-arm empty rows retire inside `evaluate`. Content admissions
   retire through the intent commit.
 - Not counted: `stale`, deferred or re-armed wakes, a `request_finalization` that returns `route: noop` in
