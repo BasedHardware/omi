@@ -137,8 +137,8 @@ env:
 
 jobs:
   canary-permission-readback:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'canary-permissions' && inputs.environment == 'prod' }}
-    environment: prod
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'canary-permissions' }}
+    environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}
     permissions:
       contents: read
       id-token: write
@@ -147,11 +147,16 @@ jobs:
     steps:
       - name: Require a pinned main dispatch
         env:
+          DISPATCH_ENVIRONMENT: ${{ inputs.environment }}
           EXPECTED_SHA: ${{ inputs.expected_sha }}
           DISPATCH_BRANCH: ${{ inputs.branch }}
           BREAK_GLASS: ${{ inputs.break_glass_lock }}
         run: |
           set -euo pipefail
+          if [[ "$DISPATCH_ENVIRONMENT" != prod ]]; then
+            echo "::error::Listen canary permission readback requires environment=prod"
+            exit 1
+          fi
           [[ "$GITHUB_REF" == refs/heads/main && "$DISPATCH_BRANCH" == main &&
             "$GITHUB_RUN_ATTEMPT" == 1 && "$EXPECTED_SHA" == "$GITHUB_SHA" && "$BREAK_GLASS" == false ]]
       - name: Checkout the dispatch revision

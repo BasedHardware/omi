@@ -54,9 +54,14 @@ class DirectBackendProductionAdmissionTests(unittest.TestCase):
         for old, new in (
             ("ref: ${{ github.sha }}", "ref: main"),
             (
-                "github.event_name == 'workflow_dispatch' && inputs.mode == 'canary-permissions' &&",
-                "github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy' &&",
+                "github.event_name == 'workflow_dispatch' && inputs.mode == 'canary-permissions'",
+                "github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy'",
             ),
+            (
+                "environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}",
+                "environment: prod",
+            ),
+            ('"$DISPATCH_ENVIRONMENT" != prod', '"$DISPATCH_ENVIRONMENT" == prod'),
             ("path: .github/listen-canary-control", "path: ."),
             ("inputs.mode != 'canary-permissions'", "inputs.mode == 'canary-permissions'"),
         ):

@@ -303,12 +303,19 @@ def listen_canary_checkout_is_bound(text: str) -> bool:
     guard, checkout, _, _, readback = steps
     return (
         job.get("if")
-        == "${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'canary-permissions' && inputs.environment == 'prod' }}"
-        and job.get("environment") == "prod"
+        == "${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'canary-permissions' }}"
+        and job.get("environment") == "${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}"
         and not any(key in job for key in ("needs", "outputs", "continue-on-error"))
         and jobs["helm-upgrade"].get("if") == "${{ inputs.mode != 'canary-permissions' }}"
         and not any("if" in step or "continue-on-error" in step for step in steps)
         and guard.get("name") == "Require a pinned main dispatch"
+        and guard.get("env", {}).get("DISPATCH_ENVIRONMENT") == "${{ inputs.environment }}"
+        and (
+            'if [[ "$DISPATCH_ENVIRONMENT" != prod ]]; then\n'
+            '  echo "::error::Listen canary permission readback requires environment=prod"\n'
+            '  exit 1\n'
+            'fi\n'
+        ) in guard.get("run", "")
         and '"$GITHUB_REF" == refs/heads/main' in guard.get("run", "")
         and '"$EXPECTED_SHA" == "$GITHUB_SHA"' in guard.get("run", "")
         and checkout.get("uses") in CHECKOUT_ACTIONS

@@ -128,8 +128,7 @@ def qualify(doc):
     for name, other in doc['jobs'].items():
         if name == 'canary-permission-readback':
             assert other.get('if') == (
-                "${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'canary-permissions'"
-                " && inputs.environment == 'prod' }}"
+                "${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'canary-permissions' }}"
             )
             assert 'needs' not in other and 'outputs' not in other
         elif name not in {'helm-upgrade', 'runtime-reconstruction'}:
@@ -154,6 +153,34 @@ def test_all_steps_and_downstream_jobs_refuse_evidence_writers():
     }
     assert 'always()' in clean['if']
     assert clean['run'].startswith('rm -rf -- "$RUNNER_TEMP/listen-overlay-evidence"')
+
+
+def test_canary_permission_readback_rejects_development_before_credentials():
+    doc = yaml.safe_load((ROOT / '.github/workflows/gcp_backend_listen_helm.yml').read_text())
+    readback = doc['jobs']['canary-permission-readback']
+    assert readback['environment'] == "${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}"
+    first = readback['steps'][0]
+    assert first['name'] == 'Require a pinned main dispatch'
+    assert first['env']['DISPATCH_ENVIRONMENT'] == '${{ inputs.environment }}'
+    env = {
+        **os.environ,
+        'EXPECTED_SHA': 'a' * 40,
+        'GITHUB_SHA': 'a' * 40,
+        'GITHUB_REF': 'refs/heads/main',
+        'GITHUB_RUN_ATTEMPT': '1',
+        'DISPATCH_BRANCH': 'main',
+        'BREAK_GLASS': 'false',
+    }
+    result = subprocess.run(
+        ['bash', '-c', first['run']],
+        env={**env, 'DISPATCH_ENVIRONMENT': 'development'},
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    assert result.returncode == 1
+    assert 'Listen canary permission readback requires environment=prod' in result.stdout
+    subprocess.run(['bash', '-c', first['run']], env={**env, 'DISPATCH_ENVIRONMENT': 'prod'}, check=True, timeout=5)
 
 
 def test_new_unclassified_step_fails_closed_even_if_name_sounds_safe():
