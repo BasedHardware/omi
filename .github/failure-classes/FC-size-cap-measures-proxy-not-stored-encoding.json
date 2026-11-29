@@ -3,17 +3,18 @@
   "id": "FC-size-cap-measures-proxy-not-stored-encoding",
   "family": "cross-boundary-contract",
   "violated_contract": "A size cap that protects a storage limit must measure the bytes the writer actually stores (its compression, encryption and sidecars). A per-item uncompressed proxy several times the stored size splits ordinary content, such as a long conversation cut mid-speech at a quarter of the field limit.",
-  "canonical_prevention": "Keep the conservative, monotone proxy as the cutting mechanism, and gate it: when the proxy would cut, probe the candidate with the writer's own encoding steps (strict: any failure but capacity keeps the proxy cut; independent of wall time; bounded probes per stretch) and keep it whole only when the probe is well under the limit. A pre-routing probe can be fooled by evidence that routing restores, so check the actual row about to be written with the writer's codec and fall back to the proxy cuts when it fails. Test that ordinary content stays whole, oversized content is cut exactly as before, probe failures and wall time do not change the decision, and a widened window whose routed row would overflow is written with the proxy's cuts below every limit.",
+  "canonical_prevention": "Keep the conservative, monotone proxy as the only cutting mechanism and mark the cuts it alone made. Remove such a cut only at the end: build the merged row exactly as it will be written, accept it only if every remaining boundary is one of the proxy's (never a new one) and the writer's own encoding of that final row is well under the field and document limits, and write exactly the checked bytes. Otherwise write the proxy's rows. Test that ordinary content stays whole, oversized content and rows that inherit large retained fields keep the proxy's rows, no new boundary appears, and the stored bytes are the checked ones across retries.",
   "canonical_prevention_artifact": [
-    "backend/tests/unit/test_conversations_v3_engine.py"
+    "backend/tests/unit/test_conversations_v3_engine.py",
+    "backend/tests/unit/test_conversations_v3_live_passes.py"
   ],
   "evidence_prs": [],
   "scope_hints": [
+    "backend/database/conversations_v3.py",
     "backend/database/conversations_v3_row_codec.py",
-    "backend/utils/conversations/speaker_grouping_storage.py",
     "backend/utils/conversations/v3/planner.py",
     "backend/utils/conversations/v3/service.py",
-    "backend/utils/conversations/v3/size_gate.py"
+    "backend/utils/conversations/v3/size_merge.py"
   ],
   "status": "open"
 }

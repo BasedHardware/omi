@@ -68,7 +68,7 @@ from utils.conversations.v3 import (
     context,
 )
 from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
-from utils.conversations.v3 import live_tail, size_gate
+from utils.conversations.v3 import live_tail, size_merge
 from utils.conversations.v3 import capture_device
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -768,21 +768,17 @@ async def _plan_projection(
     # One ownership index per plan (adoption can add rows before a replan), shared by the
     # two-hour cap and both projections below.
     ownership = planner.Ownership(immutable, recordings)
-    # The real-size gate's probes, shared by a re-plan. A stretch whose gate-widened row would not store
-    # is planned again with exactly the estimate's cuts before anything is built or written.
-    gate_memo, ungated = {}, frozenset()
-    while True:
-        proposed = await run_blocking(
-            db_executor,
-            planner.windows,
+
+    async def plan(keep=frozenset(), size_cuts=None):
+        proposed = planner.windows(
             groups,
             outlines,
             cohesion=cohesion,
             silence_gap=silence_gap,
             defer_topic_lock=custom_timing,
             ownership=ownership,
-            gate_memo=gate_memo,
-            ungated=ungated,
+            size_cuts=size_cuts,
+            keep=keep,
         )
         merge = refinement.candidate(proposed, immutable, recordings) if refine_locked else None
         if merge and await run_blocking(db_executor, store.merge_donors_have_tasks, uid, merge[1]['_v3_absorbed']):
@@ -802,253 +798,273 @@ async def _plan_projection(
             windows = planner.preserve_finished_windows(
                 proposed, immutable, recordings, protect_provisional=custom_timing, ownership=ownership
             )
-        overflow = await run_blocking(db_executor, size_gate.overflow, uid, windows, recordings, immutable)
-        if not overflow - ungated:
-            break
-        logger.info('event=v3_transcript_size_gate_fallback stretches=%d', len(overflow - ungated))
-        ungated |= overflow
-    # A retained finished conversation owns its id by claim evidence; a fresh window that sorts
-    # before it (late speech overlapping its start) must not time-match the same id. Two planned
-    # rows with one id each re-add the source's held claims, doubling them every pass until the
-    # recording outgrows Firestore's 1 MiB document limit (document_too_large).
-    rows = []
-    used = (
-        reserved
-        | settled_ids
-        | unavailable.keys()
-        | {window['existing_id'] for window in windows if window.get('existing_id')}
-    )
-    used.update(row['id'] for row in existing.values() if row.get('v3_refined') and row.get('v3_claims_transferred_to'))
-    locked_ids = (
-        {row['id'] for row in existing.values() if not planner.is_unlocked(row) and not row.get('deleted')}
-        if custom_timing
-        else set()
-    ) - revoked_native_ids
-    taken = set()
-    allocated = {}
-    await run_blocking(db_executor, visibility.hydrate_recognition, uid, recordings, windows)
-    for window in windows:
-        # An affirmative transcription failure is terminal even before the silence deadline.
-        transcription_failed = any(
-            policy.transcription_failed(recordings[line['conversation_id']]) for line in window['lines']
+        return windows, merge, reserved
+
+    async def build(windows, merge, reserved, effects=None):
+        async def effect(fn, *args):
+            # A merge attempt (v3/size_merge) defers its side effects until its rows are the ones committed.
+            if effects is None:
+                await run_blocking(db_executor, fn, *args)
+            else:
+                effects.append(partial(fn, *args))
+
+        # A retained finished conversation owns its id by claim evidence; a fresh window that sorts
+        # before it (late speech overlapping its start) must not time-match the same id. Two planned
+        # rows with one id each re-add the source's held claims, doubling them every pass until the
+        # recording outgrows Firestore's 1 MiB document limit (document_too_large).
+        rows = []
+        used = (
+            reserved
+            | settled_ids
+            | unavailable.keys()
+            | {window['existing_id'] for window in windows if window.get('existing_id')}
         )
-        if transcription_failed:
-            window['finished'] = True
-        # A preview cannot take over a locked card by time matching alone.
-        deferred_lock = (
-            custom_timing and not transcription_failed and (not window['finished'] or window.get('_defer_lock', False))
+        used.update(
+            row['id'] for row in existing.values() if row.get('v3_refined') and row.get('v3_claims_transferred_to')
         )
-        excluded = used | locked_ids if deferred_lock else used
-        prior = existing.get(window.get('existing_id')) or _match(window, existing, excluded, preferred=preferred)
-        if live and window.get('_outline_failed') and not (prior or {}).get('_v3_protected'):
-            # A repair never replaces windows with the fallback outline's failed tiles; retry later.
-            raise Conflict('rederive_live_outline_failed')
-        if prior:
-            used.add(prior['id'])
-        opening = on_open and prior and prior['id'] == conversation_id and custom_timing
-        if opening:
-            window['finished'] = True
-            deferred_lock = False
-        if deferred_lock:
-            window['_title_preview'] = True
-        revoked_native = bool(prior and prior['id'] in revoked_native_ids)
-        # A manual window that never produced notes may still be open by the natural clock.
-        current_window = {**prior, 'status': 'in_progress'} if prior and revoked_native else prior
-        row = planner.build(
-            uid,
-            window,
-            recordings,
-            current_window,
-            allocated=allocated,
-            manual_end_home_visible=manual_end_home_visible_enabled(),
-        )
-        if owner_cuts and row.get('manual_end') and not row.get(planner.CUT_FIELD):
-            # Experiment end_open_conversation: remember the End that closed this conversation, so
-            # speech recorded before it that lands later still belongs here (planner.Ownership).
-            # Off there are no owner cuts and the field is never written.
-            closed_by = planner.ending_cut(row['finished_at'], owner_cuts, silence_gap)
-            if closed_by is not None:
-                row[planner.CUT_FIELD] = closed_by
-        if row.get('tile_state') == 'live' and reliability_experiments.any_enabled(
-            uid, 'end_button_by_device', 'instant_live_text', 'vendor_recognizer_on_opened_app'
-        ):
-            # Experiments end_button_by_device, instant_live_text and vendor_recognizer_on_opened_app:
-            # an open conversation names the app install behind its latest speech. With all off the
-            # field is never written.
-            capture_device.stamp(row, window['lines'], recordings)
-        if opening and prior and planner.is_unlocked(prior):
-            row['v3_open_locked'] = True
-        row.pop('v3_unlocked', None)
-        if deferred_lock:
-            row['v3_unlocked'] = True
-            lock_end = window.get('_lock_end', row['finished_at'])
-            row['_v3_preview_due_at'] = max(lock_end + lock_delay, now + RACE_RETRY)
-        published_ids = window.get('_published_ids', ())
-        if not prior and (row['id'] in excluded | taken or row['id'] in published_ids):
-            first = window['lines'][0]['conversation_id']
-            seed = f"v3:{uid}:{row['started_at'].isoformat()}:{first}"
-            blocked_ids = excluded | taken | set(published_ids)
-            # Preserve the recording-qualified ID when free. Same-clock windows can also
-            # share a recording, so probe deterministic suffixes in planner order.
-            identifier = str(uuid5(NAMESPACE_URL, seed))
-            suffix = 0
-            while identifier in blocked_ids:
-                suffix += 1
-                identifier = str(uuid5(NAMESPACE_URL, f'{seed}:{suffix}'))
-            row['id'] = identifier
-        taken.add(row['id'])
-        contributing = _backfill_runs(window, recordings)
-        if derive and len(contributing) > 1:
-            # Undo is scoped to one run; a re-derive never merges rows that different runs own.
-            raise Conflict('rederive_mixed_runs')
-        run = contributing[0] if contributing else None
-        if derive or run:
-            # Historical windows never fan out (policy.created_eligible) and take no derived
-            # effects; a live pass over an interrupted backfill's donors keeps the stamp.
-            row['backfilled'] = True
-            if run:
-                row['v3_backfill_run'] = run
-        if live:
-            row['v3_rederive_live_run'] = run_id
-        if prior and prior.get('deleted'):
-            continue
-        before = planner.word_count((prior or {}).get('transcript_segments') or [])
-        new_words = max(0, planner.word_count(row['transcript_segments']) - before)
-        # Experiment live_words_cascade: the summary of a conversation a user End closed may already
-        # have read its last words from the phone's live tail. Stored words landing afterwards are
-        # first taken to be that same speech, so the rewrite rule below sees only what goes beyond
-        # it. Off, or with no such credit on the conversation, the count is unchanged.
-        unseen_words, tail_credit = live_tail.rewrite_words(prior, row, new_words, uid)
-        if prior and prior.get(live_tail.CREDIT_FIELD) and tail_credit != prior[live_tail.CREDIT_FIELD]:
-            row[live_tail.CREDIT_FIELD] = tail_credit
-            # A summary pass still running read these words as tail: mark the landing, so its
-            # settle stands instead of writing the notes again. A landing with unseen words drops
-            # the mark, and that pass's settle fails as it always did.
-            live_tail.mark_absorbed(row, prior, unseen_words)
-            if tail_credit <= live_tail.SPENT_CREDIT:
-                # Batch has landed the tail's speech: its words are no longer needed with the End.
-                await run_blocking(db_executor, live_tail.forget, uid, prior.get(planner.CUT_FIELD))
-            logger.info(
-                'event=v3_live_tail outcome=credit new_words=%d unseen_words=%d credit_left=%d',
-                new_words,
-                unseen_words,
-                tail_credit,
+        locked_ids = (
+            {row['id'] for row in existing.values() if not planner.is_unlocked(row) and not row.get('deleted')}
+            if custom_timing
+            else set()
+        ) - revoked_native_ids
+        taken = set()
+        allocated = {}
+        await run_blocking(db_executor, visibility.hydrate_recognition, uid, recordings, windows)
+        for window in windows:
+            # An affirmative transcription failure is terminal even before the silence deadline.
+            transcription_failed = any(
+                policy.transcription_failed(recordings[line['conversation_id']]) for line in window['lines']
             )
-        ended = window['finished'] and not deferred_lock
-        if revoked_native:
-            # The natural window, not the stale summary attempt, now owns scheduling.
-            row['v3_process_pending'] = False
-        was_ended = prior and not planner.is_unlocked(prior) and not revoked_native
-        visibility_receipt = row.get(policy.NATIVE_MANUAL_NOTES_VISIBILITY)
-        recovered_native_notes = bool(
-            visibility_receipt
-            and prior
-            and prior.get('v3_process_pending')
-            and not prior.get('v3_notes_written')
-            and not row.get(policy.NATIVE_MANUAL_BINDING)
-        )
-        if recovered_native_notes:
-            # The output committed while the proof was valid. Releasing its stale work
-            # must not trigger a second model call because settlement was interrupted.
-            row.update(
-                v3_notes_written=True,
-                v3_process_pending=False,
-                summary_covers_through=visibility_receipt['finished_at'],
+            if transcription_failed:
+                window['finished'] = True
+            # A preview cannot take over a locked card by time matching alone.
+            deferred_lock = (
+                custom_timing
+                and not transcription_failed
+                and (not window['finished'] or window.get('_defer_lock', False))
             )
-        promoted = bool(
-            prior
-            and not row.get('home_hidden')
-            and (
-                row.get('manual_end')
-                and not prior.get('manual_end')
-                and not (window.get('native_manual_end') and prior.get('v3_notes_written'))
-                or prior.get('kind') == 'background'
-                and row['kind'] == 'conversation'
+            excluded = used | locked_ids if deferred_lock else used
+            prior = existing.get(window.get('existing_id')) or _match(window, existing, excluded, preferred=preferred)
+            if live and window.get('_outline_failed') and not (prior or {}).get('_v3_protected'):
+                # A repair never replaces windows with the fallback outline's failed tiles; retry later.
+                raise Conflict('rederive_live_outline_failed')
+            if prior:
+                used.add(prior['id'])
+            opening = on_open and prior and prior['id'] == conversation_id and custom_timing
+            if opening:
+                window['finished'] = True
+                deferred_lock = False
+            if deferred_lock:
+                window['_title_preview'] = True
+            revoked_native = bool(prior and prior['id'] in revoked_native_ids)
+            # A manual window that never produced notes may still be open by the natural clock.
+            current_window = {**prior, 'status': 'in_progress'} if prior and revoked_native else prior
+            row = planner.build(
+                uid,
+                window,
+                recordings,
+                current_window,
+                allocated=allocated,
+                manual_end_home_visible=manual_end_home_visible_enabled(),
             )
-        )
-        if promoted and custom_timing and prior:
-            covers = prior.get('summary_covers_through')
-            if covers and covers >= row['finished_at']:
-                promoted = False
-        if promoted:
-            row['summary_covers_through'] = None
-        rewrite = bool(
-            prior is not None
-            and was_ended
-            and not custom_timing
-            and planner.late_rewrite(
-                previous_words=before,
-                new_words=unseen_words,
-                ended_at=prior['finished_at'],
-                now=now,
-                rewrites=prior.get('v3_rewrites', 0),
-            )
-        )
-        if rewrite:
-            # The old summary no longer covers the window: without this the covered-summary guard
-            # returns the previous notes and the only automatic rewrite is spent on nothing.
-            row['summary_covers_through'] = None
-        outline_recovered = (
-            first_open_gating
-            and on_open
-            and prior
-            and prior.get('v3_process_failure_reason') == 'outline'
-            and not window.get('_outline_failed')
-        )
-        needs_processing = (
-            not was_ended
-            or rewrite
-            or promoted
-            or outline_recovered
-            or (prior or {}).get('tile_state') == 'transcribing'
-        )
-        keep_prior_status = not needs_processing if first_open_gating else not (rewrite or promoted)
-        if prior is not None and was_ended and keep_prior_status:
-            row['status'] = prior['status']
-            row['tile_state'] = 'done' if recovered_native_notes else prior.get('tile_state', 'done')
-        waiting = not transcription_failed and any(
-            policy.transcription_pending(recordings[l['conversation_id']]) for l in window['lines']
-        )
-        if ended and waiting and (not recovered_native_notes or rewrite):
-            row['tile_state'] = 'transcribing'
-            row['v3_process_pending'] = False
-            if not derive:
-                await run_blocking(db_executor, enqueue, uid, at=now + timedelta(minutes=1))
-        if ended and not waiting and needs_processing:
-            if outline_recovered:
-                row.update(v3_process_failed=False, v3_process_failure_reason=None, summary_retryable=False)
-            row['v3_process_pending'] = True
-            row.pop('v3_process_retry_after', None)
-            row['v3_rewrites'] = int((prior or {}).get('v3_rewrites') or 0) + int(rewrite)
-        if (
-            (recovered_native_notes or (prior and prior.get('home_hidden')))
-            and not row.get('v3_process_pending')
-            and policy.created_eligible(row)
-        ):
-            # Recovered settlement and first visibility of already-written notes both
-            # owe created fanout without another model call.
-            row['v3_created_pending'] = True
-        if ended and needs_processing:
-            if not row.get('is_locked') and (transcription_failed or window.get('_outline_failed')):
-                row.update(
-                    await run_blocking(
-                        db_executor,
-                        writers.failure_patch,
-                        reason='transcription' if transcription_failed else 'outline',
-                    )
+            if owner_cuts and row.get('manual_end') and not row.get(planner.CUT_FIELD):
+                # Experiment end_open_conversation: remember the End that closed this conversation, so
+                # speech recorded before it that lands later still belongs here (planner.Ownership).
+                # Off there are no owner cuts and the field is never written.
+                closed_by = planner.ending_cut(row['finished_at'], owner_cuts, silence_gap)
+                if closed_by is not None:
+                    row[planner.CUT_FIELD] = closed_by
+            if row.get('tile_state') == 'live' and reliability_experiments.any_enabled(
+                uid, 'end_button_by_device', 'instant_live_text', 'vendor_recognizer_on_opened_app'
+            ):
+                # Experiments end_button_by_device, instant_live_text and vendor_recognizer_on_opened_app:
+                # an open conversation names the app install behind its latest speech. With all off the
+                # field is never written.
+                capture_device.stamp(row, window['lines'], recordings)
+            if opening and prior and planner.is_unlocked(prior):
+                row['v3_open_locked'] = True
+            row.pop('v3_unlocked', None)
+            if deferred_lock:
+                row['v3_unlocked'] = True
+                lock_end = window.get('_lock_end', row['finished_at'])
+                row['_v3_preview_due_at'] = max(lock_end + lock_delay, now + RACE_RETRY)
+            published_ids = window.get('_published_ids', ())
+            if not prior and (row['id'] in excluded | taken or row['id'] in published_ids):
+                first = window['lines'][0]['conversation_id']
+                seed = f"v3:{uid}:{row['started_at'].isoformat()}:{first}"
+                blocked_ids = excluded | taken | set(published_ids)
+                # Preserve the recording-qualified ID when free. Same-clock windows can also
+                # share a recording, so probe deterministic suffixes in planner order.
+                identifier = str(uuid5(NAMESPACE_URL, seed))
+                suffix = 0
+                while identifier in blocked_ids:
+                    suffix += 1
+                    identifier = str(uuid5(NAMESPACE_URL, f'{seed}:{suffix}'))
+                row['id'] = identifier
+            taken.add(row['id'])
+            if window.get(size_merge.STRETCH_FIELD) is not None:
+                row[size_merge.STRETCH_FIELD] = window[size_merge.STRETCH_FIELD]
+            contributing = _backfill_runs(window, recordings)
+            if derive and len(contributing) > 1:
+                # Undo is scoped to one run; a re-derive never merges rows that different runs own.
+                raise Conflict('rederive_mixed_runs')
+            run = contributing[0] if contributing else None
+            if derive or run:
+                # Historical windows never fan out (policy.created_eligible) and take no derived
+                # effects; a live pass over an interrupted backfill's donors keeps the stamp.
+                row['backfilled'] = True
+                if run:
+                    row['v3_backfill_run'] = run
+            if live:
+                row['v3_rederive_live_run'] = run_id
+            if prior and prior.get('deleted'):
+                continue
+            before = planner.word_count((prior or {}).get('transcript_segments') or [])
+            new_words = max(0, planner.word_count(row['transcript_segments']) - before)
+            # Experiment live_words_cascade: the summary of a conversation a user End closed may already
+            # have read its last words from the phone's live tail. Stored words landing afterwards are
+            # first taken to be that same speech, so the rewrite rule below sees only what goes beyond
+            # it. Off, or with no such credit on the conversation, the count is unchanged.
+            unseen_words, tail_credit = live_tail.rewrite_words(prior, row, new_words, uid)
+            if prior and prior.get(live_tail.CREDIT_FIELD) and tail_credit != prior[live_tail.CREDIT_FIELD]:
+                row[live_tail.CREDIT_FIELD] = tail_credit
+                # A summary pass still running read these words as tail: mark the landing, so its
+                # settle stands instead of writing the notes again. A landing with unseen words drops
+                # the mark, and that pass's settle fails as it always did.
+                live_tail.mark_absorbed(row, prior, unseen_words)
+                if tail_credit <= live_tail.SPENT_CREDIT:
+                    # Batch has landed the tail's speech: its words are no longer needed with the End.
+                    await effect(live_tail.forget, uid, prior.get(planner.CUT_FIELD))
+                logger.info(
+                    'event=v3_live_tail outcome=credit new_words=%d unseen_words=%d credit_left=%d',
+                    new_words,
+                    unseen_words,
+                    tail_credit,
                 )
-        if derive and row.get('v3_process_pending'):
-            # Same notes obligation, on the backfill's own marker: the live sweep and the live
-            # queue never pick up historical notes.
-            row['v3_process_pending'] = False
-            row['v3_backfill_process_pending'] = True
-        rows.append(row)
-        for rid, claims in row['_v3_claims'].items():
-            allocated.setdefault(rid, []).extend((claim['start'], claim['end']) for claim in claims)
-    if merge is not None:
-        rows.append(merge[1])
-    rows.extend(planner.unavailable_preview(row, recordings) for row in unavailable.values())
-    return rows
+            ended = window['finished'] and not deferred_lock
+            if revoked_native:
+                # The natural window, not the stale summary attempt, now owns scheduling.
+                row['v3_process_pending'] = False
+            was_ended = prior and not planner.is_unlocked(prior) and not revoked_native
+            visibility_receipt = row.get(policy.NATIVE_MANUAL_NOTES_VISIBILITY)
+            recovered_native_notes = bool(
+                visibility_receipt
+                and prior
+                and prior.get('v3_process_pending')
+                and not prior.get('v3_notes_written')
+                and not row.get(policy.NATIVE_MANUAL_BINDING)
+            )
+            if recovered_native_notes:
+                # The output committed while the proof was valid. Releasing its stale work
+                # must not trigger a second model call because settlement was interrupted.
+                row.update(
+                    v3_notes_written=True,
+                    v3_process_pending=False,
+                    summary_covers_through=visibility_receipt['finished_at'],
+                )
+            promoted = bool(
+                prior
+                and not row.get('home_hidden')
+                and (
+                    row.get('manual_end')
+                    and not prior.get('manual_end')
+                    and not (window.get('native_manual_end') and prior.get('v3_notes_written'))
+                    or prior.get('kind') == 'background'
+                    and row['kind'] == 'conversation'
+                )
+            )
+            if promoted and custom_timing and prior:
+                covers = prior.get('summary_covers_through')
+                if covers and covers >= row['finished_at']:
+                    promoted = False
+            if promoted:
+                row['summary_covers_through'] = None
+            rewrite = bool(
+                prior is not None
+                and was_ended
+                and not custom_timing
+                and planner.late_rewrite(
+                    previous_words=before,
+                    new_words=unseen_words,
+                    ended_at=prior['finished_at'],
+                    now=now,
+                    rewrites=prior.get('v3_rewrites', 0),
+                )
+            )
+            if rewrite:
+                # The old summary no longer covers the window: without this the covered-summary guard
+                # returns the previous notes and the only automatic rewrite is spent on nothing.
+                row['summary_covers_through'] = None
+            outline_recovered = (
+                first_open_gating
+                and on_open
+                and prior
+                and prior.get('v3_process_failure_reason') == 'outline'
+                and not window.get('_outline_failed')
+            )
+            needs_processing = (
+                not was_ended
+                or rewrite
+                or promoted
+                or outline_recovered
+                or (prior or {}).get('tile_state') == 'transcribing'
+            )
+            keep_prior_status = not needs_processing if first_open_gating else not (rewrite or promoted)
+            if prior is not None and was_ended and keep_prior_status:
+                row['status'] = prior['status']
+                row['tile_state'] = 'done' if recovered_native_notes else prior.get('tile_state', 'done')
+            waiting = not transcription_failed and any(
+                policy.transcription_pending(recordings[l['conversation_id']]) for l in window['lines']
+            )
+            if ended and waiting and (not recovered_native_notes or rewrite):
+                row['tile_state'] = 'transcribing'
+                row['v3_process_pending'] = False
+                if not derive:
+                    await effect(partial(enqueue, at=now + timedelta(minutes=1)), uid)
+            if ended and not waiting and needs_processing:
+                if outline_recovered:
+                    row.update(v3_process_failed=False, v3_process_failure_reason=None, summary_retryable=False)
+                row['v3_process_pending'] = True
+                row.pop('v3_process_retry_after', None)
+                row['v3_rewrites'] = int((prior or {}).get('v3_rewrites') or 0) + int(rewrite)
+            if (
+                (recovered_native_notes or (prior and prior.get('home_hidden')))
+                and not row.get('v3_process_pending')
+                and policy.created_eligible(row)
+            ):
+                # Recovered settlement and first visibility of already-written notes both
+                # owe created fanout without another model call.
+                row['v3_created_pending'] = True
+            if ended and needs_processing:
+                if not row.get('is_locked') and (transcription_failed or window.get('_outline_failed')):
+                    row.update(
+                        await run_blocking(
+                            db_executor,
+                            writers.failure_patch,
+                            reason='transcription' if transcription_failed else 'outline',
+                        )
+                    )
+            if derive and row.get('v3_process_pending'):
+                # Same notes obligation, on the backfill's own marker: the live sweep and the live
+                # queue never pick up historical notes.
+                row['v3_process_pending'] = False
+                row['v3_backfill_process_pending'] = True
+            rows.append(row)
+            for rid, claims in row['_v3_claims'].items():
+                allocated.setdefault(rid, []).extend((claim['start'], claim['end']) for claim in claims)
+        if merge is not None:
+            rows.append(merge[1])
+        rows.extend(planner.unavailable_preview(row, recordings) for row in unavailable.values())
+        return rows
+
+    size_cuts = set()
+    windows, merge, reserved = await plan(size_cuts=size_cuts)
+    if size_cuts and not derive and merge is None:
+        # Main made pure size cuts: drop those the merged rows provably store without (v3/size_merge).
+        merged = await size_merge.merged_rows(uid, groups, windows, size_cuts, existing, plan, build)
+        if merged is not None:
+            return merged
+    return await build(windows, merge, reserved)
 
 
 @_measure_reconcile_writes

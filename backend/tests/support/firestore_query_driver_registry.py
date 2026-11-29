@@ -3836,7 +3836,8 @@ for entry in (
         'pointers from the lake before its transaction and runs its body at most three times; no new Firestore query. '
         'The locked-closure cap is now decided on one preparation pass with uploads deferred '
         '(transcript_pointer.deferred_offloads); no new Firestore query. Re-reviewed 2026-11-29 (#26705): the row '
-        'codec moved to encode_row, unchanged and shared with the planner size check; no new Firestore query.',
+        'codec moved to encode_row, unchanged and shared with the v3 size-merge check; a merged row commits its checked '
+        'encoding. No new Firestore query.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
     ),

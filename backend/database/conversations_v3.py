@@ -4,6 +4,7 @@ Only lifecycle calls commit_projection. Speech uses the existing conversation
 codec; cached outlines are encrypted. Nothing is cleared after a lost race.
 """
 
+import copy
 import hashlib
 import json
 import logging
@@ -33,7 +34,7 @@ from database.transcript_pointer import (
     run_preloaded_transaction_with_contention_retry,
 )
 from database import conversations, conversations_v3_leases as leases
-from database.conversations_v3_row_codec import encode_row
+from database.conversations_v3_row_codec import CHECKED_ENCODING, encode_row
 from database import conversations_v3_commit_cost as commit_cost
 from database import conversations_v3_collisions as collisions
 from database.conversations_v3_finish_predecessors import attach as attach_finish_predecessors
@@ -1322,7 +1323,9 @@ def commit_projection(
     }
 
     def prepare(row):
-        return encode_row(uid, row, existing.get(row['id']))
+        # A row v3/size_merge widened is written as exactly the bytes it was checked as, on every attempt.
+        checked = row.get(CHECKED_ENCODING)
+        return copy.deepcopy(checked) if checked is not None else encode_row(uid, row, existing.get(row['id']))
 
     encrypted_cache = encrypt(json.dumps(cache, default=str), uid)
     batch_reads = os.getenv('CONVERSATIONS_V3_BATCH_COMMIT_READS', 'on').strip().lower() != 'off'

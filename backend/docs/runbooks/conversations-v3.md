@@ -253,11 +253,12 @@ outline and the loaded source claims cover the complete merge.
 
 `CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP` defaults to on. A new derived window also splits
 before its estimated encoded `transcript_segments` (enhanced encryption included) passes
-900 KiB, below Firestore's 1,048,487-byte per-field limit. The estimate over-counts ordinary speech
-several times, so in the reconcile pass a window it would cut is first probed with the writer's codec
-(sidecars, zlib, enhanced length) and stays whole when that is at most 384 KiB; a failed probe keeps the
-estimate's cut. Before writing, every row the gate widened is sized with the commit's codec; over 768 KiB
-field or 900 KiB document its stretch gets the estimate's cuts (`event=v3_transcript_size_gate_fallback`). Splits use the duration cap's continuation path; only unpublished windows split, and locked rows keep their boundaries.
+900 KiB, below Firestore's 1,048,487-byte per-field limit. Splits use the duration cap's
+continuation path; only unpublished windows split, and locked rows keep their boundaries.
+The estimate over-counts ordinary speech several times, so a pass that made such size cuts plans once more
+without them (`v3/size_merge`) and commits a merged fresh or unlocked row only when every boundary is one of
+main's and the commit codec's encoding of the final row is at most 768 KiB field and 900 KiB document; the commit
+writes exactly that encoding (`event=v3_transcript_size_cut_merged`). Otherwise main's rows are written.
 Count `event=v3_transcript_size_cap_split` log lines to see splits. A commit Firestore still
 rejects for size (whole document or one property) parks the owner as `document_too_large`
 instead of retrying. To roll back, set `CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP=off` on builder

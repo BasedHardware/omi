@@ -624,7 +624,7 @@ async def test_overlapping_turns_at_the_cap_keep_one_owner_across_passes(strict,
     assert seen[0]['a'] != seen[0]['b'] == seen[0]['c']
 
 
-def main_capped(lines, sections, committed=(), *, size_cap=False, gate=None):
+def main_capped(lines, sections, committed=(), *, size_cap=False, size_cuts=None, keep=frozenset()):
     # planner._capped before this change (main b301dc3): cut at the section nearest the middle.
     from utils.conversations.v3.planner import CAP
 
@@ -1057,3 +1057,52 @@ async def test_delayed_short_topics_across_recordings(strict, monkeypatch, deliv
             ('media', 1),
         ]
         assert rows[0]['home_hidden'] is False
+
+
+@pytest.mark.asyncio
+async def test_merged_row_is_stored_as_the_bytes_it_was_checked_as_on_every_attempt(strict, monkeypatch):
+    """Speech main cut by size stores as one row: the checked encoding, never re-encoded, across a retry."""
+    from google.api_core.exceptions import Aborted
+
+    from database.conversations_v3_row_codec import CHECKED_ENCODING
+    from tests.unit.test_conversations_v3_engine import dinner_segments
+    from utils.conversations.v3 import size_merge
+
+    # Main's estimate budget and the merge limits / 10: the same path on 70 lines.
+    monkeypatch.setattr(service.planner, 'TRANSCRIPT_BUDGET', service.planner.TRANSCRIPT_BUDGET // 10)
+    monkeypatch.setattr(size_merge, 'FIELD_LIMIT', size_merge.FIELD_LIMIT // 10)
+    monkeypatch.setattr(size_merge, 'DOCUMENT_LIMIT', size_merge.DOCUMENT_LIMIT // 10)
+    checked = {}
+    check = size_merge.check
+
+    def capture(uid, rows, existing):
+        failed = check(uid, rows, existing)
+        checked.update({row['id']: deepcopy(row[CHECKED_ENCODING]) for row in rows if CHECKED_ENCODING in row})
+        return failed
+
+    monkeypatch.setattr(size_merge, 'check', capture)
+    encoded = []
+    encode = store.encode_row
+    monkeypatch.setattr(
+        store, 'encode_row', lambda uid, row, *args: encoded.append(row['id']) or encode(uid, row, *args)
+    )
+    written = []
+    original_set = StrictFirestoreTransaction.set
+
+    def contended_set(tx, ref, row, **kwargs):
+        if row.get('v3_derived'):
+            written.append(row['transcript_segments'])
+            if len(written) == 1:
+                raise Aborted('contention')  # the first attempt loses; the retry writes the same prepared row
+        return original_set(tx, ref, row, **kwargs)
+
+    monkeypatch.setattr(StrictFirestoreTransaction, 'set', contended_set)
+    segments = dinner_segments(lines=70)
+    end = T0 + timedelta(seconds=segments[-1]['end'])
+    put_recording(strict, segments, status='completed', landed=end)
+    assert await reconcile_at(strict, monkeypatch, end + timedelta(hours=1)) == 'committed'
+    (row,) = derived(strict)
+    assert list(checked) == [row['id']] and row['id'] not in encoded
+    assert len(written) == 2
+    assert all(stored == checked[row['id']]['transcript_segments'] for stored in written)
+    assert row['transcript_segments'] == checked[row['id']]['transcript_segments']

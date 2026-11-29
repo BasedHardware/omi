@@ -7,11 +7,8 @@ from utils.conversations.v3 import policy, visibility
 from utils.conversations.v3.outline import SILENCE, playback_origin, sitdown as is_sitdown
 from utils.conversations.v3.word_floor import text_word_count
 
-import base64
 import json
 import logging
-import random
-import zlib
 
 from collections.abc import Iterator
 from copy import deepcopy
@@ -21,23 +18,9 @@ from difflib import SequenceMatcher
 from itertools import groupby
 from typing import Any
 from utils.conversations.final_pass_split import unsplit_lines
-from utils.conversations.speaker_grouping_storage import FIELD as GROUPING_SIDECAR, protect_segments
 
 CAP = timedelta(hours=2)
 TRANSCRIPT_BUDGET = 900 * 1024
-# A window the estimate would cut stays whole when its probed stored field is at most this. The probe is a
-# pre-routing estimate (custody routing can restore dropped evidence), so the reconcile pass also checks the
-# real row before it writes and falls back to the estimate's cuts (size_gate.overflow).
-REAL_SIZE_BUDGET = 384 * 1024
-# Real-size probes per stretch per planning pass, and the longest window probed; beyond either, main's cut.
-PROBE_LIMIT = 2
-PROBE_MAX_LINES = 2000
-# Shadow-prediction expiry inside a probe copy: a fixed value (same length as a live one) keeps the probe
-# independent of wall time.
-PROBE_NOW = 1_800_000_000.123456
-# Stretch keys whose windows a gate kept whole where the estimate alone would cut (a frozenset on a window).
-SIZE_GATE_FIELD = '_size_gate'
-_GATE = '_size_probe'
 logger = logging.getLogger(__name__)
 
 
@@ -48,75 +31,9 @@ def _transcript_bytes(line):
     return 3 * (len(json.dumps(segment)) + 64)
 
 
-def _stored_transcript_bytes(lines):
-    """Length of the inline ``transcript_segments`` field the derived-row writer stores for these lines.
-
-    The real ``protect_segments`` runs strictly on a deep copy (speaker provenance moves into encrypted
-    sidecars; any failure but capacity raises), then zlib JSON and the enhanced length
-    ``4 * ceil((2C + 28) / 3)``, the larger encoding, for every row. Sidecar ciphertext is replaced by
-    same-length seeded filler and shadow expiries are fixed, so the measure depends only on the lines. A
-    capacity drop can still under-measure a subset; the real row check before the write covers that.
-    """
-    start = lines[0]['start']
-    segments = []
-    for line in lines:
-        segment = deepcopy(line['segment'])
-        segment.update(start=(line['start'] - start).total_seconds(), end=(line['end'] - start).total_seconds())
-        segments.append(segment)
-    protect_segments(segments, 'v3-transcript-size-probe', probe=True, now=PROBE_NOW)
-    for segment in segments:
-        sidecar = segment.get(GROUPING_SIDECAR)
-        if isinstance(sidecar, str):
-            filler = random.Random(f"{segment.get('id')}:{len(sidecar)}").randbytes(len(sidecar))
-            segment[GROUPING_SIDECAR] = base64.b64encode(filler).decode()[: len(sidecar)]
-    compressed = len(zlib.compress(json.dumps(segments).encode('utf-8')))
-    return 4 * -(-(2 * compressed + 28) // 3)
-
-
-def _line_key(line):
+def line_key(line):
+    """A line's identity across planning passes: a boundary is named by the first line after it."""
     return line['conversation_id'], line['segment'].get('id'), line['start']
-
-
-class SizeGate:
-    """One stretch's real-size gate for a planning pass.
-
-    At most ``PROBE_LIMIT`` distinct windows (exact line keys) per stretch per planning pass; asking for
-    the same window again (cohesion's second ``_capped`` call) is free. ``memo`` (line keys -> fits) is
-    shared with a re-plan, which asks the same windows in the same order, so it repeats each decision
-    without encoding again. ``waived`` records that the gate kept a window whole where the estimate alone
-    would cut. A disabled gate, an over-long window or a spent budget says no.
-    """
-
-    def __init__(self, key, memo, *, enabled=True):
-        self.key, self.memo, self.enabled = key, memo, enabled
-        self.asked, self.waived = set(), False
-
-    def fits(self, lines):
-        if not self.enabled or not lines or len(lines) > PROBE_MAX_LINES:
-            return False
-        key = tuple(map(_line_key, lines))
-        if key not in self.asked:
-            if len(self.asked) >= PROBE_LIMIT:
-                return False
-            self.asked.add(key)
-        if key not in self.memo:
-            try:
-                size = _stored_transcript_bytes(lines)
-            except Exception:
-                size = 0  # Any failed measure keeps the estimate's cut.
-            self.memo[key] = 0 < size <= REAL_SIZE_BUDGET
-        return self.memo[key]
-
-
-def _time_cut(lines, offset):
-    # The end of the window starting at ``offset`` that only the two-hour cap would cut.
-    limit = lines[offset]['start'] + CAP
-    latest = lines[offset]['end']
-    for i in range(offset + 1, len(lines)):
-        if latest > limit:
-            return i - 1
-        latest = max(latest, lines[i]['end'])
-    return len(lines) - 1 if latest > limit else len(lines)
 
 
 def word_count(lines):
@@ -132,7 +49,7 @@ def late_rewrite(*, previous_words, new_words, ended_at, now, rewrites):
     )
 
 
-def _capped(lines, sections=(), ownership=None, *, size_cap=False, gate=None):
+def _capped(lines, sections=(), ownership=None, *, size_cap=False, size_cuts=None, keep=frozenset()):
     """Cut a stretch over two hours after the longest prefix that ends within two hours of its start; repeat.
 
     Every part but the last locks. A cut that moved with later speech (the old middle cut) or with the
@@ -146,11 +63,13 @@ def _capped(lines, sections=(), ownership=None, *, size_cap=False, gate=None):
     earlier code (main cut at the middle) or an earlier pass keep their cut when a turn straddles it
     or a held turn is revised, and the cap counts from there. A locked row that owns none of the
     stretch's lines never cuts it.
+
+    ``size_cuts`` (a set) collects the boundaries only the size budget made (``line_key`` of the first line
+    after each). A boundary in ``keep`` is not made: the window runs on and the budget counts from there.
     """
     parts, offset = [], 0
     sizes = list(map(_transcript_bytes, lines)) if size_cap else []
     remaining = sum(sizes)
-    # The estimate cuts; ``gate`` (a ``SizeGate``) may keep a window it would cut whole if it stores small.
     while remaining > TRANSCRIPT_BUDGET or max(line['end'] for line in lines[offset:]) - lines[offset]['start'] > CAP:
         cut = ownership.locked_run_end(lines, offset) if ownership is not None else None
         if cut is not None:
@@ -165,23 +84,24 @@ def _capped(lines, sections=(), ownership=None, *, size_cap=False, gate=None):
         limit = lines[offset]['start'] + CAP
         cut, latest = None, lines[offset]['end']
         size = sizes[offset] if size_cap else 0
-        sized = size_cap
+        kept = False
         for i in range(offset + 1, len(lines)):
             if latest > limit:
                 break
             cut = i
             next_size = sizes[i] if size_cap else 0
-            if sized and size + next_size > TRANSCRIPT_BUDGET:
-                if gate is None or not gate.fits(lines[offset : _time_cut(lines, offset)]):
+            if size + next_size > TRANSCRIPT_BUDGET:
+                if line_key(lines[i]) not in keep:
                     logger.info('event=v3_transcript_size_cap_split')
+                    if size_cuts is not None:
+                        size_cuts.add(line_key(lines[i]))
                     break
-                gate.waived = True
-                sized = False
+                kept, size = True, 0
             size += next_size
             latest = max(latest, lines[i]['end'])
         else:
-            if size_cap and not sized and latest <= limit:
-                break  # the stored rest fits: only the estimate was over the budget
+            if kept and latest <= limit:
+                break  # the rest is one window: its only cut was a kept size cut
         if cut is None and len(lines) - offset == 1 and latest <= limit:
             break  # a source segment is atomic
         if cut is None:
@@ -301,7 +221,7 @@ def _cohesive_manual_group(group):
 
 
 def _cohesive_groups(
-    groups, outlines, sitdown=False, ownership=None, *, size_cap=False
+    groups, outlines, sitdown=False, ownership=None, *, size_cap=False, size_cuts=None, keep=frozenset()
 ) -> Iterator[tuple[dict[str, Any], list[dict[str, Any]]]]:
     for group, entries in zip(groups, outlines):
         if not entries:
@@ -314,7 +234,7 @@ def _cohesive_groups(
             for section in entry.get('sections') or []
             if isinstance(section.get('first_line'), int)
         )
-        parts = _capped(group['lines'], cut_points, ownership, size_cap=size_cap, gate=group.get(_GATE))
+        parts = _capped(group['lines'], cut_points, ownership, size_cap=size_cap, size_cuts=size_cuts, keep=keep)
         start = 1
         for index, part in enumerate(parts):
             end = start + len(part)
@@ -358,32 +278,24 @@ def windows(
     silence_gap=SILENCE,
     defer_topic_lock=False,
     ownership=None,
-    gate_memo=None,
-    ungated=frozenset(),
+    size_cuts=None,
+    keep=frozenset(),
 ):
     """``ownership``: an ``Ownership`` over the loaded rows; the two-hour cap reuses locked rows' cuts.
 
-    ``gate_memo`` (a dict) turns on the real-size gate, only for a caller that checks every gated row
-    before writing it: each window it widened carries ``SIZE_GATE_FIELD`` (its stretch keys), and a
-    stretch whose key is in ``ungated`` gets exactly the estimate's cuts.
+    ``size_cuts`` (a set) collects the boundaries only the size budget made; boundaries in ``keep`` are not
+    made (``v3/size_merge``). Both default to main's cuts exactly.
     """
     result = []
     sitdown = is_sitdown(silence_gap)
     size_cap = transcript_size_cap_enabled()
-    if size_cap and gate_memo is not None:
-        gated: list[dict[str, Any]] = [
-            {**group, _GATE: SizeGate(key, gate_memo, enabled=key not in ungated)}
-            for group in groups
-            for key in [stretch_key(group)]
-        ]
-        groups = gated
     pairs = (
-        _cohesive_groups(groups, outlines, sitdown, ownership, size_cap=size_cap) if cohesion else zip(groups, outlines)
+        _cohesive_groups(groups, outlines, sitdown, ownership, size_cap=size_cap, size_cuts=size_cuts, keep=keep)
+        if cohesion
+        else zip(groups, outlines)
     )
     for group, entries in pairs:
         first_result = len(result)
-        gate = group.get(_GATE)
-        touched = []
         native_tail = (
             group['lines'][-1] if group.get('native_manual_end') and not group.get('legacy_manual_end') else None
         )
@@ -396,7 +308,7 @@ def windows(
             sections = [
                 s['first_line'] - 1 - begin for s in entry.get('sections', []) if isinstance(s.get('first_line'), int)
             ]
-            capped = _capped(lines, sections, ownership, size_cap=size_cap, gate=gate)
+            capped = _capped(lines, sections, ownership, size_cap=size_cap, size_cuts=size_cuts, keep=keep)
             for part_index, part in enumerate(capped):
                 candidate = {
                     **entry,
@@ -424,13 +336,17 @@ def windows(
                     candidate['_stretch_partition'] = first_result
                 # A model can undo a topic split within a stretch. Keep a cap boundary even without cohesion.
                 prior = result[-1] if result else None
-                over = bool(
+                oversize = bool(
                     prior
                     and size_cap
                     and entry.get('resumes_previous')
                     and sum(map(_transcript_bytes, (*prior['lines'], *part))) > TRANSCRIPT_BUDGET
+                    and line_key(part[0]) not in keep
                 )
-                mergeable = bool(
+                if oversize:
+                    # The size budget, not the outline, keeps this resumed topic a separate card.
+                    logger.info('event=v3_transcript_size_cap_split')
+                resumes = bool(
                     prior
                     and (not (cohesion or group.get('after_window_cap')) or len(result) > first_result)
                     and entry.get('resumes_previous')
@@ -442,15 +358,9 @@ def windows(
                     - prior['lines'][0]['start']
                     <= CAP
                 )
-                # Probe only a merge every other rule allows.
-                waived = bool(prior and over and mergeable and gate is not None and gate.fits([*prior['lines'], *part]))
-                if over and not waived:
-                    # The size budget, not the outline, keeps this resumed topic a separate card.
-                    logger.info('event=v3_transcript_size_cap_split')
-                if prior is not None and mergeable and (not over or waived):
-                    if waived and gate is not None:
-                        gate.waived = True
-                    touched.append(prior)
+                if oversize and resumes and size_cuts is not None:
+                    size_cuts.add(line_key(part[0]))
+                if prior and resumes and not oversize:
                     if cohesion:
                         prior['sections'] = _as_sections([prior, candidate], primary=prior)[0]['sections']
                     prior['lines'].extend(part)
@@ -470,16 +380,7 @@ def windows(
                         prior['native_manual_end'] = False
                 else:
                     result.append(candidate)
-                    touched.append(candidate)
-        if gate is not None and gate.waived:
-            for window in touched:
-                window[SIZE_GATE_FIELD] = window.get(SIZE_GATE_FIELD, frozenset()) | {gate.key}
     return result
-
-
-def stretch_key(group):
-    """A stretch's gate key: its first line's identity."""
-    return _line_key(group['lines'][0])
 
 
 def _unowned_spans(start, end, occupied):

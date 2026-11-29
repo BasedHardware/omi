@@ -9,8 +9,6 @@ import zlib
 
 import pytest
 
-from database import conversations as conversations_db
-from utils.conversations.speaker_grouping_storage import FIELD as GROUPING_SIDECAR, protect_segments
 from utils.conversations.v3 import outline, planner
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
 
@@ -814,14 +812,7 @@ def test_transcript_size_cap_replans_failed_projection(monkeypatch, cohesion):
 
 
 FIELD_LIMIT = 1048487  # Firestore's per-property limit
-
-
-def stored_field_bytes(row, level):
-    """Length of ``transcript_segments`` as the real derived-row writer stores it inline."""
-    encoded = conversations_db._prepare_conversation_for_write(  # pyright: ignore[reportPrivateUsage]
-        {'id': row['id'], 'transcript_segments': deepcopy(row['transcript_segments'])}, 'u', level, allow_offload=False
-    )
-    return len(encoded['transcript_segments'])
+DOCUMENT_LIMIT = 1024 * 1024
 
 
 def dinner_segments(lines=702, minutes=65):
@@ -888,339 +879,272 @@ def main_capped(lines):
     return parts
 
 
-def gated(lines, memo=None):
-    """``_capped`` with the real-size gate on, as the reconcile pass plans."""
-    gate = planner.SizeGate(planner.stretch_key({'lines': lines}), {} if memo is None else memo)
-    return planner._capped(lines, size_cap=True, gate=gate)  # pyright: ignore[reportPrivateUsage]
-
-
 def ids(parts):
     return [[line['segment']['id'] for line in part] for part in parts]
 
 
-def stretch_lines(segments, hours=3):
-    (group,) = outline.stretches([recording(segments=segments)], NOW + timedelta(hours=hours))
-    return group['lines']
+def row_ids(rows):
+    return [[segment['id'] for segment in row['transcript_segments']] for row in rows]
 
 
-def evidence_segments(count, words, seed=7):
-    """High-entropy lines that each carry live speaker evidence; 257+ lines overflow the sidecar capacity."""
-    rng = random.Random(seed)
-    segments = []
-    for i in range(count):
-        text = ' '.join(base64.b64encode(rng.randbytes(21)).decode() for _ in range(words))
-        segments.append(
-            {
-                'id': f'{rng.getrandbits(128):032x}',
-                'text': text,
-                'speaker': 'SPEAKER_01',
-                'speaker_id': 1,
-                'is_user': False,
-                'start': i * 10.0,
-                'end': i * 10.0 + 9,
-                'translations': [{'lang': 'es', 'text': text[:200]}],
-                'provider_speaker': {'provider': 'deepgram', 'id': 1, 'scope': f'live:{i:06d}', 'timing_store': 'live'},
-            }
+async def plan_rows(monkeypatch, groups, recordings, existing=None, *, cohesion=False):
+    """Rows of the real ``_plan_projection``, as the reconcile pass hands them to ``commit_projection``."""
+    from utils.conversations.v3 import service, visibility
+    from utils.conversations.v3.outline import SILENCE
+
+    monkeypatch.setattr(visibility, 'hydrate_recognition', lambda *_args: None)
+    return await service._plan_projection(  # pyright: ignore[reportPrivateUsage]
+        'u',
+        groups,
+        [[entry()] for _ in groups],
+        recordings,
+        existing or {},
+        {},
+        derive=False,
+        live=False,
+        on_open=False,
+        conversation_id=None,
+        custom_timing=False,
+        refine_locked=False,
+        cohesion=cohesion,
+        silence_gap=SILENCE,
+        owner_cuts=None,
+        now=NOW + timedelta(hours=5),
+        lock_delay=timedelta(minutes=5),
+        run_id=None,
+        first_open_gating=False,
+    )
+
+
+def committed_sizes(rows, existing):
+    """(field, document) bytes of what ``commit_projection`` writes for each row (its ``prepare``)."""
+    from database.conversations_v3_row_codec import CHECKED_ENCODING, encode_row
+    from utils.firestore_document_size import estimate_firestore_document_bytes as size
+
+    result = []
+    for row in rows:
+        document = row.get(CHECKED_ENCODING) or encode_row('u', row, existing.get(row['id']), allow_offload=False)
+        result.append(
+            (
+                size({'transcript_segments': document['transcript_segments']}, None),
+                size(document, f"users/u/conversations/{row['id']}"),
+            )
         )
-    return segments
+    return result
 
 
-@pytest.mark.parametrize('cohesion', [False, True])
-def test_normal_long_speech_is_not_cut_by_the_size_cap(monkeypatch, cohesion):
-    """A 65-minute, 702-line conversation stores far under the field limit; main's estimate cut it near line 400."""
-    segments = dinner_segments()
-    source = recording(segments=segments)
-    groups = outline.stretches([source], NOW + timedelta(hours=2))
-    assert len(main_capped(groups[0]['lines'])) == 2
+def scaled(monkeypatch, factor=10):
+    """Main's estimate budget and the merge limits divided by ``factor``: the same cuts on a tenth of the lines."""
+    from utils.conversations.v3 import size_merge
+
+    monkeypatch.setattr(planner, 'TRANSCRIPT_BUDGET', planner.TRANSCRIPT_BUDGET // factor)
+    monkeypatch.setattr(size_merge, 'FIELD_LIMIT', size_merge.FIELD_LIMIT // factor)
+    monkeypatch.setattr(size_merge, 'DOCUMENT_LIMIT', size_merge.DOCUMENT_LIMIT // factor)
+    return size_merge
+
+
+def test_planner_marks_only_size_cuts_and_keeps_main_cuts_by_default(monkeypatch):
     monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
-    (window,) = planner.windows(groups, [[entry()]], cohesion=cohesion, gate_memo={})
-    assert len(window['lines']) == len(segments)
-    row = planner.build('u', window, {'r': source})
-    for level in ('standard', 'enhanced'):
-        assert stored_field_bytes(row, level) < planner.REAL_SIZE_BUDGET
-
-
-def test_size_gate_measures_the_writer_encoding():
-    """The gate's measure is the writer's enhanced field (sidecars included), so it bounds both levels."""
-    source = recording(segments=dinner_segments())
-    (window,) = planner.windows(outline.stretches([source], NOW + timedelta(hours=2)), [[entry()]], gate_memo={})
-    row = planner.build('u', window, {'r': source})
-    protected = deepcopy(row['transcript_segments'])
-    protect_segments(protected, 'u')
-    assert not any('provider_speaker' in s for s in protected)
-    assert sum(len(s.get(GROUPING_SIDECAR) or '') for s in protected) > 10_000
-    measured = planner._stored_transcript_bytes(window['lines'])  # pyright: ignore[reportPrivateUsage]
-    assert measured == planner._stored_transcript_bytes(window['lines'])  # pyright: ignore[reportPrivateUsage]
-    assert abs(stored_field_bytes(row, 'enhanced') - measured) <= measured // 100
-    assert stored_field_bytes(row, 'standard') < measured // 2
-
-
-def test_window_over_the_real_budget_is_cut_exactly_as_main():
-    lines = stretch_lines(evidence_segments(257, 58))
-    assert planner._stored_transcript_bytes(lines) > planner.REAL_SIZE_BUDGET  # pyright: ignore[reportPrivateUsage]
-    expected = ids(main_capped(lines))
-    assert len(expected) > 1
-    assert ids(planner._capped(lines, size_cap=True)) == expected  # pyright: ignore[reportPrivateUsage]
-
-
-def test_gated_window_stays_storable_after_its_subset_regains_evidence():
-    """257 lines drop evidence at sidecar capacity; a routed 256-line subset restores it and grows."""
-    segments = evidence_segments(257, 23)
-    source = recording(segments=segments)
-    groups = outline.stretches([source], NOW + timedelta(hours=3))
-    assert len(main_capped(groups[0]['lines'])) > 1
-    (window,) = planner.windows(groups, [[entry()]], gate_memo={})
-    assert len(window['lines']) == 257
-    subset = {**window, 'lines': window['lines'][1:]}
-    whole = stored_field_bytes(planner.build('u', window, {'r': source}), 'enhanced')
-    restored = stored_field_bytes(planner.build('u', subset, {'r': source}), 'enhanced')
-    assert whole <= planner.REAL_SIZE_BUDGET < restored  # the capacity transition the gate must absorb
-    assert restored < FIELD_LIMIT * 2 // 3
-
-
-def sidecar_fixture():
-    """256 lines (within sidecar capacity) whose estimate cuts but whose stored field is small."""
-    segments = dinner_segments(lines=256, minutes=60)
-    for segment in segments:
-        segment['text'] = ' '.join([segment['text']] * 12)
-    return stretch_lines(segments)
-
-
-@pytest.mark.parametrize('path', ['sidecar', 'timing'])
-@pytest.mark.parametrize('fault', ['measure', 'raise', 'plaintext', 'non_string'])
-def test_size_probe_failure_falls_back_to_main_cut(monkeypatch, path, fault):
-    """Any probe failure but capacity, in the sidecar or the timing fallback (702 lines), keeps main's cut."""
-    from utils.conversations import speaker_grouping_storage
-
-    lines = sidecar_fixture() if path == 'sidecar' else stretch_lines(dinner_segments())
-    assert len(gated(lines)) == 1
-    expected = ids(main_capped(lines))
-    assert len(expected) > 1
-    if fault == 'measure':
-
-        def boom(*_args, **_kwargs):
-            raise RuntimeError('probe')
-
-        monkeypatch.setattr(planner, 'protect_segments', boom)
-    else:
-        result = {'raise': None, 'plaintext': 'same', 'non_string': b'bytes'}[fault]
-
-        def encrypt(payload, _uid):
-            if result is None:
-                raise RuntimeError('encrypt')
-            return payload if result == 'same' else result
-
-        monkeypatch.setattr(speaker_grouping_storage.encryption, 'encrypt', encrypt)
-    assert ids(gated(lines)) == expected
-
-
-def test_timing_probe_failure_keeps_a_resumed_topic_separate(monkeypatch):
-    from utils.conversations import speaker_grouping_storage
-
-    groups = outline.stretches([recording(segments=dinner_segments())], NOW + timedelta(hours=2))
-    entries = [[entry(), entry(351, resumes_previous=True)]]
-    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
-    assert len(planner.windows(groups, entries, gate_memo={})) == 1
-    monkeypatch.setattr(speaker_grouping_storage.encryption, 'encrypt', lambda payload, _uid: payload)
-    assert [len(w['lines']) for w in planner.windows(groups, entries, gate_memo={})] == [350, 352]
-    assert [len(w['lines']) for w in planner.windows(groups, entries)] == [350, 352]  # main, no gate
-
-
-def test_size_probe_is_independent_of_wall_time(monkeypatch):
-    """Shadow predictions get a fresh expiry when stored; the probe's copy uses a fixed one."""
-    from utils.conversations import speaker_grouping_storage
-
-    lines = sidecar_fixture()
-    for index, line in enumerate(lines):
-        line['segment'].pop('provider_speaker')  # within sidecar capacity: the expiry is encrypted and stored
-        line['segment']['speaker_grouping_shadow'] = {'cluster': f'c{index % 7}', 'confidence': 0.87}
-    probe = deepcopy([line['segment'] for line in lines])
-    protect_segments(probe, 'u')
-    assert all(isinstance(segment.get(GROUPING_SIDECAR), str) for segment in probe)
-    measured = []
-    for clock in (1_700_000_000.5, 1_799_999_999.123456):
-        monkeypatch.setattr(speaker_grouping_storage.time, 'time', lambda clock=clock: clock)
-        measured.append(
-            (planner._stored_transcript_bytes(lines), ids(gated(lines)))
-        )  # pyright: ignore[reportPrivateUsage]
-    assert measured[0] == measured[1]
-    assert len(measured[0][1]) == 1
-
-
-@pytest.mark.parametrize('cohesion', [False, True])
-def test_size_probes_are_bounded_per_stretch(monkeypatch, cohesion):
-    """A 3,000-line overflow within 89 minutes: windows over 2,000 lines are cut as main, at most 2 probes."""
-    calls = []
-    real = planner._stored_transcript_bytes  # pyright: ignore[reportPrivateUsage]
-    monkeypatch.setattr(planner, '_stored_transcript_bytes', lambda lines: calls.append(len(lines)) or real(lines))
-    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
-    groups = outline.stretches([recording(segments=dinner_segments(lines=3000, minutes=89))], NOW + timedelta(hours=2))
-    assert len(groups) == 1 and len(groups[0]['lines']) == 3000
-    planned = planner.windows(groups, [[entry(), entry(1501, resumes_previous=True)]], cohesion=cohesion, gate_memo={})
-    assert len(calls) <= planner.PROBE_LIMIT
-    assert all(count <= planner.PROBE_MAX_LINES for count in calls)
-    assert sum(len(w['lines']) for w in planned) == 3000
-
-
-def test_ineligible_resumed_merge_is_not_probed(monkeypatch):
-    calls = []
-    monkeypatch.setattr(planner, '_stored_transcript_bytes', lambda lines: calls.append(len(lines)) or 1)
-    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
-    groups = outline.stretches([recording(segments=dinner_segments())], NOW + timedelta(hours=2))
-    planned = planner.windows(groups, [[entry(), entry(351, resumes_previous=True, kind='media')]], gate_memo={})
-    assert [len(w['lines']) for w in planned] == [350, 352] and calls == []
-
-
-def custody_sources():
-    """Round-2 review counterexample: four fresh 256-line enhanced recordings, then a linked 960-line one.
-
-    Each fresh line shares its batch scope with a linked line stamped with the other timing store. Over
-    the whole window the conflicting units drop; once ownership routes the linked lines to their finished
-    row, the fresh rest regains one timing unit per line.
-    """
-    rng = random.Random(10)
-    fresh, linked = [], []
-    for i in range(1024):
-        scope = 'final:batch:' + base64.b64encode(rng.randbytes(64)).decode()
-        fresh.append((f'{rng.getrandbits(128):032x}', 'word ' + base64.b64encode(rng.randbytes(24)).decode(), scope))
-        other = (f'{rng.getrandbits(128):032x}', 'other ' + base64.b64encode(rng.randbytes(24)).decode(), scope)
-        if i < 960:
-            linked.append(other)
-
-    def source(cid, at, lines, speaker, store):
-        segments = [
-            {
-                'id': sid,
-                'text': text,
-                'speaker': f'SPEAKER_{speaker:02d}',
-                'speaker_id': speaker,
-                'is_user': False,
-                'start': 3.0 * j,
-                'end': 3.0 * j + 2,
-                'provider_speaker': {'provider': 'soniox', 'id': speaker, 'scope': scope, 'timing_store': store},
-            }
-            for j, (sid, text, scope) in enumerate(lines)
-        ]
-        return recording(cid, at=at, segments=segments, data_protection_level='enhanced')
-
-    recordings = {
-        f'f{k}': source(f'f{k}', NOW + timedelta(seconds=768 * k), fresh[256 * k : 256 * (k + 1)], 1, 'batch')
-        for k in range(4)
-    }
-    at = NOW + timedelta(seconds=3072)
-    recordings['L'] = source('L', at, linked, 2, 'sync')
-    (group,) = outline.stretches([recordings['L']], at + timedelta(hours=3))
-    locked = planner.build('u', {**entry(), 'lines': group['lines'], 'finished': True, 'manual_end': False}, recordings)
-    locked.update(id='locked', status='completed')
-    recordings['L']['claims'] = [{'conversation_id': 'locked', **claim} for claim in locked['_v3_claims']['L']]
-    return recordings, {'locked': locked}
+    scaled(monkeypatch)
+    groups = outline.stretches([recording(segments=dinner_segments(lines=70))], NOW + timedelta(hours=2))
+    cuts = set()
+    planned = planner.windows(groups, [[entry()]], size_cuts=cuts)
+    assert ids(w['lines'] for w in planned) == ids(main_capped(groups[0]['lines']))
+    assert cuts == {planner.line_key(planned[1]['lines'][0])}
+    (whole,) = planner.windows(groups, [[entry()]], keep=frozenset(cuts))
+    assert len(whole['lines']) == 70
+    # Speech over three hours with a small estimate: only the two-hour cap cuts, and that is not a size cut.
+    lines = [{'id': str(i), 'text': 'short words', 'start': 60 * i, 'end': 60 * i + 50} for i in range(180)]
+    timed = outline.stretches([recording(segments=lines)], NOW + timedelta(hours=4))
+    cuts = set()
+    assert len(planner.windows(timed, [[entry()]], size_cuts=cuts)) == 2 and not cuts
 
 
 @pytest.mark.asyncio
-async def test_gate_widened_row_that_would_not_store_is_written_with_main_cuts(monkeypatch, caplog):
-    from database import conversations_v3_row_codec as row_codec
-    from utils.conversations.v3 import service, size_gate, visibility
-    from utils.conversations.v3.outline import SILENCE
-
-    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
-    monkeypatch.setattr(visibility, 'hydrate_recognition', lambda *_args: None)
-    recordings, existing = custody_sources()
-    groups = outline.stretches(list(recordings.values()), NOW + timedelta(hours=4))
-    ownership = planner.Ownership(existing, recordings)
-
-    def fresh(memo):
-        planned = planner.windows(groups, [[entry()]], ownership=ownership, gate_memo=memo)
-        routed = planner.preserve_finished_windows(planned, existing, recordings, ownership=ownership)
-        return [w for w in routed if not w.get('existing_id')]
-
-    (widened,) = fresh({})  # the probe of the whole window fits; ownership then routes the linked lines away
-    assert len(widened['lines']) == 1024 and widened[planner.SIZE_GATE_FIELD]
-    assert row_codec.stored_size('u', planner.build('u', widened, recordings))[0] > size_gate.GATE_FIELD_LIMIT
-    main = [ids([w['lines']])[0] for w in fresh(None)]
-    assert len(main) > 1
-
-    with caplog.at_level('INFO', logger=service.logger.name):
-        rows = await service._plan_projection(  # pyright: ignore[reportPrivateUsage]
-            'u',
-            groups,
-            [[entry()]],
-            recordings,
-            existing,
-            {},
-            derive=False,
-            live=False,
-            on_open=False,
-            conversation_id=None,
-            custom_timing=False,
-            refine_locked=False,
-            cohesion=False,
-            silence_gap=SILENCE,
-            owner_cuts=None,
-            now=NOW + timedelta(hours=4),
-            lock_delay=timedelta(minutes=5),
-            run_id=None,
-            first_open_gating=False,
-        )
-    assert 'event=v3_transcript_size_gate_fallback' in caplog.text
-    assert [[s['id'] for s in row['transcript_segments']] for row in rows if row['id'] != 'locked'] == main
-    for row in rows:
-        field, document = row_codec.stored_size('u', row, existing.get(row['id']))
-        assert field < FIELD_LIMIT and document < 1024 * 1024
-
-
-def test_appending_speech_only_removes_cuts_main_would_make():
-    """Every gate cut is one of main's cuts, and a cut once made stays put as speech is appended."""
-
-    def cuts(parts):
-        return {sum(map(len, parts[: i + 1])) for i in range(len(parts) - 1)}
-
-    lines = stretch_lines(dinner_segments(lines=1300, minutes=60))
-    previous = set()
-    for count in range(700, len(lines) + 1, 150):
-        prefix = lines[:count]
-        made = cuts(planner._capped(prefix, size_cap=True))  # pyright: ignore[reportPrivateUsage]
-        assert made <= cuts(main_capped(prefix))
-        assert previous <= made
-        previous = made
-    assert previous
-
-
 @pytest.mark.parametrize('level', ['standard', 'enhanced'])
 @pytest.mark.parametrize('cohesion', [False, True])
-def test_oversized_speech_splits_before_the_stored_field_passes_the_limit(monkeypatch, level, cohesion, caplog):
+async def test_continuous_speech_main_cut_by_size_commits_as_one_row(monkeypatch, level, cohesion):
+    """Production shape (702 lines in 65 minutes, main 485 + 217) at a tenth: one row, well inside the limits."""
+    from database.conversations_v3_row_codec import CHECKED_ENCODING
+
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
+    size_merge = scaled(monkeypatch)
+    source = recording(segments=dinner_segments(lines=70), data_protection_level=level)
+    groups = outline.stretches([source], NOW + timedelta(hours=2))
+    assert len(main_capped(groups[0]['lines'])) == 2
+    (row,) = await plan_rows(monkeypatch, groups, {'r': source}, cohesion=cohesion)
+    assert len(row['transcript_segments']) == 70 and CHECKED_ENCODING in row
+    ((field, document),) = committed_sizes([row], {})
+    assert field <= size_merge.FIELD_LIMIT and document <= size_merge.DOCUMENT_LIMIT
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('cohesion', [False, True])
+async def test_dropped_size_cut_never_adds_a_cut(monkeypatch, cohesion):
+    """Review's dinner generator over 130 minutes (main 485 + 217; without the size cut the cap cuts at 648)."""
+    from database.conversations_v3_row_codec import CHECKED_ENCODING
+
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
+    scaled(monkeypatch)
+    source = recording(segments=dinner_segments(lines=72, minutes=130))
+    groups = outline.stretches([source], NOW + timedelta(hours=4))
+    main = ids(main_capped(groups[0]['lines']))
+    assert [len(part) for part in main] == [48, 24]
+    unbounded = planner.windows(
+        groups, [[entry()]], cohesion=cohesion, keep=frozenset({planner.line_key(groups[0]['lines'][48])})
+    )
+    assert [len(w['lines']) for w in unbounded] == [66, 6]  # 66 is a cut main does not make
+    rows = await plan_rows(monkeypatch, groups, {'r': source}, cohesion=cohesion)
+    assert row_ids(rows) == main and not any(CHECKED_ENCODING in row for row in rows)
+
+
+@pytest.mark.asyncio
+async def test_appended_speech_only_ever_commits_main_cuts(monkeypatch):
+    """As an hour of speech grows, every committed boundary is one of main's for that prefix (budgets / 10)."""
+
+    def boundaries(parts):
+        return {part[0] for part in parts[1:]}
+
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
+    scaled(monkeypatch)
+    segments = dinner_segments(lines=130, minutes=60)
+    merged = 0
+    for count in range(70, 131, 15):
+        source = recording(segments=segments[:count], data_protection_level='enhanced')
+        groups = outline.stretches([source], NOW + timedelta(hours=3))
+        main = ids(main_capped(groups[0]['lines']))
+        rows = await plan_rows(monkeypatch, groups, {'r': source})
+        assert boundaries(row_ids(rows)) <= boundaries(main)
+        merged += len(rows) < len(main)
+        assert all(field < FIELD_LIMIT and document < DOCUMENT_LIMIT for field, document in committed_sizes(rows, {}))
+    assert merged
+
+
+@pytest.mark.asyncio
+async def test_matched_prior_with_a_large_retained_overview_keeps_main_rows(monkeypatch):
+    """Round-3 review: the merged row inherits an unlocked prior's retained overview and passes the document limit."""
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
+    size_merge = scaled(monkeypatch)
+    rng = random.Random(3)
+    segments = dinner_segments(lines=60, minutes=100)
+    for segment in segments:
+        segment['text'] = ' '.join(base64.b64encode(rng.randbytes(48)).decode() for _ in range(3))
+    source = recording(segments=segments, data_protection_level='enhanced')
+    groups = outline.stretches([source], NOW + timedelta(hours=4))
+    main = ids(main_capped(groups[0]['lines']))
+    assert len(main) == 2
+    (alone,) = await plan_rows(monkeypatch, groups, {'r': source})
+    ((_, document),) = committed_sizes([alone], {})
+    assert document <= size_merge.DOCUMENT_LIMIT  # without the prior the merged row stores
+    overview = base64.b64encode(rng.randbytes(size_merge.DOCUMENT_LIMIT)).decode()[
+        : size_merge.DOCUMENT_LIMIT - document + 1024
+    ]
+    prior = {
+        'id': 'prior',
+        'v3_derived': True,
+        'status': 'in_progress',
+        'kind': 'conversation',
+        'started_at': NOW,
+        'finished_at': NOW + timedelta(seconds=5),
+        'data_protection_level': 'enhanced',
+        'structured': {'title': 'Dinner', 'overview': overview},
+        'transcript_segments': [],
+    }
+    checked = []
+    real = size_merge.check
+    monkeypatch.setattr(size_merge, 'check', lambda *args: checked.append(1) or real(*args))
+    rows = await plan_rows(monkeypatch, groups, {'r': source}, {'prior': prior})
+    assert row_ids(rows) == main and rows[0]['id'] == 'prior' and checked == [1]
+    assert rows[0]['structured']['overview'] == overview
+    for field, document in committed_sizes(rows, {'prior': prior}):
+        assert field < FIELD_LIMIT and document < DOCUMENT_LIMIT
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('cohesion', [False, True])
+async def test_stretch_over_the_real_limit_commits_exactly_main_rows(monkeypatch, cohesion):
+    from database.conversations_v3_row_codec import CHECKED_ENCODING
+
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
+    size_merge = scaled(monkeypatch)
     rng = random.Random(2918)
-    segments = dinner_segments(lines=450, minutes=60)
+    segments = dinner_segments(lines=45, minutes=60)
     for segment in segments:
         segment['text'] = ' '.join(base64.b64encode(rng.randbytes(21)).decode() for _ in range(120))
-    source = recording(segments=segments, data_protection_level=level)
-    groups = outline.stretches([source], NOW + timedelta(hours=2))
-    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'off')
-    (whole,) = planner.windows(groups, [[entry()]], cohesion=cohesion, gate_memo={})
-    assert stored_field_bytes(planner.build('u', whole, {'r': source}), level) > FIELD_LIMIT
-
-    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
-    with caplog.at_level('INFO', logger=planner.logger.name):
-        planned = planner.windows(groups, [[entry()]], cohesion=cohesion, gate_memo={})
-    assert 'event=v3_transcript_size_cap_split' in caplog.text
-    assert ids(w['lines'] for w in planned) == ids(main_capped(groups[0]['lines']))
-    rows = [planner.build('u', window, {'r': source}) for window in planned]
-    assert [s['id'] for row in rows for s in row['transcript_segments']] == [s['id'] for s in segments]
-    for row in rows:
-        assert row['data_protection_level'] == level
-        assert stored_field_bytes(row, level) < FIELD_LIMIT
-
-
-def test_one_oversized_line_before_the_two_hour_cut_stays_atomic(monkeypatch):
-    rng = random.Random(1)
-    huge = base64.b64encode(rng.randbytes(600 * 1024)).decode()
-    segments = [
-        {'id': 'big', 'text': huge, 'start': 0, 'end': 10},
-        {'id': 'a', 'text': 'one long turn past the two-hour mark', 'start': 15, 'end': 7215},
-    ]
     source = recording(segments=segments)
+    groups = outline.stretches([source], NOW + timedelta(hours=2))
+    rows = await plan_rows(monkeypatch, groups, {'r': source}, cohesion=cohesion)
+    assert row_ids(rows) == ids(main_capped(groups[0]['lines']))
+    assert len(rows) > 1 and not any(CHECKED_ENCODING in row for row in rows)
+    assert all(field < size_merge.FIELD_LIMIT for field, _ in committed_sizes(rows, {}))
+
+
+@pytest.mark.asyncio
+async def test_transient_sidecar_failure_in_the_check_is_what_the_commit_writes(monkeypatch):
+    """The check's encode drops evidence on a transient failure; that exact encoding is the one stored."""
+    from types import SimpleNamespace
+
+    from database.conversations_v3_row_codec import CHECKED_ENCODING
+    from utils.conversations import speaker_grouping_storage
+    from utils.conversations.v3 import size_merge
+
     monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
-    planned = planner.windows(outline.stretches([source], NOW + timedelta(hours=3)), [[entry()]], gate_memo={})
-    assert [[line['segment']['id'] for line in window['lines']] for window in planned] == [['big'], ['a']]
+    real = speaker_grouping_storage.encryption
+    failing = [False]
+
+    def encrypt(payload, uid):
+        if failing[0]:
+            raise RuntimeError('transient')
+        return real.encrypt(payload, uid)
+
+    monkeypatch.setattr(speaker_grouping_storage, 'encryption', SimpleNamespace(encrypt=encrypt, decrypt=real.decrypt))
+    check = size_merge.check
+
+    def failing_check(*args):
+        failing[0] = True
+        try:
+            return check(*args)
+        finally:
+            failing[0] = False
+
+    monkeypatch.setattr(size_merge, 'check', failing_check)
+    scaled(monkeypatch)
+    source = recording(segments=dinner_segments(lines=70), data_protection_level='enhanced')
+    groups = outline.stretches([source], NOW + timedelta(hours=2))
+    (row,) = await plan_rows(monkeypatch, groups, {'r': source})
+    stored = row[CHECKED_ENCODING]
+    healthy = committed_sizes([{k: v for k, v in row.items() if k != CHECKED_ENCODING}], {})[0][0]
+    assert committed_sizes([row], {})[0][0] < healthy  # the check's copy dropped its sidecars
+    assert stored is row[CHECKED_ENCODING]  # carried as checked; commit_projection writes a copy of it
+
+
+@pytest.mark.asyncio
+async def test_merge_check_is_one_encode_per_merged_row_off_the_event_loop(monkeypatch):
+    import threading
+
+    from utils.conversations.v3 import size_merge
+
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
+    encodes = []
+    real = size_merge.encode_row
+    monkeypatch.setattr(
+        size_merge,
+        'encode_row',
+        lambda *args, **kwargs: encodes.append(threading.current_thread() is threading.main_thread())
+        or real(*args, **kwargs),
+    )
+    scaled(monkeypatch)
+    source = recording(segments=dinner_segments(lines=70))
+    groups = outline.stretches([source], NOW + timedelta(hours=2))
+    assert len(await plan_rows(monkeypatch, groups, {'r': source})) == 1
+    assert encodes == [False]
+    # A long overflow within 89 minutes: main's size cuts, one merged row tried, over the limit, main's rows.
+    encodes.clear()
+    source = recording(segments=dinner_segments(lines=300, minutes=89), data_protection_level='enhanced')
+    groups = outline.stretches([source], NOW + timedelta(hours=2))
+    rows = await plan_rows(monkeypatch, groups, {'r': source})
+    assert row_ids(rows) == ids(main_capped(groups[0]['lines'])) and len(rows) > 2
+    assert 1 <= len(encodes) <= size_merge.ATTEMPTS and not any(encodes)
 
 
 def test_finish_stamp_follows_the_cut_to_its_card_once():
