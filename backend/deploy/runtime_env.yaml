@@ -4487,10 +4487,6 @@ environments:
             CONVERSATIONS_V3_FAST_FINISH_CHUNKED:
               value: 'on'
               category: ops_kill
-            CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT: {value: '100', category: rollout}
-            CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS:
-              value: '1000000000'
-              category: config
             CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
             ANDROID_BILLING: {value: stripe, category: rollout}
             PLAY_RTDN_OIDC_AUDIENCE:
@@ -6315,9 +6311,9 @@ environments:
             CONVERSATIONS_V3_FAST_FINISH_CHUNKED:
               value: 'on'
               category: ops_kill
-            CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT: {value: '25', category: rollout}
+            CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT: {value: '100', category: rollout}
             CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS:
-              value: '7200'
+              value: '1000000000'
               category: config
             CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
             BATCH_PIPELINE_SERVING_SWEEP_PAGE_ROWS: {value: '200', category: rollout}

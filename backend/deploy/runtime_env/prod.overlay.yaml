@@ -682,9 +682,6 @@ overlay:
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}
           CONVERSATIONS_V3_FAST_FINISH: {value: 'on', category: ops_kill}
           CONVERSATIONS_V3_FAST_FINISH_CHUNKED: {value: 'on', category: ops_kill}
-          # SCA-5555: widen Backend long Finish while keeping the shared Redis reservation.
-          CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT: {value: '100', category: rollout}
-          CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS: {value: '1000000000', category: config}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
             value: 'off'
             category: rollout
@@ -2053,11 +2050,10 @@ overlay:
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'off', category: ops_kill}
           CONVERSATIONS_V3_FAST_FINISH: {value: 'on', category: ops_kill}
           CONVERSATIONS_V3_FAST_FINISH_CHUNKED: {value: 'on', category: ops_kill}
-          # SCA-4434 canary: long (over 20 min) chunked fast finishes for 25% of owners, at most 2 h of
-          # their provider audio (retries, overlaps and language probe included) per UTC day across the
-          # fleet, in one shared Redis counter; long passes are refused when Redis cannot answer.
-          CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT: {value: '25', category: rollout}
-          CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS: {value: '7200', category: config}
+          # SCA-5555: widen long Finish on the record-admission carrier. The Redis reservation
+          # still fails closed; this daily cap is non-binding in normal traffic.
+          CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT: {value: '100', category: rollout}
+          CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS: {value: '1000000000', category: config}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
             value: 'off'
             category: rollout
@@ -2407,6 +2403,9 @@ overlay:
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}
           # The pump derives from integration; keep its own fast finish at the code default (cohort).
           CONVERSATIONS_V3_FAST_FINISH: {value: 'cohort', category: ops_kill}
+          # Retain the pump's pre-widening values independently of Integration.
+          CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT: {value: '25', category: rollout}
+          CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS: {value: '7200', category: config}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
             value: 'off'
             category: rollout
