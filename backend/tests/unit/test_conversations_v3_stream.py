@@ -497,7 +497,6 @@ def real_notes_seam(monkeypatch):
         process, 'decide_relevance', lambda **k: RelevanceDecision('keep', 'policy', 'user_kept', k['trigger'])
     )
     monkeypatch.setattr(process, 'before_notes', lambda *a, **k: None)
-    monkeypatch.setattr(process.member_notes, 'before_model', lambda *a, **k: None)
     monkeypatch.setattr(process, 'rich_notes_inputs', lambda *a, **k: (None, None, False, None, 0))
     monkeypatch.setattr(process, 'build_conversation_prompt_prefix', lambda **k: 'synthetic prompt')
     monkeypatch.setattr(process, 'conversation_known_spellings', lambda *a: [])

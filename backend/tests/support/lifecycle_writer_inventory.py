@@ -373,7 +373,6 @@ FIELD_SITES = {
     ],
     # Home visibility defaults and response metadata only; no lifecycle writes.
     'database/home_feed.py': [
-        ('_visible', 'status', "'completed'", ('status',)),
         (
             'feed.project',
             'status',
@@ -398,15 +397,6 @@ FIELD_SITES = {
                 'summary_available',
                 'title',
             ),
-        ),
-    ],
-    # Read-only gate input for the member-notes wait; no lifecycle document write.
-    'utils/episodes/member_notes.py': [
-        (
-            'before_notes',
-            'status',
-            "getattr(conversation, 'status', None)",
-            ('finalization_job_id', 'id', 'record_lane_owner', 'source', 'status'),
         ),
     ],
     # Close acceptance wire response only; no lifecycle document write.
@@ -3523,7 +3513,6 @@ FIELD_SITES = {
         ('_store_budget_waiting', 'status', 'ConversationStatus.completed', ('status',)),
         ('_store_deferred_conversation', 'status', 'ConversationStatus.completed', ('status',)),
         ('_store_deferred_conversation', 'status', 'ConversationStatus.processing', ('status',)),
-        ('process_user_expression_measurement_callback', 'status', 'task_status', ('status',)),
     ],
     'utils/conversations/summary_delivery.py': [
         (
@@ -3812,15 +3801,6 @@ FIELD_SITES = {
                 'composer_version',
                 'summary_needs_regeneration',
             ),
-        ),
-    ],
-    'utils/episodes/home_read.py': [
-        ('project_episode', 'status', "'completed'", ('status',)),
-        (
-            'project_episode',
-            'status',
-            'status',
-            ('emoji', 'finished_at', 'gist', 'id', 'started_at', 'status', 'title'),
         ),
     ],
     'utils/episodes/service.py': [
@@ -4568,10 +4548,6 @@ FIELD_SITES = {
     ],
     'utils/other/endpoints.py': [
         ('enforce_account_deletion_http_access', 'status', 'status', ('code', 'retryable', 'status'))
-    ],
-    'utils/other/hume.py': [
-        ('HumeClient.request_user_expression_mersurement', 'status', 'resp.status_code', ('message', 'status')),
-        ('HumeJobCallbackModel.__init__', 'status', 'status', ('status',)),
     ],
     'utils/processing_backlog.py': [
         ('allowance_increased.limit', 'status', "'active'", ('current_period_end', 'status'))

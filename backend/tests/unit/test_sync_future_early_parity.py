@@ -271,6 +271,17 @@ def test_early_placement_and_coverage_implementations_are_main_bytes():
                     ''.join(lines)
                     .replace('from utils import backfill_hours_cap\n', '')
                     .replace('from utils.enrichment.admission import require_transcript_decoded\n', '')
+                    # The retired Episodes hooks (SCA-5535) ran after placement.
+                    .replace(
+                        'from utils.conversations.episode_attach_key import should_schedule, process_snapshot\n', ''
+                    )
+                    .replace('from utils.sync.repeat_work_metrics import record_feature\n', '')
+                    .replace('from config.episodes import episodes_enabled_for\n', '')
+                    .replace('from config.episode_attach import noop_schedule_enabled\n', '')
+                    .replace(
+                        'from utils.episodes.finalize import schedule_after_finalization, schedule_synced_intake_attach\n',
+                        '',
+                    )
                 )
 
             if path.endswith('/wal_audio_coverage.py'):

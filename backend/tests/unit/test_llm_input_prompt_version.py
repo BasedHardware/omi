@@ -81,7 +81,12 @@ PINNED: dict[str, dict[str, str]] = {
         # notes-11 digest refreshed in place: the v3 stage marker only records which notes lane ran,
         # for the refusal log. It cannot change the model's output, so the version is not bumped and
         # existing notes-11 checkpoints stay reusable.
-        'notes-11': '908b342ef670a1e7605f502b32db7b95b29b140374c4163b9711177949531e0e',
+        # SCA-4146 refreshes the digest for deadline classification only. Keep completed checkpoints reusable.
+        # SCA-5535 refreshes it again for an import-path move in utils/llm/output_language.py (the pin moved
+        # from config.episodes to config.output_language); prompt text and output are unchanged.
+        # SCA-5535 PR4a drops an unused TYPE_CHECKING import of the deleted episode_evidence module from
+        # utils/llm/conversation_processing.py; prompt text and output are unchanged.
+        'notes-11': '1c57fcc7a48ea28b9a5a888edf8140fd700c58bf26b17ec485bd59c90edcc4a8',
     },
     'l1': {'l1-1': '0ad51076315481003b05af2a90ce18797539846e35f4970680dff906c00b7d70'},
 }

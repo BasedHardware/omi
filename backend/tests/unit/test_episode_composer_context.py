@@ -10,15 +10,16 @@ import pytest
 from unittest.mock import create_autospec
 
 from config import episodes as config
+from config import summary_context as summary_context_config
 from utils.llms import memory as chat_memory
 from utils.episodes import composer
-from utils.episodes import composer_context as context
+from utils.summary_context import composer_context as context
 from utils.episodes.composer_detail import detail_budget
 
 
 @pytest.fixture(autouse=True)
 def profile_sources(monkeypatch):
-    from utils.episodes import composer_context_io as sources
+    from utils.summary_context import composer_context_io as sources
 
     monkeypatch.setattr(sources, 'profile', lambda *_args: {'profile_text': 'A gardener.'})
     monkeypatch.setattr(sources, 'goals', lambda *_args: [])
@@ -59,7 +60,7 @@ def test_selector_reuses_chat_policy_without_importing_runtime_clients():
         [
             sys.executable,
             '-c',
-            'import sys; from utils.episodes import composer_context; '
+            'import sys; from utils.summary_context import composer_context; '
             'assert "utils.llms.memory" not in sys.modules; '
             'assert not any(name.startswith("database") for name in sys.modules)',
         ],
@@ -181,7 +182,7 @@ def test_query_and_ranking_prefer_people_projects_over_passing_mentions():
     ]
     query = context.retrieval_query([row])
     assert 'priya' in query and 'atlas' in query and 'checklist' in query
-    assert tokens(query) <= config.COMPOSER_MEMORY_QUERY_TOKENS
+    assert tokens(query) <= summary_context_config.COMPOSER_MEMORY_QUERY_TOKENS
     block = context.relevant_memories(
         [row],
         [
@@ -261,7 +262,7 @@ def test_search_outage_omits_memories_without_list_fallback(monkeypatch):
 
 def test_background_is_token_bounded_for_multilingual_long_facts():
     memories = [owner_fact('irrigation ' + '园艺浇水计划。' * 2000) for _ in range(50)]
-    assert 0 < tokens(context.relevant_memories([member()], memories)) <= config.COMPOSER_MEMORY_TOKENS
+    assert 0 < tokens(context.relevant_memories([member()], memories)) <= summary_context_config.COMPOSER_MEMORY_TOKENS
     owner = context.owner_block(
         owner='Synthetic',
         language='Chinese',
@@ -270,7 +271,7 @@ def test_background_is_token_bounded_for_multilingual_long_facts():
         goals=[],
         people=[],
     )
-    assert tokens(owner) <= config.COMPOSER_PROFILE_TOKENS
+    assert tokens(owner) <= summary_context_config.COMPOSER_PROFILE_TOKENS
 
 
 def test_long_episode_budget_and_short_sparse_speech_do_not_share_ceiling(monkeypatch):

@@ -376,6 +376,8 @@ _KNOWN_PATTERNS = frozenset(
         # Historical list projection collections can still be touched by account erasure.
         'users/list_serving_versions',
         'users/conversation_list_rows',
+        # Per-owner Home index cutoff (database/home_visibility_index.py).
+        'users/home_list_index',
         'users/action_item_list_rows',
         'users/memories',
         'users/candidates',

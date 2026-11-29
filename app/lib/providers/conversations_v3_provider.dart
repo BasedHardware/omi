@@ -15,6 +15,7 @@ import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/providers/summary_wait_after_end.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
 import 'package:omi/utils/conversations/early_title.dart';
+import 'package:omi/utils/reliability_experiments.dart';
 
 typedef ConversationsLiveFetcher = Future<ApiResult<api.ConversationsLiveRead>> Function();
 
@@ -101,8 +102,13 @@ class ConversationsV3Provider extends ChangeNotifier {
   bool get finishFeedbackEnabled => v3 && !const bool.fromEnvironment('OMI_V3_FINISH_FEEDBACK_OFF');
   ServerConversation? get finishRow => finishFeedbackEnabled && !_finishExpired ? _finishRow : null;
 
+  // Reliability experiment live_words_cascade: capture goes on after an End, so Home's Listening row
+  // stays; an End never hides it.
   bool suppressListeningAfterFinish(String? captureId) =>
-      finishFeedbackEnabled && _suppressListening && _finishCaptureId == captureId;
+      finishFeedbackEnabled &&
+      _suppressListening &&
+      _finishCaptureId == captureId &&
+      !ReliabilityExperiments.enabled('live_words_cascade');
 
   // --- Reliability experiment instant_live_text: the Listening row returns on speech after the End ---
 
@@ -345,6 +351,10 @@ class ConversationsV3Provider extends ChangeNotifier {
 
   ServerConversation? get live =>
       v3 && ((_finishExpired && !_finishAccepted) || _live?.id != _finishLiveId) ? _live : null;
+
+  /// Experimental design: the open conversation, also while its End is in flight ([live] hides it
+  /// from the tap on). The page being ended keeps its live words and its End button by it.
+  ServerConversation? get liveOrEnding => v3 ? _live : null;
 
   @visibleForTesting
   bool get polling => _poll != null;

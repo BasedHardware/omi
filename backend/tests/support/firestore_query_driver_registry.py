@@ -163,6 +163,8 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
+    'database.conversations.get_home_hybrid_conversations': 'f536592379af7d110aa675f996b00fbff3399e8f5ce65387e9ec798608c285c1',
+    'database.home_visibility_index._certify': '7f785d2bdb22f2cf0ab4f7cc8b01da1ede8c0506c65205f1d83fed33648ddc0d',
     'llm_gateway.gateway.idempotency._request_body': '821d003b89db821c83bd02ba648b9f4a0fba5081d9e450a7cac38192b6382abd',
     'database.legal_holds.list_legal_holds': 'adb83d85cbbabaa98a4d435147d92e2139b4e483c19a9c09e695c5f7fa4c517b',
     'utils.support.holds._events': '360ff57663deaf3c17c934276f219cce74f4a468dc28c8a1145623524625927e',
@@ -173,6 +175,7 @@ BODY_DIGEST = {
     'database.conversations_v3.commit_projection': 'f6f6c894b77c617cd877358fc70396033bde60277f1c47af8e2adaf22fe24ae9',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
+    'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
     'database.batch_privacy_late_sweeps.reconcile_batch_privacy_late_sweeps': 'bd0c62aeb7bab5e86e3fdbb73bc9b6cb395a1218923110590d0a8fcaacabd5f6',
     'database.batch_pipeline_conversation_purge_scans.run_job': 'fe5d30b77da198a7e0dc188115c8906fb6446925079a4e96339d36675a55faeb',
     'database.batch_pipeline_store.FirestoreStore.protected_retries': 'b55d2960c94057cb8df9b9cdd2e7728b6af63728bc0a2cb6f5bd333efed443a2',
@@ -439,6 +442,16 @@ _add(
         base={'now': T0},
         neutrals={'limit': _LIMIT},
         domains={'execution': [False, True]},
+    )
+)
+_add(DriverEntry('database.batch_privacy_dead_letter_stock.count_dead_letters'))
+_add(
+    CoveredByEntry(
+        'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock',
+        ('database.batch_privacy_dead_letter_stock.count_dead_letters',),
+        'The Redis-admitted publisher delegates its only Firestore read to the aggregate count.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.batch_privacy_dead_letter_stock.publish_dead_letter_stock'],
     )
 )
 _add(
@@ -1642,6 +1655,40 @@ _add(
         },
     )
 )
+_add(
+    CoveredByEntry(
+        'database.conversations.get_home_hybrid_conversations',
+        ('database.conversations.get_conversations_without_photos',),
+        'Reads only through get_conversations_without_photos with home_branch recent then tail '
+        '(profiles main-list-home-recent and main-list-home-tail).',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.conversations.get_home_hybrid_conversations'],
+    )
+)
+_add(
+    DriverEntry(
+        'database.home_visibility_index.cutoff',
+        base={'uid': UID},
+        neutrals={'now': (T0, 'certification clock; compared after the read, never part of the query')},
+        # The process memo would answer a repeat run without any read; every run certifies fresh.
+        patchers=(
+            lambda client: unittest.mock.patch.object(
+                importlib.import_module('database.home_visibility_index'),
+                '_cutoffs',
+                importlib.import_module('database.home_visibility_index')._Cutoffs(),
+            ),
+        ),
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.home_visibility_index._certify',
+        ('database.home_visibility_index.cutoff',),
+        'The cutoff driver runs certification: one descending created_at probe, limit 1, field mask created_at.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.home_visibility_index._certify'],
+    )
+)
 _add(DriverEntry('database.conversations.get_in_progress_conversation', base={'uid': UID}))
 _add(DriverEntry('database.conversations.get_last_completed_conversation', base={'uid': UID}))
 _add(DriverEntry('database.conversations.get_processing_conversations', base={'uid': UID}))
@@ -2138,7 +2185,7 @@ _add(DriverEntry('database.goals.get_goal_history', base={'uid': UID, 'goal_id':
 _add(DriverEntry('database.goals.get_user_goal', base={'uid': UID}))
 _add(
     DriverEntry(
-        'utils.episodes.composer_context_io.goals',
+        'utils.summary_context.composer_context_io.goals',
         base={'uid': UID},
         neutrals={
             'budget': (
@@ -3352,8 +3399,6 @@ _add(
     )
 )
 
-_add(DriverEntry('database.tasks.get_task_by_action_request', base={'action': 'act-1', 'request_id': 'req-1'}))
-
 
 def _seed_trends_categories(client, combo, trial):
     """Queue one valid category so the nested ``topics`` streams execute.
@@ -4349,6 +4394,26 @@ _add(
         neutrals={
             'now': (T0.timestamp(), 'timestamp operand only'),
             'limit': (100, 'per-query ceiling; the tick time budget bounds the pass'),
+        },
+    )
+)
+
+_add(
+    DriverEntry(
+        # SCA-4806 forced close: the same sparse index, bounded to uncounted
+        # first-week conversations whose window closes inside the reserve, and
+        # walked with a keyset bookmark so the page rotates.
+        'database.first_week_queries.approaching_first_week_conversations',
+        neutrals={
+            'now': (T0.timestamp(), 'timestamp operand only'),
+            'until': ((T0 + timedelta(hours=24)).timestamp(), 'bounded reserve end'),
+            'limit': (25, 'per-query ceiling; the per-tick admission cap bounds the pass'),
+        },
+        domains={
+            'after': [
+                None,
+                {'window_end': T0.timestamp(), 'path': 'users/synthetic/conversations/c'},
+            ],
         },
     )
 )
