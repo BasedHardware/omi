@@ -59,7 +59,8 @@ demotion skip is what protects them for the rest of the window.
 
 `omi_first_week_summary_outcome_total{outcome,interval}` counts each stamped
 conversation once, at its window close, from the 2-minute `first_week_summary_closeout`
-phase on backend-sync, invoked by the `sync-backfill-uid-sequencer` scheduler. It has its own lease, scan budget and query, so a
+phase of enrichment maintenance (`/v2/enrichment/sweep` on backend-integration, invoked by the
+`enrichment-maintenance` scheduler; it moved there when the legacy sequencer sweep was deleted). It has its own lease, scan budget and query, so a
 slow or unindexed page fails only this phase and never the repair phases.
 
 The first-week stamp preserves the existing 60–120 second first-summary dispatch
