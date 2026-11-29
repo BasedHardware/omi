@@ -66,7 +66,6 @@ from utils.executors import (
     erasure_executor,
 )
 from utils.executors import start_background_task
-from utils.episodes.composer import retry_settled_composes
 from utils.batch_pipeline.serving import start_serving_from_env, stop_serving
 from utils.cloud_tasks import (
     is_conversation_batch_purge_dispatch_configured,
@@ -277,7 +276,6 @@ async def startup_event():
     validate_account_deletion_dispatch_configuration()
     validate_streaming_stt_env()
     start_background_task(log_executor_health(), name='executor_health')
-    start_background_task(retry_settled_composes(), name='episode_compose_settle')
     if not full:
         return
     if OMI_APP_ROLE in (AppRole.ALL, AppRole.API):

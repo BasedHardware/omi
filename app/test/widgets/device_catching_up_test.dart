@@ -306,6 +306,33 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('copies of saved conversations read Checking, never hours catching up', (tester) async {
+    final copy = _wal(minutes: 900)
+      ..storage = WalStorage.disk
+      ..conversationId = 'conv-1';
+    await pump(tester, _Sync(wals: [copy]));
+    expect(tile, findsNothing, reason: 'only copies are left: nothing is catching up');
+    final checking = find.byKey(const Key('device_stat_checking'));
+    expect(checking, findsOneWidget);
+    expect(find.descendant(of: checking, matching: find.text('15h')), findsOneWidget);
+    expect(find.descendant(of: checking, matching: find.text('recorded conversations')), findsOneWidget);
+    await tester.tap(checking);
+    await tester.pumpAndSettle();
+    expect(find.byType(OnTheWayPage), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('real waiting audio keeps the tile, with copies as a quiet second caption', (tester) async {
+    final waiting = _wal(minutes: 60)..storage = WalStorage.disk;
+    final copy = _wal(minutes: 900)
+      ..storage = WalStorage.disk
+      ..conversationId = 'conv-1';
+    await pump(tester, _Sync(wals: [waiting, copy]));
+    expect(tileValue(tester), '1h', reason: 'the headline counts only audio no conversation holds');
+    expect(find.descendant(of: tile, matching: find.text('+ 15h being checked')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('a fully synced chunk drain hides its lagging source', (tester) async {
     final first = _wal(minutes: 2, status: WalStatus.synced)
       ..storage = WalStorage.disk

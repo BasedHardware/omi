@@ -4239,9 +4239,7 @@ class TestConversationFinalizerExecutor:
 
     def test_process_conversation_uses_postprocess_bulkhead(self):
         source = self._read_finalizer_source()
-        assert re.search(
-            r'run_blocking\(\s+lifecycle_executor\(uid\),\s+process_with_episode_budget,\s+process_conversation', source
-        )
+        assert re.search(r'run_blocking\(\s+lifecycle_executor\(uid\),\s+process_conversation,', source)
         # The selector preserves the original bulkhead outside the serve cohort.
         from utils.executors import lifecycle_executor, postprocess_executor
 

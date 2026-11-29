@@ -8,10 +8,6 @@ direct path until pipeline.py is unfrozen (#21932/#20662) or deleted (C11);
 
 from __future__ import annotations
 
-from utils.conversations.episode_attach_key import process_snapshot, should_schedule
-from config.episodes import episodes_enabled_for
-from config.episode_attach import noop_schedule_enabled
-from utils.sync.repeat_work_metrics import record_feature
 from utils.observability.delivery import observe_sync_failures, sync_result, sync_refreshed, sync_defer, sync_done
 
 from utils.enrichment.admission import SyncConversationPersistenceFenced
@@ -35,7 +31,6 @@ from database import capture_end as capture_end_db
 from utils.enrichment.smart_refresh import settle_survivor
 from utils.conversations.smart_merge_policy import refresh_owed
 from utils.enrichment.admission import ConversationAbsorbed
-from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.silent_redrive import is_silent_redrive
 from utils.conversations.relevance import sync_intake_decision
 from utils.conversations.summary_delivery import (
@@ -46,7 +41,6 @@ from utils.conversations.summary_delivery import (
     refusal as summary_repair_refusal,
     repair_fenced,
 )
-from utils.episodes.finalize import schedule_after_finalization
 from utils.executors import postprocess_executor, submit_with_context
 from utils.journey_metrics_contract import resolve_client_kind
 from utils.metrics import record_conversation_relevance
@@ -60,10 +54,13 @@ _LINEAGE_RETRY_LANGUAGE = '__stored_conversation_language__'
 
 
 @observe_sync_failures
-def enrich_conversation(uid: str, conversation_id: str, language: str, *, user_selected: bool = False):
+def enrich_conversation(
+    uid: str, conversation_id: str, language: str, *, user_selected: bool = False, first_week_forced: bool = False
+):
     """Reassess relevance and regenerate notes after sync appends."""
     from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL
     from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
+    from utils.conversations.processing_trigger import REPROCESS_TRIGGERS, reprocess_trigger
 
     conversation_data = conversations_db.get_conversation(uid, conversation_id, include_transcript_decode_status=True)
     context = PROCESS_CONTEXT.get()
@@ -229,9 +226,6 @@ def enrich_conversation(uid: str, conversation_id: str, language: str, *, user_s
     # Convert to Conversation object
     conversation = deserialize_conversation(conversation_data)
     # Use the same model defaults on both sides; retain fields the wire model omits.
-    episode_cohort = episodes_enabled_for(uid)
-    compare_episode = episode_cohort and noop_schedule_enabled()
-    episode_before = process_snapshot(conversation_data, conversation) if compare_episode else None
     if language == _LINEAGE_RETRY_LANGUAGE:
         language = conversation.language or 'en'
 
@@ -241,10 +235,7 @@ def enrich_conversation(uid: str, conversation_id: str, language: str, *, user_s
     # process_conversation persists relevance_decision.trigger == 'sync_update'.
     # Intake only writes 'sync_intake' (or nothing). A later WAL segment re-enters
     # this function; that stored trigger is the already-processed signal.
-    already_sync_processed = isinstance(prior_decision, dict) and prior_decision.get('trigger') in {
-        ProcessingTrigger.SYNC_UPDATE.value,
-        ProcessingTrigger.BACKLOG_CHOICE.value,
-    }
+    already_sync_processed = isinstance(prior_decision, dict) and prior_decision.get('trigger') in REPROCESS_TRIGGERS
     # Visible rows must not accept again. A prior discard is not a visible
     # finalization, so discarded -> visible still accepts once.
     already_visible_finalized = already_sync_processed and not was_discarded
@@ -254,8 +245,9 @@ def enrich_conversation(uid: str, conversation_id: str, language: str, *, user_s
             uid=uid,
             language_code=language or 'en',
             conversation=conversation,
-            trigger=ProcessingTrigger.BACKLOG_CHOICE if user_selected else ProcessingTrigger.SYNC_UPDATE,
-            defer_derived_effects=silent_redrive,
+            trigger=reprocess_trigger(user_selected=user_selected, first_week_forced=first_week_forced),
+            defer_derived_effects=silent_redrive or first_week_forced,
+            first_party_only=first_week_forced,
             user_kept=is_user_curated(conversation_data) or REPAIR_CONTEXT.get() is not None,
             persistence_observer=_require_current_conversation_persistence,
             # Deserialize drops relevance_decision. The raw row still has it:
@@ -312,19 +304,6 @@ def enrich_conversation(uid: str, conversation_id: str, language: str, *, user_s
     # without duplicating events on ordinary later reprocessing.
     if not silent_redrive and was_discarded and not processed_conversation.discarded:
         submit_with_context(postprocess_executor, _run_conversation_created_webhook, uid, processed_conversation)
-
-    # Episodes: the WAL row joins the live episode covering it, so Home folds it under the
-    # live row instead of a second capture's fragment. Off this lane, fail-open; a later
-    # WAL append re-runs it and is a no-op once joined.
-    schedule_episode = schedule_after_finalization(
-        uid,
-        conversation_id,
-        ProcessingTrigger.SYNC_UPDATE,
-        row=process_snapshot(conversation_data, processed_conversation) if compare_episode else None,
-        inputs_changed=should_schedule(episode_before, processed_conversation) if compare_episode else True,
-    )
-    if episode_cohort:
-        record_feature(uid, processed_conversation, 'episode_attach', 'scheduled' if schedule_episode else 'unchanged')
 
     logger.info('event=sync_reprocess_callback outcome=processed')
     return sync_done(processed_conversation)

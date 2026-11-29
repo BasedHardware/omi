@@ -133,6 +133,7 @@ class StrictFirestoreDocument:
                 ['deleted'],
                 ['v3_recording_ids'],
                 ['claims', 'deleted_spans', 'deleted', 'is_locked'],
+                ['v3_manual_end', 'deleted', 'v3_finish_requested', 'v3_finalization_finish_observed_at'],
                 [
                     'v3_process_pending',
                     'v3_process_attempts',

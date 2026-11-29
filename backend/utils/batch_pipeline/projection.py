@@ -82,7 +82,6 @@ from utils.sync.assignment_errors import (
     SyncAssignmentSuperseded,
 )
 from utils.stt.transcript_admission import filter_admission
-from utils.episodes import transcript_receipts
 
 if TYPE_CHECKING:
     from asyncio import Semaphore
@@ -329,8 +328,6 @@ def build_incoming(
         **create.model_dump(),
     ).model_dump()
     incoming['data_protection_level'] = binding.data_protection_level
-    # Consumed by the existing assignment transaction, never a separate write.
-    incoming['_episode_transcript_receipt'] = True
     if item.capture_time_trust is not None:
         incoming['capture_time_trust'] = item.capture_time_trust
         # Use raw-source identity rather than receipt time for replay. This
@@ -1261,7 +1258,6 @@ class Projector:
                             incoming.pop(v3_manual_cuts.ATTACH_KEY, None)
                             self._mirror_assignment(session)
                         v3_triggers.committed_sync_assignment(binding.owner_id, assigned[0])
-                        transcript_receipts.enqueue(binding.owner_id, assigned[0], firestore_client=self.store.client)
                         incoming.pop('_sync_lineage_eligible', None)
                         record_projection(
                             binding.owner_id,

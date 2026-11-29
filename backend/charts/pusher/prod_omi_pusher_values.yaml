@@ -141,7 +141,7 @@ env:
     value: "true"
   - name: EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED
     value: "false"
-  # Episodes off in prod (product decision 2026-11-16). Rollback: remove or set "on".
+  # Episodes are retired (SCA-5535): no serving code reads this any more. Episodes PR4b removes it.
   - name: EPISODES_ENABLED
     value: "off"
   - name: HOME_SETTLED_EMPTY_WIRE_ENABLED

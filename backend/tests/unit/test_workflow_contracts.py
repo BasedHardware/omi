@@ -1197,6 +1197,51 @@ def _workflow_policy():
     return module
 
 
+def _file_test_step_indices(steps):
+    # A unary operator starts a test or a new operand of a compound [[ condition.
+    # Skip quoted words when looking for && or || inside that condition.
+    word = r"""(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s"']+)"""
+    matcher = re.compile(
+        r"(?<![^\s;()&|])(?:\[\[|\[|test)[ \t]+(?:[!(][ \t]*)*-[fe](?=[ \t])"
+        r"|(?<![^\s;()&|])\[\[[ \t]+"
+        rf"(?:(?!\]\](?=\s|$)){word}[ \t]+)*?"
+        r"(?:&&|\|\|)[ \t]+(?:[!(][ \t]*)*-[fe](?=[ \t])"
+    )
+    return [index for index, step in enumerate(steps) if matcher.search(step.get("run", "").replace("\\\n", ""))]
+
+
+@pytest.mark.parametrize("operator", ["-f", "-e"])
+@pytest.mark.parametrize(
+    "file_test",
+    [
+        "[[ {operator} {path} ]]",
+        "[ ! {operator} {path} ]",
+        "test {operator} {path}",
+        "[[ ( {operator} {path} ) ]]",
+        '[[ "$ready" == yes && {operator} {path} ]]',
+    ],
+)
+def test_diarizer_file_test_matcher_detects_pre_checkout_checks(operator, file_test):
+    steps = [
+        {"run": file_test.format(operator=operator, path="backend/charts/diarizer/prod_values.yaml")},
+        {"uses": "actions/checkout@v4"},
+    ]
+    assert _file_test_step_indices(steps) == [0]
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        '[[ "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]',
+        '[[ "$SOURCE_REF" =~ "literal -e text" ]]',
+        '[[ "$SOURCE_REF" == "-f" ]]',
+        'docker build -f "$dockerfile" .',
+    ],
+)
+def test_diarizer_file_test_matcher_ignores_non_operators(script):
+    assert _file_test_step_indices([{"run": script}]) == []
+
+
 def test_gcp_diarizer_checks_deployment_files_only_after_checkout():
     workflow_path = BACKEND_DIR.parent / ".github/workflows/gcp_diarizer.yml"
     workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
@@ -1205,11 +1250,7 @@ def test_gcp_diarizer_checks_deployment_files_only_after_checkout():
         index for index, step in enumerate(steps) if step.get("uses", "").startswith("actions/checkout@")
     )
     target_index = next(index for index, step in enumerate(steps) if step.get("name") == "Resolve deployment target")
-    file_check_indices = [
-        index
-        for index, step in enumerate(steps)
-        if re.search(r"(?:\[\[?|\btest\b)[^\n]*(?:-f|-e)\b", step.get("run", ""))
-    ]
+    file_check_indices = _file_test_step_indices(steps)
 
     assert file_check_indices
     assert target_index > checkout_index

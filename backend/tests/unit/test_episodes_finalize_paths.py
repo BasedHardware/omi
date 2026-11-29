@@ -7,13 +7,10 @@ durable finalizer. ``test_episodes_service`` covers what the close and the hook 
 
 from __future__ import annotations
 
-import asyncio
 import inspect
 import os
-from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from typing import Any
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
 import pytest
 from fastapi import FastAPI, HTTPException
@@ -38,7 +35,6 @@ from utils.batch_pipeline.live_projection import replace_record
 from utils.conversations.v3 import finish as v3_finish, live as v3_live, metrics as v3_metrics, triggers
 from utils.conversations.v3.live import FINISH_FIELDS, FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
 from tests.unit.test_batch_pipeline_projection import native_finish_completion
-from utils.conversations import finalizer
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.episodes import finalize as episode_finalize
 
@@ -72,155 +68,7 @@ def _conversation(status: ConversationStatus) -> Conversation:
     )
 
 
-@contextmanager
-def _noop_guard(*_args: Any, **_kwargs: Any):
-    yield
-
-
-def _episode_spies(monkeypatch, module, timeline):
-    monkeypatch.setattr(
-        module.episode_finalize,
-        'close_now',
-        lambda uid, cid, trigger, source=None: timeline.append(('close', cid, trigger)) or 'closed',
-    )
-    monkeypatch.setattr(
-        module.episode_finalize,
-        'schedule_after_finalization',
-        lambda uid, cid, trigger: timeline.append(('after', cid, trigger)),
-    )
-
-
-def _drive_sync_route(conv, monkeypatch, *, persisted=True):
-    timeline: list[tuple] = []
-    in_progress = _conversation(ConversationStatus.in_progress)
-    processed = _conversation(ConversationStatus.completed)
-
-    def process(_uid, _language, conversation, **kwargs):
-        timeline.append(('process', conversation.id, kwargs.get('trigger')))
-        kwargs['persistence_observer'](persisted)
-        return processed
-
-    monkeypatch.setattr(conv, 'retrieve_in_progress_conversation', lambda uid: {'id': in_progress.id})
-    monkeypatch.setattr(conv, 'deserialize_conversation', lambda data: in_progress)
-    monkeypatch.setattr(conv, '_get_valid_conversation_by_id', lambda uid, cid, **_kw: {'id': cid})
-    monkeypatch.setattr(conv.lifecycle_service, 'admit_processing', lambda uid, cid: True)
-    monkeypatch.setattr(conv.lifecycle_service, 'processing_admission_guard', _noop_guard)
-    monkeypatch.setattr(conv.redis_db, 'get_cached_user_geolocation', lambda uid: None)
-    monkeypatch.setattr(conv.redis_db, 'get_in_progress_conversation_id', lambda uid: in_progress.id)
-    monkeypatch.setattr(conv.redis_db, 'remove_in_progress_conversation_id', lambda uid: None)
-    monkeypatch.setattr(conv, 'process_conversation', process)
-    monkeypatch.setattr(conv, 'trigger_external_integrations', AsyncMock(return_value=[]))
-    _episode_spies(monkeypatch, conv, timeline)
-    conv.process_in_progress_conversation(uid=_UID)
-    return timeline
-
-
-def test_sync_finalize_closes_the_episode_before_processing_and_runs_the_hook_after(conv, monkeypatch):
-    timeline = _drive_sync_route(conv, monkeypatch)
-    final = ProcessingTrigger.CLIENT_FINALIZE
-    assert timeline == [
-        ('close', 'conv-finalize', final),
-        ('process', 'conv-finalize', final),
-        ('after', 'conv-finalize', final),
-    ]
-
-
-def test_sync_finalize_that_lost_ownership_runs_no_hook(conv, monkeypatch):
-    timeline = _drive_sync_route(conv, monkeypatch, persisted=False)
-    assert [step for step, *_ in timeline] == ['close', 'process']
-
-
-def test_sync_finalize_that_lost_admission_leaves_the_episode_alone(conv, monkeypatch):
-    timeline: list[tuple] = []
-    in_progress = _conversation(ConversationStatus.in_progress)
-    monkeypatch.setattr(conv, 'retrieve_in_progress_conversation', lambda uid: {'id': in_progress.id})
-    monkeypatch.setattr(conv, 'deserialize_conversation', lambda data: in_progress)
-    monkeypatch.setattr(conv, '_get_valid_conversation_by_id', lambda uid, cid, **_kw: {'id': cid})
-    monkeypatch.setattr(conv.lifecycle_service, 'admit_processing', lambda uid, cid: False)
-    monkeypatch.setattr(conv.redis_db, 'get_cached_user_geolocation', lambda uid: None)
-    _episode_spies(monkeypatch, conv, timeline)
-    # A second double-tap on the same conversation: the first request owns it, this one is a no-op.
-    conv.process_in_progress_conversation(uid=_UID)
-    assert timeline == []
-
-
-def test_durable_client_finalize_closes_the_episode_with_the_request(conv, monkeypatch):
-    timeline: list[tuple] = []
-    in_progress = _conversation(ConversationStatus.in_progress)
-    monkeypatch.setattr(conv, '_get_valid_conversation_by_id', lambda uid, cid, **_kw: {'id': cid})
-    monkeypatch.setattr(conv, 'deserialize_conversation', lambda data: in_progress)
-    monkeypatch.setattr(conv.byok, 'has_byok_keys', lambda: False)
-    monkeypatch.setattr(
-        conv.lifecycle_service,
-        'request_finalization',
-        lambda *a, **k: timeline.append(('enqueue',)) or {'route': 'cloud_tasks', 'job_id': 'job-1'},
-    )
-    monkeypatch.setattr(conv.redis_db, 'get_in_progress_conversation_id', lambda uid: None)
-    _episode_spies(monkeypatch, conv, timeline)
-    response = conv.finalize_conversation('conv-finalize', request=None, uid=_UID)
-    assert response.conversation.status == ConversationStatus.processing
-    # The worker runs the post-processing hook; the route only closes.
-    assert timeline == [('enqueue',), ('close', 'conv-finalize', ProcessingTrigger.CLIENT_FINALIZE)]
-
-
 # --------------------------------------------------------------------------- durable finalizer
-
-
-class _Stop(Exception):
-    pass
-
-
-def test_durable_finalizer_closes_the_episode_before_processing(monkeypatch):
-    seen: list[tuple] = []
-    row = {'id': 'c1', 'source': 'omi'}
-    conversation = _conversation(ConversationStatus.processing)
-
-    async def admitted(*_args, **_kwargs):
-        return None, row, conversation
-
-    async def evidence(*_args, **_kwargs):
-        seen.append(('processing',))
-        raise _Stop
-
-    async def run_inline(_executor, function, *args, **kwargs):
-        return function(*args, **kwargs)
-
-    monkeypatch.setattr(finalizer, '_load_admitted_conversation', admitted)
-    monkeypatch.setattr(finalizer, 'await_meeting_evidence', evidence)
-    monkeypatch.setattr(finalizer, 'run_blocking', run_inline)
-    monkeypatch.setattr(
-        finalizer, 'close_episode_now', lambda uid, cid, trigger, source: seen.append(('close', cid, trigger, source))
-    )
-    with pytest.raises(_Stop):
-        asyncio.run(
-            finalizer.finalize_persisted_conversation(
-                _UID,
-                'c1',
-                finalization_job_id='job-1',
-                dispatch_generation=1,
-                lease_epoch=1,
-                trigger=ProcessingTrigger.SERVER_RECOVERY,
-            )
-        )
-    assert seen == [('close', 'c1', ProcessingTrigger.SERVER_RECOVERY, 'omi'), ('processing',)]
-
-
-def test_durable_finalizer_close_is_bounded_and_fail_open(monkeypatch):
-    budgets = []
-
-    async def expired(awaitable, timeout):
-        budgets.append(timeout)
-        awaitable.close()
-        raise asyncio.TimeoutError
-
-    monkeypatch.setattr(finalizer.asyncio, 'wait_for', expired)
-    asyncio.run(finalizer._episode_at_finalization_start(_UID, 'c1', {'id': 'c1'}, ProcessingTrigger.CAPTURE_END))
-    assert budgets == [finalizer.EPISODE_CLOSE_TIMEOUT_SECONDS]
-    # Nothing to close without a row, and nothing at all with episodes off.
-    asyncio.run(finalizer._episode_at_finalization_start(_UID, 'c1', None, ProcessingTrigger.CAPTURE_END))
-    monkeypatch.setenv(config.EPISODES_ENABLED_ENV, 'off')
-    asyncio.run(finalizer._episode_at_finalization_start(_UID, 'c1', {'id': 'c1'}, ProcessingTrigger.CAPTURE_END))
-    assert budgets == [finalizer.EPISODE_CLOSE_TIMEOUT_SECONDS]
 
 
 # --------------------------------------------------------------------------- shared hooks
@@ -332,45 +180,6 @@ def test_attach_synced_at_intake_is_gated_and_fail_open(monkeypatch):
     assert episode_finalize.attach_synced_at_intake(_UID, 'c-wal', {'id': 'c-wal'}) == 'error'
 
 
-@pytest.mark.parametrize('route', ['cloud_tasks', 'queued'])
-def test_mobile_process_now_uses_exact_id_durable_handoff(conv, monkeypatch, route):
-    """Mobile must acknowledge durable intent before expensive work, even if enqueue ACK is lost."""
-    timeline = []
-    in_progress = _conversation(ConversationStatus.in_progress)
-    monkeypatch.setattr(conv, 'is_listen_finalization_dispatch_enabled', lambda: True)
-    monkeypatch.setattr(conv.byok, 'has_byok_keys', lambda: False)
-    monkeypatch.setattr(conv, 'retrieve_in_progress_conversation', lambda uid: {'id': 'conv-finalize'})
-    monkeypatch.setattr(conv, '_get_valid_conversation_by_id', lambda uid, cid, **_kw: {'id': cid})
-    monkeypatch.setattr(conv, 'deserialize_conversation', lambda data: in_progress)
-
-    def admit(uid, cid, **kwargs):
-        assert cid == 'conv-finalize'
-        assert kwargs['trigger'] is ProcessingTrigger.CLIENT_FINALIZE
-        assert kwargs['require_cloud_tasks'] is True
-        timeline.append(('enqueue',))
-        return {'route': route, 'job_id': 'durable-job'}
-
-    monkeypatch.setattr(conv.lifecycle_service, 'request_finalization', admit)
-    monkeypatch.setattr(conv, 'process_conversation', lambda *a, **k: pytest.fail('request ran expensive work'))
-    # Redis moved to the next capture after the initial lookup. Never remove it.
-    monkeypatch.setattr(conv.redis_db, 'get_in_progress_conversation_id', lambda uid: 'next-capture')
-    monkeypatch.setattr(
-        conv.redis_db, 'remove_in_progress_conversation_id', lambda uid: pytest.fail('removed next capture')
-    )
-    _episode_spies(monkeypatch, conv, timeline)
-    app = FastAPI()
-    app.add_api_route('/v1/conversations', conv.process_in_progress_conversation, methods=['POST'])
-    uid_dependency = inspect.signature(conv.process_in_progress_conversation).parameters['uid'].default.dependency
-    app.dependency_overrides[uid_dependency] = lambda: _UID
-    with TestClient(app) as client:
-        result = client.post('/v1/conversations', json={})
-    assert result.status_code == 200
-    assert result.json()['conversation']['id'] == 'conv-finalize'
-    assert result.json()['conversation']['status'] == 'processing'
-    assert result.json()['messages'] == []
-    assert timeline == [('enqueue',), ('close', 'conv-finalize', ProcessingTrigger.CLIENT_FINALIZE)]
-
-
 def test_mobile_durable_admission_unavailable_leaves_recording_recoverable(conv, monkeypatch):
     in_progress = _conversation(ConversationStatus.in_progress)
     monkeypatch.setattr(conv, 'is_listen_finalization_dispatch_enabled', lambda: True)
@@ -391,14 +200,6 @@ def test_mobile_durable_admission_unavailable_leaves_recording_recoverable(conv,
     assert in_progress.status is ConversationStatus.in_progress
 
 
-def test_mobile_byok_keeps_request_scoped_processing(conv, monkeypatch):
-    monkeypatch.setattr(conv, 'is_listen_finalization_dispatch_enabled', lambda: True)
-    monkeypatch.setattr(conv.byok, 'has_byok_keys', lambda: True)
-    monkeypatch.setattr(conv.lifecycle_service, 'request_finalization', lambda *a, **k: pytest.fail('queued BYOK'))
-    timeline = _drive_sync_route(conv, monkeypatch)
-    assert [step for step, *_ in timeline] == ['close', 'process', 'after']
-
-
 def test_group_join_schedules_one_group_recovery(monkeypatch):
     from database import conversations
 
@@ -415,7 +216,7 @@ def test_group_join_schedules_one_group_recovery(monkeypatch):
 
 
 def test_serving_intake_notifies_workerd_only_for_current_bound_revision(monkeypatch):
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timezone
     from unittest.mock import Mock
 
     import httpx
@@ -2353,7 +2154,7 @@ def test_newer_capture_finish_labels_are_reachable_or_absent():
     declined = {s.labels['reason'] for f in v3_metrics.FINISH_NEWER_DECLINED.collect() for s in f.samples}
     assert declined == set(v3_metrics.FINISH_NEWER_DECLINED_REASONS)
     paths = {s.labels['path'] for f in v3_metrics.FINISH_TO_VISIBLE.collect() for s in f.samples}
-    assert paths == {'tail', 'newer', 'newer_dual'}
+    assert paths == {'tail', 'newer', 'newer_dual', 'finalization_job'}
 
 
 def test_server_batch_redirect_reads_the_capture_ledger_once(newer_capture_route, monkeypatch):

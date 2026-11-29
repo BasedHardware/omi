@@ -128,11 +128,10 @@ FINISH_NEWER_DECLINED = Counter(
 for reason in FINISH_NEWER_DECLINED_REASONS:
     FINISH_NEWER_DECLINED.labels(reason)
 
-# One sample per live-window Finish: its stamp (v3 finish_stamp.FINISH_STAMP_FIELD) on the response target, observed at
-# that target's first manual-end settlement as a visible Home card. Stamps older than FINISH_STAMP_MAX_AGE are dropped.
+# One sample per eligible Finish at its first visible Home settlement. Stale stamps are dropped.
 FINISH_TO_VISIBLE = Histogram(
     'omi_conversations_v3_finish_to_visible_seconds',
-    'Live-window Finish request to its response target first settling as a visible Home card, by Finish path',
+    'Finish request to first settlement as a visible Home card, by Finish path',
     ['path'],
     buckets=(5, 10, 20, 30, 60, 120, 300, 600, 1800, 3600, 7200),
 )
