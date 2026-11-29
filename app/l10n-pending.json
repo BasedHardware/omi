@@ -224,6 +224,96 @@
       "key": "voiceProfileRecordingInProgress",
       "en": "Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice.",
       "description": "Notice on the Teach Omi your voice page (opened from Home or Settings) when the user already has a recording running, for example a meeting. The page does not start so that recording is not interrupted."
+    },
+    {
+      "key": "deviceCatchUpFromOmi",
+      "en": "from your Omi",
+      "description": "Device page stat tile caption under 'Catching up' and a duration: the audio is moving from the Omi pendant to this phone right now."
+    },
+    {
+      "key": "deviceNotUploading",
+      "en": "Not uploading",
+      "description": "Device page stat tile label when uploads keep failing because of a server or account error. Shown above a duration of audio that has not uploaded."
+    },
+    {
+      "key": "deviceSafeOnPhone",
+      "en": "safe on this phone",
+      "description": "Device page stat tile caption under 'Not uploading' or 'Waiting for internet' and a duration: reassures that the recorded audio is kept on this phone."
+    },
+    {
+      "key": "deviceUploadingQueue",
+      "en": "{duration} uploading",
+      "description": "Device page stat tile second caption: how much phone audio is uploading normally. {duration} is a short duration like '12m' or '1h 5m'.",
+      "placeholders": {
+        "duration": {
+          "type": "String"
+        }
+      }
+    },
+    {
+      "key": "onTheWayMovingFromOmi",
+      "en": "Moving audio from your Omi to this phone. Conversations fill in as it lands.",
+      "description": "On the Way page header while audio is transferring from the Omi pendant to the phone."
+    },
+    {
+      "key": "uploadsNotGoingThrough",
+      "en": "Uploads aren't going through",
+      "description": "Title shown on On the Way, Offline Sync and Activity when uploads keep failing because of a server or account error (not the user's fault)."
+    },
+    {
+      "key": "uploadsSafeOnPhone",
+      "en": "{count, plural, =1{1 recording is safe on this phone. Omi keeps trying on its own.} other{{count} recordings are safe on this phone. Omi keeps trying on its own.}}",
+      "description": "Subtitle under 'Uploads aren't going through': how many recordings are kept on the phone while uploads fail, and that the app retries automatically.",
+      "placeholders": {
+        "count": {
+          "type": "int"
+        }
+      }
+    },
+    {
+      "key": "syncDetailsCouldNotUpload",
+      "en": "Couldn't upload",
+      "description": "Sync details sheet row label for phone audio that could not upload because uploads keep failing. Followed by a duration."
+    },
+    {
+      "key": "syncDetailsTranscribing",
+      "en": "Transcribing",
+      "description": "Status for recordings the server received and is turning into conversations. Shown on sync rows, On the Way and the sync details sheet."
+    },
+    {
+      "key": "syncDetailsBeingChecked",
+      "en": "Backup copies of saved conversations",
+      "description": "Sync details sheet row label: copies of conversations the server already saved, kept on the phone until the server confirms nothing is missing. Followed by a duration."
+    },
+    {
+      "key": "storeAudioOnPhone",
+      "en": "Keep audio on phone",
+      "description": "Offline Sync storage settings row title and page title: how long recordings stay on this phone. Its value reads 'Last 7 days', 'Always' or 'Off'."
+    },
+    {
+      "key": "storeAudioDescription",
+      "en": "Recent conversations play instantly from your phone. Omi keeps the last 7 days, up to 2 GB, and always keeps audio that hasn't uploaded yet. Choose Always to keep everything.",
+      "description": "Footer under the two 'Keep audio on phone' choices, explaining what each keeps."
+    },
+    {
+      "key": "localAudioKeepRecent",
+      "en": "Last 7 days",
+      "description": "'Keep audio on phone' choice and row value: keep the last 7 days of recordings on this phone (up to 2 GB)."
+    },
+    {
+      "key": "localAudioKeepAlways",
+      "en": "Always",
+      "description": "'Keep audio on phone' choice and row value: keep every recording on this phone."
+    },
+    {
+      "key": "localAudioKeepRecentSubtitle",
+      "en": "Recent conversations play instantly. Up to 2 GB.",
+      "description": "Subtitle under the 'Last 7 days' choice for keeping audio on the phone."
+    },
+    {
+      "key": "localAudioKeepAlwaysSubtitle",
+      "en": "Every recording stays on this phone.",
+      "description": "Subtitle under the 'Always' choice for keeping audio on the phone."
     }
   ]
 }

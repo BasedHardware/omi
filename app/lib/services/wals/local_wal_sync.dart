@@ -80,6 +80,8 @@ import 'capture_committed_journal.dart';
 import 'package:omi/backend/schema/message_event.dart';
 import 'package:omi/services/experiments/client_refactor_flags.dart';
 import 'package:omi/services/wals/upload_trace.dart';
+import 'package:omi/services/wals/upload_health.dart';
+import 'package:omi/services/wals/local_audio_retention.dart';
 
 part 'capture_committed_custody.dart';
 part 'on_device_prepared_upload.dart';
@@ -93,6 +95,7 @@ part 'wal_discard.dart';
 part 'wal_orphan_recovery.dart';
 part 'wal_orphan_reclaim.dart';
 part 'conversation_wal_snapshot.dart';
+part 'pendant_playback_copy.dart';
 
 class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   MobileBatchUploadHold? mobileBatchUploadHold;
@@ -372,6 +375,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     // logout path still has the signing-out uid available (clearUserData runs
     // before prefs are cleared). Unstamped records otherwise fall through the
     // load filter as "shared" and would reappear in the next account.
+    _dropPlaybackCopiesForSignOut();
     for (final wal in _wals) {
       wal.ownerUid ??= _currentWalOwnerUid();
     }
@@ -421,6 +425,19 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   final WalCoverageTelemetryEmitter? _staleWalTelemetry;
   DateTime? _lastStaleWalReportAt;
   final Future<int?> Function()? _freeDiskBytesOverride;
+  final Future<int?> Function(Wal wal)? _walFileLengthOverride;
+  final Future<Object?> Function()? _retentionPayloadOverride;
+  final bool Function()? _playbackCopyEnabledOverride;
+  final Future<String?> Function(String? filePath)? _playbackCopyPathOverride;
+
+  /// Pendant playback copies (`pendant_playback_copy.dart`): one write queue, the open file's row.
+  Future<void> _playbackCopyQueue = Future.value();
+  Wal? _playbackCopyWal;
+  int _playbackCopySavedSeconds = 0;
+
+  /// Completes when every queued playback-copy write has landed (tests).
+  @visibleForTesting
+  Future<void> get playbackCopyIdle => _playbackCopyQueue;
   final Future<void> Function(Duration duration)? _sleepOverride;
   final WalBacklogTelemetry _backlogTelemetry;
   late final MobileHeldWalSignal _heldWalSignal = MobileHeldWalSignal(
@@ -542,6 +559,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     WalCoverageTelemetryEmitter? staleWalTelemetry,
     void Function(WalStopDrain)? stopDrainTelemetry,
     Future<int?> Function()? freeDiskBytes,
+    Future<int?> Function(Wal wal)? walFileLength,
+    Future<Object?> Function()? retentionPayload,
+    bool Function()? playbackCopyEnabled,
+    Future<String?> Function(String? filePath)? playbackCopyPath,
     Future<void> Function(Duration duration)? sleep,
     PendantRingCustody? custody,
     Future<DeviceConnection?> Function(String deviceId)? connectionResolver,
@@ -566,6 +587,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         _staleWalTelemetry = staleWalTelemetry,
         _stopDrainTelemetry = stopDrainTelemetry,
         _freeDiskBytesOverride = freeDiskBytes,
+        _walFileLengthOverride = walFileLength,
+        _retentionPayloadOverride = retentionPayload,
+        _playbackCopyEnabledOverride = playbackCopyEnabled,
+        _playbackCopyPathOverride = playbackCopyPath,
         _sleepOverride = sleep,
         _custody = custody ?? PendantRingCustody.shared,
         _connectionResolver = connectionResolver;
@@ -1207,6 +1232,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           listener.onWalSynced(wal);
         }
         _notifyUpdated(generation);
+      } else if (evidenceFrames.isNotEmpty && _isPendantFrame(evidenceFrames.first)) {
+        // Delivered live: not custody. A playback copy only (new-install policy).
+        _keepPlaybackCopy(evidenceFrames, endSeconds: timerEnd);
       }
     }
 
@@ -1234,7 +1262,12 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           _keepsLiveSafetyCopy ||
           SharedPreferencesUtil().unlimitedLocalStorageEnabled ||
           runSynced.any((synced) => !synced);
-      if (!shouldStored) continue;
+      if (!shouldStored) {
+        if (_isPendantFrame(runFrames.first)) {
+          _keepPlaybackCopy(runFrames, endSeconds: (selectionStartSeconds + run.end / _framesPerSecond).floor());
+        }
+        continue;
+      }
       final syncedOffset = syncedPrefixCount(runSynced);
       final frameCount = run.end - run.start;
       final holdTransportTail = _holdNewTransportTail(retainUnconfirmed, syncedOffset, frameCount);
@@ -1368,6 +1401,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     var shouldStore = retainUnconfirmed || SharedPreferencesUtil().unlimitedLocalStorageEnabled;
     if (!shouldStore) shouldStore = synced.any((s) => !s);
     if (!shouldStore) {
+      _keepPlaybackCopy(frames, endSeconds: _now().millisecondsSinceEpoch ~/ 1000);
       _removeFrameIndices(indices);
       return false;
     }
@@ -1796,6 +1830,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     var unknownSpaceDiagnostic = false;
     final free = await _freeDiskBytes();
     if (!_isCurrent(admittedGeneration)) return false;
+    _maybeFreeRetainedAudio(free);
     if (free == null) {
       if (failClosedOnUnknownSpace) {
         blockReason = 'disk_space_unknown';
@@ -1868,6 +1903,102 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   @override
   Future<int> applySyncedCopyRetention() => _removeExpiredSyncedCopies();
 
+  /// Files the conversation player is reading: retention leaves them until released. A user delete
+  /// or account purge still removes them (and the player falls back or stops).
+  final Map<String, int> _playbackLeases = {};
+
+  void leasePlayback(Iterable<String> walIds) {
+    for (final id in walIds) {
+      _playbackLeases.update(id, (n) => n + 1, ifAbsent: () => 1);
+    }
+  }
+
+  void releasePlayback(Iterable<String> walIds) {
+    for (final id in walIds) {
+      final n = (_playbackLeases[id] ?? 0) - 1;
+      if (n <= 0) {
+        _playbackLeases.remove(id);
+      } else {
+        _playbackLeases[id] = n;
+      }
+    }
+  }
+
+  Future<int>? _recentRetentionInFlight;
+  DateTime? _lastLowDiskRetentionAt;
+
+  /// The 7-day / 2 GB policy (new installs; [LocalAudioRetention]). One pass at a time.
+  Future<int> _applyRecentAudioRetention() => _recentRetentionInFlight ??= () async {
+        try {
+          return await _runRecentAudioRetention();
+        } finally {
+          _recentRetentionInFlight = null;
+        }
+      }();
+
+  Future<int> _runRecentAudioRetention() async {
+    final generation = _sessionGeneration;
+    Object? payload;
+    try {
+      payload = await (_retentionPayloadOverride?.call() ??
+          AnalyticsManager().getFeatureFlagPayload(LocalAudioRetention.remoteFlag).timeout(const Duration(seconds: 2)));
+    } catch (_) {
+      payload = null; // Unknown tuning keeps the compiled defaults.
+    }
+    final policy = LocalAudioRetention.fromPayload(payload);
+    if (!_isCurrent(generation)) return 0;
+    // All three durable buckets share the phone's storage, as in the legacy sweep.
+    final rows = [..._retiredWals, ..._foreignWals, ..._wals].where(LocalAudioRetention.deletable).toList();
+    if (rows.isEmpty) return 0;
+    final sizes = <Wal, int>{};
+    for (final wal in rows) {
+      sizes[wal] = await (_walFileLengthOverride ?? _walFileLength)(wal) ?? 0;
+      if (!_isCurrent(generation)) return 0;
+    }
+    final free = await _freeDiskBytes();
+    if (!_isCurrent(generation)) return 0;
+    final doomed = policy.select(
+      rows,
+      nowSeconds: _now().millisecondsSinceEpoch ~/ 1000,
+      sizeOf: (wal) => sizes[wal] ?? 0,
+      freeBytes: free,
+      protectedIds: _playbackLeases.keys.toSet(),
+    );
+    if (doomed.isEmpty) return 0;
+    var removed = 0, bytes = 0;
+    for (final wal in doomed) {
+      if (!_isCurrent(generation)) break;
+      // Re-check at delete time: a row can change while sizes were read.
+      if (!LocalAudioRetention.deletable(wal) || _playbackLeases.containsKey(wal.id)) continue;
+      if (await _deleteWal(wal, generation: generation)) {
+        removed++;
+        bytes += sizes[wal] ?? 0;
+      }
+    }
+    if (removed == 0) return 0;
+    await _saveWalsToFile(generation);
+    _notifyUpdated(generation);
+    DebugLogManager.logEvent('wal_synced_copy_autoremove', {
+      'policy': 'recent_audio',
+      'days': policy.days,
+      'cap_bytes': policy.capBytes,
+      'removed': removed,
+      'removed_bytes': bytes,
+    });
+    return removed;
+  }
+
+  /// Low disk under the 7-day policy frees retained audio at once rather than at the next sweep.
+  void _maybeFreeRetainedAudio(int? freeBytes) {
+    if (freeBytes == null || freeBytes >= LocalAudioRetention.defaultLowDiskFloorBytes) return;
+    if (!SharedPreferencesUtil().localAudioRecentPolicy) return;
+    final last = _lastLowDiskRetentionAt;
+    final now = _now();
+    if (last != null && now.difference(last) < const Duration(minutes: 10)) return;
+    _lastLowDiskRetentionAt = now;
+    unawaited(_applyRecentAudioRetention().catchError((Object _) => 0));
+  }
+
   @override
   Future<int> purgeAccountWals(String uid) => _purgeAccountWals(uid);
   @override
@@ -1875,6 +2006,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
 
   Future<int> _removeExpiredSyncedCopies() async {
     final prefs = SharedPreferencesUtil();
+    // "Always" keeps every recording on the phone under either policy.
+    if (prefs.unlimitedLocalStorageEnabled) return 0;
+    if (prefs.localAudioRetention == SharedPreferencesUtil.localAudioRecent) return _applyRecentAudioRetention();
     if (!prefs.autoRemoveSyncedCopies) return 0;
     final generation = _sessionGeneration;
     final cutoff = _now().millisecondsSinceEpoch ~/ 1000 - prefs.autoRemoveSyncedCopiesDays * Duration.secondsPerDay;
@@ -1888,7 +2022,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
               wal.storage == WalStorage.disk &&
               wal.status == WalStatus.synced &&
               wal.syncedAt > 0 &&
-              wal.syncedAt <= cutoff,
+              wal.syncedAt <= cutoff &&
+              // An on-device result's audio is its only copy: the server holds text, not audio.
+              wal.onDeviceConversation == null &&
+              !_playbackLeases.containsKey(wal.id),
         )
         .toList();
     if (expired.isEmpty) return 0;
@@ -2203,6 +2340,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         // unacknowledged streamed tail copy as server-confirmed.
         _wals = List.from(_wals)..add(tailWal);
       }
+    } else if (evidenceFrames.isNotEmpty && _isPendantFrame(evidenceFrames.first)) {
+      _keepPlaybackCopy(evidenceFrames, endSeconds: timerEnd);
     }
 
     return (frames: chunkFrameCount, stored: shouldStored);
@@ -2227,7 +2366,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       // Transport-only synced copies (socket sends, never server-confirmed)
       // must bind to the conversation so confirmSessionTranscription can judge
       // them: covered → synced retention, uncovered → repair upload.
-      final transportSynced = wal.status == WalStatus.synced && wal.syncedAt == 0;
+      final transportSynced = wal.status == WalStatus.synced && wal.syncedAt == 0 && !wal.playbackCopy;
       if ((wal.status != WalStatus.miss && !transportSynced) || wal.conversationId != null) continue;
       final walRecording = wal.recordingSessionId;
       final foreignRecording = walRecording != null && walRecording.isNotEmpty && walRecording != recordingId;
@@ -2594,6 +2733,17 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     }
   }
 
+  /// Feeds [UploadHealth] (status display only). A per-recording refusal, a recording-scoped
+  /// wait and rate limiting are not "uploads failing"; a server error and an account refusal are.
+  void _observeUploadHealth(SyncUploadHttpException e, {required bool definitive, required bool scopedWait}) {
+    if (definitive || scopedWait || e.statusCode == 429) return;
+    if (e.statusCode == 401 || e.statusCode == 403) {
+      UploadHealth.instance.recordFailure(UploadFailureKind.auth);
+    } else if (e.statusCode >= 500 && (e.retryAfterSeconds ?? 0) <= 0) {
+      UploadHealth.instance.recordFailure(UploadFailureKind.server);
+    }
+  }
+
   void _clearRecoveryMarkers(List<Wal> accepted, int generation) {
     if (!_isCurrent(generation)) return;
     final marked = accepted.where((wal) => wal.keptForTranscriptRecovery).toList();
@@ -2917,6 +3067,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
 
         _observeNativeUpload(batchWals);
         UploadTrace.instance.accepted(oldest.id);
+        UploadHealth.instance.recordAccepted();
         if (result.completed != null) {
           // 200 fast-path: server processed synchronously and returned a result.
           final r = result.completed!;
@@ -3032,6 +3183,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         if (e is SyncRecordingWaitException) clockRecoveryAttempted = false;
         if (!definitive && !scopedWait) batchesFailed++;
         final authenticationFailed = e.statusCode == 401 || e.statusCode == 403;
+        _observeUploadHealth(e, definitive: definitive, scopedWait: scopedWait);
         if (definitive) {
           await applyUploadRefusals(batchWals, generation, e);
         } else {
@@ -3075,6 +3227,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       } catch (e) {
         Logger.debug('Local WAL upload batch failed: $e, continuing with remaining files');
         batchesFailed++;
+        UploadHealth.instance
+            .recordFailure(isTransientNetworkError(e) ? UploadFailureKind.network : UploadFailureKind.server);
         if (!isTransientNetworkError(e)) {
           resp.localUploadPermanentFailures++;
           resp.localUploadPermanentError = e.toString();
@@ -3261,6 +3415,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       );
       // The server took it: a later retry of this file starts a fresh trace.
       UploadTrace.instance.accepted(walToSync.id);
+      UploadHealth.instance.recordAccepted();
       mobileBatchUploadHold?.forget(walToSync);
 
       _observeNativeUpload([walToSync]);
@@ -3343,6 +3498,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         _notifyUpdated(generation);
         return resp;
       }
+      _observeUploadHealth(e, definitive: false, scopedWait: isRecordingScopedSyncWaitReasonCode(e.reasonCode));
       if (e.statusCode == 401 || e.statusCode == 403) {
         walToSync.retryCount = walMaxAutoRetries;
         walToSync.lastRetryAt = _now().millisecondsSinceEpoch ~/ 1000;
@@ -3353,6 +3509,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       await _saveWalsToFile(generation);
       rethrow;
     } catch (e) {
+      UploadHealth.instance
+          .recordFailure(isTransientNetworkError(e) ? UploadFailureKind.network : UploadFailureKind.server);
       walToSync.retryCount++;
       Logger.debug('Single WAL upload failed: $e');
       DebugLogManager.logError(e, null, 'Single WAL upload failed: ${e.toString()}', {'walId': wal.id});

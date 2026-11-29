@@ -19,6 +19,10 @@ import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/folder_provider.dart';
 import 'package:omi/widgets/conversation_bottom_bar.dart' show ConversationTab;
+import 'package:omi/backend/schema/bt_device/bt_device.dart' show BleAudioCodec;
+import 'package:omi/services/playback/local_conversation_audio.dart';
+import 'package:omi/services/playback/local_playback.dart';
+import 'package:omi/services/wals/wal.dart';
 
 import '../fakes.dart';
 import '../harness.dart';
@@ -215,6 +219,57 @@ final conversationDetailScenarios = <AuditScenario>[
         'Open the transcript: the player explains the short recording instead of showing -0:03',
         step: 'transcript',
       );
+    },
+  ),
+  AuditScenario(
+    id: 'conversation-detail-local-audio',
+    title: 'Transcript player for a conversation only this phone has audio for',
+    page: 'lib/widgets/conversation_bottom_bar.dart (ConversationBottomBar)',
+    state: 'A 2 min conversation transcribed on the phone (no server audio); its two 60 s recordings are on '
+        'this phone, so the player shows and would play locally',
+    run: (a) async {
+      final startedAt = DateTime(2026, 11, 28, 9);
+      TranscriptSegment line(String id, double start, double end, String text) => TranscriptSegment(
+            id: id,
+            text: text,
+            speaker: 'SPEAKER_1',
+            isUser: false,
+            personId: null,
+            start: start,
+            end: end,
+            translations: [],
+          );
+      final conversation = ServerConversation(
+        id: 'audit-local-audio',
+        createdAt: startedAt,
+        startedAt: startedAt,
+        finishedAt: startedAt.add(const Duration(minutes: 2)),
+        status: ConversationStatus.completed,
+        structured: Structured('Standup notes', 'Shipping the player first.', emoji: '\u{1F4DD}', category: 'work'),
+        transcriptSegments: [
+          line('0', 1, 50, 'Let us ship the local player first.'),
+          line('1', 62, 118, 'Then the retention setting.'),
+        ],
+      );
+      Wal wal(int offset) => Wal(
+            timerStart: startedAt.millisecondsSinceEpoch ~/ 1000 + offset,
+            codec: BleAudioCodec.opus,
+            seconds: 60,
+            status: WalStatus.synced,
+            storage: WalStorage.disk,
+            device: 'omi',
+            filePath: 'audio_omi_$offset.bin',
+            conversationId: 'audit-local-audio',
+            ownerUid: 'audit',
+          );
+      final local = LocalConversationAudio.match(conversation, [wal(0), wal(60)], ownerUid: 'audit');
+      final previous = LocalPlayback.find;
+      LocalPlayback.find = (_) async => local;
+      addTearDown(() => LocalPlayback.find = previous);
+      await _pumpDetail(a, conversation, tab: _transcriptTab);
+      expect(local.coverage, LocalAudioCoverage.full);
+      expect(find.byKey(const ValueKey('detail_audio_player')), findsOneWidget);
+      await a.shot('Open the transcript: the player shows for audio only this phone holds', step: 'transcript');
     },
   ),
   AuditScenario(

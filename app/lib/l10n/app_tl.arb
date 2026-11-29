@@ -5480,7 +5480,7 @@
     "@enable": {
         "description": "Label for enable toggle setting"
     },
-    "storeAudioOnPhone": "Mag-store ng Audio sa Phone",
+    "storeAudioOnPhone": "Keep audio on phone",
     "@storeAudioOnPhone": {
         "description": "Settings label for storing audio locally on phone"
     },
@@ -5488,7 +5488,7 @@
     "@on": {
         "description": "Toggle state label when enabled"
     },
-    "storeAudioDescription": "Panatilihin ang lahat ng audio recordings na naka-store nang lokal sa iyong phone. Kapag naka-disable, ang mga nabigong uploads lamang ang iniingatan upang makatipid ng storage space.",
+    "storeAudioDescription": "Recent conversations play instantly from your phone. Omi keeps the last 7 days, up to 2 GB, and always keeps audio that hasn't uploaded yet. Choose Always to keep everything.",
     "@storeAudioDescription": {
         "description": "storeAudioDescription label"
     },
@@ -11499,7 +11499,7 @@
     "syncDetailsTransferSpeed": "Bilis ng paglipat",
     "syncDetailsWaitingOnOmi": "Naghihintay sa Omi mo",
     "syncDetailsWaitingOnPhone": "Naghihintay sa phone na ito",
-    "syncDetailsTranscribing": "Na-upload, naghihintay sa server",
+    "syncDetailsTranscribing": "Transcribing",
     "syncDetailsAudioFiles": "Mga audio file",
     "syncDetailsServerJobs": "Mga server job (tapos / kabuuan)",
     "syncDetailsCopy": "Kopyahin ang mga detalye para sa support",
@@ -11540,8 +11540,6 @@
     "onboardingOmiNotOrdered": "Hindi pa naka-order",
     "onboardingOmiOrdered": "Na-order ko na",
     "onboardingPermissionTapToFix": "I-tap para ayusin",
-    "homePendingTitle": "Paparating na ang mga usapan",
-    "homePendingCatchingUp": "Hinahabol ang naunang audio",
     "onTheWayTitle": "Paparating",
     "onTheWayAlmostReady": "Halos handa na",
     "onTheWayRecordingCount": "{count, plural, =1{1 recording} other{{count} recording}}",
@@ -11812,7 +11810,6 @@
     "syncDeleteKeptUploading": "Ang ilang bahagi ay kasalukuyang ina-upload at pinanatili",
     "syncRejectionServer": "Tinanggihan ng server",
     "syncRejectionTooLarge": "Masyadong malaki",
-    "deviceOnPhoneQueue": "{duration} sa telepono",
     "syncCardUploadsPaused": "Pansamantalang naka-pause ang mga upload — awtomatikong magpapatuloy ang mga ito",
     "episodeContinues": "Nagpapatuloy sa “{title}”",
     "episodeLiveSince": "· mula {time}",
@@ -11822,8 +11819,6 @@
     "livePreviewNoEngineBody": "Lalabas ang mga salita mo dito isa hanggang dalawang minuto pagkatapos mong sabihin.",
     "livePreviewOnPhoneDivider": "Ngayon lang, sa teleponong ito",
     "livePreviewTurnOnLiveText": "I-on ang live text",
-    "deviceCatchUpOnItsWay": "paparating na",
-    "deviceCatchUpWhenOnline": "kapag online na",
     "onTheWayUploadsByItself": "Mag-a-upload mag-isa. Nabubuo ang mga pag-uusap habang dumarating.",
     "onTheWayUploadsWhenOnline": "Mag-a-upload mag-isa kapag online ka na ulit. Nabubuo ang mga pag-uusap habang dumarating.",
     "onTheWayDayUploading": "Nag-a-upload",
@@ -11902,7 +11897,6 @@
     "episodeOnDeviceNotesFootnote": "Nakasulat sa phone mo habang nagsasalita ka. Dumarating ang kumpletong tala kasama ng panghuling transcript.",
     "episodeOnThisPhone": "Sa phone na ito",
     "livePreviewNoEngineTitle": "Ligtas na nagre-record",
-    "onTheWayCatchingUp": "Humahabol pa ng {duration}",
     "onTheWayDetailsForSupport": "Mga detalye para sa support",
     "homeNoiseFoldHidden": "{count, plural, =1{Nakatago ang 1 maikling clip} other{Nakatago ang {count} maikling clip}}",
     "homeNoiseFoldShow": "Ipakita",
@@ -12297,12 +12291,7 @@
     "storageClearPartial": "Tinanggal ang {deleted}. Hindi matanggal ang {remaining}.",
     "storageClearOmiUnreachable": "Nasa Omi mo pa rin ang {duration}. Ikonekta ito at subukan ulit.",
     "storageClearFailed": "Hindi natanggal. Subukan ulit.",
-    "syncDetailsBeingChecked": "Mula sa mga nakarekord na pag-uusap, sinusuri",
-    "deviceCheckingCopies": "Sinusuri",
-    "deviceCheckingCopiesCaption": "mga nakarekord na pag-uusap",
-    "deviceCatchUpAlsoChecking": "+ {duration} ang sinusuri",
-    "onTheWayCheckingTitle": "Sinusuri",
-    "onTheWayCheckingFootnote": "Mga kopya ng mga pag-uusap na mayroon ka na. Mananatili ang mga ito sa teleponong ito hanggang kumpirmahin ng server na walang kulang, pagkatapos ay magbubura mag-isa.",
+    "syncDetailsBeingChecked": "Backup copies of saved conversations",
     "consentPromisesTitle": "Your conversations stay yours",
     "consentPromiseEncrypted": "Encrypted in transit and at rest.",
     "consentPromiseOpenSource": "Omi is open source, so anyone can check what it does.",
@@ -12353,5 +12342,17 @@
     "speakerTalkTime": "Oras ng pagsasalita {duration}",
     "speakerClipPlay": "I-play ang clip sa {time}",
     "speakerClipStop": "Ihinto ang clip",
-    "playbackSpeedChange": "Baguhin ang bilis sa {speed}"
+    "playbackSpeedChange": "Baguhin ang bilis sa {speed}",
+    "deviceCatchUpFromOmi": "from your Omi",
+    "deviceNotUploading": "Not uploading",
+    "deviceSafeOnPhone": "safe on this phone",
+    "deviceUploadingQueue": "{duration} uploading",
+    "onTheWayMovingFromOmi": "Moving audio from your Omi to this phone. Conversations fill in as it lands.",
+    "uploadsNotGoingThrough": "Uploads aren't going through",
+    "uploadsSafeOnPhone": "{count, plural, =1{1 recording is safe on this phone. Omi keeps trying on its own.} other{{count} recordings are safe on this phone. Omi keeps trying on its own.}}",
+    "syncDetailsCouldNotUpload": "Couldn't upload",
+    "localAudioKeepRecent": "Last 7 days",
+    "localAudioKeepAlways": "Always",
+    "localAudioKeepRecentSubtitle": "Recent conversations play instantly. Up to 2 GB.",
+    "localAudioKeepAlwaysSubtitle": "Every recording stays on this phone."
 }

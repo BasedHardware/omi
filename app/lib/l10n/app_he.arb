@@ -5480,7 +5480,7 @@
     "@enable": {
         "description": "Label for enable toggle setting"
     },
-    "storeAudioOnPhone": "אחסן אודיו בטלפון",
+    "storeAudioOnPhone": "Keep audio on phone",
     "@storeAudioOnPhone": {
         "description": "Settings label for storing audio locally on phone"
     },
@@ -5488,7 +5488,7 @@
     "@on": {
         "description": "Toggle state label when enabled"
     },
-    "storeAudioDescription": "שמור את כל הקלטות האודיו באופן מקומי בטלפון שלך. כאשר מבוטל, רק ההעלאות שנכשלו נשמרות כדי לחסוך מקום אחסון.",
+    "storeAudioDescription": "Recent conversations play instantly from your phone. Omi keeps the last 7 days, up to 2 GB, and always keeps audio that hasn't uploaded yet. Choose Always to keep everything.",
     "@storeAudioDescription": {
         "description": "storeAudioDescription label"
     },
@@ -11499,7 +11499,7 @@
     "syncDetailsTransferSpeed": "מהירות העברה",
     "syncDetailsWaitingOnOmi": "ממתין ל-Omi שלך",
     "syncDetailsWaitingOnPhone": "ממתין בטלפון זה",
-    "syncDetailsTranscribing": "הועלה, בהמתנה לשרת",
+    "syncDetailsTranscribing": "Transcribing",
     "syncDetailsAudioFiles": "קובצי אודיו",
     "syncDetailsServerJobs": "משימות שרת (הושלמו / סך הכול)",
     "syncDetailsCopy": "העתקת פרטים לתמיכה",
@@ -11540,8 +11540,6 @@
     "onboardingOmiNotOrdered": "עוד לא הזמנתי",
     "onboardingOmiOrdered": "הזמנתי",
     "onboardingPermissionTapToFix": "הקישו לתיקון",
-    "homePendingTitle": "שיחות בדרך",
-    "homePendingCatchingUp": "משלימים אודיו קודם",
     "onTheWayTitle": "בדרך",
     "onTheWayAlmostReady": "כמעט מוכן",
     "onTheWayRecordingCount": "{count, plural, =1{הקלטה אחת} other{{count} הקלטות}}",
@@ -11812,7 +11810,6 @@
     "syncDeleteKeptUploading": "חלקים מסוימים עדיין בהעלאה ונשמרו",
     "syncRejectionServer": "נדחה על ידי השרת",
     "syncRejectionTooLarge": "גדול מדי",
-    "deviceOnPhoneQueue": "{duration} בטלפון",
     "syncCardUploadsPaused": "ההעלאות הושהו לרגע — הן יימשכו אוטומטית",
     "episodeContinues": "ממשיך את “{title}”",
     "episodeLiveSince": "· מ-{time}",
@@ -11822,8 +11819,6 @@
     "livePreviewNoEngineBody": "המילים שלך מופיעות כאן דקה או שתיים אחרי שאמרת אותן.",
     "livePreviewOnPhoneDivider": "ממש עכשיו, בטלפון הזה",
     "livePreviewTurnOnLiveText": "הפעל טקסט חי",
-    "deviceCatchUpOnItsWay": "בדרך",
-    "deviceCatchUpWhenOnline": "כשיש חיבור",
     "onTheWayUploadsByItself": "מעלה לבד. השיחות מושלמות בהדרגה כשההקלטות מגיעות.",
     "onTheWayUploadsWhenOnline": "מעלה לבד ברגע שתחזור החיבור. השיחות מושלמות בהדרגה כשההקלטות מגיעות.",
     "onTheWayDayUploading": "מועלה",
@@ -11902,7 +11897,6 @@
     "episodeOnDeviceNotesFootnote": "נערכות בטלפון שלך בזמן שאתה מדבר. הפתקים המלאים מגיעים עם התמליל הסופי.",
     "episodeOnThisPhone": "בטלפון הזה",
     "livePreviewNoEngineTitle": "מקליט בבטחה",
-    "onTheWayCatchingUp": "נותרו {duration} לעיבוד",
     "onTheWayDetailsForSupport": "פרטים לתמיכה",
     "homeNoiseFoldHidden": "{count, plural, =1{קטע קצר 1 הוסתר} other{{count} קטעים קצרים הוסתרו}}",
     "homeNoiseFoldShow": "הצג",
@@ -12297,12 +12291,7 @@
     "storageClearPartial": "נמחקו {deleted}. לא ניתן היה למחוק {remaining}.",
     "storageClearOmiUnreachable": "{duration} עדיין נמצא ב-Omi שלך. חבר אותו ונסה שוב.",
     "storageClearFailed": "המחיקה נכשלה. נסה שוב.",
-    "syncDetailsBeingChecked": "משיחות מוקלטות, בבדיקה",
-    "deviceCheckingCopies": "בבדיקה",
-    "deviceCheckingCopiesCaption": "שיחות מוקלטות",
-    "deviceCatchUpAlsoChecking": "+ {duration} בבדיקה",
-    "onTheWayCheckingTitle": "בבדיקה",
-    "onTheWayCheckingFootnote": "עותקים של שיחות שכבר יש לך. הם נשארים בטלפון הזה עד שהשרת מאשר שלא חסר כלום, ואז נמחקים מעצמם.",
+    "syncDetailsBeingChecked": "Backup copies of saved conversations",
     "consentPromisesTitle": "Your conversations stay yours",
     "consentPromiseEncrypted": "Encrypted in transit and at rest.",
     "consentPromiseOpenSource": "Omi is open source, so anyone can check what it does.",
@@ -12353,5 +12342,17 @@
     "speakerTalkTime": "זמן דיבור {duration}",
     "speakerClipPlay": "הפעלת הקטע ב־{time}",
     "speakerClipStop": "עצירת הקטע",
-    "playbackSpeedChange": "שינוי המהירות ל־{speed}"
+    "playbackSpeedChange": "שינוי המהירות ל־{speed}",
+    "deviceCatchUpFromOmi": "from your Omi",
+    "deviceNotUploading": "Not uploading",
+    "deviceSafeOnPhone": "safe on this phone",
+    "deviceUploadingQueue": "{duration} uploading",
+    "onTheWayMovingFromOmi": "Moving audio from your Omi to this phone. Conversations fill in as it lands.",
+    "uploadsNotGoingThrough": "Uploads aren't going through",
+    "uploadsSafeOnPhone": "{count, plural, =1{1 recording is safe on this phone. Omi keeps trying on its own.} other{{count} recordings are safe on this phone. Omi keeps trying on its own.}}",
+    "syncDetailsCouldNotUpload": "Couldn't upload",
+    "localAudioKeepRecent": "Last 7 days",
+    "localAudioKeepAlways": "Always",
+    "localAudioKeepRecentSubtitle": "Recent conversations play instantly. Up to 2 GB.",
+    "localAudioKeepAlwaysSubtitle": "Every recording stays on this phone."
 }

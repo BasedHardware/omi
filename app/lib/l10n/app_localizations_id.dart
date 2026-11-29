@@ -4684,14 +4684,14 @@ class AppLocalizationsId extends AppLocalizations {
   String get enable => 'Aktifkan';
 
   @override
-  String get storeAudioOnPhone => 'Simpan Audio di Ponsel';
+  String get storeAudioOnPhone => 'Keep audio on phone';
 
   @override
   String get on => 'Aktif';
 
   @override
   String get storeAudioDescription =>
-      'Simpan semua rekaman audio secara lokal di ponsel Anda. Saat dinonaktifkan, hanya unggahan yang gagal yang disimpan untuk menghemat ruang penyimpanan.';
+      'Recent conversations play instantly from your phone. Omi keeps the last 7 days, up to 2 GB, and always keeps audio that hasn\'t uploaded yet. Choose Always to keep everything.';
 
   @override
   String get enableLocalStorage => 'Aktifkan Penyimpanan Lokal';
@@ -13384,7 +13384,7 @@ class AppLocalizationsId extends AppLocalizations {
   String get syncDetailsWaitingOnPhone => 'Menunggu ponsel ini';
 
   @override
-  String get syncDetailsTranscribing => 'Diunggah, menunggu server';
+  String get syncDetailsTranscribing => 'Transcribing';
 
   @override
   String get syncDetailsAudioFiles => 'File audio';
@@ -13511,12 +13511,6 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get onboardingPermissionTapToFix => 'Ketuk untuk memperbaiki';
-
-  @override
-  String get homePendingTitle => 'Percakapan sedang diproses';
-
-  @override
-  String get homePendingCatchingUp => 'Mengejar audio sebelumnya';
 
   @override
   String get onTheWayTitle => 'Dalam perjalanan';
@@ -14492,11 +14486,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get syncRejectionTooLarge => 'Terlalu besar';
 
   @override
-  String deviceOnPhoneQueue(Object duration) {
-    return '$duration di ponsel';
-  }
-
-  @override
   String get syncCardUploadsPaused => 'Unggahan dijeda sejenak — akan dilanjutkan otomatis';
 
   @override
@@ -14528,12 +14517,6 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get livePreviewTurnOnLiveText => 'Aktifkan teks langsung';
-
-  @override
-  String get deviceCatchUpOnItsWay => 'dalam perjalanan';
-
-  @override
-  String get deviceCatchUpWhenOnline => 'saat online';
 
   @override
   String get onTheWayUploadsByItself => 'Mengunggah sendiri. Percakapan terisi seiring datangnya.';
@@ -14892,11 +14875,6 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get livePreviewNoEngineTitle => 'Merekam dengan aman';
-
-  @override
-  String onTheWayCatchingUp(String duration) {
-    return 'Masih memproses $duration';
-  }
 
   @override
   String get onTheWayDetailsForSupport => 'Detail untuk dukungan';
@@ -15839,25 +15817,7 @@ class AppLocalizationsId extends AppLocalizations {
   String get storageClearFailed => 'Gagal menghapus. Coba lagi.';
 
   @override
-  String get syncDetailsBeingChecked => 'Dari percakapan yang direkam, sedang diperiksa';
-
-  @override
-  String get deviceCheckingCopies => 'Memeriksa';
-
-  @override
-  String get deviceCheckingCopiesCaption => 'percakapan yang direkam';
-
-  @override
-  String deviceCatchUpAlsoChecking(String duration) {
-    return '+ $duration sedang diperiksa';
-  }
-
-  @override
-  String get onTheWayCheckingTitle => 'Sedang diperiksa';
-
-  @override
-  String get onTheWayCheckingFootnote =>
-      'Salinan percakapan yang sudah Anda miliki. Salinan ini tetap ada di ponsel ini sampai server memastikan tidak ada yang kurang, lalu terhapus dengan sendirinya.';
+  String get syncDetailsBeingChecked => 'Backup copies of saved conversations';
 
   @override
   String get consentPromisesTitle => 'Your conversations stay yours';
@@ -16025,4 +15985,50 @@ class AppLocalizationsId extends AppLocalizations {
   String playbackSpeedChange(String speed) {
     return 'Ubah kecepatan ke $speed';
   }
+
+  @override
+  String get deviceCatchUpFromOmi => 'from your Omi';
+
+  @override
+  String get deviceNotUploading => 'Not uploading';
+
+  @override
+  String get deviceSafeOnPhone => 'safe on this phone';
+
+  @override
+  String deviceUploadingQueue(String duration) {
+    return '$duration uploading';
+  }
+
+  @override
+  String get onTheWayMovingFromOmi => 'Moving audio from your Omi to this phone. Conversations fill in as it lands.';
+
+  @override
+  String get uploadsNotGoingThrough => 'Uploads aren\'t going through';
+
+  @override
+  String uploadsSafeOnPhone(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count recordings are safe on this phone. Omi keeps trying on its own.',
+      one: '1 recording is safe on this phone. Omi keeps trying on its own.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get syncDetailsCouldNotUpload => 'Couldn\'t upload';
+
+  @override
+  String get localAudioKeepRecent => 'Last 7 days';
+
+  @override
+  String get localAudioKeepAlways => 'Always';
+
+  @override
+  String get localAudioKeepRecentSubtitle => 'Recent conversations play instantly. Up to 2 GB.';
+
+  @override
+  String get localAudioKeepAlwaysSubtitle => 'Every recording stays on this phone.';
 }

@@ -5480,7 +5480,7 @@
     "@enable": {
         "description": "Label for enable toggle setting"
     },
-    "storeAudioOnPhone": "ذخیره صوت در تلفن",
+    "storeAudioOnPhone": "Keep audio on phone",
     "@storeAudioOnPhone": {
         "description": "Settings label for storing audio locally on phone"
     },
@@ -5488,7 +5488,7 @@
     "@on": {
         "description": "Toggle state label when enabled"
     },
-    "storeAudioDescription": "تمام ضبط‌های صوتی را به‌طور محلی در تلفن خود ذخیره کنید. هنگام غیرفعال‌سازی، تنها آپلود‌های ناموفق ذخیره می‌شود تا فضای ذخیره‌سازی صرفه‌جویی شود.",
+    "storeAudioDescription": "Recent conversations play instantly from your phone. Omi keeps the last 7 days, up to 2 GB, and always keeps audio that hasn't uploaded yet. Choose Always to keep everything.",
     "@storeAudioDescription": {
         "description": "storeAudioDescription label"
     },
@@ -11499,7 +11499,7 @@
     "syncDetailsTransferSpeed": "سرعت انتقال",
     "syncDetailsWaitingOnOmi": "در انتظار Omi",
     "syncDetailsWaitingOnPhone": "در انتظار این گوشی",
-    "syncDetailsTranscribing": "بارگذاری شد، در انتظار سرور",
+    "syncDetailsTranscribing": "Transcribing",
     "syncDetailsAudioFiles": "فایل‌های صوتی",
     "syncDetailsServerJobs": "کارهای سرور (انجام‌شده / کل)",
     "syncDetailsCopy": "کپی جزئیات برای پشتیبانی",
@@ -11540,8 +11540,6 @@
     "onboardingOmiNotOrdered": "هنوز سفارش نداده‌ام",
     "onboardingOmiOrdered": "سفارش داده‌ام",
     "onboardingPermissionTapToFix": "برای رفع ضربه بزنید",
-    "homePendingTitle": "گفتگوها در راه است",
-    "homePendingCatchingUp": "در حال پردازش صدای قبلی",
     "onTheWayTitle": "در راه",
     "onTheWayAlmostReady": "تقریباً آماده",
     "onTheWayRecordingCount": "{count, plural, =1{۱ ضبط} other{{count} ضبط}}",
@@ -11812,7 +11810,6 @@
     "syncDeleteKeptUploading": "برخی بخش‌ها هنوز در حال بارگذاری هستند و نگه داشته شدند",
     "syncRejectionServer": "سرور رد کرد",
     "syncRejectionTooLarge": "بیش از حد بزرگ",
-    "deviceOnPhoneQueue": "{duration} در گوشی",
     "syncCardUploadsPaused": "بارگذاری لحظه‌ای متوقف شد — به‌طور خودکار ادامه می‌یابد",
     "episodeContinues": "ادامه «{title}»",
     "episodeLiveSince": "· از {time}",
@@ -11822,8 +11819,6 @@
     "livePreviewNoEngineBody": "حرف‌هایت یک تا دو دقیقه بعد از گفتن اینجا ظاهر می‌شود.",
     "livePreviewOnPhoneDivider": "همین الان، روی این تلفن",
     "livePreviewTurnOnLiveText": "روشن کردن متن زنده",
-    "deviceCatchUpOnItsWay": "در راه است",
-    "deviceCatchUpWhenOnline": "وقتی آنلاین باشد",
     "onTheWayUploadsByItself": "خودش بارگذاری می‌کند. با رسیدن آن‌ها، گفتگوها تکمیل می‌شوند.",
     "onTheWayUploadsWhenOnline": "وقتی دوباره آنلاین باشید، خودش بارگذاری می‌کند. با رسیدن آن‌ها، گفتگوها تکمیل می‌شوند.",
     "onTheWayDayUploading": "درحال بارگذاری",
@@ -11902,7 +11897,6 @@
     "episodeOnDeviceNotesFootnote": "همان‌طور که حرف می‌زنی روی گوشی‌ات نوشته می‌شود. یادداشت‌های کامل همراه با پی‌نوشت نهایی می‌رسند.",
     "episodeOnThisPhone": "روی این گوشی",
     "livePreviewNoEngineTitle": "با امنیت ضبط می‌کند",
-    "onTheWayCatchingUp": "{duration} درحال تکمیل",
     "onTheWayDetailsForSupport": "جزئیات برای پشتیبانی",
     "homeNoiseFoldHidden": "{count, plural, =1{۱ کلیپ کوتاه مخفی شده} other{{count} کلیپ کوتاه مخفی شده‌اند}}",
     "homeNoiseFoldShow": "نمایش",
@@ -12297,12 +12291,7 @@
     "storageClearPartial": "{deleted} حذف شد. {remaining} قابل حذف نبود.",
     "storageClearOmiUnreachable": "{duration} هنوز روی Omi شما است. آن را متصل کنید و دوباره تلاش کنید.",
     "storageClearFailed": "حذف انجام نشد. دوباره تلاش کنید.",
-    "syncDetailsBeingChecked": "از گفتگوهای ضبط‌شده، در حال بررسی",
-    "deviceCheckingCopies": "در حال بررسی",
-    "deviceCheckingCopiesCaption": "گفتگوهای ضبط‌شده",
-    "deviceCatchUpAlsoChecking": "+ {duration} در حال بررسی",
-    "onTheWayCheckingTitle": "در حال بررسی",
-    "onTheWayCheckingFootnote": "نسخه‌هایی از گفتگوهایی که از قبل دارید. این نسخه‌ها روی این گوشی می‌مانند تا سرور تأیید کند هیچ چیزی کم نیست، سپس خودبه‌خود پاک می‌شوند.",
+    "syncDetailsBeingChecked": "Backup copies of saved conversations",
     "consentPromisesTitle": "Your conversations stay yours",
     "consentPromiseEncrypted": "Encrypted in transit and at rest.",
     "consentPromiseOpenSource": "Omi is open source, so anyone can check what it does.",
@@ -12353,5 +12342,17 @@
     "speakerTalkTime": "زمان صحبت {duration}",
     "speakerClipPlay": "پخش کلیپ در {time}",
     "speakerClipStop": "توقف کلیپ",
-    "playbackSpeedChange": "سرعت را به {speed} تغییر دهید"
+    "playbackSpeedChange": "سرعت را به {speed} تغییر دهید",
+    "deviceCatchUpFromOmi": "from your Omi",
+    "deviceNotUploading": "Not uploading",
+    "deviceSafeOnPhone": "safe on this phone",
+    "deviceUploadingQueue": "{duration} uploading",
+    "onTheWayMovingFromOmi": "Moving audio from your Omi to this phone. Conversations fill in as it lands.",
+    "uploadsNotGoingThrough": "Uploads aren't going through",
+    "uploadsSafeOnPhone": "{count, plural, =1{1 recording is safe on this phone. Omi keeps trying on its own.} other{{count} recordings are safe on this phone. Omi keeps trying on its own.}}",
+    "syncDetailsCouldNotUpload": "Couldn't upload",
+    "localAudioKeepRecent": "Last 7 days",
+    "localAudioKeepAlways": "Always",
+    "localAudioKeepRecentSubtitle": "Recent conversations play instantly. Up to 2 GB.",
+    "localAudioKeepAlwaysSubtitle": "Every recording stays on this phone."
 }

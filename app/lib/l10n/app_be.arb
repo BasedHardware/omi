@@ -5480,7 +5480,7 @@
     "@enable": {
         "description": "Label for enable toggle setting"
     },
-    "storeAudioOnPhone": "Захоўваць Аўдыё на Тэлефоне",
+    "storeAudioOnPhone": "Keep audio on phone",
     "@storeAudioOnPhone": {
         "description": "Settings label for storing audio locally on phone"
     },
@@ -5488,7 +5488,7 @@
     "@on": {
         "description": "Toggle state label when enabled"
     },
-    "storeAudioDescription": "Сахавайце ўсе аўдыё запісы мясцова на вашым тэлефоне. Калі выключана, захавліваюцца толькі не ўдалыя загрузкі для экономіі месца на сховіщы.",
+    "storeAudioDescription": "Recent conversations play instantly from your phone. Omi keeps the last 7 days, up to 2 GB, and always keeps audio that hasn't uploaded yet. Choose Always to keep everything.",
     "@storeAudioDescription": {
         "description": "storeAudioDescription label"
     },
@@ -11499,7 +11499,7 @@
     "syncDetailsTransferSpeed": "Хуткасць перадачы",
     "syncDetailsWaitingOnOmi": "Чакае на Omi",
     "syncDetailsWaitingOnPhone": "Чакае на гэтым тэлефоне",
-    "syncDetailsTranscribing": "Запампавана, чаканне сервера",
+    "syncDetailsTranscribing": "Transcribing",
     "syncDetailsAudioFiles": "Аўдыяфайлы",
     "syncDetailsServerJobs": "Заданні сервера (гатова / усяго)",
     "syncDetailsCopy": "Скапіяваць дэталі для падтрымкі",
@@ -11540,8 +11540,6 @@
     "onboardingOmiNotOrdered": "Яшчэ не замовіў",
     "onboardingOmiOrdered": "Я ўжо замовіў",
     "onboardingPermissionTapToFix": "Націсніце, каб выправіць",
-    "homePendingTitle": "Размовы ў дарозе",
-    "homePendingCatchingUp": "Апрацоўваем ранейшае аўдыя",
     "onTheWayTitle": "У дарозе",
     "onTheWayAlmostReady": "Амаль гатова",
     "onTheWayRecordingCount": "{count, plural, =1{1 запіс} other{Запісаў: {count}}}",
@@ -11812,7 +11810,6 @@
     "syncDeleteKeptUploading": "Некаторыя часткі ўсё яшчэ выгружаюцца і былі захаваны",
     "syncRejectionServer": "Адхілена серверам",
     "syncRejectionTooLarge": "Занадта вялікі",
-    "deviceOnPhoneQueue": "{duration} на тэлефоне",
     "syncCardUploadsPaused": "Выгрузка часова прыпынена — яна аўтаматычна адновіцца",
     "episodeContinues": "Працяг «{title}»",
     "episodeLiveSince": "· з {time}",
@@ -11822,8 +11819,6 @@
     "livePreviewNoEngineBody": "Вашы словы з’явяцца тут праз хвіліну-две пасля таго, як вы іх вымовіце.",
     "livePreviewOnPhoneDivider": "Толькі што, на гэтым тэлефоне",
     "livePreviewTurnOnLiveText": "Уключыць жывы тэкст",
-    "deviceCatchUpOnItsWay": "у дарозе",
-    "deviceCatchUpWhenOnline": "пры злучэнні з інтэрнэтам",
     "onTheWayUploadsByItself": "Загрузка ідзе аўтаматычна. Размовы з'яўляюцца па меры прыбыцця запісаў.",
     "onTheWayUploadsWhenOnline": "Загрузка ідзе аўтаматычна, калі вы зноў будзеце онлайн. Размовы з'яўляюцца па меры прыбыцця запісаў.",
     "onTheWayDayUploading": "Загружаецца",
@@ -11902,7 +11897,6 @@
     "episodeOnDeviceNotesFootnote": "Ствараюцца на вашым тэлефоне, пакуль вы гаварыце. Поўныя нататкі з’явяцца разам з канчатковай расшыфроўкай.",
     "episodeOnThisPhone": "На гэтым тэлефоне",
     "livePreviewNoEngineTitle": "Бяспечны запіс",
-    "onTheWayCatchingUp": "{duration} яшчэ загружаецца",
     "onTheWayDetailsForSupport": "Падрабязнасці для падтрымкі",
     "homeNoiseFoldHidden": "{count, plural, =1{1 кароткі запіс схаваны} other{Схаваныя кароткія запісы: {count}}}",
     "homeNoiseFoldShow": "Паказаць",
@@ -12297,12 +12291,7 @@
     "storageClearPartial": "Выдалена {deleted}. Не атрымалася выдаліць {remaining}.",
     "storageClearOmiUnreachable": "{duration} ўсё яшчэ на вашым Omi. Падключыце яго і паспрабуйце яшчэ раз.",
     "storageClearFailed": "Не атрымалася выдаліць. Паспрабуйце яшчэ раз.",
-    "syncDetailsBeingChecked": "З запісаных размоў, правяраюцца",
-    "deviceCheckingCopies": "Правяраецца",
-    "deviceCheckingCopiesCaption": "запісаныя размовы",
-    "deviceCatchUpAlsoChecking": "+ {duration} правяраецца",
-    "onTheWayCheckingTitle": "Правяраюцца",
-    "onTheWayCheckingFootnote": "Копіі размоў, якія ў вас ужо ёсць. Яны застаюцца на гэтым тэлефоне, пакуль сервер не пацвердзіць, што нічога не страчана, а затым выдаляюцца самі.",
+    "syncDetailsBeingChecked": "Backup copies of saved conversations",
     "consentPromisesTitle": "Your conversations stay yours",
     "consentPromiseEncrypted": "Encrypted in transit and at rest.",
     "consentPromiseOpenSource": "Omi is open source, so anyone can check what it does.",
@@ -12353,5 +12342,17 @@
     "speakerTalkTime": "Час маўлення {duration}",
     "speakerClipPlay": "Прайграць фрагмент з {time}",
     "speakerClipStop": "Спыніць фрагмент",
-    "playbackSpeedChange": "Змяніць хуткасць на {speed}"
+    "playbackSpeedChange": "Змяніць хуткасць на {speed}",
+    "deviceCatchUpFromOmi": "from your Omi",
+    "deviceNotUploading": "Not uploading",
+    "deviceSafeOnPhone": "safe on this phone",
+    "deviceUploadingQueue": "{duration} uploading",
+    "onTheWayMovingFromOmi": "Moving audio from your Omi to this phone. Conversations fill in as it lands.",
+    "uploadsNotGoingThrough": "Uploads aren't going through",
+    "uploadsSafeOnPhone": "{count, plural, =1{1 recording is safe on this phone. Omi keeps trying on its own.} other{{count} recordings are safe on this phone. Omi keeps trying on its own.}}",
+    "syncDetailsCouldNotUpload": "Couldn't upload",
+    "localAudioKeepRecent": "Last 7 days",
+    "localAudioKeepAlways": "Always",
+    "localAudioKeepRecentSubtitle": "Recent conversations play instantly. Up to 2 GB.",
+    "localAudioKeepAlwaysSubtitle": "Every recording stays on this phone."
 }

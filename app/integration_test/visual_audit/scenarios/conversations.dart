@@ -14,6 +14,7 @@ import 'package:omi/backend/schema/schema.dart';
 import 'package:omi/backend/schema/home_feed.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/pages/conversations/auto_sync_page.dart';
+import 'package:omi/pages/conversations/local_storage_page.dart';
 import 'package:omi/pages/conversations/conversations_page.dart';
 import 'package:omi/pages/conversations/daily_recaps_page.dart';
 import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
@@ -30,6 +31,33 @@ const _page = 'lib/pages/conversations/conversations_page.dart (ConversationsPag
 
 /// A real history (from a customer's Offline Sync): capture backs audio up every 75 s and the pendant
 /// handed storage over in 3 minute chunks, so each day of recording is dozens of rows.
+/// Phone recordings waiting to upload while every upload fails with a server error, beside backup
+/// copies of saved conversations.
+class _FailingSyncProvider extends InertSyncProvider {
+  _FailingSyncProvider() {
+    final now = DateTime.now();
+    Wal wal(int hour, int minutes, {String? conversationId}) => Wal(
+        timerStart: DateTime(now.year, now.month, now.day, hour).millisecondsSinceEpoch ~/ 1000,
+        codec: BleAudioCodec.opus,
+        seconds: minutes * 60,
+        status: WalStatus.miss,
+        storage: WalStorage.disk,
+        device: 'pendant',
+        conversationId: conversationId);
+    _wals = [wal(9, 30), wal(8, 25), wal(7, 28), wal(6, 360, conversationId: 'c1')];
+  }
+
+  late final List<Wal> _wals;
+  @override
+  bool get uploadsFailing => true;
+  @override
+  List<Wal> get allWals => _wals;
+  @override
+  List<Wal> get displaySortedWals => _wals;
+  @override
+  List<Wal> walsForDisplayFilter(WalDisplayFilter filter) => _wals;
+}
+
 class _HistorySyncProvider extends InertSyncProvider {
   _HistorySyncProvider() {
     final now = DateTime.now();
@@ -260,6 +288,46 @@ final conversationsScenarios = <AuditScenario>[
     run: (a) async {
       await a.pump(const AutoSyncPage());
       await a.shot('Open Offline Sync with no pending recordings');
+    },
+  ),
+  AuditScenario(
+    id: 'conversations-offline-sync-not-uploading',
+    title: 'Offline Sync while uploads fail',
+    page: 'lib/pages/conversations/auto_sync_page.dart (AutoSyncPage)',
+    state: 'Three recordings on the phone today and 6 h of backup copies of saved conversations; every '
+        'upload fails with a server error',
+    run: (a) async {
+      await a.pump(const AutoSyncPage(),
+          providers: [ChangeNotifierProvider<SyncProvider>(create: (_) => _FailingSyncProvider())]);
+      expect(find.text("Uploads aren't going through"), findsOneWidget);
+      expect(find.textContaining('Being checked'), findsNothing);
+      await a.shot('Open Offline Sync while uploads fail');
+    },
+  ),
+  AuditScenario(
+    id: 'conversations-offline-sync-keep-audio',
+    title: 'Offline Sync storage on a new install',
+    page: 'lib/pages/conversations/auto_sync_page.dart (AutoSyncPage)',
+    state: 'New install on the 7-day policy: Keep audio on phone reads Last 7 days and Auto-Remove is gone',
+    prefs: const {'localAudioRetention': 'recent'},
+    run: (a) async {
+      await a.pump(const AutoSyncPage());
+      expect(find.text('Keep audio on phone'), findsOneWidget);
+      expect(find.text('Last 7 days'), findsOneWidget);
+      expect(find.text('Auto-Remove Synced Copies'), findsNothing);
+      await a.shot('Open Offline Sync on a new install');
+    },
+  ),
+  AuditScenario(
+    id: 'conversations-keep-audio-page',
+    title: 'Keep audio on phone',
+    page: 'lib/pages/conversations/local_storage_page.dart (LocalStoragePage)',
+    state: 'New install on the 7-day policy',
+    prefs: const {'localAudioRetention': 'recent'},
+    run: (a) async {
+      await a.pump(const LocalStoragePage(), scaffold: false);
+      expect(find.byKey(const Key('keep_audio_recent')), findsOneWidget);
+      await a.shot('Open Keep audio on phone');
     },
   ),
   AuditScenario(

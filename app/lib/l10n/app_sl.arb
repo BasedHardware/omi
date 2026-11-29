@@ -5480,7 +5480,7 @@
     "@enable": {
         "description": "Label for enable toggle setting"
     },
-    "storeAudioOnPhone": "Shranite avdio na telefon",
+    "storeAudioOnPhone": "Keep audio on phone",
     "@storeAudioOnPhone": {
         "description": "Settings label for storing audio locally on phone"
     },
@@ -5488,7 +5488,7 @@
     "@on": {
         "description": "Toggle state label when enabled"
     },
-    "storeAudioDescription": "Ohranite vse avdio posnetke shranjene lokalno na telefonu. Če je onemogočeno, se samo neuspeli prenosi ohranijo za varčevanje s prostorom.",
+    "storeAudioDescription": "Recent conversations play instantly from your phone. Omi keeps the last 7 days, up to 2 GB, and always keeps audio that hasn't uploaded yet. Choose Always to keep everything.",
     "@storeAudioDescription": {
         "description": "storeAudioDescription label"
     },
@@ -11499,7 +11499,7 @@
     "syncDetailsTransferSpeed": "Hitrost prenosa",
     "syncDetailsWaitingOnOmi": "Čaka na Omi",
     "syncDetailsWaitingOnPhone": "Čaka na tem telefonu",
-    "syncDetailsTranscribing": "Naloženo, čaka na strežnik",
+    "syncDetailsTranscribing": "Transcribing",
     "syncDetailsAudioFiles": "Zvočne datoteke",
     "syncDetailsServerJobs": "Opravila strežnika (končana / skupaj)",
     "syncDetailsCopy": "Kopiraj podrobnosti za podporo",
@@ -11540,8 +11540,6 @@
     "onboardingOmiNotOrdered": "Še nisem naročil/a",
     "onboardingOmiOrdered": "Naročil/a sem ga",
     "onboardingPermissionTapToFix": "Tapnite za popravilo",
-    "homePendingTitle": "Pogovori na poti",
-    "homePendingCatchingUp": "Obdelujemo prejšnji zvok",
     "onTheWayTitle": "Na poti",
     "onTheWayAlmostReady": "Skoraj pripravljeno",
     "onTheWayRecordingCount": "{count, plural, =1{1 posnetek} other{Posnetkov: {count}}}",
@@ -11812,7 +11810,6 @@
     "syncDeleteKeptUploading": "Nekateri deli se še nalagajo in so bili ohranjeni",
     "syncRejectionServer": "Zavrnjeno s strani strežnika",
     "syncRejectionTooLarge": "Preveliko",
-    "deviceOnPhoneQueue": "{duration} na telefonu",
     "syncCardUploadsPaused": "Nalaganje je za trenutek zaustavljeno — samodejno se bo nadaljevalo",
     "episodeContinues": "Nadaljevanje „{title}“",
     "episodeLiveSince": "· od {time}",
@@ -11822,8 +11819,6 @@
     "livePreviewNoEngineBody": "Tvoje besede se tu pokažejo eno do dve minuti po izreku.",
     "livePreviewOnPhoneDivider": "Pravkar, na tem telefonu",
     "livePreviewTurnOnLiveText": "Vklopi besedilo v živo",
-    "deviceCatchUpOnItsWay": "na poti",
-    "deviceCatchUpWhenOnline": "ko boste povezani",
     "onTheWayUploadsByItself": "Nalaga se samodejno. Pogovori se dopolnjujejo, ko posnetki prihajajo.",
     "onTheWayUploadsWhenOnline": "Nalaga se samodejno, ko boste spet povezani. Pogovori se dopolnjujejo, ko posnetki prihajajo.",
     "onTheWayDayUploading": "Nalaganje",
@@ -11902,7 +11897,6 @@
     "episodeOnDeviceNotesFootnote": "Nastajajo na tvojem telefonu, medtem ko govoriš. Popolne opombe pridejo s končnim prepisom.",
     "episodeOnThisPhone": "V tem telefonu",
     "livePreviewNoEngineTitle": "Varno snema",
-    "onTheWayCatchingUp": "{duration} na poti",
     "onTheWayDetailsForSupport": "Podrobnosti za podporo",
     "homeNoiseFoldHidden": "{count, plural, =1{1 kratek posnetek skrit} other{{count} kratkih posnetkov skritih}}",
     "homeNoiseFoldShow": "Prikaži",
@@ -12297,12 +12291,7 @@
     "storageClearPartial": "Izbrisano {deleted}. {remaining} ni bilo mogoče izbrisati.",
     "storageClearOmiUnreachable": "{duration} je še vedno na vašem Omi. Povežite ga in poskusite znova.",
     "storageClearFailed": "Brisanje ni uspelo. Poskusite znova.",
-    "syncDetailsBeingChecked": "Iz posnetih pogovorov, v preverjanju",
-    "deviceCheckingCopies": "Preverjanje",
-    "deviceCheckingCopiesCaption": "posneti pogovori",
-    "deviceCatchUpAlsoChecking": "+ {duration} v preverjanju",
-    "onTheWayCheckingTitle": "V preverjanju",
-    "onTheWayCheckingFootnote": "Kopije pogovorov, ki jih že imate. Ostanejo na tem telefonu, dokler strežnik ne potrdi, da nič ne manjka, nato pa se same izbrišejo.",
+    "syncDetailsBeingChecked": "Backup copies of saved conversations",
     "consentPromisesTitle": "Your conversations stay yours",
     "consentPromiseEncrypted": "Encrypted in transit and at rest.",
     "consentPromiseOpenSource": "Omi is open source, so anyone can check what it does.",
@@ -12353,5 +12342,17 @@
     "speakerTalkTime": "Čas govora {duration}",
     "speakerClipPlay": "Predvajaj izsek pri {time}",
     "speakerClipStop": "Ustavi izsek",
-    "playbackSpeedChange": "Spremeni hitrost na {speed}"
+    "playbackSpeedChange": "Spremeni hitrost na {speed}",
+    "deviceCatchUpFromOmi": "from your Omi",
+    "deviceNotUploading": "Not uploading",
+    "deviceSafeOnPhone": "safe on this phone",
+    "deviceUploadingQueue": "{duration} uploading",
+    "onTheWayMovingFromOmi": "Moving audio from your Omi to this phone. Conversations fill in as it lands.",
+    "uploadsNotGoingThrough": "Uploads aren't going through",
+    "uploadsSafeOnPhone": "{count, plural, =1{1 recording is safe on this phone. Omi keeps trying on its own.} other{{count} recordings are safe on this phone. Omi keeps trying on its own.}}",
+    "syncDetailsCouldNotUpload": "Couldn't upload",
+    "localAudioKeepRecent": "Last 7 days",
+    "localAudioKeepAlways": "Always",
+    "localAudioKeepRecentSubtitle": "Recent conversations play instantly. Up to 2 GB.",
+    "localAudioKeepAlwaysSubtitle": "Every recording stays on this phone."
 }

@@ -5480,7 +5480,7 @@
     "@enable": {
         "description": "Label for enable toggle setting"
     },
-    "storeAudioOnPhone": "Чувај аудио на телефону",
+    "storeAudioOnPhone": "Keep audio on phone",
     "@storeAudioOnPhone": {
         "description": "Settings label for storing audio locally on phone"
     },
@@ -5488,7 +5488,7 @@
     "@on": {
         "description": "Toggle state label when enabled"
     },
-    "storeAudioDescription": "Чувај све аудио снимке локално на твом телефону. Када је онемогућено, само неуспешни преноси су чувани да бисте уштедели простор за складиштење.",
+    "storeAudioDescription": "Recent conversations play instantly from your phone. Omi keeps the last 7 days, up to 2 GB, and always keeps audio that hasn't uploaded yet. Choose Always to keep everything.",
     "@storeAudioDescription": {
         "description": "storeAudioDescription label"
     },
@@ -11499,7 +11499,7 @@
     "syncDetailsTransferSpeed": "Брзина преноса",
     "syncDetailsWaitingOnOmi": "Чека на Omi",
     "syncDetailsWaitingOnPhone": "Чека на овом телефону",
-    "syncDetailsTranscribing": "Отпремљено, чека сервер",
+    "syncDetailsTranscribing": "Transcribing",
     "syncDetailsAudioFiles": "Аудио датотеке",
     "syncDetailsServerJobs": "Послови на серверу (готово / укупно)",
     "syncDetailsCopy": "Копирај детаље за подршку",
@@ -11540,8 +11540,6 @@
     "onboardingOmiNotOrdered": "Још нисам наручио/ла",
     "onboardingOmiOrdered": "Наручио/ла сам га",
     "onboardingPermissionTapToFix": "Додирните да поправите",
-    "homePendingTitle": "Разговори стижу",
-    "homePendingCatchingUp": "Обрађујемо ранији звук",
     "onTheWayTitle": "На путу",
     "onTheWayAlmostReady": "Скоро спремно",
     "onTheWayRecordingCount": "{count, plural, =1{1 снимак} other{Снимака: {count}}}",
@@ -11812,7 +11810,6 @@
     "syncDeleteKeptUploading": "Неки делови се још увек отпремају и задржани су",
     "syncRejectionServer": "Сервер је одбио",
     "syncRejectionTooLarge": "Превелико",
-    "deviceOnPhoneQueue": "{duration} на телефону",
     "syncCardUploadsPaused": "Отпремање је кратко паузирано — аутоматски ће се наставити",
     "episodeContinues": "Наставак „{title}”",
     "episodeLiveSince": "· од {time}",
@@ -11822,8 +11819,6 @@
     "livePreviewNoEngineBody": "Твоје речи се овде појављују минут или два након што их изговориш.",
     "livePreviewOnPhoneDivider": "Управо сада, на овом телефону",
     "livePreviewTurnOnLiveText": "Укључи текст уживо",
-    "deviceCatchUpOnItsWay": "на путу",
-    "deviceCatchUpWhenOnline": "када будете онлајн",
     "onTheWayUploadsByItself": "Отпрема се аутоматски. Разговори се попуњавају како снимци стижу.",
     "onTheWayUploadsWhenOnline": "Отпрема се аутоматски када поново будете онлајн. Разговори се попуњавају како снимци стижу.",
     "onTheWayDayUploading": "Отпрема се",
@@ -11902,7 +11897,6 @@
     "episodeOnDeviceNotesFootnote": "Настају на твом телефону док причаш. Потпуне белешке стижу са коначним транскриптом.",
     "episodeOnThisPhone": "На овом телефону",
     "livePreviewNoEngineTitle": "Безбедно снима",
-    "onTheWayCatchingUp": "{duration} на путу",
     "onTheWayDetailsForSupport": "Детаљи за подршку",
     "homeNoiseFoldHidden": "{count, plural, =1{Скривен је 1 кратак снимак} other{{count} кратких снимака је скривено}}",
     "homeNoiseFoldShow": "Прикажи",
@@ -12297,12 +12291,7 @@
     "storageClearPartial": "Обрисано {deleted}. {remaining} није могло да се обрише.",
     "storageClearOmiUnreachable": "{duration} је још увек на вашем Omi. Повежите га и покушајте поново.",
     "storageClearFailed": "Није могуће обрисати. Покушајте поново.",
-    "syncDetailsBeingChecked": "Од снимљених разговора, у провери",
-    "deviceCheckingCopies": "Провера",
-    "deviceCheckingCopiesCaption": "снимљени разговори",
-    "deviceCatchUpAlsoChecking": "+ {duration} у провери",
-    "onTheWayCheckingTitle": "У провери",
-    "onTheWayCheckingFootnote": "Копије разговора које већ имаш. Остају на овом телефону док сервер не потврди да ништа не недостаје, а затим се саме обришу.",
+    "syncDetailsBeingChecked": "Backup copies of saved conversations",
     "consentPromisesTitle": "Your conversations stay yours",
     "consentPromiseEncrypted": "Encrypted in transit and at rest.",
     "consentPromiseOpenSource": "Omi is open source, so anyone can check what it does.",
@@ -12353,5 +12342,17 @@
     "speakerTalkTime": "Време говора {duration}",
     "speakerClipPlay": "Пусти исечак на {time}",
     "speakerClipStop": "Заустави исечак",
-    "playbackSpeedChange": "Промени брзину на {speed}"
+    "playbackSpeedChange": "Промени брзину на {speed}",
+    "deviceCatchUpFromOmi": "from your Omi",
+    "deviceNotUploading": "Not uploading",
+    "deviceSafeOnPhone": "safe on this phone",
+    "deviceUploadingQueue": "{duration} uploading",
+    "onTheWayMovingFromOmi": "Moving audio from your Omi to this phone. Conversations fill in as it lands.",
+    "uploadsNotGoingThrough": "Uploads aren't going through",
+    "uploadsSafeOnPhone": "{count, plural, =1{1 recording is safe on this phone. Omi keeps trying on its own.} other{{count} recordings are safe on this phone. Omi keeps trying on its own.}}",
+    "syncDetailsCouldNotUpload": "Couldn't upload",
+    "localAudioKeepRecent": "Last 7 days",
+    "localAudioKeepAlways": "Always",
+    "localAudioKeepRecentSubtitle": "Recent conversations play instantly. Up to 2 GB.",
+    "localAudioKeepAlwaysSubtitle": "Every recording stays on this phone."
 }
