@@ -20,6 +20,14 @@ from tests.unit.test_conversations_v3_live_passes import T0, derived, reconcile_
 ORIGIN = 'origin-1'
 
 
+@pytest.fixture(autouse=True)
+def _predecessor_hold(monkeypatch):
+    # This module covers the predecessor hold: the kill-switch path of CONVERSATIONS_V3_FINISH_OWN_HOLD_ONLY
+    # and CONVERSATIONS_V3_ABSORB_LATE_SPEECH. test_conversations_v3_late_speech_absorb covers the default.
+    monkeypatch.setenv('CONVERSATIONS_V3_FINISH_OWN_HOLD_ONLY', 'off')
+    monkeypatch.setenv('CONVERSATIONS_V3_ABSORB_LATE_SPEECH', 'off')
+
+
 def turns(count, *, words, step=4.5, start=0.0, prefix='t'):
     return [
         {

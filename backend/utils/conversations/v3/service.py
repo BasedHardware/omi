@@ -32,6 +32,7 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from config import reliability_experiments
 from config.conversations_v3 import (
+    absorb_late_speech_enabled,
     bounded_pending_enabled,
     DEFAULT_BOUNDARY_SECONDS,
     HISTORICAL_SITDOWN_TIMING,
@@ -785,14 +786,25 @@ async def _plan_projection(
         index, merged = merge
         reserved = {merged['id'], *merged['_v3_absorbed']}
         candidates = proposed[:index] + proposed[index + 1 :]
+    absorb_late = not derive and absorb_late_speech_enabled()
     windows = planner.preserve_finished_windows(
-        candidates, immutable, recordings, protect_provisional=custom_timing, ownership=ownership
+        candidates,
+        immutable,
+        recordings,
+        protect_provisional=custom_timing,
+        ownership=ownership,
+        absorb_late=absorb_late,
     )
     if reserved.intersection(window.get('existing_id') for window in windows):
         merge = None
         reserved.clear()
         windows = planner.preserve_finished_windows(
-            proposed, immutable, recordings, protect_provisional=custom_timing, ownership=ownership
+            proposed,
+            immutable,
+            recordings,
+            protect_provisional=custom_timing,
+            ownership=ownership,
+            absorb_late=absorb_late,
         )
     # A retained finished conversation owns its id by claim evidence; a fresh window that sorts
     # before it (late speech overlapping its start) must not time-match the same id. Two planned

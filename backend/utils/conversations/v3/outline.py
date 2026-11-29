@@ -9,6 +9,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 
+from config.conversations_v3 import finish_own_hold_only_enabled
 from utils.conversations.v3 import policy
 from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH, FINISH_STAMP_FIELD
 from utils.speakers.display import outline_speaker_labels
@@ -232,9 +233,9 @@ def _held_cuts(members, lines, now, silence_gap, continuity):
             chain = min(chain, line['start'])
         candidates = {r['id']: r for r in row.get(FINISH_PREDECESSORS) or ()}
         candidates.update({rid: r for rid, r in by_id.items() if rid != row['id']})
-        if os.getenv('CONVERSATIONS_V3_FINISH_OWN_HOLD_ONLY', 'off').strip().lower() == 'on':
-            # Lab arm: Finish waits only for its own recording's words; a predecessor's late transcript
-            # joins the finished card afterwards (late speech absorption and the late rewrite).
+        if finish_own_hold_only_enabled():
+            # Finish waits only for its own recording's words: a predecessor's late transcript joins the
+            # finished card when it lands (late speech absorption, then the one late notes rewrite).
             candidates = {}
         for other in candidates.values():
             start, end = _bounds(other)
