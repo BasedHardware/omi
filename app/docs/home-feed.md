@@ -7,9 +7,11 @@ Cards carry display fields and an opaque revision; they carry no transcript,
 source notes, episode member IDs or membership receipts.
 
 The server no longer emits episode cards: the Episodes engine is retired
-(SCA-5535), and `/v1/home/feed` returns only `conversation` cards. The
-episode-card, episode-detail and composition paths described below remain in
-the app for compatibility, but the current server never reaches them.
+(SCA-5535), and new `/v1/home/feed` responses contain only `conversation`
+cards. The episode-card, episode-detail and composition paths described below
+remain in the app but are inert. Only a card cached before the retirement can
+reach them, until the next feed refresh replaces the window. Opening one sends
+the legacy `/v1/episodes/{id}` detail request, which fails closed.
 
 Cached card shells paint immediately without source titles/previews; the first remote page supplies display text. Idle warming targets seven days
 and stops at eight requests, 350 cards or a conservative 512 KiB display budget.
