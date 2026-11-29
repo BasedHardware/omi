@@ -71,6 +71,8 @@ permissions:
   actions: read
   contents: read
   issues: read
+  # The scope step lists the pull request's changed files.
+  pull-requests: read
 
 concurrency:
   # PR updates supersede earlier test runs. Main pushes share one ref-keyed

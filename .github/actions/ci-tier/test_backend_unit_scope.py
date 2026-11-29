@@ -100,6 +100,10 @@ class Workflow(unittest.TestCase):
         block = TEXT[TEXT.index("\n  pull_request:"):TEXT.index("\n  workflow_dispatch:")]
         self.assertNotIn("paths", block.replace("push paths", ""))
 
+    def test_the_scope_step_may_read_pull_request_files(self):
+        permissions = TEXT[TEXT.index("\npermissions:"):TEXT.index("\nconcurrency:")]
+        self.assertIn("  pull-requests: read\n", permissions)
+
     def test_scope_output_defaults_to_applies_and_nightly_always_applies(self):
         self.assertIn("applies: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.scope.outputs.applies || 'true') }}",
                       TEXT)
