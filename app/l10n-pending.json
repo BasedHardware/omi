@@ -1,0 +1,229 @@
+{
+  "strings": [
+    {
+      "key": "consentPromisesTitle",
+      "en": "Your conversations stay yours",
+      "description": "Title of the first-run data and privacy consent step, above four short privacy promises."
+    },
+    {
+      "key": "consentPromiseEncrypted",
+      "en": "Encrypted in transit and at rest.",
+      "description": "Privacy promise on the consent step: user data is encrypted while sent and while stored."
+    },
+    {
+      "key": "consentPromiseOpenSource",
+      "en": "Omi is open source, so anyone can check what it does.",
+      "description": "Privacy promise on the consent step: the app's code is public."
+    },
+    {
+      "key": "consentPromiseDeleteAnytime",
+      "en": "Delete any conversation, or all your data, anytime.",
+      "description": "Privacy promise on the consent step: the user can delete conversations or all their data from the app."
+    },
+    {
+      "key": "consentPromiseNoTraining",
+      "en": "Our AI partners don't train their models on your conversations.",
+      "description": "Privacy promise on the consent step: the third-party AI providers do not use the user's conversations to train their models."
+    },
+    {
+      "key": "permissionPrimingBlocked",
+      "en": "This is turned off in Settings. Turn it on there to use it.",
+      "description": "Warning on a first-run permission screen when the permission was denied before and can only be changed in the phone's Settings."
+    },
+    {
+      "key": "permissionPrimingNotificationsTitle",
+      "en": "Get your follow-ups the moment they're ready",
+      "description": "Title of the first-run screen that asks to allow notifications."
+    },
+    {
+      "key": "permissionPrimingNotificationsBody",
+      "en": "Omi sends conversation summaries, task reminders, and replies from your apps. You can change this anytime in Settings.",
+      "description": "Body of the first-run notifications permission screen: what notifications Omi sends."
+    },
+    {
+      "key": "permissionPrimingNotificationsCta",
+      "en": "Allow notifications",
+      "description": "Button on the first-run notifications screen that opens the system permission prompt."
+    },
+    {
+      "key": "permissionPrimingNotificationsSample",
+      "en": "Your chat with Sam: 3 follow-ups to send",
+      "description": "Example notification text shown in an illustration of a phone notification. Sam is a sample first name."
+    },
+    {
+      "key": "permissionPrimingLocationTitle",
+      "en": "Remember where things happened",
+      "description": "Title of the first-run screen that asks to allow location access."
+    },
+    {
+      "key": "permissionPrimingLocationBody",
+      "en": "Omi notes where each conversation happened, so you can find it later by place. You can change this anytime in Settings.",
+      "description": "Body of the first-run location permission screen: why Omi uses location."
+    },
+    {
+      "key": "permissionPrimingLocationCta",
+      "en": "Allow location",
+      "description": "Button on the first-run location screen that opens the system permission prompt."
+    },
+    {
+      "key": "permissionPrimingLocationSample",
+      "en": "Coffee with Sam · Downtown",
+      "description": "Example label in an illustration: a conversation title and the place it happened. Sam is a sample first name."
+    },
+    {
+      "key": "permissionPrimingBackgroundTitle",
+      "en": "Keep Omi working in the background",
+      "description": "Title of the first-run Android screen that asks to allow background activity."
+    },
+    {
+      "key": "pairingWakeKeepClose",
+      "en": "Keep it close to your phone for the next step.",
+      "description": "Line on the first-run 'Turn on Omi' screen, under how to turn the device on."
+    },
+    {
+      "key": "pairingHavingTrouble",
+      "en": "Having trouble?",
+      "description": "Button on the pairing screens that opens the connection guide."
+    },
+    {
+      "key": "pairingHoldCloseTitle",
+      "en": "Hold Omi close to your phone",
+      "description": "Title of the pairing screen while the phone looks for the Omi device."
+    },
+    {
+      "key": "pairingLookingForOmi",
+      "en": "Looking for your Omi…",
+      "description": "Status on the pairing screen while the system accessory picker is opening."
+    },
+    {
+      "key": "pairingConnecting",
+      "en": "Connecting…",
+      "description": "Status on the pairing screen after the user picked their Omi, while it connects."
+    },
+    {
+      "key": "pairingConnected",
+      "en": "Connected",
+      "description": "Status on the pairing screen once the Omi is connected."
+    },
+    {
+      "key": "pairingPickerClosed",
+      "en": "The pairing window was closed.",
+      "description": "Status on the pairing screen after the user closed the system accessory picker without choosing a device."
+    },
+    {
+      "key": "pairingReadyTitle",
+      "en": "Your Omi is ready",
+      "description": "Title on the pairing screen once the Omi device is connected."
+    },
+    {
+      "key": "firstMemoryListeningDevice",
+      "en": "Listening through your Omi",
+      "description": "Status pill on the first-run recording step when audio comes from the Omi wearable."
+    },
+    {
+      "key": "firstMemoryListeningPhone",
+      "en": "Listening through your phone",
+      "description": "Status pill on the first-run recording step when audio comes from the phone microphone."
+    },
+    {
+      "key": "firstMemoryRoughDraft",
+      "en": "Live text is a rough draft. The saved version is cleaner.",
+      "description": "Small note under the live transcript on the first-run recording step."
+    },
+    {
+      "key": "firstMemoryLearningVoice",
+      "en": "Learning your voice",
+      "description": "Label next to a progress bar on the first-run recording step while Omi collects a voice sample."
+    },
+    {
+      "key": "firstMemoryVoiceLearned",
+      "en": "Omi knows your voice",
+      "description": "Label next to a full progress bar on the first-run recording step once the voice sample is complete."
+    },
+    {
+      "key": "firstMemoryMicrophoneNeeded",
+      "en": "Omi needs your microphone to hear you.",
+      "description": "Message on the first-run recording step when microphone access is not allowed yet."
+    },
+    {
+      "key": "firstMemoryAllowMicrophone",
+      "en": "Allow microphone",
+      "description": "Button on the first-run recording step that asks for microphone access."
+    },
+    {
+      "key": "firstMemoryCouldNotStart",
+      "en": "Omi couldn't start listening. You can skip this for now.",
+      "description": "Message on the first-run recording step when recording could not start."
+    },
+    {
+      "key": "firstMemoryFreeTalkTitle",
+      "en": "Tell Omi about your week",
+      "description": "Title of the first-run step where the user talks freely to Omi for the first time."
+    },
+    {
+      "key": "firstMemoryFreeTalkDevice",
+      "en": "Just talk. Your Omi is already listening, no buttons needed.",
+      "description": "Instruction on the first-run talking step when audio comes from the Omi wearable."
+    },
+    {
+      "key": "firstMemoryFreeTalkPhone",
+      "en": "Just talk. For now Omi listens through your phone.",
+      "description": "Instruction on the first-run talking step when audio comes from the phone microphone (no wearable)."
+    },
+    {
+      "key": "firstMemoryFreeTalkHints",
+      "en": "For example: what you're working on, what you do for fun, or who you'll see this week.",
+      "description": "Small grey example topics under the instruction on the first-run talking step."
+    },
+    {
+      "key": "firstMemoryTranscriptPlaceholder",
+      "en": "Your words show up here as you talk.",
+      "description": "Placeholder inside the live transcript box before any words have been heard."
+    },
+    {
+      "key": "pairingAddDevice",
+      "en": "Add Device",
+      "description": "Button on the device Connect page (iPhone, iOS 18 and later) that opens Apple's accessory sheet to choose a nearby wearable to pair."
+    },
+    {
+      "key": "pairingAddDeviceHint",
+      "en": "Turn on your device and hold it close to your phone, then tap Add Device.",
+      "description": "Instruction above the Add Device button on the device Connect page. 'Add Device' is the button's label."
+    },
+    {
+      "key": "pairingLookingForDevice",
+      "en": "Looking for your device…",
+      "description": "Status line while Apple's accessory sheet is open on the device Connect page, looking for a nearby wearable."
+    },
+    {
+      "key": "pairingConnectFailed",
+      "en": "Couldn't connect. Keep your device close and turned on, then try again.",
+      "description": "Status line when the wearable chosen in Apple's accessory sheet did not connect. A Try Again button follows."
+    },
+    {
+      "key": "pairingPickerUnavailable",
+      "en": "The pairing window couldn't open. Try again in a moment.",
+      "description": "Status line when Apple's accessory sheet (the system window for choosing a wearable to pair) could not be shown. A Try Again button follows."
+    },
+    {
+      "key": "pairingSetupFailed",
+      "en": "Setup didn't finish. Keep your device close to your phone and try again.",
+      "description": "Status line when Apple's accessory sheet failed while setting up the chosen wearable. A Try Again button follows."
+    },
+    {
+      "key": "deviceOnboardingSkipStep",
+      "en": "Skip this step",
+      "description": "Small button on a step of the device tutorial (ask Omi a question) that moves on without completing the step, e.g. when no reply comes."
+    },
+    {
+      "key": "voiceProfileNotesOnTheWay",
+      "en": "Your notes are on their way to Home",
+      "description": "Toast after the reader finishes the Teach Omi your voice page (opened from Home or Settings): what they said is being turned into a conversation that will appear on the Home screen."
+    },
+    {
+      "key": "voiceProfileRecordingInProgress",
+      "en": "Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice.",
+      "description": "Notice on the Teach Omi your voice page (opened from Home or Settings) when the user already has a recording running, for example a meeting. The page does not start so that recording is not interrupted."
+    }
+  ]
+}

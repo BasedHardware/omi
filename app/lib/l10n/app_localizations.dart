@@ -6429,12 +6429,6 @@ abstract class AppLocalizations {
   /// **'Record audio conversations'**
   String get recordAudioConversations;
 
-  /// No description provided for @microphoneAccessDescription.
-  ///
-  /// In en, this message translates to:
-  /// **'Omi needs microphone access to record your conversations and provide transcriptions.'**
-  String get microphoneAccessDescription;
-
   /// No description provided for @screenRecording.
   ///
   /// In en, this message translates to:
@@ -6914,12 +6908,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Reconnecting…'**
   String get reconnecting;
-
-  /// Status when recording is paused
-  ///
-  /// In en, this message translates to:
-  /// **'Recording Paused'**
-  String get recordingPaused;
 
   /// Status when recording is active
   ///
@@ -13119,12 +13107,6 @@ abstract class AppLocalizations {
   /// **'Search transcript or summary'**
   String get searchTranscriptOrSummary;
 
-  /// Default title for a new goal in the goal tracker widget
-  ///
-  /// In en, this message translates to:
-  /// **'My goal'**
-  String get myGoal;
-
   /// Error message shown when a deep-linked app cannot be found
   ///
   /// In en, this message translates to:
@@ -18399,18 +18381,6 @@ abstract class AppLocalizations {
   /// **'Memory graph'**
   String get memoryGraph;
 
-  /// No description provided for @guidedVoiceExperience.
-  ///
-  /// In en, this message translates to:
-  /// **'{part, select, unavailable{Voice transcription is unavailable right now. Type your answer instead.} type{Type Your Answer Instead} typing{Your answer} heard{Here\'s what I heard} transcribing{Got it, transcribing…} confirm{Use This Answer} answer{Save Answer} retry{Try Speaking Again} title{Here\'s what I\'ll remember} question{What should I focus on this week?} fallback{I’ll use these to help you.} thinking{Thinking about your answers…} failed{We couldn\'t transcribe that answer. You can type it instead or try speaking again.} engine{The microphone couldn\'t start. Try again or type your answer instead.} retryTranscription{Retry transcription} namePrompt{My name is ___, and I usually ___.} other{}}'**
-  String guidedVoiceExperience(String part);
-
-  /// Guided voice introduction copy. English source fallback pending translation review.
-  ///
-  /// In en, this message translates to:
-  /// **'{part, select, title{Let Omi get to know you} intro{Finish four short sentences out loud. This helps Omi recognize your voice and remember what matters to you. Share only what you want.} hint{Say the whole sentence and finish it in your own words.} name{My name is ___, and I spend most of my time ___.} work{Right now, I am working on ___.} enjoy{Outside of that, I really enjoy ___.} food{My favorite food is ___.} remember{Something I would like help remembering is ___.} day{A good day for me includes ___.} another{Try Another Prompt} start{Start Speaking} skipPrompt{Skip Question} captured{Voice sample captured} silence{Take your time. Speak toward your phone microphone.} audio{Audio detected} review{Here is what I heard} reviewHint{Uncheck anything you don\'t want saved.} saveVoice{Save Voice Profile} savingVoice{Saving your voice profile…} savedVoice{Voice profile saved} voiceLater{Set Up My Voice Later} keep{Save Selected Answers} without{Continue Without Saving Answers} savedMemories{Your memories are saved} short{We need a little more audio. Add one more sentence; your earlier answers are safe.} addSample{Add Another Sentence} uploadError{Your voice profile could not be saved. Retry with the same recording, or set it up later.} memoryError{Some answers could not be saved. Saved items are safe; retry to save the rest.} transcriptionError{We could not transcribe that answer. Try again, keep speaking, or skip this question.} noMemories{You can tell Omi more about yourself whenever you like.} voiceOnlyHint{You can skip any personal prompt and talk about something else.} goalPrompt{Right now my number one goal is to ___.} savedGoal{Your goal is saved} goalError{Your goal could not be saved. Retry to save the same goal without duplicating it. Any memories already saved are safe.} goalLong{Shorten your goal to 500 characters or fewer, then try again.} voiceUnavailable{Voice setup is temporarily unavailable. Saved answers are safe. Retry, or continue and set up your voice later.} saveFinish{Save and Finish} retryRemaining{Retry Remaining} saveHint{Saves your voice profile and checked answers.} savedAll{Your introduction is saved.} continueSaved{Continue With What Is Saved} reviewAnswers{Review Answers} originalGoal{Use Original Wording} savingAnswers{Saving your answers…} other{}}'**
-  String voiceIntroduction(String part);
-
   /// Stored voice readiness only; no guarantee of a queued learning job.
   ///
   /// In en, this message translates to:
@@ -20000,12 +19970,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Play clip'**
   String get speakerTagPromptPlayClip;
-
-  /// Progress indicator, e.g. 2 of 4
-  ///
-  /// In en, this message translates to:
-  /// **'{current} of {total}'**
-  String speakerTagPromptProgress(int current, int total);
 
   /// Label of an on/off switch to remember voices of people the user names
   ///
@@ -27950,6 +27914,276 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Copies of conversations you already have. They stay on this phone until the server confirms nothing is missing, then clear on their own.'**
   String get onTheWayCheckingFootnote;
+
+  /// Title of the first-run data and privacy consent step, above four short privacy promises.
+  ///
+  /// In en, this message translates to:
+  /// **'Your conversations stay yours'**
+  String get consentPromisesTitle;
+
+  /// Privacy promise on the consent step: user data is encrypted while sent and while stored.
+  ///
+  /// In en, this message translates to:
+  /// **'Encrypted in transit and at rest.'**
+  String get consentPromiseEncrypted;
+
+  /// Privacy promise on the consent step: the app's code is public.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi is open source, so anyone can check what it does.'**
+  String get consentPromiseOpenSource;
+
+  /// Privacy promise on the consent step: the user can delete conversations or all their data from the app.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete any conversation, or all your data, anytime.'**
+  String get consentPromiseDeleteAnytime;
+
+  /// Privacy promise on the consent step: the third-party AI providers do not use the user's conversations to train their models.
+  ///
+  /// In en, this message translates to:
+  /// **'Our AI partners don\'t train their models on your conversations.'**
+  String get consentPromiseNoTraining;
+
+  /// Warning on a first-run permission screen when the permission was denied before and can only be changed in the phone's Settings.
+  ///
+  /// In en, this message translates to:
+  /// **'This is turned off in Settings. Turn it on there to use it.'**
+  String get permissionPrimingBlocked;
+
+  /// Title of the first-run screen that asks to allow notifications.
+  ///
+  /// In en, this message translates to:
+  /// **'Get your follow-ups the moment they\'re ready'**
+  String get permissionPrimingNotificationsTitle;
+
+  /// Body of the first-run notifications permission screen: what notifications Omi sends.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi sends conversation summaries, task reminders, and replies from your apps. You can change this anytime in Settings.'**
+  String get permissionPrimingNotificationsBody;
+
+  /// Button on the first-run notifications screen that opens the system permission prompt.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow notifications'**
+  String get permissionPrimingNotificationsCta;
+
+  /// Example notification text shown in an illustration of a phone notification. Sam is a sample first name.
+  ///
+  /// In en, this message translates to:
+  /// **'Your chat with Sam: 3 follow-ups to send'**
+  String get permissionPrimingNotificationsSample;
+
+  /// Title of the first-run screen that asks to allow location access.
+  ///
+  /// In en, this message translates to:
+  /// **'Remember where things happened'**
+  String get permissionPrimingLocationTitle;
+
+  /// Body of the first-run location permission screen: why Omi uses location.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi notes where each conversation happened, so you can find it later by place. You can change this anytime in Settings.'**
+  String get permissionPrimingLocationBody;
+
+  /// Button on the first-run location screen that opens the system permission prompt.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow location'**
+  String get permissionPrimingLocationCta;
+
+  /// Example label in an illustration: a conversation title and the place it happened. Sam is a sample first name.
+  ///
+  /// In en, this message translates to:
+  /// **'Coffee with Sam · Downtown'**
+  String get permissionPrimingLocationSample;
+
+  /// Title of the first-run Android screen that asks to allow background activity.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep Omi working in the background'**
+  String get permissionPrimingBackgroundTitle;
+
+  /// Line on the first-run 'Turn on Omi' screen, under how to turn the device on.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep it close to your phone for the next step.'**
+  String get pairingWakeKeepClose;
+
+  /// Button on the pairing screens that opens the connection guide.
+  ///
+  /// In en, this message translates to:
+  /// **'Having trouble?'**
+  String get pairingHavingTrouble;
+
+  /// Title of the pairing screen while the phone looks for the Omi device.
+  ///
+  /// In en, this message translates to:
+  /// **'Hold Omi close to your phone'**
+  String get pairingHoldCloseTitle;
+
+  /// Status on the pairing screen while the system accessory picker is opening.
+  ///
+  /// In en, this message translates to:
+  /// **'Looking for your Omi…'**
+  String get pairingLookingForOmi;
+
+  /// Status on the pairing screen after the user picked their Omi, while it connects.
+  ///
+  /// In en, this message translates to:
+  /// **'Connecting…'**
+  String get pairingConnecting;
+
+  /// Status on the pairing screen once the Omi is connected.
+  ///
+  /// In en, this message translates to:
+  /// **'Connected'**
+  String get pairingConnected;
+
+  /// Status on the pairing screen after the user closed the system accessory picker without choosing a device.
+  ///
+  /// In en, this message translates to:
+  /// **'The pairing window was closed.'**
+  String get pairingPickerClosed;
+
+  /// Title on the pairing screen once the Omi device is connected.
+  ///
+  /// In en, this message translates to:
+  /// **'Your Omi is ready'**
+  String get pairingReadyTitle;
+
+  /// Status pill on the first-run recording step when audio comes from the Omi wearable.
+  ///
+  /// In en, this message translates to:
+  /// **'Listening through your Omi'**
+  String get firstMemoryListeningDevice;
+
+  /// Status pill on the first-run recording step when audio comes from the phone microphone.
+  ///
+  /// In en, this message translates to:
+  /// **'Listening through your phone'**
+  String get firstMemoryListeningPhone;
+
+  /// Small note under the live transcript on the first-run recording step.
+  ///
+  /// In en, this message translates to:
+  /// **'Live text is a rough draft. The saved version is cleaner.'**
+  String get firstMemoryRoughDraft;
+
+  /// Label next to a progress bar on the first-run recording step while Omi collects a voice sample.
+  ///
+  /// In en, this message translates to:
+  /// **'Learning your voice'**
+  String get firstMemoryLearningVoice;
+
+  /// Label next to a full progress bar on the first-run recording step once the voice sample is complete.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi knows your voice'**
+  String get firstMemoryVoiceLearned;
+
+  /// Message on the first-run recording step when microphone access is not allowed yet.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi needs your microphone to hear you.'**
+  String get firstMemoryMicrophoneNeeded;
+
+  /// Button on the first-run recording step that asks for microphone access.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow microphone'**
+  String get firstMemoryAllowMicrophone;
+
+  /// Message on the first-run recording step when recording could not start.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi couldn\'t start listening. You can skip this for now.'**
+  String get firstMemoryCouldNotStart;
+
+  /// Title of the first-run step where the user talks freely to Omi for the first time.
+  ///
+  /// In en, this message translates to:
+  /// **'Tell Omi about your week'**
+  String get firstMemoryFreeTalkTitle;
+
+  /// Instruction on the first-run talking step when audio comes from the Omi wearable.
+  ///
+  /// In en, this message translates to:
+  /// **'Just talk. Your Omi is already listening, no buttons needed.'**
+  String get firstMemoryFreeTalkDevice;
+
+  /// Instruction on the first-run talking step when audio comes from the phone microphone (no wearable).
+  ///
+  /// In en, this message translates to:
+  /// **'Just talk. For now Omi listens through your phone.'**
+  String get firstMemoryFreeTalkPhone;
+
+  /// Small grey example topics under the instruction on the first-run talking step.
+  ///
+  /// In en, this message translates to:
+  /// **'For example: what you\'re working on, what you do for fun, or who you\'ll see this week.'**
+  String get firstMemoryFreeTalkHints;
+
+  /// Placeholder inside the live transcript box before any words have been heard.
+  ///
+  /// In en, this message translates to:
+  /// **'Your words show up here as you talk.'**
+  String get firstMemoryTranscriptPlaceholder;
+
+  /// Button on the device Connect page (iPhone, iOS 18 and later) that opens Apple's accessory sheet to choose a nearby wearable to pair.
+  ///
+  /// In en, this message translates to:
+  /// **'Add Device'**
+  String get pairingAddDevice;
+
+  /// Instruction above the Add Device button on the device Connect page. 'Add Device' is the button's label.
+  ///
+  /// In en, this message translates to:
+  /// **'Turn on your device and hold it close to your phone, then tap Add Device.'**
+  String get pairingAddDeviceHint;
+
+  /// Status line while Apple's accessory sheet is open on the device Connect page, looking for a nearby wearable.
+  ///
+  /// In en, this message translates to:
+  /// **'Looking for your device…'**
+  String get pairingLookingForDevice;
+
+  /// Status line when the wearable chosen in Apple's accessory sheet did not connect. A Try Again button follows.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t connect. Keep your device close and turned on, then try again.'**
+  String get pairingConnectFailed;
+
+  /// Status line when Apple's accessory sheet (the system window for choosing a wearable to pair) could not be shown. A Try Again button follows.
+  ///
+  /// In en, this message translates to:
+  /// **'The pairing window couldn\'t open. Try again in a moment.'**
+  String get pairingPickerUnavailable;
+
+  /// Status line when Apple's accessory sheet failed while setting up the chosen wearable. A Try Again button follows.
+  ///
+  /// In en, this message translates to:
+  /// **'Setup didn\'t finish. Keep your device close to your phone and try again.'**
+  String get pairingSetupFailed;
+
+  /// Small button on a step of the device tutorial (ask Omi a question) that moves on without completing the step, e.g. when no reply comes.
+  ///
+  /// In en, this message translates to:
+  /// **'Skip this step'**
+  String get deviceOnboardingSkipStep;
+
+  /// Toast after the reader finishes the Teach Omi your voice page (opened from Home or Settings): what they said is being turned into a conversation that will appear on the Home screen.
+  ///
+  /// In en, this message translates to:
+  /// **'Your notes are on their way to Home'**
+  String get voiceProfileNotesOnTheWay;
+
+  /// Notice on the Teach Omi your voice page (opened from Home or Settings) when the user already has a recording running, for example a meeting. The page does not start so that recording is not interrupted.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice.'**
+  String get voiceProfileRecordingInProgress;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {
