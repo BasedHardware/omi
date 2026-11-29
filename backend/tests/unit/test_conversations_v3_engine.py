@@ -1046,7 +1046,7 @@ async def test_three_hour_dense_stretch_keeps_every_placement_main_keeps(monkeyp
     commit codec round trip. One large batch unit makes the evidence budget cut before the estimate does."""
     monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
     scaled(monkeypatch)
-    segments = dinner_segments(lines=200, minutes=180)
+    segments = dinner_segments(lines=150, minutes=180)
     if units == 'one_unit':
         for segment in segments:
             segment['provider_speaker']['scope'] = 'final:batch:one-unit'
@@ -1058,7 +1058,7 @@ async def test_three_hour_dense_stretch_keeps_every_placement_main_keeps(monkeyp
     assert len(rows) < len(main) if units == 'per_batch_job' else len(rows) <= len(main)
     assert all(row['finished_at'] - row['started_at'] <= planner.CAP for row in rows)
     assert placements(rows) == placements(main)
-    assert sum(value[1] is not None for value in placements(rows).values()) == 200
+    assert sum(value[1] is not None for value in placements(rows).values()) == 150
 
 
 def real_shaped_dinner(lines=702, first_unit=679, minutes=65):

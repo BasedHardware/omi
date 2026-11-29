@@ -106,14 +106,15 @@ class _Evidence:
         self.ids = set()
 
     def _grown(self, cost):
-        sid, scope, store, compact, envelope, member = cost
+        # A first member serializes the whole envelope; each later one adds ``, "sid": {...}`` (its entry plus 2).
+        _, scope, _, _, envelope, member = cost
         previous = self.units.get(scope)
-        return previous, (envelope if previous is None else previous[1] + member - 2 + 2)
+        return previous, (envelope if previous is None else previous[1] + member)
 
     def admits(self, cost):
         if cost is None:
             return True
-        sid, scope, store, compact, envelope, member = cost
+        sid, _, store, compact, _, _ = cost
         previous, unit = self._grown(cost)
         before = 0 if previous is None else previous[1]
         return (
@@ -130,7 +131,7 @@ class _Evidence:
     def add(self, cost):
         if cost is None:
             return
-        sid, scope, store, compact, envelope, member = cost
+        sid, scope, store, compact, _, _ = cost
         previous, unit = self._grown(cost)
         before = 0 if previous is None else previous[1]
         self.ids.add(sid)

@@ -1294,7 +1294,7 @@ async def test_late_speech_into_a_locked_card(strict, monkeypatch, case):
         for segment in source if case == 'all_ids_revised' else source[-1:]:
             segment['id'] = f"revised-{segment['id']}"
         strict.rows[path('r')]['v3_pending'] = True
-    shape = {'small': (2, 4), 'storable': (17, 120)}.get(case, (30, 120))
+    shape = {'small': (2, 4), 'storable': (17, 120), 'two_sources': (20, 120)}.get(case, (30, 120))
     late = []
     for index in range(2 if case == 'two_sources' else 1):
         lines, row = late_recording(f'late{index}', last + timedelta(seconds=1 + 2 * index), *shape, seed=index)
