@@ -119,7 +119,7 @@ The legacy-only bound above excludes the offline-sync pilot. The executable
 `max_series()` includes both contracts.
 Only populated children are exposed; Cloud Run mandatory per-instance target
 labels multiply this bound across instances. Do not preinitialize all client
-pairs: the shared sidecar caps the entire process at 10,000 samples per scrape.
+pairs: fleet metrics share the Backend GMP scrape limit with other metrics.
 
 ## Hourly offline-sync pilot
 
@@ -138,8 +138,9 @@ exact iOS and Android beta and stable builds being compared in
 The app honors product analytics consent and requires a positive
 `sync-backlog-fleet-snapshot` answer from the authenticated flag store. A flag
 refresh must succeed before sending. Limit admission to the pilot cohort after
-the receiving backend and Omi Core Features fleet panels are serving. Disable the
-same flag to stop new transmissions. The app reserves the UTC installation-hour
+Backend is serving the 20,000-sample GMP profile and the Omi Core Features fleet
+panels are serving. Disable the same flag to stop new transmissions. The app
+reserves the UTC installation-hour
 on local storage before POST and sends it once, including on a timeout, transport
 failure, 401, 429, or uncertain response. The reservation holds only the last UTC
 hour. A crash after reservation can lose a sample. The backend has no replay
@@ -163,8 +164,8 @@ and report drop increases and full observations per 1,000 eligible installation-
 
 The full fleet exporter and upload counters together have an **8,218-sample**
 worst case per process from the allowed combinations, including legacy families
-and `_created` samples where present. Other metrics share the sidecar's
-10,000-sample cap. Before expanding the pilot, record populated scrape size,
+and `_created` samples where present. The pilot adds up to 4,376 samples per
+instance. Before expanding the pilot, record total post-relabel scrape size,
 active instances, reporting and eligible counts by build, rate limiter outcomes,
 per-request auth read load, and a verified remote stop. Save a production
 dashboard readback and the exact serving revision. Collect seven days of

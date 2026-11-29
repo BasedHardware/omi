@@ -8,5 +8,6 @@ abstract final class SyncBacklogFleetGate {
 
   static bool get cached => AnalyticsManager().isBooleanFeatureEnabledCached(enabledFlag);
 
-  static Future<bool> refresh() => AnalyticsManager().refreshBooleanFeatureFlag(enabledFlag);
+  static Future<bool> refresh() =>
+      AnalyticsManager().refreshBooleanFeatureFlag(enabledFlag, requireSuccessfulReload: true);
 }
