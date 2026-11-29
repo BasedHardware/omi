@@ -118,9 +118,10 @@ def enqueue(
     base = task_base()
     queue = os.getenv('CONVERSATIONS_V3_TASKS_QUEUE', 'conversations-v3')
     url = base + '/v1/conversations-v3/reconcile'
-    created = enqueue_named_task(
-        queue, url, task_id, payload, schedule_at=scheduled, **({'require_future': True} if require_future else {})
-    )
+    if require_future:
+        enqueue_named_task(queue, url, task_id, payload, schedule_at=scheduled, require_future=True)
+        return
+    created = enqueue_named_task(queue, url, task_id, payload, schedule_at=scheduled)
     if (
         created is False
         and at is None

@@ -45,6 +45,9 @@ def test_verified_wake_requires_an_undispatched_future_task(monkeypatch, duplica
     future.schedule_time = datetime.fromtimestamp(99, timezone.utc)
     with pytest.raises(RuntimeError, match='no undispatched future wake'):
         enqueue()
+    future.schedule_time = None
+    with pytest.raises(RuntimeError, match='no undispatched future wake'):
+        enqueue()
     client.get_task.side_effect = NotFound('retained name')
     with pytest.raises(NotFound):
         enqueue()

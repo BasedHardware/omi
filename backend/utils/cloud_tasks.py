@@ -20,7 +20,8 @@ import os
 import re
 import time
 import uuid
-from typing import Any, Dict, Iterable, NamedTuple, Optional
+from datetime import datetime
+from typing import Any, Dict, Iterable, NamedTuple, Optional, cast
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request
@@ -467,7 +468,8 @@ def enqueue_named_task(
                 retry=None,
                 timeout=3,
             )
-        due = successor.schedule_time
+        # Proto-plus exposes this message field as a datetime or None.
+        due = cast(datetime | None, successor.schedule_time)
         if successor.name != task.name or successor.dispatch_count or due is None or due.timestamp() <= time.time():
             raise RuntimeError('named task has no undispatched future wake')
         return created
