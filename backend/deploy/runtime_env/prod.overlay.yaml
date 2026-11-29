@@ -713,6 +713,8 @@ overlay:
           HOME_TRANSCRIPTION_DEADLINE_SECONDS: {value: '7200', category: config}
           HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED: {value: 'true', category: ops_kill}
           SYNC_FUTURE_CAPTURE_CLAMP_ENABLED: {value: 'false', category: rollout}
+          # Notes wait 120 s (code floor) instead of 600 s after the last synced audio. Rollback: remove (default 600).
+          SYNC_PROCESSING_QUIET_SECONDS: {value: '120', category: rollout}
           RECORD_SEAL_REPAIR_FRESH_ENABLED: {value: 'true', category: ops_kill}
           RECORD_INTAKE_AGE_PRIORITY_ENABLED: {value: 'true', category: ops_kill}
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
@@ -1518,6 +1520,8 @@ overlay:
           SYNC_LEGACY_COMPLETION_CONVERGENCE:
             value: 'true'
             category: rollout
+          # Notes wait 120 s (code floor) instead of 600 s after the last synced audio. Rollback: remove (default 600).
+          SYNC_PROCESSING_QUIET_SECONDS: {value: '120', category: rollout}
           SYNC_REPROCESS_SETTLE_SECONDS:
             value: '600'
             category: rollout
@@ -1946,6 +1950,8 @@ overlay:
           SYNC_LEGACY_COMPLETION_CONVERGENCE:
             value: 'true'
             category: rollout
+          # Notes wait 120 s (code floor) instead of 600 s after the last synced audio. Rollback: remove (default 600).
+          SYNC_PROCESSING_QUIET_SECONDS: {value: '120', category: rollout}
           SYNC_REPROCESS_SETTLE_SECONDS:
             value: '600'
             category: rollout
@@ -2066,6 +2072,8 @@ overlay:
           HOME_TRANSCRIPTION_DEADLINE_SECONDS: {value: '7200', category: config}
           HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED: {value: 'true', category: ops_kill}
           SYNC_FUTURE_CAPTURE_CLAMP_ENABLED: {value: 'true', category: rollout}
+          # Notes wait 120 s (code floor) instead of 600 s after the last synced audio. Rollback: remove (default 600).
+          SYNC_PROCESSING_QUIET_SECONDS: {value: '120', category: rollout}
           RECORD_SEAL_REPAIR_FRESH_ENABLED: {value: 'true', category: ops_kill}
           RECORD_INTAKE_AGE_PRIORITY_ENABLED: {value: 'true', category: ops_kill}
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
