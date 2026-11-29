@@ -39,14 +39,42 @@ Example (replace timestamps with the current UTC window):
 }
 ```
 
-All fields are required; extra fields at every level are rejected. Platforms
+All fields are required except `labels` (below); extra fields at every level are rejected. Platforms
 are `ios|android|macos|windows|linux`; channels are `stable|beta|dev` (mobile
 production maps to stable). `app_version` is bounded metadata and is discarded;
 it is never a label or persisted. Times must include an offset; UTC `Z` is
 recommended. Windows must be positive, at most one hour, start within 24 hours,
 and end no more than five minutes in the future. No uid/device/session IDs,
-free text, raw errors, dimensions, or custom labels may be sent. UID is used only
+free text, raw errors, or open-ended labels may be sent. UID is used only
 by the shared auth dependency and the expiring Redis rate-limit key.
+
+**Closed labels (SCA-4753).** A registry event in `labeled_events` or a histogram
+declaring `labels` must carry exactly those labels as `"labels": {"cohort": …}`
+with a value from `label_sets`; every other item must omit `labels`. Such items,
+and histograms with `platforms`, are accepted only from those platforms (the
+backlog and pendant families are `ios|android`). Labeled event deltas export as
+`omi_client_labeled_events_total{event,outcome,platform,build_channel,cohort}`,
+not `omi_client_events_total`. `cohort` is the SCA-4532 drain cohort for ring
+firmware 3.0.20+ (`on_ge_3_0_20|holdout_ge_3_0_20`) or `other`.
+
+**Per-build rollups.** A histogram with `build_rollup` also exports
+`omi_client_<name>_by_build_bucket_total{platform,build_band,le}` at only those
+edges plus `+Inf`, and `_by_build_count_total`, with no channel. `build_band`
+comes from the request's existing `X-App-Build`/`X-App-Version` headers, never
+from `app_version` (still discarded): the exact build at or above
+`release_builds.floors[platform]` until the process has seen `max_exact`
+builds, then `other`; below the floor `older`; otherwise `unknown`. Floors only
+widen as releases ship; raise them when `other` grows.
+
+**Fleet backlog snapshot.** The mobile app sends one summary per installation
+per UTC hour once its recording inventory loads (`Sync Backlog Snapshot` plus
+the `sync_backlog_*` families, and `Pendant Ring *` with the `pendant_ring_*`
+families when a fresh ring reading exists). An empty queue is a 0 observation;
+an unknown value is omitted, so a family's `_count_total` below the snapshot
+count is unknown coverage. The hour is consumed before the request and never
+replayed, so retries cannot inflate the installation-hour denominator; a lost
+request is a missing hour. Events in `fleet_native_events` have no PostHog
+inventory row.
 
 `observed` counts occurrences without interpreting event properties. For the
 seven outcome-bearing names listed in the registry, clients may additionally
@@ -111,14 +139,16 @@ any PostHog filter. No filtering, client changes or reader cutovers ship here.
   reconciliation is not equivalent. They remain eligible client observations
   here; this lane does not claim their replacement or server/client parity.
 
-Worst-case application series **per scrape target**: 95 event/outcome pairs ×
-5 platforms × 3 channels × 2 (`_total`, `_created`) = 2,850; six histograms'
-60 bucket/count children × 15 = 900; upload 4 outcomes × 6 platforms × 4
-channels × 2 = 192; rejection 10 reasons × 2 = 20; total **3,962**.
+Worst-case application series **per scrape target** before SCA-4753 were
+3,842 (`max_series()`); the backlog, pendant, labeled-event and per-build rollup
+families add up to 1,100 more, mobile platforms only, for **4,942**.
 The executable `max_series()` is authoritative and the test enforces <5,000.
 Only populated children are exposed; Cloud Run mandatory per-instance target
 labels multiply this bound across instances. Do not preinitialize all client
-pairs: the shared sidecar caps the entire process at 10,000 samples per scrape.
+pairs: the shared sidecar caps the entire process at 20,000 samples per scrape
+(`deploy/cloud_run_gmp_sidecar.yaml`). Backend peaked at 14,397 post-relabel
+samples on 2026-11-28 against the previous 15,000; over the cap GMP drops the
+instance's whole scrape, every backend metric included.
 
 ## Deploy and verify
 

@@ -169,6 +169,258 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "histograms": {
+            "contains": {
+              "properties": {
+                "name": {
+                  "const": "sync_backlog_on_device_audio_seconds"
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "counters": {
+            "contains": {
+              "properties": {
+                "event": {
+                  "const": "Sync Backlog Snapshot"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "histograms": {
+            "contains": {
+              "properties": {
+                "name": {
+                  "const": "sync_backlog_on_phone_audio_seconds"
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "counters": {
+            "contains": {
+              "properties": {
+                "event": {
+                  "const": "Sync Backlog Snapshot"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "histograms": {
+            "contains": {
+              "properties": {
+                "name": {
+                  "const": "sync_backlog_awaiting_server_audio_seconds"
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "counters": {
+            "contains": {
+              "properties": {
+                "event": {
+                  "const": "Sync Backlog Snapshot"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "histograms": {
+            "contains": {
+              "properties": {
+                "name": {
+                  "const": "sync_backlog_oldest_on_phone_age_seconds"
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "counters": {
+            "contains": {
+              "properties": {
+                "event": {
+                  "const": "Sync Backlog Snapshot"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "histograms": {
+            "contains": {
+              "properties": {
+                "name": {
+                  "const": "sync_backlog_oldest_awaiting_server_age_seconds"
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "counters": {
+            "contains": {
+              "properties": {
+                "event": {
+                  "const": "Sync Backlog Snapshot"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "histograms": {
+            "contains": {
+              "properties": {
+                "name": {
+                  "const": "pendant_ring_fill_ratio"
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "counters": {
+            "contains": {
+              "properties": {
+                "event": {
+                  "const": "Pendant Ring Snapshot"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "histograms": {
+            "contains": {
+              "properties": {
+                "name": {
+                  "const": "pendant_ring_read_share_ratio"
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "counters": {
+            "contains": {
+              "properties": {
+                "event": {
+                  "const": "Pendant Ring Snapshot"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "histograms": {
+            "contains": {
+              "properties": {
+                "name": {
+                  "const": "pendant_ring_net_drain_packets_per_second"
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "counters": {
+            "contains": {
+              "properties": {
+                "event": {
+                  "const": "Pendant Ring Snapshot"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "histograms": {
+            "contains": {
+              "properties": {
+                "name": {
+                  "const": "pendant_ring_fg_backlog_drain_packets_per_second"
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "counters": {
+            "contains": {
+              "properties": {
+                "event": {
+                  "const": "Pendant Ring Snapshot"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   ],
   "type": "object",
@@ -1979,6 +2231,317 @@
               "count"
             ],
             "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "const": "Sync Backlog Snapshot"
+              },
+              "outcome": {
+                "enum": [
+                  "observed"
+                ]
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000
+              }
+            },
+            "required": [
+              "event",
+              "outcome",
+              "count"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "const": "Pendant Ring Snapshot"
+              },
+              "outcome": {
+                "enum": [
+                  "observed"
+                ]
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000
+              },
+              "labels": {
+                "type": "object",
+                "properties": {
+                  "cohort": {
+                    "enum": [
+                      "on_ge_3_0_20",
+                      "holdout_ge_3_0_20",
+                      "other"
+                    ]
+                  }
+                },
+                "required": [
+                  "cohort"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "event",
+              "outcome",
+              "count",
+              "labels"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "const": "Pendant Ring Dropped Increased"
+              },
+              "outcome": {
+                "enum": [
+                  "observed"
+                ]
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000
+              },
+              "labels": {
+                "type": "object",
+                "properties": {
+                  "cohort": {
+                    "enum": [
+                      "on_ge_3_0_20",
+                      "holdout_ge_3_0_20",
+                      "other"
+                    ]
+                  }
+                },
+                "required": [
+                  "cohort"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "event",
+              "outcome",
+              "count",
+              "labels"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "const": "Pendant Ring Full Observed"
+              },
+              "outcome": {
+                "enum": [
+                  "observed"
+                ]
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000
+              },
+              "labels": {
+                "type": "object",
+                "properties": {
+                  "cohort": {
+                    "enum": [
+                      "on_ge_3_0_20",
+                      "holdout_ge_3_0_20",
+                      "other"
+                    ]
+                  }
+                },
+                "required": [
+                  "cohort"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "event",
+              "outcome",
+              "count",
+              "labels"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "const": "Pendant Ring Transfer Started"
+              },
+              "outcome": {
+                "enum": [
+                  "observed"
+                ]
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000
+              },
+              "labels": {
+                "type": "object",
+                "properties": {
+                  "cohort": {
+                    "enum": [
+                      "on_ge_3_0_20",
+                      "holdout_ge_3_0_20",
+                      "other"
+                    ]
+                  }
+                },
+                "required": [
+                  "cohort"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "event",
+              "outcome",
+              "count",
+              "labels"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "const": "Pendant Ring Transfer Abandoned"
+              },
+              "outcome": {
+                "enum": [
+                  "observed"
+                ]
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000
+              },
+              "labels": {
+                "type": "object",
+                "properties": {
+                  "cohort": {
+                    "enum": [
+                      "on_ge_3_0_20",
+                      "holdout_ge_3_0_20",
+                      "other"
+                    ]
+                  }
+                },
+                "required": [
+                  "cohort"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "event",
+              "outcome",
+              "count",
+              "labels"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "const": "Pendant Ring Transfer Completed"
+              },
+              "outcome": {
+                "enum": [
+                  "observed"
+                ]
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000
+              },
+              "labels": {
+                "type": "object",
+                "properties": {
+                  "cohort": {
+                    "enum": [
+                      "on_ge_3_0_20",
+                      "holdout_ge_3_0_20",
+                      "other"
+                    ]
+                  }
+                },
+                "required": [
+                  "cohort"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "event",
+              "outcome",
+              "count",
+              "labels"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "event": {
+                "const": "Pendant Ring Unread Hidden"
+              },
+              "outcome": {
+                "enum": [
+                  "observed"
+                ]
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000
+              },
+              "labels": {
+                "type": "object",
+                "properties": {
+                  "cohort": {
+                    "enum": [
+                      "on_ge_3_0_20",
+                      "holdout_ge_3_0_20",
+                      "other"
+                    ]
+                  }
+                },
+                "required": [
+                  "cohort"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "event",
+              "outcome",
+              "count",
+              "labels"
+            ],
+            "additionalProperties": false
           }
         ]
       },
@@ -3085,10 +3648,1473 @@
               "buckets"
             ],
             "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "const": "sync_backlog_on_device_audio_seconds"
+              },
+              "buckets": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 0
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 300
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 3600
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 10800
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 21600
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 86400
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 259200
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 604800
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": "+Inf"
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  }
+                ],
+                "items": false,
+                "minItems": 9,
+                "maxItems": 9
+              }
+            },
+            "required": [
+              "name",
+              "buckets"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "const": "sync_backlog_on_phone_audio_seconds"
+              },
+              "buckets": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 0
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 300
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 3600
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 10800
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 21600
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 86400
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 259200
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 604800
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": "+Inf"
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  }
+                ],
+                "items": false,
+                "minItems": 9,
+                "maxItems": 9
+              }
+            },
+            "required": [
+              "name",
+              "buckets"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "const": "sync_backlog_awaiting_server_audio_seconds"
+              },
+              "buckets": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 0
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 300
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 3600
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 10800
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 21600
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 86400
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 259200
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 604800
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": "+Inf"
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  }
+                ],
+                "items": false,
+                "minItems": 9,
+                "maxItems": 9
+              }
+            },
+            "required": [
+              "name",
+              "buckets"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "const": "sync_backlog_oldest_on_phone_age_seconds"
+              },
+              "buckets": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 0
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 300
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 3600
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 10800
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 21600
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 86400
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 259200
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 604800
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": "+Inf"
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  }
+                ],
+                "items": false,
+                "minItems": 9,
+                "maxItems": 9
+              }
+            },
+            "required": [
+              "name",
+              "buckets"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "const": "sync_backlog_oldest_awaiting_server_age_seconds"
+              },
+              "buckets": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 0
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 300
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 3600
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 10800
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 21600
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 86400
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 259200
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 604800
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": "+Inf"
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  }
+                ],
+                "items": false,
+                "minItems": 9,
+                "maxItems": 9
+              }
+            },
+            "required": [
+              "name",
+              "buckets"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "const": "pendant_ring_fill_ratio"
+              },
+              "buckets": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 0
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 0.1
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 0.5
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 0.9
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 1
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": "+Inf"
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  }
+                ],
+                "items": false,
+                "minItems": 6,
+                "maxItems": 6
+              },
+              "labels": {
+                "type": "object",
+                "properties": {
+                  "cohort": {
+                    "enum": [
+                      "on_ge_3_0_20",
+                      "holdout_ge_3_0_20",
+                      "other"
+                    ]
+                  }
+                },
+                "required": [
+                  "cohort"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "name",
+              "buckets",
+              "labels"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "const": "pendant_ring_read_share_ratio"
+              },
+              "buckets": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 0
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 0.25
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 0.5
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 0.9
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 0.99
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": "+Inf"
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  }
+                ],
+                "items": false,
+                "minItems": 6,
+                "maxItems": 6
+              },
+              "labels": {
+                "type": "object",
+                "properties": {
+                  "cohort": {
+                    "enum": [
+                      "on_ge_3_0_20",
+                      "holdout_ge_3_0_20",
+                      "other"
+                    ]
+                  }
+                },
+                "required": [
+                  "cohort"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "name",
+              "buckets",
+              "labels"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "const": "pendant_ring_net_drain_packets_per_second"
+              },
+              "buckets": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 0
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 10
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 30
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 60
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": "+Inf"
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  }
+                ],
+                "items": false,
+                "minItems": 5,
+                "maxItems": 5
+              },
+              "labels": {
+                "type": "object",
+                "properties": {
+                  "cohort": {
+                    "enum": [
+                      "on_ge_3_0_20",
+                      "holdout_ge_3_0_20",
+                      "other"
+                    ]
+                  }
+                },
+                "required": [
+                  "cohort"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "name",
+              "buckets",
+              "labels"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "const": "pendant_ring_fg_backlog_drain_packets_per_second"
+              },
+              "buckets": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 0
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 10
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 30
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": 60
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "le": {
+                        "const": "+Inf"
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000
+                      }
+                    },
+                    "required": [
+                      "le",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  }
+                ],
+                "items": false,
+                "minItems": 5,
+                "maxItems": 5
+              },
+              "labels": {
+                "type": "object",
+                "properties": {
+                  "cohort": {
+                    "enum": [
+                      "on_ge_3_0_20",
+                      "holdout_ge_3_0_20",
+                      "other"
+                    ]
+                  }
+                },
+                "required": [
+                  "cohort"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "name",
+              "buckets",
+              "labels"
+            ],
+            "additionalProperties": false
           }
         ]
       },
-      "maxItems": 6
+      "maxItems": 15
     }
   },
   "required": [

@@ -5763,7 +5763,7 @@
         "type": "stackdriver",
         "uid": "beuxmaq8oxhq8e"
       },
-      "description": "Share of traced v2 upload attempts over 6 h by platform and allowlisted mobile build. Older groups other numeric builds and unknown covers requests without a usable build. Installations that never sent an upload do not contribute.",
+      "description": "Share of traced v2 upload attempts over 6 h by platform and release build at or above a per-platform floor. Older is below the floor, other is past the per-process cap of exact builds, and unknown covers requests without a usable build. Installations that never sent an upload do not contribute.",
       "fieldConfig": {
         "defaults": {
           "min": 0,
@@ -5823,6 +5823,694 @@
       ],
       "title": "Upload age over 6 h by build (attempt-weighted)",
       "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "stackdriver",
+        "uid": "beuxmaq8oxhq8e"
+      },
+      "description": "p50/p95/p99 of how long the oldest recording waiting on the phone has waited, from its estimated end. An empty queue counts as 0. Installation-hour weighted: one snapshot per reporting app installation per UTC hour (beta pilot; analytics opt-out respected). Phones that are suspended or offline report late or not at all.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 49
+      },
+      "id": 104,
+      "interval": "5m",
+      "targets": [
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "queryType": "promQL",
+          "refId": "A",
+          "promQLQuery": {
+            "expr": "histogram_quantile(0.5, sum by (le) (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+            "projectName": "based-hardware",
+            "step": "5m"
+          },
+          "timeSeriesList": {
+            "projectName": "based-hardware"
+          }
+        },
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "queryType": "promQL",
+          "refId": "B",
+          "promQLQuery": {
+            "expr": "histogram_quantile(0.95, sum by (le) (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+            "projectName": "based-hardware",
+            "step": "5m"
+          },
+          "timeSeriesList": {
+            "projectName": "based-hardware"
+          }
+        },
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "queryType": "promQL",
+          "refId": "C",
+          "promQLQuery": {
+            "expr": "histogram_quantile(0.99, sum by (le) (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+            "projectName": "based-hardware",
+            "step": "5m"
+          },
+          "timeSeriesList": {
+            "projectName": "based-hardware"
+          }
+        }
+      ],
+      "title": "Oldest audio waiting on the phone (installation-hours)",
+      "type": "timeseries",
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "s"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "p50"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "p95"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "p99"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "datasource": {
+        "type": "stackdriver",
+        "uid": "beuxmaq8oxhq8e"
+      },
+      "description": "Share of reporting installation-hours whose oldest on-phone audio waited over 1 h and over 6 h, plus the same over 6 h for uploaded audio the phone still holds awaiting settlement. Installation-hour weighted: one snapshot per reporting app installation per UTC hour (beta pilot; analytics opt-out respected). Phones that are suspended or offline report late or not at all.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 57
+      },
+      "id": 105,
+      "interval": "5m",
+      "targets": [
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "queryType": "promQL",
+          "refId": "A",
+          "promQLQuery": {
+            "expr": "1 - sum (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",le=~\"3600([.]0+)?\"}[1h])) / (sum (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",le=\"+Inf\"}[1h])) > 0)",
+            "projectName": "based-hardware",
+            "step": "5m"
+          },
+          "timeSeriesList": {
+            "projectName": "based-hardware"
+          }
+        },
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "queryType": "promQL",
+          "refId": "B",
+          "promQLQuery": {
+            "expr": "1 - sum (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",le=~\"21600([.]0+)?\"}[1h])) / (sum (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",le=\"+Inf\"}[1h])) > 0)",
+            "projectName": "based-hardware",
+            "step": "5m"
+          },
+          "timeSeriesList": {
+            "projectName": "based-hardware"
+          }
+        },
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "queryType": "promQL",
+          "refId": "C",
+          "promQLQuery": {
+            "expr": "1 - sum (increase(omi_client_sync_backlog_oldest_awaiting_server_age_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",le=~\"21600([.]0+)?\"}[1h])) / (sum (increase(omi_client_sync_backlog_oldest_awaiting_server_age_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",le=\"+Inf\"}[1h])) > 0)",
+            "projectName": "based-hardware",
+            "step": "5m"
+          },
+          "timeSeriesList": {
+            "projectName": "based-hardware"
+          }
+        }
+      ],
+      "title": "Installation-hours with phone audio waiting over 1 h / 6 h",
+      "type": "timeseries",
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "percentunit",
+          "max": 1
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "On phone > 1 h"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "On phone > 6 h"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Awaiting server > 6 h"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "datasource": {
+        "type": "stackdriver",
+        "uid": "beuxmaq8oxhq8e"
+      },
+      "description": "p95 seconds of audio per installation waiting on the Omi (only when the pendant inventory is known), on the phone, and uploaded but not yet settled, plus p95 age of the oldest audio awaiting settlement. Installation-hour weighted: one snapshot per reporting app installation per UTC hour (beta pilot; analytics opt-out respected). Phones that are suspended or offline report late or not at all.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 57
+      },
+      "id": 106,
+      "interval": "5m",
+      "targets": [
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "queryType": "promQL",
+          "refId": "A",
+          "promQLQuery": {
+            "expr": "histogram_quantile(0.95, sum by (le) (increase(omi_client_sync_backlog_on_device_audio_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+            "projectName": "based-hardware",
+            "step": "5m"
+          },
+          "timeSeriesList": {
+            "projectName": "based-hardware"
+          }
+        },
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "queryType": "promQL",
+          "refId": "B",
+          "promQLQuery": {
+            "expr": "histogram_quantile(0.95, sum by (le) (increase(omi_client_sync_backlog_on_phone_audio_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+            "projectName": "based-hardware",
+            "step": "5m"
+          },
+          "timeSeriesList": {
+            "projectName": "based-hardware"
+          }
+        },
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "queryType": "promQL",
+          "refId": "C",
+          "promQLQuery": {
+            "expr": "histogram_quantile(0.95, sum by (le) (increase(omi_client_sync_backlog_awaiting_server_audio_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+            "projectName": "based-hardware",
+            "step": "5m"
+          },
+          "timeSeriesList": {
+            "projectName": "based-hardware"
+          }
+        },
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "queryType": "promQL",
+          "refId": "D",
+          "promQLQuery": {
+            "expr": "histogram_quantile(0.95, sum by (le) (increase(omi_client_sync_backlog_oldest_awaiting_server_age_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+            "projectName": "based-hardware",
+            "step": "5m"
+          },
+          "timeSeriesList": {
+            "projectName": "based-hardware"
+          }
+        }
+      ],
+      "title": "Audio waiting per stage, p95 (installation-hours)",
+      "type": "timeseries",
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "s"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Audio on Omi"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Audio on phone"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "C"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Audio awaiting server"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "D"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Oldest awaiting server (age)"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "datasource": {
+        "type": "stackdriver",
+        "uid": "beuxmaq8oxhq8e"
+      },
+      "description": "Snapshots accepted per hour: the denominator of every installation-hour panel in this row. A drop here is lost coverage, not a smaller backlog.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 65
+      },
+      "id": 107,
+      "interval": "5m",
+      "targets": [
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "queryType": "promQL",
+          "refId": "A",
+          "promQLQuery": {
+            "expr": "sum by (platform, build_channel) (increase(omi_client_events_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",event=\"Sync Backlog Snapshot\"}[1h]))",
+            "projectName": "based-hardware",
+            "step": "5m"
+          },
+          "timeSeriesList": {
+            "projectName": "based-hardware"
+          }
+        }
+      ],
+      "title": "Reporting installation-hours by platform and channel",
+      "type": "timeseries",
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "short"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "${__field.labels.platform} ${__field.labels.build_channel}"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "datasource": {
+        "type": "stackdriver",
+        "uid": "beuxmaq8oxhq8e"
+      },
+      "description": "Share of reporting installation-hours whose oldest on-phone audio waited over 6 h, by platform and release build. Builds below the platform floor are older; builds past the per-process cap are other. Hidden below 20 reporting installation-hours.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 65
+      },
+      "id": 108,
+      "interval": "5m",
+      "targets": [
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "queryType": "promQL",
+          "refId": "A",
+          "promQLQuery": {
+            "expr": "(1 - sum by (platform, build_band) (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_by_build_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",le=~\"21600([.]0+)?\"}[1h])) / (sum by (platform, build_band) (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_by_build_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",le=\"+Inf\"}[1h])) > 0)) and on (platform, build_band) (sum by (platform, build_band) (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_by_build_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])) >= 20)",
+            "projectName": "based-hardware",
+            "step": "5m"
+          },
+          "timeSeriesList": {
+            "projectName": "based-hardware"
+          }
+        }
+      ],
+      "title": "Phone audio over 6 h by build (installation-hours, \u2265 20 reporting)",
+      "type": "timeseries",
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "percentunit",
+          "max": 1
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "${__field.labels.platform} ${__field.labels.build_band}"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "datasource": {
+        "type": "stackdriver",
+        "uid": "beuxmaq8oxhq8e"
+      },
+      "description": "Median net ring drain while unread data existed (packets/s; target \u2265 30) and median share of that time a read ran, by SCA-4532 cohort. From fresh pendant INFO readings only, never the displayed on-device amount.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 73
+      },
+      "id": 109,
+      "interval": "5m",
+      "targets": [
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "queryType": "promQL",
+          "refId": "A",
+          "promQLQuery": {
+            "expr": "histogram_quantile(0.5, sum by (le, cohort) (increase(omi_client_pendant_ring_net_drain_packets_per_second_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+            "projectName": "based-hardware",
+            "step": "5m"
+          },
+          "timeSeriesList": {
+            "projectName": "based-hardware"
+          }
+        },
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "queryType": "promQL",
+          "refId": "B",
+          "promQLQuery": {
+            "expr": "histogram_quantile(0.5, sum by (le, cohort) (increase(omi_client_pendant_ring_fg_backlog_drain_packets_per_second_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+            "projectName": "based-hardware",
+            "step": "5m"
+          },
+          "timeSeriesList": {
+            "projectName": "based-hardware"
+          }
+        }
+      ],
+      "title": "Pendant ring drain: fix vs holdout (ring firmware 3.0.20+)",
+      "type": "timeseries",
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "short"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Net drain p50 ${__field.labels.cohort}"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Foreground drain with phone backlog p50 ${__field.labels.cohort}"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "datasource": {
+        "type": "stackdriver",
+        "uid": "beuxmaq8oxhq8e"
+      },
+      "description": "Hours with a dropped-packet increase, a full ring, an abandoned transfer pass, or the sheet showing nothing on the Omi while a fresh reading held unread audio, per 1,000 installation-hours with a ring observation, by cohort.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 73
+      },
+      "id": 110,
+      "interval": "5m",
+      "targets": [
+        {
+          "datasource": {
+            "type": "stackdriver",
+            "uid": "beuxmaq8oxhq8e"
+          },
+          "queryType": "promQL",
+          "refId": "A",
+          "promQLQuery": {
+            "expr": "1000 * sum by (cohort, event) (increase(omi_client_labeled_events_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",event=~\"Pendant Ring (Dropped Increased|Full Observed|Transfer Abandoned|Unread Hidden)\"}[1h])) / on (cohort) group_left () (sum by (cohort) (increase(omi_client_labeled_events_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",event=\"Pendant Ring Snapshot\"}[1h])) > 0)",
+            "projectName": "based-hardware",
+            "step": "5m"
+          },
+          "timeSeriesList": {
+            "projectName": "based-hardware"
+          }
+        }
+      ],
+      "title": "Pendant ring events per 1,000 reporting ring-hours",
+      "type": "timeseries",
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "short"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "${__field.labels.event} ${__field.labels.cohort}"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
     }
   ],
   "refresh": "5m",

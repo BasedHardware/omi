@@ -135,6 +135,10 @@ class WalSyncs implements IWalSync {
       _shouldDrainRing != null &&
       isRingBufferFirmware(_resolvedFirmware);
 
+  /// SCA-4753: whether a pendant is attached, and whether it is ring-buffer firmware.
+  bool get hasDevice => _device != null;
+  bool get deviceUsesRing => _device != null && isRingBufferFirmware(_resolvedFirmware);
+
   /// SCA-4753 samples the same decision that routes the connected pendant.
   /// No cohort applies before policy is configured or for non-ring firmware.
   String? get drainCohort {

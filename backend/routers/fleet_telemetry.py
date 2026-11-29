@@ -9,11 +9,12 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from redis.exceptions import RedisError
 from starlette.requests import ClientDisconnect
 
-from config.fleet_telemetry import MAX_BYTES, FleetValidationError, validate_summary
+from config.fleet_telemetry import MAX_BYTES, FleetValidationError, registry, validate_summary
 from database.redis_db import create_bounded_redis_client, reserve_rate_limit
 from utils.executors import critical_executor, db_executor, run_blocking
 from utils.observability.fleet import record_summary, reject
 from utils.other.endpoints import get_current_user_uid
+from utils.product_metrics import release_build_band
 
 router = APIRouter()
 
@@ -66,12 +67,19 @@ async def read_summary(request):
         deny('invalid_schema')
 
 
-def validate_and_record(payload):
+def build_band(headers, platform):
+    builds = registry()['release_builds']
+    return release_build_band(headers, platform, floors=builds['floors'], max_exact=builds['max_exact'])
+
+
+def validate_and_record(payload, headers=None):
     try:
         summary, clamped = validate_summary(payload)
     except (FleetValidationError, ValueError, OverflowError) as error:
         deny(error.reason if isinstance(error, FleetValidationError) else 'invalid_schema')
-    record_summary(summary)
+    # The build is read from the request headers the app already sends; the
+    # summary's app_version stays discarded.
+    record_summary(summary, build_band=build_band(headers, summary['platform']))
     return {'schema_version': 1, 'accepted': True, 'clamped': clamped}
 
 
@@ -79,4 +87,4 @@ def validate_and_record(payload):
 async def fleet_summary(request: Request, uid: str = Depends(get_current_user_uid)):
     await run_blocking(critical_executor, enforce_limit, uid)
     payload = await read_summary(request)
-    return await run_blocking(db_executor, validate_and_record, payload)
+    return await run_blocking(db_executor, validate_and_record, payload, request.headers)

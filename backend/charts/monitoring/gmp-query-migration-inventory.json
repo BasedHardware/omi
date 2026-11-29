@@ -4140,6 +4140,247 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "histogram_quantile(0.5, sum by (le) (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_sync_backlog_oldest_on_phone_age_seconds_bucket_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 104,
+        "title": "Oldest audio waiting on the phone (installation-hours)"
+      },
+      "pointer": "/panels/49/targets/0/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.95, sum by (le) (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_sync_backlog_oldest_on_phone_age_seconds_bucket_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 104,
+        "title": "Oldest audio waiting on the phone (installation-hours)"
+      },
+      "pointer": "/panels/49/targets/1/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.99, sum by (le) (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_sync_backlog_oldest_on_phone_age_seconds_bucket_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 104,
+        "title": "Oldest audio waiting on the phone (installation-hours)"
+      },
+      "pointer": "/panels/49/targets/2/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "1 - sum (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",le=~\"3600([.]0+)?\"}[1h])) / (sum (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",le=\"+Inf\"}[1h])) > 0)",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_sync_backlog_oldest_on_phone_age_seconds_bucket_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 105,
+        "title": "Installation-hours with phone audio waiting over 1 h / 6 h"
+      },
+      "pointer": "/panels/50/targets/0/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "1 - sum (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",le=~\"21600([.]0+)?\"}[1h])) / (sum (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",le=\"+Inf\"}[1h])) > 0)",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_sync_backlog_oldest_on_phone_age_seconds_bucket_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 105,
+        "title": "Installation-hours with phone audio waiting over 1 h / 6 h"
+      },
+      "pointer": "/panels/50/targets/1/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "1 - sum (increase(omi_client_sync_backlog_oldest_awaiting_server_age_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",le=~\"21600([.]0+)?\"}[1h])) / (sum (increase(omi_client_sync_backlog_oldest_awaiting_server_age_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",le=\"+Inf\"}[1h])) > 0)",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_sync_backlog_oldest_awaiting_server_age_seconds_bucket_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 105,
+        "title": "Installation-hours with phone audio waiting over 1 h / 6 h"
+      },
+      "pointer": "/panels/50/targets/2/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.95, sum by (le) (increase(omi_client_sync_backlog_on_device_audio_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_sync_backlog_on_device_audio_seconds_bucket_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 106,
+        "title": "Audio waiting per stage, p95 (installation-hours)"
+      },
+      "pointer": "/panels/51/targets/0/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.95, sum by (le) (increase(omi_client_sync_backlog_on_phone_audio_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_sync_backlog_on_phone_audio_seconds_bucket_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 106,
+        "title": "Audio waiting per stage, p95 (installation-hours)"
+      },
+      "pointer": "/panels/51/targets/1/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.95, sum by (le) (increase(omi_client_sync_backlog_awaiting_server_audio_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_sync_backlog_awaiting_server_audio_seconds_bucket_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 106,
+        "title": "Audio waiting per stage, p95 (installation-hours)"
+      },
+      "pointer": "/panels/51/targets/2/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.95, sum by (le) (increase(omi_client_sync_backlog_oldest_awaiting_server_age_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_sync_backlog_oldest_awaiting_server_age_seconds_bucket_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 106,
+        "title": "Audio waiting per stage, p95 (installation-hours)"
+      },
+      "pointer": "/panels/51/targets/3/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum by (platform, build_channel) (increase(omi_client_events_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",event=\"Sync Backlog Snapshot\"}[1h]))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_events_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 107,
+        "title": "Reporting installation-hours by platform and channel"
+      },
+      "pointer": "/panels/52/targets/0/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "(1 - sum by (platform, build_band) (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_by_build_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",le=~\"21600([.]0+)?\"}[1h])) / (sum by (platform, build_band) (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_by_build_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",le=\"+Inf\"}[1h])) > 0)) and on (platform, build_band) (sum by (platform, build_band) (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_by_build_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])) >= 20)",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_sync_backlog_oldest_on_phone_age_seconds_by_build_bucket_total",
+        "omi_client_sync_backlog_oldest_on_phone_age_seconds_by_build_count_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 108,
+        "title": "Phone audio over 6 h by build (installation-hours, \u2265 20 reporting)"
+      },
+      "pointer": "/panels/53/targets/0/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.5, sum by (le, cohort) (increase(omi_client_pendant_ring_net_drain_packets_per_second_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_pendant_ring_net_drain_packets_per_second_bucket_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 109,
+        "title": "Pendant ring drain: fix vs holdout (ring firmware 3.0.20+)"
+      },
+      "pointer": "/panels/54/targets/0/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.5, sum by (le, cohort) (increase(omi_client_pendant_ring_fg_backlog_drain_packets_per_second_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_pendant_ring_fg_backlog_drain_packets_per_second_bucket_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 109,
+        "title": "Pendant ring drain: fix vs holdout (ring firmware 3.0.20+)"
+      },
+      "pointer": "/panels/54/targets/1/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "1000 * sum by (cohort, event) (increase(omi_client_labeled_events_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",event=~\"Pendant Ring (Dropped Increased|Full Observed|Transfer Abandoned|Unread Hidden)\"}[1h])) / on (cohort) group_left () (sum by (cohort) (increase(omi_client_labeled_events_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",event=\"Pendant Ring Snapshot\"}[1h])) > 0)",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_labeled_events_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 110,
+        "title": "Pendant ring events per 1,000 reporting ring-hours"
+      },
+      "pointer": "/panels/55/targets/0/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "100 * sum(increase(omi_live_session_transcript_outcome_total{job=\"backend-listen-metrics\",outcome=\"transcribed\"}[$__rate_interval])) / clamp_min(sum(increase(omi_live_session_transcript_outcome_total{job=\"backend-listen-metrics\",outcome=~\"transcribed|no_transcript\"}[$__rate_interval])), 1)",
       "file": "dashboards/gke/backend-listen.json",
       "issues": [
@@ -4950,7 +5191,7 @@
   ],
   "counts": {
     "explicit_bridge": 42,
-    "query_consumers": 334
+    "query_consumers": 349
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

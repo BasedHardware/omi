@@ -15,9 +15,23 @@ def schema(registry):
         )
 
     count = dict(type='integer', minimum=0, maximum=1_000_000)
+    label_sets = registry.get('label_sets', {})
+    labeled_events = registry.get('labeled_events', {})
+
+    def labels(names):
+        # Closed enums only; a labeled item must carry exactly its declared labels.
+        return {'labels': obj({name: {'enum': label_sets[name]} for name in names})} if names else {}
+
     counter = dict(
         oneOf=[
-            obj({'event': {'const': event}, 'outcome': {'enum': outcomes}, 'count': count})
+            obj(
+                {
+                    'event': {'const': event},
+                    'outcome': {'enum': outcomes},
+                    'count': count,
+                    **labels(labeled_events.get(event, {}).get('labels', [])),
+                }
+            )
             for event, outcomes in registry['events'].items()
         ]
     )
@@ -33,6 +47,7 @@ def schema(registry):
                         minItems=len(spec['buckets']),
                         maxItems=len(spec['buckets']),
                     ),
+                    **labels(spec.get('labels', [])),
                 }
             )
             for name, spec in registry['histograms'].items()
@@ -81,7 +96,8 @@ def main():
     registry = json.loads((ROOT / 'fleet_registry.json').read_text())
     if args.inventory:
         expected = inventory_client_events(args.inventory.read_text()) - set(registry['server_observed_events'])
-        if expected != set(registry['events']):
+        # Fleet-native events (SCA-4753) have no PostHog inventory row to match.
+        if expected != set(registry['events']) - set(registry.get('fleet_native_events', [])):
             raise SystemExit('fleet registry differs from inventory client events')
     rendered = json.dumps(schema(registry), indent=2) + '\n'
     target = ROOT / 'fleet_schema.json'

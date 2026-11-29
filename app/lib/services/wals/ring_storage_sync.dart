@@ -1,3 +1,4 @@
+import 'package:omi/services/telemetry/pendant_ring_observer.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'dart:async';
 import 'package:omi/services/wals/ring_custody_diagnostics.dart';
@@ -581,6 +582,8 @@ class RingStorageSyncImpl implements RingStorageSync {
     _isSyncing = true;
     if (independentDiscovery) listener.onWalUpdated();
     DebugLogManager.logInfo('RingStorageSync: Starting sync');
+    PendantRingObserver.instance.transferStarted();
+    var passCompleted = false;
 
     final resp = SyncLocalFilesResponse(newConversationIds: [], updatedConversationIds: []);
 
@@ -603,6 +606,7 @@ class RingStorageSyncImpl implements RingStorageSync {
         wal.deviceDownloadFraction = null;
         listener.onWalUpdated();
       }
+      passCompleted = !_isCancelled && wals.every((w) => w.status == WalStatus.synced);
     } catch (e, st) {
       Logger.debug('RingStorageSync.syncAll: error: $e');
       DebugLogManager.logError(e, st, 'RingStorageSync failed', {
@@ -612,6 +616,7 @@ class RingStorageSyncImpl implements RingStorageSync {
       });
     } finally {
       _isSyncing = false;
+      PendantRingObserver.instance.transferFinished(completed: passCompleted);
       if (independentDiscovery) listener.onWalUpdated();
       for (final w in _wals) {
         w.deviceDownloadFraction = null;

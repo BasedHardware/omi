@@ -254,6 +254,30 @@
     ],
     "Notification Delivery Skipped": [
       "observed"
+    ],
+    "Sync Backlog Snapshot": [
+      "observed"
+    ],
+    "Pendant Ring Snapshot": [
+      "observed"
+    ],
+    "Pendant Ring Dropped Increased": [
+      "observed"
+    ],
+    "Pendant Ring Full Observed": [
+      "observed"
+    ],
+    "Pendant Ring Transfer Started": [
+      "observed"
+    ],
+    "Pendant Ring Transfer Abandoned": [
+      "observed"
+    ],
+    "Pendant Ring Transfer Completed": [
+      "observed"
+    ],
+    "Pendant Ring Unread Hidden": [
+      "observed"
     ]
   },
   "server_observed_events": [
@@ -345,6 +369,263 @@
         600,
         "+Inf"
       ]
+    },
+    "sync_backlog_on_device_audio_seconds": {
+      "event": "Sync Backlog Snapshot",
+      "buckets": [
+        0,
+        300,
+        3600,
+        10800,
+        21600,
+        86400,
+        259200,
+        604800,
+        "+Inf"
+      ],
+      "platforms": [
+        "ios",
+        "android"
+      ]
+    },
+    "sync_backlog_on_phone_audio_seconds": {
+      "event": "Sync Backlog Snapshot",
+      "buckets": [
+        0,
+        300,
+        3600,
+        10800,
+        21600,
+        86400,
+        259200,
+        604800,
+        "+Inf"
+      ],
+      "platforms": [
+        "ios",
+        "android"
+      ],
+      "build_rollup": [
+        3600,
+        21600
+      ]
+    },
+    "sync_backlog_awaiting_server_audio_seconds": {
+      "event": "Sync Backlog Snapshot",
+      "buckets": [
+        0,
+        300,
+        3600,
+        10800,
+        21600,
+        86400,
+        259200,
+        604800,
+        "+Inf"
+      ],
+      "platforms": [
+        "ios",
+        "android"
+      ]
+    },
+    "sync_backlog_oldest_on_phone_age_seconds": {
+      "event": "Sync Backlog Snapshot",
+      "buckets": [
+        0,
+        300,
+        3600,
+        10800,
+        21600,
+        86400,
+        259200,
+        604800,
+        "+Inf"
+      ],
+      "platforms": [
+        "ios",
+        "android"
+      ],
+      "build_rollup": [
+        3600,
+        21600
+      ]
+    },
+    "sync_backlog_oldest_awaiting_server_age_seconds": {
+      "event": "Sync Backlog Snapshot",
+      "buckets": [
+        0,
+        300,
+        3600,
+        10800,
+        21600,
+        86400,
+        259200,
+        604800,
+        "+Inf"
+      ],
+      "platforms": [
+        "ios",
+        "android"
+      ]
+    },
+    "pendant_ring_fill_ratio": {
+      "event": "Pendant Ring Snapshot",
+      "buckets": [
+        0,
+        0.1,
+        0.5,
+        0.9,
+        1,
+        "+Inf"
+      ],
+      "platforms": [
+        "ios",
+        "android"
+      ],
+      "labels": [
+        "cohort"
+      ]
+    },
+    "pendant_ring_read_share_ratio": {
+      "event": "Pendant Ring Snapshot",
+      "buckets": [
+        0,
+        0.25,
+        0.5,
+        0.9,
+        0.99,
+        "+Inf"
+      ],
+      "platforms": [
+        "ios",
+        "android"
+      ],
+      "labels": [
+        "cohort"
+      ]
+    },
+    "pendant_ring_net_drain_packets_per_second": {
+      "event": "Pendant Ring Snapshot",
+      "buckets": [
+        0,
+        10,
+        30,
+        60,
+        "+Inf"
+      ],
+      "platforms": [
+        "ios",
+        "android"
+      ],
+      "labels": [
+        "cohort"
+      ]
+    },
+    "pendant_ring_fg_backlog_drain_packets_per_second": {
+      "event": "Pendant Ring Snapshot",
+      "buckets": [
+        0,
+        10,
+        30,
+        60,
+        "+Inf"
+      ],
+      "platforms": [
+        "ios",
+        "android"
+      ],
+      "labels": [
+        "cohort"
+      ]
     }
+  },
+  "fleet_native_events": [
+    "Sync Backlog Snapshot",
+    "Pendant Ring Snapshot",
+    "Pendant Ring Dropped Increased",
+    "Pendant Ring Full Observed",
+    "Pendant Ring Transfer Started",
+    "Pendant Ring Transfer Abandoned",
+    "Pendant Ring Transfer Completed",
+    "Pendant Ring Unread Hidden"
+  ],
+  "label_sets": {
+    "cohort": [
+      "on_ge_3_0_20",
+      "holdout_ge_3_0_20",
+      "other"
+    ]
+  },
+  "labeled_events": {
+    "Pendant Ring Snapshot": {
+      "labels": [
+        "cohort"
+      ],
+      "platforms": [
+        "ios",
+        "android"
+      ]
+    },
+    "Pendant Ring Dropped Increased": {
+      "labels": [
+        "cohort"
+      ],
+      "platforms": [
+        "ios",
+        "android"
+      ]
+    },
+    "Pendant Ring Full Observed": {
+      "labels": [
+        "cohort"
+      ],
+      "platforms": [
+        "ios",
+        "android"
+      ]
+    },
+    "Pendant Ring Transfer Started": {
+      "labels": [
+        "cohort"
+      ],
+      "platforms": [
+        "ios",
+        "android"
+      ]
+    },
+    "Pendant Ring Transfer Abandoned": {
+      "labels": [
+        "cohort"
+      ],
+      "platforms": [
+        "ios",
+        "android"
+      ]
+    },
+    "Pendant Ring Transfer Completed": {
+      "labels": [
+        "cohort"
+      ],
+      "platforms": [
+        "ios",
+        "android"
+      ]
+    },
+    "Pendant Ring Unread Hidden": {
+      "labels": [
+        "cohort"
+      ],
+      "platforms": [
+        "ios",
+        "android"
+      ]
+    }
+  },
+  "release_builds": {
+    "floors": {
+      "ios": 1620,
+      "android": 1500
+    },
+    "max_exact": 8
   }
 }

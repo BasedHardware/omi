@@ -12,6 +12,7 @@ from redis.exceptions import ConnectionError
 
 from config.fleet_telemetry import FleetValidationError, MAX_BYTES, ROOT, max_series, registry, validate_summary
 from routers import fleet_telemetry as route
+from utils import product_metrics
 from utils.observability import fleet
 from utils.other.endpoints import get_current_user_uid
 from utils.other import endpoints
@@ -51,7 +52,7 @@ def client(monkeypatch):
 
 def test_cardinality_and_generated_contract():
     assert json.loads((ROOT / 'fleet_schema.json').read_text()) == schema(registry())
-    assert max_series() == 3842
+    assert max_series() == 4942
     assert max_series() < 5000
     assert not set(registry()['server_observed_events']) & set(registry()['events'])
 
@@ -224,18 +225,150 @@ def test_fleet_auth_preserves_security_without_registration_or_recovery(monkeypa
         hooks[name].assert_not_called()
 
 
+def _labels(names):
+    return {'labels': {name: registry()['label_sets'][name][0] for name in names}} if names else {}
+
+
 def test_maximum_registered_summary_is_accepted(client):
     payload = summary()
+    labeled = registry()['labeled_events']
     payload['counters'] = [
-        {'event': event, 'outcome': outcome, 'count': 1}
+        {'event': event, 'outcome': outcome, 'count': 1, **_labels(labeled.get(event, {}).get('labels', []))}
         for event, outcomes in registry()['events'].items()
         for outcome in outcomes
     ]
     payload['histograms'] = [
-        {'name': name, 'buckets': [{'le': edge, 'count': 1} for edge in spec['buckets']]}
+        {
+            'name': name,
+            'buckets': [{'le': edge, 'count': 1} for edge in spec['buckets']],
+            **_labels(spec.get('labels', [])),
+        }
         for name, spec in registry()['histograms'].items()
     ]
     assert len(json.dumps(payload)) < MAX_BYTES
     response = client.post('/v1/telemetry/fleet', json=payload)
     assert response.status_code == 200
     assert response.json()['clamped'] is False
+
+
+# --- SCA-4753 fleet offline-sync backlog and pendant ring families ---------
+
+
+def backlog_summary(platform='ios'):
+    payload = summary()
+    payload['platform'] = platform
+    payload['counters'] = [
+        {'event': 'Sync Backlog Snapshot', 'outcome': 'observed', 'count': 1},
+        {
+            'event': 'Pendant Ring Snapshot',
+            'outcome': 'observed',
+            'count': 1,
+            'labels': {'cohort': 'holdout_ge_3_0_20'},
+        },
+    ]
+    edges = registry()['histograms']['sync_backlog_oldest_on_phone_age_seconds']['buckets']
+    # One installation-hour whose oldest phone audio is between 6 h and 24 h old.
+    payload['histograms'] = [
+        {
+            'name': 'sync_backlog_oldest_on_phone_age_seconds',
+            'buckets': [{'le': edge, 'count': int(edge == '+Inf' or edge >= 86400)} for edge in edges],
+        },
+        {
+            'name': 'pendant_ring_fill_ratio',
+            'buckets': [
+                {'le': edge, 'count': 1} for edge in registry()['histograms']['pendant_ring_fill_ratio']['buckets']
+            ],
+            'labels': {'cohort': 'holdout_ge_3_0_20'},
+        },
+    ]
+    return payload
+
+
+def test_backlog_families_are_mobile_only_with_closed_labels():
+    validate_summary(backlog_summary())
+    validate_summary(backlog_summary('android'))
+    for change in (
+        lambda p: p.update(platform='macos'),
+        lambda p: p['histograms'][1].pop('labels'),
+        lambda p: p['histograms'][1].update(labels={'cohort': 'user-1234'}),
+        lambda p: p['histograms'][1].update(labels={'cohort': 'other', 'fw': '3.0.20'}),
+        lambda p: p['histograms'][0].update(labels={'cohort': 'other'}),
+        lambda p: p['counters'][1].pop('labels'),
+        lambda p: p['counters'][1].update(labels={'cohort': 'raw'}),
+        lambda p: p['counters'][0].update(labels={'cohort': 'other'}),
+    ):
+        payload = backlog_summary()
+        change(payload)
+        with pytest.raises(FleetValidationError, match='invalid_schema'):
+            validate_summary(payload)
+
+
+def test_labeled_registry_shares_one_label_set_and_native_events_exist():
+    spec = registry()
+    labeled = spec['labeled_events']
+    assert {tuple(item['labels']) for item in labeled.values()} == {('cohort',)}
+    assert set(spec['fleet_native_events']) <= set(spec['events'])
+    for name, item in spec['histograms'].items():
+        for edge in item.get('build_rollup', []):
+            assert edge in item['buckets'], name
+
+
+def test_rollup_by_build_and_cohort_labels_reach_prometheus(client, monkeypatch):
+    monkeypatch.setattr(fleet, 'HISTOGRAMS', fleet.FleetHistograms())
+    monkeypatch.setattr(product_metrics, '_release_builds', set())
+    headers = {'x-app-build': '1637', 'x-app-version': '1.0.580', 'x-app-platform': 'ios'}
+    for _ in range(2):
+        assert client.post('/v1/telemetry/fleet', json=backlog_summary(), headers=headers).status_code == 200
+    samples = {
+        (sample.name, tuple(sorted(sample.labels.items()))): sample.value
+        for family in fleet.HISTOGRAMS.collect()
+        for sample in family.samples
+    }
+    rollup = 'omi_client_sync_backlog_oldest_on_phone_age_seconds_by_build_bucket_total'
+    for le, expected in (('3600', 0), ('21600', 0), ('+Inf', 2)):
+        key = (rollup, (('build_band', '1637'), ('le', le), ('platform', 'ios')))
+        assert samples[key] == expected
+    cohort = 'omi_client_labeled_events_total'
+    key = (
+        cohort,
+        (
+            ('build_channel', 'stable'),
+            ('cohort', 'holdout_ge_3_0_20'),
+            ('event', 'Pendant Ring Snapshot'),
+            ('outcome', 'observed'),
+            ('platform', 'ios'),
+        ),
+    )
+    assert samples[key] == 2
+    fill = 'omi_client_pendant_ring_fill_ratio_count_total'
+    assert samples[(fill, (('build_channel', 'stable'), ('cohort', 'holdout_ge_3_0_20'), ('platform', 'ios')))] == 2
+    rendered = repr(samples)
+    assert '1.0.580' not in rendered and 'test-user-never-a-label' not in rendered
+    assert not any(name.endswith('_created') for name, _ in samples)
+
+
+def test_release_build_band_floors_cap_and_unknowns(monkeypatch):
+    monkeypatch.setattr(product_metrics, '_release_builds', set())
+    floors = {'ios': 1620, 'android': 1500}
+
+    def band(headers, platform='ios'):
+        return product_metrics.release_build_band(headers, platform, floors=floors, max_exact=2)
+
+    assert band({'x-app-build': '1637'}) == '1637'
+    assert band({'x-app-version': '1.0.573+1500'}, 'android') == '1500'
+    assert band({'x-app-build': '1650'}) == 'other'
+    assert band({'x-app-build': '1637'}) == '1637'
+    assert band({'x-app-build': '1597'}) == 'older'
+    assert band({'x-app-version': '1.0.573'}, 'android') == 'unknown'
+    assert band({'x-app-build': '1637'}, 'macos') == 'unknown'
+    assert band(None) == 'unknown'
+
+
+def test_backend_scrape_budget_covers_the_phase1_families():
+    import yaml
+
+    sidecar = yaml.safe_load((ROOT.parent / 'deploy' / 'cloud_run_gmp_sidecar.yaml').read_text())
+    limits = sidecar['spec']['limits']
+    # Backend peaked at 14,397 post-relabel samples per instance on 2026-11-28
+    # before these families; over the limit GMP drops the instance's whole scrape.
+    assert limits['samples'] - 14_397 >= max_series() - 3842

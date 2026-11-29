@@ -15,6 +15,7 @@ import 'package:omi/services/wals/periodic_recording_sync.dart';
 import 'package:omi/services/wals/ring_storage_sync.dart';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 
 import 'package:omi/app_globals.dart';
 import 'package:omi/backend/http/shared.dart';
@@ -25,6 +26,8 @@ import 'package:omi/services/experiments/pendant_ring_drain_gate.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
+import 'package:omi/services/telemetry/fleet_backlog_telemetry.dart';
+import 'package:omi/services/telemetry/pendant_ring_observer.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/pages/conversations/recording_blocks.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
@@ -454,6 +457,8 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     _derived?.dispose();
     _derived = null;
     _isLoadingWals = false;
+    _fleetInventoryLoaded = false;
+    _phoneBacklogPresent = false;
     _syncState = const SyncState();
     _trackedServerJobWalIds.clear();
     _uploadedWalIdsAtSyncStart = {};
@@ -479,8 +484,38 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     }
   }
 
+  /// SCA-4753: the hourly fleet backlog snapshot reads the same pending rows as
+  /// the Sync details sheet, once the inventory has loaded.
+  bool _fleetInventoryLoaded = false;
+  bool _phoneBacklogPresent = false;
+  bool _fleetAttached = false;
+
+  void _attachFleetBacklogTelemetry() {
+    if (_fleetAttached) return;
+    _fleetAttached = true;
+    final ring = PendantRingObserver.instance;
+    ring.isReading = () => _deviceSyncs?.ring.isSyncing ?? false;
+    ring.foregroundWithPhoneBacklog =
+        () => _phoneBacklogPresent && WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    FleetBacklogTelemetry.instance.attach(_fleetBacklogInputs);
+  }
+
+  FleetBacklogInputs? _fleetBacklogInputs() {
+    if (_isDisposed || !_fleetInventoryLoaded || _isLoadingWals) return null;
+    final syncs = _deviceSyncs;
+    final ringBacklog = syncs != null && syncs.deviceUsesRing ? freshRingBacklog : null;
+    return FleetBacklogInputs(
+      pending: derivedWals.pendingWork,
+      // A ring pendant is known only from a fresh reading; a legacy one from its listed files.
+      pendantInventoryKnown: syncs != null && syncs.hasDevice && (!syncs.deviceUsesRing || ringBacklog != null),
+      ringOnDeviceSeconds: ringBacklog?.seconds,
+      drainCohort: syncs?.drainCohort,
+    );
+  }
+
   Future<void> _initializeProvider() async {
     final generation = _sessionGeneration;
+    if (_startBackgroundSync) _attachFleetBacklogTelemetry();
     try {
       await _refreshWals(generation);
       if (!_isCurrent(generation)) return;
@@ -823,6 +858,9 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       }
 
       _isLoadingWals = false;
+      _fleetInventoryLoaded = true;
+      _phoneBacklogPresent = SyncPipelineAmounts.fromPending(derivedWals.pendingWork).waitingOnPhoneSeconds > 0;
+      if (_fleetAttached) unawaited(FleetBacklogTelemetry.instance.maybeSend());
       _publishSyncedCompletions(generation);
       notifyListeners();
     } finally {
@@ -1700,6 +1738,12 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
         ..onManualRingWake = null;
     }
     _isDisposed = true;
+    if (_fleetAttached) {
+      FleetBacklogTelemetry.instance.detach();
+      PendantRingObserver.instance
+        ..isReading = null
+        ..foregroundWithPhoneBacklog = null;
+    }
     _sessionGeneration++;
     _admittedWorkGeneration = -1;
     unawaited(_keepAlive.releaseAll());

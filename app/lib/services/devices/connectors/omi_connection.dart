@@ -13,6 +13,7 @@ import 'package:omi/services/devices/transports/native_ble_transport.dart';
 import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/notifications.dart';
+import 'package:omi/services/telemetry/pendant_ring_observer.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/ring_custody_diagnostics.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
@@ -140,6 +141,7 @@ class OmiDeviceConnection extends DeviceConnection {
   }
 
   void _endCustodySession() {
+    PendantRingObserver.instance.noteDisconnected(device.id);
     final token = _custodyToken;
     _livePersistEnabled = false;
     _ringEffectiveCaps = 0;
@@ -236,6 +238,7 @@ class OmiDeviceConnection extends DeviceConnection {
             final info = RingProtocol.parseInfoNotification(value);
             if (info != null) {
               _lastRingInfo = info;
+              PendantRingObserver.instance.noteInfo(device.id, info);
               _noteInfoDropped(info);
               _custody.noteInfo(device.id, epoch, info);
               if (info.unreadPackets > 0) RecordingTransferCoordinator.instance.wakeRingFromBle(device.id);
@@ -750,7 +753,10 @@ class OmiDeviceConnection extends DeviceConnection {
   @override
   Future<RingInfo?> performGetRingInfo() async {
     final info = await _enqueueStorageCommand(() => _getRingInfoLocked());
-    if (info != null) _lastRingInfo = info;
+    if (info != null) {
+      _lastRingInfo = info;
+      PendantRingObserver.instance.noteInfo(device.id, info);
+    }
     return info;
   }
 
