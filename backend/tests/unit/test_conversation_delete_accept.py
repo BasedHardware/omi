@@ -487,6 +487,41 @@ def test_free_gate_keeps_the_synchronous_cascade(plane, cascade):
     assert plane.docs.get(f'{purge_jobs.COLLECTION}/{purge_jobs.job_id(UID, "c1")}')  # batch purge armed
 
 
+def test_failed_response_audio_purge_is_owed_to_the_runner_until_it_succeeds(plane, cascade, monkeypatch):
+    from database.account_deletion_operational_holds import StoragePrefixPurgeError
+
+    attempts = []
+
+    def purge_fails_once(uid, conversation_id, *, source_ids):
+        attempts.append(conversation_id)
+        if len(attempts) == 1:
+            raise StoragePrefixPurgeError('owner storage list failed in sync: backendError')
+
+    monkeypatch.setattr(conversations, 'delete_privacy_conversation_audio', purge_fails_once)
+    response = _accept_behind_peer(cascade)
+    assert response.status_code == 204 and response.headers['X-Omi-Delete-Outcome'] == 'tombstoned'
+    assert _conversation_path('c1') not in plane.docs
+    # The row is gone; the audio the failed purge left behind is owed, not only logged.
+    assert _erasure(plane, 'c1') is not None
+    tombstone = _tombstone(plane, 'c1')
+    assert tombstone['erasure_armed'] is True and 'legal_hold_deferred' not in tombstone
+
+    outcomes, _ = _drain_erasures(plane, cascade, passes=1)
+    assert outcomes == ['erased'] and _erasure(plane, 'c1') is None
+    assert attempts == ['c1', 'c1']
+
+
+def test_failed_response_audio_purge_without_dispatch_only_logs(plane, cascade, monkeypatch):
+    from database.account_deletion_operational_holds import StoragePrefixPurgeError
+
+    monkeypatch.setattr(
+        conversations, 'delete_privacy_conversation_audio', MagicMock(side_effect=StoragePrefixPurgeError('x'))
+    )
+    monkeypatch.setattr(conversations, 'accepts_conversation_deletes', lambda: False)
+    assert _accept_behind_peer(cascade).status_code == 204
+    assert _erasure(plane, 'c1') is None  # dev/local: nothing would ever dispatch it
+
+
 @pytest.mark.parametrize('accepted', [False, True], ids=['response-cleanup', 'accepted-eraser'])
 @pytest.mark.parametrize('canonical_enabled', [True, False], ids=['canonical', 'prefix-only'])
 def test_delete_holds_one_audio_gate_through_every_blob_delete(

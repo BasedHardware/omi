@@ -2199,6 +2199,9 @@ def _delete_privacy_audio_after_response(uid: str, conversation_id: str, *, sour
             'blocked' if isinstance(error, StoragePrefixPurgeBlocked) else 'failed',
             sanitize(error),
         )
+        if accepts_conversation_deletes():
+            # The row is already gone: owe the audio to the erasure runner, which retries with backoff.
+            conversation_tombstones.defer_audio_erasure(uid, conversation_id, source_ids=source_ids, held=False)
 
 
 def _delete_conversation_under_gate(
