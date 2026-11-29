@@ -5,6 +5,7 @@ import base64
 from datetime import datetime, timedelta, timezone
 import json
 import random
+import uuid
 import zlib
 
 import pytest
@@ -897,7 +898,7 @@ def scaled(monkeypatch, factor=10):
 
     for module, names in (
         (planner, ('TRANSCRIPT_BUDGET', 'MAIN_TRANSCRIPT_BUDGET')),
-        (size_check, ('FIELD_LIMIT', 'DOCUMENT_LIMIT')),
+        (size_check, ('FIELD_LIMIT', 'DOCUMENT_LIMIT', 'HARD_FIELD_LIMIT', 'HARD_DOCUMENT_LIMIT')),
         (
             storage,
             (
@@ -1058,6 +1059,64 @@ async def test_three_hour_dense_stretch_keeps_every_placement_main_keeps(monkeyp
     assert all(row['finished_at'] - row['started_at'] <= planner.CAP for row in rows)
     assert placements(rows) == placements(main)
     assert sum(value[1] is not None for value in placements(rows).values()) == 200
+
+
+def real_shaped_dinner(lines=702, first_unit=679, minutes=65):
+    """The owner's dinner shape: two batch units (679 + 23 lines), uuid segment ids, ~75 B per unit member and
+    ~227 B of compact timing record per line."""
+    rng = random.Random(702)
+    segments = dinner_segments(lines=lines, minutes=minutes)
+    job = 'final:batch:' + ''.join(rng.choice('0123456789abcdef') for _ in range(64))
+    for index, segment in enumerate(segments):
+        segment['id'] = str(uuid.UUID(int=rng.getrandbits(128)))
+        segment['provider_speaker'] = {
+            'provider': 'soniox',
+            'id': segment['speaker_id'],
+            'scope': f"{job}:{0 if index < first_unit else 1:04d}",
+            'timing_store': 'batch',
+        }
+    return segments
+
+
+def test_evidence_accounting_is_exact(monkeypatch):
+    """The planner's unit envelope bytes are the plaintext the storage encrypts, and its encrypted length exact."""
+    from utils.conversations import speaker_grouping_storage as storage
+    from utils.encryption import decrypt
+
+    monkeypatch.setattr(storage, 'MAX_SEGMENTS', 1)  # the timing fallback
+    segments = real_shaped_dinner(lines=60, first_unit=40)
+    lines = outline.stretches([recording(segments=segments)], NOW + timedelta(hours=2))[0]['lines']
+    tally = planner._Evidence()  # pyright: ignore[reportPrivateUsage]
+    costs = [planner._evidence_cost(line) for line in lines]  # pyright: ignore[reportPrivateUsage]
+    assert tally.admits_all(costs)
+    stored = deepcopy([line['segment'] for line in lines])
+    storage.protect_segments(stored, 'u')
+    sidecars = [s[storage.FIELD] for s in stored if storage.FIELD in s]
+    assert sorted(len(decrypt(s, 'u')) for s in sidecars) == sorted(unit for _, unit in tally.units.values())
+    assert sorted(map(len, sidecars)) == sorted(
+        planner._encrypted(u) for _, u in tally.units.values()
+    )  # pyright: ignore[reportPrivateUsage]
+    compact = sum(cost[3] for cost in costs)
+    assert tally.compact == compact and 215 <= compact / 60 <= 240
+    assert 70 <= (tally.units[costs[0][1]][1] - costs[0][4]) / 39 <= 80  # ~75 B per member, as in production
+
+
+@pytest.mark.asyncio
+async def test_real_shaped_dinner_is_one_row_with_main_placements(monkeypatch):
+    """Owner's 702-line dinner at a tenth (68 + 2 lines): its large unit fits 95% of the per-unit cap (70% would
+    cut it near line 61, as round 7 did at 609), so it is one row with main's per-line provenance."""
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
+    scaled(monkeypatch)
+    source = recording(segments=real_shaped_dinner(lines=70, first_unit=68), data_protection_level='enhanced')
+    groups = outline.stretches([source], NOW + timedelta(hours=2))
+    (row,) = await plan_rows(monkeypatch, groups, {'r': source})
+    main = await main_rows(monkeypatch, groups, {'r': source})
+    assert len(main) == 2 and len(row['transcript_segments']) == 70
+    assert placements([row]) == placements(main)
+    assert sum(value[1] is not None for value in placements([row]).values()) == 70
+    with monkeypatch.context() as old:
+        old.setattr(planner, 'EVIDENCE_SHARE', 0.7)
+        assert len(planner.windows(groups, [[entry()]])) == 2  # round 7's margin split it
 
 
 def test_two_hour_cap_still_applies(monkeypatch):

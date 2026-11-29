@@ -26,9 +26,9 @@ CAP = timedelta(hours=2)
 # row that would not store is planned with MAIN_TRANSCRIPT_BUDGET instead (v3/size_check).
 MAIN_TRANSCRIPT_BUDGET = 900 * 1024
 TRANSCRIPT_BUDGET = 2 * MAIN_TRANSCRIPT_BUDGET
-# A row also cuts before its speaker evidence passes this share of the storage's timing-fallback capacity, so a
-# longer row never drops speaker provenance a smaller one keeps.
-EVIDENCE_SHARE = 0.7
+# A row also cuts before its speaker evidence, counted exactly as the storage's timing fallback serializes it,
+# passes this share of each of the fallback's hard caps, so a longer row never drops provenance a smaller one keeps.
+EVIDENCE_SHARE = 0.95
 # Transient (``_v3_``): the stretch a window (and the row built from it) was planned in.
 STRETCH_FIELD = '_v3_stretch'
 logger = logging.getLogger(__name__)
@@ -51,8 +51,9 @@ def stretch_key(group):
 
 
 def _evidence_cost(line):
-    """(segment id, unit scope, compact record bytes, unit member bytes, unit header bytes) the timing fallback
-    stores for a line, from the same compact record it writes; None when the line has no timing-eligible evidence."""
+    """(segment id, unit scope, timing store, compact record bytes, envelope bytes) the timing fallback stores for
+    a line: the compact ``_timing_record`` the decoded total counts, and the unit envelope it serializes for the
+    line's unit when the line is that unit's first member; None when the line has no timing-eligible evidence."""
     segment = line['segment']
     sid = segment.get('id')
     if not isinstance(sid, str):
@@ -63,63 +64,80 @@ def _evidence_cost(line):
     if compact is None:
         return None
     provider = compact['values']['provider_speaker']
-    member = len(json.dumps({sid: {'id': provider['id'], 'provider': provider['provider']}}).encode())
-    unit = {
+    member = {sid: {'id': provider['id'], 'provider': provider['provider']}}
+    envelope = {
         'id': sid,
-        'timing_unit': {'scope': provider['scope'], 'timing_store': provider['timing_store'], 'segments': {}},
+        'timing_unit': {'scope': provider['scope'], 'timing_store': provider['timing_store'], 'segments': member},
     }
-    return sid, provider['scope'], len(json.dumps(compact).encode()), member, len(json.dumps(unit).encode())
+    return (
+        sid,
+        provider['scope'],
+        provider['timing_store'],
+        len(json.dumps(compact).encode()),
+        len(json.dumps(envelope).encode()),
+        # A later member adds its ``"sid": {...}`` entry and the ``, `` separator to the envelope.
+        len(json.dumps(member).encode()),
+    )
 
 
 def _encrypted(size):
-    return 4 * -(-(size + 28) // 3)  # utils.encryption: base64 of nonce, ciphertext and tag
+    return 4 * -(-(size + 28) // 3)  # utils.encryption: base64 of the 12-byte nonce, ciphertext and 16-byte tag
 
 
 class _Evidence:
-    """A window's speaker evidence against ``EVIDENCE_SHARE`` of each timing-fallback cap (append-only, monotone).
+    """A window's speaker evidence as ``_protect_timing_markers`` stores it, against ``EVIDENCE_SHARE`` of each of
+    its hard caps. Counts only grow as lines are appended, so cuts stay append-only.
 
-    The fallback binds a unit's labels by segment id, so a window also ends before a segment id it already holds.
+    Per unit: the serialized envelope (``MAX_BYTES``, encrypted ``MAX_ENCODED_BYTES``). In total: the compact
+    records (``MAX_TIMING_TOTAL_BYTES``), the envelopes (``MAX_TIMING_TOTAL_BYTES``) and their encryption
+    (``MAX_TIMING_TOTAL_ENCODED_BYTES``), and the unit count (``MAX_TIMING_UNITS``). A unit stamped with two timing
+    stores is dropped by the storage, and labels bind by segment id, so either also ends the window.
     """
 
     def __init__(self):
         storage = grouping_storage
-        self.total_cap = EVIDENCE_SHARE * storage.MAX_TIMING_TOTAL_BYTES
-        self.encoded_cap = EVIDENCE_SHARE * storage.MAX_TIMING_TOTAL_ENCODED_BYTES
-        self.unit_cap = EVIDENCE_SHARE * storage.MAX_BYTES
-        self.unit_encoded_cap = EVIDENCE_SHARE * storage.MAX_ENCODED_BYTES
-        self.units_cap = EVIDENCE_SHARE * storage.MAX_TIMING_UNITS
+        share = EVIDENCE_SHARE
+        self.unit_cap, self.unit_encoded_cap = share * storage.MAX_BYTES, share * storage.MAX_ENCODED_BYTES
+        self.total_cap = share * storage.MAX_TIMING_TOTAL_BYTES
+        self.encoded_cap = share * storage.MAX_TIMING_TOTAL_ENCODED_BYTES
+        self.units_cap = share * storage.MAX_TIMING_UNITS
         self.compact = self.payload = self.encoded = 0
-        self.units = {}
+        self.units = {}  # scope -> (timing store, envelope bytes)
         self.ids = set()
+
+    def _grown(self, cost):
+        sid, scope, store, compact, envelope, member = cost
+        previous = self.units.get(scope)
+        return previous, (envelope if previous is None else previous[1] + member - 2 + 2)
 
     def admits(self, cost):
         if cost is None:
             return True
-        sid, scope, compact, member, header = cost
-        unit = self.units.get(scope, header) + member
-        new = scope not in self.units
-        encoded = self.encoded - (0 if new else _encrypted(self.units[scope])) + _encrypted(unit)
+        sid, scope, store, compact, envelope, member = cost
+        previous, unit = self._grown(cost)
+        before = 0 if previous is None else previous[1]
         return (
             sid not in self.ids
-            and self.compact + compact <= self.total_cap
+            and (previous is None or previous[0] == store)
             and unit <= self.unit_cap
             and _encrypted(unit) <= self.unit_encoded_cap
-            and self.payload + unit - self.units.get(scope, 0) <= self.total_cap
-            and encoded <= self.encoded_cap
-            and len(self.units) + new <= self.units_cap
+            and self.compact + compact <= self.total_cap
+            and self.payload - before + unit <= self.total_cap
+            and self.encoded - (0 if previous is None else _encrypted(before)) + _encrypted(unit) <= self.encoded_cap
+            and len(self.units) + (previous is None) <= self.units_cap
         )
 
     def add(self, cost):
         if cost is None:
             return
-        sid, scope, compact, member, header = cost
+        sid, scope, store, compact, envelope, member = cost
+        previous, unit = self._grown(cost)
+        before = 0 if previous is None else previous[1]
         self.ids.add(sid)
-        previous = self.units.get(scope)
-        unit = (header if previous is None else previous) + member
         self.compact += compact
-        self.payload += unit - (previous or 0)
-        self.encoded += _encrypted(unit) - (0 if previous is None else _encrypted(previous))
-        self.units[scope] = unit
+        self.payload += unit - before
+        self.encoded += _encrypted(unit) - (0 if previous is None else _encrypted(before))
+        self.units[scope] = (store, unit)
 
     def admits_all(self, costs):
         for cost in costs:
@@ -127,6 +145,36 @@ class _Evidence:
                 return False
             self.add(cost)
         return True
+
+
+def present_in(old_segments):
+    """The append dedupe of a retained row: whether a segment (timed from the row's start) is already in it."""
+    keys = {(s.get('id'), s.get('start'), s.get('end')) for s in old_segments}
+    # A line the batch final pass split is still present: by its id and span, or by its pieces' joined text.
+    whole_lines = unsplit_lines(old_segments)
+    keys.update((line['id'], line['start'], line['end']) for line in whole_lines)
+    comparable = old_segments + whole_lines
+
+    def already_present(segment):
+        if (segment.get('id'), segment.get('start'), segment.get('end')) in keys:
+            return True
+        text = ' '.join(segment.get('text', '').casefold().split())
+        # Same words are a duplicate only when they overlap the stored line in time; a speaker
+        # repeating a sentence a few seconds later is new speech.
+        return any(
+            segment['start'] <= old.get('end', old['start']) + 2
+            and segment.get('end', segment['start']) >= old['start'] - 2
+            and (
+                text == ' '.join(old.get('text', '').casefold().split())
+                or (
+                    len(text.split()) >= 6
+                    and SequenceMatcher(None, text, ' '.join(old.get('text', '').casefold().split())).ratio() >= 0.92
+                )
+            )
+            for old in comparable
+        )
+
+    return already_present
 
 
 def word_count(lines):
@@ -603,32 +651,7 @@ def build(uid, window, recordings, existing=None, *, allocated=None, manual_end_
         # Finished copies own user edits and mixed-source merge speech. Append
         # new recorded lines rather than rebuilding away those edits/windows.
         old_segments = deepcopy(existing.get('transcript_segments') or [])
-        keys = {(s.get('id'), s.get('start'), s.get('end')) for s in old_segments}
-        # A line the batch final pass split is still present: by its id and span, or by its pieces' joined text.
-        whole_lines = unsplit_lines(old_segments)
-        keys.update((line['id'], line['start'], line['end']) for line in whole_lines)
-        comparable = old_segments + whole_lines
-
-        def already_present(segment):
-            if (segment.get('id'), segment.get('start'), segment.get('end')) in keys:
-                return True
-            text = ' '.join(segment.get('text', '').casefold().split())
-            # Same words are a duplicate only when they overlap the stored line in time; a speaker
-            # repeating a sentence a few seconds later is new speech.
-            return any(
-                segment['start'] <= old.get('end', old['start']) + 2
-                and segment.get('end', segment['start']) >= old['start'] - 2
-                and (
-                    text == ' '.join(old.get('text', '').casefold().split())
-                    or (
-                        len(text.split()) >= 6
-                        and SequenceMatcher(None, text, ' '.join(old.get('text', '').casefold().split())).ratio()
-                        >= 0.92
-                    )
-                )
-                for old in comparable
-            )
-
+        already_present = present_in(old_segments)
         segments = old_segments + [s for s in segments if not already_present(s)]
         segments.sort(key=lambda s: s['start'])
         previous_pieces = existing.get('recording_pieces') or []

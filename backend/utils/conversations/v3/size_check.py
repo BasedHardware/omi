@@ -2,51 +2,69 @@
 
 The planner cuts on an estimate (``planner.TRANSCRIPT_BUDGET``) that over-counts ordinary speech several times,
 plus a speaker-evidence budget. Near-incompressible text can still store larger than the estimate implies, so
-``_plan_projection`` checks every row it built: a stretch with a row over ``FIELD_LIMIT`` or ``DOCUMENT_LIMIT``
-(or one that fails to encode) is planned again with ``planner.MAIN_TRANSCRIPT_BUDGET``. That fallback never
-shrinks a published row: a stored row spanning one of its cuts is planned as locked at its stored extent
-(``pinned``, main's locked-run rule), and the cut lands after it. A row that passes carries its encoding
-(``CHECKED_ENCODING``) and ``commit_projection`` writes exactly those bytes on every attempt.
+``_plan_projection`` checks every row it built: a stretch with a planned (not locked) row over ``FIELD_LIMIT`` or
+``DOCUMENT_LIMIT``, or one that fails to encode, is planned again with ``planner.MAIN_TRANSCRIPT_BUDGET``. That
+fallback never shrinks a published row: a stored row spanning one of its cuts is planned as locked at its stored
+extent (``pinned``, main's locked-run rule), and the cut lands after it. Every row that fits Firestore's hard
+limits (``HARD_FIELD_LIMIT``, ``HARD_DOCUMENT_LIMIT``, with the stamp the commit adds) carries its final encoding
+(``CHECKED_ENCODING``), and ``commit_projection`` writes exactly those bytes on every attempt.
 """
 
 import logging
 
+from datetime import datetime, timezone
+
 from database.conversations_v3_row_codec import CHECKED_ENCODING, encode_row
+from utils.conversations import terminal_settled
 from utils.conversations.v3 import planner
 from utils.firestore_document_size import estimate_firestore_document_bytes
 
 logger = logging.getLogger(__name__)
 
-# Below Firestore's 1,048,487-byte property and 1 MiB document, with room for what the commit stamps afterwards.
+# A planned row past these is planned again with main's budget (headroom for later late speech).
 FIELD_LIMIT = 768 * 1024
 DOCUMENT_LIMIT = 900 * 1024
+# Firestore's hard limits: a 1,048,487-byte property and a 1 MiB document.
+HARD_FIELD_LIMIT = 1_048_487
+HARD_DOCUMENT_LIMIT = 1024 * 1024
 # Planning passes per reconcile: published-row locks and fallback stretches only grow, so this bounds both.
 ATTEMPTS = 4
 
 
 def sizes(uid, row, prior):
-    """(encoded document, ``transcript_segments`` bytes, document bytes) of ``row`` under the commit codec."""
+    """(encoded document, ``transcript_segments`` bytes, document bytes) of ``row`` as the commit writes it: the
+    commit codec, plus the settle stamp ``commit_projection`` adds to a row it moves onto completed."""
     encoded = encode_row(uid, row, prior, allow_offload=False)
     field = estimate_firestore_document_bytes({'transcript_segments': encoded.get('transcript_segments')}, None)
-    return encoded, field, estimate_firestore_document_bytes(encoded, f"users/{uid}/conversations/{row['id']}")
+    staged = terminal_settled.stamp(prior or {}, dict(encoded), now=datetime.now(timezone.utc), enabled=True)
+    return encoded, field, estimate_firestore_document_bytes(staged, f"users/{uid}/conversations/{row['id']}")
 
 
 def fits(field, document):
     return 0 <= field <= FIELD_LIMIT and 0 <= document <= DOCUMENT_LIMIT
 
 
+def storable(field, document):
+    return 0 <= field <= HARD_FIELD_LIMIT and 0 <= document <= HARD_DOCUMENT_LIMIT
+
+
 def check(uid, rows, existing):
-    """Stretch keys with a row that would not store; every row that stores gets its checked encoding."""
+    """Stretch keys to plan again with main's budget: those with a planned row (not a locked one, which keeps
+    main's append) past the soft limits or failing to encode. Every row within the hard limits gets its encoding."""
     over = set()
     for row in rows:
         row.pop(CHECKED_ENCODING, None)
         if row.get('deleted'):
             continue
+        prior = existing.get(row['id'])
         try:
-            encoded, field, document = sizes(uid, row, existing.get(row['id']))
+            encoded, field, document = sizes(uid, row, prior)
         except Exception:
             encoded, field, document = None, -1, -1
-        if encoded is None or not fits(field, document):
+        if encoded is not None and storable(field, document):
+            row[CHECKED_ENCODING] = encoded
+        locked = prior is not None and not planner.is_unlocked(prior)
+        if not locked and (encoded is None or not fits(field, document)):
             logger.info(
                 'event=v3_transcript_size_check outcome=fallback field_bytes=%d doc_bytes=%d',
                 max(field, 0),
@@ -54,8 +72,6 @@ def check(uid, rows, existing):
             )
             if row.get(planner.STRETCH_FIELD) is not None:
                 over.add(row[planner.STRETCH_FIELD])
-            continue
-        row[CHECKED_ENCODING] = encoded
     return over
 
 

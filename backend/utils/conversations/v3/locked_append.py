@@ -1,10 +1,13 @@
-"""Late speech into a locked row: a continuation row takes it when the grown row would not store.
+"""Late speech into a locked row: only when the grown row could not be stored at all does new speech move.
 
-A locked row owns late lines through its claims, containment or an owner End's reach, and main appends them
-with no size check, so a large late recording can push the row past Firestore's limits and park the pass.
-Here the grown row is encoded with the commit codec first. Over ``size_check``'s limits the
-locked row keeps exactly the lines it published (and their claims), and the late lines go to a new
-continuation row that owns only them. A late append that fits is written exactly as main writes it.
+A locked row owns late lines through its claims, containment or an owner End's reach, and main appends them.
+That append is kept for every row Firestore can store. Only when the grown row, encoded with the commit codec
+and with the stamps the commit adds, would pass Firestore's hard limits (``size_check.HARD_FIELD_LIMIT``,
+``size_check.HARD_DOCUMENT_LIMIT``) does the locked row keep exactly what it published (its transcript and
+claims), and the genuinely new speech go to continuation rows. "New" is decided by the same append dedupe the
+row's own build uses (``planner.present_in``: ids, revised ids and overlapping equivalent text). Continuations
+are cut by main's estimate budget, so each one stores, and carry no title or sections of their own. A probe that
+fails leaves main's normal path.
 """
 
 import logging
@@ -14,47 +17,62 @@ from utils.conversations.v3 import planner, size_check
 
 logger = logging.getLogger(__name__)
 
-# Transient (``_v3_``): a window of late lines split off a locked row; it never time-matches a prior.
+# Transient (``_v3_``): a window of new late lines split off a locked row; it never time-matches a prior.
 CONTINUATION_FIELD = '_v3_late_continuation'
 
 
 def split(window, prior):
-    """(lines ``prior`` published, late lines) of a window planned onto locked ``prior``."""
-    keys = planner._segment_keys(prior)  # pyright: ignore[reportPrivateUsage]
+    """(lines ``prior`` already holds, genuinely new lines) of a window planned onto locked ``prior``."""
+    present = planner.present_in(prior.get('transcript_segments') or [])
+    origin = prior['started_at']
     held, late = [], []
     for line in window['lines']:
-        (held if planner._holds_line(prior, line, keys) else late).append(line)  # pyright: ignore[reportPrivateUsage]
+        segment = {
+            **line['segment'],
+            'start': (line['start'] - origin).total_seconds(),
+            'end': (line['end'] - origin).total_seconds(),
+        }
+        (held if present(segment) else late).append(line)
     return held, late
 
 
 def overflows(uid, row, prior):
-    """Whether ``row`` (locked ``prior`` with late lines) encodes past the limits; a failed encode counts as over."""
+    """Whether the grown locked ``row`` would pass Firestore's hard limits as the commit writes it.
+
+    A failed probe is not an overflow: the row takes main's normal path.
+    """
     try:
         with speaker_grouping_storage.quiet():
             _, field, document = size_check.sizes(uid, row, prior)
     except Exception:
-        field = document = -1
-    if size_check.fits(field, document):
         return False
-    logger.info(
-        'event=v3_locked_late_append outcome=continuation field_bytes=%d doc_bytes=%d',
-        max(field, 0),
-        max(document, 0),
-    )
+    if size_check.storable(field, document):
+        return False
+    logger.info('event=v3_locked_late_append outcome=continuation field_bytes=%d doc_bytes=%d', field, document)
     return True
 
 
-def continuation(window, late):
-    """A finished window of only the late lines, planned as a new row."""
-    result = {
-        **window,
-        'lines': late,
-        'finished': True,
-        'manual_end': False,
-        'native_manual_end': False,
-        '_held_provisional': False,
-        '_defer_lock': False,
-        CONTINUATION_FIELD: True,
-    }
-    result.pop('existing_id', None)
+def continuations(window, late):
+    """Finished windows of only the new lines, cut by main's estimate budget, with no title of their own."""
+    parts = planner._capped(  # pyright: ignore[reportPrivateUsage]
+        late, size_cap=True, budget=planner.MAIN_TRANSCRIPT_BUDGET
+    )
+    result = []
+    for part in parts:
+        continuation = {
+            **window,
+            'lines': part,
+            'title': '',
+            'line': '',
+            'sections': [],
+            'people': [],
+            'finished': True,
+            'manual_end': False,
+            'native_manual_end': False,
+            '_held_provisional': False,
+            '_defer_lock': False,
+            CONTINUATION_FIELD: True,
+        }
+        continuation.pop('existing_id', None)
+        result.append(continuation)
     return result

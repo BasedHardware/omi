@@ -13,16 +13,19 @@ live phase, with main's append-only cutting machinery.
 locks", ownership and locked runs. Only where a size cut lands changes:
 
 - the estimate budget is `TRANSCRIPT_BUDGET = 2 x 900 KiB`;
-- a part also ends before its speaker evidence passes 70% of each timing-fallback cap of
-  `speaker_grouping_storage` (computed per line from the compact record it writes: total 183,500 B decoded and
-  275,251 B encoded, 45,875 B decoded / 68,812 B encoded per batch unit, 716 units), or before a segment id it
-  already holds (the fallback binds labels by id). A row therefore never drops speaker provenance main's smaller
-  rows keep.
+- a part also ends before its speaker evidence, counted exactly as `speaker_grouping_storage`'s timing fallback
+  serializes it (each unit's envelope, the compact-record total, their exact encrypted lengths), passes 95% of
+  each hard cap: 62,259 B per unit envelope (93,388 B encrypted), 249,036 B decoded in total, 373,555 B encoded
+  in total, 972 units; or before a segment id it already holds, or a unit stamped with a second timing store.
+  A row therefore never drops speaker provenance main's smaller rows keep.
 
 Every row is then encoded with the commit codec (`v3/size_check`). A stretch with a row over 768 KiB field or
 900 KiB document is planned with main's 900 KiB budget; a published row that fallback would cut is planned as
-locked at its stored extent first. Rows are written as exactly the checked bytes. Separately, for every locked
-row (`v3/locked_append`), late lines that would grow it past those limits go to a continuation row.
+locked at its stored extent first. Every row within Firestore's hard limits is written as exactly its checked
+bytes. Separately, for every locked row (`v3/locked_append`), late speech appends exactly as on main unless the
+grown row would pass Firestore's hard limits (1,048,487 B property, 1 MiB document, with the commit's stamp);
+only then does the genuinely new speech (the row's own append dedupe) go to continuation rows cut by main's
+budget, while the locked row and its claims stay unchanged. A failed probe takes main's path.
 
 Logs: `event=v3_transcript_size_cap_split` and `event=v3_transcript_evidence_cap_split` (cuts),
 `event=v3_transcript_size_check outcome=fallback|replan`, `event=v3_locked_late_append outcome=continuation`.

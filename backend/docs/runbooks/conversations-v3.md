@@ -256,11 +256,12 @@ before its estimated encoded `transcript_segments` (enhanced encryption included
 900 KiB, below Firestore's 1,048,487-byte per-field limit. Splits use the duration cap's
 continuation path; only unpublished windows split, and locked rows keep their boundaries.
 The estimate over-counts ordinary speech several times, so its budget is 2 x 900 KiB, and a part also ends
-before its speaker evidence passes 70% of the speaker storage's timing-fallback caps (or a segment id it already
-holds), logged as `event=v3_transcript_evidence_cap_split`. Every row is sized with the commit codec before it is
+before its speaker evidence, counted exactly as the speaker storage's timing fallback writes it, passes 95% of
+that fallback's hard caps (or a segment id it already holds), logged as `event=v3_transcript_evidence_cap_split`. Every row is sized with the commit codec before it is
 written; a stretch with a row over 768 KiB field or 900 KiB document is planned with main's 900 KiB budget
-(`event=v3_transcript_size_check`), never shrinking a published row. A locked row whose late speech would pass
-those limits keeps its lines; the late speech goes to a continuation row (`event=v3_locked_late_append`).
+(`event=v3_transcript_size_check`), never shrinking a published row. A locked row appends late speech as on main
+unless the grown row would pass Firestore's hard limits; then only the new speech goes to continuation rows
+(`event=v3_locked_late_append`).
 Count `event=v3_transcript_size_cap_split` log lines to see splits. A commit Firestore still
 rejects for size (whole document or one property) parks the owner as `document_too_large`
 instead of retrying. To roll back, set `CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP=off` on builder

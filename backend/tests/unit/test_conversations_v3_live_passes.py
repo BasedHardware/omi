@@ -1068,6 +1068,8 @@ def scaled_budgets(monkeypatch, factor=10):
     monkeypatch.setattr(planner, 'MAIN_TRANSCRIPT_BUDGET', planner.MAIN_TRANSCRIPT_BUDGET // factor)
     monkeypatch.setattr(size_check, 'FIELD_LIMIT', size_check.FIELD_LIMIT // factor)
     monkeypatch.setattr(size_check, 'DOCUMENT_LIMIT', size_check.DOCUMENT_LIMIT // factor)
+    monkeypatch.setattr(size_check, 'HARD_FIELD_LIMIT', size_check.HARD_FIELD_LIMIT // factor)
+    monkeypatch.setattr(size_check, 'HARD_DOCUMENT_LIMIT', size_check.HARD_DOCUMENT_LIMIT // factor)
     return size_check
 
 
@@ -1233,32 +1235,11 @@ async def test_near_incompressible_speech_commits_under_the_limits(strict, monke
     assert all(field <= 1048487 // 20 and document <= 1024 * 1024 // 20 for field, document in written)
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize('size', ['overflow', 'small'])
-async def test_late_speech_into_a_locked_card_never_overflows_it(strict, monkeypatch, size):
-    """Round-5 review: late speech that would push an End-locked card past the limits goes to a continuation row
-    (the card and its claims unchanged); a small late append lands in the card exactly as on main."""
-    from tests.unit.test_conversations_v3_engine import dinner_segments
-    from utils.conversations.v3 import locked_append
-
-    scaled_budgets(monkeypatch)
-    size_guard(monkeypatch, factor=10)
-    first = dinner_segments(lines=70, minutes=30)
-    last = T0 + timedelta(seconds=first[-1]['end'])
-    put_recording(strict, first, status='completed', landed=last)
-    assert await reconcile_at(strict, monkeypatch, last + timedelta(minutes=10)) == 'committed'
-    (card,) = derived(strict)
-    assert len(card['transcript_segments']) == 70  # main would have cut it near line 48
-    end = last + timedelta(seconds=280)
-    strict.rows[path(card['id'])].update({service.planner.CUT_FIELD: end, 'manual_end': True})
-    claims = deepcopy(strict.rows[path('r')]['claims'])
-    stored = deepcopy(strict.rows[path(card['id'])]['transcript_segments'])
-
-    rng = random.Random(5)
-    count, words = (30, 120) if size == 'overflow' else (2, 4)
-    late = [
+def late_recording(rid, at, count, words, seed):
+    rng = random.Random(seed)
+    lines = [
         {
-            'id': f'late-{i}',
+            'id': f'{rid}-{i}',
             'text': ' '.join(base64.b64encode(rng.randbytes(15)).decode() for _ in range(words)),
             'start': 5.0 + 8 * i,
             'end': 5.0 + 8 * i + 6,
@@ -1266,33 +1247,86 @@ async def test_late_speech_into_a_locked_card_never_overflows_it(strict, monkeyp
         }
         for i in range(count)
     ]
-    strict.rows[path('r2')] = {
-        'id': 'r2',
+    return lines, {
+        'id': rid,
         'recording': True,
         'source': 'omi',
         'status': 'completed',
-        'started_at': last + timedelta(seconds=1),
-        'finished_at': last + timedelta(seconds=1 + late[-1]['end']),
+        'started_at': at,
+        'finished_at': at + timedelta(seconds=lines[-1]['end']),
         'data_protection_level': 'standard',
-        'transcript_segments': late,
+        'transcript_segments': lines,
         'v3_pending': True,
-        'v3_pending_since': last + timedelta(minutes=20),
-        'v3_speech_landed_at': last + timedelta(minutes=20),
+        'v3_pending_since': at + timedelta(minutes=20),
+        'v3_speech_landed_at': at + timedelta(minutes=20),
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', ['small', 'storable', 'overflow', 'all_ids_revised', 'last_id_revised', 'two_sources'])
+async def test_late_speech_into_a_locked_card(strict, monkeypatch, case):
+    """Round-5/6 reviews, at a tenth with the real commit codec. A 70-line card locks at an owner End 280 s after its
+    last word, then late speech lands after the last word and before that End.
+    - small / storable: the card appends it exactly as main, even past the soft limits (below the hard ones);
+    - overflow: past Firestore's hard limits only the new speech moves, to continuations each of which stores; the
+      card's transcript and claims are unchanged; with routing disabled the pass parks, as on main;
+    - all_ids_revised / last_id_revised: the card's source is re-issued under new ids with the same words and
+      timing; the append dedupe still holds those lines, so no line is duplicated and no turn reissued;
+    - two_sources: two late recordings, each storable, together too large: continuations are partitioned."""
+    from database import conversations as real
+    from tests.unit.test_conversations_v3_engine import dinner_segments
+    from utils.conversations.v3 import locked_append
+
+    monkeypatch.setattr(store.conversations, '_prepare_conversation_for_write', real._prepare_conversation_for_write)
+    size_check = scaled_budgets(monkeypatch)
+    written = size_guard(monkeypatch, factor=10)
+    first = dinner_segments(lines=70, minutes=30)
+    last = T0 + timedelta(seconds=first[-1]['end'])
+    put_recording(strict, first, status='completed', landed=last)
+    assert await reconcile_at(strict, monkeypatch, last + timedelta(minutes=10)) == 'committed'
+    (card,) = derived(strict)
+    assert len(card['transcript_segments']) == 70  # main would have cut it near line 48
+    strict.rows[path(card['id'])].update({service.planner.CUT_FIELD: last + timedelta(seconds=280), 'manual_end': True})
+    claims = deepcopy(strict.rows[path('r')]['claims'])
+    stored = deepcopy(strict.rows[path(card['id'])]['transcript_segments'])
+    if case in ('all_ids_revised', 'last_id_revised'):
+        source = strict.rows[path('r')]['transcript_segments']
+        for segment in source if case == 'all_ids_revised' else source[-1:]:
+            segment['id'] = f"revised-{segment['id']}"
+        strict.rows[path('r')]['v3_pending'] = True
+    shape = {'small': (2, 4), 'storable': (17, 120)}.get(case, (30, 120))
+    late = []
+    for index in range(2 if case == 'two_sources' else 1):
+        lines, row = late_recording(f'late{index}', last + timedelta(seconds=1 + 2 * index), *shape, seed=index)
+        strict.rows[path(row['id'])] = row
+        late.extend(lines)
+    written.clear()
     assert await reconcile_at(strict, monkeypatch, last + timedelta(minutes=30)) == 'committed'
     rows = derived(strict)
     kept = next(row for row in rows if row['id'] == card['id'])
+    others = [row for row in rows if row['id'] != card['id']]
     assert all(claim in strict.rows[path('r')]['claims'] for claim in claims)
-    if size == 'small':
-        assert len(rows) == 1 and len(kept['transcript_segments']) == 72
+    assert all(f <= size_check.HARD_FIELD_LIMIT and d <= size_check.HARD_DOCUMENT_LIMIT for f, d in written)
+    if case in ('small', 'storable'):
+        assert not others and kept['transcript_segments'] != stored
+        if case == 'storable':
+            assert max(f for f, _ in written) > size_check.FIELD_LIMIT  # past the soft limit, main's append
         return
     assert kept['transcript_segments'] == stored  # the locked card is unchanged
-    (continuation,) = [row for row in rows if row['id'] != card['id']]
-    assert [s['id'] for s in continuation['transcript_segments']] == [s['id'] for s in late]
-    assert {claim['conversation_id'] for claim in strict.rows[path('r2')]['claims']} == {continuation['id']}
-    # Without the routing the grown card is past the limits and the pass parks, as on main.
-    strict.rows[path('r2')].update(v3_pending=True, claims=[])
-    strict.rows.pop(path(continuation['id']))
-    monkeypatch.setattr(locked_append, 'overflows', lambda *args: False)
-    monkeypatch.setattr(service.size_check, 'check', lambda *args: set())
-    assert await reconcile_at(strict, monkeypatch, last + timedelta(minutes=40)) == 'blocked'
+    published = [s['id'] for row in others for s in row['transcript_segments']]
+    assert sorted(published) == sorted(s['id'] for s in late)  # only the new speech, each line once
+    assert len(others) >= (2 if case == 'two_sources' else 1)
+    late_claims = {
+        c['conversation_id']
+        for rid in ('late0', 'late1')
+        for c in (strict.rows.get(path(rid)) or {}).get('claims') or []
+    }
+    assert late_claims == {row['id'] for row in others}
+    if case == 'overflow':
+        # Without the routing the grown card is past the limits and the pass parks, as on main.
+        for rid in ('late0',):
+            strict.rows[path(rid)].update(v3_pending=True, claims=[])
+        for row in others:
+            strict.rows.pop(path(row['id']))
+        monkeypatch.setattr(locked_append, 'overflows', lambda *args: False)
+        assert await reconcile_at(strict, monkeypatch, last + timedelta(minutes=40)) == 'blocked'

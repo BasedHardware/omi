@@ -872,11 +872,13 @@ async def _plan_projection(
                 manual_end_home_visible=manual_end_home_visible_enabled(),
             )
             if prior and not planner.is_unlocked(prior) and not prior.get('deleted') and not revoked_native:
-                # Late speech a locked row would grow past the storage limits goes to a continuation row; the
-                # locked row keeps its published lines and claims (v3/locked_append).
+                # A locked row that late speech would grow past Firestore's hard limits keeps what it published;
+                # the new speech goes to continuation rows (v3/locked_append). Any storable row appends as main.
                 held, late = locked_append.split(window, prior)
-                if held and late and await run_blocking(db_executor, locked_append.overflows, uid, row, prior):
-                    windows.append(locked_append.continuation(window, late))
+                if late and await run_blocking(db_executor, locked_append.overflows, uid, row, prior):
+                    windows.extend(locked_append.continuations(window, late))
+                    if not held:
+                        continue  # unwritten, the stored row and its claims stay exactly as they are
                     window = {**window, 'lines': held}
                     row = planner.build(
                         uid,
