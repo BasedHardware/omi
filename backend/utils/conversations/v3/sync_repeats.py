@@ -69,6 +69,9 @@ def covers(segment: Mapping[str, Any]) -> bool:
 # left out of the transcript.
 HIDDEN = '_sync_repeat_hidden'
 _SPENT = '_sync_repeat_spent'
+# Lines of one sync recording this close together are read as one stream: a copy that splits a sentence into short
+# lines repeats it as a whole (``word_pieces`` joins one stream's pieces across the same pause).
+STREAM_GAP = timedelta(seconds=3)
 
 
 def _timed_phrases(start: datetime, end: datetime, tokens: list[str]) -> list[tuple[tuple[str, ...], float]]:
@@ -157,6 +160,66 @@ def _match(nearby: list[Cover], phrase: tuple[str, ...], at: float, taken: set, 
     return best
 
 
+def _streams(lines: list[dict]) -> list[list[dict]]:
+    """Sync lines in recorded order, grouped into runs of one recording with pauses of at most ``STREAM_GAP``."""
+    streams: list[list[dict]] = []
+    last: dict[tuple[str, bool], list[dict]] = {}
+    for line in lines:
+        key = (line.get('conversation_id', ''), bool(line.get(_SPENT)))
+        stream = last.get(key)
+        if stream is not None and stream is streams[-1] and line['start'] - stream[-1]['end'] <= STREAM_GAP:
+            stream.append(line)
+        else:
+            stream = [line]
+            streams.append(stream)
+            last[key] = stream
+    return streams
+
+
+def _repeated(stream, nearby, sizes, quiet):
+    """Per word of ``stream`` (its lines' words in order): whether it is part of a repeat; spends what it repeats."""
+    words = [(index, match) for index, line in enumerate(stream) for match in _WORD.finditer(line['text'])]
+    tokens = [match.group().lower() for _, match in words]
+    times = []
+    for line in stream:
+        count = len(_tokens(line['text']))
+        origin, span = line['start'].timestamp(), (line['end'] - line['start']).total_seconds()
+        times.extend(origin + span / count * (i + 0.5) for i in range(count))
+    taken: set = set()
+    matched: list[tuple[int, Cover, tuple[str, ...], int]] = []
+    aligned: list[Optional[tuple[int, int]]] = [None] * len(tokens)  # the covering word each word repeats
+    follows = None
+    for position in range(len(tokens) - 2 if nearby else 0):
+        phrase = tuple(tokens[position : position + 3])
+        found = _match(nearby, phrase, times[position], taken, follows)
+        follows = None
+        if found is None:
+            continue
+        cover, slot = found
+        taken.add((id(cover), phrase, slot))
+        matched.append((position, cover, phrase, slot))
+        start = cover.phrases[phrase][slot][1]
+        follows = (cover.order, start + 1)  # a phrase lies inside one covering line
+        for offset in range(3):
+            if aligned[position + offset] is None:
+                aligned[position + offset] = (cover.order, start + offset)
+    # A repeat is a chain of words that follow one another in the covering lines too.
+    repeated = [False] * len(tokens)
+    begin = 0
+    for index in range(1, len(tokens) + 1):
+        previous = aligned[index - 1]
+        current = aligned[index] if index < len(tokens) else None
+        if previous is not None and current is not None and _after(previous, sizes) == current:
+            continue
+        if previous is not None and index - begin >= MIN_REPEAT_WORDS:
+            repeated[begin:index] = [True] * (index - begin)
+        begin = index
+    for position, cover, phrase, slot in matched:
+        if quiet or all(repeated[position : position + 3]):
+            cover.phrases[phrase][slot][0] = None  # spent: this occurrence is accounted for
+    return words, repeated
+
+
 def hide(
     lines: list[dict], covering: Iterable[Cover], *, spent: Iterable[dict] = (), report: Optional[dict] = None
 ) -> list[dict]:
@@ -165,10 +228,11 @@ def hide(
 
     ``lines`` are ``outline.stretches`` lines (recorded ``start``/``end``, ``text``, ``segment``). ``covering``
     are the non-sync lines the projection keeps, and the ones it hides for a deleted span (a deleted live line
-    does not bring its sync copy back). ``spent`` are sync lines the projection already hides (an exact
-    duplicate, a deleted span): in time order with ``lines``, they use up every phrase they match, however short,
-    and are not returned, so a later genuine repeat is not taken for their copy. ``report`` counts ``hidden`` and
-    ``trimmed`` lines.
+    does not bring its sync copy back). Consecutive lines of one sync recording are matched as one stream
+    (``STREAM_GAP``), so a copy split into short lines still repeats the sentence it splits. ``spent`` are sync
+    lines the projection already hides (an exact duplicate, a deleted span): in time order with ``lines``, they use
+    up every phrase they match, however short, and are not returned, so a later genuine repeat is not taken for
+    their copy. ``report`` counts ``hidden`` and ``trimmed`` lines.
     """
     covering = sorted(covering, key=lambda c: c.start)
     if not covering or not any(is_sync(line['segment']) for line in lines):
@@ -178,56 +242,25 @@ def hide(
     sizes = [cover.size for cover in covering]
     starts = [c.start for c in covering]
     longest = max(c.end - c.start for c in covering)
-    quiet_lines: list[dict[str, Any]] = [{**line, 'conversation_id': '', _SPENT: True} for line in spent]
-    pending: list[dict[str, Any]] = [*lines, *quiet_lines]
-    out: list[dict] = []
-    for line in sorted(pending, key=lambda l: (l['start'], l['conversation_id'])):
-        quiet = line.get(_SPENT, False)
-        if not is_sync(line['segment']):
-            out.append(line)
-            continue
-        words = list(_WORD.finditer(line['text']))
-        tokens = [match.group().lower() for match in words]
-        nearby = _nearby(covering, starts, longest, line) if len(tokens) >= 3 else []
-        taken: set = set()
-        matched: list[tuple[int, Cover, tuple[str, ...], int]] = []
-        aligned: list[Optional[tuple[int, int]]] = [None] * len(tokens)  # the covering word each word repeats
-        follows = None
-        for position, (phrase, at) in enumerate(_timed_phrases(line['start'], line['end'], tokens) if nearby else ()):
-            found = _match(nearby, phrase, at, taken, follows)
-            follows = None
-            if found is None:
-                continue
-            cover, slot = found
-            taken.add((id(cover), phrase, slot))
-            matched.append((position, cover, phrase, slot))
-            start = cover.phrases[phrase][slot][1]
-            follows = (cover.order, start + 1)  # a phrase lies inside one covering line
-            for offset in range(3):
-                if aligned[position + offset] is None:
-                    aligned[position + offset] = (cover.order, start + offset)
-        # A repeat is a chain of words that follow one another in the covering lines too.
-        repeated = [False] * len(tokens)
-        begin = 0
-        for index in range(1, len(tokens) + 1):
-            previous = aligned[index - 1]
-            current = aligned[index] if index < len(tokens) else None
-            if previous is not None and current is not None and _after(previous, sizes) == current:
-                continue
-            if previous is not None and index - begin >= MIN_REPEAT_WORDS:
-                repeated[begin:index] = [True] * (index - begin)
-            begin = index
-        for position, cover, phrase, slot in matched:
-            if quiet or all(repeated[position : position + 3]):
-                cover.phrases[phrase][slot][0] = None  # spent: this occurrence is accounted for
+    pending: list[dict[str, Any]] = [*lines, *({**line, _SPENT: True} for line in spent)]
+    pending.sort(key=lambda l: (l['start'], l.get('conversation_id', '')))
+    shown: dict[int, dict] = {}
+    for stream in _streams([line for line in pending if is_sync(line['segment'])]):
+        quiet = bool(stream[0].get(_SPENT))
+        span = {'start': stream[0]['start'], 'end': max(line['end'] for line in stream)}
+        nearby = _nearby(covering, starts, longest, span)
+        words, repeated = _repeated(stream, nearby, sizes, quiet)
         if quiet:
             continue
-        if not any(repeated):
-            out.append(line)
-            continue
-        kept = [run for run in _runs(repeated, False) if run[1] - run[0] >= MIN_KEPT_WORDS]
-        if report is not None:
-            key = 'trimmed' if kept else 'hidden'
-            report[key] = report.get(key, 0) + 1
-        out.append(_trimmed(line, words, kept) if kept else {**line, HIDDEN: True})
-    return out
+        for index, line in enumerate(stream):
+            mine = [position for position, (owner, _) in enumerate(words) if owner == index]
+            flags = [repeated[position] for position in mine]
+            if not any(flags):
+                continue
+            kept = [run for run in _runs(flags, False) if run[1] - run[0] >= MIN_KEPT_WORDS]
+            if report is not None:
+                key = 'trimmed' if kept else 'hidden'
+                report[key] = report.get(key, 0) + 1
+            own = [match for owner, match in words if owner == index]
+            shown[id(line)] = _trimmed(line, own, kept) if kept else {**line, HIDDEN: True}
+    return [shown.get(id(line), line) for line in pending if not line.get(_SPENT)]

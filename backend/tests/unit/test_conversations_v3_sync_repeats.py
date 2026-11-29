@@ -364,3 +364,21 @@ def test_a_fully_hidden_copy_still_gives_the_conversation_its_audio():
     assert [(c['start'], c['end']) for c in built['_v3_claims']['copy']] == [
         (T0 + timedelta(seconds=2.4), T0 + timedelta(seconds=6.3))
     ]
+
+
+def test_a_copy_split_into_short_lines_repeats_the_whole_sentence():
+    """Codex review: sync splits the live sentence into two four-word lines. Read as one stream they repeat it
+    (both hide and spend it), so the sentence said again later, heard only by the copy, stays."""
+    rows = (
+        live((0.0, 4.0, 'Please call Alice tomorrow. We need her approval.')),
+        copy(
+            (0.1, 2.1, 'Please call Alice tomorrow.'),
+            (2.1, 4.1, 'We need her approval.'),
+            (7.0, 11.0, 'Please call Alice tomorrow. We need her approval.'),
+        ),
+    )
+    assert shown(*rows) == [
+        ('live', 'Please call Alice tomorrow. We need her approval.'),
+        ('copy', 'Please call Alice tomorrow. We need her approval.'),
+    ]
+    assert [line['start'] for line in projected_lines(*rows) if line['conversation_id'] == 'copy' and not line.get(sync_repeats.HIDDEN)] == [T0 + timedelta(seconds=7.0)]  # fmt: skip

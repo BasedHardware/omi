@@ -302,7 +302,9 @@ def stretches(
                 if abs((start - o_start).total_seconds()) <= 20
             ):
                 if dedupe_sync_repeats and sync_repeats.is_sync(segment):
-                    spent.append({'start': start, 'end': end, 'text': text, 'segment': segment})
+                    spent.append(
+                        {'start': start, 'end': end, 'text': text, 'segment': segment, 'conversation_id': row['id']}
+                    )
                 continue
             seen.append((normalized, start, end, row['id']))
             # Only a line this rule kept covers: a live line dropped as another recording's duplicate must
@@ -311,7 +313,9 @@ def stretches(
                 covering.append(sync_repeats.Cover(start, end, text))
             if any(start < utc(span['end']) and end > utc(span['start']) for span in row.get('deleted_spans') or []):
                 if dedupe_sync_repeats and sync_repeats.is_sync(segment):
-                    spent.append({'start': start, 'end': end, 'text': text, 'segment': segment})
+                    spent.append(
+                        {'start': start, 'end': end, 'text': text, 'segment': segment, 'conversation_id': row['id']}
+                    )
                 continue
             speaker = (
                 'ME'

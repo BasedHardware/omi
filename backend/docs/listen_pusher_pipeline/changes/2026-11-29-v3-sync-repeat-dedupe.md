@@ -24,8 +24,9 @@ called from `outline.stretches` (every builder, backfill and re-derive pass):
   only against the same phrase at most 10 s away (word times spread evenly over each line's span).
 - A repeat is a run of six or more of the line's words that continues word by word through the other lines
   (running on from the end of one line into the start of the next). Phrases from two unrelated sentences never
-  join into one. What is left is kept when it is a run of three or more words (speech only the copy heard); a
-  cut-off word or two at a line break goes with the repeat.
+  join into one. Consecutive lines of one sync recording (pauses of at most 3 s) are read as one stream, so a copy
+  that splits a sentence into short lines still repeats it. What is left of a line is kept when it is a run of
+  three or more words (speech only the copy heard); a cut-off word or two at a line break goes with the repeat.
 - Each phrase occurrence of another line accounts for one repeat, nearest first and in time order. Sync lines
   the projection already hides (an exact duplicate, a deleted span) spend every phrase they match, however short.
   So a sentence said again after the live stream dropped stays.
