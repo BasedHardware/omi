@@ -72,10 +72,11 @@ class FleetHistograms(Collector):
 
 
 BASE_DIMENSIONS = ('platform', 'build_channel')
+BACKLOG_DIMENSIONS = (*BASE_DIMENSIONS, 'build_band')
 RING_DIMENSIONS = (*BASE_DIMENSIONS, 'drain_cohort', 'fw_band')
 HISTOGRAMS = FleetHistograms(BASE_DIMENSIONS, lambda name: registry()['histograms'][name]['buckets'])
 BACKLOG = FleetHistograms(
-    (*BASE_DIMENSIONS, 'build_band'),
+    BACKLOG_DIMENSIONS,
     lambda name: registry()['sync_backlog']['amounts'][name.removeprefix('sync_backlog_')],
 )
 RING = FleetHistograms(
@@ -84,6 +85,11 @@ RING = FleetHistograms(
 )
 for collector in (HISTOGRAMS, BACKLOG, RING):
     REGISTRY.register(collector)
+BACKLOG_SNAPSHOTS = Counter(
+    'omi_client_sync_backlog_snapshots_total',
+    'Accepted client sync backlog snapshots.',
+    BACKLOG_DIMENSIONS,
+)
 RING_PASSES = Counter(
     'omi_client_pendant_ring_transfer_pass_total',
     'Ring transfer passes reported by clients.',
@@ -110,8 +116,9 @@ def record_summary(payload, headers=None):
 def record_sync_backlog(snapshot: dict[str, Any], platform: str, channel: str, headers) -> None:
     spec = registry()['sync_backlog']
     build = extract_app_build(headers, build_allowlist=frozenset(spec['builds']))
+    backlog_labels = (platform, channel, build)
     for key in spec['amounts'].keys() & snapshot.keys():
-        BACKLOG.observe('sync_backlog_' + key, (platform, channel, build), snapshot[key])
+        BACKLOG.observe('sync_backlog_' + key, backlog_labels, snapshot[key])
     ring = snapshot.get('ring')
     if ring is not None:
         labels = (platform, channel, ring['drain_cohort'], ring['fw_band'])
@@ -119,6 +126,7 @@ def record_sync_backlog(snapshot: dict[str, Any], platform: str, channel: str, h
             RING.observe('pendant_ring_' + key, labels, ring[key])
         for outcome, count in ring.get('passes', {}).items():
             RING_PASSES.labels(*labels, outcome).inc(count)
+    BACKLOG_SNAPSHOTS.labels(*backlog_labels).inc()
 
 
 def record_upload(outcome, platform, channel):

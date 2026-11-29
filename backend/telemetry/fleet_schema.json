@@ -3217,10 +3217,7 @@
           "additionalProperties": false
         }
       },
-      "required": [
-        "on_phone_audio_seconds",
-        "awaiting_server_audio_seconds"
-      ],
+      "required": [],
       "additionalProperties": false,
       "dependentRequired": {
         "on_device_audio_seconds": [

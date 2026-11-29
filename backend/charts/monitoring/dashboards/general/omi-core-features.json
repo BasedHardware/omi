@@ -5876,7 +5876,7 @@
           "queryType": "promQL",
           "refId": "A",
           "promQLQuery": {
-            "expr": "sum by (platform, build_channel, build_band) (increase(omi_client_sync_backlog_on_phone_audio_seconds_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h]))",
+            "expr": "sum by (platform, build_channel, build_band) (increase(omi_client_sync_backlog_snapshots_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h]))",
             "projectName": "based-hardware",
             "step": "5m"
           },

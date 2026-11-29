@@ -62,10 +62,11 @@ def max_series() -> int:
     mobile_axes = len(snapshot['platforms']) * len(snapshot['build_channels'])
     build_bands = len(snapshot['builds']) + 2  # older and unknown
     amounts = mobile_axes * build_bands * sum(len(edges) + 1 for edges in snapshot['amounts'].values())
+    accepted = 2 * mobile_axes * build_bands  # total + created
     ring = snapshot['ring']
     ring_axes = mobile_axes * len(ring['drain_cohorts']) * len(ring['firmware_bands'])
     ring_samples = sum(len(edges) + 1 for edges in ring['observations'].values()) + 2 * len(ring['pass_outcomes'])
-    return events + histograms + uploads + 2 * len(REASONS) + amounts + ring_axes * ring_samples
+    return events + histograms + uploads + 2 * len(REASONS) + amounts + accepted + ring_axes * ring_samples
 
 
 def validate_summary(payload: Any, *, now: datetime | None = None) -> tuple[dict[str, Any], bool]:

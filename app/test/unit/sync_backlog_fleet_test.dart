@@ -50,6 +50,27 @@ void main() {
     });
   });
 
+  test('unknown durations omit stage totals without hiding a known upload age', () {
+    Wal pending(WalStatus status, int duration) => Wal(
+          timerStart: nowSeconds - 300,
+          uploadedAt: nowSeconds - 120,
+          seconds: duration,
+          codec: BleAudioCodec.opus,
+          storage: WalStorage.disk,
+          status: status,
+        );
+
+    expect(phoneBacklogSnapshot([pending(WalStatus.uploaded, -1), pending(WalStatus.uploaded, 30)], now), {
+      'on_phone_audio_seconds': 0,
+      'oldest_on_phone_age_seconds': 0,
+      'oldest_awaiting_server_age_seconds': 120,
+    });
+    expect(phoneBacklogSnapshot([pending(WalStatus.miss, -1), pending(WalStatus.miss, 30)], now), {
+      'awaiting_server_audio_seconds': 0,
+      'oldest_awaiting_server_age_seconds': 0,
+    });
+  });
+
   test('an installation reserves once through concurrent ticks, restart, and clock rollback', () async {
     final support = await Directory.systemTemp.createTemp('fleet_hour_test');
     addTearDown(() async => support.delete(recursive: true));

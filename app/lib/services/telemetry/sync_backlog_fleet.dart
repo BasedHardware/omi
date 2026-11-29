@@ -263,24 +263,24 @@ class FleetInstallationHour {
   }
 }
 
-/// Includes empty known inventories and only supplies ages when the oldest age
-/// can be determined. Awaiting-server means the phone still observes a job.
+/// Includes known-empty queues and omits totals or ages that cannot be determined.
+/// Awaiting-server means the phone still observes a job.
 @visibleForTesting
 Map<String, Object> phoneBacklogSnapshot(List<Wal> rows, DateTime now) {
   final seconds = now.millisecondsSinceEpoch ~/ 1000;
   final pending = rows.where(
     (wal) => !walIsOnDevice(wal) && wal.countsAsPendingWork(nowSeconds: seconds),
   );
-  var phone = 0, server = 0;
+  int? phone = 0, server = 0;
   int? oldestPhone = 0, oldestServer = 0;
   for (final wal in pending) {
-    final audio = wal.seconds < 0 ? 0 : wal.seconds;
+    final audio = wal.seconds;
     if (wal.status == WalStatus.uploaded) {
-      server += audio;
+      server = server == null || audio < 0 ? null : server + audio;
       oldestServer = _oldestAge(oldestServer, wal.uploadedAt, seconds);
     } else {
-      phone += audio;
-      final validClock = wal.clockRun == null && walTimerStartPlausible(wal.timerStart);
+      phone = phone == null || audio < 0 ? null : phone + audio;
+      final validClock = audio >= 0 && wal.clockRun == null && walTimerStartPlausible(wal.timerStart);
       oldestPhone = _oldestAge(
         oldestPhone,
         validClock ? wal.timerStart + audio : 0,
@@ -289,8 +289,8 @@ Map<String, Object> phoneBacklogSnapshot(List<Wal> rows, DateTime now) {
     }
   }
   return {
-    'on_phone_audio_seconds': phone,
-    'awaiting_server_audio_seconds': server,
+    if (phone != null) 'on_phone_audio_seconds': phone,
+    if (server != null) 'awaiting_server_audio_seconds': server,
     if (oldestPhone != null) 'oldest_on_phone_age_seconds': oldestPhone,
     if (oldestServer != null) 'oldest_awaiting_server_age_seconds': oldestServer,
   };

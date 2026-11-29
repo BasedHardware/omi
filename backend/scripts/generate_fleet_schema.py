@@ -88,7 +88,7 @@ def schema(registry):
                 'ring': {**obj(ring_fields), 'required': ['drain_cohort', 'fw_band', 'fill_ratio', 'full_observed']},
             }
         ),
-        'required': ['on_phone_audio_seconds', 'awaiting_server_audio_seconds'],
+        'required': [],
         'dependentRequired': {'on_device_audio_seconds': ['ring'], 'on_device_bytes': ['ring']},
     }
     result['allOf'].append(

@@ -51,7 +51,8 @@ def client(monkeypatch):
 
 def test_cardinality_and_generated_contract():
     assert json.loads((ROOT / 'fleet_schema.json').read_text()) == schema(registry())
-    assert max_series() == 8218
+    assert len(registry()['sync_backlog']['builds']) <= 6
+    assert max_series() == 7658
     assert max_series() < 10_000
     assert not set(registry()['server_observed_events']) & set(registry()['events'])
 
@@ -177,16 +178,17 @@ def backlog_summary():
 
 
 def test_fleet_snapshot_exports_one_observation_and_preserves_missing_ages(client):
-    response = client.post('/v1/telemetry/fleet', json=backlog_summary(), headers={'X-App-Build': '1520'})
+    response = client.post('/v1/telemetry/fleet', json=backlog_summary(), headers={'X-App-Build': '1650'})
     assert response.status_code == 200
     raw = generate_latest().decode()
-    band = 'build_band="1520",build_channel="stable"'
+    band = 'build_band="1650",build_channel="stable"'
     assert (
         f'omi_client_sync_backlog_oldest_awaiting_server_age_seconds_bucket_total{{{band},le="21600",platform="ios"}} 1.0'
         in raw
     )
     assert f'omi_client_sync_backlog_on_phone_audio_seconds_bucket_total{{{band},le="0",platform="ios"}} 1.0' in raw
     assert 'omi_client_sync_backlog_oldest_on_phone_age_seconds_' not in raw
+    assert f'omi_client_sync_backlog_snapshots_total{{{band},platform="ios"}} 1.0' in raw
     assert (
         'omi_client_pendant_ring_net_drain_packets_per_second_bucket_total{build_channel="stable",drain_cohort="holdout",fw_band="ge_3_0_20",le="0",platform="ios"} 1.0'
         in raw
@@ -195,6 +197,17 @@ def test_fleet_snapshot_exports_one_observation_and_preserves_missing_ages(clien
         'omi_client_pendant_ring_transfer_pass_total{build_channel="stable",drain_cohort="holdout",fw_band="ge_3_0_20",outcome="abandoned",platform="ios"} 1.0'
         in raw
     )
+
+
+def test_unknown_audio_still_counts_an_accepted_snapshot(client):
+    payload = {**backlog_summary(), 'platform': 'android', 'build_channel': 'beta', 'sync_backlog': {}}
+    response = client.post('/v1/telemetry/fleet', json=payload, headers={'X-App-Build': '1651'})
+    assert response.status_code == 200
+    raw = generate_latest().decode()
+    band = 'build_band="1651",build_channel="beta",platform="android"'
+    assert f'omi_client_sync_backlog_snapshots_total{{{band}}} 1.0' in raw
+    for metric in ('on_phone_audio_seconds', 'awaiting_server_audio_seconds'):
+        assert f'omi_client_sync_backlog_{metric}_count_total{{{band}}}' not in raw
 
 
 @pytest.mark.parametrize(

@@ -126,20 +126,22 @@ pairs: fleet metrics share the Backend GMP scrape limit with other metrics.
 Mobile clients may add a `sync_backlog` object to a v1 summary. The v1 event and
 bucket-delta contract stays compatible with existing callers. A backlog snapshot
 carries scalar observations for up to twelve fixed histogram families. The
-backend maps each observation into one cumulative bucket delta. The phone audio
-observation is mandatory, so its `_count_total` is the accepted installation-hour
-denominator. Optional families use their own `_count_total` for eligibility.
+backend maps each observation into one cumulative bucket delta. Unknown
+observations are omitted. `omi_client_sync_backlog_snapshots_total` counts each
+accepted installation-hour. Each observation family has its own eligible
+`_count_total`.
 No user or device identifier is included in the payload or metric labels.
 Build attribution uses the existing `X-App-Build` header with the checked-in
-allowlist and the `older` and `unknown` bands. Before enabling the pilot, pin the
-exact iOS and Android beta and stable builds being compared in
+allowlist and the `older` and `unknown` bands. The initial pins cover the observed
+iOS builds 1597 and 1650 and Android builds 1500 and 1651. Before enabling the
+pilot, verify the exact beta and stable builds being compared are pinned in
 `fleet_registry.json`, retaining the six-build budget.
 
 The app honors product analytics consent and requires a positive
 `sync-backlog-fleet-snapshot` answer from the authenticated flag store. A flag
 refresh must succeed before sending. Limit admission to the pilot cohort after
-Backend is serving the 20,000-sample GMP profile and the Omi Core Features fleet
-panels are serving. Disable the same flag to stop new transmissions. The app
+Backend is serving the 25,000-sample GMP profile from #26689 and the Omi Core
+Features fleet panels are serving. Disable the same flag to stop new transmissions. The app
 reserves the UTC installation-hour
 on local storage before POST and sends it once, including on a timeout, transport
 failure, 401, 429, or uncertain response. The reservation holds only the last UTC
@@ -162,10 +164,11 @@ especially when one scheduler requests INFO less frequently. For the same beta,
 compare `on` and `holdout` at `fw_band="ge_3_0_20"` alongside eligible samples,
 and report drop increases and full observations per 1,000 eligible installation-hours.
 
-The full fleet exporter and upload counters together have an **8,218-sample**
-worst case per process from the allowed combinations, including legacy families
-and `_created` samples where present. The pilot adds up to 4,376 samples per
-instance. Before expanding the pilot, record total post-relabel scrape size,
+The full fleet exporter and upload counters together have a **7,658-sample**
+worst case per process with the four checked-in build numbers, including legacy
+families and `_created` samples where present. At the six-build budget the upper
+bound is 8,282 samples, up to 4,440 additional samples per instance. Before
+expanding the pilot, record total post-relabel scrape size,
 active instances, reporting and eligible counts by build, rate limiter outcomes,
 per-request auth read load, and a verified remote stop. Save a production
 dashboard readback and the exact serving revision. Collect seven days of

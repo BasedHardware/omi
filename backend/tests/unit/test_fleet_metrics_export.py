@@ -3,11 +3,17 @@
 from itertools import product
 
 import pytest
-from prometheus_client import CollectorRegistry, generate_latest
+from prometheus_client import CollectorRegistry, Counter, generate_latest
 from prometheus_client.parser import text_string_to_metric_families
 
 from config.fleet_telemetry import max_series, registry
-from utils.observability.fleet import BASE_DIMENSIONS, RING_DIMENSIONS, FleetHistograms
+from utils.observability.fleet import (
+    BACKLOG_DIMENSIONS,
+    BACKLOG_SNAPSHOTS,
+    BASE_DIMENSIONS,
+    RING_DIMENSIONS,
+    FleetHistograms,
+)
 
 
 @pytest.mark.parametrize('name', list(registry()['histograms']))
@@ -62,13 +68,19 @@ def test_all_registered_bucket_counters_have_the_reviewed_series_bound():
 def test_all_snapshot_labels_and_buckets_fit_fleet_scrape_budget():
     snapshot = registry()['sync_backlog']
     ring = snapshot['ring']
-    backlog = FleetHistograms((*BASE_DIMENSIONS, 'build_band'), snapshot['amounts'].__getitem__)
+    backlog = FleetHistograms(BACKLOG_DIMENSIONS, snapshot['amounts'].__getitem__)
     pendant = FleetHistograms(RING_DIMENSIONS, ring['observations'].__getitem__)
     axes = (snapshot['platforms'], snapshot['build_channels'])
-    for name, *labels in product(snapshot['amounts'], *axes, [*snapshot['builds'], 'older', 'unknown']):
+    builds = [*snapshot['builds'], 'older', 'unknown']
+    for name, *labels in product(snapshot['amounts'], *axes, builds):
         backlog.observe(name, tuple(labels), 0)
     for name, *labels in product(ring['observations'], *axes, ring['drain_cohorts'], ring['firmware_bands']):
         pendant.observe(name, tuple(labels), 0)
     actual = sum(len(f.samples) for f in [*backlog.collect(), *pendant.collect()])
     pass_series = len(list(product(*axes, ring['drain_cohorts'], ring['firmware_bands'], ring['pass_outcomes']))) * 2
-    assert 3842 + actual + pass_series == max_series() < 10_000
+    accepted = Counter(BACKLOG_SNAPSHOTS._name, BACKLOG_SNAPSHOTS._documentation, BACKLOG_DIMENSIONS, registry=None)
+    for labels in product(*axes, builds):
+        accepted.labels(*labels).inc()
+    accepted_series = sum(len(f.samples) for f in accepted.collect())
+    # The analytical bound includes created series even when export disables them.
+    assert 3842 + actual + pass_series + accepted_series <= max_series() < 10_000
