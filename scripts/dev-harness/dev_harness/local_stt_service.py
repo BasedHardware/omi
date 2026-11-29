@@ -432,6 +432,12 @@ def build_app(
         return websocket
 
     app = web.Application(client_max_size=MAX_UPLOAD_BYTES)
+
+    async def stop_live_executor(_app) -> None:
+        # Streams are already cancelled; queued decodes are dropped, a running one finishes on its thread.
+        live_executor.shutdown(wait=False, cancel_futures=True)
+
+    app.on_cleanup.append(stop_live_executor)
     app.router.add_get("/health", health)
     app.router.add_post("/v1/transcribe", transcribe)
     app.router.add_post("/v2/transcribe", transcribe)

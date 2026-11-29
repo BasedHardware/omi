@@ -53,3 +53,19 @@ def test_health_probes_stay_quiet(platform_access_filter) -> None:
 def test_switching_twice_is_a_no_op(platform_access_filter) -> None:
     assert log_timestamps.keep_request_lines() == 1
     assert log_timestamps.keep_request_lines() == 0
+
+
+def test_query_strings_never_reach_the_log(platform_access_filter) -> None:
+    log_timestamps.keep_request_lines()
+    record = _request("GET", "/v1/sync/audio/c1/urls?token=secret-value&x=1", 200)
+    for log_filter in logging.getLogger("uvicorn.access").filters:
+        assert log_filter.filter(record)
+    assert "secret-value" not in record.getMessage()
+    assert "/v1/sync/audio/c1/urls?[redacted]" in record.getMessage()
+
+
+def test_the_redaction_is_installed_once(platform_access_filter) -> None:
+    log_timestamps.keep_request_lines()
+    log_timestamps.keep_request_lines()
+    redactors = [f for f in logging.getLogger("uvicorn.access").filters if type(f).__name__ == "_RedactQuery"]
+    assert len(redactors) == 1

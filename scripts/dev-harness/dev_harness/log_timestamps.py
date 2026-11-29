@@ -54,6 +54,16 @@ def install() -> bool:
     return True
 
 
+class _RedactQuery(logging.Filter):
+    """Drop the query string from a uvicorn request line: it can carry tokens or other secrets."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) == 5 and isinstance(args[2], str) and "?" in args[2]:
+            record.args = (args[0], args[1], args[2].split("?", 1)[0] + "?[redacted]", args[3], args[4])
+        return True
+
+
 def keep_request_lines() -> int:
     """Turn uvicorn's request lines back on in a harness backend. Call after importing the app.
 
@@ -65,8 +75,12 @@ def keep_request_lines() -> int:
     """
     from omi_logging import AccessFilter  # the backend's module; importable wherever the app is
 
+    access = logging.getLogger("uvicorn.access")
+    # Redact first, so no request line written from here on carries a query string.
+    if not any(isinstance(f, _RedactQuery) for f in access.filters):
+        access.filters.insert(0, _RedactQuery())
     switched = 0
-    for log_filter in logging.getLogger("uvicorn.access").filters:
+    for log_filter in access.filters:
         if isinstance(log_filter, AccessFilter) and log_filter.off:
             log_filter.off = False
             switched += 1

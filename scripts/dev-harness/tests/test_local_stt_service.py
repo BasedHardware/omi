@@ -391,3 +391,15 @@ def test_probe_waits_for_the_listen_ready_event_only() -> None:
     assert listen_probe.is_ready({"type": "service_status", "status": "ready"})
     assert not listen_probe.is_ready({"type": "service_status", "status": "stt_initiating"})
     assert not listen_probe.is_ready([{"text": "ready"}])
+
+
+def test_the_live_executor_is_shut_down_with_the_app() -> None:
+    app = _app()
+    _run(app, lambda client: asyncio.sleep(0))
+    executor = next(
+        cell.cell_contents
+        for hook in app.on_cleanup
+        for cell in (hook.__closure__ or ())
+        if type(cell.cell_contents).__name__ == "ThreadPoolExecutor"
+    )
+    assert executor._shutdown
