@@ -30,6 +30,22 @@ class DirectBackendProductionAdmissionTests(unittest.TestCase):
                 mutated = image_only.replace("ref: ${{ github.workflow_sha }}", f"ref: {ref}", 1)
                 self.assertFalse(CHECKER.pusher_image_only_checkout_is_bound(legacy + separator + mutated))
 
+    def test_weighted_rehearsal_checkout_is_immutable_and_development_only(self):
+        text = (ROOT / CHECKER.PUSHER_WORKFLOW).read_text()
+        prefix, separator, rest = text.partition("\n  pusher-weighted-rehearsal:\n")
+        rehearsal, deploy, tail = rest.partition("\n  deploy:\n")
+        self.assertTrue(CHECKER.pusher_weighted_rehearsal_checkout_is_bound(text))
+        for old, new in (
+            ("environment: development", "environment: prod"),
+            ("ref: ${{ github.workflow_sha }}", "ref: ${{ inputs.branch }}"),
+            ('"$TARGET_ENV" != development', "false"),
+        ):
+            with self.subTest(new=new):
+                mutated = rehearsal.replace(old, new, 1)
+                self.assertFalse(CHECKER.pusher_weighted_rehearsal_checkout_is_bound(
+                    prefix + separator + mutated + deploy + tail
+                ))
+
     def test_listen_exporter_job_checks_out_exact_admitted_source(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

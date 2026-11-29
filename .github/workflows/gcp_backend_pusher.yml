@@ -166,7 +166,6 @@ jobs:
           echo "PUSHER_WEIGHTED_JOB_STARTED=$(date +%s)" >> "$GITHUB_ENV"
 
       - name: Check out immutable rehearsal controls
-        if: inputs.pusher_weighted_rehearsal != 'permissions'
         uses: actions/checkout@v7
         with:
           ref: ${{ github.workflow_sha }}
@@ -178,12 +177,20 @@ jobs:
           workload_identity_provider: projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github
           service_account: omi-ci-deployer-dev@based-hardware-dev.iam.gserviceaccount.com
 
-      - name: Get development GKE credentials
-        uses: google-github-actions/get-gke-credentials@v3
+      - name: Set up gcloud and the GKE auth plugin
+        uses: google-github-actions/setup-gcloud@v3
         with:
-          cluster_name: ${{ vars.GKE_CLUSTER }}
-          location: ${{ env.REGION }}
-          project_id: based-hardware-dev
+          install_components: gke-gcloud-auth-plugin
+
+      - name: Get refreshable development GKE credentials
+        env:
+          GKE_CLUSTER: ${{ vars.GKE_CLUSTER }}
+          CLOUDSDK_CONTAINER_USE_APPLICATION_DEFAULT_CREDENTIALS: 'true'
+        run: |
+          set -euo pipefail
+          export KUBECONFIG="$RUNNER_TEMP/pusher-weighted-kubeconfig"
+          gcloud container clusters get-credentials "$GKE_CLUSTER" --region "$REGION" --project based-hardware-dev
+          echo "KUBECONFIG=$KUBECONFIG" >> "$GITHUB_ENV"
 
       - name: Read development rehearsal permissions
         run: |
@@ -218,7 +225,7 @@ jobs:
           get jobs.batch
           create services
           PERMISSIONS
-          if ! kubectl auth can-i get services --subresource=proxy -n dev-omi-monitoring; then
+          if ! kubectl auth can-i get services/dev-kube-prometheus-stack-prometheus --subresource=proxy -n dev-omi-monitoring; then
             echo 'DENY or UNVERIFIED get services/proxy in dev-omi-monitoring' >&2
             fail=1
           fi
