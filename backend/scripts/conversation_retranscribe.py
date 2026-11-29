@@ -177,8 +177,14 @@ def source_block(recording):
         return 'protection_level'
     if recording.get('excluded_speakers'):
         return 'excluded_speakers'
-    if recording.get('is_locked') or recording.get('record_lane_owner'):
+    if recording.get('is_locked'):
         return 'locked'
+    # A native record-lane recording is replaceable only after its batch projection landed and nothing
+    # is still waiting on transcription; until then the lane owns its transcript.
+    if recording.get('record_lane_owner') and (
+        not recording.get('record_projection_revision') or recording.get('home_transcription_pending_at')
+    ):
+        return 'record_lane_unprojected'
     if not utc(recording.get('started_at')) or not utc(recording.get('finished_at')):
         return 'clock_unproven'
     if (utc(recording['finished_at']) - utc(recording['started_at'])).total_seconds() > MAX_RECORDING_SECONDS:

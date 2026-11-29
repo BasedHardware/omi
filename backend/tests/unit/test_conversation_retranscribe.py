@@ -103,11 +103,20 @@ def test_owner_choices_are_never_cleared(field):
         ({'deleted_spans': [{'start': T0, 'end': T0}]}, 'deleted_spans'),
         ({'uses_custom_stt': True}, 'custom_stt'),
         ({'data_protection_level': 'e2ee'}, 'protection_level'),
-        ({'record_lane_owner': 'x'}, 'locked'),
+        ({'is_locked': True}, 'locked'),
+        ({'record_lane_owner': 'batch_live_v1'}, 'record_lane_unprojected'),
+        (
+            {
+                'record_lane_owner': 'batch_live_v1',
+                'record_projection_revision': 2,
+                'home_transcription_pending_at': T0,
+            },
+            'record_lane_unprojected',
+        ),
         ({'finished_at': T0 + timedelta(hours=3)}, 'too_long'),
     ],
 )
-def test_source_refusals(extra, reason):
+def test_source_refusals(extra, reason):  # noqa: D103
     _rows, sources, counts = rt.select({'r1': recording('r1', ['a'], **extra)}, {'a': row('a', ['r1'])})
     assert not sources and counts['recordings_kept_' + reason] == 1
 
@@ -631,3 +640,9 @@ def test_apply_refuses_a_changed_candidate(apply_env):
     apply_env.args.approve_candidate_sha256 = '0' * 64
     with pytest.raises(rt.Refused, match='candidate_changed'):
         rt.cmd_apply(apply_env.args, OWNER, None)
+
+
+def test_a_projected_record_lane_recording_is_redone():
+    rec = recording('r1', ['a'], record_lane_owner='batch_live_v1', record_projection_revision=3)
+    _rows, sources, _counts = rt.select({'r1': rec}, {'a': row('a', ['r1'])})
+    assert set(sources) == {'r1'}

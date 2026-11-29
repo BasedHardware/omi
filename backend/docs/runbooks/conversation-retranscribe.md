@@ -19,8 +19,9 @@ window is loaded with the live re-derive loader (`load_live_rederive`) and its p
 
 - A **recording** is re-transcribed only when every row that claims it is rebuilt. Recordings with
   deleted spans, custom STT/BYOK, a protection level other than standard or enhanced (a
-  missing level is refused, never defaulted), excluded speakers, a lock or record
-  lane owner, no claims, or more than two hours are left alone.
+  missing level is refused, never defaulted), excluded speakers, a lock, a native record-lane
+  recording whose batch projection has not landed or is still pending transcription, no claims, or
+  more than two hours are left alone.
 - A **row** is rebuilt only when every recording it names is re-transcribed. Rows the re-derive
   protects stay, except `edited` and `action_items`, which apply clears. Rows with transcript
   corrections, stars, folders, photos, kept relevance, claim transfers, excluded speakers or task or
