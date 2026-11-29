@@ -1838,6 +1838,8 @@ def test_recovery_batch_dispatch_duplicate_start_and_ordered_merge(lane, monkeyp
     from fastapi.testclient import TestClient
     import routers.sync as route
 
+    # The status-only shortcut bypasses privacy reads for a content-free poll.
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_status_skip":0}')
     monkeypatch.setattr(intake, 'FirestoreStore', lambda *args, **kwargs: lane.store)
     monkeypatch.setattr(route, 'admit_sync_job_poll', lambda uid: True)
     app = FastAPI()

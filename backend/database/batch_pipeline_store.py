@@ -551,8 +551,8 @@ class FirestoreStore:
     def projection_followup_backfill_complete(self) -> bool:
         return followup_backfill_complete(self.client, self.namespace)
 
-    def projection_pending(self, limit: int = 100) -> list[str]:
-        return projection_pending(self.client, self.namespace, limit)
+    def projection_pending(self, limit: int = 100, *, snapshots: dict | None = None) -> list[str]:
+        return projection_pending(self.client, self.namespace, limit, snapshots=snapshots)
 
     def projection_page(
         self,
@@ -563,6 +563,7 @@ class FirestoreStore:
         due_before: float | None = None,
         exclude_async: bool = False,
         followup_due_before: float | None = None,
+        snapshots: dict | None = None,
     ) -> tuple[list[str], Any]:
         page = projection_page(
             self.client,
@@ -573,6 +574,7 @@ class FirestoreStore:
             due_before=due_before,
             exclude_async=exclude_async,
             followup_due_before=followup_due_before,
+            snapshots=snapshots,
         )
         return page[0], page[1]
 
@@ -586,8 +588,8 @@ class FirestoreStore:
         return projection_successor(self.client, self.namespace, owner_key, previous)
 
 
-def projection_pending(client: Any, namespace: str, limit: int = 100) -> list[str]:
-    return projection_page(client, namespace, limit)[0]
+def projection_pending(client: Any, namespace: str, limit: int = 100, *, snapshots: dict | None = None) -> list[str]:
+    return projection_page(client, namespace, limit, snapshots=snapshots)[0]
 
 
 def projection_page(
@@ -601,11 +603,13 @@ def projection_page(
     exclude_async: bool = False,
     followup_due_before: float | None = None,
     include_outbox: bool = False,
+    snapshots: dict | None = None,
 ):
     """Stable keyset page; the cursor survives removal of its source row.
 
     __name__ breaks committed_at ties (including siblings committed together).
     Cursor values are discovery hints, never authorization or ordering fences.
+    When supplied, ``snapshots`` receives the result documents already read for this page.
     ``states`` narrows the same ``in`` filter to a subset of the drain states.
     A seed cursor ``(committed_at, '')`` starts at that time, before every key
     (the follow-up desync offset); keys are never empty.
@@ -670,6 +674,8 @@ def projection_page(
     else:
         cursor = None
     ids = [doc.id for doc in docs]
+    if snapshots is not None:
+        snapshots.update((doc.id, doc) for doc in docs)
     if include_outbox:
         # Keep the raw page and cursor for telemetry, pagination and budgets.
         return ids, cursor, {doc.id for doc in docs if outbox.covered(doc.id, doc.to_dict())}
