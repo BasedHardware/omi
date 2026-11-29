@@ -296,6 +296,14 @@ def test_unit_before_the_recording_start_is_unproven():
         rt.segments_for('r1', recording('r1', ['a']), [(T0.timestamp() - 60, 30.0, [], [(0.0, 30.0)])])
 
 
+def test_zero_length_segment_is_covered_only_inside_audio():
+    spans = [(0.0, 10.0), (10.0, 20.0)]
+    assert rt._fully_covered(5.0, 5.0, spans) is True
+    assert rt._fully_covered(25.0, 25.0, spans) is False
+    assert rt._fully_covered(20.0, 20.0, spans) is False
+    assert rt._fully_covered(5.0, 15.0, spans) is True and rt._fully_covered(5.0, 25.0, spans) is False
+
+
 def test_stored_speech_without_retained_audio_is_kept():
     stored = [
         {'id': 'old-covered', 'text': 'redone', 'start': 12.0, 'end': 14.0, 'speaker': 'SPEAKER_00'},

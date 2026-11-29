@@ -597,6 +597,9 @@ def _fully_covered(start, end, spans):
     """Whether retained-audio spans cover a whole stored segment, including across adjacent refs."""
     if end < start:
         return False
+    if end == start:
+        # A zero-length segment is covered only by a span that contains its instant.
+        return any(lo <= start < hi for lo, hi in spans)
     cursor = start
     for lo, hi in sorted(spans):
         if hi <= cursor:
