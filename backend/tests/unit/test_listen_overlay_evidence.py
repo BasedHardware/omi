@@ -358,7 +358,17 @@ def test_rendered_key_union_includes_removed_and_added_keys():
 
 @pytest.mark.parametrize('references', [False, True, 'image-only', 'digest'])
 @pytest.mark.parametrize(
-    'fault', [None, 'live-movement', 'wrong-source', 'wrong-image', 'wrong-attempt', 'helm-movement', 'missing-runtime']
+    'fault',
+    [
+        None,
+        'live-movement',
+        'wrong-source',
+        'wrong-image',
+        'wrong-attempt',
+        'helm-movement',
+        'missing-runtime',
+        'foreign-image-reference',
+    ],
 )
 def test_complete_producer_uses_only_bounded_reads_and_refuses_changed_binding(tmp_path, fault, references):
     digest_only = references == 'digest'
@@ -516,6 +526,14 @@ def test_complete_producer_uses_only_bounded_reads_and_refuses_changed_binding(t
         req['helm_args'] = ['helm', '-n', evidence.NS, 'get', 'manifest', evidence.TARGET, '--revision', '1']
     if fault == 'missing-runtime':
         del req['bindings']['runtime_manifest_sha256']
+    # The digest input is not one of the bound dispatch inputs: it may only repeat the request's image.
+    event = json.loads(event_file.read_text())
+    event['inputs']['image_reference'] = (
+        'gcr.io/based-hardware/backend@sha256:' + '9' * 64
+        if fault == 'foreign-image-reference'
+        else req['image'] if digest_only else ''
+    )
+    event_file.write_text(json.dumps(event))
     values = tmp_path / 'backend/charts/backend-listen/prod_omi_backend_listen_values.yaml'
     values.parent.mkdir(parents=True)
     values.write_text(
@@ -819,6 +837,67 @@ def test_protected_digest_apply_rechecks_proof_and_patches_only_the_pinned_image
             assert reader.writes == [expected]
             assert pods.call_count == (1 if operation == 'deploy' else 0)
             assert evidence.verify_image_only(reader, env) == {'image': expected, 'ready_pods': 40}
+
+
+@pytest.mark.parametrize(
+    'reference,pin',
+    [
+        ('gcr.io/based-hardware/backend:abcdef1', 'abcdef1'),
+        ('gcr.io/based-hardware/backend@sha256:' + 'a' * 64, 'sha256:' + 'a' * 64),
+    ],
+)
+def test_image_reference_argv_equals_the_pin_argv(tmp_path, reference, pin):
+    def argv(*image):
+        out = tmp_path / f'{len(list(tmp_path.iterdir()))}.argv'
+        subprocess.run(
+            [sys.executable, str(SCRIPTS / 'listen_overlay_evidence.py'), 'argv', '--output', str(out), *image],
+            check=True,
+            capture_output=True,
+            timeout=10,
+        )
+        return out.read_text()
+
+    assert argv('--image-reference', reference) == argv('--image-tag', pin)
+    assert evidence.image_pin(reference, 'based-hardware') == pin
+
+
+@pytest.mark.parametrize(
+    'reference',
+    [
+        '',
+        'abcdef1',
+        'sha256:' + 'a' * 64,
+        'gcr.io/other-project/backend@sha256:' + 'a' * 64,
+        'gcr.io/based-hardware/pusher@sha256:' + 'a' * 64,
+        'gcr.io/based-hardware/backend:latest',
+        'gcr.io/based-hardware/backend:sha256:' + 'a' * 64,
+        'gcr.io/based-hardware/backend@abcdef1',
+        'gcr.io/based-hardware/backend@sha256:' + 'a' * 63,
+        'gcr.io/based-hardware/backend@sha256:' + 'a' * 64 + '\n',
+    ],
+)
+def test_image_reference_refuses_anything_but_one_listen_reference(tmp_path, reference):
+    with pytest.raises(evidence.Refused, match='image_invalid'):
+        evidence.image_pin(reference, 'based-hardware')
+    out = tmp_path / 'listen.argv'
+    result = subprocess.run(
+        [sys.executable, str(SCRIPTS / 'listen_overlay_evidence.py'), 'argv', '--output', str(out)]
+        + ['--image-reference', reference],
+        capture_output=True,
+        timeout=10,
+    )
+    assert result.returncode != 0 and not out.exists()
+
+
+def test_image_reference_and_image_tag_are_never_combined(tmp_path):
+    out = tmp_path / 'listen.argv'
+    result = subprocess.run(
+        [sys.executable, str(SCRIPTS / 'listen_overlay_evidence.py'), 'argv', '--output', str(out)]
+        + ['--image-tag', 'abcdef1', '--image-reference', 'gcr.io/based-hardware/backend:abcdef1'],
+        capture_output=True,
+        timeout=10,
+    )
+    assert result.returncode != 0 and not out.exists()
 
 
 def test_chart_only_argv_keeps_backend_digest():
