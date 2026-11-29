@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import time
 
 ENV = "OMI_HARNESS_LOG_TIMESTAMPS"
@@ -54,13 +55,25 @@ def install() -> bool:
     return True
 
 
+# Share links carry their capability token as the path segment after /shared/
+# (GET /v2/messages/shared/{token}, GET /v1/action-items/shared/{token}); either alone reads the content.
+_SHARED_TOKEN = re.compile(r"(/shared/)[^/?]+")
+
+
+def redact_target(target: str) -> str:
+    """A request target safe to log: no query string, no share-link token."""
+    path, has_query, _query = target.partition("?")
+    path = _SHARED_TOKEN.sub(r"\1[redacted]", path)
+    return f"{path}?[redacted]" if has_query else path
+
+
 class _RedactQuery(logging.Filter):
-    """Drop the query string from a uvicorn request line: it can carry tokens or other secrets."""
+    """Redact a uvicorn request line's target: query strings and share-link tokens can be secrets."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         args = record.args
-        if isinstance(args, tuple) and len(args) == 5 and isinstance(args[2], str) and "?" in args[2]:
-            record.args = (args[0], args[1], args[2].split("?", 1)[0] + "?[redacted]", args[3], args[4])
+        if isinstance(args, tuple) and len(args) == 5 and isinstance(args[2], str):
+            record.args = (args[0], args[1], redact_target(args[2]), args[3], args[4])
         return True
 
 

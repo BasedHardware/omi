@@ -69,3 +69,16 @@ def test_the_redaction_is_installed_once(platform_access_filter) -> None:
     log_timestamps.keep_request_lines()
     redactors = [f for f in logging.getLogger("uvicorn.access").filters if type(f).__name__ == "_RedactQuery"]
     assert len(redactors) == 1
+
+
+@pytest.mark.parametrize(
+    ("target", "logged"),
+    [
+        ("/v2/messages/shared/abc123TOKEN", "/v2/messages/shared/[redacted]"),
+        ("/v1/action-items/shared/tok_9?x=1", "/v1/action-items/shared/[redacted]?[redacted]"),
+        ("/v1/conversations/c1", "/v1/conversations/c1"),
+        ("/v1/conversations", "/v1/conversations"),
+    ],
+)
+def test_share_link_tokens_in_the_path_are_redacted(target: str, logged: str) -> None:
+    assert log_timestamps.redact_target(target) == logged

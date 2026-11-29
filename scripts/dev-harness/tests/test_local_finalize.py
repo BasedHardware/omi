@@ -159,6 +159,7 @@ def test_end_gets_productions_rate_limit_not_the_base_one(tmp_path: Path) -> Non
     assert exempt == 25  # boost-exempt ceilings keep their base value, as in production
 
 
+@pytest.mark.skipif(not BACKEND_PYTHON.is_file(), reason="backend/.venv is not set up")
 def test_backends_own_validator_accepts_the_bindings(tmp_path: Path) -> None:
     """utils.cloud_tasks decides whether End and the silence timeout take the durable route."""
     overrides = local_finalize.backend_overrides(_cfg(tmp_path))
