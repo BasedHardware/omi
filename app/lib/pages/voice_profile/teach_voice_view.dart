@@ -88,7 +88,7 @@ class TeachVoiceView extends StatefulWidget {
   State<TeachVoiceView> createState() => _TeachVoiceViewState();
 }
 
-enum _Phase { starting, listening, needsMicrophone, failed }
+enum _Phase { starting, listening, needsMicrophone, failed, busy }
 
 class _TeachVoiceViewState extends State<TeachVoiceView> {
   late final ActivationCapture _capture = widget.capture ?? _defaultCapture();
@@ -130,6 +130,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
         ActivationStart.listening => _Phase.listening,
         ActivationStart.needsMicrophone => _Phase.needsMicrophone,
         ActivationStart.failed => _Phase.failed,
+        ActivationStart.busy => _Phase.busy,
       };
     });
     _track(widget.events.started, {
@@ -204,6 +205,9 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
           _Notice(text: l10n.firstMemoryMicrophoneNeeded)
         else if (_phase == _Phase.failed)
           _Notice(text: l10n.firstMemoryCouldNotStart)
+        else if (_phase == _Phase.busy)
+          // Another recording is running (it may be a meeting): nothing here touches it.
+          _Notice(key: const Key('voice_profile_recording_in_progress'), text: l10n.voiceProfileRecordingInProgress)
         else
           // Shown from the first moment, so the reader sees Omi is hearing them before words come back.
           _LiveTranscript(
@@ -425,7 +429,7 @@ class _VoiceProgress extends StatelessWidget {
 }
 
 class _Notice extends StatelessWidget {
-  const _Notice({required this.text});
+  const _Notice({super.key, required this.text});
 
   final String text;
 

@@ -38,18 +38,24 @@ audio becomes their voice profile.
   restores Transcribe Later if it suspended it and reconnects live capture
   (`onRecordProfileSettingChanged`) once the upload succeeds.
 - Skip, back and leaving the screen cancel the recording without a conversation.
+- The standalone page never stops, pauses or absorbs a recording the reader
+  already has running (it may be a meeting): any phone recording, or an Omi
+  conversation with words or photos. `recordingInProgress` is checked before
+  capture is touched, and the page shows why it did not start. Pausing and
+  resuming cannot work: the dictation runs through the same capture session, so
+  it would land in that recording's conversation and close it.
 
 ## Verification
 
 From `app/`:
 
 ```sh
-flutter test test/widgets/teach_voice_view_test.dart test/widgets/onboarding_header_spacing_test.dart
+flutter test test/widgets/teach_voice_view_test.dart test/widgets/voice_profile_running_recording_test.dart test/widgets/onboarding_header_spacing_test.dart
 ```
 
 Visual audit: `onboarding-first-memory`, `onboarding-first-memory-phone`,
 `settings-voice-profile`, `settings-voice-profile-device`,
-`settings-voice-profile-microphone`. Physical-device acceptance still requires
+`settings-voice-profile-microphone`, `settings-voice-profile-recording`. Physical-device acceptance still requires
 real speech, a conversation on Home, and `GET /v3/speech-profile` turning true
 against a dev backend.
 

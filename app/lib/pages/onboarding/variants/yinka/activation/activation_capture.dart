@@ -58,6 +58,10 @@ enum ActivationStart {
   /// The reader's Omi is not streaming and the phone microphone is not allowed yet: ask for it first.
   needsMicrophone,
   failed,
+
+  /// The reader already has a recording running (only checked outside first run): the voice page
+  /// does not start, so that recording is never stopped, paused or folded into the dictation.
+  busy,
 }
 
 /// The recording behind first run's "Tell Omi about your day" steps and the voice profile page
@@ -94,10 +98,48 @@ abstract class VoiceSampleProgress {
 }
 
 class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgress {
-  PipelineActivationCapture(BuildContext context, {this.expectDevice = false, this.standalone = false})
-      : _capture = context.read<CaptureProvider>(),
-        _conversations = context.read<ConversationProvider>(),
-        _home = context.read<HomeProvider>();
+  PipelineActivationCapture(BuildContext context, {bool expectDevice = false, bool standalone = false})
+      : this.withProviders(
+          context.read<CaptureProvider>(),
+          context.read<ConversationProvider>(),
+          context.read<HomeProvider>(),
+          expectDevice: expectDevice,
+          standalone: standalone,
+        );
+
+  @visibleForTesting
+  PipelineActivationCapture.withProviders(
+    this._capture,
+    this._conversations,
+    this._home, {
+    this.expectDevice = false,
+    this.standalone = false,
+  });
+
+  /// Whether the reader already has a recording running that the voice page must leave alone. Every
+  /// phone recording was started by the reader (it may be a meeting), live, paused, interrupted by a
+  /// call or recording for Transcribe Later. An Omi conversation counts once it has words or
+  /// photos: starting would close it early. The voice page cannot pause either and resume it
+  /// afterwards, because the dictation runs through the same capture session and would land in that
+  /// recording's conversation, so it does not start at all.
+  @visibleForTesting
+  static bool recordingInProgress(CaptureProvider capture) {
+    if (capture.liveCaptureSource == ConversationSource.phone.name) return true;
+    if (capture.isPhoneMicPaused || capture.isPhoneMicBatchRecording || capture.pendantPausedForPhone) return true;
+    switch (capture.recordingState) {
+      case RecordingState.record:
+      case RecordingState.pause:
+      case RecordingState.interrupted:
+      case RecordingState.systemAudioRecord:
+        return true;
+      case RecordingState.initialising:
+      case RecordingState.stop:
+      case RecordingState.deviceRecord:
+      case RecordingState.error:
+        break;
+    }
+    return capture.segments.isNotEmpty || capture.photos.isNotEmpty;
+  }
 
   /// The reader connected an Omi: wait for it to stream rather than taking over with the phone.
   final bool expectDevice;
@@ -120,6 +162,13 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
   bool _device = false;
   bool _phoneStarted = false;
   bool _listening = false;
+
+  /// [start] got past the busy check and may have changed capture; until then [cancel] touches
+  /// nothing, so a recording the reader already had keeps running untouched.
+  bool _engaged = false;
+
+  /// [start] suspended Transcribe Later, so a standalone page restores it.
+  bool _suspendedBatch = false;
 
   /// Set by [cancel]. [start] checks it after each wait, so a Skip while it is still starting does
   /// not leave the phone microphone recording behind the next screen.
@@ -232,7 +281,10 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
   @override
   Future<ActivationStart> start() async {
     try {
+      if (standalone && recordingInProgress(_capture)) return ActivationStart.busy;
+      _engaged = true;
       // Live words need the streaming transport, not "transcribe later".
+      _suspendedBatch = true;
       await _capture.suspendBatchModeForOnboarding();
       // A just-connected Omi can take a moment to start streaming.
       for (var waited = 0; expectDevice && !_isDeviceRecording && waited < 5000; waited += 250) {
@@ -408,7 +460,7 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
   /// restores it as it closes (as the device tutorial does). A failed restore still self-heals on the
   /// next device session, which restores any suspension left behind.
   void _handBack() {
-    if (!standalone || _handedBack) return;
+    if (!standalone || !_suspendedBatch || _handedBack) return;
     _handedBack = true;
     unawaited(_capture.restoreBatchModeAfterOnboarding());
   }
@@ -418,6 +470,7 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
   @override
   Future<void> cancel() async {
     _cancelled = true;
+    if (!_engaged) return;
     _stopListening();
     _voice.clear();
     await _stopPhone();

@@ -16062,4 +16062,8 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get voiceProfileNotesOnTheWay => 'Your notes are on their way to Home';
+
+  @override
+  String get voiceProfileRecordingInProgress =>
+      'Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice.';
 }

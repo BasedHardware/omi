@@ -28118,6 +28118,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Your notes are on their way to Home'**
   String get voiceProfileNotesOnTheWay;
+
+  /// Notice on the Teach Omi your voice page (opened from Home or Settings) when the user already has a recording running, for example a meeting. The page does not start so that recording is not interrupted.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice.'**
+  String get voiceProfileRecordingInProgress;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

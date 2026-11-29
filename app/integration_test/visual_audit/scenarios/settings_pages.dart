@@ -321,6 +321,24 @@ final settingsPagesScenarios = <AuditScenario>[
     },
   ),
   AuditScenario(
+    id: 'settings-voice-profile-recording',
+    title: 'Teach Omi your voice, another recording already running',
+    page: 'lib/pages/voice_profile/voice_profile_page.dart (VoiceProfilePage)',
+    state: 'Opened from the Home card while a recording (for example a meeting) is running; the page '
+        'does not start',
+    run: (a) async {
+      await a.pump(
+        VoiceProfilePage(
+          entry: VoiceProfileEntry.home,
+          deviceConnected: true,
+          capture: AuditVoiceCapture(device: true, startResult: ActivationStart.busy),
+        ),
+        scaffold: false,
+      );
+      await a.shot('Says to finish the running recording first; only Skip and back');
+    },
+  ),
+  AuditScenario(
     id: 'settings-voice-profile-microphone',
     title: 'Teach Omi your voice, microphone not allowed',
     page: 'lib/pages/voice_profile/voice_profile_page.dart (VoiceProfilePage)',

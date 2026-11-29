@@ -4917,5 +4917,6 @@
     "pairingPickerUnavailable": "The pairing window couldn't open. Try again in a moment.",
     "pairingSetupFailed": "Setup didn't finish. Keep your device close to your phone and try again.",
     "deviceOnboardingSkipStep": "Skip this step",
-    "voiceProfileNotesOnTheWay": "Your notes are on their way to Home"
+    "voiceProfileNotesOnTheWay": "Your notes are on their way to Home",
+    "voiceProfileRecordingInProgress": "Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice."
 }
