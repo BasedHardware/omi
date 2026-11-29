@@ -16049,4 +16049,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Eski sesleri kaldır';
+
+  @override
+  String get cancelCheckMyOmi => 'Omi\'mi Kontrol Et';
 }

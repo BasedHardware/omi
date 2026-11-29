@@ -16033,4 +16033,7 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'حذف صداهای قدیمی‌تر';
+
+  @override
+  String get cancelCheckMyOmi => 'بررسی Omi من';
 }

@@ -4846,5 +4846,6 @@
     "localAudioKeepCurrentSubtitle": "Dabartinis nustatymas. Pasirinkite vieną iš parinkčių, kad jį pakeistumėte.",
     "localAudioKeepRecentConfirmTitle": "Palikti tik paskutinių 7 dienų įrašus?",
     "localAudioKeepRecentConfirmMessage": "Senesni nei 7 dienų garso įrašai bus pašalinti iš šio telefono. Pokalbiai liks, o Omi debesyje saugomi garso įrašai taip pat liks ten.",
-    "localAudioKeepRecentConfirmAction": "Pašalinti senesnius garso įrašus"
+    "localAudioKeepRecentConfirmAction": "Pašalinti senesnius garso įrašus",
+    "cancelCheckMyOmi": "Patikrinti mano Omi"
 }

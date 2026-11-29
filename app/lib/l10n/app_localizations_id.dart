@@ -16059,4 +16059,7 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Hapus audio lama';
+
+  @override
+  String get cancelCheckMyOmi => 'Periksa Omi Saya';
 }

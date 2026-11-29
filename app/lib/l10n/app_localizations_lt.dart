@@ -16070,4 +16070,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Pašalinti senesnius garso įrašus';
+
+  @override
+  String get cancelCheckMyOmi => 'Patikrinti mano Omi';
 }

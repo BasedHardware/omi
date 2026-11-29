@@ -16033,4 +16033,7 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'পুরোনো অডিও সরান';
+
+  @override
+  String get cancelCheckMyOmi => 'আমার Omi দেখুন';
 }

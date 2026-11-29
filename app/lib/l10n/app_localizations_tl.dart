@@ -16175,4 +16175,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Alisin ang lumang audio';
+
+  @override
+  String get cancelCheckMyOmi => 'Tingnan ang Aking Omi';
 }

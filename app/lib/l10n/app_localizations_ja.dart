@@ -15802,4 +15802,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => '古い音声を削除';
+
+  @override
+  String get cancelCheckMyOmi => 'Omiを確認';
 }

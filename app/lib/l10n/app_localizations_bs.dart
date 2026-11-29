@@ -16066,4 +16066,7 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Ukloni stariji zvuk';
+
+  @override
+  String get cancelCheckMyOmi => 'Provjeri moj Omi';
 }

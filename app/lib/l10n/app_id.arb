@@ -4881,5 +4881,6 @@
     "localAudioKeepCurrentSubtitle": "Setelan Anda saat ini. Pilih salah satu opsi di bawah untuk mengubahnya.",
     "localAudioKeepRecentConfirmTitle": "Simpan hanya 7 hari terakhir?",
     "localAudioKeepRecentConfirmMessage": "Audio yang berusia lebih dari 7 hari akan dihapus dari ponsel ini. Percakapan Anda tetap ada, begitu juga audio yang disimpan Omi di cloud.",
-    "localAudioKeepRecentConfirmAction": "Hapus audio lama"
+    "localAudioKeepRecentConfirmAction": "Hapus audio lama",
+    "cancelCheckMyOmi": "Periksa Omi Saya"
 }

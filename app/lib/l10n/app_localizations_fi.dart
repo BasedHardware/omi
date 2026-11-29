@@ -16048,4 +16048,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Poista vanhemmat äänitallenteet';
+
+  @override
+  String get cancelCheckMyOmi => 'Tarkista Omini';
 }

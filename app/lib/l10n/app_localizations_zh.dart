@@ -15777,4 +15777,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => '移除较早的音频';
+
+  @override
+  String get cancelCheckMyOmi => '检查我的 Omi';
 }

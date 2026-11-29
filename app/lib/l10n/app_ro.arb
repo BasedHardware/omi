@@ -4846,5 +4846,6 @@
     "localAudioKeepCurrentSubtitle": "Setarea ta actuală. Alege una dintre opțiunile de mai jos pentru a o schimba.",
     "localAudioKeepRecentConfirmTitle": "Păstrezi doar ultimele 7 zile?",
     "localAudioKeepRecentConfirmMessage": "Audio-ul mai vechi de 7 zile va fi eliminat de pe acest telefon. Conversațiile tale rămân, iar audio-ul păstrat de Omi în cloud rămâne acolo.",
-    "localAudioKeepRecentConfirmAction": "Elimină audio-ul mai vechi"
+    "localAudioKeepRecentConfirmAction": "Elimină audio-ul mai vechi",
+    "cancelCheckMyOmi": "Verifică Omi-ul meu"
 }

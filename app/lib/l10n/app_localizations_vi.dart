@@ -16044,4 +16044,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Xóa âm thanh cũ';
+
+  @override
+  String get cancelCheckMyOmi => 'Kiểm tra Omi của tôi';
 }

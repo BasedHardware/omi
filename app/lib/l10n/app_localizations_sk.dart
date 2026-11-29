@@ -16038,4 +16038,7 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Odstrániť starší zvuk';
+
+  @override
+  String get cancelCheckMyOmi => 'Skontrolovať môj Omi';
 }

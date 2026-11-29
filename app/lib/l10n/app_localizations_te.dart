@@ -16105,4 +16105,7 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'పాత ఆడియోను తీసివేయండి';
+
+  @override
+  String get cancelCheckMyOmi => 'నా Omiని తనిఖీ చేయండి';
 }

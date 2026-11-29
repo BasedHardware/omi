@@ -12358,5 +12358,6 @@
     "localAudioKeepCurrentSubtitle": "আপনার বর্তমান সেটিং। বদলাতে নিচের একটি বেছে নিন।",
     "localAudioKeepRecentConfirmTitle": "শুধু গত ৭ দিন রাখবেন?",
     "localAudioKeepRecentConfirmMessage": "৭ দিনের চেয়ে পুরোনো অডিও এই ফোন থেকে সরানো হবে। আপনার কথোপকথন থাকবে, আর Omi ক্লাউডে রাখা অডিওও থাকবে।",
-    "localAudioKeepRecentConfirmAction": "পুরোনো অডিও সরান"
+    "localAudioKeepRecentConfirmAction": "পুরোনো অডিও সরান",
+    "cancelCheckMyOmi": "আমার Omi দেখুন"
 }

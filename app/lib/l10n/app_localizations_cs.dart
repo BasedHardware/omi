@@ -16040,4 +16040,7 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Odstranit starší zvuk';
+
+  @override
+  String get cancelCheckMyOmi => 'Zkontrolovat můj Omi';
 }

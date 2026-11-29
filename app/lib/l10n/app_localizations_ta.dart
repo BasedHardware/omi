@@ -16157,4 +16157,7 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'பழைய ஆடியோவை அகற்று';
+
+  @override
+  String get cancelCheckMyOmi => 'என் Omi-ஐ சரிபார்';
 }

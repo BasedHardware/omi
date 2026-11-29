@@ -2,7 +2,7 @@
 
 import copy
 import inspect
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from google.cloud.firestore_v1 import _helpers
@@ -247,6 +247,42 @@ def test_persist_writes_home_visibility_with_its_source_flags(store, monkeypatch
     assert path == PATH
     assert {key: payload[key] for key in patch} == patch
     assert payload['home_list_visible'] is visible
+
+
+@pytest.mark.parametrize('mode', ['off', 'on'])
+def test_persist_without_a_source_flag_writes_no_home_visibility(store, monkeypatch, mode):
+    """A processing result that changes neither flag must not restamp (SCA-4102 F4)."""
+    monkeypatch.setenv('CONVERSATION_TERMINAL_FAMILY_MODE', mode)
+    store.rows[PATH].update({'recording': True})
+    tx = store.transaction()
+    monkeypatch.setattr(store, 'transaction', lambda: tx)
+    if mode == 'off':
+        monkeypatch.setattr(tx, 'set', lambda ref, data, *, merge: tx.sets.append((ref.path, data)))
+
+    assert persist({'status': 'completed', 'title': 'new content'})
+    [(path, payload)] = tx.sets + tx.updates
+    assert path == PATH
+    assert 'home_list_visible' not in payload
+
+
+@pytest.mark.parametrize('mode', ['off', 'on'])
+@pytest.mark.parametrize('moved', [False, True])
+def test_persist_restamps_only_when_created_at_moves(store, monkeypatch, mode, moved):
+    """A moved created_at can cross the Home index cutoff; an echoed one must not write the bit."""
+    monkeypatch.setenv('CONVERSATION_TERMINAL_FAMILY_MODE', mode)
+    store.rows[PATH].update({'recording': True})
+    tx = store.transaction()
+    monkeypatch.setattr(store, 'transaction', lambda: tx)
+    if mode == 'off':
+        monkeypatch.setattr(tx, 'set', lambda ref, data, *, merge: tx.sets.append((ref.path, data)))
+    created_at = store.rows[PATH].get('created_at') or NOW
+    store.rows[PATH]['created_at'] = created_at
+    assert persist({'title': 'new content', 'created_at': created_at + timedelta(seconds=30) if moved else created_at})
+    [(_, payload)] = tx.sets + tx.updates
+    if moved:
+        assert payload['home_list_visible'] is False
+    else:
+        assert 'home_list_visible' not in payload
 
 
 @pytest.mark.parametrize(

@@ -16101,4 +16101,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Régebbi hangfelvételek törlése';
+
+  @override
+  String get cancelCheckMyOmi => 'Omim ellenőrzése';
 }

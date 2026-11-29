@@ -16076,4 +16076,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Noņemt vecāko audio';
+
+  @override
+  String get cancelCheckMyOmi => 'Pārbaudīt manu Omi';
 }

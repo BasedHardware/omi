@@ -4846,5 +4846,6 @@
     "localAudioKeepCurrentSubtitle": "Vaše aktuální nastavení. Změníte ho výběrem možnosti níže.",
     "localAudioKeepRecentConfirmTitle": "Uchovávat jen posledních 7 dní?",
     "localAudioKeepRecentConfirmMessage": "Zvuk starší než 7 dní bude z tohoto telefonu odstraněn. Vaše konverzace zůstanou a zůstanou i kopie zvuku, které Omi uchovává v cloudu.",
-    "localAudioKeepRecentConfirmAction": "Odstranit starší zvuk"
+    "localAudioKeepRecentConfirmAction": "Odstranit starší zvuk",
+    "cancelCheckMyOmi": "Zkontrolovat můj Omi"
 }

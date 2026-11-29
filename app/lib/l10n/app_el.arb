@@ -4846,5 +4846,6 @@
     "localAudioKeepCurrentSubtitle": "Η τρέχουσα ρύθμισή σου. Επίλεξε μία από τις παρακάτω επιλογές για να την αλλάξεις.",
     "localAudioKeepRecentConfirmTitle": "Να διατηρηθούν μόνο οι τελευταίες 7 ημέρες;",
     "localAudioKeepRecentConfirmMessage": "Ο ήχος που είναι παλαιότερος από 7 ημέρες θα αφαιρεθεί από αυτό το τηλέφωνο. Οι συνομιλίες σου θα παραμείνουν, όπως και κάθε ήχος που διατηρεί το Omi στο cloud.",
-    "localAudioKeepRecentConfirmAction": "Αφαίρεση παλιότερου ήχου"
+    "localAudioKeepRecentConfirmAction": "Αφαίρεση παλιότερου ήχου",
+    "cancelCheckMyOmi": "Έλεγχος του Omi μου"
 }

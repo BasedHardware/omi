@@ -16094,4 +16094,7 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'ಹಳೆಯ ಆಡಿಯೊ ತೆಗೆದುಹಾಕಿ';
+
+  @override
+  String get cancelCheckMyOmi => 'ನನ್ನ Omi ಪರಿಶೀಲಿಸಿ';
 }

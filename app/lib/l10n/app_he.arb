@@ -12358,5 +12358,6 @@
     "localAudioKeepCurrentSubtitle": "זו ההגדרה הנוכחית שלכם. בחרו אפשרות למטה כדי לשנות אותה.",
     "localAudioKeepRecentConfirmTitle": "לשמור רק את 7 הימים האחרונים?",
     "localAudioKeepRecentConfirmMessage": "שמע שגילו יותר מ-7 ימים יוסר מהטלפון הזה. השיחות שלכם יישארו, וגם כל שמע ש-Omi שומר בענן יישאר שם.",
-    "localAudioKeepRecentConfirmAction": "הסרת שמע ישן"
+    "localAudioKeepRecentConfirmAction": "הסרת שמע ישן",
+    "cancelCheckMyOmi": "בדיקת ה-Omi שלי"
 }

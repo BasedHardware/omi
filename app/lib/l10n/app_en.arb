@@ -19760,5 +19760,9 @@
     "localAudioKeepRecentConfirmAction": "Remove older audio",
     "@localAudioKeepRecentConfirmAction": {
         "description": "Destructive confirm button in the 'Keep only the last 7 days?' dialog."
+    },
+    "cancelCheckMyOmi": "Check My Omi",
+    "@cancelCheckMyOmi": {
+        "description": "Optional link on the cancel subscription feedback step (reasons: not using enough, audio quality). Opens the Omi device page."
     }
 }

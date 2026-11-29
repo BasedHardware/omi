@@ -16048,4 +16048,7 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'जुना ऑडिओ काढा';
+
+  @override
+  String get cancelCheckMyOmi => 'माझा Omi तपासा';
 }

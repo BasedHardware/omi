@@ -12358,5 +12358,6 @@
     "localAudioKeepCurrentSubtitle": "तुमची सध्याची सेटिंग. बदलण्यासाठी खालीलपैकी एक निवडा.",
     "localAudioKeepRecentConfirmTitle": "फक्त मागील 7 दिवस ठेवायचे?",
     "localAudioKeepRecentConfirmMessage": "7 दिवसांपेक्षा जुना ऑडिओ या फोनवरून काढला जाईल. तुमची संभाषणे राहतील आणि Omi क्लाउडमध्ये ठेवलेला ऑडिओही तिथेच राहील.",
-    "localAudioKeepRecentConfirmAction": "जुना ऑडिओ काढा"
+    "localAudioKeepRecentConfirmAction": "जुना ऑडिओ काढा",
+    "cancelCheckMyOmi": "माझा Omi तपासा"
 }

@@ -12358,5 +12358,6 @@
     "localAudioKeepCurrentSubtitle": "تنظیم فعلی شماست. برای تغییر، یکی از گزینه‌های زیر را انتخاب کنید.",
     "localAudioKeepRecentConfirmTitle": "فقط ۷ روز اخیر نگه داشته شود؟",
     "localAudioKeepRecentConfirmMessage": "صدای قدیمی‌تر از ۷ روز از این گوشی حذف می‌شود. گفتگوهایتان باقی می‌مانند و هر صدایی که Omi در فضای ابری نگه داشته نیز همان‌جا می‌ماند.",
-    "localAudioKeepRecentConfirmAction": "حذف صداهای قدیمی‌تر"
+    "localAudioKeepRecentConfirmAction": "حذف صداهای قدیمی‌تر",
+    "cancelCheckMyOmi": "بررسی Omi من"
 }

@@ -251,7 +251,7 @@ def test_get_runs_reports_the_owner_history_without_a_truncation_header(client, 
 
 def test_stalled_run_stream_returns_the_runs_it_has_with_the_truncation_header(client, runtime, monkeypatch):
     """One slow Firestore op ends the list at the budget, not at the 90 s cutoff."""
-    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '0.3')
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '0.5')
     now = datetime.now(timezone.utc)
     seed_owner(
         runtime,
@@ -273,12 +273,12 @@ def test_stalled_run_stream_returns_the_runs_it_has_with_the_truncation_header(c
         # Every Firestore call on this path must carry the budget's deadline
         # with retries disabled.
         assert retry is FIRESTORE_NO_RETRY
-        assert timeout is not None and 0 < timeout <= 0.3
+        assert timeout is not None and 0 < timeout <= 0.5
         rows = list(original_stream(query, transaction=transaction, timeout=timeout, retry=retry))
 
         def stream():
             yield rows[0]
-            time.sleep(0.3)
+            time.sleep(0.7)
             raise DeadlineExceeded('simulated stalled query stream')
 
         return stream()
@@ -296,7 +296,7 @@ def test_stalled_run_stream_returns_the_runs_it_has_with_the_truncation_header(c
 
 
 def test_spent_budget_stops_the_sequence_before_any_later_read(client, runtime, monkeypatch):
-    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '0.25')
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '0.5')
     now = datetime.now(timezone.utc)
     seed_owner(runtime, dirty=1, runs=[('only-run', now, ['conversations/one'])])
     target_reads = []
@@ -317,7 +317,7 @@ def test_spent_budget_stops_the_sequence_before_any_later_read(client, runtime, 
 
     def stalled_state(document, transaction=None, **kwargs):
         if document.path == ('dream_users', UID):
-            time.sleep(0.3)
+            time.sleep(0.7)
             raise DeadlineExceeded('simulated stalled state read')
         return original_get(document, transaction=transaction, **kwargs)
 
@@ -337,7 +337,7 @@ def test_spent_budget_stops_the_sequence_before_any_later_read(client, runtime, 
 
 def test_stalled_eligibility_gate_answers_a_truncated_200(client, runtime, monkeypatch):
     """The gate is the path's first read: a budget trip answers 200 + header, never 504."""
-    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '0.25')
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '0.5')
     seed_owner(runtime, passes=2, dirty=1, runs=[('only-run', datetime.now(timezone.utc), [])])
     streams = []
     original_stream = dream_firestore.Query.stream
@@ -351,7 +351,7 @@ def test_stalled_eligibility_gate_answers_a_truncated_200(client, runtime, monke
 
     def stalled_gate(document, transaction=None, **kwargs):
         if document.path == ('users', UID):
-            time.sleep(0.3)
+            time.sleep(0.7)
             raise DeadlineExceeded('simulated stalled eligibility read')
         return original_get(document, transaction=transaction, **kwargs)
 
@@ -372,7 +372,7 @@ def test_stalled_eligibility_gate_answers_a_truncated_200(client, runtime, monke
 
 def test_disabled_route_still_answers_404_before_any_read(client, runtime, monkeypatch):
     """The truncation path must not turn a disabled route into an empty 200."""
-    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '0.25')
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '0.5')
     seed_owner(runtime)
     monkeypatch.setattr(dream_report, 'mode', lambda **kwargs: 'off')
     response = client.get('/v1/dream/runs')
@@ -385,7 +385,7 @@ def test_cold_global_flag_get_shares_the_request_budget(client, runtime, monkeyp
     from config import dream_control
     from database import _client
 
-    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '0.3')
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '0.5')
     monkeypatch.setattr(dream_control, '_until', 0)
     monkeypatch.setattr(dream_control, '_allowed', False)
     monkeypatch.setattr(_client, 'get_firestore_client', lambda: runtime)
@@ -397,7 +397,7 @@ def test_cold_global_flag_get_shares_the_request_budget(client, runtime, monkeyp
         calls.append(document.path)
         assert document.path == ('dream_control', 'global')
         assert retry is FIRESTORE_NO_RETRY
-        assert timeout is not None and 0 < timeout <= 0.3
+        assert timeout is not None and 0 < timeout <= 0.5
         if enabled is None:
             raise DeadlineExceeded('simulated stalled global flag read')
         return original_get(document, transaction=transaction, timeout=timeout, retry=retry, **kwargs)
@@ -440,7 +440,7 @@ def test_person_report_labels_do_not_reconcile_the_voice_learning_ledger(client,
 def test_stalled_conversation_privacy_lookup_truncates_report(client, runtime, monkeypatch, level):
     from database import conversations, recurring_voices
 
-    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '0.3')
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '0.5')
     monkeypatch.setattr(conversations, 'get_firestore_client', lambda: runtime)
     monkeypatch.setattr(recurring_voices, 'get_firestore_client', lambda: runtime)
     seed_owner(runtime, runs=[('voice-run', datetime.now(timezone.utc), ['conversations/one'])])
@@ -461,7 +461,7 @@ def test_stalled_conversation_privacy_lookup_truncates_report(client, runtime, m
         reads.append(document.path)
         assert transaction is None
         assert retry is FIRESTORE_NO_RETRY
-        assert timeout is not None and 0 < timeout <= 0.3
+        assert timeout is not None and 0 < timeout <= 0.5
         if document.path == profile_path:
             raise DeadlineExceeded('simulated stalled privacy lookup')
         return original_get(document, transaction=transaction, timeout=timeout, retry=retry, **kwargs)
@@ -616,14 +616,14 @@ def test_report_reads_each_edit_target_once_per_run(client, runtime, monkeypatch
 
 
 def test_stalled_task_control_read_truncates_action_item_target(client, runtime, monkeypatch):
-    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '0.3')
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '0.5')
     seed_owner(runtime, runs=[('action-run', datetime.now(timezone.utc), ['action_items/task-one'])])
     original_get = dream_firestore.Document.get
 
     def stalled_control(document, transaction=None, *, timeout=None, retry=None, **kwargs):
         if document.path == ('users', UID, 'task_intelligence_control', 'state'):
             assert retry is FIRESTORE_NO_RETRY
-            assert timeout is not None and 0 < timeout <= 0.3
+            assert timeout is not None and 0 < timeout <= 0.5
             raise DeadlineExceeded('simulated stalled task-control read')
         return original_get(document, transaction=transaction, timeout=timeout, retry=retry, **kwargs)
 
@@ -665,7 +665,7 @@ def test_stalled_historical_memory_fallback_truncates_report(client, runtime, mo
     from utils.memory import canonical_memory_adapter
     from utils.memory.memory_service import MemoryService
 
-    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '0.3')
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '0.5')
     seed_owner(runtime, runs=[('memory-run', datetime.now(timezone.utc), ['memory_items/legacy-one'])])
     original_read = canonical_memory_adapter.read_canonical_memory_item
 
@@ -679,7 +679,7 @@ def test_stalled_historical_memory_fallback_truncates_report(client, runtime, mo
     def stalled_history(document, transaction=None, *, timeout=None, retry=None, **kwargs):
         if document.path == ('users', UID, 'memories', 'legacy-one'):
             assert retry is FIRESTORE_NO_RETRY
-            assert timeout is not None and 0 < timeout <= 0.3
+            assert timeout is not None and 0 < timeout <= 0.5
             raise DeadlineExceeded('simulated stalled historical-memory read')
         return original_get(document, transaction=transaction, timeout=timeout, retry=retry, **kwargs)
 

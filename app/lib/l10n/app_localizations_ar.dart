@@ -15948,4 +15948,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'إزالة التسجيلات الأقدم';
+
+  @override
+  String get cancelCheckMyOmi => 'تحقّق من Omi';
 }

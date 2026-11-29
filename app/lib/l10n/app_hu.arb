@@ -4942,5 +4942,6 @@
     "localAudioKeepCurrentSubtitle": "Ez a jelenlegi beállításod. Módosításhoz válassz egy lehetőséget alább.",
     "localAudioKeepRecentConfirmTitle": "Csak az elmúlt 7 napot tartsuk meg?",
     "localAudioKeepRecentConfirmMessage": "A 7 napnál régebbi hangfelvételek törlődnek erről a telefonról. A beszélgetéseid megmaradnak, és az Omi felhőben tárolt hangjai is ott maradnak.",
-    "localAudioKeepRecentConfirmAction": "Régebbi hangfelvételek törlése"
+    "localAudioKeepRecentConfirmAction": "Régebbi hangfelvételek törlése",
+    "cancelCheckMyOmi": "Omim ellenőrzése"
 }

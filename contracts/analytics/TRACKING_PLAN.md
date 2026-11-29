@@ -239,6 +239,8 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | appForegroundEnded | App Foreground Ended | foreground_seconds, capturing_seconds | active | app-foreground-time |
 | batteryReadingHidden | Battery Reading Hidden | reason | active | battery-reading-hidden |
 | conversationAudioReady | Conversation Audio Ready | source, local_coverage, load_ms, poll_count, conversation_age_hours | active | conversation-playback-readiness |
+| subscriptionCancelHelpTapped | Subscription Cancel Help Tapped | reason | active | subscription-funnel |
+| conversationManualEnd | Conversation Manual End | result, response_ms | active | mobile-conversation-manual-end |
 
 ## App Review Opportunity decisions
 

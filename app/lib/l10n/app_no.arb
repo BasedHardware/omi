@@ -4846,5 +4846,6 @@
     "localAudioKeepCurrentSubtitle": "Din nåværende innstilling. Velg et alternativ nedenfor for å endre den.",
     "localAudioKeepRecentConfirmTitle": "Beholde bare de siste 7 dagene?",
     "localAudioKeepRecentConfirmMessage": "Lyd som er eldre enn 7 dager, fjernes fra denne telefonen. Samtalene dine blir værende, og lyd Omi oppbevarer i skyen, blir også der.",
-    "localAudioKeepRecentConfirmAction": "Fjern eldre lyd"
+    "localAudioKeepRecentConfirmAction": "Fjern eldre lyd",
+    "cancelCheckMyOmi": "Sjekk min Omi"
 }

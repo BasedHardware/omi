@@ -4846,5 +4846,6 @@
     "localAudioKeepCurrentSubtitle": "La teva configuració actual. Tria'n una a continuació per canviar-la.",
     "localAudioKeepRecentConfirmTitle": "Conservar només els últims 7 dies?",
     "localAudioKeepRecentConfirmMessage": "S'eliminarà d'aquest telèfon l'àudio de fa més de 7 dies. Les converses es conservaran, igual que qualsevol àudio que Omi guardi al núvol.",
-    "localAudioKeepRecentConfirmAction": "Elimina l'àudio antic"
+    "localAudioKeepRecentConfirmAction": "Elimina l'àudio antic",
+    "cancelCheckMyOmi": "Comprova el meu Omi"
 }

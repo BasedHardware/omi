@@ -4846,5 +4846,6 @@
     "localAudioKeepCurrentSubtitle": "Tetapan semasa anda. Pilih salah satu di bawah untuk mengubahnya.",
     "localAudioKeepRecentConfirmTitle": "Simpan 7 hari terakhir sahaja?",
     "localAudioKeepRecentConfirmMessage": "Audio yang lebih lama daripada 7 hari akan dialih keluar daripada telefon ini. Perbualan anda akan kekal, begitu juga audio yang disimpan Omi dalam awan.",
-    "localAudioKeepRecentConfirmAction": "Alih keluar audio lama"
+    "localAudioKeepRecentConfirmAction": "Alih keluar audio lama",
+    "cancelCheckMyOmi": "Semak Omi Saya"
 }

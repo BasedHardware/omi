@@ -16112,4 +16112,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Elimină audio-ul mai vechi';
+
+  @override
+  String get cancelCheckMyOmi => 'Verifică Omi-ul meu';
 }

@@ -16124,4 +16124,7 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Rimuovi l\'audio più vecchio';
+
+  @override
+  String get cancelCheckMyOmi => 'Controlla il mio Omi';
 }

@@ -4846,5 +4846,6 @@
     "localAudioKeepCurrentSubtitle": "현재 설정입니다. 변경하려면 아래에서 하나를 선택하세요.",
     "localAudioKeepRecentConfirmTitle": "최근 7일만 보관할까요?",
     "localAudioKeepRecentConfirmMessage": "7일이 지난 오디오는 이 휴대폰에서 삭제됩니다. 대화는 그대로 남고, Omi가 클라우드에 보관하는 오디오도 계속 유지됩니다.",
-    "localAudioKeepRecentConfirmAction": "오래된 오디오 삭제"
+    "localAudioKeepRecentConfirmAction": "오래된 오디오 삭제",
+    "cancelCheckMyOmi": "내 Omi 확인"
 }

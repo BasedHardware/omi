@@ -3911,3 +3911,43 @@ final class ConversationAudioReady extends RegisteredEvent {
   @override
   Map<String, Object> get properties => {"source": source.wireName, "local_coverage": localCoverage.wireName, "load_ms": loadMs, "poll_count": pollCount, "conversation_age_hours": conversationAgeHours};
 }
+
+enum SubscriptionCancelHelpTappedReason {
+  tooExpensive("too_expensive"),
+  notUsingEnough("not_using_enough"),
+  missingFeatures("missing_features"),
+  audioQuality("audio_quality"),
+  batteryDrain("battery_drain"),
+  foundAlternative("found_alternative"),
+  other("other"),
+  none("none"),
+  unknown("unknown");
+  const SubscriptionCancelHelpTappedReason(this.wireName);
+  final String wireName;
+}
+
+final class SubscriptionCancelHelpTapped extends RegisteredEvent {
+  const SubscriptionCancelHelpTapped({required this.reason});
+  final SubscriptionCancelHelpTappedReason reason;
+  @override
+  String get wireName => "Subscription Cancel Help Tapped";
+  @override
+  Map<String, Object> get properties => {"reason": reason.wireName};
+}
+
+enum ConversationManualEndResult {
+  accepted("accepted"),
+  notAccepted("not_accepted");
+  const ConversationManualEndResult(this.wireName);
+  final String wireName;
+}
+
+final class ConversationManualEnd extends RegisteredEvent {
+  const ConversationManualEnd({required this.result, required this.responseMs});
+  final ConversationManualEndResult result;
+  final int responseMs;
+  @override
+  String get wireName => "Conversation Manual End";
+  @override
+  Map<String, Object> get properties => {"result": result.wireName, "response_ms": responseMs};
+}

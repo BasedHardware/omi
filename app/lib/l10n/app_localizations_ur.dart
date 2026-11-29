@@ -16052,4 +16052,7 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'پرانا آڈیو ہٹائیں';
+
+  @override
+  String get cancelCheckMyOmi => 'میرا Omi چیک کریں';
 }

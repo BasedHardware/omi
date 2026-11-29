@@ -12358,5 +12358,6 @@
     "localAudioKeepCurrentSubtitle": "Вашы бягучыя налады. Выберыце ніжэй, каб змяніць іх.",
     "localAudioKeepRecentConfirmTitle": "Захоўваць толькі апошнія 7 дзён?",
     "localAudioKeepRecentConfirmMessage": "Аўдыя, старэйшае за 7 дзён, будзе выдалена з гэтага тэлефона. Вашы размовы застануцца, як і ўсе копіі ў воблаку, якія захоўвае Omi.",
-    "localAudioKeepRecentConfirmAction": "Выдаліць старэйшае аўдыя"
+    "localAudioKeepRecentConfirmAction": "Выдаліць старэйшае аўдыя",
+    "cancelCheckMyOmi": "Праверыць мой Omi"
 }

@@ -1,13 +1,31 @@
 """Released Home fallback sees terminal emptiness consistently across both wires."""
 
 from copy import deepcopy
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from tests.unit.test_episode_composer import T0, _row
 from utils.conversations import home_step, legacy_empty_wire
 from utils.batch_pipeline import empty_transcription
+
+T0 = datetime(2026, 10, 30, 7, 56, tzinfo=timezone.utc)
+
+
+def _row(cid, start, minutes, *, status='completed', title='T', overview='O', lines=None):
+    lines = lines if lines is not None else [(0, 'We planned the launch.'), (60 * minutes - 30, 'Done.')]
+    return {
+        'id': cid,
+        'status': status,
+        'started_at': start,
+        'finished_at': start + timedelta(minutes=minutes),
+        'recorded_start': start,
+        'recorded_end': start + timedelta(minutes=minutes),
+        'structured': {'title': title, 'overview': overview, 'action_items': [{'description': 'Ship it'}]},
+        'transcript_segments': [
+            {'start': s, 'end': s + 5, 'text': t, 'is_user': i % 2 == 0, 'speaker': 'SPEAKER_01'}
+            for i, (s, t) in enumerate(lines)
+        ],
+    }
 
 
 def empty(**overrides):

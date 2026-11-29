@@ -16091,4 +16091,7 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Usuń starsze nagrania';
+
+  @override
+  String get cancelCheckMyOmi => 'Sprawdź moje Omi';
 }

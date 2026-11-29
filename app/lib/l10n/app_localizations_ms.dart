@@ -16082,4 +16082,7 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Alih keluar audio lama';
+
+  @override
+  String get cancelCheckMyOmi => 'Semak Omi Saya';
 }

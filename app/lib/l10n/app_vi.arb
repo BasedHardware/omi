@@ -4846,5 +4846,6 @@
     "localAudioKeepCurrentSubtitle": "Cài đặt hiện tại của bạn. Chọn một tùy chọn bên dưới để thay đổi.",
     "localAudioKeepRecentConfirmTitle": "Chỉ giữ 7 ngày gần nhất?",
     "localAudioKeepRecentConfirmMessage": "Âm thanh cũ hơn 7 ngày sẽ bị xóa khỏi điện thoại này. Các cuộc trò chuyện vẫn còn, cùng với âm thanh Omi lưu trên đám mây.",
-    "localAudioKeepRecentConfirmAction": "Xóa âm thanh cũ"
+    "localAudioKeepRecentConfirmAction": "Xóa âm thanh cũ",
+    "cancelCheckMyOmi": "Kiểm tra Omi của tôi"
 }

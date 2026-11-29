@@ -12358,5 +12358,6 @@
     "localAudioKeepCurrentSubtitle": "Ваша тренутна поставка. Изаберите опцију испод да бисте је променили.",
     "localAudioKeepRecentConfirmTitle": "Задржати само последњих 7 дана?",
     "localAudioKeepRecentConfirmMessage": "Звук старији од 7 дана биће уклоњен са овог телефона. Разговори остају, као и звук који Оми чува у облаку.",
-    "localAudioKeepRecentConfirmAction": "Уклони старији звук"
+    "localAudioKeepRecentConfirmAction": "Уклони старији звук",
+    "cancelCheckMyOmi": "Провери мој Omi"
 }

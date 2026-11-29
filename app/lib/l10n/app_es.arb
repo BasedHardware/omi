@@ -4846,5 +4846,6 @@
     "localAudioKeepCurrentSubtitle": "Tu ajuste actual. Elige una opción abajo para cambiarlo.",
     "localAudioKeepRecentConfirmTitle": "¿Conservar solo los últimos 7 días?",
     "localAudioKeepRecentConfirmMessage": "El audio de hace más de 7 días se eliminará de este teléfono. Tus conversaciones se conservarán, al igual que el audio que Omi guarde en la nube.",
-    "localAudioKeepRecentConfirmAction": "Eliminar el audio antiguo"
+    "localAudioKeepRecentConfirmAction": "Eliminar el audio antiguo",
+    "cancelCheckMyOmi": "Revisar mi Omi"
 }

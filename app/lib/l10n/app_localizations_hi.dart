@@ -16022,4 +16022,7 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'पुराना ऑडियो हटाएँ';
+
+  @override
+  String get cancelCheckMyOmi => 'मेरा Omi जांचें';
 }

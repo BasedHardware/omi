@@ -4846,5 +4846,6 @@
     "localAudioKeepCurrentSubtitle": "การตั้งค่าปัจจุบันของคุณ เลือกตัวเลือกด้านล่างเพื่อเปลี่ยน",
     "localAudioKeepRecentConfirmTitle": "เก็บไว้เฉพาะ 7 วันล่าสุดหรือไม่?",
     "localAudioKeepRecentConfirmMessage": "เสียงที่เก่ากว่า 7 วันจะถูกนำออกจากโทรศัพท์เครื่องนี้ บทสนทนาของคุณจะยังอยู่ และเสียงที่ Omi เก็บไว้ในคลาวด์ก็ยังอยู่",
-    "localAudioKeepRecentConfirmAction": "นำเสียงเก่าออก"
+    "localAudioKeepRecentConfirmAction": "นำเสียงเก่าออก",
+    "cancelCheckMyOmi": "ตรวจสอบ Omi ของฉัน"
 }

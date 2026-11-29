@@ -12358,5 +12358,6 @@
     "localAudioKeepCurrentSubtitle": "Kasalukuyan mong setting ito. Pumili sa ibaba para baguhin.",
     "localAudioKeepRecentConfirmTitle": "Huling 7 araw lang ang itago?",
     "localAudioKeepRecentConfirmMessage": "Aalisin sa phone na ito ang audio na mas luma sa 7 araw. Mananatili ang mga pag-uusap mo pati ang audio na itinatago ng Omi sa cloud.",
-    "localAudioKeepRecentConfirmAction": "Alisin ang lumang audio"
+    "localAudioKeepRecentConfirmAction": "Alisin ang lumang audio",
+    "cancelCheckMyOmi": "Tingnan ang Aking Omi"
 }

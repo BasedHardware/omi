@@ -4881,5 +4881,6 @@
     "localAudioKeepCurrentSubtitle": "Mevcut ayarınız. Değiştirmek için aşağıdan birini seçin.",
     "localAudioKeepRecentConfirmTitle": "Yalnızca son 7 gün saklansın mı?",
     "localAudioKeepRecentConfirmMessage": "7 günden eski sesler bu telefondan kaldırılacak. Konuşmalarınız ve Omi'nin bulutta tuttuğu sesler kalacak.",
-    "localAudioKeepRecentConfirmAction": "Eski sesleri kaldır"
+    "localAudioKeepRecentConfirmAction": "Eski sesleri kaldır",
+    "cancelCheckMyOmi": "Omi'mi Kontrol Et"
 }

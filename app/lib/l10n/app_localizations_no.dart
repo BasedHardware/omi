@@ -16045,4 +16045,7 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Fjern eldre lyd';
+
+  @override
+  String get cancelCheckMyOmi => 'Sjekk min Omi';
 }

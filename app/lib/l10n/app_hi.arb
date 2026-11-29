@@ -4846,5 +4846,6 @@
     "localAudioKeepCurrentSubtitle": "आपकी मौजूदा सेटिंग। इसे बदलने के लिए नीचे कोई विकल्प चुनें।",
     "localAudioKeepRecentConfirmTitle": "सिर्फ़ पिछले 7 दिन रखें?",
     "localAudioKeepRecentConfirmMessage": "7 दिन से पुराना ऑडियो इस फ़ोन से हटा दिया जाएगा। आपकी बातचीत बनी रहेगी और Omi के क्लाउड में रखा ऑडियो भी वहीं रहेगा।",
-    "localAudioKeepRecentConfirmAction": "पुराना ऑडियो हटाएँ"
+    "localAudioKeepRecentConfirmAction": "पुराना ऑडियो हटाएँ",
+    "cancelCheckMyOmi": "मेरा Omi जांचें"
 }

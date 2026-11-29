@@ -16034,4 +16034,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Eemalda vanem heli';
+
+  @override
+  String get cancelCheckMyOmi => 'Kontrolli minu Omit';
 }

@@ -16179,4 +16179,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Supprimer les anciens fichiers audio';
+
+  @override
+  String get cancelCheckMyOmi => 'Vérifier mon Omi';
 }

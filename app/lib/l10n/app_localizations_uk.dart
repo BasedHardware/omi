@@ -16077,4 +16077,7 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Видалити старі аудіозаписи';
+
+  @override
+  String get cancelCheckMyOmi => 'Перевірити мій Omi';
 }

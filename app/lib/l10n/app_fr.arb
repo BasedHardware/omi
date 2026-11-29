@@ -4881,5 +4881,6 @@
     "localAudioKeepCurrentSubtitle": "Votre réglage actuel. Choisissez une option ci-dessous pour le modifier.",
     "localAudioKeepRecentConfirmTitle": "Garder uniquement les 7 derniers jours ?",
     "localAudioKeepRecentConfirmMessage": "Les fichiers audio de plus de 7 jours seront supprimés de ce téléphone. Vos conversations restent disponibles, tout comme les fichiers audio qu'Omi conserve dans le cloud.",
-    "localAudioKeepRecentConfirmAction": "Supprimer les anciens fichiers audio"
+    "localAudioKeepRecentConfirmAction": "Supprimer les anciens fichiers audio",
+    "cancelCheckMyOmi": "Vérifier mon Omi"
 }

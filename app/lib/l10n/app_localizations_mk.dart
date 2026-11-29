@@ -16108,4 +16108,7 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Отстрани постаро аудио';
+
+  @override
+  String get cancelCheckMyOmi => 'Провери го мојот Omi';
 }

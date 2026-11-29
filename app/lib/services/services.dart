@@ -54,7 +54,7 @@ class ServiceManager {
       if (event.ids('migrated').isNotEmpty) unawaited(sm._device.reconnectSavedDevice('accessory_migrated'));
     });
     sm._socket = SocketServicePool();
-    sm._wal = WalService();
+    sm._wal = WalService(fleetConnection: sm._device.connectionFor);
 
     return sm;
   }

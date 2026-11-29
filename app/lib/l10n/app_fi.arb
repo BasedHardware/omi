@@ -4846,5 +4846,6 @@
     "localAudioKeepCurrentSubtitle": "Nykyinen asetuksesi. Muuta sitä valitsemalla jokin vaihtoehto alta.",
     "localAudioKeepRecentConfirmTitle": "Säilytetäänkö vain viimeiset 7 päivää?",
     "localAudioKeepRecentConfirmMessage": "Yli 7 päivää vanha ääni poistetaan tästä puhelimesta. Keskustelusi säilyvät, samoin kaikki ääni, jonka Omi säilyttää pilvessä.",
-    "localAudioKeepRecentConfirmAction": "Poista vanhemmat äänitallenteet"
+    "localAudioKeepRecentConfirmAction": "Poista vanhemmat äänitallenteet",
+    "cancelCheckMyOmi": "Tarkista Omini"
 }

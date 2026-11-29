@@ -4846,5 +4846,6 @@
     "localAudioKeepCurrentSubtitle": "Sinu praegune seade. Selle muutmiseks vali allpool üks valik.",
     "localAudioKeepRecentConfirmTitle": "Kas säilitada ainult viimased 7 päeva?",
     "localAudioKeepRecentConfirmMessage": "Üle 7 päeva vanad helifailid eemaldatakse sellest telefonist. Vestlused jäävad alles, nagu ka heli, mida Omi pilves säilitab.",
-    "localAudioKeepRecentConfirmAction": "Eemalda vanem heli"
+    "localAudioKeepRecentConfirmAction": "Eemalda vanem heli",
+    "cancelCheckMyOmi": "Kontrolli minu Omit"
 }

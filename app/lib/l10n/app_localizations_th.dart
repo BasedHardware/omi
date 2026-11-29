@@ -15965,4 +15965,7 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'นำเสียงเก่าออก';
+
+  @override
+  String get cancelCheckMyOmi => 'ตรวจสอบ Omi ของฉัน';
 }

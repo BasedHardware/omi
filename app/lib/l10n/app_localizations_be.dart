@@ -16079,4 +16079,7 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Выдаліць старэйшае аўдыя';
+
+  @override
+  String get cancelCheckMyOmi => 'Праверыць мой Omi';
 }

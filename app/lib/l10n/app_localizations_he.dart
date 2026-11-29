@@ -15924,4 +15924,7 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'הסרת שמע ישן';
+
+  @override
+  String get cancelCheckMyOmi => 'בדיקת ה-Omi שלי';
 }

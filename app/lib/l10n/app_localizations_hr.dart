@@ -16079,4 +16079,7 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => 'Ukloni stariji audio';
+
+  @override
+  String get cancelCheckMyOmi => 'Provjeri moj Omi';
 }

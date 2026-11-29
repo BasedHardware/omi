@@ -15809,4 +15809,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get localAudioKeepRecentConfirmAction => '오래된 오디오 삭제';
+
+  @override
+  String get cancelCheckMyOmi => '내 Omi 확인';
 }
