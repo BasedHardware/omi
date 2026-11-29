@@ -5915,6 +5915,32 @@
         "battery-reading-hidden"
       ],
       "correlation": null
+    },
+    {
+      "id": "conversationManualEnd",
+      "wire_name": "Conversation Manual End",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "result": {
+          "type": "enum",
+          "wire_name": "result",
+          "values": [
+            "accepted",
+            "not_accepted"
+          ]
+        },
+        "responseMs": {
+          "type": "int",
+          "wire_name": "response_ms"
+        }
+      },
+      "consumers": [
+        "mobile-conversation-manual-end"
+      ],
+      "correlation": null
     }
   ],
   "transport_dispositions": {

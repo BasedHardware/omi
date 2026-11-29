@@ -3903,3 +3903,20 @@ final class BatteryReadingHidden extends RegisteredEvent {
   @override
   Map<String, Object> get properties => {"reason": reason.wireName};
 }
+
+enum ConversationManualEndResult {
+  accepted("accepted"),
+  notAccepted("not_accepted");
+  const ConversationManualEndResult(this.wireName);
+  final String wireName;
+}
+
+final class ConversationManualEnd extends RegisteredEvent {
+  const ConversationManualEnd({required this.result, required this.responseMs});
+  final ConversationManualEndResult result;
+  final int responseMs;
+  @override
+  String get wireName => "Conversation Manual End";
+  @override
+  Map<String, Object> get properties => {"result": result.wireName, "response_ms": responseMs};
+}
