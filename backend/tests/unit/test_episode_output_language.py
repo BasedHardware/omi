@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from config import episodes as episodes_config
+from config import output_language as output_language_config
 from database import users as users_db
 from utils.episodes import incremental, output_language as episode_language
 from utils.episodes.output_language import resolved_invoke
@@ -133,11 +133,11 @@ def test_repair_instruction_names_both_languages_and_keeps_names():
 
 
 def test_the_pin_is_a_kill_switch_on_by_default(monkeypatch):
-    assert episodes_config.episode_output_language_pinned() is True
-    monkeypatch.setenv(episodes_config.EPISODE_OUTPUT_LANGUAGE_PIN_ENV, 'off')
-    assert episodes_config.episode_output_language_pinned() is False
-    monkeypatch.setenv(episodes_config.EPISODE_OUTPUT_LANGUAGE_PIN_ENV, 'not-a-word')
-    assert episodes_config.episode_output_language_pinned() is True
+    assert output_language_config.episode_output_language_pinned() is True
+    monkeypatch.setenv(output_language_config.EPISODE_OUTPUT_LANGUAGE_PIN_ENV, 'off')
+    assert output_language_config.episode_output_language_pinned() is False
+    monkeypatch.setenv(output_language_config.EPISODE_OUTPUT_LANGUAGE_PIN_ENV, 'not-a-word')
+    assert output_language_config.episode_output_language_pinned() is True
 
 
 def test_run_incremental_update_pins_the_resolved_language_by_default(monkeypatch):
@@ -157,7 +157,7 @@ def test_run_incremental_update_pins_the_resolved_language_by_default(monkeypatc
 
 
 def test_the_kill_switch_restores_the_cohort_gated_prompt(monkeypatch):
-    monkeypatch.setenv(episodes_config.EPISODE_OUTPUT_LANGUAGE_PIN_ENV, 'off')
+    monkeypatch.setenv(output_language_config.EPISODE_OUTPUT_LANGUAGE_PIN_ENV, 'off')
     monkeypatch.delenv('NOTES_PACKET_V2_MODE', raising=False)
     monkeypatch.delenv('NOTES_PACKET_V2_MODE_SERVE_PERCENT', raising=False)
     monkeypatch.delenv('NOTES_PACKET_V2_MODE_SERVE_UID_SHA256S', raising=False)

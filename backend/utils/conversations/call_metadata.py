@@ -106,7 +106,7 @@ def apply_call_metadata(uid, conversation):
         return conversation
     try:
         from models.boundary_evidence import BoundarySignal
-        from utils.episodes import boundary_store, boundaries
+        from utils.boundary_evidence import boundary_store, boundaries
 
         start = utc(conversation.started_at)
         end = utc(conversation.finished_at) or start

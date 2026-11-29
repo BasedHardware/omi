@@ -590,7 +590,9 @@ class _SyncPageState extends State<SyncPage> {
       StorageClearScope scope,
     ) async {
       // The flow confirms, then reports its own verified result.
-      Navigator.of(sheetContext).pop(); // omi-ux-allow: pop-before-await -- closes the chooser
+      Navigator.of(
+        sheetContext,
+      ).pop(); // omi-ux-allow: pop-before-await -- closes the chooser
       await runStorageClear(
         context: context,
         provider: provider,
@@ -737,9 +739,18 @@ class _SyncPageState extends State<SyncPage> {
     } else if (syncProvider.needsAttentionWalsCount > 0) {
       title = l.syncCardNeedsAttention(syncProvider.needsAttentionWalsCount);
       titleColor = Colors.orangeAccent;
+    } else if (readyToSync > 0 &&
+        pending.where((w) => w.status == WalStatus.miss).every(walIsConversationCopy) &&
+        walSeconds(pending.where(walIsConversationCopy)) > 0) {
+      // Only copies of conversations the server already created: being checked, not ready to sync.
+      title = '${l.onTheWayCheckingTitle} · ${dur(walSeconds(pending.where(walIsConversationCopy)))}';
+      subtitle = l.onTheWayCheckingFootnote;
+      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : Colors.grey.shade400;
     } else if (readyToSync > 0) {
       final seconds = walSeconds(
-        pending.where((w) => w.status == WalStatus.miss),
+        pending.where(
+          (w) => w.status == WalStatus.miss && !walIsConversationCopy(w),
+        ),
       );
       title = seconds > 0 ? l.syncCardReadyAmount(dur(seconds)) : l.syncCardReadyCount(readyToSync);
       action = statusActionPill(l.sync, OmiColors.accent, () {

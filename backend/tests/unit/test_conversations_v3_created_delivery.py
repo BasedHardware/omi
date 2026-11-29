@@ -14,6 +14,7 @@ from database import conversations_v3 as store, conversations_v3_leases as lease
 from database import conversations_v3_processing as writers
 from utils.app_integrations import ExternalIntegrationFanoutError
 from utils.conversations.v3 import created, outline, planner, processing, service
+from utils.conversations.v3.finish_stamp import FINALIZATION_FINISH_OBSERVED_AT, FINALIZATION_JOB_PATH
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
 from tests.unit.test_conversations_v3_review import AT, builder, source  # noqa: F401
 from tests.unit.test_conversations_v3_transactions import strict  # noqa: F401
@@ -34,10 +35,10 @@ def derived(**updates):
     }
 
 
-def settle(strict, *, notes=True):
-    token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
-    armed = writers.settle_processing('synthetic', 'c', token, 1, AT, notes=notes, firestore_client=strict)
-    leases.release('synthetic', 'summary-c', token, firestore_client=strict)
+def settle(strict, *, notes=True, cid='c'):
+    token = leases.acquire('synthetic', f'summary-{cid}', firestore_client=strict)
+    armed = writers.settle_processing('synthetic', cid, token, 1, AT, notes=notes, firestore_client=strict)
+    leases.release('synthetic', f'summary-{cid}', token, firestore_client=strict)
     return armed
 
 
@@ -214,6 +215,54 @@ def test_finish_to_visible_dual_card_samples_only_the_response_target(strict, mo
 
     histogram.labels.assert_called_once_with('newer_dual')
     assert strict.rows[b_card]['v3_manual_end_home_counted'] is True
+
+
+def test_finalization_finish_samples_first_visible_summary_across_rows_and_reprocessing(strict, monkeypatch):
+    now = datetime.now(timezone.utc)
+    requested = now - timedelta(seconds=42)
+    stamp = {'at': requested, 'path': FINALIZATION_JOB_PATH}
+    recording = source(v3_manual_end=True, **{FINISH_STAMP_FIELD: stamp})
+    raw = (*C[:-1], 'r')
+    strict.rows[raw] = recording
+    [stretch] = outline.stretches([recording], now)
+    [window] = planner.windows([stretch], [[{'first_line': 1, 'kind': 'conversation', 'title': 'Plan', 'line': ''}]])
+    row = planner.build('synthetic', window, {'r': recording})
+    assert row[FINISH_STAMP_FIELD] == {**stamp, 'recording_id': 'r'}
+    histogram = _finish_latency(monkeypatch)
+
+    for cid, hidden, notes in [('hidden', True, True), ('other', False, False), ('c', False, True)]:
+        strict.rows[(*C[:-1], cid)] = {
+            **row,
+            'id': cid,
+            'status': 'completed',
+            'home_hidden': hidden,
+            'v3_process_pending': True,
+        }
+        settle(strict, cid=cid, notes=notes)
+    for cid in ('c', 'other'):
+        strict.rows[(*C[:-1], cid)]['v3_process_pending'] = True
+        settle(strict, cid=cid)
+
+    assert strict.rows[raw][FINALIZATION_FINISH_OBSERVED_AT] == requested
+    histogram.labels.assert_called_once_with(FINALIZATION_JOB_PATH)
+    histogram.labels.return_value.observe.assert_called_once()
+    (seconds,), _ = histogram.labels.return_value.observe.call_args
+    assert 42 <= seconds < 120
+
+
+@pytest.mark.parametrize('offset', [None, timedelta(hours=-3), timedelta(minutes=5)])
+def test_finalization_finish_does_not_claim_missing_stale_or_future_anchors(strict, monkeypatch, offset):
+    at = datetime.now(timezone.utc) + offset if offset is not None else None
+    stamp = {'at': at, 'path': FINALIZATION_JOB_PATH}
+    raw = (*C[:-1], 'r')
+    strict.rows[raw] = source(v3_manual_end=True, **{FINISH_STAMP_FIELD: stamp})
+    strict.rows[C] = derived(
+        manual_end=True, v3_process_pending=True, **{FINISH_STAMP_FIELD: {**stamp, 'recording_id': 'r'}}
+    )
+    histogram = _finish_latency(monkeypatch)
+    settle(strict)
+    assert FINALIZATION_FINISH_OBSERVED_AT not in strict.rows[raw]
+    histogram.labels.assert_not_called()
 
 
 def test_cloud_run_sync_scrapes_finish_to_visible():

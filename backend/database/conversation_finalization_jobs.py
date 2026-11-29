@@ -19,7 +19,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 from config import listen_reconnect, server_batch
-from config.episodes import home_transcription_deadline_seconds
+from config.home import home_transcription_deadline_seconds
 from config.firestore_read_levers import lever_enabled
 from config.account_cutover import cutover_enforcement_enabled
 from config.listen_quiet_finalization import enabled as quiet_finalization_enabled
@@ -67,6 +67,7 @@ from utils.account_cutover.fence import background_job_should_skip_account
 from utils.conversations.terminal_relevance import stamp_terminal_decision
 from database.server_batch_capture_handoff import capture_allowed, manual_stop_patch
 from utils.conversations import terminal_settled
+from utils.conversations.v3.finish_stamp import FINISH_STAMP_FIELD, finalization_finish_stamp
 from utils.conversations.processing_trigger import (
     PROCESSING_MODES,
     ProcessingTrigger,
@@ -1207,6 +1208,10 @@ def _complete_server_batch_capture_txn(
         if current.get('recording') is True and _is_client_finalize(job) and server_batch.manual_end_marker_enabled()
         else {}
     )
+    if manual_end_update and not current.get(FINISH_STAMP_FIELD):
+        stamp = finalization_finish_stamp(job.get('created_at'), now)
+        if stamp is not None:
+            manual_end_update[FINISH_STAMP_FIELD] = stamp
     # Capture close settles the row before transcription or notes: the stamp means settled, not summarized.
     transaction.update(
         conversation_ref,

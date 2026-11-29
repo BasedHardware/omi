@@ -62,6 +62,7 @@ import 'package:omi/startup/boot_crash_handlers.dart';
 import 'package:omi/startup/boot_journal.dart';
 import 'package:omi/startup/boot_recovery.dart';
 import 'package:omi/startup/boot_recovery_app.dart';
+import 'package:omi/startup/local_dev_reachability.dart';
 import 'package:omi/startup/startup_error_router.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/apps/providers/add_app_provider.dart';
@@ -325,6 +326,23 @@ Future _init() async {
   ExperimentalDesign.start();
   // Persisted override must be live before auth resolution and product traffic.
   BackendUrlOverride.restore(SharedPreferencesUtil().customBackendUrl);
+  // local_dev only, and only for a stack on another machine: wait for it before the first backend or
+  // Auth-emulator request. On a fresh iPhone install iOS blocks those connections until Local Network
+  // access is allowed, and a failed first account check or token refresh used to leave the app on an
+  // error. Loopback (simulator, emulator, CI's acceptance APK) and every other build skip this.
+  final localDevStack = localDevEndpointsToAwait(
+    localDevBuild: kLocalDevProfileBuild,
+    physicalQualification: PhysicalQualification.enabled,
+    apiBaseUrl: Env.apiBaseUrl,
+    authEmulatorHost: Env.profile.usesFirebaseAuthEmulator ? Env.firebaseAuthEmulatorHost : null,
+    authEmulatorPort: Env.firebaseAuthEmulatorPort,
+  );
+  if (localDevStack.isNotEmpty) {
+    await PhysicalQualification.startupStage(
+      'local_dev_reachability',
+      () => waitForLocalDevStack(endpoints: localDevStack, show: runApp),
+    );
+  }
   // ConnectivityService snapshots its health-check URLs when ServiceManager
   // initializes, so initialize it only after restoring (or clearing) the
   // persisted override. This also makes release builds pin their flavor URL

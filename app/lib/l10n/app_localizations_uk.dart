@@ -15865,7 +15865,7 @@ class AppLocalizationsUk extends AppLocalizations {
   String get experimentalDesign => 'Експериментальний дизайн';
 
   @override
-  String get experimentalDesignDescription => 'Спробуйте новий вигляд головного екрана й розмов до випуску.';
+  String get experimentalDesignDescription => 'Спробуйте новий дизайн до випуску.';
 
   @override
   String get endConversationShort => 'Завершити';
@@ -15959,4 +15959,25 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Не вдалося видалити. Спробуйте ще раз.';
+
+  @override
+  String get syncDetailsBeingChecked => 'З записаних розмов, перевіряється';
+
+  @override
+  String get deviceCheckingCopies => 'Перевірка';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'записаних розмов';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration перевіряється';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Перевіряється';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Копії розмов, які у вас уже є. Вони залишаться на цьому телефоні, доки сервер не підтвердить, що нічого не бракує, а потім очистяться самостійно.';
 }

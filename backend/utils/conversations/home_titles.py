@@ -5,7 +5,7 @@ from datetime import datetime
 from collections.abc import Mapping
 from typing import Any, Callable, Optional
 
-from config.episodes import home_neutral_minimum_titles_enabled
+from config.home import home_neutral_minimum_titles_enabled
 from config.historical_tier import STAND_IN_TITLE_PROVENANCES, TITLE_PROVENANCE
 
 from utils.conversations.deterministic_minimum import fallback_title, first_sentence, truncate_on_word_boundary

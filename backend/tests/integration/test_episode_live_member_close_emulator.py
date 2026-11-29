@@ -11,7 +11,7 @@ from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 
 from config import episode_live_members as live
-from database import episode_live_members as placement, episodes, home_feed
+from database import episode_live_members as placement, episodes
 from utils.episodes import composer, service
 
 pytestmark = pytest.mark.integration
@@ -179,40 +179,6 @@ def test_actual_compose_tick_rehomes_stuck_member_and_composes_finished_summary(
     assert saved['lede'] == 'Synthetic readable detail'
     assert saved['conversation_ids'] == ['finished']
     assert root.collection('episode_links').document('current').get().to_dict()['episode_id'] != 'old'
-
-
-def test_true_member_finished_subset_remains_readable_after_audio_append(db, monkeypatch):
-    client, uid = db
-    root, old, _ = seed(client, uid)
-    old.update(
-        status='closed', close_reason='gap', closed_at=T0 + timedelta(hours=1), conversation_ids=['finished', 'live']
-    )
-    root.collection('episodes').document('old').set(episodes.seal(uid, old))
-    root.collection('episode_links').document('current').set({'episode_id': None})
-    root.collection('episode_links').document('live').set({'episode_id': 'old'})
-    member = root.collection('conversations').document('live')
-    member.update(
-        {
-            'episode_id': 'old',
-            'started_at': T0 + timedelta(minutes=59),
-            'recorded_start': T0 + timedelta(minutes=59),
-            'server_batch_audio_start': (T0 + timedelta(minutes=59)).timestamp(),
-        }
-    )
-    monkeypatch.setattr(composer, 'episode_late_compose_enabled', lambda: False)
-    c = service.Collaborators(firestore_client=client, people_names=lambda *a: {}, tz_name='UTC')
-    assert composer.compose(uid, 'old', collaborators=c) == 'composed_single'
-    assert episodes.get_episode(uid, 'old', firestore_client=client)['compose_excluded_live_member_ids'] == ['live']
-    member.update({'server_batch_audio_end': (T0 + timedelta(hours=2)).timestamp()})
-    for _ in range(20):
-        if home_feed.prepare(uid, firestore_client=client)['ready']:
-            break
-    else:
-        pytest.fail('synthetic Home preparation did not converge')
-    saved = root.collection('episodes').document('old').get().to_dict()
-    display = home_feed.reveal_display(uid, saved['home_display'])
-    assert display['preview'] == 'Synthetic readable detail'
-    assert saved['home_visible']
 
 
 @pytest.mark.parametrize(

@@ -39,7 +39,6 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 from prometheus_client import Counter, REGISTRY
 from threading import Lock
-import utils.other.hume as hume
 from models.audio_file import AudioFile
 from models.structured import Structured
 from utils.summary_quality import clean_structured, stable_title, content_units, title_basis, valid_title
@@ -5215,36 +5214,6 @@ def store_model_segments_result(uid: str, conversation_id: str, model_name: str,
         batch.set(segment_ref, segment.model_dump())
         count += 1
         if count >= 400:
-            batch.commit()
-            batch = db.batch()
-            count = 0
-    if count > 0:
-        batch.commit()
-
-
-def store_model_emotion_predictions_result(
-    uid: str, conversation_id: str, model_name: str, predictions: List[hume.HumeJobModelPredictionResponseModel]
-):
-    now = datetime.now()
-    user_ref = db.collection('users').document(uid)
-    conversation_ref = user_ref.collection(conversations_collection).document(conversation_id)
-    predictions_ref = conversation_ref.collection(model_name)
-    batch = db.batch()
-    count = 0
-    for prediction in predictions:
-        prediction_id = str(uuid.uuid4())
-        prediction_ref = predictions_ref.document(prediction_id)
-        batch.set(
-            prediction_ref,
-            {
-                "created_at": now,
-                "start": prediction.time[0],
-                "end": prediction.time[1],
-                "emotions": json.dumps(hume.HumePredictionEmotionResponseModel.to_multi_dict(prediction.emotions)),
-            },
-        )
-        count = count + 1
-        if count >= 100:
             batch.commit()
             batch = db.batch()
             count = 0
