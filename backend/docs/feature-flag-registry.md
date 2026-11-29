@@ -243,8 +243,6 @@ and an explicit empty literal renders as `''`.
 | `MEDIA_NOISE_MODE_SERVE_PERCENT` | Media/noise serve percentage; default zero | backend | env | closed | — | — | 0 (backend-listen (chart)); {value: '0', category: rollout} (gke/backend-listen) | — | kill | off | 2026-11-07 | auditfix |
 | `MEDIA_NOISE_MODE_SERVE_UID_SHA256S` | Media/noise digest cohort; default empty | backend | env | closed | — | — | secret | — | kill | off | 2026-11-07 | auditfix |
 | `MEDIA_NOISE_MODE_SHADOW_PERCENT` | Media/noise shadow uid sample percentage; default 5 | backend | env | closed | — | — | — | — | kill | off | 2026-11-07 | auditfix |
-| `MEETING_NOTES_EPISODE_EFFORT` | Episode writer thinking effort: default, high or xhigh; baseline unchanged | backend | env | closed | — | — | — | — | graduate | on | 2026-12-01 | auditfix |
-| `MEETING_NOTES_EPISODE_THINKING_MAX_INPUT_BYTES` | Optional high/xhigh byte ceiling, default disabled (0); long transcript guard stays active | backend | env | closed | — | — | — | — | graduate | on | 2026-12-01 | auditfix |
 | `MOBILE_STANDARD_BATCH_ENABLED` | Authorize hidden mobile Standard pendant capture to batch via existing WAL sync | backend, mobile | env | closed | — | — | true (backend-listen (chart), gke/backend-listen) | — | pending | undecided | 2026-11-14 | auditfix |
 | `MOBILE_STANDARD_BATCH_PERCENT` | Stable UID percentage for mobile Standard batch, default zero | backend | env | closed | — | — | 0 (backend-listen (chart), gke/backend-listen) | — | pending | undecided | 2026-11-14 | auditfix |
 | `NOTES_PACKET_V2_MODE` | One notes packet, output contract, safe speaker rendering, output language, word floor and recap revisions; default shadow | backend | env | closed | — | — | — | — | pending | undecided | 2026-11-07 | auditfix |
@@ -1523,8 +1521,6 @@ their code default (`fail` tells you which way a missing value resolves).
 - `MCP_CONVERSATION_FETCH_DEFAULT_MAX_SEGMENTS` — Hosted MCP detail default is 500 segments; set 120 to roll back; clamp 1..500, invalid uses 500 (fail: open)
 - `MCP_DAILY_ROLLUP_ENABLED` — Default on; accumulate hosted MCP successes per uid/client/UTC day in Redis and emit the MCP Daily Activity PostHog snapshot that replaces the per-call MCP Tool Use Succeeded stream; false/off/0/no stops recording and flushing (fail: open)
 - `MEDIA_NOISE_MODE_SHADOW_PERCENT` — Media/noise shadow uid sample percentage; default 5 (fail: closed)
-- `MEETING_NOTES_EPISODE_EFFORT` — Episode writer thinking effort: default, high or xhigh; baseline unchanged (fail: closed)
-- `MEETING_NOTES_EPISODE_THINKING_MAX_INPUT_BYTES` — Optional high/xhigh byte ceiling, default disabled (0); long transcript guard stays active (fail: closed)
 - `MEMORY_IMPORT_BODY_STORAGE_MODE` — Select memory import body storage mode (fail: closed)
 - `MEMORY_IMPORT_WRITE_BLOCK_MODE` — Block memory import writes during incident (fail: inverted)
 - `MEMORY_L1_PROMPT_SCHEMA_TRIM_ENABLED` — Default on; omit five server-derived fields from the generation-only L1 schema. Original parsing and deterministic policy/id derivation remain unchanged; false restores the complete legacy schema. (fail: open)
