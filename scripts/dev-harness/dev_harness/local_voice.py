@@ -43,7 +43,8 @@ BACKEND_URL_ENV = "HOSTED_SPEAKER_EMBEDDING_API_URL"
 # First start downloads 27 MB; later starts load the model in a few seconds.
 READY_TIMEOUT_S = 300.0
 DEFAULT_THREADS = "2"  # clips are seconds long; leave the cores to local-stt
-_PASSTHROUGH_ENV = ("HF_HOME", "HF_HUB_CACHE", "HF_HUB_OFFLINE", "HUGGINGFACE_TOKEN")
+# No HUGGINGFACE_TOKEN: the model is public, and a revoked token would turn its download into a 401.
+_PASSTHROUGH_ENV = ("HF_HOME", "HF_HUB_CACHE", "HF_HUB_OFFLINE")
 
 
 def enabled(env: Mapping[str, str] | None = None) -> bool:

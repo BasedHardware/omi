@@ -111,7 +111,7 @@ The same switch makes the app's voice enrollment and offline sync work without k
 - **`voice-embedding`** (backend port + 9): production's `/v2/embedding` handler
   (`backend/diarizer/embedding.py`) and its pinned model, `pyannote/wespeaker-voxceleb-resnet34-LM`, on CPU in
   the same `backend/.venv-eval`. It is production's model, not a stand-in: unlike the batch diarizer it is public on
-  Hugging Face, so no token is needed. First start downloads 25 MB (seconds); later starts load in about 5 s. The
+  Hugging Face, so no token is needed. First start downloads 27 MB (seconds); later starts load in about 5 s. The
   backend's `HOSTED_SPEAKER_EMBEDDING_API_URL` points at it, so `POST /v3/upload-audio` stores the voice profile
   (Home stops asking to teach Omi your voice) and both the live session and the sync speaker step compare voices
   with it. `OMI_LOCAL_VOICE_EMBEDDING=off` leaves it out.

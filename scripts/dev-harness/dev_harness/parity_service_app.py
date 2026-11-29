@@ -3,7 +3,7 @@
 Importing this module imports the backend, so only uvicorn loads it. The
 service keeps production's dispatch code; this hands it the stack's shared task
 queue (``dev_harness.local_task_queue``) in place of Cloud Tasks. The default
-stack uses it for conversation finalization (``dev_harness.local_finalize``)
+stack uses it for conversation finalization (``dev_harness.local_finalize``) and recorded-audio sync (``dev_harness.local_sync``)
 and points its Stripe SDK at ``local-stripe`` (``dev_harness.local_stripe``).
 """
 

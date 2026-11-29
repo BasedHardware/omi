@@ -199,7 +199,7 @@ def _service_health(cfg: config.HarnessConfig, service: str) -> tuple[bool, str]
         return _http_ok(f"{cfg.desktop_backend_url}/health")
     if service == local_stt.SERVICE:
         return _http_ok(f"{local_stt.url(cfg)}/health")
-    if service == local_voice.SERVICE and not parity_stack.enabled():
+    if service == local_voice.SERVICE:
         return _http_ok(f"{local_voice.url(cfg)}/health")
     if service == local_finalize.FAKE_LLM_SERVICE:
         return _http_ok(f"{local_finalize.fake_llm_url(cfg)}/health")

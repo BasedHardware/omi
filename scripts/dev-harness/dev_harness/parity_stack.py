@@ -312,7 +312,6 @@ def voice_embedding_env(cfg: config.HarnessConfig) -> dict[str, str]:
             voice_embedding.WORK_DIR_ENV: str(cfg.layout.services_dir / "voice-embedding"),
             # Clips are a few seconds long; leave the cores to the batch workers.
             voice_embedding.THREADS_ENV: "2",
-            config.MODEL_ACCESS_TOKEN_ENV: model_access_token(cfg),
         },
     )
 

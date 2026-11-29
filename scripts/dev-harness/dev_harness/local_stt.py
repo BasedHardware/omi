@@ -11,7 +11,7 @@ Only harness-composed child environments change. The backend runs its normal
 ``parakeet`` live path and Parakeet pre-recorded path; nothing in backend code
 knows the service is local. Recorded audio reaches it with production's
 pre-recorded language guard off (see ``backend_env``), and the same switch
-starts production's speaker-embedding route (``local_voice``).
+starts production's speaker-embedding route (``local_voice``; ``OMI_LOCAL_VOICE_EMBEDDING=off`` leaves it out).
 
 Production's policy ties the streaming slot's languages to its deployed model,
 the English-only RNNT, and the app asks for ``multi`` unless the user picked a

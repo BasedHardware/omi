@@ -23,8 +23,8 @@ stack calls them.
 
 It needs the model runtime the batch worker uses (``backend/.venv-eval``). The
 ``/v2`` model (``pyannote/wespeaker-voxceleb-resnet34-LM`` at production's pinned
-revision, 27 MB) is public on Hugging Face, so no access token is needed; one is
-passed through when set. The model is downloaded on first start.
+revision, 27 MB) is public on Hugging Face, so no access token is needed and none is passed: a revoked
+token would make the public download fail. The model is downloaded on first start.
 
 Both stacks start it: the prod-parity profile (``parity_stack``) and the default
 stack under ``OMI_LOCAL_STT=parakeet`` (``local_voice``).
@@ -119,6 +119,8 @@ def build_server(port: int, embed, ready: threading.Event) -> ThreadingHTTPServe
 
 
 def main() -> int:
+    # Production's loader forwards HUGGINGFACE_TOKEN to the download; the model is public, so drop any stray one.
+    os.environ.pop("HUGGINGFACE_TOKEN", None)
     port = int(os.environ.get(PORT_ENV, "0") or 0)
     if port <= 0:
         raise RuntimeError(f"the voice-embedding service needs {PORT_ENV} (set by the dev harness)")

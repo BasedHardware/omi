@@ -74,6 +74,7 @@ def test_service_env_strips_provider_keys_and_passes_the_model_cache(tmp_path: P
         "HF_HOME": "/models/hf",
         "OPENAI_API_KEY": "sk-should-not-pass",
         "GOOGLE_APPLICATION_CREDENTIALS": "/creds.json",
+        "HUGGINGFACE_TOKEN": "hf_revoked_token_would_401_the_public_download",
     }
     cfg = _cfg(tmp_path)
     env = local_voice.service_env(cfg, source)
@@ -83,6 +84,7 @@ def test_service_env_strips_provider_keys_and_passes_the_model_cache(tmp_path: P
     assert env["HF_HOME"] == "/models/hf"
     assert "OPENAI_API_KEY" not in env
     assert "GOOGLE_APPLICATION_CREDENTIALS" not in env
+    assert "HUGGINGFACE_TOKEN" not in env  # the model is public; a stale token breaks its download
 
 
 def test_launcher_starts_without_a_model_access_token(monkeypatch, tmp_path: Path) -> None:
