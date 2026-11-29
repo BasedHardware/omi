@@ -2001,18 +2001,6 @@ class AnalyticsManager {
         ),
       );
 
-  /// Check My Omi on the cancel feedback step: a navigation tap, not an outcome.
-  void subscriptionCancelHelpTapped({required String reason}) => const TypedEvents().emit(
-        SubscriptionCancelHelpTapped(
-          reason: _closedEnum(
-            SubscriptionCancelHelpTappedReason.values,
-            _cancelReasonWire(reason),
-            SubscriptionCancelHelpTappedReason.unknown,
-            (value) => value.wireName,
-          ),
-        ),
-      );
-
   void connectFriendClicked() => const TypedEvents().emit(const ConnectFriendClicked());
 
   void disconnectFriendClicked() => const TypedEvents().emit(const DisconnectFriendClicked());

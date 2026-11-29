@@ -13,6 +13,8 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/billing_price.dart';
 import 'package:omi/utils/analytics/product_telemetry.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/other/temp.dart';
 
 const _stepCount = 3;
@@ -188,7 +190,9 @@ class _CancelFeedbackStep extends StatelessWidget {
                     size: OmiButtonSize.compact,
                     maxLines: null,
                     onPressed: () {
-                      PlatformManager.instance.analytics.subscriptionCancelHelpTapped(reason: reason);
+                      const TypedEvents().emit(SubscriptionCancelHelpTapped(
+                          reason: SubscriptionCancelHelpTappedReason.values.firstWhere((r) => r.wireName == reason,
+                              orElse: () => SubscriptionCancelHelpTappedReason.unknown)));
                       routeToPage(context, flow.devicePage?.call() ?? const DeviceSettings());
                     },
                   ),
