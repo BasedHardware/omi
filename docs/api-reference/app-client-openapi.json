@@ -55069,7 +55069,7 @@
             "$ref": "#/components/responses/Error401"
           },
           "413": {
-            "description": "Combined transcript segment text exceeds the character limit."
+            "description": "Request body exceeds the byte limit or combined segment text exceeds the character limit."
           },
           "422": {
             "content": {

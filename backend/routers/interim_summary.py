@@ -16,8 +16,9 @@ import logging
 import time
 from typing import AsyncIterator, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
+from fastapi.routing import APIRoute
 from langchain_core.language_models import BaseChatModel
 from pydantic import BaseModel, Field
 
@@ -28,7 +29,6 @@ from utils.llm.usage_tracker import track_usage
 from utils.other import endpoints as auth
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
 
 FEATURE = 'interim_summary'
 INSTRUCTIONS = (
@@ -45,6 +45,8 @@ MAX_OUTPUT_TOKENS = 300
 # Foreground deadline, not the shared background one: measured first words 0.6-1.4 s, complete 1.1-2.2 s.
 REQUEST_TIMEOUT_SECONDS = 20.0
 MAX_TRANSCRIPT_CHARS = 200_000
+# Allow JSON escaping and segment metadata in addition to the transcript text.
+MAX_REQUEST_BYTES = 2 * 1024 * 1024
 MAX_SEGMENTS = 20_000
 MAX_SEGMENT_CHARS = 20_000
 MAX_LABEL_CHARS = 64
@@ -52,6 +54,41 @@ MAX_LABEL_CHARS = 64
 # openai.gpt-5-nano.2026-07-17 (input, cached input, output USD per million). The gateway ledger is authoritative.
 EST_USD_PER_MTOK = {'gpt-5-nano': (0.05, 0.005, 0.40)}
 ERROR_MESSAGE = 'Quick Summary is unavailable'
+OVERSIZED_BODY = 'Quick Summary request body is too large'
+
+
+class _BoundedInterimSummaryRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def bounded_handler(request: Request):
+            declared = request.headers.get('content-length')
+            if declared is not None:
+                try:
+                    size = int(declared)
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail='Invalid Content-Length') from exc
+                if size > MAX_REQUEST_BYTES:
+                    raise HTTPException(status_code=413, detail=OVERSIZED_BODY)
+
+            received = 0
+            receive = request.receive
+
+            async def bounded_receive():
+                nonlocal received
+                message = await receive()
+                if message['type'] == 'http.request':
+                    received += len(message.get('body', b''))
+                    if received > MAX_REQUEST_BYTES:
+                        raise HTTPException(status_code=413, detail=OVERSIZED_BODY)
+                return message
+
+            return await handler(Request(request.scope, receive=bounded_receive))
+
+        return bounded_handler
+
+
+router = APIRouter(route_class=_BoundedInterimSummaryRoute)
 
 
 class InterimSegment(BaseModel):
@@ -203,7 +240,9 @@ async def _stream(uid: str, conversation_id: str, llm: BaseChatModel, messages: 
             'description': 'Server-sent event stream: start, delta, done or error events of the Quick Summary.',
             'content': {'text/event-stream': {'schema': {'type': 'string'}}},
         },
-        413: {'description': 'Combined transcript segment text exceeds the character limit.'},
+        413: {
+            'description': 'Request body exceeds the byte limit or combined segment text exceeds the character limit.'
+        },
     },
 )
 async def interim_summary(

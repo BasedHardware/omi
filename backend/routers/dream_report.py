@@ -24,10 +24,13 @@ async def get_runs(limit: int = Query(default=10, ge=1, le=20), uid: str = Depen
 
 @router.post('/v1/dream/runs', response_model=DreamRun)
 async def run_now(body: DreamRunRequest, uid: str = Depends(auth.get_current_user_uid)):
+    deadline = asyncio.get_running_loop().time() + DRAIN_TIMEOUT_SECONDS
     try:
-        async with asyncio.timeout(DRAIN_TIMEOUT_SECONDS):
+        async with asyncio.timeout_at(deadline):
             await run_blocking(db_executor, dream_report.require_owner, uid)
-            report = await dream_agent.run_pass(uid, trigger='manual', timeout_seconds=PASS_TIMEOUT_SECONDS)
+            report = await dream_agent.run_pass(
+                uid, trigger='manual', timeout_seconds=PASS_TIMEOUT_SECONDS, request_deadline=deadline
+            )
             if report.get('run_id'):
                 return await run_blocking(db_executor, dream_report.finished_run, uid, report['run_id'])
             if report.get('status') == 'waiting':

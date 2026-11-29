@@ -69,6 +69,7 @@ def harness(monkeypatch):
     app = FastAPI()
     app.include_router(route.router)
     app.dependency_overrides[auth.get_current_user_uid] = lambda: UID
+    state['app'] = app
     state['client'] = TestClient(app)
     return state
 
@@ -211,6 +212,31 @@ def test_aggregate_segment_text_is_rejected_before_assembly(harness, monkeypatch
     response = harness['client'].post(PATH, json={'segments': segments})
 
     assert response.status_code == 413
+    assert harness['reads'] == []
+    assert harness['llm_calls'] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('declared', ['oversized', 'understated', 'missing'])
+async def test_body_byte_limit_rejects_before_parsing(harness, monkeypatch, declared):
+    monkeypatch.setattr(route, 'MAX_REQUEST_BYTES', 16)
+    headers = {'Content-Type': 'application/json'}
+    if declared != 'missing':
+        headers['Content-Length'] = '17' if declared == 'oversized' else '1'
+    consumed = []
+
+    async def chunks():
+        for chunk in (b'{' + b' ' * 15, b'x', b'}'):
+            consumed.append(chunk)
+            yield chunk
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=harness['app']), base_url='http://test') as client:
+        response = await client.post(PATH, content=chunks(), headers=headers)
+
+    assert response.status_code == 413
+    assert response.json() == {'detail': route.OVERSIZED_BODY}
+    assert len(consumed) == (0 if declared == 'oversized' else 2)
+    assert harness['rate_limits'] == []
     assert harness['reads'] == []
     assert harness['llm_calls'] == []
 

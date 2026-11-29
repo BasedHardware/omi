@@ -75,8 +75,6 @@ finalization:
   - backend/utils/conversations/duplicate_capture.py
   - backend/utils/conversations/duration.py
   - backend/utils/conversations/empty_structure_minimum.py
-  - backend/utils/conversations/episode_evidence.py
-  - backend/utils/conversations/episode_runtime.py
   - backend/utils/conversations/factory.py
   - backend/utils/conversations/final_pass_remap.py
   - backend/utils/conversations/finalization_decision.py
@@ -155,7 +153,6 @@ finalization:
   - backend/utils/enrichment/consumer.py
   - backend/utils/enrichment/early_abort.py
   - backend/utils/episodes/__init__.py
-  - backend/utils/episodes/batch_close.py
   - backend/utils/boundary_evidence/boundaries.py
   - backend/utils/episodes/capture_groups.py
   - backend/utils/episodes/client_gate.py
@@ -164,7 +161,6 @@ finalization:
   - backend/utils/episodes/finalize.py
   - backend/utils/episodes/incremental.py
   - backend/utils/episodes/live.py
-  - backend/utils/episodes/member_notes.py
   - backend/utils/episodes/metrics.py
   - backend/utils/episodes/moment.py
   - backend/utils/episodes/moment_order.py

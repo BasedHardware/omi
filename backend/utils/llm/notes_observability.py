@@ -176,7 +176,7 @@ def notes_observation(*, rollout_arm: str | None = None, rollout_lane: str = "le
 
 
 def observe_notes_output(run, result):
-    from utils.conversations.episode_vacuity import is_vacuous_note
+    from utils.conversations.note_vacuity import is_vacuous_note
 
     from utils.conversations.summary_delivery import present
 
