@@ -866,16 +866,18 @@ async def _plan_projection(
             revoked_native = bool(prior and prior['id'] in revoked_native_ids)
             # A manual window that never produced notes may still be open by the natural clock.
             current_window = {**prior, 'status': 'in_progress'} if prior and revoked_native else prior
+            keep_stored = False
             if prior and prior['id'] in frozen:
                 # A published row whose rebuild would pass a hard limit keeps its stored transcript and claims: it is
                 # built as a locked row over the lines it holds, so End and processing still run on it, and only its
                 # new speech moves, to bounded successors (v3/size_check, v3/locked_append).
-                held, late = locked_append.split(window, prior)
+                held, late = locked_append.split(window, prior, recordings)
                 windows.extend(locked_append.continuations(window, late))
                 if not held:
                     continue
                 window = {**window, 'lines': held}
                 current_window = locked_append.as_locked(prior)
+                keep_stored = True
             row = planner.build(
                 uid,
                 window,
@@ -884,11 +886,13 @@ async def _plan_projection(
                 allocated=allocated,
                 manual_end_home_visible=manual_end_home_visible_enabled(),
             )
+            if keep_stored:
+                locked_append.keep_published(row, prior)
             if prior and not planner.is_unlocked(prior) and not prior.get('deleted') and not revoked_native:
                 # A locked row that late speech would grow past Firestore's hard limits, or make lose speaker
                 # evidence, keeps what it published; the new speech goes to continuation rows (v3/locked_append).
                 # Any row that stores intact appends as main.
-                held, late = locked_append.split(window, prior)
+                held, late = locked_append.split(window, prior, recordings)
                 if late and await run_blocking(db_executor, locked_append.overflows, uid, row, prior):
                     windows.extend(locked_append.continuations(window, late))
                     if not held:
@@ -902,6 +906,7 @@ async def _plan_projection(
                         allocated=allocated,
                         manual_end_home_visible=manual_end_home_visible_enabled(),
                     )
+                    locked_append.keep_published(row, prior)
             if owner_cuts and row.get('manual_end') and not row.get(planner.CUT_FIELD):
                 # Experiment end_open_conversation: remember the End that closed this conversation, so
                 # speech recorded before it that lands later still belongs here (planner.Ownership).
@@ -1117,6 +1122,7 @@ async def _plan_projection(
             frozen |= hard
         else:
             break
+    size_check.report(rows)  # the speaker-storage outcomes of the payloads the commit writes as checked, once
     for effect in effects:
         await run_blocking(db_executor, effect)
     return rows

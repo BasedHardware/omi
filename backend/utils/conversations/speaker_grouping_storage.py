@@ -30,34 +30,49 @@ MAX_TIMING_TOTAL_ENCODED_BYTES = 384 * 1024
 PREDICTION_TTL_SECONDS = 30 * 24 * 60 * 60
 
 
-_QUIET: ContextVar[bool] = ContextVar('speaker_grouping_quiet', default=False)
-_FAILURES: ContextVar[list[str] | None] = ContextVar('speaker_grouping_failures', default=None)
+class Quiet:
+    """What a quiet encode or read saw: codec failures (encryption, authentication, readback, as opposed to an
+    intentional capacity drop) and the fallback outcomes it did not report."""
+
+    def __init__(self):
+        self.failures: list[str] = []
+        self.suppressed: list[str] = []
+
+
+_QUIET: ContextVar[Quiet | None] = ContextVar('speaker_grouping_quiet', default=None)
 
 
 @contextmanager
 def quiet():
-    """The writer's behaviour without its fallback telemetry: a measure of copies that are never stored.
+    """The writer's behaviour without its fallback telemetry: a probe of a copy that may never be stored.
 
-    Yields a list that receives one entry per codec failure (an encryption or authentication error, as opposed to
-    an intentional capacity drop) while quiet; the writer behaves exactly as it does outside.
+    Yields a ``Quiet``; the writer behaves exactly as outside. ``report`` replays the suppressed outcomes once, for
+    the payload that is actually written.
     """
-    failures: list[str] = []
-    token, recorded = _QUIET.set(True), _FAILURES.set(failures)
+    seen = Quiet()
+    token = _QUIET.set(seen)
     try:
-        yield failures
+        yield seen
     finally:
-        _FAILURES.reset(recorded)
         _QUIET.reset(token)
 
 
+def report(seen: Quiet) -> None:
+    """Report, once and unmuted, the fallback outcomes a quiet encode suppressed: its payload is being written."""
+    for outcome in seen.suppressed:
+        _unavailable(outcome)
+
+
 def _codec_failed(kind: str) -> None:
-    failures = _FAILURES.get()
-    if failures is not None:
-        failures.append(kind)
+    seen = _QUIET.get()
+    if seen is not None:
+        seen.failures.append(kind)
 
 
 def _unavailable(outcome: str) -> None:
-    if _QUIET.get():
+    seen = _QUIET.get()
+    if seen is not None:
+        seen.suppressed.append(outcome)
         return
     try:
         record_fallback(

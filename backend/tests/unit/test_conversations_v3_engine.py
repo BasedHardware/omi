@@ -1378,6 +1378,55 @@ def test_staged_sizes_measure_field_values_exactly_and_name_the_rejected_row():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('case', ['sidecar_fault', 'timing_write'])
+async def test_codec_faults_and_telemetry_follow_the_written_payload(monkeypatch, caplog, case):
+    """Round-10 review. sidecar_fault: the primary sidecar's encryption fails once inside the check; the faulted
+    bytes (placements kept by the timing fallback, shadow predictions lost) are never cached, the retry's are, with
+    every prediction (main 10/10). timing_write: a healthy row past the sidecar capacity stores compact timing
+    evidence; main reports that fallback once for its write, and so does the written checked payload."""
+    import time
+    from types import SimpleNamespace
+
+    from database import conversations as stored
+    from database.conversations_v3_row_codec import CHECKED_ENCODING
+    from utils.conversations import speaker_grouping_storage
+
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
+    scaled(monkeypatch)
+    count = 10 if case == 'sidecar_fault' else 30  # 30 > MAX_SEGMENTS / 10: the timing fallback
+    segments = dinner_segments(lines=count, minutes=10)
+    for segment in segments:
+        segment['speaker_grouping_shadow'] = {'cluster': 'c1', 'confidence': 0.9}
+        segment['speaker_grouping_shadow_expires_at'] = time.time() + 3600
+    real = speaker_grouping_storage.encryption
+    calls = []
+
+    def encrypt(payload, uid):
+        calls.append(1)
+        if case == 'sidecar_fault' and len(calls) == 1:
+            raise RuntimeError('transient')
+        return real.encrypt(payload, uid)
+
+    monkeypatch.setattr(speaker_grouping_storage, 'encryption', SimpleNamespace(encrypt=encrypt, decrypt=real.decrypt))
+    source = recording(segments=segments)
+    groups = outline.stretches([source], NOW + timedelta(hours=2))
+    with caplog.at_level('INFO'):
+        (row,) = await plan_rows(monkeypatch, groups, {'r': source})
+    encoded = row[CHECKED_ENCODING]
+    read = deepcopy(
+        stored.decode_transcript_segments_blob(
+            'u', encoded['transcript_segments'], bool(encoded.get('transcript_segments_compressed'))
+        )
+    )
+    assert speaker_grouping_storage.reveal_segments(read, 'u', report_rejection=False)
+    events = caplog.text.count('event=speaker_grouping_storage outcome=evidence_dropped')
+    if case == 'sidecar_fault':
+        assert sum('speaker_grouping_shadow' in s for s in read) == 10 and events == 0
+    else:
+        assert sum('provider_speaker' in s for s in read) == 30 and events == 1
+
+
+@pytest.mark.asyncio
 async def test_every_row_is_checked_once_off_the_event_loop(monkeypatch):
     import threading
 

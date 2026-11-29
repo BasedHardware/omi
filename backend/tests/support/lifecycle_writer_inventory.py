@@ -320,6 +320,15 @@ FIELD_SITES = {
             ),
         ),
     ],
+    'utils/conversations/v3/locked_append.py': [
+        # A read-only view of a frozen prior handed to planner.build (retain its stored lines); never written.
+        (
+            'as_locked',
+            'status',
+            "'completed' if prior.get('status') == 'in_progress' else prior.get('status')",
+            ('status', 'v3_unlocked'),
+        ),
+    ],
     'utils/conversations/v3/service.py': [
         ('_plan_projection.build', 'status', "'in_progress'", ('status',)),
         ('_plan_projection.build', 'status', "prior['status']", ('status',)),

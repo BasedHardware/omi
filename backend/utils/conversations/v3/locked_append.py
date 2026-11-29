@@ -12,6 +12,7 @@ sections of their own. A probe whose encode fails leaves main's normal path.
 """
 
 import logging
+from copy import deepcopy
 
 from utils.conversations.v3 import planner, size_check
 
@@ -21,18 +22,27 @@ logger = logging.getLogger(__name__)
 CONTINUATION_FIELD = '_v3_late_continuation'
 
 
-def split(window, prior):
-    """(lines ``prior`` already holds, genuinely new lines) of a window planned onto locked ``prior``."""
+def split(window, prior, recordings):
+    """(lines ``prior`` already holds, genuinely new lines) of a window planned onto locked ``prior``.
+
+    Held: inside a span ``prior`` already claims on the line's recording (a revised or re-issued line it published,
+    whatever its id or text now), or recognised by the row's own append dedupe. Only the rest is new speech.
+    """
     present = planner.present_in(prior.get('transcript_segments') or [])
     origin = prior['started_at']
+    claimed = {
+        rid: [(c['start'], c['end']) for c in recording.get('claims') or [] if c.get('conversation_id') == prior['id']]
+        for rid, recording in recordings.items()
+    }
     held, late = [], []
     for line in window['lines']:
+        covered = any(a <= line['start'] and line['end'] <= b for a, b in claimed.get(line['conversation_id'], ()))
         segment = {
             **line['segment'],
             'start': (line['start'] - origin).total_seconds(),
             'end': (line['end'] - origin).total_seconds(),
         }
-        (held if present(segment) else late).append(line)
+        (held if covered or present(segment) else late).append(line)
     return held, late
 
 
@@ -40,8 +50,8 @@ def overflows(uid, row, prior):
     """Whether the grown locked ``row`` would pass Firestore's hard limits or lose speaker evidence to capacity as the
     commit writes it. A codec that keeps failing (exception, encryption or authentication) is not an overflow: the
     row takes main's normal append path, and the writer reports its own degradation."""
-    encoded, field, document, kept, failed = size_check.prepare(uid, row, prior)
-    if encoded is None or (not kept and failed):
+    encoded, field, document, kept, failed, _ = size_check.prepare(uid, row, prior)
+    if encoded is None or failed:
         return False
     if kept and size_check.storable(field, document):
         return False
@@ -61,6 +71,12 @@ def as_locked(prior):
         'status': 'completed' if prior.get('status') == 'in_progress' else prior.get('status'),
         'v3_unlocked': False,
     }
+
+
+def keep_published(row, prior):
+    """The row writes exactly the transcript ``prior`` published: claimed lines re-issued under new ids or text are
+    held, never appended again."""
+    row['transcript_segments'] = deepcopy(prior.get('transcript_segments') or [])
 
 
 def continuations(window, late):

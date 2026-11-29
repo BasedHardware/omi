@@ -37,6 +37,8 @@ logger = logging.getLogger(__name__)
 FIELD_LIMIT = 768 * 1024
 DOCUMENT_LIMIT = 900 * 1024
 __all__ = ['HARD_DOCUMENT_LIMIT', 'HARD_FIELD_LIMIT']
+# Transient (``_v3_``): the speaker-storage outcomes a carried encoding's quiet encode did not report.
+SUPPRESSED = '_v3_suppressed_outcomes'
 # Planning passes per reconcile: published-row locks, fallback stretches and frozen rows only grow.
 ATTEMPTS = 5
 
@@ -69,10 +71,9 @@ def _placement(segment):
 
 
 def evidence_kept(uid, row, encoded):
-    """Whether the encoded bytes read back, line for line, every speaker placement the built row carries."""
+    """(kept, read failed): whether the encoded bytes read back, line for line, every speaker placement the built
+    row carries, and whether reading them back failed (decode, decryption or authentication: a codec fault)."""
     expected = [_placement(segment) for segment in row.get('transcript_segments') or []]
-    if not any(expected):
-        return True
     try:
         stored = deepcopy(
             conversations.decode_transcript_segments_blob(
@@ -80,32 +81,34 @@ def evidence_kept(uid, row, encoded):
             )
         )
         if not speaker_grouping_storage.reveal_segments(stored, uid, report_rejection=False):
-            return False
+            return False, True
     except Exception:
-        return False
-    return len(stored) == len(expected) and all(
+        return False, True
+    kept = len(stored) == len(expected) and all(
         want is None or want == _placement(got) for want, got in zip(expected, stored)
     )
+    return kept, False
 
 
 def prepare(uid, row, prior):
-    """(encoded, field bytes, document bytes, evidence kept, codec failed) of ``row``, encoded quietly (a candidate
-    is not a write: the writer reports its own degradation for the payload it stores).
+    """(encoded, field bytes, document bytes, evidence kept, codec failed, quiet record) of ``row``, encoded and read
+    back quietly: a probe is not a write, so it reports nothing (``SUPPRESSED`` keeps what the writer would report).
 
-    An encode exception or a degraded result (a placement missing from the bytes) is retried once. ``codec failed``
-    tells a codec error (exception, encryption or authentication failure) from an intentional capacity drop, which
-    is deterministic. ``encoded`` is None when the codec raised twice.
+    Any codec fault (an encode exception, an encryption, authentication or readback failure) means the bytes are not
+    used and the encode is retried once; ``codec failed`` says the fault persisted, so the normal writer takes the
+    row. A capacity loss (placements missing with no fault) is deterministic and is not retried.
     """
-    result = None, -1, -1, False, True
+    result = None, -1, -1, False, True, None
     for _ in range(2):
-        with speaker_grouping_storage.quiet() as failures:
+        with speaker_grouping_storage.quiet() as seen:
             try:
                 encoded, field, document = sizes(uid, row, prior)
             except Exception:
                 continue
-            kept = evidence_kept(uid, row, encoded)
-        result = encoded, field, document, kept, bool(failures)
-        if kept:
+            kept, read_failed = evidence_kept(uid, row, encoded)
+        failed = read_failed or bool(seen.failures)
+        result = encoded, field, document, kept, failed, seen
+        if not failed:
             return result
     return result
 
@@ -121,9 +124,11 @@ def check(uid, rows, existing):
         if row.get('deleted'):
             continue
         prior = existing.get(row['id'])
-        encoded, field, document, kept, failed = prepare(uid, row, prior)
-        if encoded is not None and kept and storable(field, document):
+        row.pop(SUPPRESSED, None)
+        encoded, field, document, kept, failed, seen = prepare(uid, row, prior)
+        if encoded is not None and kept and not failed and storable(field, document):
             row[CHECKED_ENCODING] = encoded
+            row[SUPPRESSED] = seen.suppressed if seen else []
         locked = prior is not None and not planner.is_unlocked(prior)
         # A codec that keeps failing is left to the normal writer (main's path); only a capacity loss or a size
         # past the soft limits replans the stretch.
@@ -140,6 +145,16 @@ def check(uid, rows, existing):
         if prior is not None and encoded is not None and not storable(field, document):
             hard.add(prior['id'])
     return over, hard
+
+
+def report(rows):
+    """Report, once, what the writer would have for each payload the commit will write as checked."""
+    for row in rows:
+        suppressed = row.pop(SUPPRESSED, None)
+        if suppressed and CHECKED_ENCODING in row:
+            seen = speaker_grouping_storage.Quiet()
+            seen.suppressed = list(suppressed)
+            speaker_grouping_storage.report(seen)
 
 
 def protected_cuts(groups, cuts, fallback):

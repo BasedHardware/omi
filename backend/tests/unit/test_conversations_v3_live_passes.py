@@ -1527,10 +1527,11 @@ async def test_reoutline_at_end_keeps_a_published_live_card(strict, monkeypatch,
 
 
 @pytest.mark.asyncio
-async def test_frozen_card_still_settles_at_end(strict, monkeypatch):
-    """Round-9 review: after the revision froze the open card, the sources end and are re-armed with no new lines.
-    The card keeps its stored lines and claims, and still moves to processing with its notes owed, as main moves
-    its live tail; no source is left owing nothing while the card stays open."""
+@pytest.mark.parametrize('replaced', ['none', 'one', 'both'])
+async def test_frozen_card_still_settles_at_end(strict, monkeypatch, replaced):
+    """Round-9/10 reviews: the revision freezes the open card (with the ids of one or both sources replaced too), then
+    the sources end and are re-armed with no new lines. The card keeps its stored lines and claims, its claimed
+    spans are never re-published as successors, and it still moves to processing with its notes owed."""
     scaled_budgets(monkeypatch)
     size_guard(monkeypatch, factor=10)
     a, b = entropy_lines('a', 25, 28, 1), entropy_lines('b', 25, 28, 2)
@@ -1542,6 +1543,9 @@ async def test_frozen_card_still_settles_at_end(strict, monkeypatch):
     (card,) = derived(strict)
     published = [(s['id'], s['text']) for s in decoded(card)]
     revised = {'r': entropy_lines('a', 25, 61, 3), 'r2': entropy_lines('b', 25, 61, 4)}
+    for rid in {'none': (), 'one': ('r',), 'both': ('r', 'r2')}[replaced]:
+        for line in revised[rid]:
+            line['id'] = f"new-{line['id']}"
     for status, when in (('in_progress', timedelta(minutes=1)), ('completed', timedelta(minutes=2))):
         for rid, lines in revised.items():
             put_source(strict, rid, strict.rows[path(rid)]['started_at'], lines, status=status, landed=landed + when)
@@ -1553,14 +1557,17 @@ async def test_frozen_card_still_settles_at_end(strict, monkeypatch):
             )
             == 'committed'
         )
-        kept = next(row for row in derived(strict) if row['id'] == card['id'])
-        assert [(s['id'], s['text']) for s in decoded(kept)] == published
+        rows = derived(strict)
+        kept = next(row for row in rows if row['id'] == card['id'])
+        assert [(s['id'], s['text']) for s in decoded(kept)] == published and len(rows) == 1
         assert all(claim in strict.rows[path('r')]['claims'] for claim in claims)
     assert kept['status'] != 'in_progress' and kept.get('v3_process_pending') is True
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('case', ['published_small_revised_large', 'published_large_revised_small', 'size_cap_off'])
+@pytest.mark.parametrize(
+    'case', ['published_small_revised_large', 'published_large_revised_small', 'shorter_live_write', 'size_cap_off']
+)
 async def test_reoutline_protection_follows_what_the_card_published(strict, monkeypatch, case):
     """Round-9 review: protection is decided by the card's stored lines, not today's source revisions. A card
     published under main's budget re-outlines as on main even when its sources grow past it; one published past it
@@ -1587,19 +1594,26 @@ async def test_reoutline_protection_follows_what_the_card_published(strict, monk
         {'first_line': 1, 'title': 'Talk', 'people': ['Ana'], **topic},
         {'first_line': half, 'title': 'New', 'people': ['Bo'], **topic},
     ]
+    if case == 'shorter_live_write':
+        # Round-10 review: the shorter revision is committed while the card is still live, then the stretch ends.
+        put_recording(strict, revised, status='in_progress', landed=landed + timedelta(seconds=40))
+        assert await run(strict, monkeypatch, landed + timedelta(seconds=70)) == 'committed'
+        assert len(visible(strict)[card]) == len(lines)
     put_recording(strict, revised, status='completed', landed=landed)
     assert await run(strict, monkeypatch, landed + timedelta(minutes=10), outline_entries=split) == 'committed'
     after = visible(strict)
-    if case == 'published_large_revised_small':
+    if case in ('published_large_revised_small', 'shorter_live_write'):
         assert after == {card: lines}
     else:
         assert after[card] == lines[: half - 1] and len(after) == 2  # the topic cut applies, as on main
 
 
 @pytest.mark.asyncio
-async def test_a_probe_only_codec_failure_keeps_main_append(strict, monkeypatch, caplog):
-    """Round-9 review: sidecar encryption fails only while the late-append probe encodes. That is a codec error, not
-    capacity: the storable late speech appends to the locked card exactly as on main (712, not 702 + 10)."""
+@pytest.mark.parametrize('fault', ['encrypt', 'decrypt'])
+async def test_a_probe_only_codec_failure_keeps_main_append(strict, monkeypatch, caplog, fault):
+    """Round-9/10 reviews: sidecar encryption, or the readback's decryption, fails only while the late-append probe
+    runs. That is a codec fault, not capacity: the storable late speech appends to the locked card exactly as on
+    main (712, not 702 + 10)."""
     from types import SimpleNamespace
 
     from tests.unit.test_conversations_v3_engine import dinner_segments
@@ -1617,11 +1631,16 @@ async def test_a_probe_only_codec_failure_keeps_main_append(strict, monkeypatch,
     failing = [False]
 
     def encrypt(payload, uid):
-        if failing[0]:
+        if failing[0] and fault == 'encrypt':
             raise RuntimeError('transient')
         return real.encrypt(payload, uid)
 
-    monkeypatch.setattr(speaker_grouping_storage, 'encryption', SimpleNamespace(encrypt=encrypt, decrypt=real.decrypt))
+    def decrypt(payload, uid):
+        if failing[0] and fault == 'decrypt':
+            return payload  # an authentication failure: the plaintext comes back unchanged
+        return real.decrypt(payload, uid)
+
+    monkeypatch.setattr(speaker_grouping_storage, 'encryption', SimpleNamespace(encrypt=encrypt, decrypt=decrypt))
     overflows = locked_append.overflows
 
     def probe_fails(*args):

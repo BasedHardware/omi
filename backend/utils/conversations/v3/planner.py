@@ -29,6 +29,9 @@ TRANSCRIPT_BUDGET = 2 * MAIN_TRANSCRIPT_BUDGET
 # A row also cuts before its speaker evidence, counted exactly as the storage's timing fallback serializes it,
 # passes this share of each of the fallback's hard caps, so a longer row never drops provenance a smaller one keeps.
 EVIDENCE_SHARE = 0.95
+# Persisted: a card whose published lines once exceeded MAIN_TRANSCRIPT_BUDGET under the size cap (one only the larger
+# budget creates). Kept across live rewrites; a re-outline never cuts through such a card while it is open.
+SIZE_EXTENDED_FIELD = 'v3_size_extended'
 # Transient (``_v3_``): the stretch a window (and the row built from it) was planned in.
 STRETCH_FIELD = '_v3_stretch'
 logger = logging.getLogger(__name__)
@@ -368,19 +371,19 @@ def _join_sitdown(lines: list, entries: list[dict[str, Any]]) -> list[dict[str, 
 
 
 def _published_estimate(row):
-    # Main's estimate of what a stored row published: its own stored lines, whatever its sources say today.
+    # Main's estimate of what a row publishes: its own lines.
     return sum(_transcript_bytes({'segment': segment}) for segment in row.get('transcript_segments') or [])
 
 
 def _keep_published(lines, entries, ownership, size_cap):
     """Outline entries with no topic start inside a published live card larger than main's budget.
 
-    A later outline may name a new topic anywhere; one that starts inside a stored, open card whose published lines
-    exceed ``MAIN_TRANSCRIPT_BUDGET`` by main's estimate (a card only the larger budget creates) would move its
-    published speech to another card. Such a topic becomes a section of the topic before it, so the card keeps its
-    extent and claims and only grows. The card is classified by what it published, not by today's source revisions;
-    current ownership only locates it. Topics after its lines still cut; smaller live cards, and every card with the
-    size cap off, keep main's topic cuts.
+    A later outline may name a new topic anywhere; one that starts inside a stored, open card marked
+    ``SIZE_EXTENDED_FIELD`` (its published lines once exceeded ``MAIN_TRANSCRIPT_BUDGET``, a card only the larger
+    budget creates; the mark survives live rewrites) would move its published speech to another card. Such a topic
+    becomes a section of the topic before it, so the card keeps its extent and claims and only grows. Current
+    ownership only locates the card. Topics after its lines still cut; other live cards, and every card with the
+    size cap off whatever its mark, keep main's topic cuts.
     """
     if not size_cap or ownership is None or len(entries) < 2:
         return entries
@@ -388,7 +391,7 @@ def _keep_published(lines, entries, ownership, size_cap):
     protected = {
         owner['id']
         for owner in {id(o): o for o in owners if o is not None}.values()
-        if is_unlocked(owner) and not owner.get('deleted') and _published_estimate(owner) > MAIN_TRANSCRIPT_BUDGET
+        if is_unlocked(owner) and not owner.get('deleted') and owner.get(SIZE_EXTENDED_FIELD)
     }
     result = []
     for entry in entries:
@@ -830,6 +833,9 @@ def build(uid, window, recordings, existing=None, *, allocated=None, manual_end_
             'emoji': structured.get('emoji') if title_locked else window.get('emoji', '💬'),
         },
     }
+    if transcript_size_cap_enabled() and not row.get(SIZE_EXTENDED_FIELD):
+        if _published_estimate(row) > MAIN_TRANSCRIPT_BUDGET:
+            row[SIZE_EXTENDED_FIELD] = True  # kept across live rewrites: the prior's fields carry into each build
     if prior.get(policy.LIVE_TITLE_STATE) == 'published' and not keep_live_title:
         row[policy.LIVE_TITLE_STATE] = 'attempted'
     if not (existing or {}).get('summary_covers_through'):
