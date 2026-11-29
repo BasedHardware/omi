@@ -141,7 +141,8 @@ env:
     value: "true"
   - name: EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED
     value: "false"
-  # Episodes off in prod (product decision 2026-11-16). Rollback: remove or set "on".
+  # Episodes are retired (SCA-5535); keep "off" until the engine is deleted. Setting "on" no longer
+  # restores Episodes (the routes ignore it) and would let relevance write episode links. Rollback is a code revert.
   - name: EPISODES_ENABLED
     value: "off"
   - name: HOME_SETTLED_EMPTY_WIRE_ENABLED

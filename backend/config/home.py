@@ -20,7 +20,13 @@ DEFAULT_HOME_TRANSCRIPTION_MAX_AGE_SECONDS = 86400
 HOME_STEP_PROJECTION_ENV = 'HOME_STEP_PROJECTION'
 HOME_EMPTY_OUTPUT_NOISE_ENV = 'HOME_EMPTY_OUTPUT_NOISE'
 HOME_PROCESSING_MAX_AGE_SECONDS_ENV = 'HOME_PROCESSING_MAX_AGE_SECONDS'
+HOME_SETTLED_EMPTY_WIRE_ENABLED_ENV = 'HOME_SETTLED_EMPTY_WIRE_ENABLED'
 DEFAULT_HOME_PROCESSING_MAX_AGE_SECONDS = 21600
+
+
+def legacy_empty_wire_enabled() -> bool:
+    """Default-on neutral terminal title for affirmative settled-empty noise (released clients)."""
+    return modes_default_on(HOME_SETTLED_EMPTY_WIRE_ENABLED_ENV)
 
 
 def home_neutral_minimum_titles_enabled() -> bool:
