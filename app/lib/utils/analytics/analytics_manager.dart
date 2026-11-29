@@ -2375,15 +2375,52 @@ class AnalyticsManager {
 
   // ---- AUDIO PLAYBACK TRACKING ----
 
+  /// Closed vocabulary of [audioPlaybackFailed] reasons: the bar's failure kinds plus the
+  /// `http_<status>` family. Anything else (free text, exception strings) reports `unknown`.
+  static const audioPlaybackFailureReasons = {
+    'pending_timeout',
+    'no_matching_sources',
+    'no_audio_files',
+    'transport',
+    'load_failed',
+    'stream_error',
+    'unmappable',
+    'unavailable',
+  };
+
+  static String audioPlaybackFailureReason(String reason) {
+    if (audioPlaybackFailureReasons.contains(reason)) return reason;
+    if (RegExp(r'^http_\d{3}$').hasMatch(reason)) return reason;
+    if (reason.startsWith('http_') && ApiProblemKind.values.any((kind) => reason == 'http_${kind.name}')) return reason;
+    return 'unknown';
+  }
+
   void audioPlaybackFailed({required String conversationId, required String reason}) {
     track(
       'Audio Playback Failed',
-      properties: {
-        'conversation_id': conversationId,
-        'reason': const {'pending_timeout', 'no_matching_sources'}.contains(reason) ? reason : 'unknown',
-      },
+      properties: {'conversation_id': conversationId, 'reason': audioPlaybackFailureReason(reason)},
     );
   }
+
+  /// A conversation's audio became playable. [loadMs] runs from the first play/seek intent to a
+  /// loaded player; [pollCount] is how many `/urls` answers were still pending; registry ints cannot
+  /// be omitted, so an unknown conversation age reports -1.
+  void conversationAudioReady({
+    required ConversationAudioReadySource source,
+    required ConversationAudioReadyLocalCoverage localCoverage,
+    required int loadMs,
+    required int pollCount,
+    required int conversationAgeHours,
+  }) =>
+      const TypedEvents().emit(
+        ConversationAudioReady(
+          source: source,
+          localCoverage: localCoverage,
+          loadMs: loadMs,
+          pollCount: pollCount,
+          conversationAgeHours: conversationAgeHours,
+        ),
+      );
 
   void audioPlaybackStarted({required String conversationId, int? durationSeconds}) {
     track(

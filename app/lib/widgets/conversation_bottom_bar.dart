@@ -25,6 +25,9 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/audio/audio_timeline_mapper.dart';
 import 'package:omi/utils/audio/conversation_playback_controller.dart';
 import 'package:omi/utils/audio/partial_audio_coverage.dart';
+import 'package:omi/utils/audio/playback_readiness.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart'
+    show ConversationAudioReadyLocalCoverage, ConversationAudioReadySource;
 import 'package:omi/utils/logger.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/pages/conversations/widgets/live_conversation_pause_button.dart';
@@ -180,6 +183,12 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
   /// and delay against it so a stale request cannot wait out the whole 90 s
   /// budget against a player that is already gone.
   Completer<void>? _loadCancel;
+
+  /// Runs from the first play/seek intent of a load until it is playable; null once reported.
+  Stopwatch? _loadClock;
+
+  /// `/urls` answers that were still pending during this load.
+  int _pendingPolls = 0;
 
   /// Stable tear-off for attach/detach — a fresh `_seekWall` tear-off is equal
   /// but not guaranteed identical, which detach keys on.
@@ -488,6 +497,8 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
       if (mounted && _isAudioLoading) setState(() => _showPreparingLabel = true);
     });
     setState(() => _isAudioLoading = true);
+    _loadClock = Stopwatch()..start();
+    _pendingPolls = 0;
 
     var ready = false;
     try {
@@ -565,6 +576,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     var urls = await request();
     while (urls != null && urls.files.isNotEmpty && !urls.playbackReady) {
       if (!mounted || superseded()) return null;
+      _pendingPolls++;
       _updateMissingRanges(urls, conversation);
       final remaining = deadline.difference(DateTime.now());
       if (remaining.isNegative) break;
@@ -667,6 +679,11 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     // Only now, with the mapper adopted, do collapsed gaps have a wall range.
     _updateMissingRanges(urls, conversation);
     _attachPlayerListeners(player);
+    _reportAudioReady(
+      conversation,
+      PlaybackReadiness.serverSource(singleArtifact: _singleArtifact),
+      ConversationAudioReadyLocalCoverage.notChecked,
+    );
     widget.playbackController?.reportPlayback(
       wallSeconds: widget.playbackController!.wallPosition.value,
       playing: false,
@@ -674,6 +691,24 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
       mapped: _timelineMapper != null,
     );
     return true;
+  }
+
+  /// The time-to-playable sample for this load: from the first play or seek intent to a loaded player.
+  void _reportAudioReady(
+    ServerConversation conversation,
+    ConversationAudioReadySource source,
+    ConversationAudioReadyLocalCoverage coverage,
+  ) {
+    final clock = _loadClock;
+    if (clock == null) return;
+    _loadClock = null;
+    AnalyticsManager().conversationAudioReady(
+      source: source,
+      localCoverage: coverage,
+      loadMs: clock.elapsedMilliseconds,
+      pollCount: _pendingPolls,
+      conversationAgeHours: PlaybackReadiness.conversationAgeHours(conversation, DateTime.now()),
+    );
   }
 
   /// One central subscription set feeding the waveform, remaining time and

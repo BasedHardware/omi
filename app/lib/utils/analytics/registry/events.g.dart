@@ -3880,3 +3880,34 @@ final class BatteryReadingHidden extends RegisteredEvent {
   @override
   Map<String, Object> get properties => {"reason": reason.wireName};
 }
+
+enum ConversationAudioReadySource {
+  serverConversation("server_conversation"),
+  serverParts("server_parts"),
+  local("local"),
+  serverAfterLocalFailure("server_after_local_failure");
+  const ConversationAudioReadySource(this.wireName);
+  final String wireName;
+}
+
+enum ConversationAudioReadyLocalCoverage {
+  notChecked("not_checked"),
+  none("none"),
+  partial("partial"),
+  full("full");
+  const ConversationAudioReadyLocalCoverage(this.wireName);
+  final String wireName;
+}
+
+final class ConversationAudioReady extends RegisteredEvent {
+  const ConversationAudioReady({required this.source, required this.localCoverage, required this.loadMs, required this.pollCount, required this.conversationAgeHours});
+  final ConversationAudioReadySource source;
+  final ConversationAudioReadyLocalCoverage localCoverage;
+  final int loadMs;
+  final int pollCount;
+  final int conversationAgeHours;
+  @override
+  String get wireName => "Conversation Audio Ready";
+  @override
+  Map<String, Object> get properties => {"source": source.wireName, "local_coverage": localCoverage.wireName, "load_ms": loadMs, "poll_count": pollCount, "conversation_age_hours": conversationAgeHours};
+}
