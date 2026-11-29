@@ -14,6 +14,7 @@ from unittest.mock import Mock
 import pytest
 
 from config.batch_pipeline import HELD_DEAD_LETTER_SECONDS
+from config.policy import ProjectionPolicy
 from database import batch_pipeline_projection_release as release_module
 from database.batch_pipeline_projection_outbox import DUE_FIELD as PROJECTION_OUTBOX_DUE_FIELD
 from database.batch_pipeline_projection_release import (
@@ -518,7 +519,7 @@ async def test_settle_wake_tail_uses_real_completion_and_rechecks_privacy(lane, 
     runner = ProjectionFollowups(lane.projector)
     lane.projector.followups = runner
     # Keep discovery beyond the row: only the new tail handoff can offer it.
-    monkeypatch.setattr(runner, 'candidates', lambda: [])
+    monkeypatch.setattr(runner, 'candidates', lambda hints=None: [])
     await lane.projector.start_followups()
     while runner.tasks:
         await asyncio.wait_for(asyncio.gather(*list(runner.tasks.values())), 30)
@@ -528,7 +529,9 @@ async def test_settle_wake_tail_uses_real_completion_and_rechecks_privacy(lane, 
         assert batch.ledger.get().to_dict()['status'] == 'processing'
         assert ref.get().to_dict()['projection_state'] != 'completed'
     else:
-        completion.assert_called_once_with(segment, batch.binding, silence=False)
+        job = lane.projector.store.ref('jobs', segment).get().to_dict()
+        policy = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
+        completion.assert_called_once_with(segment, batch.binding, silence=False, policy=policy)
         assert ref.get().to_dict()['projection_state'] == 'completed'
         assert batch.ledger.get().to_dict()['status'] == 'completed'
         assert len(lane.published) == 1
