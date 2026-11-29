@@ -554,3 +554,61 @@ def test_post_root_account_erasure_removes_orphan_parts(store, monkeypatch):
         uid, client, delete_collection_recursive
     )
     assert list(collection.list_documents()) == []
+
+
+def test_background_load_defers_unmatched_multipart_parts(store, monkeypatch):
+    from database import conversations_v3, conversations_v3_leases, transcript_multipart, transcript_pointer
+
+    client, synthetic, _ = store
+    uid = synthetic.id
+    coll = conversations_v3.user_conversations(client, uid)
+    card = coll.document('cold-multipart')
+    at = datetime(2026, 11, 29, tzinfo=timezone.utc)
+    head, tail = turn(0), turn(10)
+    blob = encode_fixture(uid, [head])['transcript_segments']
+    key = transcript_multipart.part_id(blob)
+    card.collection(transcript_multipart.COLLECTION).document(key).set({'blob': blob})
+    card.set(
+        {
+            'v3_derived': True,
+            'started_at': at,
+            'finished_at': at + timedelta(seconds=11),
+            'status': 'in_progress',
+            'data_protection_level': 'enhanced',
+            'transcript_segments_compressed': True,
+            'transcript_segments': {
+                'format': transcript_multipart.FORMAT,
+                'conversation_id': card.id,
+                'parts': [key],
+                'tail': encode_fixture(uid, [tail])['transcript_segments'],
+            },
+        }
+    )
+    conversations_v3_leases.lease_ref(client, uid, 'builder').set({'open_id': card.id})
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', 'on')
+    monkeypatch.setattr(conversations_v3, 'account_deletion_blocks_user_work', lambda *_: False)
+    monkeypatch.setattr(transcript_multipart, 'get_data_plane_firestore_client', lambda: client)
+    original_get_all = client.get_all
+    part_reads = []
+
+    def track_get_all(references, *args, **kwargs):
+        references = list(references)
+        part_reads.extend(ref.path for ref in references if ref.parent.id == transcript_multipart.COLLECTION)
+        return original_get_all(references, *args, **kwargs)
+
+    monkeypatch.setattr(client, 'get_all', track_get_all)
+    try:
+        recordings, existing, _ = conversations_v3.load(uid, pending_limit=0, firestore_client=client)
+        assert not recordings
+        assert card.id in existing
+        assert not part_reads
+        conversations_v3.hydrate_multipart_candidates(uid, existing, [])
+        newer = at + timedelta(hours=1)
+        conversations_v3.hydrate_multipart_candidates(uid, existing, [{'lines': [{'start': newer, 'end': newer}]}])
+        assert not part_reads
+
+        conversations_v3.hydrate_multipart_candidates(uid, existing, [{'lines': [{'start': at, 'end': at}]}])
+        assert len(part_reads) == 1
+        assert existing[card.id]['transcript_segments'] == [head, tail]
+    finally:
+        transcript_pointer.clear_memo()

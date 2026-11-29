@@ -9,6 +9,7 @@ from config.llm_spend import (
     outline_cache_prefix_enabled,
     v3_summary_first_open_gating_enabled,
 )
+from database import transcript_multipart
 from database import conversations_v3_leases as leases
 
 from database import conversations_v3_processing as writers
@@ -1215,6 +1216,8 @@ async def reconcile(
             ]
             if not groups:
                 return 'stored'
+        if any(transcript_multipart.PRIOR_FIELD in row for row in existing.values()):
+            await run_blocking(db_executor, store.hydrate_multipart_candidates, uid, existing, groups)
         outlines, cache = await _reconcile_outlines(
             uid,
             key,

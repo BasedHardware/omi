@@ -171,7 +171,10 @@ def merge_donors_have_tasks(uid, donor_ids, *, firestore_client=None, transactio
     return False
 
 
-def decode_row(uid, snapshot, *, data=None) -> dict[str, Any] | None:
+_DEFERRED_PARTS = '_v3_deferred_multipart_snapshot'
+
+
+def decode_row(uid, snapshot, *, data=None, defer_multipart=False) -> dict[str, Any] | None:
     data = (snapshot.to_dict() or {}) if data is None else data
     if not snapshot.exists:
         return None
@@ -179,9 +182,16 @@ def decode_row(uid, snapshot, *, data=None) -> dict[str, Any] | None:
     # One token per stored field, taken before decoding: a lost commit names the fields that changed.
     loaded_fields = collisions.fingerprint(data)
     raw_transcript = data.get('transcript_segments')
-    segments = conversations.decode_transcript_segments_verified(
-        uid, raw_transcript or [], bool(data.get('transcript_segments_compressed'))
-    )
+    multipart = transcript_multipart.is_multipart(raw_transcript)
+    if multipart and defer_multipart:
+        # Keep the captured row revision. The planner first determines
+        # whether the stored transcript can participate in this pass.
+        data = {key: value for key, value in data.items() if key != 'transcript_segments'}
+        segments = []
+    else:
+        segments = conversations.decode_transcript_segments_verified(
+            uid, raw_transcript or [], bool(data.get('transcript_segments_compressed'))
+        )
     data = conversations.prepare_conversation_for_read(data, uid)
     if data is None:
         raise Conflict('recording_decode_unavailable')
@@ -189,11 +199,53 @@ def decode_row(uid, snapshot, *, data=None) -> dict[str, Any] | None:
     # segments, which carry manual speaker corrections and the recurring-voice privacy filter.
     if not isinstance(data.get('transcript_segments'), list):
         data['transcript_segments'] = segments
-    if transcript_multipart.is_multipart(raw_transcript):
+    if multipart:
         data[transcript_multipart.PRIOR_FIELD] = raw_transcript
+        if defer_multipart:
+            data[_DEFERRED_PARTS] = snapshot
     data['_v3_revision'] = snapshot.update_time
     data[collisions.FIELDS_KEY] = loaded_fields
     return data
+
+
+def _decode_builder_candidate(uid, snapshot, *, defer_multipart, raw=None):
+    if defer_multipart:
+        data = (snapshot.to_dict() or {}) if raw is None else raw
+        if transcript_multipart.is_multipart(data.get('transcript_segments')):
+            return decode_row(uid, snapshot, data=data, defer_multipart=True)
+    return decode_row(uid, snapshot)
+
+
+def hydrate_multipart_candidates(uid, existing, groups):
+    """Resolve deferred rows only when the planner can match or retain their speech."""
+    intervals = [
+        (group['lines'][0]['start'], max(line['end'] for line in group['lines'])) for group in groups if group['lines']
+    ]
+    if not intervals:
+        return
+    for cid, row in existing.items():
+        snapshot = row.get(_DEFERRED_PARTS)
+        if snapshot is None:
+            continue
+        start, end = row.get('started_at'), row.get('finished_at')
+        cut = row.get('v3_manual_cut_at')
+        if end and row.get('manual_end') and isinstance(cut, datetime):
+            # A locked End can own held audio after the row's stored speech.
+            end = max(end, cut)
+        if not start or not end or any(start <= right and left <= end for left, right in intervals):
+            full = decode_row(uid, snapshot)
+            if full is None:
+                raise Conflict('recording_decode_unavailable')
+            existing[cid] = full
+
+
+def _projection_transcript_bytes(row):
+    if _DEFERRED_PARTS in row:
+        manifest = transcript_multipart.Manifest.parse(row[transcript_multipart.PRIOR_FIELD])
+        # The marker promises a decode later, so still charge the decoded
+        # ceiling to the existing closure budget before loading its parts.
+        return (1 + len(manifest.parts)) * transcript_multipart.MAX_DECODED_PART_BYTES
+    return _encoded_bytes(row.get('transcript_segments') or [])
 
 
 # A source recording whose revision moved during a pass may still be committed against when only its
@@ -715,7 +767,7 @@ def _past_origin_bound(uid, existing, *, key='builder'):
         return False
     if len(existing) > DERIVED_LIMIT:
         return True
-    return sum(_encoded_bytes(row.get('transcript_segments') or []) for row in existing.values()) > DERIVED_BYTES
+    return sum(_projection_transcript_bytes(row) for row in existing.values()) > DERIVED_BYTES
 
 
 def locked_claimant(row):
@@ -757,6 +809,7 @@ def load(
     firestore_client=None,
 ):
     client = firestore_client or get_firestore_client()
+    defer_multipart = not conversation_id and multipart_transcript_write_enabled()
     if account_deletion_blocks_user_work(uid):
         raise Conflict('account_deletion')
     # A listed owner's builder load is an allowance attempt: charged to the caller's own held lease (lease_token)
@@ -833,7 +886,7 @@ def load(
     if opened:
         existing[opened['id']] = opened
     elif state.get('open_id') and not conversation_id:
-        opened = decode_row(uid, coll.document(state['open_id']).get())
+        opened = _decode_builder_candidate(uid, coll.document(state['open_id']).get(), defer_multipart=defer_multipart)
         if opened:
             existing[opened['id']] = opened
             if unlocked_page is not None:
@@ -863,7 +916,7 @@ def load(
         if extra_rows and len(existing) > max(DERIVED_LIMIT, _committable_rows(len(recordings) + len(unreadable))):
             raise Conflict('v3_derived_budget')
 
-    sizes = {cid: _encoded_bytes(row.get('transcript_segments') or []) for cid, row in existing.items()}
+    sizes = {cid: _projection_transcript_bytes(row) for cid, row in existing.items()}
     locked = {cid for cid, row in existing.items() if locked_claimant(row)}
     loaded_bytes = sum(sizes.values())
     locked_bytes = sum(sizes[cid] for cid in locked)
@@ -877,7 +930,7 @@ def load(
             if cid in locked:
                 locked_bytes -= sizes[cid]
                 locked.discard(cid)
-        sizes[cid] = _encoded_bytes(row.get('transcript_segments') or [])
+        sizes[cid] = _projection_transcript_bytes(row)
         loaded_bytes += sizes[cid]
         if locked_claimant(row):
             locked.add(cid)
@@ -906,7 +959,7 @@ def load(
                 if not raw.get('v3_unlocked') or raw.get('deleted'):
                     continue
                 try:
-                    row = decode_row(uid, snapshot)
+                    row = _decode_builder_candidate(uid, snapshot, raw=raw, defer_multipart=defer_multipart)
                 except (TranscriptBlobAbsent, TranscriptShredded) as error:
                     # Keep the published owner in place when its transcript is unavailable.
                     raise Conflict('recording_decode_unavailable') from error
@@ -959,7 +1012,7 @@ def load(
             for snapshot in client.get_all([coll.document(cid) for cid in chunk]):
                 raw = snapshot.to_dict() or {} if snapshot.exists else {}
                 if raw.get('v3_derived'):
-                    row = decode_row(uid, snapshot)
+                    row = _decode_builder_candidate(uid, snapshot, raw=raw, defer_multipart=defer_multipart)
                     if row:
                         add(row)
         # Only a recording that can still be replanned needs its neighbours by time: a pending one (new
@@ -998,7 +1051,7 @@ def load(
                 if count > row_limit:
                     raise Conflict('v3_derived_budget')
                 fetch(1)
-                row = decode_row(uid, doc)
+                row = _decode_builder_candidate(uid, doc, defer_multipart=defer_multipart)
                 if row:
                     add(row)
                     if unlocked_page is not None:
@@ -1329,6 +1382,9 @@ def commit_projection(
     multipart_writes = key == 'builder' and multipart_transcript_write_enabled()
 
     def prepare(row):
+        if _DEFERRED_PARTS in (existing.get(row['id']) or {}):
+            # A metadata-only candidate must never publish an empty tail.
+            raise Conflict('recording_decode_unavailable')
         clean = {k: v for k, v in row.items() if not k.startswith('_v3_') and k != 'updated_at'}
         # A prior row carries its stored open-loop extractions as the protected blob (the read
         # path never decodes them); the codec accepts only the decoded object.
