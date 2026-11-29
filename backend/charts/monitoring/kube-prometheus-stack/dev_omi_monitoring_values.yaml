@@ -210,6 +210,22 @@ prometheus:
             target_label: environment
           - source_labels: [__meta_kubernetes_pod_name]
             target_label: pod
+      - job_name: pusher-weighted-gateway-metrics
+        scrape_interval: 15s
+        kubernetes_sd_configs:
+        - role: pod
+          namespaces:
+            names: [dev-omi-backend]
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_container_port_name]
+            action: keep
+            regex: pusher-weighted-gateway;http
+          - source_labels: [__meta_kubernetes_namespace]
+            target_label: namespace
+          - source_labels: [__meta_kubernetes_pod_name]
+            target_label: pod
+          - source_labels: [__meta_kubernetes_pod_uid]
+            target_label: pod_uid
       - job_name: llm-gateway-metrics
         scrape_interval: 15s
         metrics_path: /metrics

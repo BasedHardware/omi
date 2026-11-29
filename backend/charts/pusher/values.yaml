@@ -22,3 +22,14 @@ env:
       configMapKeyRef: {name: dev-omi-backend-config, key: RECORD_TOKEN_LEASE_DEPLOYED_AT}
   - name: LIVE_CAPTURE_WINDOW_MERGE_UNION
     value: "false"
+
+# The gateway is staged only through a reviewed deployment after its image and
+# socket target have qualified. Legacy Pusher installs render no gateway objects.
+weightedGateway:
+  enabled: false
+  image: ""
+  routeConfigMap: ""
+  slots:
+    a: ""
+    b: ""
+  socketsPerPod: null
