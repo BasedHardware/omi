@@ -203,7 +203,10 @@ def test_billed_counters_agree_after_real_exposition_and_keep_filter(tier, profi
         tiers._request_owner.reset(token)
 
 
-@pytest.mark.parametrize('profile', ['cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_sync.yaml'])
-def test_scrape_sample_caps_leave_headroom_for_tier_and_shadow_metrics(profile):
+# Backend carries the SCA-4753 fleet pilot on top of a 14,397-sample peak (2026-11-28).
+@pytest.mark.parametrize(
+    ('profile', 'samples'), [('cloud_run_gmp_sidecar.yaml', 25000), ('cloud_run_gmp_sync.yaml', 15000)]
+)
+def test_scrape_sample_caps_leave_headroom_for_tier_and_shadow_metrics(profile, samples):
     config = yaml.safe_load((BACKEND / 'deploy' / profile).read_text())
-    assert config['spec']['limits']['samples'] == 15000
+    assert config['spec']['limits']['samples'] == samples

@@ -13,6 +13,7 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
+import 'package:omi/services/devices/connectors/omi_connection.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
@@ -816,8 +817,15 @@ class RingStorageSyncImpl implements RingStorageSync {
 
     // Firmware that frees ring space by itself keeps the single read to the
     // write head it has always had.
+    final observations = connection is OmiDeviceConnection ? connection.fleetRing : null;
     if (ringId == null || (effectiveCaps & RingProtocol.capAppAckReclaim) == 0) {
-      return await _readRingRange(pass, pass.startSeq, null) != null;
+      observations?.pass('started');
+      var complete = false;
+      try {
+        return complete = await _readRingRange(pass, pass.startSeq, null) != null;
+      } finally {
+        observations?.pass(complete ? 'completed' : 'abandoned');
+      }
     }
 
     // Where the phone owns reclaim, the pass is a series of bounded reads. One
@@ -839,6 +847,7 @@ class RingStorageSyncImpl implements RingStorageSync {
     var recordsLeftToLiveProof = 0;
     var reads = 0;
     var complete = false;
+    observations?.pass('started');
     try {
       while (stillEpoch()) {
         final acknowledged = _custody.acknowledgedReadSeqFor(custodyDeviceId, epoch, ringId);
@@ -888,6 +897,7 @@ class RingStorageSyncImpl implements RingStorageSync {
         }
       }
     } finally {
+      observations?.pass(complete ? 'completed' : 'abandoned');
       DebugLogManager.logEvent('pendant_custody', {
         'action': 'sync_pass',
         'ring_id': ringId,
@@ -922,6 +932,7 @@ class RingStorageSyncImpl implements RingStorageSync {
         _device?.id == pass.deviceId &&
         (_localSync?.sessionGeneration ?? -1) == pass.admittedGeneration;
     if (!stillEpoch()) return null;
+    final observations = connection is OmiDeviceConnection ? connection.fleetRing : null;
     final ringInfo = pass.ringInfo;
     final rtcValid = pass.rtcValid;
     final custodyDeviceId = pass.deviceId;
@@ -1417,8 +1428,10 @@ class RingStorageSyncImpl implements RingStorageSync {
         // and empty DATA cannot extend the transfer's lifetime.
         if ((opcode == RingProtocol.notifyData && snapshot.length > 1) ||
             (!firstDataReceived && begin?.transferStartSeq == readStart)) {
+          observations?.readerChanged(true);
           receivedTransferData();
         } else if (opcode == RingProtocol.notifyDone && RingProtocol.parseDoneNotification(snapshot) != null) {
+          observations?.readerChanged(false);
           // Radio delivery has ended; validating DONE may still be queued
           // behind custody I/O. Ownership remains held while that work settles.
           idleTimer?.cancel();
@@ -1500,6 +1513,7 @@ class RingStorageSyncImpl implements RingStorageSync {
         'phase': _syncPhase,
       });
     } finally {
+      observations?.readerChanged(false);
       acceptingNotifications = false;
       firstDataTimer.cancel();
       idleTimer?.cancel();
