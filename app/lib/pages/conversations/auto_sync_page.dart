@@ -1296,9 +1296,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       StorageClearScope scope,
     ) async {
       // The flow confirms, then reports its own verified result.
-      Navigator.of(
-        sheetContext,
-      ).pop(); // omi-ux-allow: pop-before-await -- closes the chooser
+      Navigator.pop(sheetContext); // omi-ux-allow: pop-before-await -- closes the chooser
       await runStorageClear(
         context: context,
         provider: provider,
