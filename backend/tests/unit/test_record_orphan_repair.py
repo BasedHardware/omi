@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta, timezone
 import json
 import importlib.util
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -27,6 +28,15 @@ SESSION = ('users', UID, 'recording_sessions', 'synthetic-session')
 SCOPE = ['/'.join(PATH)]
 FLAGS = {'K_SERVICE': 'backend', 'BATCH_PIPELINE_PERCENT': '0', 'BATCH_LIVE_STT_RETIRE_PERCENT': '0'}
 JOB = ('batch_pipeline_dev_jobs', repair.record_identity(UID, CID)[1])
+
+
+@pytest.fixture(autouse=True)
+def _restore_logging():
+    # The operator CLI's main() calls logging.disable(CRITICAL) process-wide.
+    # Restore it so later tests in the same worker still see their log records.
+    previous = logging.root.manager.disable
+    yield
+    logging.disable(previous)
 
 
 @pytest.fixture

@@ -985,6 +985,7 @@ def delete_empty_recording_conversation(
     firestore_client: Any = None,
     allow_empty_server_batch: bool = False,
     transaction_guard: Any = None,
+    quiet_outcome: jobs_db.QuietOutcome | None = None,
 ) -> bool:
     """Delete only a still-empty listen generation and tombstone it atomically."""
     recovery_guards: dict[str, Any] = {}
@@ -996,6 +997,8 @@ def delete_empty_recording_conversation(
         recovery_guards['transaction_guard'] = transaction_guard
     if allow_empty_server_batch:
         recovery_guards['allow_empty_server_batch'] = True
+    if quiet_outcome is not None:
+        recovery_guards['quiet_outcome'] = quiet_outcome
     deleted = recording_sessions_db.tombstone_and_delete_empty_conversation(
         uid,
         conversation_id,
@@ -1203,6 +1206,7 @@ def request_finalization(
     expected_update_time: datetime | None = None,
     backfill_run_id: str | None = None,
     expected_session_revision: str | None = None,
+    quiet_outcome: jobs_db.QuietOutcome | None = None,
 ) -> dict[str, Any]:
     """Atomically admit finalization and choose its sole durable handoff route."""
     if trigger is ProcessingTrigger.SILENT_BACKFILL and not require_cloud_tasks:
@@ -1234,6 +1238,7 @@ def request_finalization(
             firestore_client=firestore_client,
             **backfill_fence,
             require_expired_recording_lease=require_expired_recording_lease,
+            quiet_outcome=quiet_outcome,
         )
     except FirestoreContentionExhausted as error:
         # An exhausted contention budget is a clean retry boundary: no outbox
@@ -1255,7 +1260,7 @@ def request_finalization(
             outcome='ok',
         )
     status = intent['status']
-    if intent['job_id'] is None or status in {'missing', 'no_content', 'deferred', 'completed', 'dead_letter'}:
+    if not jobs_db.intent_admitted(intent):
         return dict(intent) | {'route': 'noop'}
 
     if intent['requires_byok']:

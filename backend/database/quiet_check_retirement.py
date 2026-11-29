@@ -1,16 +1,56 @@
 """Quiet-check identity and retirement, independent of finalization admission."""
 
 import logging
+import os
 from datetime import datetime, timezone
 from hashlib import sha256
-from typing import Any
+from typing import Any, Literal
 
 from google.cloud import firestore
+from prometheus_client import Counter
 
+from config.refactor_modes import planned_cohort
 from database._client import get_firestore_client
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
+
+QuietOutcome = Literal['content', 'empty']
+
+# SCA-5312 ramp readback. One increment per committed transition of a quiet
+# check into ``quiet_done``, counted by whichever write wins that transition
+# and only when its caller names the outcome. Labels are closed sets; never a
+# uid, digest or bucket.
+LIFECYCLE_V2_QUIET_OUTCOMES = Counter(
+    'omi_lifecycle_v2_quiet_outcomes_total',
+    'Committed terminal quiet-check decisions by planned lifecycle-v2 arm, outcome and reader',
+    ['arm', 'outcome', 'reader'],
+)
+LIFECYCLE_V2_PLANNED_PERCENT = 1.0  # First ramp step; arms exist while the mode is shadow/0%.
+QUIET_OUTCOME_READERS = frozenset(
+    {'backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration', 'backend-listen', 'pusher'}
+)
+
+
+def record_quiet_outcome(uid: str, outcome: QuietOutcome) -> None:
+    """Count one committed transition into ``quiet_done``. Telemetry cannot alter admission.
+
+    Call only after the transaction that took the transition has committed.
+    """
+    try:
+        # Cloud Run names itself in K_SERVICE; GKE listen/pusher in DD_SERVICE.
+        service = (os.environ.get('K_SERVICE') or os.environ.get('DD_SERVICE') or '').strip()
+        LIFECYCLE_V2_QUIET_OUTCOMES.labels(
+            arm=(
+                'cohort'
+                if planned_cohort('LIFECYCLE_V2_MODE', uid, planned_percent=LIFECYCLE_V2_PLANNED_PERCENT)
+                else 'control'
+            ),
+            outcome='empty' if outcome == 'empty' else 'content',
+            reader=service if service in QUIET_OUTCOME_READERS else 'other',
+        ).inc()
+    except Exception:
+        pass
 
 
 def quiet_check_id(uid: str, conversation_id: str) -> str:
@@ -80,7 +120,12 @@ def restore_quiet_check_in_transaction(
 
 
 def stop_quiet_check(
-    job_id: str, generation: int, *, failure_code: str | None = None, firestore_client: Any = None
+    job_id: str,
+    generation: int,
+    *,
+    failure_code: str | None = None,
+    firestore_client: Any = None,
+    quiet_outcome: QuietOutcome | None = None,
 ) -> bool:
     """A delivered worker may retire only its own generation.
 
@@ -89,28 +134,42 @@ def stop_quiet_check(
     check), the job is not a quiet check, or it was already retired (for
     example by a concurrent worker's empty deletion), so the caller did not
     take the terminal transition. The write itself is unchanged.
+
+    ``quiet_outcome`` names a terminal decision for the outcomes counter; it
+    is counted once, after commit, and only when this call took the transition.
     """
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = client.collection('conversation_finalization_jobs').document(job_id)
 
     @firestore.transactional
-    def stop(transaction: Any) -> bool:
+    def stop(transaction: Any) -> tuple[bool, Any]:
         job = ref.get(transaction=transaction).to_dict() or {}
         if job.get('kind') == 'listen_quiet_check' and job.get('dispatch_generation') == generation:
             transitioned = job.get('status') != 'quiet_done'
             _retire(transaction, ref, failure_code=failure_code)
-            return transitioned
-        return False
+            return transitioned, job.get('uid')
+        return False, None
 
-    return bool(stop(client.transaction()))
+    # The callable reruns on contention; only the committed attempt's result returns.
+    transitioned, uid = stop(client.transaction())
+    if transitioned and quiet_outcome is not None and isinstance(uid, str):
+        record_quiet_outcome(uid, quiet_outcome)
+    return bool(transitioned)
 
 
-def stop_quiet_check_for_conversation(uid: str, conversation_id: str, *, firestore_client: Any = None) -> bool:
+def stop_quiet_check_for_conversation(
+    uid: str, conversation_id: str, *, firestore_client: Any = None, quiet_outcome: QuietOutcome | None = None
+) -> bool:
     """Retire immediately after a lifecycle commit, fenced against a live reopen.
 
     Read the latest job and conversation together: an old post-commit cleanup
     must not cancel a successor armed after a concurrent reopen. Missing jobs
     are never created. A missing/merged/hidden/non-live owner owes no quiet wake.
+
+    ``quiet_outcome`` is passed only by lifecycle commits that are a quiet
+    check's terminal decision (its SERVER_RECOVERY admission or empty
+    deletion). It is counted once, after commit, only when this retirement
+    moved the check out of a non-``quiet_done`` status.
     """
     try:
         client = firestore_client if firestore_client is not None else get_firestore_client()
@@ -121,22 +180,26 @@ def stop_quiet_check_for_conversation(uid: str, conversation_id: str, *, firesto
             return False
 
         @firestore.transactional
-        def stop(transaction: Any) -> bool:
+        def stop(transaction: Any) -> tuple[bool, bool]:
             job = ref.get(transaction=transaction).to_dict() or {}
             if job.get('kind') != 'listen_quiet_check':
-                return False
+                return False, False
             if job.get('status') == 'quiet_done' and 'reconcile_after_at' not in job:
-                return False
+                return False, False
             row_ref = client.collection('users').document(uid).collection('conversations').document(conversation_id)
             row = row_ref.get(transaction=transaction).to_dict() or {}
             if row.get('status') == 'in_progress' and not any(
                 row.get(key) for key in ('deleted', 'discarded', 'sync_merged_into', 'finalization_job_id')
             ):
-                return False
+                return False, False
             _retire(transaction, ref)
-            return True
+            return True, job.get('status') != 'quiet_done'
 
-        return stop(client.transaction())
+        # The callable reruns on contention; only the committed attempt's result returns.
+        retired, transitioned = stop(client.transaction())
+        if transitioned and quiet_outcome is not None:
+            record_quiet_outcome(uid, quiet_outcome)
+        return retired
     except Exception:
         # Cleanup must not invalidate an already-committed owner transition.
         # Keep the durable index for the independent quiet replay backstop.

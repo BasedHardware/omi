@@ -158,35 +158,37 @@ def run(job_id: str, generation: int, *, firestore_client: Any = None) -> str:
                 recovery_cutoff=check['recovery_cutoff'],
                 require_expired_recording_lease=True,
                 firestore_client=firestore_client,
+                # The outcome counts at the quiet check's committed transition
+                # into quiet_done, in whichever retirement below wins it: the
+                # deletion's own (right after its commit, before photo cleanup),
+                # this generation's, or a successor's repair handoff. A loser
+                # finds quiet_done and counts nothing.
+                quiet_outcome='empty',
                 **guards,
             )
         except EmptyExitChanged:
-            # Count the repair handoff only if this worker's generation retired
-            # it; a successor that already advanced the fence counts its own.
-            if checks_db.stop_quiet_check(
+            checks_db.stop_quiet_check(
                 job_id,
                 check['dispatch_generation'],
                 failure_code='record_orphan_repair',
                 firestore_client=firestore_client,
-            ):
-                checks_db.record_quiet_outcome(check['uid'], 'no_content')
+                quiet_outcome='empty',
+            )
             return 'deferred'
         if deleted:
-            # Counted once the deletion commits: a failed retirement below
-            # leaves a successor that finds no row, which is never counted.
-            checks_db.record_quiet_outcome(check['uid'], 'no_content')
-            checks_db.stop_quiet_check(job_id, check['dispatch_generation'], firestore_client=firestore_client)
+            checks_db.stop_quiet_check(
+                job_id, check['dispatch_generation'], firestore_client=firestore_client, quiet_outcome='empty'
+            )
         elif quiet_empty_exit_enabled():
             # A failed empty admission has no attempt budget. Keep custody and
             # hand it to repair rather than repeatedly dispatching a refusal.
-            # Counted only when this generation's retirement commits.
-            if checks_db.stop_quiet_check(
+            checks_db.stop_quiet_check(
                 job_id,
                 check['dispatch_generation'],
                 failure_code='record_orphan_repair',
                 firestore_client=firestore_client,
-            ):
-                checks_db.record_quiet_outcome(check['uid'], 'no_content')
+                quiet_outcome='empty',
+            )
         return 'empty_deleted' if deleted else 'deferred'
     CONVERSATION_ORPHANED_UNFINALIZED.inc()
     try:
@@ -199,6 +201,10 @@ def run(job_id: str, generation: int, *, firestore_client: Any = None) -> str:
             recovery_cutoff=check['recovery_cutoff'],
             require_expired_recording_lease=True,
             firestore_client=firestore_client,
+            # Counted by the intent's own post-commit retirement when it admits
+            # and takes the transition; a failed retirement leaves the
+            # successor's has_job retirement to take and count it instead.
+            quiet_outcome='content',
         )
     except Exception as error:
         failure = classify_finalization_failure(error, check['conversation_id'])
@@ -275,8 +281,4 @@ def run(job_id: str, generation: int, *, firestore_client: Any = None) -> str:
             firestore_client=firestore_client,
         )
         return f'oversized_{close}'
-    if result.get('route') != 'noop':
-        # Admission committed; its intent commit retires this check, so the
-        # reserved successor wake is stale and never counts it again.
-        checks_db.record_quiet_outcome(check['uid'], None)
     return result['status']

@@ -17,7 +17,7 @@ from config.server_batch import owned as server_batch_owned
 from config import listen_reconnect
 
 from database import conversations as conversations_db, transcript_pointer, episode_empty_members
-from database.quiet_check_retirement import stop_quiet_check_for_conversation
+from database.quiet_check_retirement import QuietOutcome, stop_quiet_check_for_conversation
 from database._client import get_firestore_client
 from database.people_stats_cache import invalidate_people_stats_cache
 
@@ -261,6 +261,7 @@ def tombstone_and_delete_empty_conversation(
     require_expired_recording_lease: bool = False,
     allow_empty_server_batch: bool = False,
     transaction_guard: Any = None,
+    quiet_outcome: QuietOutcome | None = None,
 ) -> bool:
     """Atomically delete an empty live row and terminalize its bound session.
 
@@ -274,6 +275,10 @@ def tombstone_and_delete_empty_conversation(
     row's contents must read them from here rather than fetching the document
     itself: by the time this returns the row is gone, and a fetch beforehand
     would decide against a snapshot a concurrent write can still invalidate.
+
+    ``quiet_outcome`` is set only when this deletion is a quiet check's
+    terminal decision; the retirement right after the delete commits counts
+    it, before any fallible cleanup the caller runs afterwards.
     """
     client = _client(firestore_client)
     conversation_ref = (
@@ -368,7 +373,7 @@ def tombstone_and_delete_empty_conversation(
 
     deleted = transcript_pointer.run_preloaded_transactional(client, _delete_empty)
     if deleted:
-        stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=client)
+        stop_quiet_check_for_conversation(uid, conversation_id, firestore_client=client, quiet_outcome=quiet_outcome)
         invalidate_people_stats_cache(uid)
     return deleted
 

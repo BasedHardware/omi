@@ -14,36 +14,47 @@ vs content quiet-check outcomes, split by cohort arm, that it can read from Mana
   parses into (0, 100], else the planned first step, 1. `cohort` iff bucket < percent. At every configured step
   this is exactly `serving_for`'s percent cohort; `*_SERVE_UID_SHA256S` digests and `mode=serve` (which serves
   everyone) are not part of the arm.
-- `outcome` ∈ {`content`, `empty`}: `empty` iff the decision's admission refusal is `no_content` (the empty
-  deletion, its repair handoff and the park exit are always `no_content`); otherwise `content`.
+- `outcome` ∈ {`content`, `empty`}: named by the path that takes the transition. In `evaluate` it is `empty` iff the
+  admission refusal is `no_content` (the park exit is always `no_content`); the empty deletion and its repair
+  handoff are `empty`; the SERVER_RECOVERY admission is `content`.
 - `reader` ∈ {`backend`, `backend-sync`, `backend-sync-backfill`, `backend-integration`, `backend-listen`,
   `pusher`, `other`}: `K_SERVICE` (Cloud Run), else `DD_SERVICE` (GKE). Any other value is `other`.
 
 No uid, digest or bucket ever reaches a label. One reader per process, so at most four series per instance.
 
-**What counts as one terminal decision:**
-- In `evaluate_quiet_check`: every `quiet_done` retirement on a recovery-admission refusal (`no_content` is
-  `empty`; `status`, `has_job`, `tombstoned`, `locked` and the rest are `content`) or on a missing deadline, and the
-  empty park exit (`record_orphan_repair` / `operator_review`). A row that already carries a `finalization_job_id` is
-  not counted here: an admission already ended that check, and this wake replays a retirement that failed after the
-  admission committed.
-- In `quiet_finalization.run`: a committed SERVER_RECOVERY admission (`content`; its intent commit retires the
-  check, so the reserved successor wake is stale), a committed empty deletion (`empty`), and the empty repair
-  handoff only when this worker's generation-fenced `stop_quiet_check` actually retired it (`empty`; it now
-  returns whether it committed, so a worker that lost the fence to its successor counts nothing). Without these two, the series would be biased. Cohort-arm empty rows keep
-  their obligation and end in the deletion. Control-arm empty rows retire inside `evaluate`. Content admissions
-  retire through the intent commit.
-- Not counted: `stale`, deferred or re-armed wakes, a `request_finalization` that returns `route: noop` in
-  `run()` (the check stays armed), ownership refusals, missing conversations, account fences, and document-size holds.
+**Single counting point:** the committed transition of the quiet-check job into `status='quiet_done'`, in
+whichever write wins it. Every write that can take that transition reads the job in its transaction already,
+notes whether the prior status was not yet `quiet_done`, and counts after its transaction commits, only when its
+caller named an outcome. A write that finds the check already `quiet_done` counts nothing, so concurrent
+retirements of the same check count once in total. No field, write or read is added.
 
-**One increment per committed decision:** `evaluate` runs inside a Firestore transaction that the SDK reruns after
-a contended commit. The callable only records its `(uid, refusal)` decision, reset on every attempt. The counter
-moves after `evaluate(client.transaction())` returns, so only the committed attempt counts, and a transaction
-that never commits counts nothing. A Cloud Tasks redelivery of the same generation is `stale`. Telemetry failures
-are swallowed (`except Exception: pass`), like `listen_quiet_check_empty_exit_total`.
+| Write that takes the transition | Outcome passed |
+| --- | --- |
+| `evaluate_quiet_check`: refusal retirement, park exit (`record_orphan_repair` / `operator_review`), missing deadline | `empty` iff refusal `no_content`, else `content` (including `has_job` and `status`) |
+| `create_or_get_finalization_intent`'s post-commit `stop_quiet_check_for_conversation`, for `quiet_finalization.run`'s SERVER_RECOVERY admission | `content`, only when the intent admitted (`jobs_db.intent_admitted`, the same test `request_finalization` uses for `route: noop`) |
+| `tombstone_and_delete_empty_conversation`'s retirement right after the delete commits, for `run`'s empty deletion | `empty` |
+| `run`'s generation-fenced `stop_quiet_check` after a deletion, and its repair handoff (`record_orphan_repair`) | `empty` |
 
-If the post-admission retirement fails (logged as a deferred-retirement fallback), the successor wake sees the
-bound `finalization_job_id` and retires without counting again.
+Every write in `evaluate` starts from `waiting_quiet` (checked first), so it is always a real transition. The empty
+deletion counts before photo cleanup, so a cleanup failure cannot skip it, and a retried task finds `quiet_done`.
+When a reserved successor's repair handoff races a successful deletion, the deletion's retirement or the handoff
+counts, whichever commits first; the other finds `quiet_done`. When an admission's post-commit retirement fails,
+the successor's `has_job`/`status` refusal retirement takes the transition and counts `content`.
+
+Not counted (no outcome passed): `stale`, deferred or re-armed wakes, a noop intent, ownership refusals,
+missing conversations, account fences, document-size holds and oversized closes, the disabled-feature retirement,
+`ensure_quiet_check_progress` repairs, and every other lifecycle retirement (merges, user deletes, non-quiet
+admissions, account erasure). Known undercount: if the reserved successor evaluates in the instant between a
+deletion's commit and its retirement, or after both that retirement and `run`'s own failed, it retires a missing
+conversation, which is not counted. It never double counts.
+
+**Transactions:** the SDK reruns a contended transactional callable. `evaluate` resets its noted outcome at the
+start of every attempt, and the two retirement helpers return their transition result from the committed attempt
+only. The counter moves after the transaction returns, so a transaction that never commits counts nothing.
+Telemetry failures are swallowed (`except Exception: pass`), like `listen_quiet_check_empty_exit_total`.
+
+The counter and `record_quiet_outcome` live in `database/quiet_check_retirement.py` (re-exported from
+`conversation_quiet_checks`), so the retirement writes can count without an import cycle.
 
 **Scrape:** `backend/deploy/cloud_run_gmp_sidecar.yaml` keeps `omi_.*`. The enumerated `omi_(…)` group in
 `backend/deploy/cloud_run_gmp_sync.yaml` (backend-sync, where the finalization route evaluates quiet checks) now

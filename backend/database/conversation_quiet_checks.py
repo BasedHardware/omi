@@ -7,7 +7,6 @@ SERVER_RECOVERY transaction is the only processing admission boundary.
 from __future__ import annotations
 
 import math
-import os
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -16,14 +15,17 @@ from prometheus_client import Counter
 
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from database.quiet_check_retirement import (
+    LIFECYCLE_V2_QUIET_OUTCOMES as LIFECYCLE_V2_QUIET_OUTCOMES,
+    QuietOutcome,
     quiet_check_id,
+    record_quiet_outcome as record_quiet_outcome,
     stop_quiet_check as stop_quiet_check,
     stop_quiet_check_for_conversation,
 )
 from database._client import get_firestore_client
 from database import conversation_finalization_jobs as jobs_db
 from models.conversation_continuity import continuation_timeout
-from config.refactor_modes import planned_cohort, serving_for, quiet_empty_exit_enabled
+from config.refactor_modes import serving_for, quiet_empty_exit_enabled
 from config.server_batch import owned, proven_empty
 from config import listen_reconnect
 from models.finalization_owner import REFUSAL as FINALIZATION_OWNER_REFUSAL, python_owns_finalization
@@ -43,18 +45,6 @@ ARM_METRICS = {
 
 EMPTY_OUTCOMES = Counter(
     'listen_quiet_check_empty_exit_total', 'Would-be empty exits, including dark observations', ['disposition', 'mode']
-)
-
-# SCA-5312 ramp readback: one increment per committed terminal quiet-check
-# decision. Labels are closed sets; never a uid, digest or bucket.
-LIFECYCLE_V2_QUIET_OUTCOMES = Counter(
-    'omi_lifecycle_v2_quiet_outcomes_total',
-    'Committed terminal quiet-check decisions by planned lifecycle-v2 arm, outcome and reader',
-    ['arm', 'outcome', 'reader'],
-)
-LIFECYCLE_V2_PLANNED_PERCENT = 1.0  # First ramp step; arms exist while the mode is shadow/0%.
-QUIET_OUTCOME_READERS = frozenset(
-    {'backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration', 'backend-listen', 'pusher'}
 )
 
 
@@ -165,24 +155,6 @@ def arm_quiet_check(
     return result
 
 
-def record_quiet_outcome(uid: str, refusal: str | None) -> None:
-    """Count one committed terminal decision. Telemetry cannot alter admission."""
-    try:
-        # Cloud Run names itself in K_SERVICE; GKE listen/pusher in DD_SERVICE.
-        service = (os.environ.get('K_SERVICE') or os.environ.get('DD_SERVICE') or '').strip()
-        LIFECYCLE_V2_QUIET_OUTCOMES.labels(
-            arm=(
-                'cohort'
-                if planned_cohort('LIFECYCLE_V2_MODE', uid, planned_percent=LIFECYCLE_V2_PLANNED_PERCENT)
-                else 'control'
-            ),
-            outcome='empty' if refusal == 'no_content' else 'content',
-            reader=service if service in QUIET_OUTCOME_READERS else 'other',
-        ).inc()
-    except Exception:
-        pass
-
-
 def quiet_empty_candidate(row: dict[str, Any]) -> bool:
     """Metadata fence; storage emptiness and lease expiry are separate proofs."""
     return bool(
@@ -221,17 +193,14 @@ def _evaluate_quiet_check(
     """
     client = _client(firestore_client)
     job_ref = client.collection(jobs_db.FINALIZATION_JOBS_COLLECTION).document(job_id)
-    # (uid, refusal) of this attempt's terminal decision. A contended commit
-    # reruns the callable, so each attempt starts empty and only the attempt
-    # that committed is counted, after the transaction returns.
-    terminal: list[tuple[str, str | None]] = []
+    # (uid, outcome) of this attempt's transition into quiet_done. Every such
+    # write below starts from waiting_quiet (checked first), so it is always a
+    # real transition. A contended commit reruns the callable, so each attempt
+    # starts empty and only the committed attempt counts, after it returns.
+    terminal: list[tuple[str, QuietOutcome]] = []
 
-    def decide(uid: str, row: dict[str, Any], refusal: str | None) -> None:
-        # A bound finalization job means an admission already ended this check
-        # (counted in quiet_finalization.run when it was the quiet admission);
-        # this wake only replays a retirement that failed after that commit.
-        if not row.get('finalization_job_id'):
-            terminal.append((uid, refusal))
+    def decide(uid: str, refusal: str | None) -> None:
+        terminal.append((uid, 'empty' if refusal == 'no_content' else 'content'))
 
     @firestore.transactional
     def evaluate(transaction: Any) -> dict[str, Any]:
@@ -301,7 +270,7 @@ def _evaluate_quiet_check(
             transaction.update(
                 job_ref, {'status': 'quiet_done', 'reconcile_after_at': firestore.DELETE_FIELD, 'updated_at': _now()}
             )
-            decide(job['uid'], row, refusal)
+            decide(job['uid'], refusal)
             return {'status': 'done', 'reason': refusal}
         if (
             enabled_empty_exit
@@ -324,14 +293,14 @@ def _evaluate_quiet_check(
                     'last_failure_code': reason,
                 },
             )
-            decide(job['uid'], row, refusal)
+            decide(job['uid'], refusal)
             return {'status': 'done', 'reason': reason, 'exit': 'record_orphan_repair'}
         empty = empty or empty_exit
         if deadline is None:
             transaction.update(
                 job_ref, {'status': 'quiet_done', 'reconcile_after_at': firestore.DELETE_FIELD, 'updated_at': _now()}
             )
-            decide(job['uid'], row, refusal)
+            decide(job['uid'], refusal)
             return {'status': 'done'}
         # Short, bounded retry for a lost admission; live sessions get a minute
         # probe so an expired lease becomes due without waiting for a reconnect.
@@ -361,8 +330,8 @@ def _evaluate_quiet_check(
         }
 
     result = evaluate(client.transaction())
-    for uid, refusal in terminal:
-        record_quiet_outcome(uid, refusal)
+    for uid, outcome in terminal:
+        record_quiet_outcome(uid, outcome)
     return result
 
 
