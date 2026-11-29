@@ -16,6 +16,7 @@ from utils.app_integrations import ExternalIntegrationFanoutError
 from utils.conversations.v3 import created, outline, planner, processing, service
 from utils.conversations.v3.finish_stamp import FINALIZATION_FINISH_OBSERVED_AT, FINALIZATION_JOB_PATH
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
+from utils.other.request_deadline import RequestDeadlineExceeded
 from tests.unit.test_conversations_v3_review import AT, builder, source  # noqa: F401
 from tests.unit.test_conversations_v3_transactions import strict  # noqa: F401
 
@@ -512,6 +513,38 @@ def test_explicit_retry_settle_wakes_the_owner_to_deliver(monkeypatch):
     assert processing.run_external(fn, 'u', 'en', conversation) is result
     assert settles[0]['notes'] is True
     assert len(wakes) == 1 and wakes[0][0] == 'u'
+
+
+def test_persisted_summary_deadline_settles_processing_and_preserves_retry(monkeypatch):
+    monkeypatch.setattr(processing.leases, 'acquire', lambda *a: 'token')
+    monkeypatch.setattr(processing.leases, 'keepalive', lambda *a: nullcontext())
+    monkeypatch.setattr(processing.leases, 'release', lambda *a: None)
+    monkeypatch.setattr(processing.fence, 'writer', lambda *a: nullcontext())
+    monkeypatch.setattr(processing.models, 'notes_mode', lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(processing.writers, 'begin_processing', lambda *a, **kw: True)
+    settles = []
+    monkeypatch.setattr(processing.writers, 'settle_processing', lambda *a, **kw: settles.append(kw) or True)
+    monkeypatch.setattr(
+        processing.writers,
+        'fail_processing',
+        lambda *a, **kw: pytest.fail('persisted summary must not be marked failed'),
+    )
+    monkeypatch.setattr(processing, 'enqueue', lambda *a, **kw: None)
+    conversation = SimpleNamespace(
+        id='c',
+        is_locked=False,
+        finished_at=AT,
+        model_dump=lambda: {'id': 'c', 'sync_content_revision': 1},
+    )
+
+    def fn(uid, language, conversation, *, persistence_observer, **kwargs):
+        persistence_observer(True)
+        raise RequestDeadlineExceeded('request budget spent after summary persistence')
+
+    with pytest.raises(RequestDeadlineExceeded, match='after summary persistence'):
+        processing.run_external(fn, 'u', 'en', conversation)
+
+    assert len(settles) == 1 and settles[0]['notes'] is True
 
 
 def test_exhausted_row_settles_as_a_no_op_instead_of_raising(monkeypatch):
