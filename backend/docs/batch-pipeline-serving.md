@@ -311,9 +311,8 @@ batch_pipeline_prod/dev before enablement:
 | --- | --- | --- |
 | jobs | priority, retry_started_at | first-failure age |
 | control | pN_active, pN_service, pN_batch_available_at | dedicated pull, N=0,1,2 |
-| control | pN_active, pN_service, pN_live_available_at | short live-pool pull, N=0,1,2 |
 
-These 14 additional composite declarations require production READY evidence;
+These eight additional composite declarations require production READY evidence;
 loopback tests do not prove serving index readiness. A single pull updates only
 one shard. Old global rings migrate in bounded recovery transactions; normal
 admission/pull never writes the global control document.
@@ -856,12 +855,11 @@ persisted/ready receipts remain compatible with the synchronous path.
 
 Head priority splices the owner's earliest `merge_pending` job to the front of
 its existing priority queue when it is ready and found within a shared budget
-of 64 head-query/link reads per shard transaction. Duration, eligible unit kind
-and privacy must pass before any link changes; a head this pool cannot lease
-leaves FIFO intact. The selected job still pays its actual DRR cost, passes privacy checks, and respects
-fresh reservations, duration and shared-GPU capacity. It never steals a live
-lease, changes priority class, invents silence, or resolves an uncertain paid
-intent. Outside the bounded search it retains FIFO. Quarantine already removes
+of 64 head-query/link reads per shard transaction. Duration and privacy must
+pass before any link changes. A head the pool cannot lease leaves FIFO intact.
+The selected job still pays its actual DRR cost and respects fresh reservations.
+Head priority preserves the priority class and leaves uncertain paid intents
+to the existing recovery protocol. Outside the bounded search it retains FIFO. Quarantine already removes
 `merge_pending`, so a held quarantine unit is not an ordered-merge blocker;
 settled recovery re-enters the pending set. A slow leased head must finish or
 follow the existing fenced lease/recovery protocol.

@@ -172,9 +172,6 @@ failure recovery and full-chain latency still require runtime qualification.
 
 `BATCH_PIPELINE_POOL_KIND=dedicated_batch` is the default. Set
 `BATCH_PIPELINE_UNIT_SECONDS` per pool (dedicated default/hard cap 7200 seconds).
-Hour-sized conversation compute must never run on live Parakeet pods. A running
-inference cannot be preempted: the October 15 dev requalification's 3600-second
-backfill rejected every overlapping live upload and used 10.76 GiB.
 
 `shared_live` is retired: the scheduler no longer leases work onto a live GPU,
 and the worker rejects any pool kind other than `dedicated_batch`. Hour-sized

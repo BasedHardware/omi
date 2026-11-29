@@ -7074,12 +7074,10 @@ rollout gates. See [serving settings](batch-pipeline-serving.md).
 
 ### Dark batch-worker GPU and compaction boundaries (PR 21674)
 
-Conversation-sized compute belongs on dedicated batch GPUs. Shared-live compute
-must use the existing live model arbiter, units and total pulls <=120 audio
-seconds, and one in-flight batch per GPU; dispatch priority cannot preempt a
-running inference. `BATCH_PIPELINE_POOL_KIND` and `BATCH_PIPELINE_UNIT_SECONDS`
-bound worker units independently of durable conversation identity. The local
-multi-model worker factory rejects live co-location.
+Conversation-sized compute runs on dedicated batch GPUs. The shared-live pull
+path is retired. `BATCH_PIPELINE_POOL_KIND` accepts `dedicated_batch`, and
+`BATCH_PIPELINE_UNIT_SECONDS` bounds worker units independently of durable
+conversation identity.
 
 Stored-audio shadow ASR transcribes each bounded audio window and the shared
 pyannote final pass diarizes the complete original PCM; word, turn, overlap and
@@ -8165,15 +8163,14 @@ double-empty segments even when recovery later fails; it is not ASR accuracy.
 `BATCH_PIPELINE_HEAD_PRIORITY_ENABLED` (default `false`) prioritizes a ready
 capture-order head within its existing scheduler class using indexed pending-head
 and ready FIFO-predecessor queries (independent of backlog depth);
-duration, eligible unit kind and privacy are checked before any splice, so a
+duration and privacy are checked before any splice, so a
 head this pool cannot lease leaves FIFO intact. A 64-owner lookup budget bounds
 transaction work; it does not limit positions searched within an owner. The
 `head_not_found_total` and `head_budget_exhausted_total` counters plus
 `predecessor_ready_age_seconds` histogram use only priority/release/namespace
 labels. New ready-predecessor indexes must be READY before deploying this code.
 `head_parked_total{reason}` counts each pull's visit to an owner queue whose
-head it cannot lease (`privacy`, `pool_duration`, `pool_unit_kind`,
-`shared_live_policy`); the whole FIFO waits behind that head, so a steady rate
+head it cannot lease (`privacy` or `pool_duration`); the whole FIFO waits behind that head, so a steady rate
 names a parked owner. Unit ceilings compare at frame resolution: admitted record
 durations are epoch-clock differences, and a frame-exact hour can read
 3600.0000005 seconds.
@@ -10262,7 +10259,7 @@ bounded batches, sharing existing owner duration
 DRR credit. Eligibility is rechecked at lease; holds never grant protected
 compute permission. Retry discovery uses a bounded indexed capture-clock page
 and retains an oldest-due page. Stored priority, merge freshness, admission and
-capture clocks do not change. Shared-live pulls retain legacy ordering.
+capture clocks do not change.
 
 The [protected-share change note](listen_pusher_pipeline/changes/2026-11-16-protected-share.md)
 records query/claim budgets, metrics, mixed-version behavior and Release-owned
