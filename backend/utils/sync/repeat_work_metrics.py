@@ -6,6 +6,7 @@ import json
 import logging
 import time
 from contextvars import ContextVar
+from contextlib import contextmanager
 from functools import wraps
 from types import SimpleNamespace
 from typing import Any, Callable, ParamSpec, TypeVar
@@ -44,16 +45,10 @@ LLM_FEATURES = frozenset(
         'conv_structure',
         'conversation_processing',
         'daily_summary',
-        'episode_boundary',
-        'episode_composer',
-        'episode_incremental',
-        'episode_moment',
         'followup',
         'goals',
         'jev_conversation_relevance',
         'jev_conversation_smart_merge',
-        'jev_episode_boundary',
-        'jev_episode_boundary_f',
         'knowledge_graph',
         'memories',
         'notifications',
@@ -185,6 +180,15 @@ def record_survivor_refresh(uid: str, conversation_id: str, episode_id: str | No
     )
 
 
+@contextmanager
+def scoped_conversation(uid: str, conversation: Any):
+    token = _scope.set((uid, conversation))
+    try:
+        yield
+    finally:
+        _scope.reset(token)
+
+
 def conversation_scope(function: Callable[P, R]) -> Callable[P, R]:
     signature = inspect.signature(function)
 
@@ -196,11 +200,8 @@ def conversation_scope(function: Callable[P, R]) -> Callable[P, R]:
             conversation = bound.arguments.get('moment')
         if conversation is None:
             conversation = SimpleNamespace(id=bound.arguments.get('conversation_id'))
-        token = _scope.set((bound.arguments['uid'], conversation))
-        try:
+        with scoped_conversation(bound.arguments['uid'], conversation):
             return function(*args, **kwargs)
-        finally:
-            _scope.reset(token)
 
     return wrapped
 

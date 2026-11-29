@@ -11,6 +11,8 @@ import 'package:omi/pages/conversations/private_cloud_sync_page.dart';
 import 'package:omi/pages/conversations/recording_blocks.dart';
 import 'package:omi/pages/conversations/widgets/device_download_meter.dart';
 import 'package:omi/pages/conversations/widgets/device_storage_card.dart';
+import 'package:omi/pages/conversations/widgets/offline_sync_storage_sheet.dart';
+import 'package:omi/pages/conversations/widgets/storage_clear_flow.dart';
 import 'package:omi/pages/conversations/widgets/sync_details_sheet.dart';
 import 'package:omi/pages/conversations/widgets/sync_step_bar.dart';
 import 'package:omi/pages/on_device/on_device_queue_banner.dart';
@@ -26,42 +28,9 @@ import 'package:omi/utils/sync/offline_sync_amounts.dart';
 import 'package:omi/utils/sync_confirmation.dart';
 import 'synced_conversations_page.dart';
 import 'wal_item_detail/wal_item_detail_page.dart';
+import 'widgets/too_old_recording_help.dart';
 import 'package:omi/pages/conversations/widgets/status_action_pill.dart';
-
-/// The Manage Storage clear actions, each paired with the storage re-read.
-///
-/// The storage card renders the ring status this page read when it opened, so a
-/// clear performed while the page stayed open left the card showing the
-/// pre-clear numbers — the device still reported as full after its recordings
-/// were gone. Pairing happens here, in one place, rather than in each handler:
-/// the original defect was three independent handlers that each had to remember
-/// the re-read, and none of which did.
-///
-/// The re-read has to follow the clear; taken first it would return exactly the
-/// stale numbers being corrected. It also runs when the clear throws, because a
-/// clear that failed part-way still deleted files and leaves the card just as
-/// wrong; the failure itself still propagates to the caller.
-({Future<void> Function() synced, Future<void> Function() pending, Future<void> Function() all})
-    buildStorageClearActions({
-  required Future<void> Function() clearSynced,
-  required Future<void> Function() clearPending,
-  required Future<void> Function() clearAll,
-  required Future<void> Function() refreshDeviceStorage,
-}) {
-  Future<void> thenRefresh(Future<void> Function() clear) async {
-    try {
-      await clear();
-    } finally {
-      await refreshDeviceStorage();
-    }
-  }
-
-  return (
-    synced: () => thenRefresh(clearSynced),
-    pending: () => thenRefresh(clearPending),
-    all: () => thenRefresh(clearAll),
-  );
-}
+import 'package:omi/pages/conversations/wal_delete_confirmation.dart';
 
 class AutoSyncPage extends StatefulWidget {
   const AutoSyncPage({super.key});
@@ -99,6 +68,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   Widget build(BuildContext context) {
     return Consumer3<SyncProvider, UserProvider, DeviceProvider>(
       builder: (context, syncProvider, userProvider, deviceProvider, _) {
+        final ringFirmware = WalSyncs.isRingBufferFirmware(deviceProvider.currentFirmwareVersion);
         final syncState = syncProvider.syncState;
         final hasAnyRecording = syncProvider.allWals.isNotEmpty;
         // Compute the lists once per build and pass them down — the
@@ -127,11 +97,10 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                 sliver: SliverList(
                   delegate: SliverChildListDelegate.fixed([
                     const SizedBox(height: 8),
-                    _buildOverallStatusCard(syncProvider, syncState),
+                    _buildOverallStatusCard(syncProvider, syncState, ringFirmware: ringFirmware),
                     const OnDeviceChargerWaitLine(),
                     if (syncState.hasError) ...[const SizedBox(height: 16), _buildErrorCard(syncState, syncProvider)],
-                    if (WalSyncs.isRingBufferFirmware(deviceProvider.currentFirmwareVersion) &&
-                        deviceProvider.ringStatus != null) ...[
+                    if (ringFirmware && deviceProvider.ringStatus != null) ...[
                       const SizedBox(height: 16),
                       DeviceStorageCard(status: deviceProvider.ringStatus!),
                     ],
@@ -139,7 +108,8 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                     _buildStorageSettings(userProvider, syncProvider),
                     if (hasAnyRecording) ...[
                       const SizedBox(height: 32),
-                      _buildFilterChips(walSeconds(toSync.where(walIsSyncable))),
+                      _buildFilterChips(
+                          walSeconds(syncProvider.derivedWals.pendingWork.where((w) => !walIsConversationCopy(w)))),
                       const SizedBox(height: 4),
                     ],
                   ]),
@@ -160,24 +130,32 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
 
   /// Every amount on this card is audio length. File, upload-part and server-job
   /// counts used to leak through ("Processing 0/5914"); they are in Sync details now.
-  Widget _buildOverallStatusCard(SyncProvider p, SyncState s) {
+  Widget _buildOverallStatusCard(SyncProvider p, SyncState s, {required bool ringFirmware}) {
     final l = context.l10n;
     String dur(int seconds) => OmiDuration.compact(seconds, l);
-    final step = _runTracker.update(s, p.allWals);
-    final uploaded = p.uploadedWals.length;
+    final step = _runTracker.update(s, p.allWals, pendingWork: p.derivedWals.pendingWork);
+    final uploaded = p.derivedWals.pendingWork.where((w) => w.status == WalStatus.uploaded).length;
     final sorted = p.displaySortedWals;
     final attentionWals = sorted.where((w) => _needsAttention(w.syncDisplayState)).toList();
-    final readyWals = sorted
+    final waitingWals = p.derivedWals.pendingWork
         .where(
           (w) =>
               w.syncDisplayState == WalSyncDisplayState.waiting || w.syncDisplayState == WalSyncDisplayState.retrying,
         )
         .toList();
+    // Copies of conversations the server already created are being checked, not ready to sync.
+    final readyWals = waitingWals.where((w) => !walIsConversationCopy(w)).toList();
+    final checkingSeconds = walSeconds(waitingWals.where(walIsConversationCopy));
 
     final isActive = s.isSyncing || s.isFetchingConversations;
     // An edge throttle clears by itself and needs nothing from the user, so it is not shown (David, 11-02).
     final paused = p.isRateLimited && p.rateLimitReason != RateLimitReason.edgeThrottle;
-    final bool showSpinner = (isActive || uploaded > 0) && !paused;
+    final ringDownloading = ringFirmware && p.isRingDownloading;
+    final unlistedRingSeconds =
+        !ringFirmware || readyWals.any((wal) => wal.storage == WalStorage.sdcard && wal.fileNum == -1)
+            ? 0
+            : p.readyRingSeconds;
+    final bool showSpinner = ringDownloading || ((isActive || uploaded > 0) && !paused);
 
     String title;
     String? subtitle;
@@ -187,7 +165,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     double? barFraction;
 
     Future<void> startSync() async {
-      if (await confirmSyncForCustomStt(context) && context.mounted) p.syncWals();
+      if (await confirmSyncForCustomStt(context) && context.mounted) p.syncWalsAfterConfirmation();
     }
 
     if (isActive && step != null && step.step != SyncStep.transcribe) {
@@ -210,16 +188,24 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       // Live-capture uploads run before the device drain: the bar stays on the device step, unfilled.
       if (barStep != step.step) barFraction = 0;
       action = statusActionPill(l.cancel, Colors.redAccent, () => _confirmCancel(context, p));
+    } else if (ringDownloading && (paused || !isActive || s.phase == SyncPhase.idle)) {
+      title = l.syncCardDownloadingTitle;
+      barStep = SyncStep.download;
+      action = statusActionPill(l.cancel, Colors.redAccent, () => _confirmCancel(context, p));
     } else if (paused) {
       title = syncCooldownTitle(p.rateLimitReason, l);
       titleColor = Colors.orangeAccent;
+    } else if (isActive && step == null) {
+      title = l.syncCardSyncingTitle;
+      action = statusActionPill(l.cancel, Colors.redAccent, () => _confirmCancel(context, p));
     } else if (isActive || uploaded > 0) {
       // Uploads finished; the server is turning them into conversations.
       final job = p.offlineServerProcessingSeconds;
-      title = job.totalSeconds > 0 ? l.syncCardTranscribingAmount(dur(job.totalSeconds)) : l.syncCardProcessing;
-      subtitle = job.tracked && job.totalSeconds > 0
-          ? l.syncCardTranscribedOf(dur(job.doneSeconds), dur(job.totalSeconds))
-          : l.syncProcessingBackgroundHint;
+      final amounts = SyncPipelineAmounts.fromPending(p.derivedWals.pendingWork);
+      title = amounts.processingSeconds > 0
+          ? '${l.syncDetailsTranscribing} · ${dur(amounts.processingSeconds)}'
+          : l.syncCardProcessing;
+      subtitle = l.syncProcessingBackgroundHint;
       barStep = SyncStep.transcribe;
       barFraction = job.tracked && job.doneSeconds > 0 ? job.doneSeconds / job.totalSeconds : null;
       if (isActive) action = statusActionPill(l.cancel, Colors.redAccent, () => _confirmCancel(context, p));
@@ -236,12 +222,21 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
           }),
         );
       }
-    } else if (readyWals.isNotEmpty) {
-      final seconds = walSeconds(readyWals);
+    } else if (readyWals.isNotEmpty || unlistedRingSeconds > 0) {
+      final seconds = walSeconds(readyWals) + unlistedRingSeconds;
       title = seconds > 0
           ? l.syncCardReadyAmount(dur(seconds))
           : l.syncCardReadyCount(groupRecordingBlocks(readyWals).length);
       action = statusActionPill(l.sync, OmiColors.accent, startSync);
+    } else if (checkingSeconds > 0) {
+      title = '${l.onTheWayCheckingTitle} · ${dur(checkingSeconds)}';
+      subtitle = l.onTheWayCheckingFootnote;
+      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : Colors.grey.shade400;
+    } else if (p.derivedWals.stalledUploadsAt().isNotEmpty) {
+      title = l.deviceUploadsWaitingOnServer;
+      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : Colors.grey.shade400;
+      action = statusActionPill(l.syncDetailsTitle, OmiColors.accent,
+          () => showSyncDetailsSheet(context, onHowSyncingWorks: () => _showInfoSheet(context)));
     } else {
       // All synced, or nothing recorded yet: the same calm baseline, so the card never pops in/out.
       title = l.syncCardAllBackedUp;
@@ -409,7 +404,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
             if (context.mounted) setState(() {});
           },
         ),
-        if (syncProvider.clearableWalsCount > 0)
+        if (syncProvider.storageAmounts.allCount > 0)
           OmiSettingsRow(
             leading: const FaIcon(FontAwesomeIcons.trashCan),
             title: context.l10n.manageStorage,
@@ -565,11 +560,12 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
                 ? DismissDirection.none
                 : DismissDirection.endToStart,
             confirmDismiss: (direction) async {
-              final uploading = block.wals.any((w) => w.syncDisplayState == WalSyncDisplayState.uploaded);
+              final copy =
+                  walDeleteConfirmation(context.l10n, block.wals, notUploadedMessage: context.l10n.thisCannotBeUndone);
               final confirmed = await showOmiConfirm(
                 context,
-                title: uploading ? context.l10n.deleteWhileProcessingTitle : context.l10n.deleteRecording,
-                message: uploading ? context.l10n.deleteWhileProcessingMessage : context.l10n.thisCannotBeUndone,
+                title: copy.title,
+                message: copy.message,
                 confirmLabel: context.l10n.delete,
                 destructive: true,
               );
@@ -599,28 +595,38 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       onTap: () => _showBlockFiles(block),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    _blockTitle(block, showDay: false),
-                    style: _rowTitleStyle(synced: state == WalSyncDisplayState.synced),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: _rowSubtitleStyle(color),
-                  ),
-                ],
+            Row(children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _blockTitle(block, showDay: false),
+                      style: _rowTitleStyle(synced: state == WalSyncDisplayState.synced),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: _rowSubtitleStyle(color),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(width: 10),
-            _blockTrailing(block, state),
+              const SizedBox(width: 10),
+              if (state != WalSyncDisplayState.outsideRecoveryWindow) _blockTrailing(block, state),
+            ]),
+            if (state == WalSyncDisplayState.outsideRecoveryWindow) ...[
+              const SizedBox(height: 8),
+              TooOldRecordingHelp(
+                onDownload: () => _shareRecording(context.read<SyncProvider>(), block.wals),
+                onDelete: () => _confirmDeleteWals(block.wals),
+              ),
+            ],
           ],
         ),
       ),
@@ -768,36 +774,46 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       },
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${showDay ? '$dateStr \u00b7 ' : ''}$timeStr${duration != null ? ' \u00b7 $duration' : ''}',
-                    style: _rowTitleStyle(synced: isSynced),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: _rowSubtitleStyle(color),
-                  ),
-                  if (_rowDownloadFraction(wal) != null) ...[
-                    const SizedBox(height: 8),
-                    DeviceDownloadMeter(
-                      fraction: _rowDownloadFraction(wal)!,
-                      showReadout: false,
-                      barHeight: 4,
+            Row(children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${showDay ? '$dateStr \u00b7 ' : ''}$timeStr${duration != null ? ' \u00b7 $duration' : ''}',
+                      style: _rowTitleStyle(synced: isSynced),
                     ),
+                    const SizedBox(height: 3),
+                    Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: _rowSubtitleStyle(color),
+                    ),
+                    if (_rowDownloadFraction(wal) != null) ...[
+                      const SizedBox(height: 8),
+                      DeviceDownloadMeter(
+                        fraction: _rowDownloadFraction(wal)!,
+                        showReadout: false,
+                        barHeight: 4,
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
-            ),
-            const SizedBox(width: 10),
-            _rowTrailing(wal, state),
+              const SizedBox(width: 10),
+              if (state != WalSyncDisplayState.outsideRecoveryWindow) _rowTrailing(wal, state),
+            ]),
+            if (state == WalSyncDisplayState.outsideRecoveryWindow) ...[
+              const SizedBox(height: 8),
+              TooOldRecordingHelp(
+                onDownload: () => _shareRecording(context.read<SyncProvider>(), [wal]),
+                onDelete: () => _confirmDeleteWal(wal),
+              ),
+            ],
           ],
         ),
       ),
@@ -805,6 +821,9 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   }
 
   (Color, String) _rowLabel(Wal wal) {
+    if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
+      return (OmiColors.textSecondary, context.l10n.syncDetailsTranscribing);
+    }
     final state = wal.syncDisplayState;
     var (color, _, label) = _rowVisual(state, rejectionReason: wal.uploadRejectionReason);
     // On-device WALs surface their transfer state instead of "Waiting to sync".
@@ -897,32 +916,6 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     return !failed && !remaining;
   }
 
-  Future<void> _clearVerified(
-    SyncProvider provider,
-    List<Wal> targets,
-    Future<void> Function() clear,
-    String success,
-  ) async {
-    final firmware = context.read<DeviceProvider>().currentFirmwareVersion;
-    var failed = false;
-    try {
-      await clear();
-    } catch (e) {
-      failed = true;
-      Logger.debug('Offline Sync clear failed: $e');
-    }
-    if (targets.any((w) => w.storage != WalStorage.disk && w.storage != WalStorage.mem)) {
-      await provider.discoverDeviceWals(firmwareVersion: firmware);
-    }
-    final remaining = targets.any((item) => provider.allWals.any((w) => w.id == item.id && w.storage == item.storage));
-    if (!mounted) return;
-    if (failed || remaining) {
-      OmiFeedback.error(context, context.l10n.failedToDeleteSomeItems);
-    } else if (targets.isNotEmpty) {
-      OmiFeedback.confirm(context, success);
-    }
-  }
-
   /// Row subtitle (color, icon, label). Colors stay restrained: grey for
   /// neutral/active, amber for auto-retry, red for failed/corrupted. Purple
   /// is reserved for actions and the spinner — not body text.
@@ -933,7 +926,7 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       case WalSyncDisplayState.syncing:
         return (Colors.grey.shade300, FontAwesomeIcons.arrowsRotate, context.l10n.syncStatusBackingUp);
       case WalSyncDisplayState.uploaded:
-        return (Colors.grey.shade400, FontAwesomeIcons.cloud, context.l10n.syncStatusUploaded);
+        return (Colors.grey.shade400, FontAwesomeIcons.cloud, context.l10n.syncDetailsTranscribing);
       case WalSyncDisplayState.waiting:
         return (Colors.grey.shade500, FontAwesomeIcons.cloudArrowUp, context.l10n.syncStatusWaiting);
       case WalSyncDisplayState.retrying:
@@ -1022,72 +1015,44 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
   // ─────────────────────────────────────────
 
   void _showManageStorageSheet(BuildContext context, SyncProvider provider) {
-    // Built before the sheet's async callbacks run, so the clear handlers do not
-    // reach through a BuildContext across an await — and so every action is
-    // paired with the storage re-read at a single construction site.
-    final clearActions = buildStorageClearActions(
-      clearSynced: provider.deleteAllSyncedWals,
-      clearPending: provider.deleteAllPendingWals,
-      clearAll: provider.deleteAllClearableWals,
-      refreshDeviceStorage: context.read<DeviceProvider>().refreshRingStorageStatus,
-    );
-    showOmiSheet<void>(
-      context: context,
-      title: context.l10n.manageStorage,
-      padding: const EdgeInsets.fromLTRB(OmiSpacing.xl, OmiSpacing.xs, OmiSpacing.xl, OmiSpacing.xl),
-      builder: (sheetContext) => _ManageStorageSheet(
+    final amounts = provider.storageAmounts;
+    // Read before the sheet's async callbacks run, so no handler reaches
+    // through a BuildContext across an await.
+    final deviceProvider = context.read<DeviceProvider>();
+    Future<void> clear(BuildContext sheetContext, StorageClearScope scope) async {
+      // The flow confirms, then reports its own verified result.
+      Navigator.of(sheetContext).pop(); // omi-ux-allow: pop-before-await -- closes the chooser
+      await runStorageClear(
+        context: context,
         provider: provider,
-        onClearSynced: () async {
-          Navigator.of(sheetContext).pop();
-          final confirmed = await showOmiConfirm(
-            context,
-            title: context.l10n.deleteSyncedFiles,
-            message: context.l10n.deleteSyncedFilesMessage,
-            confirmLabel: context.l10n.clear,
-            destructive: true,
-          );
-          if (confirmed && context.mounted) {
-            await _clearVerified(
-                provider, List<Wal>.of(provider.syncedWals), clearActions.synced, context.l10n.syncedFilesDeleted);
-          }
-        },
-        onClearPending: () async {
-          Navigator.of(sheetContext).pop();
-          final confirmed = await showOmiConfirm(
-            context,
-            title: context.l10n.deletePendingFiles,
-            message: context.l10n.deletePendingFilesWarning,
-            confirmLabel: context.l10n.clear,
-            destructive: true,
-          );
-          if (confirmed && context.mounted) {
-            await _clearVerified(provider, List<Wal>.of(provider.pendingDeletableWals), clearActions.pending,
-                context.l10n.pendingFilesDeleted);
-          }
-        },
-        onClearAll: () async {
-          Navigator.of(sheetContext).pop();
-          final confirmed = await showOmiConfirm(
-            context,
-            title: context.l10n.deleteAllFiles,
-            message: context.l10n.deleteAllFilesWarning,
-            confirmLabel: context.l10n.clearAll,
-            destructive: true,
-          );
-          if (confirmed && context.mounted) {
-            await _clearVerified(
-                provider, List<Wal>.of(provider.allWals), clearActions.all, context.l10n.allFilesDeleted);
-          }
-        },
-        onToggleAutoRemove: (value) async {
-          SharedPreferencesUtil().autoRemoveSyncedCopies = value;
-          if (value) {
-            // Apply immediately: expired copies should not wait for the next
-            // sync pass or app restart.
-            await context.read<SyncProvider>().applySyncedCopyRetention();
-          }
-          if (context.mounted) setState(() {});
-        },
+        scope: scope,
+        amounts: amounts,
+        firmwareVersion: deviceProvider.currentFirmwareVersion,
+        // The storage card renders the ring status read when the page opened;
+        // re-read it after every clear (including a partial one).
+        afterClear: deviceProvider.refreshRingStorageStatus,
+      );
+    }
+
+    showOfflineSyncStorageSheet(
+      context: context,
+      builder: (sheetContext) => OfflineSyncStorageSheet(
+        amounts: amounts,
+        onFreeUpSpace: () => clear(sheetContext, StorageClearScope.uploaded),
+        onDeletePending: () => clear(sheetContext, StorageClearScope.notUploaded),
+        onDeleteAll: () => clear(sheetContext, StorageClearScope.all),
+        footer: _AutoRemoveRow(
+          initialValue: SharedPreferencesUtil().autoRemoveSyncedCopies,
+          onChanged: (value) async {
+            SharedPreferencesUtil().autoRemoveSyncedCopies = value;
+            if (value) {
+              // Apply immediately: expired copies should not wait for the next
+              // sync pass or app restart.
+              await provider.applySyncedCopyRetention();
+            }
+            if (mounted) setState(() {});
+          },
+        ),
       ),
     );
   }
@@ -1108,63 +1073,6 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
     if (confirmed) {
       syncProvider.cancelSync();
     }
-  }
-}
-
-class _ManageStorageSheet extends StatelessWidget {
-  final SyncProvider provider;
-  final VoidCallback onClearSynced;
-  final VoidCallback onClearPending;
-  final VoidCallback onClearAll;
-  final ValueChanged<bool> onToggleAutoRemove;
-
-  const _ManageStorageSheet({
-    required this.provider,
-    required this.onClearSynced,
-    required this.onClearPending,
-    required this.onClearAll,
-    required this.onToggleAutoRemove,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final syncedCount = provider.syncedWals.length;
-    final pendingCount = provider.pendingDeletableWals.length;
-    final totalCount = provider.clearableWalsCount;
-    final autoRemoveOn = SharedPreferencesUtil().autoRemoveSyncedCopies;
-
-    return SingleChildScrollView(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _StorageRow(
-            icon: FontAwesomeIcons.circleCheck,
-            iconColor: Colors.green,
-            title: context.l10n.synced,
-            subtitle: context.l10n.safelyBackedUp,
-            count: syncedCount,
-            onClear: syncedCount > 0 ? onClearSynced : null,
-            clearLabel: context.l10n.clear,
-          ),
-          const SizedBox(height: 12),
-          _StorageRow(
-            icon: FontAwesomeIcons.clockRotateLeft,
-            iconColor: Colors.orange,
-            title: context.l10n.pending,
-            subtitle: context.l10n.notYetSynced,
-            count: pendingCount,
-            onClear: pendingCount > 0 ? onClearPending : null,
-            clearLabel: context.l10n.clear,
-          ),
-          const SizedBox(height: 12),
-          _AutoRemoveRow(initialValue: autoRemoveOn, onChanged: onToggleAutoRemove),
-          if (totalCount > 0) ...[
-            const SizedBox(height: 20),
-            OmiButton.destructive(label: context.l10n.clearAll, expand: true, onPressed: onClearAll),
-          ],
-        ],
-      ),
-    );
   }
 }
 
@@ -1192,93 +1100,16 @@ class _AutoRemoveRowState extends State<_AutoRemoveRow> {
   @override
   Widget build(BuildContext context) {
     final days = SharedPreferencesUtil().autoRemoveSyncedCopiesDays;
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.lgAll),
-      child: OmiSettingsRow.toggle(
-        leading: const Icon(Icons.auto_delete),
-        title: context.l10n.autoRemoveSyncedCopiesTitle,
-        subtitle: context.l10n.autoRemoveSyncedCopiesDays(days),
-        value: _value,
-        onChanged: (value) {
-          setState(() => _value = value);
-          widget.onChanged(value);
-        },
-      ),
-    );
-  }
-}
-
-class _StorageRow extends StatelessWidget {
-  final FaIconData icon;
-  final Color iconColor;
-  final String title;
-  final String subtitle;
-  final int count;
-  final VoidCallback? onClear;
-  final String clearLabel;
-
-  const _StorageRow({
-    required this.icon,
-    required this.iconColor,
-    required this.title,
-    required this.subtitle,
-    required this.count,
-    required this.onClear,
-    required this.clearLabel,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.lgAll),
-      child: Row(
-        children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(color: iconColor.withValues(alpha: 0.15), borderRadius: OmiRadius.mdAll),
-            child: Center(child: FaIcon(icon, size: 16, color: iconColor)),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Text(
-                      title,
-                      style: OmiType.subhead.copyWith(color: OmiColors.textPrimary, fontWeight: FontWeight.w500),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                      decoration: BoxDecoration(color: OmiColors.surface3, borderRadius: OmiRadius.smAll),
-                      child: Text('$count', style: OmiType.caption.copyWith(color: OmiColors.textTertiary)),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 3),
-                Text(subtitle, style: OmiType.caption.copyWith(color: OmiColors.textSecondary)),
-              ],
-            ),
-          ),
-          if (onClear != null)
-            GestureDetector(
-              onTap: onClear,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                decoration: BoxDecoration(color: OmiColors.dangerSurface, borderRadius: OmiRadius.pillAll),
-                child: Text(
-                  clearLabel,
-                  style: OmiType.footnote.copyWith(color: OmiColors.danger, fontWeight: FontWeight.w500),
-                ),
-              ),
-            ),
-        ],
-      ),
+    // Drawn inside the uploaded-audio group, which owns the background.
+    return OmiSettingsRow.toggle(
+      leading: const Icon(Icons.auto_delete_outlined),
+      title: context.l10n.autoRemoveSyncedCopiesTitle,
+      subtitle: context.l10n.autoRemoveSyncedCopiesDays(days),
+      value: _value,
+      onChanged: (value) {
+        setState(() => _value = value);
+        widget.onChanged(value);
+      },
     );
   }
 }

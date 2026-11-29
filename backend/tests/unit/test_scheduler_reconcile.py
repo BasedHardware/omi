@@ -104,13 +104,14 @@ def test_manifest_declares_both_projects_and_frame_retention_jobs_without_retire
         "enrichment-maintenance",
         "error-class-alerts-sweep",
         "frame-request-retention-hourly",
-        "sync-backfill-uid-sequencer",
     }
     assert set(prod_jobs) == {
         "batch-stock-census",
         "cap-hold-durable-redrive",
         "app-review-config-sweep-hourly",
         "candidate-integration-sweep",
+        "conversations-v3-legacy-users",
+        "conversations-v3-sweep",
         "dream-agent-canary-half-hourly",
         "dream-agent-sweep-hourly",
         "day3-reengagement-email-daily",
@@ -123,14 +124,13 @@ def test_manifest_declares_both_projects_and_frame_retention_jobs_without_retire
         "omi-admin-stats-precompute",
         "omi-admin-wall-warm",
         "omi-tv-rollup-daily",
-        "sync-backfill-uid-sequencer",
     }
     # C4: prod is active (Plan C prod activation; it also sweeps the provider-stt outbox); dev stays planned.
     assert dev_jobs["enrichment-maintenance"]["lifecycle"] == "planned"
     assert "lifecycle" not in prod_jobs["enrichment-maintenance"]
     assert prod_jobs["enrichment-maintenance"]["state"] == "ENABLED"
-    assert prod_jobs["app-review-config-sweep-hourly"]["lifecycle"] == "planned"
-    assert prod_jobs["app-review-config-sweep-hourly"]["state"] == "PAUSED"
+    assert "lifecycle" not in prod_jobs["app-review-config-sweep-hourly"]
+    assert prod_jobs["app-review-config-sweep-hourly"]["state"] == "ENABLED"
     assert dev_jobs["enrichment-maintenance"]["state"] == "PAUSED"  # dev shares prod Firestore
     assert dev_jobs["error-class-alerts-sweep"]["state"] == "PAUSED"  # logging.read not granted in dev
     rollup = prod_jobs["omi-tv-rollup-daily"]
@@ -338,7 +338,6 @@ def test_owner_scheduler_checks_are_scoped_and_central_reconcile_supports_planne
 
     root = Path(__file__).resolve().parents[3]
     owner_checks = {
-        ".github/actions/sync-backfill-lifecycle/action.yml": "--check --jobs sync-backfill-uid-sequencer",
         ".github/workflows/gcp_day3_reengagement_email_job.yml": "--check --jobs \"$SCHEDULER_JOB\"",
         ".github/workflows/gcp_day3_reengagement_email_job_auto_dev.yml": "--check --jobs \"$SCHEDULER_JOB\"",
         ".github/workflows/gcp_frame_request_retention_job.yml": "--check --jobs \"$SCHEDULER_JOB\"",

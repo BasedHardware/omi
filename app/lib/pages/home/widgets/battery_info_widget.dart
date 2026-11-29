@@ -1,3 +1,4 @@
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/pages/phone_calls/phone_calls_feature.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/material.dart';
@@ -8,10 +9,13 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/gen/assets.gen.dart';
 import 'package:omi/pages/capture/connect.dart';
-import 'package:omi/pages/episodes/live_episode_page.dart';
 import 'package:omi/pages/home/device.dart';
 import 'package:omi/pages/phone_calls/phone_calls_page.dart';
+import 'package:omi/pages/episodes/finish_capture.dart';
 import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/providers/episode_provider.dart';
+import 'package:omi/services/capture/capture_start_errors.dart';
+import 'package:omi/services/capture/finish_outcome.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
@@ -27,6 +31,7 @@ import 'package:omi/backend/schema/phone_call.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/widgets/capture_sources.dart';
 import 'package:omi/widgets/header_circle_button.dart';
+import 'package:omi/widgets/footer_glass.dart';
 
 /// The header pills paint 36pt tall; this transparent margin, inside an opaque
 /// GestureDetector, makes the touch target [kMinTapTarget] without moving them
@@ -55,7 +60,7 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
         // This reduces battery drain by avoiding unnecessary rebuilds during other provider updates
         return Selector<DeviceProvider, (int, BtDevice?, BtDevice?, bool, bool)>(
           selector: (_, provider) => (
-            provider.batteryLevel,
+            provider.displayBatteryLevel,
             provider.connectedDevice,
             provider.pairedDevice,
             provider.isConnecting,
@@ -69,7 +74,7 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
               final low = hasBattery && batteryLevel <= kLowBatteryPercent && !isCharging;
               final semantics = [
                 connectedDevice.name,
-                if (hasBattery) l10n.batteryLevelSemantics(batteryLevel),
+                if (hasBattery) l10n.batteryLevelSemantics(batteryLevel) else ...[l10n.battery, l10n.unknown],
                 if (isCharging) l10n.charging,
               ].join(', ');
               final batteryPill = _DevicePill(
@@ -94,6 +99,11 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
                       ),
                     ),
                   ),
+                  // A charging bolt shows even when the percentage is unknown or withheld.
+                  if (isCharging && !hasBattery) ...[
+                    const SizedBox(width: 6.0),
+                    Icon(Icons.bolt, key: const Key('battery_pill_charging'), color: OmiColors.textSecondary, size: 13),
+                  ],
                   // Only show battery indicator and percentage when battery level is valid (> 0)
                   if (hasBattery) ...[
                     const SizedBox(width: 6.0),
@@ -247,13 +257,30 @@ class _DevicePill extends StatelessWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
-        child: Container(
-          height: 36,
-          margin: _pillTargetMargin,
-          padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm),
-          decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.pillAll),
-          child: Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.center, children: children),
-        ),
+        // Experimental design: the footer's surface (fill, rim and shadow) instead of the flat pill.
+        child: ExperimentalDesign.of(context)
+            ? Padding(
+                padding: _pillTargetMargin,
+                child: IntrinsicWidth(
+                  child: FooterGlassSurface(
+                    height: 36,
+                    padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: children,
+                    ),
+                  ),
+                ),
+              )
+            : Container(
+                height: 36,
+                margin: _pillTargetMargin,
+                padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm),
+                decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.pillAll),
+                child: Row(
+                    mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.center, children: children),
+              ),
       ),
     );
   }
@@ -362,9 +389,16 @@ class _HomeRecordButtonState extends State<HomeRecordButton> {
     if (captureProvider.recordingState == RecordingState.record || captureProvider.isPhoneMicPaused) {
       // The phone recording is this button's own: finish it (processed, except Transcribe Later,
       // whose local file is finalized on stop), then any pendant it paused resumes.
-      await captureProvider.finishCapture();
-      PlatformManager.instance.analytics.phoneMicRecordingStopped();
-      if (context.mounted) _maybeShowOptionsTip(context);
+      final outcome = await finishLiveCapture(context, captureProvider, episodes: context.read<EpisodeProvider?>());
+      if (outcome is! FinishFailed) PlatformManager.instance.analytics.phoneMicRecordingStopped();
+      if (!context.mounted) return;
+      presentFinishOutcome(
+        context,
+        outcome,
+        entry: FinishEntry.home,
+        onRetry: () => retryFinishFromHome(context, captureProvider),
+      );
+      if (outcome is! FinishFailed) _maybeShowOptionsTip(context);
       return;
     }
     if (captureProvider.isPendantBatchRecording) {
@@ -375,9 +409,17 @@ class _HomeRecordButtonState extends State<HomeRecordButton> {
     }
     try {
       await captureProvider.streamRecording();
+    } on MicPermissionDenied {
+      if (context.mounted) showMicBlocked(context);
+      return;
     } catch (_) {
       if (context.mounted) {
-        OmiFeedback.error(context, context.l10n.somethingWentWrong);
+        OmiFeedback.error(
+          context,
+          context.l10n.couldNotStartRecording,
+          actionLabel: context.l10n.tryAgain,
+          onAction: () => _startPhoneRecording(context),
+        );
       }
       return;
     }
@@ -391,10 +433,9 @@ class _HomeRecordButtonState extends State<HomeRecordButton> {
       }
       return;
     }
-    if (context.mounted) {
-      routeToPage(context,
-          LiveEpisodePage(topConversationId: captureProvider.topConversationId, initialTab: LiveEpisodeTab.transcript));
-    }
+    // A live phone recording keeps the reader on Home: Home's bottom row becomes the recording
+    // bar (HomeRecordingBar), which confirms the start, offers Undo for its first seconds, and
+    // opens the live transcript when tapped. An accidental tap no longer lands on a new page.
   }
 
   @override
@@ -407,6 +448,22 @@ class _HomeRecordButtonState extends State<HomeRecordButton> {
         // The options sheet only adds a phone call; with calls hidden there is nothing else to offer.
         final canShowOptions = PhoneCallsFeature.visible && !isRecording && !isInitialising;
         final l10n = context.l10n;
+        final Widget glyph = isRecording
+            ? Container(
+                width: 18,
+                height: 18,
+                decoration: BoxDecoration(
+                  color: OmiColors.textPrimary,
+                  borderRadius: _stopGlyphRadius,
+                ),
+              )
+            : isInitialising
+                ? const OmiSpinner(size: OmiSpinnerSize.small)
+                : Container(
+                    width: 20,
+                    height: 20,
+                    decoration: BoxDecoration(color: OmiColors.textPrimary, shape: BoxShape.circle),
+                  );
         final circle = Semantics(
           button: true,
           label: isRecording ? l10n.stopRecording : l10n.startRecording,
@@ -423,32 +480,19 @@ class _HomeRecordButtonState extends State<HomeRecordButton> {
             onLongPress: canShowOptions ? () => _showRecordOptions(context) : null,
             // "Record with this phone": a neutral circle with a white dot, a stop square while the
             // phone records. The ⌄ badge opens the other ways to record.
-            child: Container(
-              width: 62,
-              height: 62,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: OmiColors.surface1,
-                shape: BoxShape.circle,
-                border: Border.all(color: OmiColors.border, width: 1),
-              ),
-              child: isRecording
-                  ? Container(
-                      width: 18,
-                      height: 18,
-                      decoration: BoxDecoration(
-                        color: OmiColors.textPrimary,
-                        borderRadius: _stopGlyphRadius,
-                      ),
-                    )
-                  : isInitialising
-                      ? const OmiSpinner(size: OmiSpinnerSize.small)
-                      : Container(
-                          width: 20,
-                          height: 20,
-                          decoration: BoxDecoration(color: OmiColors.textPrimary, shape: BoxShape.circle),
-                        ),
-            ),
+            child: ExperimentalDesign.of(context)
+                ? FooterGlassSurface(height: 62, circle: true, onTap: () => _startRecording(context), child: glyph)
+                : Container(
+                    width: 62,
+                    height: 62,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: OmiColors.surface1,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: OmiColors.border, width: 1),
+                    ),
+                    child: glyph,
+                  ),
           ),
         );
         // The badge is its own control (and its own accessibility node) beside the circle's.

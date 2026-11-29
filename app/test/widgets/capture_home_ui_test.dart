@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/pages/phone_calls/phone_calls_feature.dart';
 import 'package:omi/backend/http/api_result.dart';
@@ -31,6 +32,7 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/phone_call_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/enums.dart';
+import 'package:omi/widgets/footer_glass.dart';
 
 enum _Live { idle, idleDeviceConnected, pendant, pendantPaused, pendantBatch, phone, phoneAfterPendant }
 
@@ -77,12 +79,18 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
   int phoneStarts = 0;
   Object? phoneStartFailure;
 
+  /// A start that succeeds hands this phone the live recording.
+  bool phoneStartTakesOwnership = false;
+  bool _phoneOwns = false;
+
   @override
-  String? get liveCaptureSource => switch (live) {
-        _Live.idle || _Live.idleDeviceConnected => null,
-        _Live.pendant || _Live.pendantPaused || _Live.pendantBatch => 'omi',
-        _ => 'phone',
-      };
+  String? get liveCaptureSource => _phoneOwns
+      ? 'phone'
+      : switch (live) {
+          _Live.idle || _Live.idleDeviceConnected => null,
+          _Live.pendant || _Live.pendantPaused || _Live.pendantBatch => 'omi',
+          _ => 'phone',
+        };
   @override
   RecordingState get recordingState => interrupted
       ? RecordingState.interrupted
@@ -170,6 +178,7 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
     phoneStarts++;
     final failure = phoneStartFailure;
     if (failure != null) throw failure;
+    _phoneOwns = phoneStartTakesOwnership;
   }
 
   @override
@@ -206,6 +215,12 @@ class _Device extends ChangeNotifier implements DeviceProvider {
   // The header chip also watches these; no battery makes the connected pill glyph-only.
   @override
   int get batteryLevel => 0;
+
+  @override
+  int get displayBatteryLevel => batteryLevel;
+
+  @override
+  bool get batteryReadingStuck => false;
   @override
   bool get isCharging => false;
   void drop() {
@@ -681,8 +696,19 @@ void main() {
       await tester.tap(find.bySemanticsLabel(en.startRecording));
       await tester.pump();
       expect(capture.phoneStarts, 1);
-      expect(find.text(en.somethingWentWrong), findsOneWidget);
+      expect(find.text(en.couldNotStartRecording), findsOneWidget);
+      expect(find.text(en.tryAgain), findsOneWidget, reason: 'ux-contract §17: an error offers the way forward');
       expect(find.byType(LiveEpisodePage), findsNothing);
+    });
+
+    testWidgets('a live phone start keeps the reader on Home', (tester) async {
+      final capture = _Capture(_Live.idle)..phoneStartTakesOwnership = true;
+      await pump(tester, const HomeRecordButton(), capture: capture);
+      await tester.tap(find.bySemanticsLabel(en.startRecording));
+      await tester.pumpAndSettle();
+      expect(capture.phoneStarts, 1);
+      expect(capture.liveCaptureSource, 'phone');
+      expect(find.byType(LiveEpisodePage), findsNothing, reason: "Home's recording bar confirms the start instead");
     });
 
     testWidgets('a start that resolves without phone ownership navigates nowhere', (tester) async {
@@ -719,6 +745,18 @@ void main() {
       await pump(tester, const HomeRecordButton(), capture: _Capture(_Live.phone));
       expect(find.bySemanticsLabel(en.stopRecording), findsOneWidget);
       expect(find.bySemanticsLabel(en.moreWaysToRecord), findsNothing);
+    });
+
+    testWidgets('experimental design: same size, labels and long-press options on a frosted circle', (tester) async {
+      ExperimentalDesign.debugOverride = true;
+      addTearDown(() => ExperimentalDesign.debugOverride = null);
+      await pump(tester, const HomeRecordButton(), capture: _Capture(_Live.idle));
+      expect(find.byType(FooterGlassSurface), findsOneWidget);
+      expect(tester.getSize(find.byType(HomeRecordButton)), const Size(62, 62));
+      expect(find.bySemanticsLabel(en.startRecording), findsOneWidget);
+      await pump(tester, const HomeRecordButton(), capture: _Capture(_Live.phone));
+      expect(find.bySemanticsLabel(en.stopRecording), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 

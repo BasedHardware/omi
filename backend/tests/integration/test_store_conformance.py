@@ -15,13 +15,19 @@ Run all three (a missing backend SKIPS locally; ``OMI_REQUIRE_STORE_BACKENDS=all
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 import pytest
 
 from config.batch_pipeline import scheduler_control_key
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database import batch_pipeline_projection_outbox as projection_outbox
 from testing.store_fixtures import store_backend  # noqa: F401  (the parametrized fixture)
-from utils.batch_pipeline.contracts import Priority, WorkItem
+from utils.batch_pipeline import scheduler as scheduler_module
+from utils.batch_pipeline.contracts import Priority, WorkItem, WorkResult
+from utils.batch_pipeline.merge import OrderedMerge
+from utils.batch_pipeline.projection_discovery import ProjectionDiscovery
+from utils.batch_pipeline.projection_outbox import ProjectionOutbox
 from utils.batch_pipeline.scheduler import Scheduler, owner_key as scheduler_owner_key
 
 pytestmark = pytest.mark.integration
@@ -553,6 +559,282 @@ def _projection_rows(h):
     return rows
 
 
+def test_projection_outbox_merge_and_token_conformance(h, monkeypatch):
+    # This test advances a synthetic domain clock. Host load must not expire the scheduler's setup claim.
+    monkeypatch.setattr(scheduler_module, 'monotonic', lambda: 100.0)
+    queue = Scheduler(h.store)
+    merge = OrderedMerge(h.store, head_wait_seconds=0, catch_up_depth=0)
+    uid = h.uid('o')
+
+    def commit(segment, now):
+        assert queue.enqueue(WorkItem(segment, uid, now, 'gs://synthetic/input', 30, Priority.FRESH), now)
+        (lease,) = queue.pull(now + 1)
+        assert queue.complete(WorkResult(segment, 'gs://synthetic/result'), lease.token, now + 2)
+        return merge.commit_next(uid, now + 3)
+
+    outbox = projection_outbox
+    monkeypatch.setenv('BATCH_PROJECTION_OUTBOX', 'false')
+    assert outbox.KIND_FIELD not in commit('old', 10)
+    monkeypatch.setenv('BATCH_PROJECTION_OUTBOX', 'true')
+    entry = commit('new', 20)
+    assert entry[outbox.DUE_FIELD] == 23 and merge.commit_next(uid, 24) is None
+    assert h.store.projection_outbox_page(22, 10) == []
+    (due,) = h.store.projection_outbox_page(23, 10)
+    key = outbox.Obligation('new', 2)
+    assert due == outbox.DueObligation(key, 23)
+    assert h.store.projection_page_with_outbox() == (['old', 'new'], None, {'new'})
+    assert outbox.claim(h.store, outbox.Obligation('new', 1), lambda: 23) is None
+    token = outbox.claim(h.store, key, lambda: 23)
+    assert token and outbox.claim(h.store, key, lambda: 23) is None
+    assert h.store.projection_outbox_page(23, 10) == []
+    assert outbox.settle(h.store, key, token, lambda: 24, 'incomplete') == 'incomplete'
+    assert h.store.projection_outbox_page(83, 10) == []
+    assert h.store.projection_outbox_page(84, 10) == [outbox.DueObligation(key, 84)]
+    second = outbox.claim(h.store, key, lambda: 84)
+    assert second and second != token
+    assert outbox.settle(h.store, key, token, lambda: 85, 'retry') is None
+    snapshot = h.store.run(lambda tx: tx.get('results', 'new'))
+    assert snapshot['projection_state'] == 'pending' and snapshot[outbox.TOKEN_FIELD] == second
+
+
+@pytest.mark.parametrize('coverage_loss', ['overdue_debt', 'failed_scan'])
+def test_pl668_legacy_projection_recovers_when_outbox_coverage_is_lost(h, monkeypatch, coverage_loss):
+    monkeypatch.setenv('BATCH_PROJECTION_OUTBOX', 'on')
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_PROJECTION_STRIPING_ENABLED', 'off')
+    put_all(
+        h,
+        [
+            ('jobs', 'covered', job(h, 'covered')),
+            ('jobs', 'unstamped', job(h, 'unstamped')),
+            ('jobs', 'legacy', job(h, 'legacy')),
+            (
+                'results',
+                'covered',
+                {
+                    'segment_id': 'covered',
+                    'projection_state': 'pending',
+                    'committed_at': 48.0,
+                    'log_sequence': 1,
+                    projection_outbox.KIND_FIELD: projection_outbox.KIND,
+                    **projection_outbox.metadata(48.0, None, None),
+                },
+            ),
+            ('results', 'unstamped', {'segment_id': 'unstamped', 'projection_state': 'pending', 'committed_at': 49.0}),
+            (
+                'results',
+                'legacy',
+                {
+                    'segment_id': 'legacy',
+                    'projection_state': 'pending',
+                    'committed_at': 50.0,
+                    'log_sequence': 3,
+                    projection_outbox.KIND_FIELD: projection_outbox.KIND,
+                    **projection_outbox.metadata(None, None, 'legacy'),
+                },
+            ),
+        ],
+    )
+    now = 100.0
+    projector = SimpleNamespace(store=SimpleNamespace(store=h.store))
+    coordinator = ProjectionOutbox(h.store, projector, clock=lambda: now)
+    discovery = ProjectionDiscovery(h.store, outbox_coverage=coordinator.has_coverage)
+    assert not coordinator.has_coverage()
+    assert discovery.next(limit=4) == ['covered', 'unstamped', 'legacy']
+    assert coordinator.scan(10) == [projection_outbox.DueObligation(projection_outbox.Obligation('covered', 1), 48.0)]
+
+    now = 105.0  # The follower refreshes its cached view of the elected scanner.
+    assert discovery.next(limit=1) == []
+    assert discovery.after == (48.0, 'covered')
+
+    now = 110.0
+    if coverage_loss == 'overdue_debt':
+        # A successful but lagging scan withdraws coverage before the original witness expires.
+        coordinator.scan(10)
+    else:
+
+        def fail_scan(*_args):
+            raise RuntimeError('synthetic projection scan failure')
+
+        with monkeypatch.context() as fault:
+            fault.setattr(h.store, 'projection_outbox_page', fail_scan)
+            with pytest.raises(RuntimeError, match='synthetic projection scan failure'):
+                coordinator.scan(10)
+        now = 129.0
+        assert coordinator.has_coverage()
+        now = 130.0  # A failed query does not renew the 30-second witness.
+
+    assert not coordinator.has_coverage()
+    # Coverage disappeared while the cursor sat after a filtered row. Rebase
+    # before the next page so legacy discovery sees it without a full wrap.
+    assert discovery.next(limit=1) == ['covered']
+
+
+def test_pl665_projection_debt_commits_with_result(h, monkeypatch):
+    monkeypatch.setattr(scheduler_module, 'monotonic', lambda: 100.0)
+    monkeypatch.setenv('BATCH_PROJECTION_OUTBOX', 'true')
+    queue = Scheduler(h.store)
+    uid = h.uid('o')
+    segment = 'projection-debt'
+    assert queue.enqueue(WorkItem(segment, uid, 10, 'gs://synthetic/input', 30, Priority.FRESH), 10)
+    (lease,) = queue.pull(11)
+    assert queue.complete(WorkResult(segment, 'gs://synthetic/result'), lease.token, 12)
+
+    run = h.store.run
+    key = scheduler_owner_key(uid)
+
+    def snapshot(tx):
+        return tx.get('jobs', segment), tx.get('owners', key), tx.get('results', segment)
+
+    before = run(snapshot)
+    ready_job, _, absent_result = before
+    assert ready_job['state'] == 'result_ready' and ready_job['merge_pending']
+    assert absent_result == {}
+    outbox = projection_outbox
+    due = outbox.DueObligation(outbox.Obligation(segment, 1), 13)
+
+    class BeforeCommitFailure(RuntimeError):
+        pass
+
+    def abort_after_body(body):
+        def abort(tx):
+            entry = body(tx)
+            assert outbox.due_obligation(segment, entry) == due
+            raise BeforeCommitFailure('after scheduling, before commit')
+
+        return run(abort)
+
+    merge = OrderedMerge(h.store, head_wait_seconds=0, catch_up_depth=0)
+    with monkeypatch.context() as failure:
+        failure.setattr(h.store, 'run', abort_after_body)
+        with pytest.raises(BeforeCommitFailure, match='after scheduling, before commit'):
+            merge.commit_next(uid, 13)
+
+    assert run(snapshot) == before
+    assert h.store.projection_outbox_page(13, 1) == []
+
+    # Restart the merge and leave the wake unsent. Discovery uses only the durable result.
+    assert OrderedMerge(h.store, head_wait_seconds=0, catch_up_depth=0).commit_next(uid, 13)
+    job_row, owner, entry = run(snapshot)
+    assert job_row['state'] == 'committed' and not job_row['merge_pending']
+    assert owner['log_tail'] == segment and owner['log_sequence'] == 1
+    assert entry['projection_state'] == 'pending'
+    assert outbox.due_obligation(segment, entry) == due
+    assert h.store.projection_outbox_page(12.999, 1) == []
+    assert h.store.projection_outbox_page(13, 1) == [due]
+    assert merge.commit_next(uid, 13) is None
+
+
+def test_pl666_projection_due_page_filters_before_limiting(h, monkeypatch):
+    monkeypatch.setenv('BATCH_PROJECTION_OUTBOX', 'true')
+    outbox = projection_outbox
+    candidates = [
+        ('a-future', outbox.KIND, 10.001),
+        ('b-tie', outbox.KIND, 10),
+        ('other-kind', 'another_obligation', 1),
+        ('a-tie', outbox.KIND, 10),
+        ('legacy', None, 2),
+        ('first-due', outbox.KIND, 8),
+    ]
+    jobs = [('jobs', segment, job(h, segment, state='committed')) for segment, _, _ in candidates]
+    results = [
+        (
+            'results',
+            segment,
+            {
+                'segment_id': segment,
+                'projection_state': 'pending',
+                'log_sequence': 1,
+                outbox.KIND_FIELD: kind,
+                outbox.DUE_FIELD: due_at,
+            },
+        )
+        for segment, kind, due_at in candidates
+    ]
+    put_all(h, jobs + results)
+    first = outbox.DueObligation(outbox.Obligation('first-due', 1), 8)
+    a_tie = outbox.DueObligation(outbox.Obligation('a-tie', 1), 10)
+    b_tie = outbox.DueObligation(outbox.Obligation('b-tie', 1), 10)
+
+    assert h.store.projection_outbox_page(10, 2) == [first, a_tie]
+    assert outbox.claim(h.store, first.key, lambda: 10)
+    assert h.store.projection_outbox_page(10, 2) == [a_tie, b_tie]
+    assert outbox.claim(h.store, a_tie.key, lambda: 10)
+    assert h.store.projection_outbox_page(10, 2) == [b_tie]
+    assert h.store.projection_outbox_page(10.001, 2) == [
+        b_tie,
+        outbox.DueObligation(outbox.Obligation('a-future', 1), 10.001),
+    ]
+
+
+@pytest.mark.parametrize(
+    ('terminal_state', 'reason'),
+    [('completed', 'completed'), ('erased', 'erased'), ('quarantine_held', 'held')],
+)
+def test_pl667_projection_settlement_checks_lease_and_canonical_state(h, monkeypatch, terminal_state, reason):
+    monkeypatch.setenv('BATCH_PROJECTION_OUTBOX', 'true')
+    outbox = projection_outbox
+    segment = 'projection-claim'
+    key = outbox.Obligation(segment, 2)
+    row = {
+        'segment_id': segment,
+        'log_sequence': 2,
+        'projection_state': 'pending',
+        'result': {'result_uri': 'gs://synthetic/result'},
+    }
+    put_all(
+        h,
+        [
+            ('jobs', segment, job(h, segment, state='committed')),
+            ('results', segment, {**row, **outbox.arm(row, 10)}),
+        ],
+    )
+
+    def read():
+        return h.store.run(lambda tx: tx.get('results', segment))
+
+    first_token = outbox.claim(h.store, key, lambda: 10)
+    assert first_token
+    before = read()
+    expires_at = 190  # The 180-second claim starts at 10.
+    assert outbox.settle(h.store, key, first_token, lambda: expires_at, 'retry') is None
+    assert read() == before
+    assert h.store.projection_outbox_page(expires_at, 1) == [outbox.DueObligation(key, expires_at)]
+    token = outbox.claim(h.store, key, lambda: expires_at)
+    assert token and token != first_token
+    before = read()
+    assert outbox.settle(h.store, key, first_token, lambda: expires_at, 'retry') is None
+    prior_revision = outbox.Obligation(segment, 1)
+    assert outbox.settle(h.store, prior_revision, token, lambda: expires_at, 'retry') is None
+    assert read() == before
+
+    # A reported success cannot retire a pending result.
+    assert outbox.settle(h.store, key, token, lambda: expires_at, 'completed') == 'incomplete'
+    retry_at = 250  # The 60-second pending-state retry starts at expiry.
+    assert read() == {
+        **row,
+        outbox.KIND_FIELD: outbox.KIND,
+        outbox.DUE_FIELD: retry_at,
+        outbox.TOKEN_FIELD: None,
+        outbox.REASON_FIELD: 'incomplete',
+    }
+    assert h.store.projection_outbox_page(retry_at - 0.001, 1) == []
+    assert h.store.projection_outbox_page(retry_at, 1) == [outbox.DueObligation(key, retry_at)]
+
+    token = outbox.claim(h.store, key, lambda: retry_at)
+    assert token
+    canonical = {**read(), 'projection_state': terminal_state}
+    put_all(h, [('results', segment, canonical)])
+    assert outbox.settle(h.store, key, token, lambda: retry_at, 'retry') == reason
+    assert read() == {
+        **canonical,
+        outbox.DUE_FIELD: None,
+        outbox.TOKEN_FIELD: None,
+        outbox.REASON_FIELD: reason,
+    }
+    assert h.store.projection_outbox_page(retry_at + 180, 1) == []
+
+
 def test_projection_page_is_a_stable_keyset_scan(h):
     put_all(h, _projection_rows(h))
     ids, cursor = h.store.projection_page(2)
@@ -678,13 +960,10 @@ def test_fresh_pending_returns_the_earliest_fresh_rows_in_any_state(h):
     assert [row['segment_id'] for row in h.store.fresh_pending(key, 10)] == ['b', 'e', 'a']
 
 
-@pytest.mark.parametrize('enabled', [False, True])
-def test_terminal_poll_filter_preserves_nonterminal_heads_and_fresh_wait(h, monkeypatch, enabled):
-    from config.batch_pipeline import MERGE_POLL_TERMINAL_STATES
+def test_merge_poll_preserves_capture_order_and_fresh_wait(h):
     from utils.batch_pipeline.merge import _fresh_pick
 
-    monkeypatch.setenv('BATCH_HELD_POLL_SKIP_ENABLED', str(enabled).lower())
-    terminals = MERGE_POLL_TERMINAL_STATES
+    terminals = ('committed', 'dead', 'quarantined', 'privacy_blocked', 'partial_retired', 'provider_superseded')
     nonterminal = (
         'ready',
         'leased',
@@ -701,7 +980,7 @@ def test_terminal_poll_filter_preserves_nonterminal_heads_and_fresh_wait(h, monk
         put_all(h, [_pending(h, state, capture_at=0.0 if state in terminals else 1.0, fresh_capture=True, state=state)])
     key = owner_key(h.uid('o'))
     rows = h.store.fresh_pending(key, 32)
-    expected = set(nonterminal) | (set() if enabled else set(terminals))
+    expected = set(nonterminal) | set(terminals)
     assert {r['state'] for r in rows} == expected
     assert h.store.run(lambda tx: tx.first_pending(key))['state'] == rows[0]['state']
 
@@ -735,14 +1014,12 @@ def test_terminal_poll_filter_preserves_nonterminal_heads_and_fresh_wait(h, monk
     assert _fresh_pick(rows, 311, 300)[1]['segment_ids'] == ['waiting']
 
 
-@pytest.mark.parametrize('enabled', [False, True])
-def test_poll_filter_never_skips_recovery_or_durable_terminal_transitions(h, monkeypatch, enabled):
+def test_merge_poll_preserves_recovery_and_durable_terminal_transitions(h, monkeypatch):
     monkeypatch.setenv('BATCH_ALLOWANCE_PARK_ENABLED', 'off')  # Legacy retry behavior under rollback.
     from utils.batch_pipeline.contracts import WorkResult
     from utils.batch_pipeline.merge import OrderedMerge
     from utils.batch_pipeline.retry_policy import quarantine_job
 
-    monkeypatch.setenv('BATCH_HELD_POLL_SKIP_ENABLED', str(enabled).lower())
     queue = Scheduler(h.store)
     uid = h.uid('o')
     assert queue.enqueue(WorkItem('recover-me', uid, 1, 'gs://synthetic/input', 30, Priority.FRESH), 100)
@@ -786,12 +1063,10 @@ def test_poll_filter_never_skips_recovery_or_durable_terminal_transitions(h, mon
     fenced = h.store.run(lambda tx: tx.get('jobs', 'fenced'))
     assert fenced['state'] == 'privacy_blocked' and fenced['merge_pending'] is True
     pending = h.store.run(lambda tx: tx.first_pending(fenced['owner_key']))
-    assert (pending is None) if enabled else pending['segment_id'] == 'fenced'
+    assert pending['segment_id'] == 'fenced'
 
 
-@pytest.mark.parametrize('enabled', [False, True])
-def test_held_merge_owners_rotates_markers_and_resolves_the_owner_from_pending_work(h, monkeypatch, enabled):
-    monkeypatch.setenv('BATCH_HELD_POLL_SKIP_ENABLED', str(enabled).lower())
+def test_held_merge_owners_rotates_markers_and_resolves_the_owner_from_pending_work(h):
     held = owner_key(h.uid('o'))
     put_all(
         h,
@@ -1094,12 +1369,10 @@ def test_concurrent_schedulers_lease_every_job_exactly_once(h):
     assert sorted(leased) == sorted(expected)
 
 
-@pytest.mark.parametrize('enabled', [False, True])
-def test_ordered_merge_retained_terminal_head_and_later_result(h, monkeypatch, enabled):
+def test_ordered_merge_retained_terminal_head_and_later_result(h):
     from utils.batch_pipeline.contracts import WorkResult
     from utils.batch_pipeline.merge import OrderedMerge
 
-    monkeypatch.setenv('BATCH_HELD_POLL_SKIP_ENABLED', str(enabled).lower())
     uid = h.uid('o')
     queue = Scheduler(h.store)
     for segment, capture in [('terminal', 1), ('later', 2)]:
@@ -1117,26 +1390,14 @@ def test_ordered_merge_retained_terminal_head_and_later_result(h, monkeypatch, e
     merge = OrderedMerge(h.store, head_wait_seconds=0, catch_up_depth=0)
     entry = merge.commit_next(uid, 103)
     assert h.store.run(lambda tx: tx.get('jobs', 'terminal')) == terminal
-    if not enabled:
-        assert entry is None
-        assert h.store.run(lambda tx: tx.get('results', 'later')) == {}
-        return
-    assert entry['segment_id'] == 'later' and entry['previous_segment_id'] is None and entry['log_sequence'] == 1
-    assert h.store.run(lambda tx: queue.redrive_in_transaction(tx, tx.get('jobs', 'terminal'), 104, operator=True))
-    lease = queue.pull(105)[0]
-    assert lease.item.segment_id == 'terminal'
-    assert queue.complete(WorkResult('terminal', 'gs://synthetic/recovered'), lease.token, 106)
-    recovered = merge.commit_next(uid, 107)
-    assert recovered['segment_id'] == 'terminal' and recovered['late_capture'] is True
-    assert recovered['previous_segment_id'] == 'later' and recovered['log_sequence'] == 2
+    assert entry is None
+    assert h.store.run(lambda tx: tx.get('results', 'later')) == {}
 
 
-@pytest.mark.parametrize('enabled', [False, True])
 @pytest.mark.parametrize('head_state', ['dead', 'future_state'])
-def test_head_priority_never_promotes_past_a_terminal_or_unknown_predecessor(h, monkeypatch, enabled, head_state):
+def test_head_priority_never_promotes_past_a_terminal_or_unknown_predecessor(h, head_state):
     from utils.batch_pipeline.scheduler import _prefer_merge_head
 
-    monkeypatch.setenv('BATCH_HELD_POLL_SKIP_ENABLED', str(enabled).lower())
     put_all(
         h,
         [
@@ -1161,20 +1422,18 @@ def test_head_priority_never_promotes_past_a_terminal_or_unknown_predecessor(h, 
 
     assert h.store.run(pick)['segment_id'] == 'selected'
     assert h.store.run(lambda tx: tx.get('jobs', 'head'))['state'] == head_state
-    assert observations == ([('ready_age', 9), ('head_not_found', None)] if enabled and head_state == 'dead' else [])
+    assert observations == []
 
 
-@pytest.mark.parametrize('enabled', [False, True])
 @pytest.mark.parametrize('state', ['missing', None])
-def test_missing_and_null_pending_state_match_firestore_negative_filter(h, monkeypatch, enabled, state):
-    monkeypatch.setenv('BATCH_HELD_POLL_SKIP_ENABLED', str(enabled).lower())
+def test_missing_and_null_pending_state_stays_visible(h, state):
     legacy = job(h, 'legacy', state=state, merge_pending=True, fresh_capture=True, privacy_generation=0)
     if state == 'missing':
         del legacy['state']
     put_all(h, [('jobs', 'legacy', legacy)])
     key = owner_key(h.uid('o'))
-    assert h.store.fresh_pending(key, 32) == ([] if enabled else [legacy])
-    assert h.store.run(lambda tx: tx.first_pending(key)) == (None if enabled else legacy)
+    assert h.store.fresh_pending(key, 32) == [legacy]
+    assert h.store.run(lambda tx: tx.first_pending(key)) == legacy
     assert h.store.run(lambda tx: tx.get('jobs', 'legacy')) == legacy
 
 

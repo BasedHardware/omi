@@ -142,6 +142,26 @@ AUDITED_PUBLIC_PREFIXES = (
 )
 UNDOCUMENTED_PUBLIC_ROUTES: dict[tuple[str, str], str] = {
     (
+        'GET',
+        '/v1/conversations/live',
+    ): 'Firebase-authenticated first-party v3 capability/live row; not a Developer API key route.',
+    (
+        'GET',
+        '/v1/conversations/{conversation_id}/summary/stream',
+    ): 'Firebase-authenticated first-party on-open notes stream; not a Developer API key route.',
+    (
+        'GET',
+        '/v1/conversations/{conversation_id}/summary/live-catchup/stream',
+    ): 'Firebase-authenticated first-party live recap stream; not a Developer API key route.',
+    (
+        'POST',
+        '/v1/conversations/{conversation_id}/summary/open',
+    ): 'Firebase-authenticated first-party historical summary-on-open; not a Developer API key route.',
+    (
+        'GET',
+        '/v1/conversations/{conversation_id}/summary/wait',
+    ): 'Firebase-authenticated first-party wait for an ended conversation (flag fast_end_feedback); not a Developer API key route.',
+    (
         'POST',
         '/v1/conversations/deletion-batch-purges/run',
     ): 'Cloud Tasks worker on backend-sync, service OIDC only; not a browser, app or Developer API surface.',
@@ -521,8 +541,6 @@ def configure_hermetic_environment() -> None:
         'GOOGLE_APPLICATION_CREDENTIALS',
         'PINECONE_API_KEY',
         'LANGCHAIN_API_KEY',
-        'HUME_API_KEY',
-        'HUME_CALLBACK_URL',
     ):
         os.environ.pop(secret_var, None)
 

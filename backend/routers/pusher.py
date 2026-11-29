@@ -51,7 +51,9 @@ from config.batch_pipeline_projection_rebuild import enabled as projection_debt_
 from utils.pusher_protocol import record_close_ack_frame
 from utils.pusher_record_close import VERSION as RECORD_CLOSE_VERSION, PusherCloseState, result_frame
 from utils.pusher_protocol import (
+    AudioBackpressure,
     BUFFERED_AUDIO_MAX_BYTES,
+    OPTIONAL_AUDIO_MAX_BYTES,
     MAX_SAMPLE_RATE,
     MIN_SAMPLE_RATE,
     PRIVATE_CLOUD_QUEUE_MAX_SIZE,
@@ -63,10 +65,12 @@ from utils.pusher_protocol import (
     SpeakerSampleRequest,
     TranscriptQueueItem,
     append_bounded,
+    append_optional,
     audio_timeline_ack_frame,
     audio_custody_ack_frame,
     bound_private_pending,
-    extend_bounded,
+    extend_optional,
+    optional_flush_bytes,
     frame_header,
     json_object,
     pusher_session_outcome,
@@ -84,7 +88,6 @@ from utils.executors import (
     start_background_task,
     ExecutorFutureTracker,
 )
-from utils.episodes.live import on_session_end as flush_episode_moment
 from utils.async_tasks import (
     supervise_tasks,
     drain_tasks,
@@ -191,7 +194,7 @@ PROJECTION_RETRY_BUDGET = 2
 
 
 def _projection_raising_frame(exc: BaseException) -> str:
-    """Innermost raising frame name, for RCA attribution of projection failures.
+    """Innermost raising frame name, for RCA attribution of storage failures.
 
     Only the code object's name is ever returned — the exception message and
     args can carry user-identifying object paths and must not reach logs.
@@ -573,6 +576,8 @@ async def _run_websocket_util_trigger(
     private_cloud_queue: deque[PrivateCloudChunk] = deque(maxlen=PRIVATE_CLOUD_QUEUE_MAX_SIZE)
     audio_bytes_event = asyncio.Event()  # Signals when items are added for instant wake
     audio_budget = ByteBudget(BUFFERED_AUDIO_MAX_BYTES)
+    # Apps/webhook audio never shares the custody budget (see append_optional).
+    optional_audio_budget = ByteBudget(OPTIONAL_AUDIO_MAX_BYTES)
     durable_audio = audio_outbox_enabled()
     log_closed_record_drain_cap()
     record_futures = ExecutorFutureTracker(storage_executor, record_barrier_executor)
@@ -1366,10 +1371,15 @@ async def _run_websocket_util_trigger(
                 except Exception as e:
                     logger.error(f"Error processing audio bytes: {e} {uid}")
                 finally:
-                    audio_budget.release(len(item['data']))
+                    optional_audio_budget.release(len(item['data']))
 
-    # The conversation this session last streamed, for the episode moment flush at teardown.
-    episode_session: Dict[str, Optional[str]] = {'conversation_id': None}
+    async def enqueue_audio_bytes(item: AudioBytesQueueItem) -> None:
+        # Optional app/webhook audio is best-effort. A slow or dead consumer must
+        # never stall the receive loop or close the capture socket: evict the
+        # oldest optional item instead (counted as an audio_bytes queue drop).
+        if append_optional(audio_bytes_queue, item, 'audio_bytes', optional_audio_budget):
+            logger.warning(f"audio_bytes_queue full; dropped oldest optional audio {uid}")
+        audio_bytes_event.set()
 
     async def receive_tasks() -> None:
         nonlocal websocket_active
@@ -1394,16 +1404,52 @@ async def _run_websocket_util_trigger(
         private_cloud_window_opened_at: Optional[float] = None
         durable_tail_has_receipt = False
         durable_commit_unresolved = False
+        # The socket's one terminal disposition for a durable window whose
+        # commit outcome is unknown. Set together with the fence; later flushes
+        # and the teardown tail observe it instead of attempting storage again.
+        durable_commit_disposition: Optional[str] = None
         pcm_admission_cancelled = False
         # Audio-timeline v2 continuity for this socket: the projected end of
         # the last accepted run and its conversation. None until first audio
         # or after a conversation switch (which flushes the run).
         audio_timeline_last_end: Optional[float] = None
 
+        def settle_durable_commit_unresolved(exc: BaseException, *, stage: str) -> None:
+            """Close the producer fence with exactly one recorded disposition.
+
+            An unknown storage outcome is never rerun, so the retained window
+            stays unacknowledged for client WAL replay and its producer token
+            stays held. The fence and its disposition are set once: every later
+            flush or tail on this socket observes them instead of raising, so a
+            single failed or unknown commit produces one record, not one per
+            tail. Telemetry faults never change the socket outcome.
+
+            Failure-counter ownership stays with the storage helper, which
+            records the dispatch failure before re-raising; this settlement
+            adds only the pre-durability loss signal, so one disposition can
+            never increment the same failure series twice.
+            """
+            nonlocal durable_commit_unresolved, durable_commit_disposition
+            durable_commit_unresolved = True
+            if durable_commit_disposition is not None:
+                return
+            durable_commit_disposition = 'unresolved'
+            try:
+                record_would_drop(stage)
+            except Exception:
+                pass  # Telemetry never changes the socket outcome.
+            logger.warning(
+                'event=durable_custody_commit_disposition disposition=%s stage=%s exception_type=%s raised_by=%s %s',
+                durable_commit_disposition,
+                stage,
+                type(exc).__name__,
+                _projection_raising_frame(exc),
+                uid,
+            )
+
         async def commit_durable_window(window: RetainedPcmWindow, *, tail: bool = False) -> Optional[AudioReceipt]:
             """Commit the buffered window as one custody pair (see _commit_durable_audio_window)."""
             nonlocal durable_tail_has_receipt
-            nonlocal durable_commit_unresolved
             durable_tail_has_receipt = False
             late_append = False
 
@@ -1439,11 +1485,13 @@ async def _run_websocket_util_trigger(
                     framed=framed_audio,
                     tail=tail,
                 )
-            except BaseException:
+            except BaseException as exc:
                 # A failed/cancelled dispatch can have committed remotely. The
-                # shutdown tail must never rerun that unknown storage operation.
+                # shutdown tail must never rerun that unknown storage operation:
+                # close the fence with one disposition and let the socket end
+                # once instead of raising again on every later tail.
                 if not durable_tail_has_receipt:
-                    durable_commit_unresolved = True
+                    settle_durable_commit_unresolved(exc, stage='window_tail' if tail else 'commit')
                 raise
 
         async def _queue_private_cloud_chunk(*, skip_if_silent: bool = False, tail: bool = False) -> None:
@@ -1458,7 +1506,11 @@ async def _run_websocket_util_trigger(
                     return
             if durable_audio:
                 if durable_commit_unresolved:
-                    raise RuntimeError('custody commit unresolved; producer fence retained')
+                    # The outcome is unknown and its one disposition is already
+                    # recorded. Later flushes and the teardown tail must never
+                    # rerun that storage operation or raise: the retained window
+                    # and its producer token stay fenced for client WAL replay.
+                    return
                 if private_cloud_sync_enabled and private_cloud_sync_buffer:
                     # Move the originals, without copying or releasing their
                     # per-socket byte charge. A refused conversation/size/gap
@@ -1580,7 +1632,10 @@ async def _run_websocket_util_trigger(
                 # Cancelling admission leaves the unacknowledged window for
                 # WAL replay. Never start storage (or ACK a departed peer) in
                 # this cancellation cleanup, which must not wait on GCS retries.
-                if not pcm_admission_cancelled:
+                # A settled unknown outcome is equally untouchable: its one
+                # disposition already holds the fence, so retrying here would
+                # rerun storage and turn one failure into a raise per tail.
+                if not pcm_admission_cancelled and not durable_commit_unresolved:
                     await _queue_private_cloud_chunk(tail=True)
                     tail_committed = durable_audio and not refused_windows
             except ProjectionQueueWaitTimeout:
@@ -1591,16 +1646,18 @@ async def _run_websocket_util_trigger(
             except WebSocketDisconnect as exc:
                 websocket_close_code = exc.code or 1006
                 tail_committed = durable_tail_has_receipt
-            except Exception:
+            except Exception as exc:
                 if durable_audio:
-                    record_failure('window_tail')
-                    record_would_drop('window_tail')
+                    # The failing dispatch records the socket's one terminal
+                    # disposition; any other fault records it here. Neither log
+                    # line carries a traceback, so a fenced socket ends as one
+                    # recorded outcome instead of an unhandled exception per tail.
+                    settle_durable_commit_unresolved(exc, stage='window_tail')
                     # Fail closed to the producer: the unacknowledged tail must
                     # be replayable, so signal the same error close the
                     # mid-session commit failure path uses.
                     websocket_close_code = 1011
                     observation.reason = 'application_error'
-                    logger.exception(f'Durable audio window tail commit failed at shutdown {uid}')
                     if current_conversation_id:
                         # The immutable commit may have landed before ACK or
                         # queue delivery failed. Keep the producer token, but
@@ -1704,7 +1761,6 @@ async def _run_websocket_util_trigger(
                     if current_conversation_id and private_cloud_sync_enabled and len(record_close_requests) < 128:
                         record_close_requests.add(current_conversation_id)
                 current_conversation_id = new_conversation_id
-                episode_session['conversation_id'] = new_conversation_id
                 # A conversation boundary ends the current v2 run: the
                 # next audio starts a fresh continuity window. Every
                 # clean-span exemption was proven under the old window;
@@ -1932,9 +1988,13 @@ async def _run_websocket_util_trigger(
                 # Only accumulate audio buffers if there's a consumer (app trigger or webhook)
                 # Without this guard, buffers grow ~16KB/s indefinitely for users with no audio apps
                 if has_audio_apps_enabled:
-                    extend_bounded(trigger_audiobuffer, audio_data, 'audio_app_buffer', audio_budget)
+                    extend_optional(
+                        trigger_audiobuffer, audio_data, 'audio_app_buffer', optional_audio_budget, audio_bytes_queue
+                    )
                 if audio_bytes_webhook_delay_seconds is not None:
-                    extend_bounded(audiobuffer, audio_data, 'audio_webhook_buffer', audio_budget)
+                    extend_optional(
+                        audiobuffer, audio_data, 'audio_webhook_buffer', optional_audio_budget, audio_bytes_queue
+                    )
 
                 # Private cloud sync - queue chunks for background processing.
                 # Durable custody buffers the accepted stream the same way
@@ -1987,41 +2047,31 @@ async def _run_websocket_util_trigger(
                         _reset_private_cloud_buffer()
 
                 # Queue audio bytes triggers for batched processing
-                if (
-                    has_audio_apps_enabled
-                    and len(trigger_audiobuffer) > sample_rate * audio_bytes_trigger_delay_seconds * 2
+                if has_audio_apps_enabled and len(trigger_audiobuffer) >= optional_flush_bytes(
+                    sample_rate, audio_bytes_trigger_delay_seconds
                 ):
                     if len(audio_bytes_queue) >= AUDIO_BYTES_QUEUE_WARN_SIZE:
                         logger.warning(f"Warning: audio_bytes_queue size {len(audio_bytes_queue)} {uid}")
-                    append_bounded(
-                        audio_bytes_queue,
+                    await enqueue_audio_bytes(
                         {
                             'type': 'app',
                             'sample_rate': sample_rate,
                             'data': trigger_audiobuffer.copy(),
                         },
-                        'audio_bytes',
-                        byte_budget=audio_budget,
-                        size_of=lambda item: len(item['data']),
                     )
                     audio_bytes_event.set()  # Wake consumer immediately
                     trigger_audiobuffer = bytearray()
-                if (
-                    audio_bytes_webhook_delay_seconds is not None
-                    and len(audiobuffer) > sample_rate * audio_bytes_webhook_delay_seconds * 2
+                if audio_bytes_webhook_delay_seconds is not None and len(audiobuffer) >= optional_flush_bytes(
+                    sample_rate, audio_bytes_webhook_delay_seconds
                 ):
                     if len(audio_bytes_queue) >= AUDIO_BYTES_QUEUE_WARN_SIZE:
                         logger.warning(f"Warning: audio_bytes_queue size {len(audio_bytes_queue)} {uid}")
-                    append_bounded(
-                        audio_bytes_queue,
+                    await enqueue_audio_bytes(
                         {
                             'type': 'webhook',
                             'sample_rate': sample_rate,
                             'data': audiobuffer.copy(),
                         },
-                        'audio_bytes',
-                        byte_budget=audio_budget,
-                        size_of=lambda item: len(item['data']),
                     )
                     audio_bytes_event.set()  # Wake consumer immediately
                     audiobuffer = bytearray()
@@ -2058,10 +2108,23 @@ async def _run_websocket_util_trigger(
             logger.info("WebSocket disconnected")
         except Exception as e:
             observation.reason = 'application_error'
-            logger.error(f'Could not process audio: error {e}')
+            stage = e.stage if isinstance(e, AudioBackpressure) else 'other'
+            logger.error(
+                'event=pusher_receive_failed exception_type=%s stage=%s',
+                type(e).__name__,
+                stage if stage in {'pusher_queue', 'pusher_budget', 'pusher_pending'} else 'other',
+            )
             websocket_close_code = 1011
             application_failed = True
         finally:
+            if application_failed and websocket.client_state == WebSocketState.CONNECTED:
+                # Stop transport acceptance immediately. Draining storage/apps
+                # can take 30 seconds; leaving the socket open during that time
+                # let listen successfully send audio nobody would consume.
+                try:
+                    await websocket.close(code=websocket_close_code)
+                except Exception:
+                    pass  # Storage/producer fences still drain below.
             await finish_receive()
 
     bg_main_tasks: List[asyncio.Task[Any]] = []
@@ -2181,9 +2244,6 @@ async def _run_websocket_util_trigger(
         if application_failed and observation.reason == 'peer':
             observation.reason = 'application_error'
         PUSHER_ACTIVE_WS_CONNECTIONS.dec()
-        # Live episode moments buffer in this process; a pod move or reconnect must not strand them.
-        await flush_episode_moment(uid, episode_session['conversation_id'])
-
         journey_attempt.finish(pusher_session_outcome(websocket_close_code, application_failed=application_failed))
 
         if websocket.client_state == WebSocketState.CONNECTED:

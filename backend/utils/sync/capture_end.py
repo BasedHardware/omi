@@ -4,6 +4,7 @@ Owns: the shape of the phone's end marker, the rule that turns a marker into
 proof that a recording's speech has fully landed, and the upload trace header.
 The marker lets full processing start without the arrival-quiet wait; it never
 changes custody, and a marker that proves nothing leaves the quiet rule as is.
+A batch-owned live record needs no marker: the server's own seal is its proof.
 
 Lifecycle: ops kill switch ``SYNC_UPLOAD_WATERMARK_ENABLED``, default on; owner
 lifecycle-owner (SCA-1766); review 2026-12-14.
@@ -28,6 +29,7 @@ from utils.observability.reasons import (
     UploadTraceGateReason,
     reason_label,
 )
+from utils.product_metrics import release_build_band
 
 FIELD = 'capture_end'
 # The phone's VAD and the server's transcript place the last speech a few
@@ -35,12 +37,21 @@ FIELD = 'capture_end'
 TOLERANCE_SECONDS = 5.0
 # ``utils.sync.processing_hold.FIELD``; pinned by a test so this module stays import-light.
 HOLD_FIELD = 'sync_processing_hold'
+# ``database.pipeline_ledger.TRANSCRIBED``; pinned by a test for the same reason.
+LEDGER_TRANSCRIBED = 'transcribed'
+# Key in the hold state: the ``record_sealed_at`` whose units all landed or are held for recovery.
+UNITS_SETTLED_FIELD = 'units_settled_seal_at'
 CLOCK_END_MATCH_SECONDS = 1.0
 MAX_CLOCK_SPAN_SECONDS = 7 * 86400
 CLIENT_END_TYPES = {'user_initiated': 'user_initiated', 'silence_backstop': 'silence_backstop', 'disconnect': 'unknown'}
 TRACE_GATES = frozenset(
     'none rate_limited auto_upload_off background retries_exhausted in_flight offline server_hold other'.split()
 )
+# Release build floors per platform (SCA-4753). The allowlist this replaced
+# matched none of the builds phones sent on 2026-11-28; floors only widen.
+UPLOAD_TRACE_BUILD_FLOORS = {'ios': 1620, 'android': 1500}
+UPLOAD_TRACE_MAX_EXACT_BUILDS = 8
+UPLOAD_TRACE_SIX_HOURS = 21600
 
 
 def enabled() -> bool:
@@ -88,9 +99,36 @@ def _seal_to_accept() -> Histogram:
     return _collector(
         Histogram,
         'omi_sync_seal_to_accept_seconds',
-        'Seconds from a phone file being sealed to the server accepting it, by the gate that held it',
+        'Seconds from the oldest phone file being sealed to the upload reaching the handler, by client gate',
         ['gate'],
-        buckets=(5, 10, 30, 60, 120, 300, 600, 1800, 3600, 7200, 14400, 43200, 86400),
+        buckets=(
+            5,
+            10,
+            30,
+            60,
+            120,
+            300,
+            600,
+            1800,
+            3600,
+            7200,
+            14400,
+            UPLOAD_TRACE_SIX_HOURS,
+            43200,
+            86400,
+            259200,
+            604800,
+        ),
+    )
+
+
+@cache
+def _upload_trace_age() -> Counter:
+    return _collector(
+        Counter,
+        'omi_sync_upload_trace_age_total',
+        'Uploads with a valid trace, by age of the oldest sealed phone file, platform and release build band',
+        ['age', 'platform', 'build_band'],
     )
 
 
@@ -192,6 +230,88 @@ def proof(row: Mapping[str, Any], marker: Mapping[str, Any] | None) -> str:
     return 'proven'
 
 
+def seal_barrier(row: Mapping[str, Any]) -> str | None:
+    """The row-only half of ``seal_proof``: ``None`` when the row itself allows a seal proof.
+
+    A completed ``batch_live_v1`` row whose record barrier is closed (not
+    partial, no open or failed upload), with record text projected and no notes
+    yet. A projected revision means at least one unit landed, not all of them.
+    """
+    if row.get('record_lane_owner') != 'batch_live_v1':
+        return 'absent'
+    status = row.get('status')
+    if (
+        getattr(status, 'value', status) != 'completed'
+        or not row.get('record_audio_closed')
+        or row.get('record_audio_partial')
+        or row.get('record_upload_sessions')
+        or row.get('record_upload_failed')
+    ):
+        return 'record_open'
+    if not row.get('record_projection_revision'):
+        return 'transcript_pending'
+    state = row.get(HOLD_FIELD) or {}
+    if (
+        (isinstance(state, Mapping) and state.get('full_snapshot'))
+        or row.get('summary_output_present')
+        or row.get('summary_completed_at')
+    ):
+        return 'notes_written'
+    return None
+
+
+def units_settled(row: Mapping[str, Any]) -> bool:
+    """Whether projection marked every unit of the row's latest seal landed or held for recovery.
+
+    ``ProjectionStore.hold_for_quarantine`` stamps the seal it saw
+    (``record_sealed_at``) under ``UNITS_SETTLED_FIELD`` in the hold state when
+    each unit is either projected or quarantined. A reseal moves
+    ``record_sealed_at``, so an older stamp proves nothing.
+    """
+    state = row.get(HOLD_FIELD)
+    sealed_at = _seconds(row.get('record_sealed_at'))
+    return isinstance(state, Mapping) and sealed_at > 0 and _seconds(state.get(UNITS_SETTLED_FIELD)) == sealed_at
+
+
+def seal_proof(row: Mapping[str, Any], ledger: Mapping[str, Any] | None) -> str:
+    """Whether the server's own seal proves this row's first notes need not wait.
+
+    A batch-owned live recording reaches the server over the live socket, so
+    the server knows it ended without any phone marker. Its transcript is
+    projected one unit (up to an hour of audio) at a time, so ``proven`` also
+    needs every unit landed: the capture's lifecycle ledger (``ledger``,
+    ``database.pipeline_ledger``) is advanced to ``transcribed`` only when the
+    record's whole projection completes, and that transition must not predate
+    the latest seal (``record_sealed_at`` moves on reseal; the ledger never
+    moves back). The seal says nothing about a pendant or phone copy that is
+    still uploading, so it proves the first notes only: content that lands
+    after them keeps the quiet wait and the one late run.
+
+    A unit whose transcription failed waits in quarantine for recovery (about
+    an hour in production) and keeps the whole projection open. Once every
+    other unit landed (``units_settled``) the result is ``units_held``: the
+    first notes use the landed units, and the recovered unit later counts as
+    late content.
+    """
+    reason = seal_barrier(row)
+    if reason is not None:
+        return reason
+    if units_settled(row):
+        return 'units_held'
+    sealed_at = _seconds(row.get('record_sealed_at'))
+    transitions = ledger.get('transitions') if isinstance(ledger, Mapping) else None
+    if sealed_at <= 0 or not isinstance(transitions, list):
+        return 'units_pending'
+    if not any(
+        isinstance(entry, Mapping)
+        and entry.get('stage') == LEDGER_TRANSCRIBED
+        and _seconds(entry.get('at')) >= sealed_at
+        for entry in transitions
+    ):
+        return 'units_pending'
+    return 'proven'
+
+
 def record_proof(result: str) -> None:
     _proof().labels(result=reason_label(ReasonFamily.CAPTURE_END, result, CaptureEndProofOutcome)).inc()
 
@@ -217,11 +337,22 @@ def parse_trace(header: str | None, *, received_at: float) -> tuple[str, float] 
     return (gate if gate in TRACE_GATES else 'other'), max(0.0, received_at - sealed)
 
 
-def observe_trace(header: str | None, *, received_at: float) -> None:
+def observe_trace(
+    header: str | None, *, received_at: float, client_headers: Mapping[str, str | None] | None = None
+) -> None:
     if not enabled():
         return
     parsed = parse_trace(header, received_at=received_at)
-    if parsed is not None:
-        _seal_to_accept().labels(gate=reason_label(ReasonFamily.CAPTURE_END, parsed[0], UploadTraceGateReason)).observe(
-            parsed[1]
-        )
+    if parsed is None:
+        return
+    gate, age = parsed
+    _seal_to_accept().labels(gate=reason_label(ReasonFamily.CAPTURE_END, gate, UploadTraceGateReason)).observe(age)
+    platform = ((client_headers or {}).get('x-app-platform') or '').strip().lower()
+    platform = platform if platform in ('ios', 'android') else 'unknown'
+    _upload_trace_age().labels(
+        age='gt_6h' if age > UPLOAD_TRACE_SIX_HOURS else 'le_6h',
+        platform=platform,
+        build_band=release_build_band(
+            client_headers, platform, floors=UPLOAD_TRACE_BUILD_FLOORS, max_exact=UPLOAD_TRACE_MAX_EXACT_BUILDS
+        ),
+    ).inc()

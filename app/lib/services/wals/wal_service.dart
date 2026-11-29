@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/services/devices/connectors/device_connection.dart';
+import 'package:omi/services/telemetry/sync_backlog_fleet.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 
 import 'package:omi/services/wals/local_wal_sync.dart';
@@ -15,14 +17,17 @@ class WalService implements IWalService, IWalSyncListener {
 
   late WalSyncs _syncs;
   WalSyncs get syncs => _syncs;
+  SyncBacklogFleet? _fleet;
 
   WalService({
+    DeviceConnection? Function(String)? fleetConnection,
     SyncUploadGate? phoneUploadGate,
     DateTime Function()? phoneNow,
     Timer Function(Duration, void Function(Timer))? phonePeriodic,
     Future<SyncJobFetch> Function(String jobId)? phoneJobStatusFetcher,
     WalCoverageTelemetryEmitter? phoneCoverageTelemetry,
     Future<int?> Function()? phoneFreeDiskBytes,
+    Future<void> Function(List<Wal>)? phonePersistWals,
   }) {
     _syncs = WalSyncs(
       this,
@@ -32,7 +37,9 @@ class WalService implements IWalService, IWalSyncListener {
       phoneJobStatusFetcher: phoneJobStatusFetcher,
       phoneCoverageTelemetry: phoneCoverageTelemetry,
       phoneFreeDiskBytes: phoneFreeDiskBytes,
+      phonePersistWals: phonePersistWals,
     );
+    if (fleetConnection != null) _fleet = SyncBacklogFleet(_syncs, fleetConnection);
   }
 
   @override
@@ -51,11 +58,13 @@ class WalService implements IWalService, IWalSyncListener {
   @override
   void start() {
     _syncs.start();
+    _fleet?.start();
     _status = WalServiceStatus.ready;
   }
 
   @override
   Future stop() async {
+    _fleet?.stop();
     await _syncs.stop();
 
     _status = WalServiceStatus.stop;
@@ -76,6 +85,7 @@ class WalService implements IWalService, IWalSyncListener {
 
   @override
   void onWalUpdated() {
+    _fleet?.onWalUpdated();
     for (var s in _subscriptions.values) {
       s.onWalUpdated();
     }

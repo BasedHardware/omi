@@ -11,11 +11,13 @@ import 'package:omi/pages/conversations/sync_cooldown_copy.dart';
 import 'package:omi/pages/on_device/on_device_queue_banner.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart' show walAttentionLabel;
 import 'package:omi/providers/connectivity_provider.dart';
+import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/user_provider.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
 import 'package:omi/utils/sync_confirmation.dart';
@@ -25,7 +27,10 @@ import 'local_storage_page.dart';
 import 'private_cloud_sync_page.dart';
 import 'synced_conversations_page.dart';
 import 'wal_item_detail/wal_item_detail_page.dart';
+import 'widgets/too_old_recording_help.dart';
 import 'package:omi/pages/conversations/widgets/status_action_pill.dart';
+import 'package:omi/pages/conversations/wal_delete_confirmation.dart';
+import 'package:omi/pages/conversations/widgets/storage_clear_flow.dart';
 
 Widget _buildFaIcon(FaIconData icon, {double size = 18, Color color = const Color(0xFF8E8E93)}) {
   return Padding(
@@ -58,6 +63,9 @@ class WalListItem extends StatelessWidget {
 
   (Color, String) _rowStatus(BuildContext context, bool hasError) {
     final l = context.l10n;
+    if (wal.status == WalStatus.uploaded && !wal.countsAsPendingWork()) {
+      return (Colors.grey.shade400, l.syncDetailsTranscribing);
+    }
     final state = wal.syncDisplayState;
     if (state == WalSyncDisplayState.syncing) {
       return (Colors.grey.shade300, l.syncStatusBackingUp);
@@ -69,7 +77,7 @@ class WalListItem extends StatelessWidget {
       case WalSyncDisplayState.synced:
         return (Colors.grey.shade500, l.statusProcessed);
       case WalSyncDisplayState.uploaded:
-        return (Colors.grey.shade400, l.syncStatusUploaded);
+        return (Colors.grey.shade400, l.syncDetailsTranscribing);
       case WalSyncDisplayState.retrying:
         return (Colors.orangeAccent, l.syncStatusRetrying);
       case WalSyncDisplayState.failed:
@@ -151,11 +159,12 @@ class WalListItem extends StatelessWidget {
             direction:
                 displayState == WalSyncDisplayState.syncing ? DismissDirection.none : DismissDirection.endToStart,
             confirmDismiss: (direction) {
-              final uploading = wal.syncDisplayState == WalSyncDisplayState.uploaded;
+              final copy =
+                  walDeleteConfirmation(context.l10n, [wal], notUploadedMessage: context.l10n.thisCannotBeUndone);
               return showOmiConfirm(
                 context,
-                title: uploading ? context.l10n.deleteWhileProcessingTitle : context.l10n.deleteRecording,
-                message: uploading ? context.l10n.deleteWhileProcessingMessage : context.l10n.thisCannotBeUndone,
+                title: copy.title,
+                message: copy.message,
                 confirmLabel: context.l10n.delete,
                 destructive: true,
               );
@@ -203,9 +212,30 @@ class WalListItem extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(width: 10),
-                        _trailing(context, syncProvider, hasError),
+                        if (displayState != WalSyncDisplayState.outsideRecoveryWindow)
+                          _trailing(context, syncProvider, hasError),
                       ],
                     ),
+                    if (displayState == WalSyncDisplayState.outsideRecoveryWindow) ...[
+                      const SizedBox(height: 8),
+                      TooOldRecordingHelp(onDownload: () async {
+                        try {
+                          await syncProvider.shareRecordingAsWav([wal]);
+                        } catch (e) {
+                          Logger.error('Sync: failed to share too-old recording audio: $e');
+                          if (context.mounted) OmiFeedback.error(context, context.l10n.audioPlaybackFailed);
+                        }
+                      }, onDelete: () async {
+                        final confirmed = await showOmiConfirm(
+                          context,
+                          title: context.l10n.deleteRecording,
+                          message: context.l10n.thisCannotBeUndone,
+                          confirmLabel: context.l10n.delete,
+                          destructive: true,
+                        );
+                        if (confirmed) await syncProvider.deleteWal(wal);
+                      }),
+                    ],
                     if (showBar) ...[
                       const SizedBox(height: 12),
                       Row(
@@ -376,62 +406,27 @@ class _SyncPageState extends State<SyncPage> {
   }
 
   void _showManageStorageSheet(BuildContext context, SyncProvider provider) {
-    showOmiSheet<void>(
+    final amounts = provider.storageAmounts;
+    final deviceProvider = context.read<DeviceProvider>();
+    Future<void> clear(BuildContext sheetContext, StorageClearScope scope) async {
+      // The flow confirms, then reports its own verified result.
+      Navigator.of(sheetContext).pop(); // omi-ux-allow: pop-before-await -- closes the chooser
+      await runStorageClear(
+        context: context,
+        provider: provider,
+        scope: scope,
+        amounts: amounts,
+        firmwareVersion: deviceProvider.currentFirmwareVersion,
+      );
+    }
+
+    showOfflineSyncStorageSheet(
       context: context,
-      title: context.l10n.manageStorage,
-      padding: const EdgeInsets.fromLTRB(OmiSpacing.xl, OmiSpacing.xs, OmiSpacing.xl, OmiSpacing.xl),
       builder: (sheetContext) => OfflineSyncStorageSheet(
-        syncedCount: provider.syncedWals.length,
-        pendingCount: provider.pendingDeletableWals.length,
-        totalCount: provider.clearableWalsCount,
-        onClearSynced: () async {
-          Navigator.of(sheetContext).pop();
-          final confirmed = await showOmiConfirm(
-            context,
-            title: context.l10n.deleteSyncedFiles,
-            message: context.l10n.deleteSyncedFilesMessage,
-            confirmLabel: context.l10n.clear,
-            destructive: true,
-          );
-          if (confirmed && context.mounted) {
-            await provider.deleteAllSyncedWals();
-            if (context.mounted) {
-              OmiFeedback.confirm(context, context.l10n.syncedFilesDeleted);
-            }
-          }
-        },
-        onClearPending: () async {
-          Navigator.of(sheetContext).pop();
-          final confirmed = await showOmiConfirm(
-            context,
-            title: context.l10n.deletePendingFiles,
-            message: context.l10n.deletePendingFilesWarning,
-            confirmLabel: context.l10n.clear,
-            destructive: true,
-          );
-          if (confirmed && context.mounted) {
-            await provider.deleteAllPendingWals();
-            if (context.mounted) {
-              OmiFeedback.confirm(context, context.l10n.pendingFilesDeleted);
-            }
-          }
-        },
-        onClearAll: () async {
-          Navigator.of(sheetContext).pop();
-          final confirmed = await showOmiConfirm(
-            context,
-            title: context.l10n.deleteAllFiles,
-            message: context.l10n.deleteAllFilesWarning,
-            confirmLabel: context.l10n.clearAll,
-            destructive: true,
-          );
-          if (confirmed && context.mounted) {
-            await provider.deleteAllClearableWals();
-            if (context.mounted) {
-              OmiFeedback.confirm(context, context.l10n.allFilesDeleted);
-            }
-          }
-        },
+        amounts: amounts,
+        onFreeUpSpace: () => clear(sheetContext, StorageClearScope.uploaded),
+        onDeletePending: () => clear(sheetContext, StorageClearScope.notUploaded),
+        onDeleteAll: () => clear(sheetContext, StorageClearScope.all),
       ),
     );
   }
@@ -447,7 +442,7 @@ class _SyncPageState extends State<SyncPage> {
     if (sdCardWals.isNotEmpty) {
       _showSdCardWarningDialog(context, syncProvider, sdCardWals.length);
     } else {
-      syncProvider.syncWals();
+      syncProvider.syncWalsAfterConfirmation();
     }
   }
 
@@ -473,7 +468,7 @@ class _SyncPageState extends State<SyncPage> {
       message: context.l10n.sdCardProcessingMessage(sdCardCount),
       confirmLabel: context.l10n.process,
     );
-    if (process) syncProvider.syncWals();
+    if (process) syncProvider.syncWalsAfterConfirmation();
   }
 
   Widget _buildProcessCard(SyncProvider syncProvider) {
@@ -485,9 +480,10 @@ class _SyncPageState extends State<SyncPage> {
     }
 
     final isActive = syncProvider.isSyncing;
-    final uploaded = syncProvider.uploadedWals.length;
-    final readyToSync = syncProvider.missingWals.length;
-    final step = _runTracker.update(s, syncProvider.allWals);
+    final pending = syncProvider.derivedWals.pendingWork;
+    final uploaded = pending.where((w) => w.status == WalStatus.uploaded).length;
+    final readyToSync = pending.where((w) => w.status == WalStatus.miss).length;
+    final step = _runTracker.update(s, syncProvider.allWals, pendingWork: pending);
     String dur(int seconds) => OmiDuration.compact(seconds, l);
     // An edge throttle clears by itself and needs nothing from the user, so it is not shown (David, 11-02).
     final paused = syncProvider.isRateLimited && syncProvider.rateLimitReason != RateLimitReason.edgeThrottle;
@@ -533,16 +529,23 @@ class _SyncPageState extends State<SyncPage> {
       titleColor = Colors.orangeAccent;
     } else if (uploaded > 0) {
       // Audio length, never server jobs: "Processing 0/5914" was one job per 75 s file.
-      final job = syncProvider.offlineServerProcessingSeconds;
-      title = job.totalSeconds > 0 ? l.syncCardTranscribingAmount(dur(job.totalSeconds)) : l.syncCardProcessing;
-      subtitle = job.tracked && job.totalSeconds > 0
-          ? l.syncCardTranscribedOf(dur(job.doneSeconds), dur(job.totalSeconds))
-          : l.syncProcessingBackgroundHint;
+      final amounts = SyncPipelineAmounts.fromPending(pending);
+      title = amounts.processingSeconds > 0
+          ? '${l.syncDetailsTranscribing} · ${dur(amounts.processingSeconds)}'
+          : l.syncCardProcessing;
+      subtitle = l.syncProcessingBackgroundHint;
     } else if (syncProvider.needsAttentionWalsCount > 0) {
       title = l.syncCardNeedsAttention(syncProvider.needsAttentionWalsCount);
       titleColor = Colors.orangeAccent;
+    } else if (readyToSync > 0 &&
+        pending.where((w) => w.status == WalStatus.miss).every(walIsConversationCopy) &&
+        walSeconds(pending.where(walIsConversationCopy)) > 0) {
+      // Only copies of conversations the server already created: being checked, not ready to sync.
+      title = '${l.onTheWayCheckingTitle} · ${dur(walSeconds(pending.where(walIsConversationCopy)))}';
+      subtitle = l.onTheWayCheckingFootnote;
+      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : Colors.grey.shade400;
     } else if (readyToSync > 0) {
-      final seconds = syncProvider.missingWalsInSeconds;
+      final seconds = walSeconds(pending.where((w) => w.status == WalStatus.miss && !walIsConversationCopy(w)));
       title = seconds > 0 ? l.syncCardReadyAmount(dur(seconds)) : l.syncCardReadyCount(readyToSync);
       action = statusActionPill(l.sync, OmiColors.accent, () {
         if (context.read<ConnectivityProvider>().isConnected) {
@@ -551,6 +554,9 @@ class _SyncPageState extends State<SyncPage> {
           OmiFeedback.error(context, l.internetRequired);
         }
       });
+    } else if (syncProvider.derivedWals.stalledUploadsAt().isNotEmpty) {
+      title = l.deviceUploadsWaitingOnServer;
+      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : Colors.grey.shade400;
     } else {
       title = l.syncCardAllBackedUp;
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : Colors.grey.shade400;

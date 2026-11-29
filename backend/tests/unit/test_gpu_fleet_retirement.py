@@ -152,25 +152,47 @@ def resources(chart, *extra):
 
 @pytest.mark.parametrize('chart', ['vad', 'diarizer'])
 def test_maintenance_zero_preserves_every_object_and_model(chart):
-    baseline = resources(chart)
+    baseline = resources(chart, '--set', 'maintenanceMode=false')
     stopped = resources(chart, '--set', 'maintenanceMode=true')
-    assert {(o['kind'], o['metadata']['name']) for o in stopped} == {
-        (o['kind'], o['metadata']['name']) for o in baseline
-    }
+    kinds = lambda objects: {(o['kind'], o['metadata']['name']) for o in objects}
+    # VAD omits its HPA in maintenance: a kept HPA rescaled the explicit zero to its minimum (2026-11-28).
+    dropped = {('HorizontalPodAutoscaler', f'prod-omi-{chart}')} if chart == 'vad' else set()
+    assert kinds(stopped) == kinds(baseline) - dropped
     deployment = next(o for o in stopped if o['kind'] == 'Deployment')
     prior = next(o for o in baseline if o['kind'] == 'Deployment')
     assert deployment['spec']['replicas'] == 0
     assert deployment['spec']['template'] == prior['spec']['template']
-    hpa = next(o for o in stopped if o['kind'] == 'HorizontalPodAutoscaler')
-    assert hpa['spec']['minReplicas'] > 0
+    if chart != 'vad':
+        hpa = next(o for o in stopped if o['kind'] == 'HorizontalPodAutoscaler')
+        assert hpa['spec']['minReplicas'] > 0
 
 
-def test_parakeet_guard_is_retired_and_batch_keeps_own_replicas():
-    baseline = resources('incluster-guards')
-    assert next(o for o in baseline if o['kind'] == 'CronJob')['spec']['suspend'] is True
-    guards = resources('incluster-guards', '--set', 'parakeetSuspended=true')
+def test_prod_hosted_vad_is_retired_to_zero_and_keeps_its_rollback_objects():
+    """Prod hosted VAD is retired (2026-11-28); a models deploy must not bring the pod back."""
+    objects = resources('vad')
+    deployment = next(o for o in objects if o['kind'] == 'Deployment')
+    assert deployment['spec']['replicas'] == 0
+    # No HPA while retired: a kept HPA scaled the zero back to its minimum on 2026-11-28 (SCA-5530).
+    assert not any(o['kind'] == 'HorizontalPodAutoscaler' for o in objects)
+    assert any(o['kind'] == 'Service' for o in objects)
+    # Rollback is maintenanceMode=false: the HPA comes back and owns replicas again.
+    restored = resources('vad', '--set', 'maintenanceMode=false')
+    assert 'replicas' not in next(o for o in restored if o['kind'] == 'Deployment')['spec']
+    assert next(o for o in restored if o['kind'] == 'HorizontalPodAutoscaler')['spec']['minReplicas'] > 0
+
+
+@pytest.mark.parametrize('parakeet_suspended', [False, True])
+def test_parakeet_guard_retirement_is_scoped_and_batch_keeps_own_replicas(parakeet_suspended):
+    guards = resources('incluster-guards', '--set', f'parakeetSuspended={str(parakeet_suspended).lower()}')
     cron = next(o for o in guards if o['kind'] == 'CronJob' and o['metadata']['name'] == 'prod-omi-incluster-guards')
-    assert cron['spec']['suspend'] is True
+    assert cron['spec']['suspend'] is False
+    env = {
+        e['name']: e['value'] for e in cron['spec']['jobTemplate']['spec']['template']['spec']['containers'][0]['env']
+    }
+    assert env['PARAKEET_SUSPENDED'] == str(parakeet_suspended).lower()
+    role = next(o for o in guards if o['kind'] == 'Role')
+    hpa_rule = next(r for r in role['rules'] if r['resources'] == ['horizontalpodautoscalers'])
+    assert ('patch' in hpa_rule['verbs']) is (not parakeet_suspended)
     assert any(o['kind'] == 'ConfigMap' and o['metadata']['name'].endswith('-state') for o in guards)
     path = ROOT / 'backend/charts/diarizer'
     result = subprocess.check_output(

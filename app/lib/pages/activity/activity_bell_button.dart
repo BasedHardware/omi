@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
-
 import 'package:omi/pages/activity/activity_page.dart';
 import 'package:omi/pages/activity/activity_seen.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
@@ -14,12 +13,12 @@ import 'package:omi/widgets/header_circle_button.dart';
 /// Home's bell: always there, so the header never shifts, with a dot only when Activity holds
 /// something new worth opening (see [ActivitySeen]). No count: nothing in Activity is owed.
 ///
-/// The dot lights for exactly three things: a new recap, work the server gave up on that the user
-/// has not seen yet, and an unseen capture problem (full phone disk, stalled upload, or a pendant
-/// that stopped sending audio). The latter two use the warning color. Home has no capture banner,
-/// so this dot is how a stalled pendant reaches a reader who is not on the live page.
+/// The dot announces new recaps, unseen capture problems, and other unseen attention items.
 class ActivityBellButton extends StatelessWidget {
-  const ActivityBellButton({super.key, this.seen, this.pendingWork, this.captureMonitor});
+  const ActivityBellButton({super.key, this.seen, this.pendingWork, this.captureMonitor, this.fillColor});
+
+  /// The circle's colour; the header's default when null.
+  final Color? fillColor;
 
   final ActivitySeen? seen;
 
@@ -35,12 +34,14 @@ class ActivityBellButton extends StatelessWidget {
     final store = pendingWork ?? PendingWorkStore.instance;
     final monitor = captureMonitor ?? CaptureWedgeMonitor.instance;
     return ListenableBuilder(
-      listenable: Listenable.merge([state.hasNew, store.hasUnseenAttention, monitor.hasUnseenCaptureAttention]),
+      listenable: Listenable.merge([state.hasNew, store, monitor.hasUnseenCaptureAttention]),
       builder: (context, child) {
-        final attention = store.hasUnseenAttention.value || monitor.hasUnseenCaptureAttention.value;
+        final attention = store.attention.any((item) => !item.seen && item.kind != 'conversation_summary_failed') ||
+            monitor.hasUnseenCaptureAttention.value;
         final hasNew = (state.hasNew.value && state.describesCurrentOwner) || attention;
         final button = HeaderCircleButton(
           key: const ValueKey('home_activity_button'),
+          color: fillColor,
           semanticLabel: hasNew
               ? (attention ? context.l10n.activityAttentionSemantics : context.l10n.activityNewSemantics)
               : context.l10n.activity,

@@ -26,6 +26,8 @@ export const ADMIN_FINOPS_TABLES = [
   "omi_finops.margin_meter_hourly",
   "omi_finops.spend_daily",
   "omi_finops.spend_daily_gcp_sku",
+  // A view (finops job loader, SCA-5490): querying it needs its own grant.
+  "omi_finops.margin_daily",
 ] as const;
 
 /** Aggregate FinOps tables only; no user-level table is read.
@@ -565,7 +567,7 @@ export async function fetchVendorBalanceHistory(
     [rows] = await bq.query({
       query: FINOPS_VENDOR_BALANCE_QUERY,
       params: { today: new BigQueryDate(today), days },
-      maximumBytesBilled: String(10 * 1024 * 1024),
+      maximumBytesBilled: String(20 * 1024 * 1024),
       jobTimeoutMs: 30_000,
     });
   } catch (error) {

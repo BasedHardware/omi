@@ -111,7 +111,6 @@ def _build_fakes() -> dict[str, ModuleType]:
         'database.redis_db',
         'database.conversations',
         'database.notifications',
-        'database.tasks',
         'database.trends',
         'database.action_items',
         'database.folders',
@@ -140,6 +139,7 @@ def _build_fakes() -> dict[str, ModuleType]:
         'get_app_result',
         'should_discard_conversation',
         'get_conversation_notes',
+        'conversation_notes_steps',
         'validate_structured_source_segment_ids',
     ):
         setattr(conv_proc, attr, MagicMock())
@@ -188,8 +188,6 @@ def _build_fakes() -> dict[str, ModuleType]:
     add('utils.llm.chat', AutoMockModule('utils.llm.chat'))
     add('utils.llm.clients', AutoMockModule('utils.llm.clients'))
     add('utils.notifications', AutoMockModule('utils.notifications'))
-    add('utils.other.hume', AutoMockModule('utils.other.hume'))
-    add('utils.retrieval.rag', AutoMockModule('utils.retrieval.rag'))
     add('utils.webhooks', AutoMockModule('utils.webhooks'))
     add('utils.task_sync', AutoMockModule('utils.task_sync'))
     add('utils.other.storage', AutoMockModule('utils.other.storage'))
@@ -735,6 +733,7 @@ def test_flag_off_fresh_create_persists_no_processing_state_key(monkeypatch, pc)
 
 
 def test_flag_off_legacy_deferred_store_persists_no_processing_state_key(monkeypatch, pc) -> None:
+    monkeypatch.setenv('CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED', 'off')
     spies = _spy_managed_effects(monkeypatch, pc)  # should_defer returns True
     payloads = _capture_all_persists(monkeypatch, pc)
 
@@ -819,6 +818,7 @@ def test_paid_reprocess_clears_a_dead_letter_summary_retryable_marker(monkeypatc
 
 @pytest.mark.parametrize('persisted, expected_event', [(True, 'stored'), (False, 'fenced')])
 def test_legacy_deferral_records_lazy_store_lifecycle(monkeypatch, pc, persisted: bool, expected_event: str) -> None:
+    monkeypatch.setenv('CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED', 'off')
     spies = _spy_managed_effects(monkeypatch, pc)
     recorded: list[str] = []
     monkeypatch.setattr(pc, 'record_lazy_desktop_deferral', lambda *, event: recorded.append(event))
@@ -1002,6 +1002,97 @@ def test_successful_explicit_enrichment_clears_retired_terminal_marker_without_o
     assert store.rows[path]['client_processing'] == projection
 
 
+def test_first_week_forced_summary_clears_budget_hold_without_derived_effects(monkeypatch, pc):
+    from contextlib import nullcontext
+    from google.cloud.firestore_v1.transforms import Increment
+
+    from database import processing_backlog
+
+    monkeypatch.setattr(pc.funded_processing, 'enabled', lambda uid, lane=None: True)
+    monkeypatch.setattr(pc.funded_processing, 'allowance', lambda _uid: SimpleNamespace(managed=True))
+    monkeypatch.setattr(pc.funded_processing, 'processing_usage_scope', lambda _uid: nullcontext())
+    spies = _spy_managed_effects(monkeypatch, pc)
+    spies['get_structured'].return_value = (Structured(title='Forced summary', overview='Summary body'), False)
+    payloads = _capture_all_persists(monkeypatch, pc)
+    conversation = _existing_desktop('forced-budget-row')
+    conversation.processing_deferred = True
+
+    with pc.funded_processing.backlog_consent('paid-uid', pc.funded_processing.period_id()):
+        result = pc.process_conversation(
+            'paid-uid',
+            'en',
+            conversation,
+            trigger=pc.ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE,
+            first_party_only=True,
+            defer_derived_effects=True,
+        )
+
+    assert result.processing_deferred is False
+    assert payloads[-1]['processing_deferred'] is False
+    assert payloads[-1][pc.TERMINAL_NO_DERIVED_EFFECTS_FIELD] is None
+    spies['extract_memories'].assert_not_called()
+    spies['extract_memories_inner'].assert_not_called()
+    assert spies['get_structured'].call_args.kwargs['summary_app_selected'] is True
+    spies['trigger_apps'].assert_not_called()
+
+    class Ref:
+        def __init__(self, client, path):
+            self.client, self.path = client, path
+
+        def collection(self, name):
+            return Collection(self.client, f'{self.path}/{name}')
+
+        def get(self, transaction=None):
+            row = self.client.rows.get(self.path)
+            return SimpleNamespace(to_dict=lambda: dict(row or {}))
+
+    class Collection:
+        def __init__(self, client, path):
+            self.client, self.path = client, path
+
+        def document(self, doc_id):
+            return Ref(self.client, f'{self.path}/{doc_id}')
+
+    class Client:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def collection(self, name):
+            return Collection(self, name)
+
+    class Transaction:
+        def __init__(self, client):
+            self.client = client
+
+        def set(self, ref, updates, merge=False):
+            row = dict(self.client.rows.get(ref.path, {})) if merge else {}
+            for key, value in updates.items():
+                row[key] = row.get(key, 0) + value.value if isinstance(value, Increment) else value
+            self.client.rows[ref.path] = row
+
+        def delete(self, ref):
+            self.client.rows.pop(ref.path, None)
+
+    item_path = f'users/paid-uid/processing_backlog_items/{conversation.id}'
+    summary_path = 'users/paid-uid/processing_backlog/current'
+    backlog_client = Client(
+        {
+            item_path: {'seconds': 60, 'units': 12},
+            summary_path: {'count': 1, 'seconds': 60, 'units': 12},
+        }
+    )
+    assert processing_backlog.stage_transition(
+        Transaction(backlog_client),
+        'paid-uid',
+        conversation.id,
+        {'processing_deferred': True},
+        payloads[-1],
+        firestore_client=backlog_client,
+    )
+    assert item_path not in backlog_client.rows
+    assert backlog_client.rows[summary_path] == {'count': 0, 'seconds': 0, 'units': 0}
+
+
 @pytest.mark.parametrize('defer', [False, True])
 def test_silent_backfill_persists_summary_and_never_schedules_derived_work(monkeypatch, pc, defer):
     monkeypatch.setattr(pc.funded_processing, 'enabled', lambda *_: False)
@@ -1026,6 +1117,36 @@ def test_silent_backfill_persists_summary_and_never_schedules_derived_work(monke
     )
     assert payloads and payloads[-1][pc.TERMINAL_NO_DERIVED_EFFECTS_FIELD] is True
     assert not bundle
+    assert disposition[-1] is pc.DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS
+    for key in ['extract_memories', 'extract_memories_inner', 'trigger_apps', 'assign_folder']:
+        spies[key].assert_not_called()
+    submitted.assert_not_called()
+
+
+def test_v3_backfilled_window_takes_the_live_notes_trigger_but_no_derived_effects(monkeypatch, pc):
+    """A v3 backfill window is processed like live capture (same trigger into notes) yet stays silent."""
+    monkeypatch.setattr(pc.funded_processing, 'enabled', lambda *_: False)
+    spies = _spy_managed_effects(monkeypatch, pc)
+    spies['get_structured'].return_value = (Structured(title='Derived', overview='Synthetic complete summary'), False)
+    _stub_completed_for_normal_path(monkeypatch, pc)
+    payloads = _capture_all_persists(monkeypatch, pc)
+    disposition = []
+    submitted = MagicMock(side_effect=AssertionError('historical work must stay silent'))
+    monkeypatch.setattr(pc, 'submit_with_context', submitted)
+    # As inside service._process: the v3 summary writer fence is held by the drain.
+    monkeypatch.setattr(pc.v3_service.fence, 'current', lambda: True)
+    window = _existing_desktop().model_copy(
+        update={'source': ConversationSource.omi, 'v3_derived': True, 'backfilled': True}
+    )
+    pc.process_conversation(
+        'uid',
+        'en',
+        window,
+        trigger=pc.ProcessingTrigger.CAPTURE_END,
+        derived_effects_disposition_observer=disposition.append,
+    )
+    assert spies['get_structured'].call_args.kwargs['trigger'] is pc.ProcessingTrigger.CAPTURE_END
+    assert payloads and payloads[-1][pc.TERMINAL_NO_DERIVED_EFFECTS_FIELD] is True
     assert disposition[-1] is pc.DerivedEffectsDisposition.TERMINAL_NO_DERIVED_EFFECTS
     for key in ['extract_memories', 'extract_memories_inner', 'trigger_apps', 'assign_folder']:
         spies[key].assert_not_called()
@@ -1085,8 +1206,6 @@ async def test_silent_job_retry_and_completed_replay_never_fan_out(
         'smart_merge_step',
         'await_meeting_evidence',
         'trigger_external_integrations',
-        '_episode_after_finalization',
-        '_episode_after_absorb',
         'resolve_frame_request_authority',
     ]:
         monkeypatch.setattr(finalizer, name, AsyncMock(side_effect=AssertionError('silent trigger escaped')))
