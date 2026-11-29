@@ -671,7 +671,7 @@ def test_processing_metrics_failure_does_not_skip_settlement(monkeypatch):
 
     monkeypatch.setattr(process, 'process_conversation', notes)
     monkeypatch.setattr(service.metrics.SUMMARY_WRITES.labels('first'), 'inc', fail_metric)
-    monkeypatch.setattr(service.metrics.SUMMARY_LATENCY, 'observe', fail_metric)
+    monkeypatch.setattr(service.metrics.SUMMARY_LATENCY.labels('auto'), 'observe', fail_metric)
 
     service._process('u', row, 'token')
 
@@ -1403,3 +1403,59 @@ async def test_builder_settles_preview_without_eligible_sources(builder, monkeyp
     assert retired['home_hidden'] and not retired['v3_unlocked'] and not retired['v3_process_pending']
     assert retired['_v3_claims'] == {'r': [{'start': start, 'end': end}]}
     assert not messages
+
+
+def test_end_to_summary_is_split_by_how_the_conversation_ended_and_leaves_backend_sync(monkeypatch):
+    """The histogram answers "how long from the end of a conversation to its summary", once per conversation.
+
+    Its default buckets stopped at 10 s and it was not in the scrape rule, so it answered nothing. A pressed End
+    and a silence close are different waits and are kept apart; rewrites and backfilled rows are old by
+    construction and are left out.
+    """
+    import re
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    import yaml
+
+    from database import conversations_v3_processing as writers
+    from utils.conversations import process_conversation as process
+
+    assert service.metrics.SUMMARY_LATENCY._upper_bounds[-2] == 21600
+    seen = []
+    for end in service.metrics.SUMMARY_LATENCY_ENDS:
+        monkeypatch.setattr(
+            service.metrics.SUMMARY_LATENCY.labels(end), 'observe', lambda seconds, end=end: seen.append(end)
+        )
+    monkeypatch.setattr(writers, 'begin_processing', lambda *a, **kw: True)
+    monkeypatch.setattr(writers, 'settle_processing', lambda *a, **kw: None)
+
+    def notes(_uid, _language, _conversation, **kwargs):
+        kwargs['persistence_observer'](True)
+        return SimpleNamespace(status='completed')
+
+    monkeypatch.setattr(process, 'process_conversation', notes)
+
+    def row(**extra):
+        return {
+            'id': 'window',
+            'v3_derived': True,
+            'kind': 'conversation',
+            'created_at': AT,
+            'started_at': AT,
+            'finished_at': AT,
+            'structured': {},
+            'transcript_segments': [{'text': 'speech ' * 40, 'start': 0, 'end': 10, 'is_user': False}],
+            **extra,
+        }
+
+    service._process('u', row(), 'token')
+    service._process('u', row(manual_end=True), 'token')
+    service._process('u', row(v3_rewrites=1), 'token')
+    service._process('u', row(backfilled=True), 'token')
+    assert seen == ['auto', 'manual']
+
+    config = yaml.safe_load((Path(__file__).resolve().parents[2] / 'deploy/cloud_run_gmp_sync.yaml').read_text())
+    keep = next(rule for rule in config['spec']['endpoints'][0]['metricRelabeling'] if rule['action'] == 'keep')
+    for suffix in ('bucket', 'count', 'sum'):
+        assert re.fullmatch(keep['regex'], f'omi_conversations_v3_end_to_summary_seconds_{suffix}')
