@@ -4801,5 +4801,6 @@
     "activityTranscribeAll": "Μεταγραφή όλων",
     "homeRowCouldNotFinish": "Δεν ολοκληρώθηκε η «{title}»",
     "homeRowCouldNotFinishUntitled": "Δεν ολοκληρώθηκε μια συνομιλία",
-    "homeRecordingCouldNotSend": "Δεν ήταν δυνατή η αποστολή μιας ηχογράφησης"
+    "homeRecordingCouldNotSend": "Δεν ήταν δυνατή η αποστολή μιας ηχογράφησης",
+    "cancelCheckMyOmi": "Έλεγχος του Omi μου"
 }

@@ -19570,5 +19570,9 @@
     "homeRecordingCouldNotSend": "A recording couldn't be sent",
     "@homeRecordingCouldNotSend": {
         "description": "Short toast on Home when a recording from this phone fails to upload and moves from Home to Activity. A 'View' button opens Activity."
+    },
+    "cancelCheckMyOmi": "Check My Omi",
+    "@cancelCheckMyOmi": {
+        "description": "Optional link on the cancel subscription feedback step (reasons: not using enough, audio quality). Opens the Omi device page."
     }
 }

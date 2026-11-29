@@ -12322,5 +12322,6 @@
     "activityTranscribeAll": "תמלל הכל",
     "homeRowCouldNotFinish": "לא ניתן היה לסיים את “{title}”",
     "homeRowCouldNotFinishUntitled": "לא ניתן היה לסיים שיחה",
-    "homeRecordingCouldNotSend": "לא ניתן היה לשלוח הקלטה"
+    "homeRecordingCouldNotSend": "לא ניתן היה לשלוח הקלטה",
+    "cancelCheckMyOmi": "בדיקת ה-Omi שלי"
 }

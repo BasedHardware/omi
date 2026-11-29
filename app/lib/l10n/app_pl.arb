@@ -4836,5 +4836,6 @@
     "activityTranscribeAll": "Transkrybuj wszystkie",
     "homeRowCouldNotFinish": "Nie udało się ukończyć „{title}”",
     "homeRowCouldNotFinishUntitled": "Nie udało się ukończyć rozmowy",
-    "homeRecordingCouldNotSend": "Nie udało się wysłać nagrania"
+    "homeRecordingCouldNotSend": "Nie udało się wysłać nagrania",
+    "cancelCheckMyOmi": "Sprawdź moje Omi"
 }

@@ -12322,5 +12322,6 @@
     "activityTranscribeAll": "ಎಲ್ಲವನ್ನೂ ಟ್ರಾನ್ಸ್‌ಕ್ರೈಬ್ ಮಾಡಿ",
     "homeRowCouldNotFinish": "“{title}” ಪೂರ್ಣಗೊಳಿಸಲಾಗಲಿಲ್ಲ",
     "homeRowCouldNotFinishUntitled": "ಸಂವಾದವನ್ನು ಪೂರ್ಣಗೊಳಿಸಲಾಗಲಿಲ್ಲ",
-    "homeRecordingCouldNotSend": "ರೆಕಾರ್ಡಿಂಗ್ ಅನ್ನು ಕಳುಹಿಸಲಾಗಲಿಲ್ಲ"
+    "homeRecordingCouldNotSend": "ರೆಕಾರ್ಡಿಂಗ್ ಅನ್ನು ಕಳುಹಿಸಲಾಗಲಿಲ್ಲ",
+    "cancelCheckMyOmi": "ನನ್ನ Omi ಪರಿಶೀಲಿಸಿ"
 }

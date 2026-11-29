@@ -12322,5 +12322,6 @@
     "activityTranscribeAll": "Транскрыбаваць усе",
     "homeRowCouldNotFinish": "Не ўдалося завяршыць «{title}»",
     "homeRowCouldNotFinishUntitled": "Не ўдалося завяршыць размову",
-    "homeRecordingCouldNotSend": "Не ўдалося адправіць запіс"
+    "homeRecordingCouldNotSend": "Не ўдалося адправіць запіс",
+    "cancelCheckMyOmi": "Праверыць мой Omi"
 }

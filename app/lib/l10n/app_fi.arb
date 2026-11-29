@@ -4801,5 +4801,6 @@
     "activityTranscribeAll": "Transkriboi kaikki",
     "homeRowCouldNotFinish": "Keskustelua ”{title}” ei saatu valmiiksi",
     "homeRowCouldNotFinishUntitled": "Keskustelua ei saatu valmiiksi",
-    "homeRecordingCouldNotSend": "Nauhoitusta ei voitu lähettää"
+    "homeRecordingCouldNotSend": "Nauhoitusta ei voitu lähettää",
+    "cancelCheckMyOmi": "Tarkista Omini"
 }

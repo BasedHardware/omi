@@ -4843,5 +4843,6 @@
     "activityTranscribeAll": "Transskriber alle",
     "homeRowCouldNotFinish": "Kunne ikke fuldføre ”{title}”",
     "homeRowCouldNotFinishUntitled": "En samtale kunne ikke fuldføres",
-    "homeRecordingCouldNotSend": "En optagelse kunne ikke sendes"
+    "homeRecordingCouldNotSend": "En optagelse kunne ikke sendes",
+    "cancelCheckMyOmi": "Tjek min Omi"
 }

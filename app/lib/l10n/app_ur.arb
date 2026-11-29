@@ -12322,5 +12322,6 @@
     "activityTranscribeAll": "سب ٹرانسکرائب کریں",
     "homeRowCouldNotFinish": "“{title}” مکمل نہیں ہو سکی",
     "homeRowCouldNotFinishUntitled": "ایک بات چیت مکمل نہیں ہو سکی",
-    "homeRecordingCouldNotSend": "ایک ریکارڈنگ بھیجی نہیں جا سکی"
+    "homeRecordingCouldNotSend": "ایک ریکارڈنگ بھیجی نہیں جا سکی",
+    "cancelCheckMyOmi": "میرا Omi چیک کریں"
 }

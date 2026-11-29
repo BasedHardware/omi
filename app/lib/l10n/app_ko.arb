@@ -4801,5 +4801,6 @@
     "activityTranscribeAll": "모두 텍스트 변환",
     "homeRowCouldNotFinish": "“{title}”을(를) 완료하지 못했습니다",
     "homeRowCouldNotFinishUntitled": "대화를 완료하지 못했습니다",
-    "homeRecordingCouldNotSend": "녹음을 전송하지 못했습니다"
+    "homeRecordingCouldNotSend": "녹음을 전송하지 못했습니다",
+    "cancelCheckMyOmi": "내 Omi 확인"
 }

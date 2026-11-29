@@ -4836,5 +4836,6 @@
     "activityTranscribeAll": "Transkripsikan Semua",
     "homeRowCouldNotFinish": "Tidak dapat menyelesaikan “{title}”",
     "homeRowCouldNotFinishUntitled": "Percakapan tidak dapat diselesaikan",
-    "homeRecordingCouldNotSend": "Rekaman tidak dapat dikirim"
+    "homeRecordingCouldNotSend": "Rekaman tidak dapat dikirim",
+    "cancelCheckMyOmi": "Periksa Omi Saya"
 }

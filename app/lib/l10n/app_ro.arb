@@ -4801,5 +4801,6 @@
     "activityTranscribeAll": "Transcrie tot",
     "homeRowCouldNotFinish": "Nu s-a putut finaliza „{title}”",
     "homeRowCouldNotFinishUntitled": "Nu s-a putut finaliza o conversație",
-    "homeRecordingCouldNotSend": "Nu s-a putut trimite o înregistrare"
+    "homeRecordingCouldNotSend": "Nu s-a putut trimite o înregistrare",
+    "cancelCheckMyOmi": "Verifică Omi-ul meu"
 }

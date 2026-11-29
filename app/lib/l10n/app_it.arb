@@ -4801,5 +4801,6 @@
     "activityTranscribeAll": "Trascrivi tutto",
     "homeRowCouldNotFinish": "Impossibile completare «{title}»",
     "homeRowCouldNotFinishUntitled": "Impossibile completare una conversazione",
-    "homeRecordingCouldNotSend": "Impossibile inviare una registrazione"
+    "homeRecordingCouldNotSend": "Impossibile inviare una registrazione",
+    "cancelCheckMyOmi": "Controlla il mio Omi"
 }

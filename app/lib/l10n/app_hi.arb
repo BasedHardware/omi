@@ -4801,5 +4801,6 @@
     "activityTranscribeAll": "सभी ट्रांसक्राइब करें",
     "homeRowCouldNotFinish": "“{title}” पूरा नहीं हो सका",
     "homeRowCouldNotFinishUntitled": "एक बातचीत पूरी नहीं हो सकी",
-    "homeRecordingCouldNotSend": "एक रिकॉर्डिंग नहीं भेजी जा सकी"
+    "homeRecordingCouldNotSend": "एक रिकॉर्डिंग नहीं भेजी जा सकी",
+    "cancelCheckMyOmi": "मेरा Omi जांचें"
 }

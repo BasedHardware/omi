@@ -4836,5 +4836,6 @@
     "activityTranscribeAll": "Tout transcrire",
     "homeRowCouldNotFinish": "Impossible de terminer « {title} »",
     "homeRowCouldNotFinishUntitled": "Impossible de terminer une conversation",
-    "homeRecordingCouldNotSend": "Impossible d'envoyer un enregistrement"
+    "homeRecordingCouldNotSend": "Impossible d'envoyer un enregistrement",
+    "cancelCheckMyOmi": "Vérifier mon Omi"
 }

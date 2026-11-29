@@ -4801,5 +4801,6 @@
     "activityTranscribeAll": "すべて文字起こし",
     "homeRowCouldNotFinish": "「{title}」を完了できませんでした",
     "homeRowCouldNotFinishUntitled": "会話を完了できませんでした",
-    "homeRecordingCouldNotSend": "録音を送信できませんでした"
+    "homeRecordingCouldNotSend": "録音を送信できませんでした",
+    "cancelCheckMyOmi": "Omiを確認"
 }

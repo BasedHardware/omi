@@ -4801,5 +4801,6 @@
     "activityTranscribeAll": "Alle transkribieren",
     "homeRowCouldNotFinish": "„{title}“ konnte nicht abgeschlossen werden",
     "homeRowCouldNotFinishUntitled": "Eine Unterhaltung konnte nicht abgeschlossen werden",
-    "homeRecordingCouldNotSend": "Eine Aufnahme konnte nicht gesendet werden"
+    "homeRecordingCouldNotSend": "Eine Aufnahme konnte nicht gesendet werden",
+    "cancelCheckMyOmi": "Mein Omi prüfen"
 }

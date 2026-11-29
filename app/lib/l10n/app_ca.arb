@@ -4801,5 +4801,6 @@
     "activityTranscribeAll": "Transcriure-ho tot",
     "homeRowCouldNotFinish": "No s'ha pogut completar «{title}»",
     "homeRowCouldNotFinishUntitled": "No s'ha pogut completar una conversa",
-    "homeRecordingCouldNotSend": "No s'ha pogut enviar un enregistrament"
+    "homeRecordingCouldNotSend": "No s'ha pogut enviar un enregistrament",
+    "cancelCheckMyOmi": "Comprova el meu Omi"
 }

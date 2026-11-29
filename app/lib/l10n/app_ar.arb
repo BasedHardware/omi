@@ -4801,5 +4801,6 @@
     "activityTranscribeAll": "تحويل الكل إلى نص",
     "homeRowCouldNotFinish": "تعذّر إكمال «{title}»",
     "homeRowCouldNotFinishUntitled": "تعذّر إكمال محادثة",
-    "homeRecordingCouldNotSend": "تعذّر إرسال تسجيل"
+    "homeRecordingCouldNotSend": "تعذّر إرسال تسجيل",
+    "cancelCheckMyOmi": "تحقّق من Omi"
 }

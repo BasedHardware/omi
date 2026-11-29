@@ -4801,5 +4801,6 @@
     "activityTranscribeAll": "Transkribēt visus",
     "homeRowCouldNotFinish": "Neizdevās pabeigt „{title}“",
     "homeRowCouldNotFinishUntitled": "Neizdevās pabeigt sarunu",
-    "homeRecordingCouldNotSend": "Ierakstu nevarēja nosūtīt"
+    "homeRecordingCouldNotSend": "Ierakstu nevarēja nosūtīt",
+    "cancelCheckMyOmi": "Pārbaudīt manu Omi"
 }

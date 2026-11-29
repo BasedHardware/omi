@@ -12322,5 +12322,6 @@
     "activityTranscribeAll": "همه را رونویسی کنید",
     "homeRowCouldNotFinish": "«{title}» کامل نشد",
     "homeRowCouldNotFinishUntitled": "یک گفتگو کامل نشد",
-    "homeRecordingCouldNotSend": "یک ضبط ارسال نشد"
+    "homeRecordingCouldNotSend": "یک ضبط ارسال نشد",
+    "cancelCheckMyOmi": "بررسی Omi من"
 }

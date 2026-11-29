@@ -4897,5 +4897,6 @@
     "activityTranscribeAll": "Összes felvétel átírása",
     "homeRowCouldNotFinish": "Nem sikerült befejezni: „{title}”",
     "homeRowCouldNotFinishUntitled": "Nem sikerült befejezni egy beszélgetést",
-    "homeRecordingCouldNotSend": "Nem sikerült elküldeni egy felvételt"
+    "homeRecordingCouldNotSend": "Nem sikerült elküldeni egy felvételt",
+    "cancelCheckMyOmi": "Omim ellenőrzése"
 }

@@ -4836,5 +4836,6 @@
     "activityTranscribeAll": "Tümünü yazıya dök",
     "homeRowCouldNotFinish": "“{title}” tamamlanamadı",
     "homeRowCouldNotFinishUntitled": "Bir konuşma tamamlanamadı",
-    "homeRecordingCouldNotSend": "Bir kayıt gönderilemedi"
+    "homeRecordingCouldNotSend": "Bir kayıt gönderilemedi",
+    "cancelCheckMyOmi": "Omi'mi Kontrol Et"
 }

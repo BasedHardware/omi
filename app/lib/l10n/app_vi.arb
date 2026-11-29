@@ -4801,5 +4801,6 @@
     "activityTranscribeAll": "Chép lời tất cả",
     "homeRowCouldNotFinish": "Không thể hoàn tất “{title}”",
     "homeRowCouldNotFinishUntitled": "Không thể hoàn tất một cuộc trò chuyện",
-    "homeRecordingCouldNotSend": "Không thể gửi một bản ghi âm"
+    "homeRecordingCouldNotSend": "Không thể gửi một bản ghi âm",
+    "cancelCheckMyOmi": "Kiểm tra Omi của tôi"
 }

@@ -4801,5 +4801,6 @@
     "activityTranscribeAll": "Alles transcriberen",
     "homeRowCouldNotFinish": "Kon ‘{title}’ niet voltooien",
     "homeRowCouldNotFinishUntitled": "Een gesprek kon niet worden voltooid",
-    "homeRecordingCouldNotSend": "Een opname kon niet worden verzonden"
+    "homeRecordingCouldNotSend": "Een opname kon niet worden verzonden",
+    "cancelCheckMyOmi": "Mijn Omi controleren"
 }

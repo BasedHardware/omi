@@ -4801,5 +4801,6 @@
     "activityTranscribeAll": "Transkribuoti visus",
     "homeRowCouldNotFinish": "Nepavyko užbaigti „{title}“",
     "homeRowCouldNotFinishUntitled": "Nepavyko užbaigti pokalbio",
-    "homeRecordingCouldNotSend": "Nepavyko išsiųsti įrašo"
+    "homeRecordingCouldNotSend": "Nepavyko išsiųsti įrašo",
+    "cancelCheckMyOmi": "Patikrinti mano Omi"
 }

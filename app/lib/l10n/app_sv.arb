@@ -4801,5 +4801,6 @@
     "activityTranscribeAll": "Transkribera alla",
     "homeRowCouldNotFinish": "Kunde inte slutföra ”{title}”",
     "homeRowCouldNotFinishUntitled": "En konversation kunde inte slutföras",
-    "homeRecordingCouldNotSend": "En inspelning kunde inte skickas"
+    "homeRecordingCouldNotSend": "En inspelning kunde inte skickas",
+    "cancelCheckMyOmi": "Kolla min Omi"
 }

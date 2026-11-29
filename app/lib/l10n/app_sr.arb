@@ -12322,5 +12322,6 @@
     "activityTranscribeAll": "Транскрибуј све",
     "homeRowCouldNotFinish": "Није било могуће завршити „{title}“",
     "homeRowCouldNotFinishUntitled": "Није било могуће завршити разговор",
-    "homeRecordingCouldNotSend": "Није било могуће послати снимак"
+    "homeRecordingCouldNotSend": "Није било могуће послати снимак",
+    "cancelCheckMyOmi": "Провери мој Omi"
 }

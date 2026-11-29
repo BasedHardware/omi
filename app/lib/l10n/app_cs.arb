@@ -4801,5 +4801,6 @@
     "activityTranscribeAll": "Přepsat vše",
     "homeRowCouldNotFinish": "Nepodařilo se dokončit „{title}“",
     "homeRowCouldNotFinishUntitled": "Nepodařilo se dokončit konverzaci",
-    "homeRecordingCouldNotSend": "Nahrávku se nepodařilo odeslat"
+    "homeRecordingCouldNotSend": "Nahrávku se nepodařilo odeslat",
+    "cancelCheckMyOmi": "Zkontrolovat můj Omi"
 }

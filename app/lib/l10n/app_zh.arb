@@ -4801,5 +4801,6 @@
     "activityTranscribeAll": "全部转写",
     "homeRowCouldNotFinish": "“{title}”未能完成",
     "homeRowCouldNotFinishUntitled": "一个对话未能完成",
-    "homeRecordingCouldNotSend": "一条录音未能发送"
+    "homeRecordingCouldNotSend": "一条录音未能发送",
+    "cancelCheckMyOmi": "检查我的 Omi"
 }

@@ -12322,5 +12322,6 @@
     "activityTranscribeAll": "అన్నింటినీ ట్రాన్స్‌క్రైబ్ చేయండి",
     "homeRowCouldNotFinish": "“{title}” పూర్తి కాలేదు",
     "homeRowCouldNotFinishUntitled": "ఒక సంభాషణ పూర్తి కాలేదు",
-    "homeRecordingCouldNotSend": "ఒక రికార్డింగ్ పంపబడలేదు"
+    "homeRecordingCouldNotSend": "ఒక రికార్డింగ్ పంపబడలేదు",
+    "cancelCheckMyOmi": "నా Omiని తనిఖీ చేయండి"
 }

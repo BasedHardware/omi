@@ -12322,5 +12322,6 @@
     "activityTranscribeAll": "Prepiši vse",
     "homeRowCouldNotFinish": "Ni bilo mogoče dokončati „{title}“",
     "homeRowCouldNotFinishUntitled": "Pogovora ni bilo mogoče dokončati",
-    "homeRecordingCouldNotSend": "Posnetka ni bilo mogoče poslati"
+    "homeRecordingCouldNotSend": "Posnetka ni bilo mogoče poslati",
+    "cancelCheckMyOmi": "Preveri moj Omi"
 }

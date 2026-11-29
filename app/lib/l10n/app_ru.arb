@@ -4836,5 +4836,6 @@
     "activityTranscribeAll": "Транскрибировать все",
     "homeRowCouldNotFinish": "Не удалось завершить «{title}»",
     "homeRowCouldNotFinishUntitled": "Не удалось завершить разговор",
-    "homeRecordingCouldNotSend": "Не удалось отправить запись"
+    "homeRecordingCouldNotSend": "Не удалось отправить запись",
+    "cancelCheckMyOmi": "Проверить мой Omi"
 }

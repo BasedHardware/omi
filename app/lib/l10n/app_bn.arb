@@ -12322,5 +12322,6 @@
     "activityTranscribeAll": "সব ট্রান্সক্রাইব করুন",
     "homeRowCouldNotFinish": "“{title}” শেষ করা যায়নি",
     "homeRowCouldNotFinishUntitled": "একটি কথোপকথন শেষ করা যায়নি",
-    "homeRecordingCouldNotSend": "একটি রেকর্ডিং পাঠানো যায়নি"
+    "homeRecordingCouldNotSend": "একটি রেকর্ডিং পাঠানো যায়নি",
+    "cancelCheckMyOmi": "আমার Omi দেখুন"
 }

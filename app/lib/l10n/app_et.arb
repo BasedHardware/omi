@@ -4801,5 +4801,6 @@
     "activityTranscribeAll": "Transkribeeri kõik",
     "homeRowCouldNotFinish": "Vestlust „{title}“ ei õnnestunud lõpetada",
     "homeRowCouldNotFinishUntitled": "Vestlust ei õnnestunud lõpetada",
-    "homeRecordingCouldNotSend": "Salvestist ei õnnestunud saata"
+    "homeRecordingCouldNotSend": "Salvestist ei õnnestunud saata",
+    "cancelCheckMyOmi": "Kontrolli minu Omit"
 }
