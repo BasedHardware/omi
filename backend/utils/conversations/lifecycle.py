@@ -997,8 +997,7 @@ def delete_empty_recording_conversation(
         recovery_guards['transaction_guard'] = transaction_guard
     if allow_empty_server_batch:
         recovery_guards['allow_empty_server_batch'] = True
-    if quiet_outcome is not None:
-        recovery_guards['quiet_outcome'] = quiet_outcome
+    recovery_guards.update({'quiet_outcome': quiet_outcome} if quiet_outcome is not None else {})
     deleted = recording_sessions_db.tombstone_and_delete_empty_conversation(
         uid,
         conversation_id,

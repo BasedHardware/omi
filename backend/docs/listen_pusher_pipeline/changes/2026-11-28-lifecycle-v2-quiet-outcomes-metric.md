@@ -31,7 +31,7 @@ retirements of the same check count once in total. No field, write or read is ad
 | Write that takes the transition | Outcome passed |
 | --- | --- |
 | `evaluate_quiet_check`: refusal retirement, park exit (`record_orphan_repair` / `operator_review`), missing deadline | `empty` iff refusal `no_content`, else `content` (including `has_job` and `status`) |
-| `create_or_get_finalization_intent`'s post-commit `stop_quiet_check_for_conversation`, for `quiet_finalization.run`'s SERVER_RECOVERY admission | `content`, only when the intent admitted (`jobs_db.intent_admitted`, the same test `request_finalization` uses for `route: noop`) |
+| `create_or_get_finalization_intent`'s post-commit `stop_quiet_check_for_conversation`, for `quiet_finalization.run`'s SERVER_RECOVERY admission | `content`, only when the intent admitted (`quiet_check_retirement.intent_admitted`, the same test `request_finalization` uses for `route: noop`) |
 | `tombstone_and_delete_empty_conversation`'s retirement right after the delete commits, for `run`'s empty deletion | `empty` |
 | `run`'s generation-fenced `stop_quiet_check` after a deletion, and its repair handoff (`record_orphan_repair`) | `empty` |
 

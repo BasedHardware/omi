@@ -4,6 +4,7 @@ import logging
 import os
 from datetime import datetime, timezone
 from hashlib import sha256
+from collections.abc import Mapping
 from typing import Any, Literal
 
 from google.cloud import firestore
@@ -205,6 +206,31 @@ def stop_quiet_check_for_conversation(
         # Keep the durable index for the independent quiet replay backstop.
         _record_deferred_retirement('stop_quiet_check_for_conversation')
         return False
+
+
+# Intent statuses that admit nothing; request_finalization routes them to noop.
+NOOP_INTENT_STATUSES = frozenset({'missing', 'no_content', 'deferred', 'completed', 'dead_letter'})
+
+
+def intent_admitted(intent: Mapping[str, Any]) -> bool:
+    return intent.get('job_id') is not None and intent.get('status') not in NOOP_INTENT_STATUSES
+
+
+def retire_quiet_check_after_intent(
+    uid: str,
+    conversation_id: str,
+    intent: Mapping[str, Any],
+    *,
+    quiet_outcome: QuietOutcome | None = None,
+    firestore_client: Any = None,
+) -> None:
+    """Post-commit quiet retirement; only an admitted intent may count ``quiet_outcome``."""
+    stop_quiet_check_for_conversation(
+        uid,
+        conversation_id,
+        firestore_client=firestore_client,
+        quiet_outcome=quiet_outcome if intent_admitted(intent) else None,
+    )
 
 
 def stop_quiet_checks_for_job(job_id: str, *, firestore_client: Any = None) -> None:

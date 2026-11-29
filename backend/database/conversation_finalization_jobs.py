@@ -36,7 +36,8 @@ from database.conversation_terminal_effects import (
 )
 from database import recording_sessions as recording_sessions_db
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
-from database.quiet_check_retirement import QuietOutcome, stop_quiet_check_for_conversation, stop_quiet_checks_for_job
+from database.quiet_check_retirement import QuietOutcome, intent_admitted, retire_quiet_check_after_intent  # noqa: F401
+from database.quiet_check_retirement import stop_quiet_check_for_conversation, stop_quiet_checks_for_job
 from database._client import document_id_from_seed, get_firestore_client
 from database.conversation_terminal_title import (
     dead_letter_conversation_updates,
@@ -348,31 +349,6 @@ def _intent_from_job(job_id: str, data: dict[str, Any], *, created: bool = False
         'fanout_key': data.get('fanout_key') if isinstance(data.get('fanout_key'), str) else None,
         'created': created,
     }
-
-
-# Intent statuses that admit nothing; request_finalization routes them to noop.
-NOOP_INTENT_STATUSES = frozenset({'missing', 'no_content', 'deferred', 'completed', 'dead_letter'})
-
-
-def intent_admitted(intent: Mapping[str, Any]) -> bool:
-    return intent.get('job_id') is not None and intent.get('status') not in NOOP_INTENT_STATUSES
-
-
-def retire_quiet_check_after_intent(
-    uid: str,
-    conversation_id: str,
-    intent: Mapping[str, Any],
-    *,
-    quiet_outcome: QuietOutcome | None = None,
-    firestore_client: Any = None,
-) -> None:
-    """Post-commit quiet retirement; only an admitted intent may count ``quiet_outcome``."""
-    stop_quiet_check_for_conversation(
-        uid,
-        conversation_id,
-        firestore_client=firestore_client,
-        quiet_outcome=quiet_outcome if intent_admitted(intent) else None,
-    )
 
 
 def _no_finalization_intent(status: str) -> FinalizationIntent:
@@ -887,13 +863,8 @@ def create_or_get_finalization_intent(
     expected_update_time: datetime | None = None,
     backfill_run_id: str | None = None,
     expected_session_revision: str | None = None,
-    quiet_outcome: QuietOutcome | None = None,
+    quiet_outcome: QuietOutcome | None = None,  # only quiet_finalization.run's SERVER_RECOVERY admission
 ) -> FinalizationIntent:
-    """``quiet_outcome`` is set only by a quiet check's own SERVER_RECOVERY admission.
-
-    It is counted only when this intent admitted and its retirement moved the
-    quiet check into ``quiet_done``; a noop intent never counts.
-    """
     client = _client(firestore_client)
     conversation_ref = _conversation_ref(client, uid, conversation_id)
     jobs_collection = client.collection(FINALIZATION_JOBS_COLLECTION)
