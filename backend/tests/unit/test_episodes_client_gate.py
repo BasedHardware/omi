@@ -4,17 +4,13 @@ import asyncio
 from datetime import datetime, timezone
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 from prometheus_client import REGISTRY
 
 from config import episodes as config
 from database import redis_db
-from routers import episodes as router_module
 from utils.episodes import client_gate, live, service
 from utils.episodes.live import MomentTracker
 from utils.episodes.moment import MomentInput
-from utils.other import endpoints as auth
 
 T0 = datetime(2026, 10, 20, 10, 0, tzinfo=timezone.utc)
 KEY = 'episodes:client_seen:{}'
@@ -94,23 +90,6 @@ def _run_moment(monkeypatch, uid, moment=None):
     monkeypatch.setattr(service, 'record_moment', lambda u, m: ran.append(u) or 'applied')
     outcome = asyncio.run(live._moment_if_client_seen(uid, moment or _moment()))
     return ran, outcome
-
-
-# --------------------------------------------------------------------------- the API sets the marker
-
-
-@pytest.fixture
-def http(monkeypatch):
-    app = FastAPI()
-    app.include_router(router_module.router)
-    app.dependency_overrides[auth.get_current_user_uid] = lambda: 'uid-1'
-    for route in app.routes:
-        for dependency in getattr(getattr(route, 'dependant', None), 'dependencies', []):
-            app.dependency_overrides[dependency.call] = lambda: 'uid-1'
-    monkeypatch.setattr(router_module.service, 'live_episode', lambda uid: None)
-    monkeypatch.setattr(router_module.service, 'last_closed_episode', lambda uid, fresh=False: None)
-    monkeypatch.setattr(router_module.service, 'episode_for_conversation', lambda uid, cid: None)
-    return TestClient(app, headers={'X-Omi-App-Channel': 'beta'})
 
 
 def test_refresh_is_at_most_hourly_across_replicas(fake_redis):

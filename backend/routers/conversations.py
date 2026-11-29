@@ -15,7 +15,6 @@ import time
 from concurrent.futures import Future, wait
 from contextlib import ExitStack, nullcontext
 from threading import Lock
-from types import SimpleNamespace
 
 from fastapi.responses import StreamingResponse
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, BackgroundTasks, Header
@@ -1457,7 +1456,6 @@ def get_conversations(
     read_done = time.monotonic()
     checkpoints = {id(row): checkpoint for row, checkpoint in scanned if row is not None}
     finished = []
-    staged_response = SimpleNamespace(headers={}) if response is not None else None
 
     def check_finish_deadline():
         if finish_deadline is not None and time.monotonic() >= finish_deadline:
@@ -1465,12 +1463,11 @@ def get_conversations(
 
     def finish_page():
         check_finish_deadline()
-        retained = rows
         if not wall_budget or (not budget.truncated and budget.remaining_seconds > _LIST_PAGE_FINISH_SECONDS):
-            _heal_locked_conversations_if_eligible(uid, retained)
+            _heal_locked_conversations_if_eligible(uid, rows)
         check_finish_deadline()
-        admissions = transcribing_hold.read_admissions(uid, retained, budget=budget)
-        for row in retained:
+        admissions = transcribing_hold.read_admissions(uid, rows, budget=budget)
+        for row in rows:
             check_finish_deadline()
             projected = historical_projection.project(
                 transcribing_hold.project(
@@ -1485,14 +1482,12 @@ def get_conversations(
             finished.append((projected, checkpoints.get(id(row))))
         if not wall_budget:
             redact_conversations_for_list([row for row, _ in finished])
-        return dict(staged_response.headers) if staged_response is not None else {}
 
     try:
-        headers = (
+        if wall_budget:
             _within_list_page_deadline(finish_page, finish_deadline, executor=db_executor)
-            if wall_budget
-            else finish_page()
-        )
+        else:
+            finish_page()
         conversations = [row for row, _ in finished]
     except ListReadBudgetExhausted as error:
         budget.mark_exhausted(error.reason)
@@ -1510,11 +1505,8 @@ def get_conversations(
             'storage_rows': 0,
             'has_more': bool(scanned) or bool(page_result.get('has_more')),
         }
-        headers = {}
 
     if response is not None:
-        for name, value in headers.items():
-            response.headers[name] = value
         if requested_mode in {'auto', 'legacy', 'indexed'}:
             response.headers[list_page_headers.HOME_MODE_HEADER] = read_mode
         list_page_headers.apply(response, page_result)
