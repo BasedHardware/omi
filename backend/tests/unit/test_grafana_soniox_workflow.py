@@ -91,3 +91,29 @@ def test_soniox_scope_requires_prod_main_and_valid_restore_coordinates():
     assert 'SOURCE_RUN_ID' in validate['run']
     assert 'SOURCE_SHA' in validate['run']
     assert 'soniox-alert-only --lint' in validate['run']
+
+
+def test_scoped_dispatch_wiring_is_pinned():
+    """A scoped census dispatch is prod-only and passes --scope to both provisioners."""
+    workflow = load_workflow()
+    inputs = workflow['on']['workflow_dispatch']['inputs']
+    steps = workflow['jobs']['provision']['steps']
+
+    assert inputs['scope']['options'] == ['full', 'census']
+    assert inputs['scope']['default'] == 'full'
+
+    refusal = step_by_name(steps, 'Refuse a scoped dispatch outside production')
+    assert refusal['if'] == (
+        "github.event_name == 'workflow_dispatch' && github.event.inputs.scope != 'full' "
+        '&& matrix.environment != \'prod\''
+    )
+    assert 'production-only reviewed subset' in refusal['run']
+
+    assert step_by_name(steps, 'Provision dashboards')['env']['MONITORING_SCOPE'] == (
+        "${{ github.event.inputs.scope || 'full' }}"
+    )
+    assert 'selection=(--scope "$MONITORING_SCOPE")' in step_by_name(steps, 'Provision dashboards')['run']
+    assert (
+        'scope_args=(--scope "$MONITORING_SCOPE")'
+        in step_by_name(steps, 'Apply production alert definitions and check drift')['run']
+    )

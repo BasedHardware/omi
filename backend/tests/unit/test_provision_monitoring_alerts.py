@@ -783,3 +783,16 @@ def test_scoped_apply_still_rejects_mixed_provenance_in_a_group_it_can_write(pro
         provisioner.reconcile(api, {'example': {**rule(), 'title': 'new'}}, backup=backup, scope='census')
     assert api.writes == []
     assert not backup.exists()
+
+
+@pytest.mark.parametrize('mode', [['--lint'], ['--soniox-alert-only', '--lint']])
+def test_offline_lint_resolves_scopes_against_the_full_export(provisioner, monkeypatch, mode):
+    """The Soniox dispatch lints a narrowed rule set; scopes still resolve fully."""
+    monkeypatch.setattr(sys, 'argv', ['provision_monitoring_alerts.py', *mode])
+    assert provisioner.main() == 0
+
+
+def test_probe_datasources_cannot_be_narrowed_by_a_scope(provisioner, monkeypatch):
+    """A scoped probe would skip every canary and report a hollow pass."""
+    monkeypatch.setattr(sys, 'argv', ['provision_monitoring_alerts.py', '--probe-datasources', '--scope', 'census'])
+    assert provisioner.main() == 1

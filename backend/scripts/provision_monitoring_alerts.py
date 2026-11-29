@@ -6,10 +6,10 @@ notification timing. Runtime IDs and update timestamps are not configuration.
 
 ``--scope`` narrows a production dispatch to one reviewed subset from
 ``backend/charts/monitoring/provisioning-scopes.json``: only those UIDs are
-written and verified, out-of-scope live rules are reported as retained rather
-than drift, and the rollback backup holds only the definitions the scope
-touches. Everything else, including the default whole-export path, is
-unchanged.
+written and verified, and the rollback backup holds only the definitions the
+scope touches. Out-of-scope live rules are left out of the scoped drift check
+rather than reported as drift; the default whole-export path is unchanged and
+still reports every uncommitted live rule as retained.
 """
 
 from __future__ import annotations
@@ -819,16 +819,19 @@ def main() -> int:
             )
         ):
             raise ValueError('Soniox-only apply requires a full source SHA and GitHub run ID')
-        if args.probe_datasources and (args.lint or args.apply or args.backup_file):
+        if args.probe_datasources and (args.lint or args.apply or args.backup_file or args.scope is not None):
             raise ValueError('datasource probes are read-only and cannot be combined with other modes')
         if args.lint:
             # Offline: every scope must resolve against the real trees and the
-            # committed export, so a renamed source or stale UID fails CI.
-            for scope in monitoring_scope.load().values():
-                scoped_rules(rules, scope)
+            # full committed export, so a renamed source or stale UID fails CI.
+            # The Soniox-only mode still narrows `rules`, so validate scopes
+            # against the whole export rather than that dispatch's subset.
+            scopes = monitoring_scope.load()
+            for scope in scopes.values():
+                scoped_rules(all_rules, scope)
             print(
                 f'Validated {len(rules)} combined/split production alert definitions '
-                f'and {len(monitoring_scope.load())} monitoring scope(s)'
+                f'and {len(scopes)} monitoring scope(s)'
             )
             return 0
         if args.soniox_alert_only and args.apply:
@@ -849,7 +852,7 @@ def main() -> int:
         if args.redis_pilot_url is not None:
             differences = check_redis_pilot(api, rules, args.redis_pilot_url, tuple(args.redis_pilot_alias_host))
         elif args.probe_datasources:
-            differences = probe_datasources(api, desired)
+            differences = probe_datasources(api, rules)
         else:
             differences = reconcile(
                 api,
