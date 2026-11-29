@@ -15924,4 +15924,7 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'Copies of conversations you already have. They stay on this phone until the server confirms nothing is missing, then clear on their own.';
+
+  @override
+  String get cancelCheckMyOmi => 'Check My Omi';
 }

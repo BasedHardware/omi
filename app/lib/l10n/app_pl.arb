@@ -4828,5 +4828,6 @@
     "deviceCheckingCopiesCaption": "nagrane rozmowy",
     "deviceCatchUpAlsoChecking": "+ {duration} sprawdzane",
     "onTheWayCheckingTitle": "Sprawdzanie",
-    "onTheWayCheckingFootnote": "Kopie rozmów, które już masz. Pozostają na tym telefonie, dopóki serwer nie potwierdzi, że nic nie brakuje, a potem znikają same."
+    "onTheWayCheckingFootnote": "Kopie rozmów, które już masz. Pozostają na tym telefonie, dopóki serwer nie potwierdzi, że nic nie brakuje, a potem znikają same.",
+    "cancelCheckMyOmi": "Sprawdź moje Omi"
 }

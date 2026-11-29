@@ -15947,4 +15947,7 @@ class AppLocalizationsFi extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'Kopioita keskusteluista, jotka sinulla jo on. Ne säilyvät tällä puhelimella, kunnes palvelin vahvistaa, ettei mitään puutu, ja sitten poistuvat itsestään.';
+
+  @override
+  String get cancelCheckMyOmi => 'Tarkista Omini';
 }

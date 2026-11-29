@@ -12314,5 +12314,6 @@
     "deviceCheckingCopiesCaption": "снимљени разговори",
     "deviceCatchUpAlsoChecking": "+ {duration} у провери",
     "onTheWayCheckingTitle": "У провери",
-    "onTheWayCheckingFootnote": "Копије разговора које већ имаш. Остају на овом телефону док сервер не потврди да ништа не недостаје, а затим се саме обришу."
+    "onTheWayCheckingFootnote": "Копије разговора које већ имаш. Остају на овом телефону док сервер не потврди да ништа не недостаје, а затим се саме обришу.",
+    "cancelCheckMyOmi": "Провери мој Omi"
 }

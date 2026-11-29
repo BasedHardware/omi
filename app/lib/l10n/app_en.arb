@@ -19528,5 +19528,9 @@
     "onTheWayCheckingFootnote": "Copies of conversations you already have. They stay on this phone until the server confirms nothing is missing, then clear on their own.",
     "@onTheWayCheckingFootnote": {
         "description": "Explanation under the 'Being checked' section on the On the Way page. Reassuring, plain language."
+    },
+    "cancelCheckMyOmi": "Check My Omi",
+    "@cancelCheckMyOmi": {
+        "description": "Optional link on the cancel subscription feedback step (reasons: not using enough, audio quality). Opens the Omi device page."
     }
 }

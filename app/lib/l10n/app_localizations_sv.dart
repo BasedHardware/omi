@@ -15950,4 +15950,7 @@ class AppLocalizationsSv extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'Kopior av konversationer du redan har. De ligger kvar på den här telefonen tills servern bekräftar att inget saknas och rensas sedan automatiskt.';
+
+  @override
+  String get cancelCheckMyOmi => 'Kolla min Omi';
 }

@@ -15937,4 +15937,7 @@ class AppLocalizationsSk extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'Kópie konverzácií, ktoré už máte. Zostávajú v tomto telefóne, kým server nepotvrdí, že nič nechýba, a potom sa vymažú automaticky.';
+
+  @override
+  String get cancelCheckMyOmi => 'Skontrolovať môj Omi';
 }
