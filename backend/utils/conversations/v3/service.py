@@ -465,7 +465,7 @@ def size_error_document(error):
     return match.group(1) if match else None
 
 
-def _size_quarantine(reason, pending_limit, page, commit, oversized):
+def _size_quarantine(reason, pending_limit, page, commit, oversized, staged=False):
     """The pending recordings a one-seed pass's rejected commit pins to its seed (SCA-2918), or ().
 
     A one-seed park otherwise re-seeds the same oldest recording every backoff and freezes the owner's
@@ -476,7 +476,9 @@ def _size_quarantine(reason, pending_limit, page, commit, oversized):
     quarantining seeds would only walk healthy ones into the same rejection. The set is the seed plus the
     pending sources the commit writes for the seed's rows: they would be seeded into the same rejection.
     Recordings only loaded alongside (time siblings of unrelated rows) are not set aside. ``commit`` is the
-    (recordings, existing rows, planned rows) of the rejected commit.
+    (recordings, existing rows, planned rows) of the rejected commit. ``staged``: the commit's own staged guard
+    refused the row the seed's claims feed (``guard_staged``); that is positive attribution even when the row is the
+    lease's open window, which ``store.load`` then leaves out while all its sources are held.
     """
     if reason != 'document_too_large' or pending_limit != 1 or page is None or not size_quarantine_enabled():
         return ()
@@ -485,9 +487,9 @@ def _size_quarantine(reason, pending_limit, page, commit, oversized):
     recordings, existing, planned = commit
     (seed,) = page.pending_ids
     reached = _reached(page.independent, recordings, existing, planned, page.neighbours)
-    if seed not in recordings or oversized in reached:
+    rows = {c.get('conversation_id') for c in (recordings.get(seed) or {}).get('claims') or [] if isinstance(c, dict)}
+    if seed not in recordings or (oversized in reached and not (staged and oversized in rows)):
         return ()
-    rows = {c.get('conversation_id') for c in recordings[seed].get('claims') or [] if isinstance(c, dict)}
     rows |= {row['id'] for row in planned if seed in (row.get('v3_recording_ids') or ())}
     rows.discard(None)
     fed = {rid for row in planned if row['id'] in rows for rid in row.get('v3_recording_ids') or ()}
@@ -505,7 +507,8 @@ def _size_quarantine(reason, pending_limit, page, commit, oversized):
 def _quarantine_park(error, pending_limit, page):
     """record_blocked's quarantine argument for a blocked pass: empty unless its rejection is attributable."""
     commit = error.size_commit if isinstance(error, Conflict) else None
-    found = _size_quarantine(str(error), pending_limit, page, commit, size_error_document(error.__cause__))
+    staged = getattr(error.__cause__, 'conversation_id', None) is not None
+    found = _size_quarantine(str(error), pending_limit, page, commit, size_error_document(error.__cause__), staged)
     return {'quarantine': found} if found else {}
 
 
@@ -881,18 +884,33 @@ async def _plan_projection(
                 # Any row that stores intact appends as main.
                 held, late = locked_append.split(window, prior)
                 if late and await run_blocking(db_executor, locked_append.overflows, uid, row, prior):
-                    windows.extend(locked_append.continuations(window, late))
-                    if not held:
+                    # New turns inside the row's own claimed audio stay on it when that still fits: only the row
+                    # can play them. Only the rest moves.
+                    inside, rest = locked_append.claimed(late, recordings, prior['id'])
+                    kept, moved = window, late
+                    for keep, moved in ((held + inside, rest), (held, late)) if inside else ((held, late),):
+                        ids = {id(line) for line in keep}
+                        kept = {**window, 'lines': [line for line in window['lines'] if id(line) in ids]}
+                        row = (
+                            planner.build(
+                                uid,
+                                kept,
+                                recordings,
+                                current_window,
+                                allocated=allocated,
+                                manual_end_home_visible=manual_end_home_visible_enabled(),
+                            )
+                            if keep
+                            else None
+                        )
+                        if moved is late or not await run_blocking(
+                            db_executor, locked_append.overflows, uid, row, prior
+                        ):
+                            break
+                    windows.extend(locked_append.continuations(window, moved))
+                    if row is None:
                         continue  # unwritten, the stored row and its claims stay exactly as they are
-                    window = {**window, 'lines': held}
-                    row = planner.build(
-                        uid,
-                        window,
-                        recordings,
-                        current_window,
-                        allocated=allocated,
-                        manual_end_home_visible=manual_end_home_visible_enabled(),
-                    )
+                    window = kept
             if owner_cuts and row.get('manual_end') and not row.get(planner.CUT_FIELD):
                 # Experiment end_open_conversation: remember the End that closed this conversation, so
                 # speech recorded before it that lands later still belongs here (planner.Ownership).

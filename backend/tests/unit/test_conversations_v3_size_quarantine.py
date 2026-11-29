@@ -361,7 +361,7 @@ def owner(monkeypatch):
     strict.rows = Rows(rows)
     passes, wakes = [], []
     # The document Firestore rejects for size, and whether its error names it (as the real one does).
-    state = SimpleNamespace(oversized='da', named=True)
+    state = SimpleNamespace(oversized='da', named=True, staged=False)
 
     async def blocking(pool, fn, *args, **kwargs):
         return fn(*args, **kwargs)
@@ -375,9 +375,12 @@ def owner(monkeypatch):
             text = f"Document '{path}' cannot be written because its size (1,048,611 bytes) exceeds the maximum allowed size"
             conflict = Conflict('document_too_large')
             conflict.size_commit = (recordings, existing, planned)  # As the real _commit attaches it.
-            raise conflict from InvalidArgument(
+            cause = InvalidArgument(
                 text if state.named else 'The value of property "transcript_segments" is longer than 1048487 bytes'
             )
+            if state.staged:  # The commit's own guard refused the staged row and names it (row codec).
+                cause.conversation_id = state.oversized
+            raise conflict from cause
         for rid in recordings:
             rows[C + rid]['v3_pending'] = False
         # The final batch's lease update (commit_projection) clears the park.
@@ -615,6 +618,23 @@ async def test_an_independently_loaded_open_window_is_never_charged_to_the_seed(
     if expected is None:
         # The usual park: the owner backs off instead of walking healthy seeds into the same rejection.
         assert store.backoff_state('u')[0] is not None
+
+
+@pytest.mark.asyncio
+async def test_a_rejected_open_card_quarantines_its_own_seeds_and_the_next_recording_commits(owner):
+    """Round-14 review: the guard refuses the live open window's own card (``open_id``). The rejection is charged to
+    the seeds whose claims feed that card, the card stays out of the next pass, and the healthy seed commits."""
+    rows = owner.rows
+    rows[LEASE]['open_id'] = 'da'
+    owner.state.staged = True
+    before = {cid: deepcopy(rows[C + cid]) for cid in ('a', 'b', 'da')}
+    assert await service.reconcile('u') == 'blocked'
+    assert 'da' in owner.passes[0][1]
+    assert rows[LEASE][store.SIZE_QUARANTINE_FIELD] == ['a', 'b']
+    assert await service.reconcile('u') == 'committed'
+    assert owner.passes[1] == (['c'], ['dc'])
+    assert all(rows[C + cid] == row for cid, row in before.items())
+    assert len(owner.passes) == 2
 
 
 def test_a_new_quarantine_reports_a_degraded_fallback_once(lease, monkeypatch):

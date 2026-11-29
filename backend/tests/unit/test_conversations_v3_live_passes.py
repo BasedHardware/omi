@@ -1373,6 +1373,53 @@ async def test_late_speech_into_a_locked_card(strict, monkeypatch, case):
         assert await run(strict, monkeypatch, last + timedelta(minutes=40)) == 'blocked'
 
 
+@pytest.mark.asyncio
+async def test_late_turn_inside_a_locked_cards_audio_stays_playable(strict, monkeypatch):
+    """Round-14 review, at a tenth: an overflowing late append whose new turns include a distinct 0.7 s turn inside
+    the locked card's own claimed audio. That turn stays on the card (only the card can play it), only the other
+    recording's speech moves, and every row's playback pieces cover every transcript turn it serves."""
+    from tests.unit.test_conversations_v3_engine import dinner_segments
+
+    size_check = scaled_budgets(monkeypatch)
+    size_guard(monkeypatch, factor=10)
+    first = dinner_segments(lines=70, minutes=30)
+    last = T0 + timedelta(seconds=first[-1]['end'])
+    put_recording(strict, first, status='completed', landed=last)
+    strict.rows[path('r')]['audio_files'] = [{'id': 'fr', 'started_at': T0, 'duration': first[-1]['end'] + 1}]
+    assert await run(strict, monkeypatch, last + timedelta(minutes=10)) == 'committed'
+    (card,) = derived(strict)
+    strict.rows[path(card['id'])].update({service.planner.CUT_FIELD: last + timedelta(seconds=280), 'manual_end': True})
+    stored = [(s['id'], s['text']) for s in decoded(strict.rows[path(card['id'])])]
+    turn = {**first[34], 'id': 'inside', 'text': 'A distinct short turn.', 'start': first[34]['end'] + 0.5}
+    turn['end'] = turn['start'] + 0.7
+    put_recording(strict, sorted([*first, turn], key=lambda s: s['start']), status='completed', landed=last)
+    lines, row = late_recording('late0', last + timedelta(seconds=1), 60, 120, seed=0)
+    strict.rows[path('late0')] = {
+        **row,
+        'audio_files': [{'id': 'fl', 'started_at': row['started_at'], 'duration': 300}],
+    }
+    assert await run(strict, monkeypatch, last + timedelta(minutes=30)) == 'committed'
+    rows = derived(strict)
+    kept = next(r for r in rows if r['id'] == card['id'])
+    assert sorted((s['id'], s['text']) for s in decoded(kept)) == sorted([*stored, ('inside', turn['text'])])
+    others = [r for r in rows if r['id'] != card['id']]
+    assert others and sorted(s['id'] for r in others for s in decoded(r)) == sorted(s['id'] for s in lines)
+    origins = {'r': T0, 'late0': row['started_at']}
+    for each in rows:
+        pieces = [
+            (
+                origins[p['recording_id']] + timedelta(seconds=p['start']),
+                origins[p['recording_id']] + timedelta(seconds=p['end']),
+            )
+            for p in each['recording_pieces']
+        ]
+        for segment in decoded(each):
+            start = each['started_at'] + timedelta(seconds=segment['start'])
+            end = each['started_at'] + timedelta(seconds=segment['end'])
+            assert any(a <= start and end <= b for a, b in pieces), (each['id'], segment['id'])
+    assert size_check
+
+
 def entropy_lines(prefix, count, words, seed, step=10.0):
     rng = random.Random(seed)
     return [

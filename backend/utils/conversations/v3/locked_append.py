@@ -1,9 +1,9 @@
 """Late speech into a locked row: only when the grown row could not be stored intact does new speech move.
 
 A locked row appends late speech as on main whenever the grown row stores intact (``size_check.prepare``). Past a
-hard limit, or losing a speaker placement to the storage's caps, the row keeps exactly what it published and only
-the speech main's own append dedupe calls new goes to continuations, cut by main's budget and the evidence budget,
-untitled. A probe whose codec keeps failing leaves main's normal path.
+hard limit, or losing a speaker placement to the storage's caps, the row keeps what it published plus any new turn
+inside its own claimed audio while that fits (only it can play them); the rest of the speech main's own append
+dedupe calls new goes to continuations, cut by main's budget and the evidence budget, untitled. A probe whose codec keeps failing leaves main's normal path.
 """
 
 import logging
@@ -30,6 +30,19 @@ def split(window, prior):
         }
         (held if present(segment) else late).append(line)
     return held, late
+
+
+def claimed(late, recordings, row_id):
+    """(new lines whose audio lies inside ``row_id``'s claims on their recording, the rest)."""
+    inside, rest = [], []
+    for line in late:
+        spans = [
+            (c['start'], c['end'])
+            for c in (recordings.get(line['conversation_id']) or {}).get('claims') or []
+            if c['conversation_id'] == row_id
+        ]
+        (inside if any(a <= line['start'] and line['end'] <= b for a, b in spans) else rest).append(line)
+    return inside, rest
 
 
 def overflows(uid, row, prior):
