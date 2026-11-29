@@ -166,8 +166,11 @@ def _timing_unit(record: dict[str, Any]) -> dict[str, Any] | None:
     return marker
 
 
-def protect_segments(segments: list[Any], uid: str) -> None:
-    """Remove plaintext first; any optional encryption failure drops the evidence."""
+def protect_segments(segments: list[Any], uid: str, *, report: bool = True) -> None:
+    """Remove plaintext first; any optional encryption failure drops the evidence.
+
+    ``report=False`` is for size probes that encode a copy and never store it: no fallback telemetry.
+    """
     pending: list[tuple[dict[str, Any], dict[str, Any] | None, Any]] = []
     now = time.time()
     for segment in segments:
@@ -211,7 +214,8 @@ def protect_segments(segments: list[Any], uid: str) -> None:
         for segment, value in encrypted:
             segment[FIELD] = value
     except Exception:
-        _unavailable('evidence_dropped')
+        if report:
+            _unavailable('evidence_dropped')
         _protect_timing_markers(pending, uid)
 
 

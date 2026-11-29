@@ -9,6 +9,7 @@ import zlib
 
 import pytest
 
+from database import conversations as conversations_db
 from utils.conversations.v3 import outline, planner
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
 
@@ -809,6 +810,112 @@ def test_transcript_size_cap_replans_failed_projection(monkeypatch, cohesion):
     for row in recovered:
         compressed = zlib.compress(json.dumps(row['transcript_segments']).encode())
         assert len(base64.b64encode(bytes(28) + compressed.hex().encode())) < planner.TRANSCRIPT_BUDGET
+
+
+FIELD_LIMIT = 1048487  # Firestore's per-property limit
+
+
+def stored_field_bytes(row, level):
+    """Length of ``transcript_segments`` as the real derived-row writer stores it inline."""
+    encoded = conversations_db._prepare_conversation_for_write(  # pyright: ignore[reportPrivateUsage]
+        {'id': row['id'], 'transcript_segments': deepcopy(row['transcript_segments'])}, 'u', level, allow_offload=False
+    )
+    return len(encoded['transcript_segments'])
+
+
+def dinner_segments(lines=702, minutes=65):
+    """Normal speech with production-shaped segment metadata (provider stamps, scopes, ids, translations)."""
+    rng = random.Random(4971)
+    vocabulary = [
+        ''.join(rng.choice('abcdefghijklmnopqrstuvwxyz') for _ in range(rng.randint(2, 9))) for _ in range(2500)
+    ]
+    step = minutes * 60 / lines
+    job, session = f'{rng.getrandbits(128):032x}', f'{rng.getrandbits(64):016x}'
+    segments = []
+    for i in range(lines):
+        speaker = rng.randint(0, 3)
+        text = ' '.join(rng.choice(vocabulary) for _ in range(rng.randint(6, 21))).capitalize() + '.'
+        segment = {
+            'id': f'{rng.getrandbits(128):032x}',
+            'text': text,
+            'speaker': f'SPEAKER_{speaker:02d}',
+            'speaker_id': speaker,
+            'is_user': speaker == 0,
+            'person_id': f'{rng.getrandbits(96):024x}' if speaker else None,
+            'start': round(i * step, 3),
+            'end': round(i * step + step * 0.9, 3),
+            'stt_provider': 'soniox',
+            'speaker_id_scope': f'final:batch:{job}:{i // 40:04d}:{"diarization-v2"}:{session}',
+            'provider_speaker': {
+                'provider': 'soniox',
+                'id': speaker,
+                'scope': f'final:batch:{job}:{i // 40}',
+                'timing_store': 'batch',
+            },
+        }
+        if i % 3 == 0:
+            segment['translations'] = [{'lang': 'es', 'text': ' '.join(rng.choice(vocabulary) for _ in range(12))}]
+        segments.append(segment)
+    return segments
+
+
+@pytest.mark.parametrize('cohesion', [False, True])
+def test_normal_long_speech_is_not_cut_by_the_size_cap(monkeypatch, cohesion):
+    """A 65-minute, 702-line conversation is about a third of the field limit once encoded; it stays whole."""
+    segments = dinner_segments()
+    # The old per-line estimate (3 * (json + 64)) put this past the budget near line 400.
+    assert (
+        sum(3 * (len(json.dumps({**s, 'start': 0.0, 'end': 0.0})) + 64) for s in segments) > planner.TRANSCRIPT_BUDGET
+    )
+    source = recording(segments=segments)
+    groups = outline.stretches([source], NOW + timedelta(hours=2))
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
+    (window,) = planner.windows(groups, [[entry()]], cohesion=cohesion)
+    assert len(window['lines']) == len(segments)
+    row = planner.build('u', window, {'r': source})
+    for level in ('standard', 'enhanced'):
+        assert stored_field_bytes(row, level) < FIELD_LIMIT // 2
+
+
+def test_size_cap_measures_the_writer_encoding():
+    """The measure is the writer's enhanced field (sidecars included), so it bounds both protection levels."""
+    source = recording(segments=dinner_segments(lines=200, minutes=20))
+    (window,) = planner.windows(outline.stretches([source], NOW + timedelta(hours=1)), [[entry()]])
+    row = planner.build('u', window, {'r': source})
+    measured = planner._encoded_transcript_bytes(window['lines'])  # pyright: ignore[reportPrivateUsage]
+    # Random nonces inside the sidecars move the compressed length by a few bytes.
+    assert abs(stored_field_bytes(row, 'enhanced') - measured) <= measured // 200
+    assert stored_field_bytes(row, 'standard') < measured // 2
+
+
+@pytest.mark.parametrize('level', ['standard', 'enhanced'])
+@pytest.mark.parametrize('cohesion', [False, True])
+def test_oversized_speech_splits_before_the_stored_field_passes_the_limit(monkeypatch, level, cohesion, caplog):
+    rng = random.Random(2918)
+    segments = dinner_segments(lines=300, minutes=60)
+    for segment in segments:
+        segment['text'] = ' '.join(base64.b64encode(rng.randbytes(21)).decode() for _ in range(120))
+    source = recording(segments=segments, data_protection_level=level)
+    groups = outline.stretches([source], NOW + timedelta(hours=2))
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'off')
+    (whole,) = planner.windows(groups, [[entry()]], cohesion=cohesion)
+    assert stored_field_bytes(planner.build('u', whole, {'r': source}), 'enhanced') > FIELD_LIMIT
+
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
+    with caplog.at_level('INFO', logger=planner.logger.name):
+        planned = planner.windows(groups, [[entry()]], cohesion=cohesion)
+    assert 'event=v3_transcript_size_cap_split' in caplog.text
+    assert len(planned) > 1
+    rows = [planner.build('u', window, {'r': source}) for window in planned]
+    assert [s['id'] for row in rows for s in row['transcript_segments']] == [s['id'] for s in segments]
+    for row in rows:
+        assert row['data_protection_level'] == level
+        assert stored_field_bytes(row, level) < FIELD_LIMIT
+    # Each cut keeps the longest prefix that fits, not a conservative fraction of it.
+    for window in planned[:-1]:
+        assert (
+            planner._encoded_transcript_bytes(window['lines']) > planner.TRANSCRIPT_BUDGET * 0.95
+        )  # pyright: ignore[reportPrivateUsage]
 
 
 def test_finish_stamp_follows_the_cut_to_its_card_once():
