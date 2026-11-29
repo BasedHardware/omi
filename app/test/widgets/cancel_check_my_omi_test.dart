@@ -18,6 +18,7 @@ import 'package:omi/utils/platform/platform_manager.dart';
 
 import '../helpers/sfpro_font_fixtures.dart';
 import '../spine/c7_registry_test.dart' show RecordingAdapter;
+import '../support/surface_render.dart';
 
 // Check My Omi on the cancel feedback step: only for the two reasons a device check can fix and only
 // with a connected or remembered Omi; opens the device page, comes back with the typed text, and never
@@ -288,11 +289,14 @@ void main() {
       final field = find.byType(TextField);
       await tester.ensureVisible(field);
       await tester.pumpAndSettle();
+      final shot = 'feedback-keyboard-${c.size.width.toInt()}x${c.size.height.toInt()}-${c.locale}';
+      await writeSurfaceRender(tester, '$shot-field');
       final fieldRect = tester.getRect(field);
       expect(fieldRect.top, lessThan(visibleBottom - 40), reason: 'field not visible above the keyboard');
       expect(fieldRect.bottom, greaterThan(kToolbarHeight + 20 + 40), reason: 'field scrolled under the app bar');
 
-      for (final label in [l10n.continueButton, l10n.skipForNow, l10n.cancelCheckMyOmi]) {
+      // Skip last: it ends the scroll, so the render after the loop shows Continue and Skip together.
+      for (final label in [l10n.cancelCheckMyOmi, l10n.continueButton, l10n.skipForNow]) {
         final button = _button(label);
         await tester.ensureVisible(button);
         await tester.pumpAndSettle();
@@ -303,6 +307,7 @@ void main() {
       }
       final skip = find.descendant(of: find.byType(OmiButton), matching: find.text(l10n.skipForNow));
       expect(tester.renderObject<RenderParagraph>(skip).didExceedMaxLines, isFalse);
+      await writeSurfaceRender(tester, '$shot-actions');
 
       await tester.ensureVisible(_button(l10n.skipForNow));
       await tester.pumpAndSettle();
