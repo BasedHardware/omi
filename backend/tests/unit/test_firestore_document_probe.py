@@ -731,6 +731,33 @@ def test_call_site_skips_plumbing_frames(monkeypatch):
         probe._known_callers.update(saved)
 
 
+def test_call_site_keeps_store_label_when_only_a_lambda_callback_names_the_read(monkeypatch):
+    """``run_blocking(executor, store.run, lambda tx: tx.get(...))`` has no product frame."""
+    import database.firestore_document_probe as probe
+
+    class _Frame:
+        def __init__(self, module, name, back):
+            self.f_globals = {'__name__': module}
+            self.f_code = type('Code', (), {'co_name': name})()
+            self.f_back = back
+
+    threaded = _Frame('threading', 'run', None)
+    pooled = _Frame('concurrent.futures.thread', '_worker', threaded)
+    run = _Frame('database.batch_pipeline_store', 'run', pooled)
+    committed = _Frame('database.batch_pipeline_store', '_run_committed', run)
+    anonymous = _Frame('utils.batch_pipeline.pump', '<lambda>', committed)
+    get = _Frame('database.batch_pipeline_store', 'get', anonymous)
+    google = _Frame('google.cloud.firestore_v1.document', 'get', get)
+    probe_frame = _Frame(probe.__name__, '_wrap_lookup_get', google)
+    monkeypatch.setattr(probe, '_getframe', lambda depth: probe_frame)
+    saved = set(probe._known_callers)
+    try:
+        assert probe.call_site() == 'database.batch_pipeline_store:get'
+    finally:
+        probe._known_callers.clear()
+        probe._known_callers.update(saved)
+
+
 def test_transaction_attempt_counter_counts_fresh_retry_under_product_caller():
     from types import SimpleNamespace
 

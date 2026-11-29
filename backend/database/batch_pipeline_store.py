@@ -406,15 +406,21 @@ class FirestoreStore:
         return result
 
     def _run_committed(self, client, commit, last_view, *, before_attempt=None):
+        from database.firestore_document_probe import observe_transaction_attempt
+
+        def _observed_commit(transaction):
+            with observe_transaction_attempt():
+                return commit(transaction)
+
         if not contention_retry_enabled():
-            return commit(transaction_with_safe_rollback(prepare_transaction(client, before_attempt)))
+            return _observed_commit(transaction_with_safe_rollback(prepare_transaction(client, before_attempt)))
         # The outer budget owns fresh transaction IDs and all retries. The
         # SDK's same-ID commit loop would multiply the contention window.
         operation = current_operation()
         try:
             return run_with_transaction_contention_retry(
                 lambda: prepare_transaction(client, before_attempt, max_attempts=1),
-                commit,
+                _observed_commit,
                 operation_name=operation,
             )
         except FirestoreContentionExhausted as error:

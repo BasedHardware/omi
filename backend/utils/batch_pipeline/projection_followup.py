@@ -369,6 +369,8 @@ class ProjectionFollowups:
         # so they never jump discovered work and never keep discovery from running.
         for segment in tail:
             self.forget_page(segment)  # Owed recovery work always probes completion.
+            if segment in self.pending:
+                self.pending_sources[segment] = 'owed'
             if segment in self.owed:
                 continue
             if len(self.owed) < MAX_OWED:

@@ -199,6 +199,7 @@ _PLUMBING_FRAMES = frozenset(
         ('database.batch_pipeline_store', 'get_existing'),
         ('database.batch_pipeline_store', 'run'),
         ('database.batch_pipeline_store', '_run_committed'),
+        ('database.batch_pipeline_store', '_observed_commit'),
         ('database.batch_pipeline_store', 'commit'),
     }
 )
@@ -585,12 +586,18 @@ def call_site(
         if privacy_caller is not None:
             return bound_caller(privacy_caller)
         frame = _getframe(1)
+        # A store wrapper names the read only when no product frame sits above
+        # it, e.g. an executor running ``store.run`` with a lambda callback.
+        wrapper = None
         while frame is not None:
             module = frame.f_globals.get('__name__') or ''
             name = frame.f_code.co_name
+            if (module, name) in _PLUMBING_FRAMES:
+                wrapper = wrapper or f'{module}:{name}'
+                frame = frame.f_back
+                continue
             if (
                 _is_plumbing_module(module)
-                or (module, name) in _PLUMBING_FRAMES
                 or not name
                 or name.startswith('<')
                 or (skip_frame is not None and skip_frame(module, name))
@@ -598,6 +605,8 @@ def call_site(
                 frame = frame.f_back
                 continue
             return bound_caller(f'{module}:{name}', extra_overflow=extra_overflow)
+        if wrapper is not None:
+            return bound_caller(wrapper, extra_overflow=extra_overflow)
     except Exception:
         return _OTHER
     finally:
