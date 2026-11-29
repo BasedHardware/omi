@@ -423,3 +423,20 @@ def test_a_two_hour_copy_beside_two_hours_of_live_stays_fast():
     assert time.process_time() - began < 0.8
     # Eight repeated words, then two new ones (under MIN_KEPT_WORDS): every copy line is hidden.
     assert all(line.get(sync_repeats.HIDDEN) for line in kept)
+
+
+def test_another_recordings_line_in_between_does_not_break_a_copy_stream():
+    """Codex review: a second sync recording overlapping the first must not split the first one's copy."""
+    rows = (
+        live((0.0, 4.0, 'Please call Alice tomorrow. We need her approval.')),
+        copy(
+            (0.1, 2.1, 'Please call Alice tomorrow.'),
+            (2.1, 4.1, 'We need her approval.'),
+            (7.0, 11.0, 'Please call Alice tomorrow. We need her approval.'),
+        ),
+        rec('other', seg(1.0, 1.5, 'Hmm okay.', 'sync:wal-2')),
+    )
+    assert [text for rid, text in shown(*rows) if rid == 'copy'] == [
+        'Please call Alice tomorrow. We need her approval.'
+    ]
+    assert [line['start'] for line in projected_lines(*rows) if line['conversation_id'] == 'copy' and not line.get(sync_repeats.HIDDEN)] == [T0 + timedelta(seconds=7.0)]  # fmt: skip
