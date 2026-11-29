@@ -6429,12 +6429,6 @@ abstract class AppLocalizations {
   /// **'Record audio conversations'**
   String get recordAudioConversations;
 
-  /// No description provided for @microphoneAccessDescription.
-  ///
-  /// In en, this message translates to:
-  /// **'Omi needs microphone access to record your conversations and provide transcriptions.'**
-  String get microphoneAccessDescription;
-
   /// No description provided for @screenRecording.
   ///
   /// In en, this message translates to:
@@ -6914,12 +6908,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Reconnecting…'**
   String get reconnecting;
-
-  /// Status when recording is paused
-  ///
-  /// In en, this message translates to:
-  /// **'Recording Paused'**
-  String get recordingPaused;
 
   /// Status when recording is active
   ///
@@ -13119,12 +13107,6 @@ abstract class AppLocalizations {
   /// **'Search transcript or summary'**
   String get searchTranscriptOrSummary;
 
-  /// Default title for a new goal in the goal tracker widget
-  ///
-  /// In en, this message translates to:
-  /// **'My goal'**
-  String get myGoal;
-
   /// Error message shown when a deep-linked app cannot be found
   ///
   /// In en, this message translates to:
@@ -18399,18 +18381,6 @@ abstract class AppLocalizations {
   /// **'Memory graph'**
   String get memoryGraph;
 
-  /// No description provided for @guidedVoiceExperience.
-  ///
-  /// In en, this message translates to:
-  /// **'{part, select, unavailable{Voice transcription is unavailable right now. Type your answer instead.} type{Type Your Answer Instead} typing{Your answer} heard{Here\'s what I heard} transcribing{Got it, transcribing…} confirm{Use This Answer} answer{Save Answer} retry{Try Speaking Again} title{Here\'s what I\'ll remember} question{What should I focus on this week?} fallback{I’ll use these to help you.} thinking{Thinking about your answers…} failed{We couldn\'t transcribe that answer. You can type it instead or try speaking again.} engine{The microphone couldn\'t start. Try again or type your answer instead.} retryTranscription{Retry transcription} namePrompt{My name is ___, and I usually ___.} other{}}'**
-  String guidedVoiceExperience(String part);
-
-  /// Guided voice introduction copy. English source fallback pending translation review.
-  ///
-  /// In en, this message translates to:
-  /// **'{part, select, title{Let Omi get to know you} intro{Finish four short sentences out loud. This helps Omi recognize your voice and remember what matters to you. Share only what you want.} hint{Say the whole sentence and finish it in your own words.} name{My name is ___, and I spend most of my time ___.} work{Right now, I am working on ___.} enjoy{Outside of that, I really enjoy ___.} food{My favorite food is ___.} remember{Something I would like help remembering is ___.} day{A good day for me includes ___.} another{Try Another Prompt} start{Start Speaking} skipPrompt{Skip Question} captured{Voice sample captured} silence{Take your time. Speak toward your phone microphone.} audio{Audio detected} review{Here is what I heard} reviewHint{Uncheck anything you don\'t want saved.} saveVoice{Save Voice Profile} savingVoice{Saving your voice profile…} savedVoice{Voice profile saved} voiceLater{Set Up My Voice Later} keep{Save Selected Answers} without{Continue Without Saving Answers} savedMemories{Your memories are saved} short{We need a little more audio. Add one more sentence; your earlier answers are safe.} addSample{Add Another Sentence} uploadError{Your voice profile could not be saved. Retry with the same recording, or set it up later.} memoryError{Some answers could not be saved. Saved items are safe; retry to save the rest.} transcriptionError{We could not transcribe that answer. Try again, keep speaking, or skip this question.} noMemories{You can tell Omi more about yourself whenever you like.} voiceOnlyHint{You can skip any personal prompt and talk about something else.} goalPrompt{Right now my number one goal is to ___.} savedGoal{Your goal is saved} goalError{Your goal could not be saved. Retry to save the same goal without duplicating it. Any memories already saved are safe.} goalLong{Shorten your goal to 500 characters or fewer, then try again.} voiceUnavailable{Voice setup is temporarily unavailable. Saved answers are safe. Retry, or continue and set up your voice later.} saveFinish{Save and Finish} retryRemaining{Retry Remaining} saveHint{Saves your voice profile and checked answers.} savedAll{Your introduction is saved.} continueSaved{Continue With What Is Saved} reviewAnswers{Review Answers} originalGoal{Use Original Wording} savingAnswers{Saving your answers…} other{}}'**
-  String voiceIntroduction(String part);
-
   /// Stored voice readiness only; no guarantee of a queued learning job.
   ///
   /// In en, this message translates to:
@@ -20000,12 +19970,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Play clip'**
   String get speakerTagPromptPlayClip;
-
-  /// Progress indicator, e.g. 2 of 4
-  ///
-  /// In en, this message translates to:
-  /// **'{current} of {total}'**
-  String speakerTagPromptProgress(int current, int total);
 
   /// Label of an on/off switch to remember voices of people the user names
   ///
@@ -28148,6 +28112,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Skip this step'**
   String get deviceOnboardingSkipStep;
+
+  /// Toast after the reader finishes the Teach Omi your voice page (opened from Home or Settings): what they said is being turned into a conversation that will appear on the Home screen.
+  ///
+  /// In en, this message translates to:
+  /// **'Your notes are on their way to Home'**
+  String get voiceProfileNotesOnTheWay;
+
+  /// Notice on the Teach Omi your voice page (opened from Home or Settings) when the user already has a recording running, for example a meeting. The page does not start so that recording is not interrupted.
+  ///
+  /// In en, this message translates to:
+  /// **'Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice.'**
+  String get voiceProfileRecordingInProgress;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

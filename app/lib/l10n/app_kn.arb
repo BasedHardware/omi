@@ -3843,7 +3843,6 @@
     },
     "microphoneAccess": "ಮೈಕ್ರೋಫೋನ್ ಪ್ರವೇಶ",
     "recordAudioConversations": "ಆಡಿಯೋ ಸಂವಾದಗಳನ್ನು ರೆಕಾರ್ಡ್ ಮಾಡಿ",
-    "microphoneAccessDescription": "ನಿಮ್ಮ ಸಂವಾದಗಳನ್ನು ರೆಕಾರ್ಡ್ ಮಾಡಲು ಮತ್ತು ಪ್ರತಿಲೇಖನಗಳನ್ನು ಒದಗಿಸಲು Omi ಮೈಕ್ರೋಫೋನ್ ಪ್ರವೇಶ ಅಗತ್ಯವಿದೆ.",
     "screenRecording": "ಸ್ಕ್ರೀನ್ ರೆಕಾರ್ಡಿಂಗ್",
     "captureSystemAudioFromMeetings": "ಸಭೆಗಳಿಂದ ಸಿಸ್ಟಮ್ ಆಡಿಯೋ ಹಿಡಿಯಿರಿ",
     "screenRecordingDescription": "ನಿಮ್ಮ ಬ್ರೌಜರ್-ಆಧಾರಿತ ಸಭೆಗಳಿಂದ ಸಿಸ್ಟಮ್ ಆಡಿಯೋ ಹಿಡಿಯಲು Omi ಸ್ಕ್ರೀನ್ ರೆಕಾರ್ಡಿಂಗ್ ಅನುಮತಿ ಅಗತ್ಯವಿದೆ.",
@@ -3956,10 +3955,6 @@
     "reconnecting": "ಮರುಸಂಪರ್ಕ ಸಾಧನೆ…",
     "@reconnecting": {
         "description": "Status when reconnecting to audio"
-    },
-    "recordingPaused": "ರೆಕಾರ್ಡಿಂಗ್ ಸ್ಥಗಿತವಾಗಿದೆ",
-    "@recordingPaused": {
-        "description": "Status when recording is paused"
     },
     "recordingActive": "ರೆಕಾರ್ಡಿಂಗ್ ಸಕ್ರಿಯವಾಗಿದೆ",
     "@recordingActive": {
@@ -8587,10 +8582,6 @@
     "@searchTranscriptOrSummary": {
         "description": "Placeholder text for search field in conversation detail page"
     },
-    "myGoal": "ನನ್ನ ಗುರಿ",
-    "@myGoal": {
-        "description": "Default title for a new goal in the goal tracker widget"
-    },
     "appNotAvailable": "ಓಹೋ! ನೀವು ಹುಡುಕುತ್ತಿರುವ ಅ್ಯಪ್ ಲಭ್ಯವಿಲ್ಲ ಎನ್ನುವುದು ತೋರುತ್ತದೆ.",
     "@appNotAvailable": {
         "description": "Error message shown when a deep-linked app cannot be found"
@@ -10574,8 +10565,6 @@
     "moreOptions": "ಹೆಚ್ಚಿನ ಆಯ್ಕೆಗಳು",
     "filterByDate": "ದಿನಾಂಕದ ಪ್ರಕಾರ ಫಿಲ್ಟರ್ ಮಾಡಿ",
     "memoryGraph": "ಸ್ಮೃತಿ ಗ್ರಾಫ್",
-    "guidedVoiceExperience": "{part, select, unavailable{Voice transcription is unavailable right now. Type your answer instead.} type{Type Your Answer Instead} typing{Your answer} heard{Here's what I heard} transcribing{Got it, transcribing…} confirm{Use This Answer} answer{Save Answer} retry{Try Speaking Again} title{Here's what I'll remember} question{What should I focus on this week?} fallback{I’ll use these to help you.} thinking{Thinking about your answers…} failed{We couldn't transcribe that answer. You can type it instead or try speaking again.} engine{The microphone couldn't start. Try again or type your answer instead.} retryTranscription{Retry transcription} namePrompt{My name is ___, and I usually ___.} other{}}",
-    "voiceIntroduction": "{part, select, title{Let Omi get to know you} intro{Finish four short sentences out loud. This helps Omi recognize your voice and remember what matters to you. Share only what you want.} hint{Say the whole sentence and finish it in your own words.} name{My name is ___, and I spend most of my time ___.} work{Right now, I am working on ___.} enjoy{Outside of that, I really enjoy ___.} food{My favorite food is ___.} remember{Something I would like help remembering is ___.} day{A good day for me includes ___.} another{Try Another Prompt} start{Start Speaking} skipPrompt{Skip Question} captured{Voice sample captured} silence{Take your time. Speak toward your phone microphone.} audio{Audio detected} review{Here is what I heard} reviewHint{Uncheck anything you don't want saved.} saveVoice{Save Voice Profile} savingVoice{Saving your voice profile…} savedVoice{Voice profile saved} voiceLater{Set Up My Voice Later} keep{Save Selected Answers} without{Continue Without Saving Answers} savedMemories{Your memories are saved} short{We need a little more audio. Add one more sentence; your earlier answers are safe.} addSample{Add Another Sentence} uploadError{Your voice profile could not be saved. Retry with the same recording, or set it up later.} memoryError{Some answers could not be saved. Saved items are safe; retry to save the rest.} transcriptionError{We could not transcribe that answer. Try again, keep speaking, or skip this question.} noMemories{You can tell Omi more about yourself whenever you like.} voiceOnlyHint{You can skip any personal prompt and talk about something else.} goalPrompt{Right now my number one goal is to ___.} savedGoal{Your goal is saved} goalError{Your goal could not be saved. Retry to save the same goal without duplicating it. Any memories already saved are safe.} goalLong{Shorten your goal to 500 characters or fewer, then try again.} voiceUnavailable{Voice setup is temporarily unavailable. Saved answers are safe. Retry, or continue and set up your voice later.} saveFinish{Save and Finish} retryRemaining{Retry Remaining} saveHint{Saves your voice profile and checked answers.} savedAll{Your introduction is saved.} continueSaved{Continue With What Is Saved} reviewAnswers{Review Answers} originalGoal{Use Original Wording} savingAnswers{Saving your answers…} other{}}",
     "voiceRecognitionStatus": "{status, select, ready{ಧ್ವನಿ ಗುರುತಿಸುವಿಕೆಗೆ ಸಿದ್ಧವಾಗಿದೆ} saved_sample_awaiting_embedding{ಮಾದರಿ ಉಳಿಸಲಾಗಿದೆ; ಧ್ವನಿ ಸಂಸ್ಕರಣೆ ಇನ್ನೂ ಅಗತ್ಯವಿದೆ} not_learned{ಧ್ವನಿಯನ್ನು ಕಲಿತಿಲ್ಲ} other{ಧ್ವನಿಯ ಸ್ಥಿತಿ ತಿಳಿದಿಲ್ಲ}}",
     "tagSpeakerIncludingLaterSpeech": "ಈ ಮಾತುಗಾರನ ನಂತರದ ಮಾತನ್ನು ಕೂಡ ಟ್ಯಾಗ್ ಮಾಡಿ",
     "updateSummaryWithNewNames": "ಹೊಸ ಹೆಸರುಗಳೊಂದಿಗೆ ಸಾರಾಂಶವನ್ನು ನವೀಕರಿಸಿ",
@@ -10851,7 +10840,6 @@
     "speakerTagPromptDontKnow": "ನನಗೆ ಪರಿಚಯವಿಲ್ಲದವರು",
     "speakerTagPromptNotSure": "ಖಚಿತವಿಲ್ಲ",
     "speakerTagPromptPlayClip": "ಕ್ಲಿಪ್ ಪ್ಲೇ ಮಾಡಿ",
-    "speakerTagPromptProgress": "{current}/{total}",
     "speakerTagPromptSaveVoicesTitle": "ನೀವು ಹೆಸರಿಸುವ ಜನರ ಧ್ವನಿಗಳನ್ನು ನೆನಪಿಡಿ",
     "speakerTagPromptSaveVoicesBody": "ಮುಂದಿನ ಬಾರಿ ಗುರುತಿಸಲು Omi ಒಂದು ಚಿಕ್ಕ ಧ್ವನಿ ಮಾದರಿಯನ್ನು ಇಟ್ಟುಕೊಳ್ಳುತ್ತದೆ. ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ ಯಾವಾಗ ಬೇಕಾದರೂ ಇದನ್ನು ಬದಲಾಯಿಸಬಹುದು.",
     "speakerTagPromptThanks": "ಧನ್ಯವಾದಗಳು! Omi ಧ್ವನಿಗಳನ್ನು ಇನ್ನಷ್ಟು ಚೆನ್ನಾಗಿ ಗುರುತಿಸುತ್ತದೆ.",
@@ -12347,5 +12335,7 @@
     "pairingConnectFailed": "Couldn't connect. Keep your device close and turned on, then try again.",
     "pairingPickerUnavailable": "The pairing window couldn't open. Try again in a moment.",
     "pairingSetupFailed": "Setup didn't finish. Keep your device close to your phone and try again.",
-    "deviceOnboardingSkipStep": "Skip this step"
+    "deviceOnboardingSkipStep": "Skip this step",
+    "voiceProfileNotesOnTheWay": "Your notes are on their way to Home",
+    "voiceProfileRecordingInProgress": "Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice."
 }

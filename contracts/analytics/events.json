@@ -4439,7 +4439,7 @@
     {
       "id": "guidedIntroPayoffShown",
       "wire_name": "Guided Intro Payoff Shown",
-      "status": "active",
+      "status": "deprecated",
       "replaced_by": null,
       "phase": "point",
       "intent": null,
@@ -4469,7 +4469,7 @@
     {
       "id": "guidedIntroPayoffContinued",
       "wire_name": "Guided Intro Payoff Continued",
-      "status": "active",
+      "status": "deprecated",
       "replaced_by": null,
       "phase": "point",
       "intent": null,

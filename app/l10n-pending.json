@@ -214,6 +214,16 @@
       "key": "deviceOnboardingSkipStep",
       "en": "Skip this step",
       "description": "Small button on a step of the device tutorial (ask Omi a question) that moves on without completing the step, e.g. when no reply comes."
+    },
+    {
+      "key": "voiceProfileNotesOnTheWay",
+      "en": "Your notes are on their way to Home",
+      "description": "Toast after the reader finishes the Teach Omi your voice page (opened from Home or Settings): what they said is being turned into a conversation that will appear on the Home screen."
+    },
+    {
+      "key": "voiceProfileRecordingInProgress",
+      "en": "Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice.",
+      "description": "Notice on the Teach Omi your voice page (opened from Home or Settings) when the user already has a recording running, for example a meeting. The page does not start so that recording is not interrupted."
     }
   ]
 }

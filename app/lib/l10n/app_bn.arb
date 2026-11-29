@@ -3843,7 +3843,6 @@
     },
     "microphoneAccess": "মাইক্রোফোন অ্যাক্সেস",
     "recordAudioConversations": "অডিও কথোপকথন রেকর্ড করুন",
-    "microphoneAccessDescription": "Omi আপনার কথোপকথন রেকর্ড করতে এবং ট্রান্সক্রিপশন প্রদান করতে মাইক্রোফোন অ্যাক্সেসের প্রয়োজন।",
     "screenRecording": "স্ক্রিন রেকর্ডিং",
     "captureSystemAudioFromMeetings": "মিটিং থেকে সিস্টেম অডিও ক্যাপচার করুন",
     "screenRecordingDescription": "Omi আপনার ব্রাউজার-ভিত্তিক মিটিং থেকে সিস্টেম অডিও ক্যাপচার করতে স্ক্রিন রেকর্ডিং অনুমতির প্রয়োজন।",
@@ -3956,10 +3955,6 @@
     "reconnecting": "পুনরায় সংযোগ করা হচ্ছে…",
     "@reconnecting": {
         "description": "Status when reconnecting to audio"
-    },
-    "recordingPaused": "রেকর্ডিং বিরাম",
-    "@recordingPaused": {
-        "description": "Status when recording is paused"
     },
     "recordingActive": "রেকর্ডিং সক্রিয়",
     "@recordingActive": {
@@ -8587,10 +8582,6 @@
     "@searchTranscriptOrSummary": {
         "description": "Placeholder text for search field in conversation detail page"
     },
-    "myGoal": "আমার লক্ষ্য",
-    "@myGoal": {
-        "description": "Default title for a new goal in the goal tracker widget"
-    },
     "appNotAvailable": "আপস! আপনি যে অ্যাপটি খুঁজছেন তা উপলব্ধ নয় বলে মনে হচ্ছে।",
     "@appNotAvailable": {
         "description": "Error message shown when a deep-linked app cannot be found"
@@ -10574,8 +10565,6 @@
     "moreOptions": "আরও বিকল্প",
     "filterByDate": "তারিখ অনুসারে ফিল্টার করুন",
     "memoryGraph": "স্মৃতির গ্রাফ",
-    "guidedVoiceExperience": "{part, select, unavailable{Voice transcription is unavailable right now. Type your answer instead.} type{Type Your Answer Instead} typing{Your answer} heard{Here's what I heard} transcribing{Got it, transcribing…} confirm{Use This Answer} answer{Save Answer} retry{Try Speaking Again} title{Here's what I'll remember} question{What should I focus on this week?} fallback{I’ll use these to help you.} thinking{Thinking about your answers…} failed{We couldn't transcribe that answer. You can type it instead or try speaking again.} engine{The microphone couldn't start. Try again or type your answer instead.} retryTranscription{Retry transcription} namePrompt{My name is ___, and I usually ___.} other{}}",
-    "voiceIntroduction": "{part, select, title{Let Omi get to know you} intro{Finish four short sentences out loud. This helps Omi recognize your voice and remember what matters to you. Share only what you want.} hint{Say the whole sentence and finish it in your own words.} name{My name is ___, and I spend most of my time ___.} work{Right now, I am working on ___.} enjoy{Outside of that, I really enjoy ___.} food{My favorite food is ___.} remember{Something I would like help remembering is ___.} day{A good day for me includes ___.} another{Try Another Prompt} start{Start Speaking} skipPrompt{Skip Question} captured{Voice sample captured} silence{Take your time. Speak toward your phone microphone.} audio{Audio detected} review{Here is what I heard} reviewHint{Uncheck anything you don't want saved.} saveVoice{Save Voice Profile} savingVoice{Saving your voice profile…} savedVoice{Voice profile saved} voiceLater{Set Up My Voice Later} keep{Save Selected Answers} without{Continue Without Saving Answers} savedMemories{Your memories are saved} short{We need a little more audio. Add one more sentence; your earlier answers are safe.} addSample{Add Another Sentence} uploadError{Your voice profile could not be saved. Retry with the same recording, or set it up later.} memoryError{Some answers could not be saved. Saved items are safe; retry to save the rest.} transcriptionError{We could not transcribe that answer. Try again, keep speaking, or skip this question.} noMemories{You can tell Omi more about yourself whenever you like.} voiceOnlyHint{You can skip any personal prompt and talk about something else.} goalPrompt{Right now my number one goal is to ___.} savedGoal{Your goal is saved} goalError{Your goal could not be saved. Retry to save the same goal without duplicating it. Any memories already saved are safe.} goalLong{Shorten your goal to 500 characters or fewer, then try again.} voiceUnavailable{Voice setup is temporarily unavailable. Saved answers are safe. Retry, or continue and set up your voice later.} saveFinish{Save and Finish} retryRemaining{Retry Remaining} saveHint{Saves your voice profile and checked answers.} savedAll{Your introduction is saved.} continueSaved{Continue With What Is Saved} reviewAnswers{Review Answers} originalGoal{Use Original Wording} savingAnswers{Saving your answers…} other{}}",
     "voiceRecognitionStatus": "{status, select, ready{কণ্ঠ শনাক্তকরণের জন্য প্রস্তুত} saved_sample_awaiting_embedding{নমুনা সংরক্ষিত, কণ্ঠ প্রক্রিয়াকরণের অপেক্ষায়} not_learned{কণ্ঠ শেখা হয়নি} other{কণ্ঠের অবস্থা অজানা}}",
     "tagSpeakerIncludingLaterSpeech": "এই বক্তার পরবর্তী কথাও ট্যাগ করুন",
     "updateSummaryWithNewNames": "নতুন নাম দিয়ে সারাংশ আপডেট করুন",
@@ -10851,7 +10840,6 @@
     "speakerTagPromptDontKnow": "অপরিচিত কেউ",
     "speakerTagPromptNotSure": "নিশ্চিত নই",
     "speakerTagPromptPlayClip": "ক্লিপ চালান",
-    "speakerTagPromptProgress": "{current}/{total}",
     "speakerTagPromptSaveVoicesTitle": "যাদের নাম দেন তাদের কণ্ঠস্বর মনে রাখুন",
     "speakerTagPromptSaveVoicesBody": "পরের বার চিনতে Omi একটি ছোট কণ্ঠস্বরের নমুনা রাখে। আপনি সেটিংসে যেকোনো সময় এটি পরিবর্তন করতে পারেন।",
     "speakerTagPromptThanks": "ধন্যবাদ! Omi কণ্ঠস্বর চিনতে আরও ভালো হবে।",
@@ -12347,5 +12335,7 @@
     "pairingConnectFailed": "Couldn't connect. Keep your device close and turned on, then try again.",
     "pairingPickerUnavailable": "The pairing window couldn't open. Try again in a moment.",
     "pairingSetupFailed": "Setup didn't finish. Keep your device close to your phone and try again.",
-    "deviceOnboardingSkipStep": "Skip this step"
+    "deviceOnboardingSkipStep": "Skip this step",
+    "voiceProfileNotesOnTheWay": "Your notes are on their way to Home",
+    "voiceProfileRecordingInProgress": "Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice."
 }
