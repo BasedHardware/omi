@@ -152,42 +152,51 @@ def _record_user_day_rollup(client: Any, data: Mapping[str, Any], shadow: Mappin
     """
     uid_hash: str | None = None
     try:
-        raw_date = data.get('date')
-        if not isinstance(raw_date, str) or not raw_date.strip():
-            logger.warning('user-day rollup skipped: accounting event without a date')
+        rollup = user_day_update(data, shadow)
+        if rollup is None:
             return
-        date = raw_date.strip()
-        if '/' in date or '\\' in date or '..' in date:
-            logger.warning('user-day rollup skipped: invalid date format %r', raw_date)
-            return
-        uid_hash = _hashed_uid(data.get('user_uid'))
-        if uid_hash == _ANONYMOUS_UID_HASH and anonymous_rollup_skipped():
-            USER_DAY_ROLLUPS_TOTAL.labels(outcome='skipped_anonymous').inc()
-            return
-        cost = _micro_usd(data.get('estimated_cost_micro_usd'))
-        update: dict[str, Any] = {
-            'date': date,
-            'uid_hash': uid_hash,
-            'attempts': firestore.Increment(1),
-            # Last-seen attribution: plain fields overwrite via set(..., merge=True).
-            'app_platform': _platform(data.get('app_platform')),
-            'subscription_tier': data.get('subscription_tier'),
-            'plan_id': data.get('plan_id'),
-        }
-        if cost > 0:
-            update['cost_micro_usd_sum'] = firestore.Increment(cost)
-            update[_provider_cost_field(data.get('provider'))] = firestore.Increment(cost)
-            update[f'fc_{_feature_class(data.get("feature"))}'] = firestore.Increment(cost)
-        if data.get('cost_status') != 'estimated':
-            update['attempts_unpriced'] = firestore.Increment(1)
-        update.update(shadow)
-        client.collection(USER_DAYS_COLLECTION).document(f'{date}_{uid_hash}').set(update, merge=True)
+        key, update = rollup
+        uid_hash = update['uid_hash']
+        client.collection(USER_DAYS_COLLECTION).document(key).set(update, merge=True)
         USER_DAY_ROLLUPS_TOTAL.labels(outcome='written').inc()
     except Exception:
         USER_DAY_ROLLUPS_TOTAL.labels(outcome='failed').inc()
         # The attempt ledger write already succeeded; losing one rollup
         # increment is recoverable from the attempts collection itself.
         logger.exception('user-day rollup failed (date=%s uid_hash=%s)', data.get('date'), uid_hash)
+
+
+def user_day_update(data: Mapping[str, Any], shadow: Mapping[str, Any]) -> tuple[str, dict[str, Any]] | None:
+    raw_date = data.get('date')
+    if not isinstance(raw_date, str) or not raw_date.strip():
+        logger.warning('user-day rollup skipped: accounting event without a date')
+        return None
+    date = raw_date.strip()
+    if '/' in date or '\\' in date or '..' in date:
+        logger.warning('user-day rollup skipped: invalid date format %r', raw_date)
+        return None
+    uid_hash = _hashed_uid(data.get('user_uid'))
+    if uid_hash == _ANONYMOUS_UID_HASH and anonymous_rollup_skipped():
+        USER_DAY_ROLLUPS_TOTAL.labels(outcome='skipped_anonymous').inc()
+        return None
+    cost = _micro_usd(data.get('estimated_cost_micro_usd'))
+    update: dict[str, Any] = {
+        'date': date,
+        'uid_hash': uid_hash,
+        'attempts': firestore.Increment(1),
+        # Last-seen attribution: plain fields overwrite via set(..., merge=True).
+        'app_platform': _platform(data.get('app_platform')),
+        'subscription_tier': data.get('subscription_tier'),
+        'plan_id': data.get('plan_id'),
+    }
+    if cost > 0:
+        update['cost_micro_usd_sum'] = firestore.Increment(cost)
+        update[_provider_cost_field(data.get('provider'))] = firestore.Increment(cost)
+        update[f'fc_{_feature_class(data.get("feature"))}'] = firestore.Increment(cost)
+    if data.get('cost_status') != 'estimated':
+        update['attempts_unpriced'] = firestore.Increment(1)
+    update.update(shadow)
+    return f'{date}_{uid_hash}', update
 
 
 def _hashed_uid(uid: object) -> str:

@@ -30,6 +30,7 @@ from utils.llm.meeting_notes_rich_prompts import NotesFrameImage
 from utils.llm.notes_output_contract import check_notes, nested_bullet_count, repair_notes
 from utils.llm.notes_identity import NotesIdentity
 from utils.llm.gateway_client import GatewayContextChatOpenAI
+from utils.llm.finalization_notes_operation import finalization_notes_operation
 
 FIXTURE = Path(__file__).parent / 'fixtures' / 'notes_agent' / 'weekly_sync_replay.json'
 OWNER = 'synthetic-owner'
@@ -793,16 +794,23 @@ def test_synthetic_replay_through_shaped_notes_writer(monkeypatch, async_steps):
     assert seen and seen[0][0] == serving.EXPLICIT_CACHE_OPTIONS and seen[0][1].startswith(prompt.version_for_run())
 
 
-def test_writer_keeps_one_shot_when_agent_declines(monkeypatch):
+@pytest.mark.parametrize(
+    'words,meeting,managed',
+    [(2, False, True), (2000, False, False), (400, True, False)],
+)
+def test_writer_keeps_one_shot_when_agent_declines(monkeypatch, words, meeting, managed):
     monkeypatch.setattr(notes, 'agentic_notes_payload', lambda **kwargs: None)
     one_shot = []
+    managed_calls = []
+    monkeypatch.setattr(serving, 'transport_skip_reason', lambda uid, model: None)
 
     async def fake_run_loop(mount, evidence, model_turn, *args, **kwargs):
         one_shot.append(mount)
         return shaped_agent.LoopResult(value={'title': 'One shot'}, reason='stopped', turns=1, tool_calls=0)
 
     @asynccontextmanager
-    async def isolated(model):
+    async def isolated(model, *, finalization_notes=False):
+        managed_calls.append(finalization_notes)
         yield model
 
     monkeypatch.setattr(notes, 'get_llm', lambda *args, **kwargs: object())
@@ -810,19 +818,22 @@ def test_writer_keeps_one_shot_when_agent_declines(monkeypatch):
     monkeypatch.setattr(notes, 'run_loop', fake_run_loop)
     prefix = build_conversation_prompt_prefix(
         conversation_id='c',
-        transcript='hello there',
+        transcript='word ' * words,
         started_at=START,
         timezone_name='UTC',
         language_code='en',
     )
-    structured = notes._get_shaped_conversation_notes(
-        prefix,
-        uid=OWNER,
-        started_at=START,
-        language_code='en',
-        tz='UTC',
-        task_intelligence_capture=False,
-    )
+    with finalization_notes_operation('job', 2, START):
+        structured = notes._get_shaped_conversation_notes(
+            prefix,
+            uid=OWNER,
+            started_at=START,
+            language_code='en',
+            tz='UTC',
+            task_intelligence_capture=False,
+            desktop_meeting_capture=meeting,
+        )
+    assert managed_calls == [managed]
     assert structured.title == 'One shot' and len(one_shot) == 1 and not one_shot[0].tools
 
 

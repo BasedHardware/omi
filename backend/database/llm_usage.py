@@ -30,7 +30,7 @@ _UNATTRIBUTED_PLAN = '_unattributed'
 _COST_STATUSES = {'complete', 'partial', 'missing', 'excluded'}
 
 
-def _canonical_plan_id(value: object) -> str | None:
+def canonical_usage_plan_id(value: object) -> str | None:
     """Return a catalog plan id, or ``None`` for an unknown wire value."""
     raw = value.value if isinstance(value, PlanType) else value
     if not isinstance(raw, str):
@@ -75,7 +75,7 @@ def resolve_usage_plan_id(uid: str, *, firestore_client: Any | None = None) -> s
     subscription = raw.get('subscription')
     if not isinstance(subscription, dict):
         return None
-    return _canonical_plan_id(subscription.get('plan'))
+    return canonical_usage_plan_id(subscription.get('plan'))
 
 
 def _plan_key(uid: str, firestore_client: Any | None) -> str:
