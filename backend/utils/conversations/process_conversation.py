@@ -235,6 +235,8 @@ from utils.conversations.notes_task_context import fetch_dedup_candidates_for_qu
 from utils.llm.conversation_prompt_context import ConversationPromptPrefix, build_conversation_prompt_prefix
 from utils.llm.known_spellings import conversation_known_spellings, spelling_context, spelling_context_run
 from utils.conversations.processing_steps import Steps, blocking_step, inline_steps, run_inline
+from config.faster_summary import assigned as faster_summary_assigned
+from utils.llm.segment_aliases import alias_transcript
 from utils.llm.gateway_error_contract import conversation_processing_http_exception
 from utils.llm.conversation_folder import assign_conversation_to_folder
 from utils.analytics import record_usage
@@ -476,12 +478,12 @@ def _get_structured_steps(
                 and covers >= conversation.finished_at
             ):
                 return conversation.structured, False
-        prompt_conversation_id = (
+        stored_conversation_id = (
             conversation_id
             or getattr(conversation, 'id', None)
             or getattr(conversation, 'processing_conversation_id', None)
-            or str(uuid.uuid4())
         )
+        prompt_conversation_id = stored_conversation_id or str(uuid.uuid4())
 
         calendar_context = None if isinstance(meeting_context_override, str) else meeting_context_override
         if calendar_context is None:
@@ -736,6 +738,14 @@ def _get_structured_steps(
             ) + corrections_block
         yield
         require_request_budget()
+        # Live previews and inputs without a stored conversation or transcript are outside this rollout.
+        summary_arm = None
+        notes_transcript = v3_live_tail.in_prompt(action_items_transcript)
+        segment_aliases = None
+        if not live_recap and uid and stored_conversation_id and action_items_transcript:
+            summary_arm = 'cohort' if faster_summary_assigned(uid) else 'control'
+            if summary_arm == 'cohort':
+                notes_transcript, segment_aliases = alias_transcript(notes_transcript, transcript_segment_ids)
         prefix = build_conversation_prompt_prefix(
             known_spellings=conversation_known_spellings(uid),
             uid=uid,
@@ -747,14 +757,16 @@ def _get_structured_steps(
             # words: the wake-word and discard checks above, memory extraction and the stored transcript
             # use the transcript alone. Outside that pass, and with the experiment off, this returns the
             # transcript unchanged.
-            transcript=v3_live_tail.in_prompt(action_items_transcript),
+            transcript=notes_transcript,
             started_at=conv_started_at,
             timezone_name=tz_str,
             language_code=language_code,
             calendar_context=calendar_context,
             photos=main_conv.photos,
-            speaker_map=speaker_map,
-            transcript_segment_ids=transcript_segment_ids,
+            speaker_map=segment_aliases.speaker_map(speaker_map) if segment_aliases else speaker_map,
+            transcript_segment_ids=(
+                segment_aliases.prompt_ids(transcript_segment_ids) if segment_aliases else transcript_segment_ids
+            ),
             roster=roster,
             desktop_meeting_capture=desktop_capture,
         )
@@ -782,6 +794,10 @@ def _get_structured_steps(
                 open_loop_out=open_loop_out,
                 **notes_agent_inputs(main_conv, desktop_capture),
             )
+            if summary_arm is not None:
+                notes_inputs['summary_arm'] = summary_arm
+            if segment_aliases is not None and segment_aliases.to_id:
+                notes_inputs['summary_aliases'] = dict(segment_aliases.to_id)
             require_request_budget()
             if async_notes:
                 structured = yield from llm_input_dedupe.notes_steps(

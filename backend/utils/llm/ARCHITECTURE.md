@@ -84,9 +84,10 @@ Every agent on the harness gets these from shared code, not per-agent prompt tex
    `ExtractedSection` maps `body` to `body_markdown`). `normalize_output` / `validate_output`
    apply them recursively before validation; add an alias there, never ad-hoc code.
 4. **Send-back budgets per failure class.** Output checks return `Problem(kind, message)`;
-   `SendBackBudget` holds one budget per class (notes: format, content, evidence). Format
-   problems go back alone, each class is charged only for its own send-backs, and once a class
-   is spent the output is repaired and accepted instead.
+   `SendBackBudget` holds one budget per class (notes: control gets one each for format, content and evidence;
+   faster-summary gets one each for format and naming). Format problems go back alone, each class is
+   charged only for its own send-backs, and once a class is spent the output is repaired and
+   accepted instead.
 
 Tests: `tests/unit/test_agent_tool_rules.py`.
 
@@ -110,10 +111,12 @@ resolves the account preference, then the conversation language, then English.
 
 `notes_output.py` is the internal parser/tool schema. `notes_output_contract.py`
 validates title, length, participants, tasks and citations and applies the same
-static repairs to every arm. A coverage floor violation is sent back within the
-agent's existing budget; a depleted budget preserves grounded short notes rather
-than fabricating padding. Repaired agent submissions survive a later deadline or
-malformed turn, so salvage does not buy a second full-transcript writer.
+static repairs to every arm. The faster-summary arm accepts a coverage floor violation
+without a send-back, keeping grounded short notes.
+Repaired agent submissions survive a later deadline or malformed turn, so salvage
+does not buy a second full-transcript writer. `segment_aliases.py` shows the
+faster-summary prompt `seg1..segN` headers instead of stored segment IDs. The notes
+runner restores cited IDs before writing the output checkpoint and validating citations.
 
 Open-loop extraction (delegations, others' commitments, one observed issue or
 blocker) rides `conversation_processing.py` behind `OPEN_LOOPS_ENABLED`

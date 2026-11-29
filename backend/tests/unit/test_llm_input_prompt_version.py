@@ -84,6 +84,7 @@ PINNED: dict[str, dict[str, str]] = {
         # SCA-5535 PR4a drops an unused TYPE_CHECKING import of the deleted episode_evidence module from
         # utils/llm/conversation_processing.py; prompt text and output are unchanged.
         'notes-11': 'a002f96b48ef0e0e789cd960c13b64933cd3d758a34aa9db2a49e4c575a003d8',
+        'notes-12': '7df54aa0deb32670b2aa2cac3d113bb2bb593f7fed5d7c92d6e8d97c15e7043f',
     },
     'l1': {'l1-1': '0ad51076315481003b05af2a90ce18797539846e35f4970680dff906c00b7d70'},
 }

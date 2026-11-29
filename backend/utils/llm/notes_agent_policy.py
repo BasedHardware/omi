@@ -76,13 +76,13 @@ def in_cohort(uid: Optional[str], conversation_id: Optional[str]) -> bool:
     return True
 
 
-def budget_for_words(words: int) -> NotesAgentBudget:
-    """Value-proportional: longer meetings must investigate more, never past ~15 tools or ~2 cents."""
+def budget_for_words(words: int, *, faster_summary: bool = False) -> NotesAgentBudget:
+    """Value-proportional caps and the control arm’s minimum lookup budget."""
     if words >= 5000:
-        return NotesAgentBudget(max_turns=9, max_tool_calls=15, min_tool_calls=5)
+        return NotesAgentBudget(max_turns=9, max_tool_calls=15, min_tool_calls=0 if faster_summary else 5)
     if words >= AGENT_MIN_WORDS:
-        return NotesAgentBudget(max_turns=7, max_tool_calls=10, min_tool_calls=4)
-    return NotesAgentBudget(max_turns=5, max_tool_calls=6, min_tool_calls=2)
+        return NotesAgentBudget(max_turns=7, max_tool_calls=10, min_tool_calls=0 if faster_summary else 4)
+    return NotesAgentBudget(max_turns=5, max_tool_calls=6, min_tool_calls=0 if faster_summary else 2)
 
 
 def _capped_budget(budget: NotesAgentBudget) -> NotesAgentBudget:
@@ -123,6 +123,7 @@ def plan_notes_agent(
     has_call_screen: bool = False,
     capture_sources: int = 1,
     transport_ready: bool = True,
+    faster_summary: bool = False,
 ) -> NotesAgentDecision:
     """The one gate and budget for agentic notes.
 
@@ -143,7 +144,7 @@ def plan_notes_agent(
         return NotesAgentDecision(False, 'below_threshold')
     if not in_cohort(uid, conversation_id):
         return NotesAgentDecision(False, 'cohort')
-    return NotesAgentDecision(True, reason, _capped_budget(budget_for_words(words)))
+    return NotesAgentDecision(True, reason, _capped_budget(budget_for_words(words, faster_summary=faster_summary)))
 
 
 def estimate_cost_usd(prompt_tokens: int, cached_tokens: int, completion_tokens: int) -> float:

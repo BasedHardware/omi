@@ -1,15 +1,27 @@
 """Content-free note receipts and a shared deadline for episode repairs."""
 
 import logging
+from asyncio import CancelledError
 from contextlib import contextmanager
 from time import monotonic
 from contextvars import ContextVar
 from typing import Any
 
+from prometheus_client import Counter, Histogram
+
 from utils.other.from_segments_timing import from_segments_worker_timing
 
 logger = logging.getLogger(__name__)
 _current: ContextVar[Any] = ContextVar('notes_run', default=None)
+ROLLOUT_OUTCOMES = Counter(
+    'omi_faster_summary_generation_total', 'Eligible full-notes generation attempts', ['arm', 'lane', 'outcome']
+)
+ROLLOUT_LATENCY = Histogram(
+    'omi_faster_summary_generation_seconds',
+    'Full-notes generation time for eligible attempts that return a usable summary',
+    ['arm', 'lane'],
+    buckets=(1, 2, 4, 8, 12, 16, 20, 25, 30, 40, 50, 60, 90, 120, 180, 300),
+)
 
 
 class NotesRun:
@@ -40,6 +52,7 @@ class NotesRun:
         self.error = False
         self.model_errors = 0
         self.vacuity = False
+        self.summary_present = False
 
     def configure_episode(self, settings):
         self.effort, self.claims_enabled = settings.effort, settings.claims
@@ -128,7 +141,7 @@ def current_run() -> NotesRun | None:
 
 
 @contextmanager
-def notes_observation():
+def notes_observation(*, rollout_arm: str | None = None, rollout_lane: str = "legacy"):
     run = NotesRun('baseline')
     token = _current.set(run)
     timing = from_segments_worker_timing()
@@ -138,7 +151,8 @@ def notes_observation():
     try:
         yield run
         succeeded = True
-    except Exception:
+    except (Exception, CancelledError, GeneratorExit):
+        # The async worker closes its suspended generator when cancelled.
         run.error = True
         raise
     finally:
@@ -146,10 +160,26 @@ def notes_observation():
             timing.finish_notes(succeeded)
         run.emit()
         _current.reset(token)
+        if rollout_arm is not None and (succeeded or run.error):
+            outcome = 'error' if run.error else 'summary' if run.summary_present else 'empty'
+            elapsed = monotonic() - run.started
+            ROLLOUT_OUTCOMES.labels(arm=rollout_arm, lane=rollout_lane, outcome=outcome).inc()
+            if outcome == 'summary':
+                ROLLOUT_LATENCY.labels(arm=rollout_arm, lane=rollout_lane).observe(elapsed)
+            logger.info(
+                'event=faster_summary_generation arm=%s lane=%s outcome=%s latency_seconds=%.3f',
+                rollout_arm,
+                rollout_lane,
+                outcome,
+                elapsed,
+            )
 
 
 def observe_notes_output(run, result):
     from utils.conversations.note_vacuity import is_vacuous_note
 
+    from utils.conversations.summary_delivery import present
+
+    run.summary_present = present(result)
     run.vacuity = is_vacuous_note(result)
     run.claim_count = len(result.note_claims or [])

@@ -50,8 +50,9 @@ def processing(stack, monkeypatch):
 
 @pytest.mark.parametrize('source', ['workflow', 'external_integration'])
 @pytest.mark.parametrize('model_name', ['Conversation', 'CreateConversation'])
+@pytest.mark.parametrize('enabled', [True, False])
 def test_segment_models_use_transcript_even_with_integration_provenance(
-    stack, processing, monkeypatch, source, model_name
+    stack, processing, monkeypatch, source, model_name, enabled
 ):
     now = datetime(2026, 10, 1, tzinfo=timezone.utc)
     segment = stack.segments.TranscriptSegment(
@@ -77,17 +78,22 @@ def test_segment_models_use_transcript_even_with_integration_provenance(
     message = Mock(side_effect=AssertionError('Segment input reached message summarization'))
     monkeypatch.setattr(processing, 'get_message_structure', message)
 
-    result, discarded = processing._get_structured('synthetic-uid', 'en', conversation)
+    from config.faster_summary import assigned
+
+    uid = next(uid for uid in (f'fixture-{i}' for i in range(1000)) if assigned(uid))
+    monkeypatch.setenv('FASTER_SUMMARY_ENABLED', 'true' if enabled else 'false')
+    result, discarded = processing._get_structured(uid, 'en', conversation, conversation_id='segment-conversation')
 
     assert result is structured
     assert discarded is False
-    transcript.assert_called_once_with('synthetic-uid', conversation, None)
+    transcript.assert_called_once_with(uid, conversation, None)
     message.assert_not_called()
     notes.assert_called_once()
-    processing._fetch_dedup_candidates_for_query.assert_called_once_with(
-        'synthetic-uid', 'Synthetic transcript', conversation
-    )
-    assert prefix.call_args.kwargs['transcript_segment_ids'] == ['segment-1']
+    processing._fetch_dedup_candidates_for_query.assert_called_once_with(uid, 'Synthetic transcript', conversation)
+    segment_id = 'seg1' if enabled else 'segment-1'
+    assert prefix.call_args.kwargs['transcript_segment_ids'] == [segment_id]
+    assert prefix.call_args.kwargs['transcript'] == f'[{segment_id}] Synthetic transcript'
+    assert notes.call_args.kwargs['summary_arm'] == ('cohort' if enabled else 'control')
 
 
 @pytest.mark.parametrize('source', ['workflow', 'external_integration'])

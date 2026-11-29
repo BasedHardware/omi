@@ -27950,6 +27950,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Copies of conversations you already have. They stay on this phone until the server confirms nothing is missing, then clear on their own.'**
   String get onTheWayCheckingFootnote;
+
+  /// Conversation summary tab: a short Quick Summary is shown and the full summary is still being generated
+  ///
+  /// In en, this message translates to:
+  /// **'Writing the full summary…'**
+  String get quickSummaryWritingFullSummary;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

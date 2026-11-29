@@ -60,7 +60,10 @@ MAX_COMPLETION_TOKENS = 6000
 MAX_ARGUMENT_BYTES = 65536
 REJECTION_HEADROOM_SECONDS = 30.0
 EVIDENCE = 'evidence'
-# One send-back per failure class: a format slip cannot spend the evidence retry.
+NAMING = 'naming'
+# A send-back re-emits the whole note, so only what no static repair can fix earns one: a format slip, or a
+# server-bound speaker name left out. Content and evidence findings are accepted and repaired statically.
+FASTER_SEND_BACKS = {FORMAT: 1, 'content': 0, EVIDENCE: 0, NAMING: 1}
 SEND_BACKS = {FORMAT: 1, 'content': 1, EVIDENCE: 1}
 
 RUNS = PromCounter('omi_notes_agent_runs_total', 'Agentic notes runs by how they ended', ['stop'])
@@ -142,12 +145,16 @@ class NotesAgentResult:
 
 
 def notes_agent_mount(
-    budget: NotesAgentBudget, owner: Mapping[str, Any], context_window: Optional[ContextWindow] = None
+    budget: NotesAgentBudget,
+    owner: Mapping[str, Any],
+    context_window: Optional[ContextWindow] = None,
+    *,
+    faster_summary: bool = False,
 ) -> Mount:
     # The run_loop tool cap carries slack: the real lookup cap is enforced per call
     # below, so a submit_notes that shares a turn with lookups is never discarded.
     return Mount(
-        instructions=instructions_for_run(),
+        instructions=instructions_for_run(faster_summary=faster_summary),
         tools=tools_for_run(),
         stable_context=(owner,),
         cache_breakpoint=False,
@@ -218,9 +225,10 @@ async def run_notes_agent(
     transcript_segment_ids: Sequence[str] = (),
     uid: str | None = None,
     identity: NotesIdentity | None = None,
+    faster_summary: bool = False,
 ) -> NotesAgentResult:
     started = clock()
-    mount = notes_agent_mount(budget, owner, getattr(toolbox, 'window', None))
+    mount = notes_agent_mount(budget, owner, getattr(toolbox, 'window', None), faster_summary=faster_summary)
     from utils.llm.action_item_v2 import instructions_for
 
     mount = replace(mount, instructions=instructions_for(uid, mount.instructions))
@@ -242,7 +250,7 @@ async def run_notes_agent(
     evidence_credit = max(0, min(prefetched_evidence, budget.min_tool_calls)) if efficient else 0
     last_submission: Optional[dict[str, Any]] = None
     last_identity_repaired = False
-    send_backs = SendBackBudget(SEND_BACKS)
+    send_backs = SendBackBudget(FASTER_SEND_BACKS if faster_summary else SEND_BACKS)
     result = NotesAgentResult(submission=None, stop='no_submission')
     state: dict[str, Any] = {'last_turn_cost': 0.0, 'force': False, 'force_reason': None}
 
@@ -364,6 +372,7 @@ async def run_notes_agent(
                     transcript_words=transcript_words,
                     lookups_missing=max(0, budget.min_tool_calls - result.tool_calls - evidence_credit),
                     naming_leads=naming_leads,
+                    faster_summary=faster_summary,
                     contract_v2=contract_v2,
                     identity=identity,
                     send_backs=send_backs,
@@ -485,6 +494,7 @@ def _review_submission(
     naming_leads: Sequence[str] = (),
     contract_v2: bool = False,
     identity: NotesIdentity | None = None,
+    faster_summary: bool = False,
 ) -> tuple[list[Problem], Optional[dict[str, Any]]]:
     """``(problems sent back, None)`` or ``([], accepted payload)``."""
     try:
@@ -510,11 +520,14 @@ def _review_submission(
         for person in arguments.get('participants') or []
         if isinstance(person, dict) and str(person.get('name') or '').strip() and not person.get('is_ai_agent')
     ]
-    if naming_leads and not named:
+    leads = naming_leads
+    if faster_summary and identity is not None:
+        leads = [lead for lead in naming_leads if identity.supported(lead)]
+    if leads and not named:
         check.add(
-            EVIDENCE,
+            NAMING if faster_summary else EVIDENCE,
             'No other speaker is named, but the evidence names possible participants: '
-            + ', '.join(naming_leads)
+            + ', '.join(leads)
             + '. Check them against the transcript; name the one who spoke in participants (with speaker key and '
             'evidence), the title and the notes, or keep the role description only if none of them fits.',
         )
