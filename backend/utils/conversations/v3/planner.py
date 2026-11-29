@@ -395,11 +395,11 @@ def windows(groups, outlines, *, cohesion=False, silence_gap=SILENCE, defer_topi
                     - prior['lines'][0]['start']
                     <= CAP
                 )
-                if resumes and size_cap and _oversize([*prior['lines'], *part]):
+                if resumes and prior is not None and size_cap and _oversize([*prior['lines'], *part]):
                     # The size budget, not the outline, keeps this resumed topic a separate card.
                     logger.info('event=v3_transcript_size_cap_split')
                     resumes = False
-                if resumes:
+                if resumes and prior is not None:
                     if cohesion:
                         prior['sections'] = _as_sections([prior, candidate], primary=prior)[0]['sections']
                     prior['lines'].extend(part)
