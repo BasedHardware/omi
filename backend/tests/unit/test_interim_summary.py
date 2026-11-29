@@ -111,7 +111,8 @@ def test_streams_sse_frames_from_client_segments(harness):
     ]
     assert harness['llm'].bound == {'max_completion_tokens': 300}
     user_prompt = harness['llm'].messages[1]['content']
-    assert '<transcript>\nUser: Thai at noon?\nSPEAKER_01: Sure\n</transcript>' in user_prompt
+    assert '<transcript>\nUser: Thai at noon?\nSpeaker: Sure\n</transcript>' in user_prompt
+    assert 'SPEAKER_01' not in user_prompt
     assert 'Timezone: Europe/Berlin' in user_prompt
 
 
@@ -123,7 +124,7 @@ def test_uses_callers_stored_segments_when_body_has_none(harness):
 
     assert response.status_code == 200
     assert harness['reads'] == [(UID, 'conv-1')]
-    assert 'SPEAKER_00: stored words' in harness['llm'].messages[1]['content']
+    assert 'Speaker: stored words' in harness['llm'].messages[1]['content']
     assert [frame['type'] for frame in _frames(response.text)] == ['start', 'delta', 'done']
 
 

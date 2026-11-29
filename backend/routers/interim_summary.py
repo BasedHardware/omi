@@ -80,12 +80,13 @@ def _transcript(segments: list[InterimSegment] | list[dict], text: Optional[str]
     remaining = MAX_TRANSCRIPT_CHARS
     for segment in reversed(segments):
         if isinstance(segment, InterimSegment):
-            body, is_user, speaker = segment.text.strip(), segment.is_user, segment.speaker
+            body, is_user = segment.text.strip(), segment.is_user
         else:
             body = str(segment.get('text') or '').strip()
-            is_user, speaker = segment.get('is_user'), segment.get('speaker')
+            is_user = segment.get('is_user')
         if body:
-            label = 'User' if is_user else (speaker or 'Speaker')
+            # The preview only needs the caller distinction, not raw diarization labels.
+            label = 'User' if is_user else 'Speaker'
             line = _without_transcript_tags(f'{label}: {body}')
             if lines:
                 line += '\n'
