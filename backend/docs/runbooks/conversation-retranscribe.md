@@ -20,8 +20,8 @@ window is loaded with the live re-derive loader (`load_live_rederive`) and its p
 - A **recording** is re-transcribed only when every row that claims it is rebuilt. Recordings with
   deleted spans, custom STT/BYOK, a protection level other than standard or enhanced (a
   missing level is refused, never defaulted), excluded speakers, a lock, a native record-lane
-  recording whose batch projection has not landed or is still pending transcription, no claims, or
-  more than two hours are left alone.
+  recording whose batch projection has not landed or whose transcription window
+  (`home_transcription_deadline_at`) is still open, no claims, or more than two hours are left alone.
 - A **row** is rebuilt only when every recording it names is re-transcribed. Rows the re-derive
   protects stay, except `edited` and `action_items`, which apply clears. Rows with transcript
   corrections, stars, folders, photos, kept relevance, claim transfers, excluded speakers or task or
@@ -58,17 +58,22 @@ PYTHONPATH=backend backend/.venv/bin/python backend/scripts/conversations_v3_bac
 - **candidate** re-checks the plan digest, the account-deletion marker and batch privacy authority,
   then reads each recording's audio with the batch record walker (`retained_record_units`) and the
   generation-pinned `read_reference`, exactly as batch admission does, with each object's PCM digest
-  checked. Units are cut into slices of at most 300 s with 3 s overlap. Each slice is reserved against
-  `--budget-usd`, claimed in the ledger before dispatch and transcribed once
-  (`utils.stt.soniox_batch`, `stt-async-v6`, language identification on, no hint). Results are cached
-  under the slice's PCM digest, so a rerun pays nothing. A claim without a stored result
+  checked. Each unit (the walker cuts at gaps and at one hour) is one Soniox call, so speaker labels
+  stay consistent across it: on a one-hour family dinner whole units gave 4 speakers where 300 s slices
+  gave 37. Each unit is reserved against `--budget-usd`, claimed in the ledger before dispatch and
+  transcribed once (`utils.stt.soniox_batch`, `stt-async-v6`, language identification and diarization
+  on, no language hint and no context terms; the 2026-11-28 dinner hill-climb found neither changed
+  agreement beyond run-to-run noise). Results are cached under the unit's PCM digest, so a rerun pays
+  nothing. A claim without a stored result
   (`paid_attempt_unproven`) is never paid again: investigate before continuing. A refusal Soniox
   proves unbilled (`submitted=false`) releases its claim and reservation and stops with
   `provider_refused_<kind>`; rerun after the cause clears. Privacy authority is
   checked again before each unit's dispatch. Words are placed on the recording clock (unit capture
   time minus the recording's `started_at`). Words more than 30 s outside the recording's own span are
   left out and counted (`words_outside_recording`); a unit that starts more than 30 s before the
-  recording refuses (`clock_unproven`). Segments are grouped by the prerecorded grouper with new
+  recording refuses (`clock_unproven`). Stored segments whose midpoint no retained unit covers are kept
+  as they are and counted (`stored_segments_kept_without_audio`): there is no audio to redo them from.
+  Segments are grouped by the prerecorded grouper with new
   ids, `stt_provider: soniox`, and no speaker identity. The candidate is written encrypted to the
   ledger with `candidate_sha256`.
 - **apply** requires `CONVERSATION_RETRANSCRIBE_APPLY=conversation-retranscribe-v1`,
@@ -109,6 +114,14 @@ is missing (a lost receipt) is restored if the document holds apply's output, el
 protection level and the saved fields back exactly. Not undone: Soniox spend, the outline cache, and
 speaker evidence or media boundaries the re-derive's notes wrote.
 
+## Measuring a redo before applying it
+
+When other recorders captured the same conversation, score the candidate against them in the
+pipeline lab before `apply` (`python -m testing.pipeline_lab retranscribe score`, see
+`testing/pipeline_lab/README.md`). It aligns each reference device's drifting clock to the Omi audio
+and reports, per minute, recall of the words two references agree on and precision against all of
+them, with a view restricted to minutes the pendant has audio for.
+
 ## Not covered (v1)
 
 - Memories and tasks are not regenerated from the new transcript, and old ones stay (re-derived rows
@@ -116,5 +129,9 @@ speaker evidence or media boundaries the re-derive's notes wrote.
 - Rows with transcript corrections or owner choices listed above, and their recordings.
 - Speaker identity: new segments are anonymous (`no_match`), so Home's wearer-recognition hiding can
   change for rebuilt background windows. Compare `visible_before`/`visible_after` in the run status.
+- Rows that name a merged or deleted recording (`sources_blocked_deleted`), or a recording the live
+  pipeline is still working on (`sources_blocked_unsealed`), stay with every row and recording they
+  share audio with. A fragmented conversation is one connected group, so one such recording keeps all
+  of it; plan again after the pipeline settles.
 - Rows whose retirement the re-derive blocks because a linked task document exists
   (`rederive_live_donor_tasks`): undo, then plan a narrower window.

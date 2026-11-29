@@ -1,4 +1,4 @@
-"""Operator re-transcription: selection closure, paid-once slices, clocks, ledger and the write/undo codec.
+"""Operator re-transcription: selection closure, paid-once units, clocks, ledger and the write/undo codec.
 
 Synthetic owner, rows and words only. Writes run through the real stored-transcript codec against a
 small in-memory document store with update-time preconditions; privacy authority is stubbed.
@@ -110,8 +110,17 @@ def test_owner_choices_are_never_cleared(field):
                 'record_lane_owner': 'batch_live_v1',
                 'record_projection_revision': 2,
                 'home_transcription_pending_at': T0,
+                'home_transcription_deadline_at': datetime.now(timezone.utc) + timedelta(minutes=5),
             },
-            'record_lane_unprojected',
+            'record_lane_pending',
+        ),
+        (
+            {
+                'record_lane_owner': 'batch_live_v1',
+                'record_projection_revision': 2,
+                'home_transcription_pending_at': T0,
+            },
+            'record_lane_pending',
         ),
         ({'finished_at': T0 + timedelta(hours=3)}, 'too_long'),
     ],
@@ -152,24 +161,7 @@ def test_plan_digest_binds_revisions_and_window():
 # ------------------------------------------------------------------------------------------- slices and words
 
 
-def test_slices_overlap_and_cover():
-    parts = rt.slices(650.0)
-    assert parts == [(0.0, 300.0), (297.0, 597.0), (594.0, 650.0)]
-    assert rt.slices(40.0) == [(0.0, 40.0)]
-
-
-def test_merge_slices_splits_each_overlap_once():
-    word = lambda text, a, b: {'text': text, 'timestamp': [a, b], 'speaker': 'SPEAKER_00'}  # noqa: E731
-    parts = [
-        ((0.0, 300.0), [word('a', 10, 11), word('edge', 297.5, 298.0), word('late', 299.0, 299.5)]),
-        ((297.0, 597.0), [word('edge', 0.5, 1.0), word('late', 2.0, 2.5), word('b', 50, 51)]),
-    ]
-    merged = rt.merge_slices(parts)
-    assert [w['text'] for w in merged] == ['a', 'edge', 'late', 'b']
-    assert merged[2]['timestamp'] == [299.0, 299.5] and merged[3]['timestamp'] == [347.0, 348.0]
-
-
-def test_unit_words_paid_once_per_slice(codec, ledger_dir):
+def test_unit_words_paid_once_per_whole_unit(codec, ledger_dir):
     ledger = rt.Ledger(ledger_dir, OWNER)
     calls = []
 
@@ -177,12 +169,25 @@ def test_unit_words_paid_once_per_slice(codec, ledger_dir):
         calls.append(seconds)
         return [{'text': 'hi', 'timestamp': [10.0, 10.5], 'speaker': 'SPEAKER_00'}], 'en'
 
-    pcm = bytes(int(320 * 16000) * 2)
-    words, paid = rt.unit_words(ledger, pcm, 320.0, 1.0, call=call)
-    assert paid == 2 and len(calls) == 2 and len(words) == 2
-    words_again, paid_again = rt.unit_words(ledger, pcm, 320.0, 1.0, call=call)
-    assert paid_again == 0 and len(calls) == 2 and words_again == words
-    assert ledger.spent_usd() == pytest.approx(rt.USD_PER_AUDIO_HOUR * (300 + 23) / 3600, rel=1e-3)
+    pcm = bytes(int(1800 * 16000) * 2)
+    words, paid = rt.unit_words(ledger, pcm, 1800.0, 1.0, call=call)
+    assert paid == 1 and calls == [1800.0] and len(words) == 1
+    words_again, paid_again = rt.unit_words(ledger, pcm, 1800.0, 1.0, call=call)
+    assert paid_again == 0 and len(calls) == 1 and words_again == words
+    assert ledger.spent_usd() == pytest.approx(rt.USD_PER_AUDIO_HOUR * 1800 / 3600, rel=1e-3)
+
+
+def test_unit_words_refuse_non_monotonic_words(codec, ledger_dir):
+    ledger = rt.Ledger(ledger_dir, OWNER)
+    back = lambda pcm, s: (  # noqa: E731
+        [
+            {'text': 'b', 'timestamp': [5.0, 5.5], 'speaker': 'SPEAKER_00'},
+            {'text': 'a', 'timestamp': [1.0, 1.5], 'speaker': 'SPEAKER_00'},
+        ],
+        'en',
+    )
+    with pytest.raises(rt.Refused, match='words_not_monotonic'):
+        rt.unit_words(ledger, bytes(16000 * 2 * 10), 10.0, 1.0, call=back)
 
 
 def test_claim_without_result_is_never_paid_again(codec, ledger_dir):
@@ -238,17 +243,33 @@ def test_segments_land_on_the_recording_clock_and_trim_past_finish():
         {'text': 'hello', 'timestamp': [6.0, 6.4], 'speaker': 'SPEAKER_00'},
         {'text': 'noise', 'timestamp': [200.0, 200.5], 'speaker': 'SPEAKER_01'},
     ]
-    segments, dropped = rt.segments_for('r1', rec, [(origin + 10.0, unit)])
-    assert dropped == 1
+    segments, dropped, kept = rt.segments_for('r1', rec, [(origin + 10.0, 150.0, unit)])
+    assert dropped == 1 and kept == 0
     assert segments[0]['start'] == pytest.approx(15.0) and segments[-1]['end'] == pytest.approx(16.4)
     assert all(s['stt_provider'] == 'soniox' and s['is_user'] is False and s['person_id'] is None for s in segments)
-    again, _ = rt.segments_for('r1', rec, [(origin + 10.0, unit)])
+    again, _, _ = rt.segments_for('r1', rec, [(origin + 10.0, 150.0, unit)])
     assert [s['id'] for s in again] == [s['id'] for s in segments]
 
 
 def test_unit_before_the_recording_start_is_unproven():
     with pytest.raises(rt.Refused, match='clock_unproven'):
-        rt.segments_for('r1', recording('r1', ['a']), [(T0.timestamp() - 60, [])])
+        rt.segments_for('r1', recording('r1', ['a']), [(T0.timestamp() - 60, 30.0, [])])
+
+
+def test_stored_speech_without_retained_audio_is_kept():
+    stored = [
+        {'id': 'old-covered', 'text': 'redone', 'start': 12.0, 'end': 14.0, 'speaker': 'SPEAKER_00'},
+        {'id': 'old-gap', 'text': 'no audio here', 'start': 80.0, 'end': 84.0, 'speaker': 'SPEAKER_01'},
+    ]
+    rec = recording('r1', ['a'], transcript_segments=stored)
+    unit = [{'text': 'hello', 'timestamp': [1.0, 1.5], 'speaker': 'SPEAKER_00'}]
+    segments, dropped, kept = rt.segments_for('r1', rec, [(T0.timestamp() + 10.0, 40.0, unit)])
+    assert kept == 1 and dropped == 0
+    assert [s['text'] for s in segments] == ['Hello', 'no audio here']
+    assert segments[1]['id'] == 'old-gap' and segments[0]['stt_provider'] == 'soniox'
+    # No retained audio at all keeps the stored transcript as it is.
+    only, _, kept_all = rt.segments_for('r1', rec, [])
+    assert kept_all == 2 and [s['id'] for s in only] == ['old-covered', 'old-gap']
 
 
 # ------------------------------------------------------------------------------------------- ledger and gates

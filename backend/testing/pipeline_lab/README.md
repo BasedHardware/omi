@@ -634,6 +634,26 @@ recordings and checks WAV coverage, `engines.py` holds the Soniox adapter and a 
   apostrophe. Joining puts no space between two CJK characters, one space wherever a Latin word meets another
   word or a CJK character, and none next to punctuation.
 
+### Scoring against other recorders (`retranscribe score`)
+
+When other devices or apps recorded the same conversation, `retranscribe score --references CSV
+--reference-device NAME (2+) --system NAME=FILE.jsonl ... --start ISO --end ISO --out DIR [--anchor NAME]
+[--coverage FILE.json] [--time-column C] [--naive-utc-offset H]` scores timed transcripts against them
+(`reference_score.py`). A system file has one `[epoch seconds, text]` per line. The reference devices'
+clocks drift by minutes over an hour, so each is first warped onto the anchor system's clock (10-minute
+blocks, best offset within ±5 min, median-smoothed). All systems cut from the same audio share that clock,
+so the alignment favours none of them.
+
+- **Tokens:** lowercased Latin words and CJK character bigrams, so spacing conventions do not count.
+- **Consensus recall:** per minute (±1 min), the share of tokens two references agree on that the system
+  has. **Precision:** the share of the system's tokens found in any reference. F1 combines them.
+- **Columns:** every system against all references and against each set that leaves one reference out,
+  so a reference device itself is scored on the same column as the systems.
+- **Covered view:** with `--coverage` (a JSON list of `[start, end]` epoch intervals where the Omi audio
+  exists), the same scores over minutes with at least 45 s of audio, which separates capture gaps from
+  recognition.
+- **Outputs:** `OUT/scores.json` (0600 directory) holds scores only, no text. Inputs stay outside git.
+
 ## Worktrees
 
 `worktree ensure <ref>` creates or reuses a detached checkout

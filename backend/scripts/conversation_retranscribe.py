@@ -11,7 +11,7 @@ Rebuilt rows are stamped ``backfilled``: no memories, tasks, apps, vectors, noti
 fire again.
 
   plan       read-only: eligible rows and recordings, edits apply clears, a plan digest
-  candidate  read audio, one paid Soniox call per <=300 s slice, encrypted results in --ledger;
+  candidate  read audio, one paid Soniox call per retained unit (<=1 h), encrypted results in --ledger;
              no production writes
   apply      write-ahead the originals to --ledger, replace sources, clear rows, plan the re-derive
   undo       after the re-derive run is undone, restore every document apply changed
@@ -42,9 +42,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 OPERATION = 'conversation-retranscribe-v1'
 APPLY_ENV = 'CONVERSATION_RETRANSCRIBE_APPLY'
-SLICE_SECONDS = 300.0
-OVERLAP_SECONDS = 3.0
-# Soniox list price (backend/config/rate_card_v2.json); spend is reserved per slice before dispatch.
+# Each retained unit (the batch walker cuts at gaps and at one hour) is one Soniox call, so diarization
+# stays consistent across the unit: on a one-hour family dinner, whole units gave 4 speakers where
+# 300 s slices gave 37 unrelated labels.
+MAX_UNIT_SECONDS = 3600.0
+# Soniox list price (backend/config/rate_card_v2.json); spend is reserved per unit before dispatch.
 USD_PER_AUDIO_HOUR = 0.12
 MAX_RECORDING_SECONDS = 7200.0
 # Words may sit this far outside a recording's own [started_at, finished_at] before the clock is unproven.
@@ -179,12 +181,15 @@ def source_block(recording):
         return 'excluded_speakers'
     if recording.get('is_locked'):
         return 'locked'
-    # A native record-lane recording is replaceable only after its batch projection landed and nothing
-    # is still waiting on transcription; until then the lane owns its transcript.
-    if recording.get('record_lane_owner') and (
-        not recording.get('record_projection_revision') or recording.get('home_transcription_pending_at')
-    ):
-        return 'record_lane_unprojected'
+    # A native record-lane recording is replaceable only after its batch projection landed and its
+    # transcription window closed; until then the lane still owns its transcript. (The pending stamp is
+    # a generation marker that is never cleared, so the deadline, not the stamp, says the lane is done.)
+    if recording.get('record_lane_owner'):
+        if not recording.get('record_projection_revision'):
+            return 'record_lane_unprojected'
+        closes = utc(recording.get('home_transcription_deadline_at'))
+        if recording.get('home_transcription_pending_at') and (not closes or closes > datetime.now(timezone.utc)):
+            return 'record_lane_pending'
     if not utc(recording.get('started_at')) or not utc(recording.get('finished_at')):
         return 'clock_unproven'
     if (utc(recording['finished_at']) - utc(recording['started_at'])).total_seconds() > MAX_RECORDING_SECONDS:
@@ -492,39 +497,13 @@ def recording_units(uid, rid, client, key):
     walker = retained_record_units(uid, rid, chunks, client, key)
     try:
         for start, duration, refs in walker:
-            require(0 < duration <= MAX_RECORDING_SECONDS, 'too_long')
+            require(0 < duration <= MAX_UNIT_SECONDS, 'too_long')
             yield start, duration, unit_pcm(uid, rid, refs, duration, client, key, by_path)
     finally:
         walker.close()
 
 
-def slices(duration):
-    """[(start, end)] windows of at most SLICE_SECONDS with OVERLAP_SECONDS shared between neighbours."""
-    out, start = [], 0.0
-    while True:
-        end = min(duration, start + SLICE_SECONDS)
-        out.append((start, end))
-        if end >= duration:
-            return out
-        start = end - OVERLAP_SECONDS
-
-
-def merge_slices(parts):
-    """Words from overlapping slices on the unit clock; each overlap is split at its midpoint."""
-    words = []
-    for index, ((start, end), slice_words) in enumerate(parts):
-        lower = start + OVERLAP_SECONDS / 2 if index else -math.inf
-        upper = end - OVERLAP_SECONDS / 2 if index + 1 < len(parts) else math.inf
-        for word in slice_words:
-            a, b = (float(t) + start for t in word['timestamp'])
-            if lower <= (a + b) / 2 < upper:
-                words.append({**word, 'timestamp': [a, b]})
-    for previous, current in zip(words, words[1:]):
-        require(current['timestamp'][0] >= previous['timestamp'][0] - 1e-6, 'words_not_monotonic')
-    return words
-
-
-def transcribe_slice(pcm, seconds):
+def transcribe_unit(pcm, seconds):
     from utils.batch_pipeline.recovery_recognizers import canonical_wav
     from utils.stt import soniox_batch
     from config.batch_language_recovery import MAX_AUDIO_SECONDS
@@ -533,84 +512,93 @@ def transcribe_slice(pcm, seconds):
         canonical_wav(pcm),
         seconds,
         language=None,
-        takeover_max_seconds=SLICE_SECONDS if seconds > MAX_AUDIO_SECONDS else None,
+        takeover_max_seconds=MAX_UNIT_SECONDS if seconds > MAX_AUDIO_SECONDS else None,
     )
     return words, language
 
 
-def unit_words(ledger, pcm, duration, budget, call=transcribe_slice):
-    """Soniox words for one unit, paid once per slice: each slice is claimed durably before dispatch and
-    its result cached under sha256(slice pcm)+model. A claim without a result is never paid again.
-    Returns (words on the unit clock, slices paid now)."""
+def unit_words(ledger, pcm, duration, budget, call=transcribe_unit):
+    """Soniox words for one whole unit, paid once: the unit is claimed durably before dispatch and its
+    result cached under sha256(unit pcm)+model. A claim without a result is never paid again.
+    Returns (words on the unit clock, 1 if paid now else 0)."""
     from utils.stt.soniox_batch import MODEL
 
-    parts, paid = [], 0
-    for start, end in slices(duration):
-        piece = pcm[round(start * 16000) * 2 : round(end * 16000) * 2]
-        seconds = len(piece) / 32000
-        key = hashlib.sha256(piece + MODEL.encode()).hexdigest()
-        slice_words = ledger.result(key)
-        if slice_words is None:
-            usd = USD_PER_AUDIO_HOUR * seconds / 3600
-            ledger.reserve(usd, budget)
-            ledger.claim(key)
-            try:
-                slice_words, _language = call(piece, seconds)
-            except Exception as error:
-                # SonioxBatchError carries kind and whether the paid POST may have happened; anything
-                # else is treated as possibly paid and keeps its claim for operator investigation.
-                kind = getattr(error, 'kind', None)
-                if getattr(error, 'submitted', True) is False:
-                    ledger.release(key, usd)
-                    raise Refused('provider_refused_' + (kind if isinstance(kind, str) else 'error')) from None
-                raise Refused('provider_failed_after_submit') from None
-            for word in slice_words:
-                a, b = word['timestamp']
-                require(0 <= a <= b <= seconds + 0.01, 'words_outside_audio')
-            ledger.store_result(key, slice_words)
-            paid += 1
-        parts.append(((start, end), slice_words))
-    return merge_slices(parts), paid
+    seconds = len(pcm) / 32000
+    key = hashlib.sha256(pcm + MODEL.encode()).hexdigest()
+    words = ledger.result(key)
+    if words is not None:
+        return words, 0
+    usd = USD_PER_AUDIO_HOUR * seconds / 3600
+    ledger.reserve(usd, budget)
+    ledger.claim(key)
+    try:
+        words, _language = call(pcm, seconds)
+    except Exception as error:
+        # SonioxBatchError carries kind and whether the paid POST may have happened; anything else is
+        # treated as possibly paid and keeps its claim for operator investigation.
+        kind = getattr(error, 'kind', None)
+        if getattr(error, 'submitted', True) is False:
+            ledger.release(key, usd)
+            raise Refused('provider_refused_' + (kind if isinstance(kind, str) else 'error')) from None
+        raise Refused('provider_failed_after_submit') from None
+    for word in words:
+        a, b = word['timestamp']
+        require(0 <= a <= b <= seconds + 0.01, 'words_outside_audio')
+    for previous, current in zip(words, words[1:]):
+        require(current['timestamp'][0] >= previous['timestamp'][0] - 1e-6, 'words_not_monotonic')
+    ledger.store_result(key, words)
+    return words, 1
 
 
 def segments_for(rid, recording, units):
     """Recording-clock segments (seconds from the recording's started_at) from unit-clock words.
 
-    Retained audio can run past the recording's finished_at (the product ends a recording at its last
-    recognized speech). Words outside [started_at, finished_at] widened by CLOCK_SLACK_SECONDS are left
-    out, so a rebuilt row never grows past its window; returns (segments, words left out).
+    ``units`` is [(absolute start, duration, words)]. Retained audio can run past the recording's
+    finished_at (the product ends a recording at its last recognized speech); words outside
+    [started_at, finished_at] widened by CLOCK_SLACK_SECONDS are left out, so a rebuilt row never grows
+    past its window. Stored segments whose midpoint no retained unit covers are kept as they are: there is
+    no audio to redo them from, and dropping them would lose speech.
+    Returns (segments, words left out, stored segments kept).
     """
     from utils.conversations.transcript_hash import canonicalize_transcript_segments_for_storage
     from utils.stt.pre_recorded import postprocess_words
 
     origin = utc(recording['started_at']).timestamp()
     length = (utc(recording['finished_at']) - utc(recording['started_at'])).total_seconds()
-    words, dropped = [], 0
-    for start, unit in units:
+    words, dropped, spans = [], 0, []
+    for start, duration, unit in units:
         require(start - origin >= -CLOCK_SLACK_SECONDS, 'clock_unproven')
+        spans.append((start - origin, start - origin + duration))
         for word in unit:
             a, b = (start + t - origin for t in word['timestamp'])
             if a < -CLOCK_SLACK_SECONDS or b > length + CLOCK_SLACK_SECONDS:
                 dropped += 1
                 continue
             words.append({**word, 'timestamp': [max(a, 0.0), max(b, 0.0)]})
-    if not words:
-        return [], dropped
-    words.sort(key=lambda w: w['timestamp'][0])
-    grouped = postprocess_words(words, 0, preserve_timestamps=True)
-    offset = float(words[0]['timestamp'][0])
-    words_sha = digest([[w['text'], w['timestamp']] for w in words])
+    kept = [
+        dict(segment)
+        for segment in recording.get('transcript_segments') or []
+        if not any(lo <= (segment['start'] + segment['end']) / 2 < hi for lo, hi in spans)
+    ]
     segments = []
-    for index, segment in enumerate(grouped):
-        segment.start += offset
-        segment.end += offset
-        segment.id = str(uuid5(NAMESPACE_URL, f'retranscribe:{rid}:{words_sha}:{index}'))
-        segment.is_user, segment.person_id = False, None
-        segment.stt_provider = 'soniox'
-        segment.speaker_identity_status = 'no_match'
-        segment.speaker_match_source = 'batch_vendor'
-        segments.append(segment.model_dump(mode='json'))
-    return canonicalize_transcript_segments_for_storage(segments), dropped
+    if words:
+        words.sort(key=lambda w: w['timestamp'][0])
+        grouped = postprocess_words(words, 0, preserve_timestamps=True)
+        offset = float(words[0]['timestamp'][0])
+        words_sha = digest([[w['text'], w['timestamp']] for w in words])
+        for index, segment in enumerate(grouped):
+            segment.start += offset
+            segment.end += offset
+            segment.id = str(uuid5(NAMESPACE_URL, f'retranscribe:{rid}:{words_sha}:{index}'))
+            segment.is_user, segment.person_id = False, None
+            segment.stt_provider = 'soniox'
+            segment.speaker_identity_status = 'no_match'
+            segment.speaker_match_source = 'batch_vendor'
+            segments.append(segment.model_dump(mode='json'))
+    if not segments and not kept:
+        return [], dropped, 0
+    merged = sorted(segments + kept, key=lambda seg: (seg['start'], seg['end'], seg['id']))
+    return canonicalize_transcript_segments_for_storage(merged), dropped, len(kept)
 
 
 # ---------------------------------------------------------------------------------------------- production writes
@@ -836,12 +824,13 @@ def cmd_candidate(args, uid, client):
         for start, duration, pcm in recording_units(uid, rid, storage, key):
             authority(client, uid, (rid,), expected=generation)  # fresh, before any paid dispatch
             words, paid = unit_words(ledger, pcm, duration, args.budget_usd)
-            counts['slices_paid'] += paid
+            counts['units_paid'] += paid
             counts['audio_seconds'] += duration
-            units.append((start, words))
+            units.append((start, duration, words))
             del pcm
-        segments, dropped = segments_for(rid, recording, units)
+        segments, dropped, kept = segments_for(rid, recording, units)
         counts['words_outside_recording'] += dropped
+        counts['stored_segments_kept_without_audio'] += kept
         counts['recordings_empty' if not segments else 'recordings_transcribed'] += 1
         entries[rid] = {'segments': segments, 'segments_sha256': digest(segments)}
     candidate_sha = ledger.write_candidate(args.approve_plan_sha256, entries)
