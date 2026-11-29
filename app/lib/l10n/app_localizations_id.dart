@@ -15958,4 +15958,30 @@ class AppLocalizationsId extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'Salinan percakapan yang sudah Anda miliki. Salinan ini tetap ada di ponsel ini sampai server memastikan tidak ada yang kurang, lalu terhapus dengan sendirinya.';
+
+  @override
+  String get playbackSpeed => 'Playback Speed';
+
+  @override
+  String playbackSkipBack(String seconds) {
+    return 'Back $seconds seconds';
+  }
+
+  @override
+  String playbackSkipForward(String seconds) {
+    return 'Forward $seconds seconds';
+  }
+
+  @override
+  String speakerTalkTime(String duration) {
+    return 'Talk time $duration';
+  }
+
+  @override
+  String speakerClipPlay(String time) {
+    return 'Play clip at $time';
+  }
+
+  @override
+  String get speakerClipStop => 'Stop clip';
 }

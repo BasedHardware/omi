@@ -15924,4 +15924,30 @@ class AppLocalizationsHi extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'आपके पास पहले से मौजूद बातचीत की कॉपियां। ये इस फ़ोन पर तब तक रहती हैं जब तक सर्वर यह पुष्टि नहीं कर देता कि कुछ भी गायब नहीं है, और फिर अपने आप हट जाती हैं।';
+
+  @override
+  String get playbackSpeed => 'Playback Speed';
+
+  @override
+  String playbackSkipBack(String seconds) {
+    return 'Back $seconds seconds';
+  }
+
+  @override
+  String playbackSkipForward(String seconds) {
+    return 'Forward $seconds seconds';
+  }
+
+  @override
+  String speakerTalkTime(String duration) {
+    return 'Talk time $duration';
+  }
+
+  @override
+  String speakerClipPlay(String time) {
+    return 'Play clip at $time';
+  }
+
+  @override
+  String get speakerClipStop => 'Stop clip';
 }

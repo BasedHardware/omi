@@ -15978,4 +15978,30 @@ class AppLocalizationsBe extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'Копіі размоў, якія ў вас ужо ёсць. Яны застаюцца на гэтым тэлефоне, пакуль сервер не пацвердзіць, што нічога не страчана, а затым выдаляюцца самі.';
+
+  @override
+  String get playbackSpeed => 'Playback Speed';
+
+  @override
+  String playbackSkipBack(String seconds) {
+    return 'Back $seconds seconds';
+  }
+
+  @override
+  String playbackSkipForward(String seconds) {
+    return 'Forward $seconds seconds';
+  }
+
+  @override
+  String speakerTalkTime(String duration) {
+    return 'Talk time $duration';
+  }
+
+  @override
+  String speakerClipPlay(String time) {
+    return 'Play clip at $time';
+  }
+
+  @override
+  String get speakerClipStop => 'Stop clip';
 }

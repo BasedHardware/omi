@@ -10,6 +10,26 @@ import 'package:omi/backend/schema/transcript_segment.dart';
 typedef ConversationPlaybackSeekHandler = Future<void> Function(double wallSeconds,
     {required bool play, required bool strict});
 
+/// Pauses the detail player; the bar attaches it so a bounded listen (a
+/// speaker clip) can stop at its end.
+typedef ConversationPlaybackPauseHandler = Future<void> Function();
+
+/// A bounded stretch of the wall timeline played on its own: a speaker clip in
+/// the naming sheet. Playback pauses when the playhead reaches [end].
+@immutable
+class PlaybackClip {
+  const PlaybackClip({required this.start, required this.end});
+
+  final double start;
+  final double end;
+
+  @override
+  bool operator ==(Object other) => other is PlaybackClip && other.start == start && other.end == end;
+
+  @override
+  int get hashCode => Object.hash(start, end);
+}
+
 /// Playback state shared by the detail page's audio bar and its transcript.
 ///
 /// The page owns and disposes this; the bottom bar attaches its seek handler
@@ -37,6 +57,21 @@ class ConversationPlaybackController extends ChangeNotifier {
   /// scroll can move the highlight without rebuilding the whole transcript.
   final ValueNotifier<String?> highlightedSegment = ValueNotifier<String?>(null);
 
+  /// The clip playing from the speaker-naming sheet, or null. Cleared when it
+  /// reaches its end, when playback stops, or by [stopClip].
+  final ValueNotifier<PlaybackClip?> activeClip = ValueNotifier<PlaybackClip?>(null);
+
+  /// The playhead has entered [activeClip]'s range since it started. Until
+  /// then a stale position from before the clip's seek cannot end it.
+  bool _clipEntered = false;
+
+  /// Where the reader's view starts (the top visible line), last reported by a
+  /// reader scroll. Tells the Back to Current pill which way the playing line is.
+  double? _readerWall;
+  bool _playingLineAbove = false;
+  bool _failed = false;
+  ConversationPlaybackPauseHandler? _pauseHandler;
+
   double? _pendingWall;
   bool _pendingStrict = false;
   double? _pausedWall;
@@ -57,6 +92,19 @@ class ConversationPlaybackController extends ChangeNotifier {
   bool get isPlaying => _isPlaying;
   bool get isLoaded => _isLoaded;
   bool get isFollowing => _isFollowing;
+
+  /// The player could not load or play (the bar shows why). A clip in the
+  /// naming sheet, which covers the bar, says so too.
+  bool get playbackFailed => _failed;
+
+  /// "Back to Current" is offered only while audio plays and the reader has
+  /// taken the scroll away from the playing line. Paused, a reader scroll moves
+  /// the read point itself ([readerMovedTo]), so there is nothing to go back to.
+  bool get showBackToCurrent => _isLoaded && _isPlaying && !_isFollowing && _followTargetSegmentId != null;
+
+  /// The playing line is above where the reader is looking (the pill points up);
+  /// false when it is below or the reader has not scrolled.
+  bool get playingLineAbove => _playingLineAbove;
 
   /// Bumped on every explicit follow trigger (line tap, scrub, back-to-current)
   /// so the transcript re-scrolls even when the target id did not change.
@@ -101,6 +149,55 @@ class ConversationPlaybackController extends ChangeNotifier {
     if (identical(_seekHandler, handler)) _seekHandler = null;
   }
 
+  void attachPauseHandler(ConversationPlaybackPauseHandler handler) {
+    _pauseHandler = handler;
+  }
+
+  void detachPauseHandler(ConversationPlaybackPauseHandler handler) {
+    if (identical(_pauseHandler, handler)) _pauseHandler = null;
+  }
+
+  /// The bar's load/play failure state, so surfaces over the bar can say so.
+  void reportFailure(bool failed) {
+    if (_isDisposed || _failed == failed) return;
+    _failed = failed;
+    if (failed && activeClip.value != null) activeClip.value = null;
+    notifyListeners();
+  }
+
+  /// Plays [start, end) of the wall timeline and pauses at [end]: a speaker
+  /// clip. Seeks strict, like a line tap, so a clip never jumps into a later
+  /// span. Tapping the playing clip again stops it ([stopClip]).
+  void playClip(double start, double end) {
+    if (_isDisposed || end <= start) return;
+    seek(start, play: true, strict: true);
+    _clipEntered = false;
+    activeClip.value = PlaybackClip(start: start, end: end);
+  }
+
+  /// Stops the clip that is playing, if any, and pauses the player.
+  void stopClip() {
+    if (_isDisposed || activeClip.value == null) return;
+    activeClip.value = null;
+    unawaited(_pauseHandler?.call() ?? Future<void>.value());
+  }
+
+  /// Ends the active clip when the playhead reaches its end, or when playback
+  /// stopped after it began.
+  void _trackClip(double wall, bool playing) {
+    final clip = activeClip.value;
+    if (clip == null) return;
+    if (!_clipEntered) {
+      if (playing && wall >= clip.start - 0.25 && wall < clip.end) _clipEntered = true;
+      return;
+    }
+    if (!playing) {
+      activeClip.value = null;
+    } else if (wall >= clip.end || wall < clip.start - 0.25) {
+      stopClip();
+    }
+  }
+
   /// Position/state report from the player, already mapped onto the wall
   /// timeline. Notifies only when the highlight, playing or loaded state
   /// changed — position ticks go through [wallPosition] alone — and only once
@@ -122,7 +219,9 @@ class ConversationPlaybackController extends ChangeNotifier {
       if (playing) _pausedWall = null;
       changed = true;
     }
+    if (_refreshJumpDirection()) changed = true;
     if (changed) notifyListeners();
+    _trackClip(wallSeconds, playing);
   }
 
   /// The player widget was torn down (dispose, conversation change, retry):
@@ -136,6 +235,7 @@ class ConversationPlaybackController extends ChangeNotifier {
     final changed = _isPlaying || _isLoaded;
     _isPlaying = false;
     _isLoaded = false;
+    if (activeClip.value != null) activeClip.value = null;
     if (notify && changed) notifyListeners();
   }
 
@@ -143,6 +243,7 @@ class ConversationPlaybackController extends ChangeNotifier {
   void suspendFollowing() {
     if (_isDisposed || !_isFollowing) return;
     _isFollowing = false;
+    _refreshJumpDirection();
     notifyListeners();
   }
 
@@ -164,8 +265,14 @@ class ConversationPlaybackController extends ChangeNotifier {
   void readerMovedTo(TranscriptSegment segment) {
     if (_isDisposed) return;
     _intentGeneration++;
+    _readerWall = segment.start;
     if (_isPlaying) {
-      suspendFollowing();
+      final turned = _refreshJumpDirection();
+      if (_isFollowing) {
+        suspendFollowing();
+      } else if (turned) {
+        notifyListeners();
+      }
       return;
     }
     _pausedWall = null;
@@ -188,6 +295,8 @@ class ConversationPlaybackController extends ChangeNotifier {
   void seek(double wallSeconds, {bool play = false, bool strict = false}) {
     if (_isDisposed) return;
     _intentGeneration++;
+    // Any other seek replaces a clip that was playing (playClip sets its clip after this).
+    if (activeClip.value != null) activeClip.value = null;
     _pausedWall = null;
     // Pending is kept on every explicit seek — a stale in-flight seek must
     // never drop the newest intent; the bar clears it only after applying it.
@@ -205,6 +314,25 @@ class ConversationPlaybackController extends ChangeNotifier {
 
   Future<void> _invokeSeek(double wallSeconds, {required bool play, required bool strict}) =>
       _seekHandler?.call(wallSeconds, play: play, strict: strict) ?? Future<void>.value();
+
+  /// Recomputes which way the playing line lies from the reader's view; true
+  /// when it flipped.
+  bool _refreshJumpDirection() {
+    final reader = _readerWall;
+    final targetId = _followTargetSegmentId;
+    var above = false;
+    if (reader != null && targetId != null) {
+      for (final segment in _segments) {
+        if (segment.id == targetId) {
+          above = segment.start < reader;
+          break;
+        }
+      }
+    }
+    if (above == _playingLineAbove) return false;
+    _playingLineAbove = above;
+    return true;
+  }
 
   bool _clearTargets() {
     if (_currentSegmentId == null && _followTargetSegmentId == null) return false;
@@ -253,6 +381,7 @@ class ConversationPlaybackController extends ChangeNotifier {
     _isDisposed = true;
     wallPosition.dispose();
     highlightedSegment.dispose();
+    activeClip.dispose();
     super.dispose();
   }
 }

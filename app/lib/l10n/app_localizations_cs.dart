@@ -15940,4 +15940,30 @@ class AppLocalizationsCs extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'Kopie konverzací, které už máte. Zůstanou v tomto telefonu, dokud server nepotvrdí, že nic nechybí, a pak se samy vymažou.';
+
+  @override
+  String get playbackSpeed => 'Playback Speed';
+
+  @override
+  String playbackSkipBack(String seconds) {
+    return 'Back $seconds seconds';
+  }
+
+  @override
+  String playbackSkipForward(String seconds) {
+    return 'Forward $seconds seconds';
+  }
+
+  @override
+  String speakerTalkTime(String duration) {
+    return 'Talk time $duration';
+  }
+
+  @override
+  String speakerClipPlay(String time) {
+    return 'Play clip at $time';
+  }
+
+  @override
+  String get speakerClipStop => 'Stop clip';
 }

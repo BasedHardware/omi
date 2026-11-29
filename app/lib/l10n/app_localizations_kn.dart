@@ -15994,4 +15994,30 @@ class AppLocalizationsKn extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'ನೀವು ಈಗಾಗಲೇ ಹೊಂದಿರುವ ಸಂವಾದಗಳ ನಕಲುಗಳು. ಸರ್ವರ್ ಏನೂ ಕಾಣೆಯಾಗಿಲ್ಲ ಎಂದು ದೃಢೀಕರಿಸುವವರೆಗೆ ಅವು ಈ ಫೋನ್‌ನಲ್ಲಿ ಇರುತ್ತವೆ, ನಂತರ ತಾವಾಗಿಯೇ ತೆರವುಗೊಳ್ಳುತ್ತವೆ.';
+
+  @override
+  String get playbackSpeed => 'Playback Speed';
+
+  @override
+  String playbackSkipBack(String seconds) {
+    return 'Back $seconds seconds';
+  }
+
+  @override
+  String playbackSkipForward(String seconds) {
+    return 'Forward $seconds seconds';
+  }
+
+  @override
+  String speakerTalkTime(String duration) {
+    return 'Talk time $duration';
+  }
+
+  @override
+  String speakerClipPlay(String time) {
+    return 'Play clip at $time';
+  }
+
+  @override
+  String get speakerClipStop => 'Stop clip';
 }

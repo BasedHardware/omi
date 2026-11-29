@@ -4793,5 +4793,11 @@
     "deviceCheckingCopiesCaption": "aufgezeichnete Unterhaltungen",
     "deviceCatchUpAlsoChecking": "+ {duration} wird geprüft",
     "onTheWayCheckingTitle": "Wird geprüft",
-    "onTheWayCheckingFootnote": "Kopien von Unterhaltungen, die Sie bereits haben. Sie bleiben auf diesem Telefon, bis der Server bestätigt, dass nichts fehlt, und werden danach von selbst gelöscht."
+    "onTheWayCheckingFootnote": "Kopien von Unterhaltungen, die Sie bereits haben. Sie bleiben auf diesem Telefon, bis der Server bestätigt, dass nichts fehlt, und werden danach von selbst gelöscht.",
+    "playbackSpeed": "Playback Speed",
+    "playbackSkipBack": "Back {seconds} seconds",
+    "playbackSkipForward": "Forward {seconds} seconds",
+    "speakerTalkTime": "Talk time {duration}",
+    "speakerClipPlay": "Play clip at {time}",
+    "speakerClipStop": "Stop clip"
 }

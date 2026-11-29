@@ -15683,4 +15683,30 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get onTheWayCheckingFootnote => '您已有对话的副本。这些副本会保留在此手机上，直到服务器确认没有任何缺失，然后自动清除。';
+
+  @override
+  String get playbackSpeed => 'Playback Speed';
+
+  @override
+  String playbackSkipBack(String seconds) {
+    return 'Back $seconds seconds';
+  }
+
+  @override
+  String playbackSkipForward(String seconds) {
+    return 'Forward $seconds seconds';
+  }
+
+  @override
+  String speakerTalkTime(String duration) {
+    return 'Talk time $duration';
+  }
+
+  @override
+  String speakerClipPlay(String time) {
+    return 'Play clip at $time';
+  }
+
+  @override
+  String get speakerClipStop => 'Stop clip';
 }

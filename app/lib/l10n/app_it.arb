@@ -4793,5 +4793,11 @@
     "deviceCheckingCopiesCaption": "conversazioni registrate",
     "deviceCatchUpAlsoChecking": "+ {duration} in verifica",
     "onTheWayCheckingTitle": "In verifica",
-    "onTheWayCheckingFootnote": "Copie di conversazioni che hai già. Restano su questo telefono finché il server non conferma che non manca nulla, poi si cancellano da sole."
+    "onTheWayCheckingFootnote": "Copie di conversazioni che hai già. Restano su questo telefono finché il server non conferma che non manca nulla, poi si cancellano da sole.",
+    "playbackSpeed": "Playback Speed",
+    "playbackSkipBack": "Back {seconds} seconds",
+    "playbackSkipForward": "Forward {seconds} seconds",
+    "speakerTalkTime": "Talk time {duration}",
+    "speakerClipPlay": "Play clip at {time}",
+    "speakerClipStop": "Stop clip"
 }

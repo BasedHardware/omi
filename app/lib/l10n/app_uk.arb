@@ -4793,5 +4793,11 @@
     "deviceCheckingCopiesCaption": "записаних розмов",
     "deviceCatchUpAlsoChecking": "+ {duration} перевіряється",
     "onTheWayCheckingTitle": "Перевіряється",
-    "onTheWayCheckingFootnote": "Копії розмов, які у вас уже є. Вони залишаться на цьому телефоні, доки сервер не підтвердить, що нічого не бракує, а потім очистяться самостійно."
+    "onTheWayCheckingFootnote": "Копії розмов, які у вас уже є. Вони залишаться на цьому телефоні, доки сервер не підтвердить, що нічого не бракує, а потім очистяться самостійно.",
+    "playbackSpeed": "Playback Speed",
+    "playbackSkipBack": "Back {seconds} seconds",
+    "playbackSkipForward": "Forward {seconds} seconds",
+    "speakerTalkTime": "Talk time {duration}",
+    "speakerClipPlay": "Play clip at {time}",
+    "speakerClipStop": "Stop clip"
 }

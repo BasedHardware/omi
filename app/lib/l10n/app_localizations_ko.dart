@@ -15713,4 +15713,30 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get onTheWayCheckingFootnote => '이미 있는 대화의 복사본입니다. 서버가 누락된 항목이 없는지 확인할 때까지 이 휴대폰에 남아 있다가 자동으로 지워집니다.';
+
+  @override
+  String get playbackSpeed => 'Playback Speed';
+
+  @override
+  String playbackSkipBack(String seconds) {
+    return 'Back $seconds seconds';
+  }
+
+  @override
+  String playbackSkipForward(String seconds) {
+    return 'Forward $seconds seconds';
+  }
+
+  @override
+  String speakerTalkTime(String duration) {
+    return 'Talk time $duration';
+  }
+
+  @override
+  String speakerClipPlay(String time) {
+    return 'Play clip at $time';
+  }
+
+  @override
+  String get speakerClipStop => 'Stop clip';
 }

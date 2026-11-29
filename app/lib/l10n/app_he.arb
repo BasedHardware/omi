@@ -12314,5 +12314,11 @@
     "deviceCheckingCopiesCaption": "שיחות מוקלטות",
     "deviceCatchUpAlsoChecking": "+ {duration} בבדיקה",
     "onTheWayCheckingTitle": "בבדיקה",
-    "onTheWayCheckingFootnote": "עותקים של שיחות שכבר יש לך. הם נשארים בטלפון הזה עד שהשרת מאשר שלא חסר כלום, ואז נמחקים מעצמם."
+    "onTheWayCheckingFootnote": "עותקים של שיחות שכבר יש לך. הם נשארים בטלפון הזה עד שהשרת מאשר שלא חסר כלום, ואז נמחקים מעצמם.",
+    "playbackSpeed": "Playback Speed",
+    "playbackSkipBack": "Back {seconds} seconds",
+    "playbackSkipForward": "Forward {seconds} seconds",
+    "speakerTalkTime": "Talk time {duration}",
+    "speakerClipPlay": "Play clip at {time}",
+    "speakerClipStop": "Stop clip"
 }

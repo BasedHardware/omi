@@ -4793,5 +4793,11 @@
     "deviceCheckingCopiesCaption": "salvestatud vestlused",
     "deviceCatchUpAlsoChecking": "+ {duration} kontrollimisel",
     "onTheWayCheckingTitle": "Kontrollimisel",
-    "onTheWayCheckingFootnote": "Koopiad vestlustest, mis teil juba on. Need jäävad sellesse telefoni, kuni server kinnitab, et midagi ei puudu, ja seejärel kaovad iseenesest."
+    "onTheWayCheckingFootnote": "Koopiad vestlustest, mis teil juba on. Need jäävad sellesse telefoni, kuni server kinnitab, et midagi ei puudu, ja seejärel kaovad iseenesest.",
+    "playbackSpeed": "Playback Speed",
+    "playbackSkipBack": "Back {seconds} seconds",
+    "playbackSkipForward": "Forward {seconds} seconds",
+    "speakerTalkTime": "Talk time {duration}",
+    "speakerClipPlay": "Play clip at {time}",
+    "speakerClipStop": "Stop clip"
 }

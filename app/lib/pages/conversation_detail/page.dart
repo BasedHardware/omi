@@ -2027,7 +2027,10 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
               if (MediaQuery.of(context).viewInsets.bottom == 0 && hasBar)
                 _DetailBarBackdrop(
                     barBottom: detailFloatingBarBottom(MediaQuery.viewPaddingOf(context).bottom),
-                    soft: ExperimentalDesign.of(context)),
+                    soft: ExperimentalDesign.of(context),
+                    playback: selectedTab == ConversationTab.transcript && conversation.hasAudio()
+                        ? _playbackController
+                        : null),
               if (MediaQuery.of(context).viewInsets.bottom == 0)
                 Positioned(
                   // Stable key so the body Stack's collection-`if` diff matches
@@ -2119,7 +2122,11 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
 /// Solid page colour from the screen edge up through the floating bar, fading out above it. Paint
 /// only; a [Stack] child placed before the bar.
 class _DetailBarBackdrop extends StatelessWidget {
-  const _DetailBarBackdrop({required this.barBottom, this.soft = false});
+  const _DetailBarBackdrop({required this.barBottom, this.soft = false, this.playback});
+
+  /// The Transcript tab's player: once its audio loads, the skip/speed row rises over the bar and
+  /// the fade starts above that row instead.
+  final ConversationPlaybackController? playback;
 
   /// Under a glass bar: the text fades out towards the bar over a longer run and is never fully
   /// covered, so the bar has something behind it and no sharp line of text at its edge.
@@ -2133,8 +2140,17 @@ class _DetailBarBackdrop extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final playback = this.playback;
+    if (playback == null) return _backdrop(0);
+    return ListenableBuilder(
+      listenable: playback,
+      builder: (context, _) => _backdrop(playback.isLoaded ? kDetailPlayerTransportReach : 0),
+    );
+  }
+
+  Widget _backdrop(double raised) {
     final fade = soft ? 72.0 : _fade;
-    final height = barBottom + _barHeight + fade;
+    final height = barBottom + _barHeight + raised + fade;
     final page = OmiColors.surface0;
     return Positioned(
       key: const ValueKey('detail_bar_backdrop'),

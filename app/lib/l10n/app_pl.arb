@@ -4828,5 +4828,11 @@
     "deviceCheckingCopiesCaption": "nagrane rozmowy",
     "deviceCatchUpAlsoChecking": "+ {duration} sprawdzane",
     "onTheWayCheckingTitle": "Sprawdzanie",
-    "onTheWayCheckingFootnote": "Kopie rozmów, które już masz. Pozostają na tym telefonie, dopóki serwer nie potwierdzi, że nic nie brakuje, a potem znikają same."
+    "onTheWayCheckingFootnote": "Kopie rozmów, które już masz. Pozostają na tym telefonie, dopóki serwer nie potwierdzi, że nic nie brakuje, a potem znikają same.",
+    "playbackSpeed": "Playback Speed",
+    "playbackSkipBack": "Back {seconds} seconds",
+    "playbackSkipForward": "Forward {seconds} seconds",
+    "speakerTalkTime": "Talk time {duration}",
+    "speakerClipPlay": "Play clip at {time}",
+    "speakerClipStop": "Stop clip"
 }

@@ -19528,5 +19528,49 @@
     "onTheWayCheckingFootnote": "Copies of conversations you already have. They stay on this phone until the server confirms nothing is missing, then clear on their own.",
     "@onTheWayCheckingFootnote": {
         "description": "Explanation under the 'Being checked' section on the On the Way page. Reassuring, plain language."
+    },
+    "playbackSpeed": "Playback Speed",
+    "@playbackSpeed": {
+        "description": "Title of the sheet that picks how fast a conversation recording plays (0.75x to 2x), and the screen-reader name of the speed button on the audio player."
+    },
+    "playbackSkipBack": "Back {seconds} seconds",
+    "@playbackSkipBack": {
+        "description": "Screen-reader name and tooltip of the audio player's button that jumps back in the recording. {seconds} is a number such as 15.",
+        "placeholders": {
+            "seconds": {
+                "type": "String"
+            }
+        }
+    },
+    "playbackSkipForward": "Forward {seconds} seconds",
+    "@playbackSkipForward": {
+        "description": "Screen-reader name and tooltip of the audio player's button that jumps forward in the recording. {seconds} is a number such as 15.",
+        "placeholders": {
+            "seconds": {
+                "type": "String"
+            }
+        }
+    },
+    "speakerTalkTime": "Talk time {duration}",
+    "@speakerTalkTime": {
+        "description": "Line in the sheet that names a speaker: how long this person spoke in the conversation. {duration} is a short length such as '4m 12s'.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "speakerClipPlay": "Play clip at {time}",
+    "@speakerClipPlay": {
+        "description": "Screen-reader name of the play button next to a short audio clip of a speaker's voice, in the sheet that names a speaker. {time} is the position in the recording such as '4:12'.",
+        "placeholders": {
+            "time": {
+                "type": "String"
+            }
+        }
+    },
+    "speakerClipStop": "Stop clip",
+    "@speakerClipStop": {
+        "description": "Screen-reader name of the button that stops a speaker's voice clip that is playing, in the sheet that names a speaker."
     }
 }

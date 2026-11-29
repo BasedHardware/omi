@@ -4828,5 +4828,11 @@
     "deviceCheckingCopiesCaption": "kaydedilen konuşmalar",
     "deviceCatchUpAlsoChecking": "+ {duration} kontrol ediliyor",
     "onTheWayCheckingTitle": "Kontrol ediliyor",
-    "onTheWayCheckingFootnote": "Zaten sahip olduğunuz konuşmaların kopyaları. Sunucu hiçbir şeyin eksik olmadığını onaylayana kadar bu telefonda kalır, ardından kendiliğinden temizlenir."
+    "onTheWayCheckingFootnote": "Zaten sahip olduğunuz konuşmaların kopyaları. Sunucu hiçbir şeyin eksik olmadığını onaylayana kadar bu telefonda kalır, ardından kendiliğinden temizlenir.",
+    "playbackSpeed": "Playback Speed",
+    "playbackSkipBack": "Back {seconds} seconds",
+    "playbackSkipForward": "Forward {seconds} seconds",
+    "speakerTalkTime": "Talk time {duration}",
+    "speakerClipPlay": "Play clip at {time}",
+    "speakerClipStop": "Stop clip"
 }

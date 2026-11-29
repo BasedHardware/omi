@@ -8,10 +8,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+import 'package:intl/intl.dart';
 import 'package:just_audio/just_audio.dart';
 
 import 'package:omi/backend/http/api/audio.dart';
 import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/utils/reliability_experiments.dart';
@@ -25,6 +27,7 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/audio/audio_timeline_mapper.dart';
 import 'package:omi/utils/audio/conversation_playback_controller.dart';
 import 'package:omi/utils/audio/partial_audio_coverage.dart';
+import 'package:omi/utils/audio/playback_transport.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/pages/conversations/widgets/live_conversation_pause_button.dart';
@@ -42,6 +45,18 @@ enum ConversationTab { transcript, summary }
 
 /// Bars in the detail player's waveform.
 const int _waveformBars = 36;
+
+/// Height of the skip/speed row that sits over the detail player once its audio is loaded, plus
+/// the gap under it. The transcript leaves this much more room at its foot so its last line can
+/// scroll clear of the row.
+const double kDetailPlayerTransportReach = 44 + 6;
+
+/// [speed] as the player shows it: "1×", "1.25×", in the reader's number format (English digits
+/// for a locale intl has no number data for).
+String formatPlaybackSpeed(double speed, String locale) {
+  final known = Intl.verifiedLocale(locale, NumberFormat.localeExists, onFailure: (_) => 'en');
+  return '${NumberFormat('0.##', known).format(speed)}\u00d7';
+}
 
 /// How much of each of [count] equal slices of the conversation someone was speaking, from 0 to 1,
 /// read from the transcript's segment times. The detail player draws its waveform from these, so
@@ -184,6 +199,10 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
   /// Stable tear-off for attach/detach — a fresh `_seekWall` tear-off is equal
   /// but not guaranteed identical, which detach keys on.
   late final ConversationPlaybackSeekHandler _seekWallHandler = _seekWall;
+  late final ConversationPlaybackPauseHandler _pauseHandler = _pausePlayback;
+
+  /// Playback speed, kept across conversations ([SharedPreferencesUtil.playbackSpeed]).
+  double _speed = normalizePlaybackSpeed(SharedPreferencesUtil().playbackSpeed);
 
   List<AudioFile> _getSortedAudioFiles() {
     if (widget.conversation == null) return [];
@@ -196,6 +215,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     _audioSourceSnapshot = _audioSourceFingerprint();
     _calculateTotalDuration();
     widget.playbackController?.attachSeekHandler(_seekWallHandler);
+    widget.playbackController?.attachPauseHandler(_pauseHandler);
     // Provide the seek function to parent widget
     widget.onSeekFunctionReady?.call(seekToTranscriptSegment);
   }
@@ -205,7 +225,9 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     super.didUpdateWidget(oldWidget);
     if (widget.playbackController != oldWidget.playbackController) {
       oldWidget.playbackController?.detachSeekHandler(_seekWallHandler);
+      oldWidget.playbackController?.detachPauseHandler(_pauseHandler);
       widget.playbackController?.attachSeekHandler(_seekWallHandler);
+      widget.playbackController?.attachPauseHandler(_pauseHandler);
     }
     if (widget.conversation?.id != oldWidget.conversation?.id) {
       _audioSourceSnapshot = _audioSourceFingerprint();
@@ -275,6 +297,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
   @override
   void dispose() {
     widget.playbackController?.detachSeekHandler(_seekWallHandler);
+    widget.playbackController?.detachPauseHandler(_pauseHandler);
     _teardownPlayer(report: false);
     widget.playbackController?.playerDetached(notify: false);
     _artifactPosition.dispose();
@@ -317,6 +340,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     _artifactPosition.value = 0;
     _resolvedUrls = null;
     if (newConversation) {
+      if (_failure != null) _reportFailureCleared();
       _failure = null;
       _missingRanges = [];
       _hasUnplaceableMissing = false;
@@ -413,7 +437,10 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
       _setFailure(_AudioFailure.unmappable);
       return;
     }
-    if (_failure == _AudioFailure.unmappable) setState(() => _failure = null);
+    if (_failure == _AudioFailure.unmappable) {
+      setState(() => _failure = null);
+      controller?.reportFailure(false);
+    }
 
     if (play && _audioPlayer!.processingState == ProcessingState.completed) {
       await _audioPlayer!.pause();
@@ -517,6 +544,59 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
       reason: analyticsReason ?? failure.name,
     );
     if (mounted) setState(() => _failure = failure);
+    widget.playbackController?.reportFailure(true);
+  }
+
+  /// Tells the controller the failure is gone. Teardown runs inside build and dispose, where
+  /// listeners must not be notified, so the report waits for the frame.
+  void _reportFailureCleared() {
+    final controller = widget.playbackController;
+    if (controller == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_failure == null) controller.reportFailure(false);
+    });
+  }
+
+  /// Pauses playback for the controller: a speaker clip reached its end.
+  Future<void> _pausePlayback() async {
+    final player = _audioPlayer;
+    if (player == null || !_effectivePlaying) return;
+    await player.pause();
+  }
+
+  /// Applies and remembers a playback speed. The playhead and transcript follow read positions,
+  /// not elapsed time, so they stay right at any speed.
+  void _setSpeed(double speed) {
+    final next = normalizePlaybackSpeed(speed);
+    if (next == _speed) return;
+    setState(() => _speed = next);
+    SharedPreferencesUtil().playbackSpeed = next;
+    final player = _audioPlayer;
+    if (player != null) unawaited(_applySpeed(player));
+  }
+
+  Future<void> _applySpeed(AudioPlayer player) async {
+    try {
+      await player.setSpeed(_speed);
+    } catch (e) {
+      Logger.debug('Audio speed change failed for ${widget.conversation?.id}: $e');
+    }
+  }
+
+  /// Skips [deltaSeconds] of heard audio from the playhead, through the controller's seek so the
+  /// transcript follows and a newer gesture still wins.
+  void _skip(double deltaSeconds) {
+    widget.onAudioInteraction?.call();
+    final controller = widget.playbackController;
+    if (controller == null) return;
+    OmiHaptics.light();
+    final target = skipWallTarget(
+      currentWall: controller.wallPosition.value,
+      deltaSeconds: deltaSeconds,
+      mapper: _timelineMapper,
+      wallEnd: _wallEndSeconds,
+    );
+    controller.seek(target);
   }
 
   /// Polls for playable URLs inside the shared 90 s budget; each fetch and
@@ -653,6 +733,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     }
 
     _audioPlayer = player;
+    if (_speed != 1.0) unawaited(_applySpeed(player));
     _singleArtifact = plan.singleUrl != null;
     _timelineMapper = plan.mapper;
     _trackStartOffsets = plan.partOffsets;
@@ -761,6 +842,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
   Future<void> _retryAudio() async {
     widget.onAudioInteraction?.call();
     setState(() => _failure = null);
+    widget.playbackController?.reportFailure(false);
     _teardownPlayer();
     await _initAudioIfNeeded();
   }
@@ -1088,8 +1170,9 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
   }
 
   /// Play/pause, the recording's waveform (tap or drag to seek) and the time left.
-  /// Pills float above the bar: Back to Current while the reader owns the
-  /// scroll, Try Again after an inline failure.
+  /// Over the bar, once the audio is loaded: back 15 s, the speed and forward 15 s. Pills float
+  /// above those: Back to Current while audio plays and the reader owns the scroll (its arrow
+  /// points at the playing line), Try Again after an inline failure.
   Widget _buildPlayer() {
     final controller = widget.playbackController;
     const playerPadding = EdgeInsetsDirectional.only(start: 4, end: OmiSpacing.md);
@@ -1110,10 +1193,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
         ListenableBuilder(
           listenable: controller ?? _artifactPosition,
           builder: (context, _) {
-            final showBackToCurrent = controller != null &&
-                !controller.isFollowing &&
-                controller.followTargetSegmentId != null &&
-                _isAudioInitialized;
+            final showBackToCurrent = controller != null && controller.showBackToCurrent && _isAudioInitialized;
             final showRetry = _failure != null && _failure != _AudioFailure.unmappable;
             if (!showBackToCurrent && !showRetry) return const SizedBox.shrink();
             return Padding(
@@ -1122,9 +1202,12 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (showBackToCurrent)
-                    OmiButton.tertiary(
+                    // Filled: it floats over transcript text.
+                    OmiButton.secondary(
                       key: const Key('detail_audio_back_to_current'),
                       size: OmiButtonSize.compact,
+                      pill: true,
+                      icon: controller.playingLineAbove ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded,
                       label: context.l10n.playbackBackToCurrent,
                       onPressed: controller.backToCurrent,
                     ),
@@ -1141,8 +1224,83 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
             );
           },
         ),
+        if (controller != null && _isAudioInitialized) _buildTransport(),
         player,
       ],
+    );
+  }
+
+  /// Back 15 s, the playback speed and forward 15 s, in a capsule like the player's.
+  Widget _buildTransport() {
+    final l10n = context.l10n;
+    final canSkip = _timelineMapper != null;
+    final speedText = formatPlaybackSpeed(_speed, Localizations.localeOf(context).toString());
+    final row = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        OmiIconButton(
+          key: const Key('detail_audio_skip_back'),
+          icon: const _SkipGlyph(forward: false),
+          label: l10n.playbackSkipBack('${kPlaybackSkipSeconds.toInt()}'),
+          onPressed: canSkip ? () => _skip(-kPlaybackSkipSeconds) : null,
+        ),
+        Semantics(
+          button: true,
+          label: l10n.playbackSpeed,
+          value: speedText,
+          excludeSemantics: true,
+          onTap: _openSpeedSheet,
+          child: OmiButton.tertiary(
+            key: const Key('detail_audio_speed'),
+            size: OmiButtonSize.compact,
+            label: speedText,
+            onPressed: _openSpeedSheet,
+          ),
+        ),
+        OmiIconButton(
+          key: const Key('detail_audio_skip_forward'),
+          icon: const _SkipGlyph(forward: true),
+          label: l10n.playbackSkipForward('${kPlaybackSkipSeconds.toInt()}'),
+          onPressed: canSkip ? () => _skip(kPlaybackSkipSeconds) : null,
+        ),
+      ],
+    );
+    const padding = EdgeInsets.symmetric(horizontal: OmiSpacing.xs);
+    final Widget capsule = ExperimentalDesign.of(context)
+        ? FooterGlassSurface(height: 44, raised: true, swell: false, padding: padding, child: row)
+        : Container(height: 44, padding: padding, decoration: _barDecoration, child: row);
+    return Padding(
+      key: const Key('detail_audio_transport'),
+      padding: const EdgeInsets.only(bottom: kDetailPlayerTransportReach - 44),
+      child: capsule,
+    );
+  }
+
+  /// The six speeds as a row of choices; picking one applies it and closes the sheet.
+  void _openSpeedSheet() {
+    widget.onAudioInteraction?.call();
+    final locale = Localizations.localeOf(context).toString();
+    showOmiSheet<void>(
+      context: context,
+      title: context.l10n.playbackSpeed,
+      builder: (sheetContext) => Padding(
+        padding: const EdgeInsets.only(bottom: OmiSpacing.md),
+        child: Wrap(
+          spacing: OmiSpacing.xs,
+          children: [
+            for (final speed in kPlaybackSpeeds)
+              OmiFilterChip(
+                key: Key('detail_audio_speed_$speed'),
+                label: formatPlaybackSpeed(speed, locale),
+                selected: speed == _speed,
+                onSelected: () {
+                  if (mounted) _setSpeed(speed);
+                  Navigator.of(sheetContext).pop();
+                },
+              ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -1413,6 +1571,41 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
       fillColor: OmiColors.danger,
       color: OmiColors.textPrimary,
       onPressed: widget.onStopPressed,
+    );
+  }
+}
+
+/// A circular arrow with the skip length inside it: counter-clockwise for back, clockwise for
+/// forward. Material has 10 and 30 second glyphs but no 15.
+class _SkipGlyph extends StatelessWidget {
+  const _SkipGlyph({required this.forward});
+
+  final bool forward;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = IconTheme.of(context).color;
+    return SizedBox.square(
+      dimension: 26,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Transform.flip(flipX: forward, child: Icon(Icons.replay_rounded, size: 26, color: color)),
+          Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: SizedBox(
+              width: 11,
+              height: 8,
+              child: FittedBox(
+                child: Text(
+                  '${kPlaybackSkipSeconds.toInt()}',
+                  style: OmiType.caption.copyWith(color: color, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

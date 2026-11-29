@@ -4793,5 +4793,11 @@
     "deviceCheckingCopiesCaption": "tallennettuja keskusteluja",
     "deviceCatchUpAlsoChecking": "+ {duration} tarkistetaan",
     "onTheWayCheckingTitle": "Tarkistetaan",
-    "onTheWayCheckingFootnote": "Kopioita keskusteluista, jotka sinulla jo on. Ne säilyvät tällä puhelimella, kunnes palvelin vahvistaa, ettei mitään puutu, ja sitten poistuvat itsestään."
+    "onTheWayCheckingFootnote": "Kopioita keskusteluista, jotka sinulla jo on. Ne säilyvät tällä puhelimella, kunnes palvelin vahvistaa, ettei mitään puutu, ja sitten poistuvat itsestään.",
+    "playbackSpeed": "Playback Speed",
+    "playbackSkipBack": "Back {seconds} seconds",
+    "playbackSkipForward": "Forward {seconds} seconds",
+    "speakerTalkTime": "Talk time {duration}",
+    "speakerClipPlay": "Play clip at {time}",
+    "speakerClipStop": "Stop clip"
 }

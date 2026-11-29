@@ -4793,5 +4793,11 @@
     "deviceCheckingCopiesCaption": "įrašyti pokalbiai",
     "deviceCatchUpAlsoChecking": "+ {duration} tikrinama",
     "onTheWayCheckingTitle": "Tikrinama",
-    "onTheWayCheckingFootnote": "Jau turimų pokalbių kopijos. Jos lieka šiame telefone, kol serveris patvirtins, kad nieko netrūksta, o tada pačios išsivalo."
+    "onTheWayCheckingFootnote": "Jau turimų pokalbių kopijos. Jos lieka šiame telefone, kol serveris patvirtins, kad nieko netrūksta, o tada pačios išsivalo.",
+    "playbackSpeed": "Playback Speed",
+    "playbackSkipBack": "Back {seconds} seconds",
+    "playbackSkipForward": "Forward {seconds} seconds",
+    "speakerTalkTime": "Talk time {duration}",
+    "speakerClipPlay": "Play clip at {time}",
+    "speakerClipStop": "Stop clip"
 }

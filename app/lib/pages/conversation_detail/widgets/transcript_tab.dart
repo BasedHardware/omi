@@ -38,6 +38,7 @@ import 'package:omi/utils/constants.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/reliability_experiments.dart';
+import 'package:omi/widgets/conversation_bottom_bar.dart' show kDetailPlayerTransportReach;
 import 'package:omi/widgets/expandable_text.dart';
 import 'package:omi/widgets/transcript.dart';
 import 'package:omi/widgets/speaker_label.dart';
@@ -359,6 +360,12 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
   void _nameSpeaker(ConversationDetailProvider provider, String segmentId, int speakerId) {
     speakerId = provider.sourceSpeakerId(segmentId, speakerId);
     if (!_readyForTranscriptEdit(provider)) return;
+    final conversation = provider.conversation;
+    // The speaker's clips play on this conversation's saved audio: not while it is still being
+    // captured, and only lines on its own clock (not a capture's other recordings).
+    final canPlayClips = widget.playbackController != null &&
+        conversation.hasAudio() &&
+        conversation.v3?.tileState != ConversationTileState.live;
     showNameSpeakerSheet(
       context,
       speakerId: speakerId,
@@ -372,6 +379,8 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
         return provider.voiceSegmentsFor(segmentId, speakerId);
       },
       unresolvedSpeakers: provider.conversation.speakerResolution?.status == 'unavailable',
+      clipPlayback: canPlayClips ? widget.playbackController : null,
+      playableSegmentIds: canPlayClips ? {for (final line in conversation.transcriptSegments) line.id} : null,
       // The name heads a turn; naming it names that voice's lines, which the sheet lists to uncheck.
       defaultApplyToSpeaker: true,
       onSpeakerAssigned: (speakerId, personId, personName, segmentIds, applyToSpeaker) async {
@@ -694,8 +703,10 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
           unresolvedSpeakers: conversation.speakerResolution?.status == 'unavailable',
           // A saved conversation ends with room to spare. One still in progress is read at its end,
           // so its newest line sits just above the bar instead of a third of the way up the screen.
-          bottomMargin:
-              live ? (barReach + OmiSpacing.lg - TranscriptWidget.footerHeight).clamp(0.0, 150.0).toDouble() : 150,
+          // A saved conversation with audio also clears the skip/speed row over the player.
+          bottomMargin: live
+              ? (barReach + OmiSpacing.lg - TranscriptWidget.footerHeight).clamp(0.0, 150.0).toDouble()
+              : 150 + (playback != null && conversation.hasAudio() ? kDetailPlayerTransportReach : 0),
           searchQuery: widget.searchQuery,
           currentResultIndex: widget.currentResultIndex,
           onTapWhenSearchEmpty: widget.onTapWhenSearchEmpty,

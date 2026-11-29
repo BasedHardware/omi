@@ -27950,6 +27950,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Copies of conversations you already have. They stay on this phone until the server confirms nothing is missing, then clear on their own.'**
   String get onTheWayCheckingFootnote;
+
+  /// Title of the sheet that picks how fast a conversation recording plays (0.75x to 2x), and the screen-reader name of the speed button on the audio player.
+  ///
+  /// In en, this message translates to:
+  /// **'Playback Speed'**
+  String get playbackSpeed;
+
+  /// Screen-reader name and tooltip of the audio player's button that jumps back in the recording. {seconds} is a number such as 15.
+  ///
+  /// In en, this message translates to:
+  /// **'Back {seconds} seconds'**
+  String playbackSkipBack(String seconds);
+
+  /// Screen-reader name and tooltip of the audio player's button that jumps forward in the recording. {seconds} is a number such as 15.
+  ///
+  /// In en, this message translates to:
+  /// **'Forward {seconds} seconds'**
+  String playbackSkipForward(String seconds);
+
+  /// Line in the sheet that names a speaker: how long this person spoke in the conversation. {duration} is a short length such as '4m 12s'.
+  ///
+  /// In en, this message translates to:
+  /// **'Talk time {duration}'**
+  String speakerTalkTime(String duration);
+
+  /// Screen-reader name of the play button next to a short audio clip of a speaker's voice, in the sheet that names a speaker. {time} is the position in the recording such as '4:12'.
+  ///
+  /// In en, this message translates to:
+  /// **'Play clip at {time}'**
+  String speakerClipPlay(String time);
+
+  /// Screen-reader name of the button that stops a speaker's voice clip that is playing, in the sheet that names a speaker.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop clip'**
+  String get speakerClipStop;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {
