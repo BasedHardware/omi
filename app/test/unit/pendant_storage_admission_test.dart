@@ -37,6 +37,15 @@ void main() {
       const MethodChannel('plugins.flutter.io/path_provider'),
       (_) async => documentsPath,
     );
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('com.omi/live_wal_receipt_durability'),
+      (MethodCall call) async {
+        if (call.method != 'syncDirectory') {
+          throw MissingPluginException('Unsupported live WAL durability method: ${call.method}');
+        }
+        return null;
+      },
+    );
   });
 
   setUp(() async {
@@ -56,6 +65,10 @@ void main() {
   tearDownAll(() async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
+      null,
+    );
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('com.omi/live_wal_receipt_durability'),
       null,
     );
     await directory.delete(recursive: true);
@@ -179,7 +192,7 @@ void main() {
       expect(sync.retentionRisk?.reason, 'count_cap');
       expect(buffered.storage, WalStorage.mem);
       expect(buffered.data, hasLength(2000));
-      expect(backpressure, [true], reason: 'a failed write suspends the physical capture source');
+      expect(backpressure, [true], reason: 'a failed write signals bounded storage backpressure');
       for (var counter = 2000; counter < 2256; counter++) {
         sync.onFrameCaptured(frame(counter));
         expect(sync.lastFrameAccepted, isTrue);
@@ -232,5 +245,68 @@ void main() {
     expect(events.whereType<PendantFramesDropped>().single.properties, {'count': 3, 'reason': 'disk_reserve'});
     expect(sync.testWals.fold<int>(0, (count, wal) => count + wal.totalFrames), 2001,
         reason: 'the accepted frame stays retained while storage backpressure is active');
+  });
+
+  test('index-only retry clears backpressure after a recovered disk write is indexed', () async {
+    final retryDirectory = await Directory.systemTemp.createTemp('pendant_index_retry_');
+    final originalDocumentsPath = documentsPath;
+    documentsPath = retryDirectory.path;
+    var freeBytes = minFreeDiskReserveBytes;
+    var failIndex = false;
+    var indexFailureCount = 0;
+    final backpressure = <bool>[];
+    final sync = LocalWalSyncImpl(
+      _Listener(),
+      freeDiskBytes: () async => freeBytes,
+      persistWals: (_) async {
+        if (failIndex) {
+          indexFailureCount++;
+          throw const FileSystemException('injected index failure');
+        }
+      },
+    );
+    sync.onPendantStorageBackpressureChanged = backpressure.add;
+    sync.setDeviceInfo('test-pendant', 'Omi');
+    final buffered = Wal(
+      timerStart: 1700000000,
+      codec: BleAudioCodec.opus,
+      seconds: 1,
+      device: 'test-pendant',
+      storage: WalStorage.mem,
+      totalFrames: 1,
+      data: [frame(1).payload],
+    );
+    sync.testWals = [buffered];
+
+    try {
+      await sync.onAudioCodecChanged(BleAudioCodec.opus);
+      expect(buffered.storage, WalStorage.mem);
+      expect(backpressure, [true]);
+
+      freeBytes = 64 << 30;
+      failIndex = true;
+      try {
+        await sync.onAudioCodecChanged(BleAudioCodec.opus);
+      } on FileSystemException catch (error) {
+        expect(error.message, 'injected index failure');
+      }
+      expect(buffered.storage, WalStorage.disk);
+      expect(indexFailureCount, 1);
+      expect(backpressure, [true], reason: 'failed index admission keeps storage pressure active');
+
+      failIndex = false;
+      await sync.onAudioCodecChanged(BleAudioCodec.opus);
+      expect(backpressure, [true, false], reason: 'the disk-only index retry completes the pending admission');
+      expect(sync.pendantStorageBackpressureActive, isFalse);
+    } finally {
+      try {
+        await sync.stop();
+      } on FileSystemException catch (error) {
+        expect(error.message, 'injected index failure');
+      } finally {
+        documentsPath = originalDocumentsPath;
+        await retryDirectory.delete(recursive: true);
+      }
+    }
   });
 }

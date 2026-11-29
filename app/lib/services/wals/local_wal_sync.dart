@@ -1681,7 +1681,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     onIndexSave?.call('index_save_started');
     final indexSaved = await _saveWalsToFile(generation);
     onIndexSave?.call('index_save_finished');
-    if (indexSaved && flushedCount > 0) {
+    final hasPendingPendantStorageWrites = _wals.any((wal) => _isPendantWal(wal) && wal.storage == WalStorage.mem);
+    if (indexSaved && _pendantBlockedByStorage && !hasPendingPendantStorageWrites) {
       _pendantBlockedByStorage = false;
       _setPendantStorageBackpressure(false);
     }
@@ -2737,6 +2738,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   bool _pendantBlockedByStorage = false;
   bool _pendantStorageBackpressureActive = false;
   bool get pendantStorageBackpressureActive => _pendantStorageBackpressureActive;
+  // Informational only: legacy pendant firmware drops muted packets instead
+  // of retaining them, so storage pressure must not pause the capture source.
   void Function(bool active)? onPendantStorageBackpressureChanged;
 
   final Map<String, String> _receiptlessDirectorySyncPending = {};
