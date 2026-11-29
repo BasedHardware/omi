@@ -1,0 +1,243 @@
+"""Evaluate an aligned Listen canary stage from a bounded evidence receipt.
+
+This evaluator is read-only. A deployment controller must collect the evidence
+from the two dispatch-pinned slots, then act on the resulting verdict.
+Run from backend/ with python3 -m scripts.listen_canary_guard RECEIPT.json.
+"""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import asdict, dataclass
+from datetime import datetime
+import json
+import math
+from pathlib import Path
+from statistics import NormalDist
+from typing import Literal
+
+Z_99 = NormalDist().inv_cdf(0.99)
+CLOSE_SECONDS = 5 * 60
+MIN_CLOSES = 25
+CLOSE_RATE_MULTIPLIER = 3
+
+
+@dataclass(frozen=True)
+class Stage:
+    share: int
+    bake_seconds: int
+    stt_margin: float
+    stt_floor: int
+
+
+# Based on the Nov 26–29 incumbent sample, using the smaller arm at
+# median peak exposure and the off-peak STT failure fraction. See the runbook.
+STAGES = (
+    Stage(10, 30 * 60, 0.35, 17),
+    Stage(25, 20 * 60, 0.29, 26),
+    Stage(50, 20 * 60, 0.21, 54),
+    Stage(75, 20 * 60, 0.29, 26),
+    Stage(90, 20 * 60, 0.41, 11),
+)
+
+
+@dataclass(frozen=True)
+class Population:
+    bad: int
+    total: int
+
+    def __post_init__(self):
+        if type(self.bad) is not int or type(self.total) is not int or not 0 <= self.bad <= self.total:
+            raise ValueError('invalid STT population')
+
+    @property
+    def rate(self) -> float:
+        return self.bad / self.total
+
+
+@dataclass(frozen=True)
+class SocketCloses:
+    unplanned_closes: int
+    socket_minutes: float
+
+    def __post_init__(self):
+        if (
+            type(self.unplanned_closes) is not int
+            or self.unplanned_closes < 0
+            or type(self.socket_minutes) not in (int, float)
+            or not math.isfinite(self.socket_minutes)
+            or self.socket_minutes < 0
+        ):
+            raise ValueError('invalid socket-close population')
+
+    @property
+    def per_socket_hour(self) -> float:
+        return 60 * self.unplanned_closes / self.socket_minutes
+
+
+@dataclass(frozen=True)
+class Arm:
+    slot: str
+    stt: Population
+    closes: SocketCloses
+
+
+@dataclass(frozen=True)
+class Window:
+    start: datetime
+    end: datetime
+
+    def __post_init__(self):
+        if self.start.utcoffset() is None or self.end.utcoffset() is None or self.end <= self.start:
+            raise ValueError('window must have timezone-aware, ordered bounds')
+
+    @property
+    def seconds(self) -> float:
+        return (self.end - self.start).total_seconds()
+
+
+@dataclass(frozen=True)
+class Evidence:
+    stage: Stage
+    stt_window: Window
+    close_window: Window
+    candidate: Arm
+    incumbent: Arm
+    capacity_healthy: bool
+    telemetry_complete: bool
+
+    def __post_init__(self):
+        if type(self.capacity_healthy) is not bool or type(self.telemetry_complete) is not bool:
+            raise ValueError('health and telemetry evidence must be boolean')
+        if not self.candidate.slot or not self.incumbent.slot or self.candidate.slot == self.incumbent.slot:
+            raise ValueError('candidate and incumbent must be distinct')
+        if (
+            self.close_window.seconds != CLOSE_SECONDS
+            or self.close_window.end != self.stt_window.end
+            or self.close_window.start < self.stt_window.start
+        ):
+            raise ValueError('close window must be the last five minutes of the STT window')
+
+
+@dataclass(frozen=True)
+class Verdict:
+    action: Literal['PASS', 'HOLD', 'TRIP']
+    reason: str
+    stt: dict | None
+    socket_closes: dict | None
+
+
+def wilson(rate: float, total: int) -> tuple[float, float]:
+    correction = Z_99**2 / total
+    adjusted = (rate + correction / 2) / (1 + correction)
+    radius = Z_99 * math.sqrt((rate * (1 - rate) + correction / 4) / total) / (1 + correction)
+    return max(0.0, adjusted - radius), min(1.0, adjusted + radius)
+
+
+def difference_bounds(
+    candidate_rate: float, candidate_total: int, incumbent_rate: float, incumbent_total: int
+) -> tuple[float, float]:
+    """One-sided 99% Newcombe score bounds for the difference of proportions."""
+    candidate_low, candidate_high = wilson(candidate_rate, candidate_total)
+    incumbent_low, incumbent_high = wilson(incumbent_rate, incumbent_total)
+    delta = candidate_rate - incumbent_rate
+    low = delta - math.hypot(candidate_rate - candidate_low, incumbent_high - incumbent_rate)
+    high = delta + math.hypot(candidate_high - candidate_rate, incumbent_rate - incumbent_low)
+    return low, high
+
+
+def stt_report(candidate: Population, incumbent: Population, stage: Stage) -> dict | None:
+    if not candidate.total or not incumbent.total:
+        return None
+    low, high = difference_bounds(candidate.rate, candidate.total, incumbent.rate, incumbent.total)
+    all_failed_low, _ = difference_bounds(1.0, candidate.total, incumbent.rate, incumbent.total)
+    return {
+        'candidate': {**asdict(candidate), 'rate': candidate.rate},
+        'incumbent': {**asdict(incumbent), 'rate': incumbent.rate},
+        'lower_99': low,
+        'upper_99': high,
+        'gross_trip_margin': stage.stt_margin,
+        'minimum_per_arm': stage.stt_floor,
+        'lower_99_if_all_candidate_sessions_failed': all_failed_low,
+    }
+
+
+def close_report(candidate: SocketCloses, incumbent: SocketCloses) -> dict | None:
+    if not candidate.socket_minutes or not incumbent.socket_minutes:
+        return None
+    return {
+        'candidate_per_socket_hour': candidate.per_socket_hour,
+        'incumbent_per_socket_hour': incumbent.per_socket_hour,
+        'candidate_count': candidate.unplanned_closes,
+        'incumbent_count': incumbent.unplanned_closes,
+        'minimum_per_arm': MIN_CLOSES,
+        'trip_multiplier': CLOSE_RATE_MULTIPLIER,
+    }
+
+
+def evaluate(evidence: Evidence) -> Verdict:
+    stage = evidence.stage
+    candidate = evidence.candidate
+    incumbent = evidence.incumbent
+    stt = stt_report(candidate.stt, incumbent.stt, stage)
+    closes = close_report(candidate.closes, incumbent.closes)
+
+    if not evidence.capacity_healthy:
+        return Verdict('TRIP', 'unhealthy capacity', stt, closes)
+    if not evidence.telemetry_complete:
+        return Verdict('HOLD', 'missing or incomplete telemetry', stt, closes)
+    stt_ready = stt is not None and min(candidate.stt.total, incumbent.stt.total) >= stage.stt_floor
+    close_ready = (
+        closes is not None and min(candidate.closes.unplanned_closes, incumbent.closes.unplanned_closes) >= MIN_CLOSES
+    )
+    if stt_ready and stt['lower_99'] > stage.stt_margin:
+        return Verdict('TRIP', 'gross STT regression', stt, closes)
+    if close_ready and candidate.closes.per_socket_hour > CLOSE_RATE_MULTIPLIER * incumbent.closes.per_socket_hour:
+        return Verdict('TRIP', 'socket-close ceiling exceeded', stt, closes)
+    if not stt_ready or not close_ready:
+        return Verdict('HOLD', 'insufficient eligible observations', stt, closes)
+    if evidence.stt_window.seconds < stage.bake_seconds:
+        return Verdict('HOLD', 'minimum bake has not elapsed', stt, closes)
+    return Verdict('PASS', 'minimum bake and observation floors met without a trip', stt, closes)
+
+
+def parse_evidence(receipt: dict) -> Evidence:
+    def window(name: str) -> Window:
+        value = receipt[name]
+        return Window(datetime.fromisoformat(value['start']), datetime.fromisoformat(value['end']))
+
+    def arm(name: str) -> Arm:
+        value = receipt[name]
+        if type(value['slot']) is not str:
+            raise ValueError('slot must be a string')
+        return Arm(value['slot'], Population(**value['stt']), SocketCloses(**value['closes']))
+
+    share = receipt['share']
+    stage = next((stage for stage in STAGES if type(share) is int and stage.share == share), None)
+    if stage is None:
+        raise ValueError('unknown stage share')
+    return Evidence(
+        stage,
+        window('stt_window'),
+        window('close_window'),
+        arm('candidate'),
+        arm('incumbent'),
+        receipt['capacity_healthy'],
+        receipt['telemetry_complete'],
+    )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('receipt', type=Path)
+    args = parser.parse_args()
+    try:
+        verdict = evaluate(parse_evidence(json.loads(args.receipt.read_text())))
+    except (AttributeError, KeyError, OSError, TypeError, ValueError) as error:
+        parser.error(str(error))
+    print(json.dumps(asdict(verdict), indent=2))
+    return {'PASS': 0, 'TRIP': 1, 'HOLD': 3}[verdict.action]
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

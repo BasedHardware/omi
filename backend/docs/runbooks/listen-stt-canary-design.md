@@ -1,5 +1,57 @@
 # Listen canary ownership and image admission
 
+## Weighted deployment canary (SCA-5567)
+
+The weighted deployment canary uses separate backend services and stable
+slot identities. Reserve `track=canary` for the coordinator-owned STT
+experiment described below. Complete that experiment and drain its pods
+before a weighted deployment bake so that only the recorded incumbent
+revision feeds the control arm.
+
+The rollout guard consumes simultaneous observations for the two slots.
+Count `no_transcript` out of `no_transcript + transcribed` on each arm.
+The stage margin is the one-sided 99% Newcombe score width at equal samples
+sized to the smaller arm's median peak exposure, rounded up to the next whole
+percentage point. Use the pooled off-peak rate from the November 26–29 sample
+for the width. The floor is the first equal sample size that fits the rounded
+margin.
+
+| Candidate share | Minimum bake | STT margin | STT floor per arm |
+| ---: | ---: | ---: | ---: |
+| 10% | 30 min | 35 points | 17 |
+| 25% | 20 min | 29 points | 26 |
+| 50% | 20 min | 21 points | 54 |
+| 75% | 20 min | 29 points | 26 |
+| 90% | 20 min | 41 points | 11 |
+
+Trip when the lower bound on candidate minus incumbent exceeds the margin.
+Report both bounds at every stage. The first-stage margin only permits a
+trip for increases larger than 35 points, and uncertainty raises the
+detectable increase above that margin. The 30-minute production sample
+measured a 77% peak incumbent failure rate, leaving 23 points of headroom.
+At that rate even complete candidate failure cannot cross the first-stage
+margin. Resolve that limitation before enabling the weighted lane.
+
+The provisional socket-close ceiling uses the final five minutes of the
+same window. Exclude planned drain closes, require 25 remaining closes per
+arm, and trip when closes per observed socket-hour exceed three times the
+incumbent's rate. Normalizing by exposure lets the arms carry different
+weights without making a larger arm look less healthy solely from volume.
+Missing telemetry or a sample below a floor holds the stage. Health or
+capacity failure trips immediately.
+
+The read-only tools are `python3 -m scripts.listen_canary_preflight`,
+`python3 -m scripts.listen_canary_guard RECEIPT.json`, and
+`python3 -m scripts.listen_canary_routes SNAPSHOT.json --incumbent a
+--from-share 0 --to-share 10`, run from `backend/`. The route plan carries
+the snapshot fingerprint and preserves unrelated path matchers. Deployment
+needs a route writer authorized for the shared URL map and both backend
+services, plus a controller that owns the stage loop and can restore the
+dispatch-recorded route. The exact reconnect and stream-error series need an
+instrumented off-peak incumbent roll before peak activation.
+
+## Coordinator-owned STT experiment
+
 `backend/scripts/render_listen_canary.py` renders **only** the chart's Deployment,
 renames it `prod-omi-backend-listen-canary`, pins a registry digest and fixes
 replicas. Prod requires an explicit coordinator-captured main Deployment
