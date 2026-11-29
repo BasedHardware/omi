@@ -33,10 +33,20 @@ HANDLER_ROUTE = "/v2/sync-jobs/run"
 # Production's backend-sync values (backend/deploy/ops/prod.yaml); test_local_sync checks them.
 FRESH_QUEUE = "sync-jobs-fresh"
 BACKFILL_QUEUE = "sync-backfill-fresh"
+# Playback: /v1/sync/audio/{id}/urls enqueues the conversation's playable artifact build as a Cloud
+# Task. Without a queue and handler the enqueue fails ("task env vars are incomplete"), every /urls
+# poll answers "pending" forever, and the app never shows the player. Production sets these live-only
+# (backend/deploy/ops/live_only.yaml); the queue's settings are local_task_queue._QUEUES_OUTSIDE_OPS.
+AUDIO_MERGE_ROUTE = "/v2/audio-merge-jobs/run"
+AUDIO_MERGE_QUEUE = "audio-merge"
 
 
 def handler_url(cfg: "HarnessConfig") -> str:
     return f"{cfg.backend_url}{HANDLER_ROUTE}"
+
+
+def audio_merge_handler_url(cfg: "HarnessConfig") -> str:
+    return f"{cfg.backend_url}{AUDIO_MERGE_ROUTE}"
 
 
 def backend_overrides(cfg: "HarnessConfig") -> dict[str, str]:
@@ -55,11 +65,14 @@ def backend_overrides(cfg: "HarnessConfig") -> dict[str, str]:
         "SYNC_BACKFILL_TASKS_QUEUE": BACKFILL_QUEUE,
         # One backend process serves both lanes here.
         "SYNC_BACKFILL_TASKS_HANDLER_URL": handler,
+        # Playback artifacts; the handler verifies the same invoker as the sync worker.
+        "AUDIO_MERGE_TASKS_QUEUE": AUDIO_MERGE_QUEUE,
+        "AUDIO_MERGE_HANDLER_URL": audio_merge_handler_url(cfg),
     }
 
 
 def status_line(cfg: "HarnessConfig") -> str:
     return (
         f"sync: task-queue delivers {FRESH_QUEUE} and {BACKFILL_QUEUE} (recordings older than six hours) "
-        f"to {handler_url(cfg)}"
+        f"to {handler_url(cfg)}; {AUDIO_MERGE_QUEUE} (playback audio) to {audio_merge_handler_url(cfg)}"
     )
