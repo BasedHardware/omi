@@ -1,3 +1,5 @@
+// State machine for pairing through Apple's AccessorySetupKit picker (iOS 18+): the phases the
+// onboarding and Add Device screens show while the system sheet runs and the device connects.
 import 'package:flutter/foundation.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';

@@ -1,3 +1,5 @@
+// Speaker voice clips for the naming sheet: talk time and up to three short clips per speaker,
+// chosen from lines whose start maps into captured audio, so people can be named by voice.
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';

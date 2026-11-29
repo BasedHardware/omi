@@ -1,4 +1,6 @@
 // ignore_for_file: experimental_member_use
+// A just_audio stream source over the phone's own recording files: decodes each WAL slice on
+// demand so a recent conversation plays instantly without waiting for the server's audio build.
 import 'dart:async';
 import 'dart:io';
 

@@ -1,3 +1,5 @@
+// Matches a conversation to recording files the phone still holds and lays them on the same
+// wall-clock map the server artifact uses, so local playback keeps tap-to-seek and follow exact.
 import 'dart:math' as math;
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart' show BleAudioCodec;

@@ -1,3 +1,5 @@
+// Dart side of the AccessorySetupKit bridge: the catalog of device descriptors offered to Apple's
+// picker and the calls that show it, migrate already-paired peripherals, and map picks back to devices.
 import 'dart:async';
 import 'dart:io';
 
