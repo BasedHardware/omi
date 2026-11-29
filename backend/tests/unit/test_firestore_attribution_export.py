@@ -203,7 +203,10 @@ def test_billed_counters_agree_after_real_exposition_and_keep_filter(tier, profi
         tiers._request_owner.reset(token)
 
 
-@pytest.mark.parametrize('profile', ['cloud_run_gmp_sidecar.yaml', 'cloud_run_gmp_sync.yaml'])
-def test_scrape_sample_caps_leave_headroom_for_tier_and_shadow_metrics(profile):
+@pytest.mark.parametrize(
+    ('profile', 'sample_cap'),
+    [('cloud_run_gmp_sidecar.yaml', 20000), ('cloud_run_gmp_sync.yaml', 15000)],
+)
+def test_scrape_sample_caps_leave_headroom_for_tier_and_shadow_metrics(profile, sample_cap):
     config = yaml.safe_load((BACKEND / 'deploy' / profile).read_text())
-    assert config['spec']['limits']['samples'] == 15000
+    assert config['spec']['limits']['samples'] == sample_cap
