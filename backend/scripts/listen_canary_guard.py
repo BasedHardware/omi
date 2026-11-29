@@ -16,7 +16,9 @@ from pathlib import Path
 from statistics import NormalDist
 from typing import Literal
 
-Z_99 = NormalDist().inv_cdf(0.99)
+STT_ALPHA = 0.01
+STT_MAX_GAP = 0.10
+Z_99 = NormalDist().inv_cdf(1 - STT_ALPHA)
 CLOSE_SECONDS = 5 * 60
 MIN_CLOSES = 25
 CLOSE_RATE_MULTIPLIER = 3
@@ -26,18 +28,14 @@ CLOSE_RATE_MULTIPLIER = 3
 class Stage:
     share: int
     bake_seconds: int
-    stt_margin: float
-    stt_floor: int
 
 
-# Based on the Nov 26–29 incumbent sample, using the smaller arm at
-# median peak exposure and the off-peak STT failure fraction. See the runbook.
 STAGES = (
-    Stage(10, 30 * 60, 0.35, 17),
-    Stage(25, 20 * 60, 0.29, 26),
-    Stage(50, 20 * 60, 0.21, 54),
-    Stage(75, 20 * 60, 0.29, 26),
-    Stage(90, 20 * 60, 0.41, 11),
+    Stage(10, 30 * 60),
+    Stage(25, 20 * 60),
+    Stage(50, 20 * 60),
+    Stage(75, 20 * 60),
+    Stage(90, 20 * 60),
 )
 
 
@@ -146,19 +144,64 @@ def difference_bounds(
     return low, high
 
 
-def stt_report(candidate: Population, incumbent: Population, stage: Stage) -> dict | None:
+def binomial_upper_tail(bad: int, total: int, rate: float) -> float:
+    """Return P(X >= bad) under a fixed incumbent-window failure rate."""
+    if not bad or rate == 1:
+        return 1.0
+    if not rate:
+        return 0.0
+    log_rate = math.log(rate)
+    log_success = math.log1p(-rate)
+    log_factorial = math.lgamma(total + 1)
+    return min(
+        1.0,
+        math.fsum(
+            math.exp(
+                log_factorial
+                - math.lgamma(k + 1)
+                - math.lgamma(total - k + 1)
+                + k * log_rate
+                + (total - k) * log_success
+            )
+            for k in range(bad, total + 1)
+        ),
+    )
+
+
+def stt_sample_floor(incumbent_rate: float) -> int | None:
+    """Smallest arm size whose all-failure tail is at most 1%."""
+    if incumbent_rate == 1:
+        return None
+    if incumbent_rate == 0:
+        return 1
+    required = math.log(STT_ALPHA) / math.log(incumbent_rate)
+    nearest = round(required)
+    # The exact power can equal alpha even when the logarithms land a few ulps
+    # above an integer (for example, two failures at an incumbent rate of 0.1).
+    if nearest > 0 and math.isclose(required, nearest, rel_tol=0, abs_tol=1e-12):
+        return nearest
+    return math.ceil(required)
+
+
+def stt_report(candidate: Population, incumbent: Population) -> dict | None:
     if not candidate.total or not incumbent.total:
         return None
     low, high = difference_bounds(candidate.rate, candidate.total, incumbent.rate, incumbent.total)
-    all_failed_low, _ = difference_bounds(1.0, candidate.total, incumbent.rate, incumbent.total)
+    gap = min(STT_MAX_GAP, (1 - incumbent.rate) / 2)
+    delta = candidate.rate - incumbent.rate
+    tail = binomial_upper_tail(candidate.bad, candidate.total, incumbent.rate)
+    if math.isclose(tail, STT_ALPHA, rel_tol=1e-12):
+        tail = STT_ALPHA
     return {
         'candidate': {**asdict(candidate), 'rate': candidate.rate},
         'incumbent': {**asdict(incumbent), 'rate': incumbent.rate},
         'lower_99': low,
         'upper_99': high,
-        'gross_trip_margin': stage.stt_margin,
-        'minimum_per_arm': stage.stt_floor,
-        'lower_99_if_all_candidate_sessions_failed': all_failed_low,
+        'candidate_upper_tail': tail,
+        'trip_alpha': STT_ALPHA,
+        'stage_gap': gap,
+        'gap_met': delta > 0 and (delta >= gap or math.isclose(delta, gap, rel_tol=0, abs_tol=1e-15)),
+        'minimum_per_arm': stt_sample_floor(incumbent.rate),
     }
 
 
@@ -179,18 +222,19 @@ def evaluate(evidence: Evidence) -> Verdict:
     stage = evidence.stage
     candidate = evidence.candidate
     incumbent = evidence.incumbent
-    stt = stt_report(candidate.stt, incumbent.stt, stage)
+    stt = stt_report(candidate.stt, incumbent.stt)
     closes = close_report(candidate.closes, incumbent.closes)
 
     if not evidence.capacity_healthy:
         return Verdict('TRIP', 'unhealthy capacity', stt, closes)
     if not evidence.telemetry_complete:
         return Verdict('HOLD', 'missing or incomplete telemetry', stt, closes)
-    stt_ready = stt is not None and min(candidate.stt.total, incumbent.stt.total) >= stage.stt_floor
+    floor = stt['minimum_per_arm'] if stt is not None else None
+    stt_ready = floor is not None and min(candidate.stt.total, incumbent.stt.total) >= floor
     close_ready = (
         closes is not None and min(candidate.closes.unplanned_closes, incumbent.closes.unplanned_closes) >= MIN_CLOSES
     )
-    if stt_ready and stt['lower_99'] > stage.stt_margin:
+    if stt is not None and stt_ready and stt['gap_met'] and stt['candidate_upper_tail'] <= STT_ALPHA:
         return Verdict('TRIP', 'gross STT regression', stt, closes)
     if close_ready and candidate.closes.per_socket_hour > CLOSE_RATE_MULTIPLIER * incumbent.closes.per_socket_hour:
         return Verdict('TRIP', 'socket-close ceiling exceeded', stt, closes)

@@ -97,6 +97,7 @@ EVIDENCE = {
 
 def qualify(doc):
     job = doc['jobs']['helm-upgrade']
+    assert job['if'] == "${{ inputs.mode != 'canary-permissions' }}"
     assert [s['name'] for s in job['steps']] == EXPECTED
     guard = job['steps'][2]
     assert guard['if'] == "${{ inputs.control_sha != '' }}"
@@ -125,7 +126,13 @@ def qualify(doc):
         else:
             assert expr.startswith("${{ inputs.mode != 'evidence' &&") or expr == "${{ inputs.mode != 'evidence' }}"
     for name, other in doc['jobs'].items():
-        if name not in {'helm-upgrade', 'runtime-reconstruction'}:
+        if name == 'canary-permission-readback':
+            assert other.get('if') == (
+                "${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'canary-permissions'"
+                " && inputs.environment == 'prod' }}"
+            )
+            assert 'needs' not in other and 'outputs' not in other
+        elif name not in {'helm-upgrade', 'runtime-reconstruction'}:
             assert "inputs.mode == 'deploy'" in other.get('if', '')
     assert job['environment'] == "${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}"
     assert doc['concurrency']['cancel-in-progress'] is False

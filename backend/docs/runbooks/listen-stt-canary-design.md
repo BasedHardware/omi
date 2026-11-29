@@ -9,28 +9,31 @@ before a weighted deployment bake so that only the recorded incumbent
 revision feeds the control arm.
 
 The rollout guard consumes simultaneous observations for the two slots.
-Count `no_transcript` out of `no_transcript + transcribed` on each arm.
-The stage margin is the one-sided 99% Newcombe score width at equal samples
-sized to the smaller arm's median peak exposure, rounded up to the next whole
-percentage point. Use the pooled off-peak rate from the November 26–29 sample
-for the width. The floor is the first equal sample size that fits the rounded
-margin.
+Report `no_transcript` out of `no_transcript + transcribed` and the one-sided
+99% Newcombe bounds. The provisional trip uses the exact upper binomial
+tail under the incumbent window's rate. Trip at a tail probability of 1%
+or less when the candidate rate exceeds the incumbent by at least the
+smaller of 10 percentage points and half the incumbent's remaining
+headroom. The floor for both arms is the first count for which all
+candidate outcomes failing would trip. An incumbent at 100% failure has
+no usable comparison.
 
-| Candidate share | Minimum bake | STT margin | STT floor per arm |
+| Candidate share | Minimum bake | Floor at 60% incumbent | Floor at 77% incumbent |
 | ---: | ---: | ---: | ---: |
-| 10% | 30 min | 35 points | 17 |
-| 25% | 20 min | 29 points | 26 |
-| 50% | 20 min | 21 points | 54 |
-| 75% | 20 min | 29 points | 26 |
-| 90% | 20 min | 41 points | 11 |
+| 10% | 30 min | 10 | 18 |
+| 25% | 20 min | 10 | 18 |
+| 50% | 20 min | 10 | 18 |
+| 75% | 20 min | 10 | 18 |
+| 90% | 20 min | 10 | 18 |
 
-Trip when the lower bound on candidate minus incumbent exceeds the margin.
-Report both bounds at every stage. The first-stage margin only permits a
-trip for increases larger than 35 points, and uncertainty raises the
-detectable increase above that margin. The 30-minute production sample
-measured a 77% peak incumbent failure rate, leaving 23 points of headroom.
-At that rate even complete candidate failure cannot cross the first-stage
-margin. Resolve that limitation before enabling the weighted lane.
+At the 77% example, the first stage needs 18 sessions per arm and trips
+only on total candidate failure at that floor. With the measured median
+20-minute volume, approximately 27 of 28 failures at 25% and 50 of 55
+failures at 50% would trip. Report smaller regressions with their bounds.
+These examples illustrate detection limits. The November 26–29 baseline
+contains real provider-path failures and does not identify live dispatch
+or terminal branch on each session outcome. Keep the lane dark pending the
+Release desk investigation and an off-peak incumbent instrumentation run.
 
 The provisional socket-close ceiling uses the final five minutes of the
 same window. Exclude planned drain closes, require 25 remaining closes per
@@ -44,11 +47,28 @@ The read-only tools are `python3 -m scripts.listen_canary_preflight`,
 `python3 -m scripts.listen_canary_guard RECEIPT.json`, and
 `python3 -m scripts.listen_canary_routes SNAPSHOT.json --incumbent a
 --from-share 0 --to-share 10`, run from `backend/`. The route plan carries
-the snapshot fingerprint and preserves unrelated path matchers. Deployment
-needs a route writer authorized for the shared URL map and both backend
-services, plus a controller that owns the stage loop and can restore the
-dispatch-recorded route. The exact reconnect and stream-error series need an
-instrumented off-peak incumbent roll before peak activation.
+the snapshot fingerprint and preserves unrelated path matchers.
+
+The protected Listen workflow's `canary-permissions` mode runs only
+the readback job, with the pinned main SHA and existing prod WIF identity.
+It checks the named map, both backend services and both zonal NEG sets.
+Its receipt distinguishes a missing resource from an omitted permission
+and refuses all unresolved results. The release owner can dispatch it
+after workflow review and merge by setting `environment=prod` and
+`expected_sha` to the exact current main SHA. A successful readback only
+establishes the tested permissions.
+
+The zero-replica slot B overlay is
+`backend/deploy/listen-canary-slot-b.values.yaml`. Render the existing chart
+with the production values followed by this overlay and a pinned image,
+under release name `prod-omi-backend-listen-slot-b`. The distinct release
+selector and NEG keep it separate from the serving endpoints. It reuses
+the existing workload identity and starts with HPA disabled.
+
+Deployment still needs an authorized route writer, stage and drain
+orchestration, and a dispatch-recorded rollback target. Both slots must
+expose the exact reconnect and stream-error series after the off-peak
+instrumentation roll before peak activation.
 
 ## Coordinator-owned STT experiment
 
