@@ -1,4 +1,4 @@
-"""All seven document-holding readers preserve their legacy results and IO footprint."""
+"""The document-holding readers preserve their legacy results and IO footprint."""
 
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
@@ -77,7 +77,6 @@ def test_predicates_match_without_shadow_with_shadow_and_with_derivation_failure
         assert counter(reader) == errors
         with monkeypatch.context() as ctx:
             ctx.setattr(phase_shadow, 'derive_conversation_phase', fail)
-            ctx.setattr(phase_shadow, 'derive_episode_phase', fail)
             assert fn(row, **kwargs) == expected
         assert counter(reader) == errors + 1
         assert row == before

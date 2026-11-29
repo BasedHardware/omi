@@ -3816,7 +3816,7 @@
     "backend-emulator-proofs.yml": {
       "name": "Backend Emulator Proofs",
       "owner": "CI maintainers",
-      "rationale": "Run canonical-memory and task recovery proofs when their production owners, runner or direct emulator tests change; the two task-test paths close the unexecuted recovery/expiry guard gap. P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. WP1 replay adds the admission harness, its emulator tests and production input owners to the existing path filters so record-lane changes run the same offline proof; no new workflow, runner or matrix is added. L1 adds the custody-append/nojob emulator tests and lifecycle simulation/property paths to PR and main-push filters, with the existing lifecycle-services install step supplying redis-server, ffmpeg and libopus0; the job forecast explicitly includes one additional daily PR run. SCA-3176 covers the keyed LLM gateway protocol and its direct Firestore proof on PRs and main pushes, with no new runner, matrix or timeout. 2026-11-25 #26303: path filter widened to the static import closure of the suite it runs (derived as the pipeline lab `affected` command computes it). SCA-4737 adds the age-gate unpark emulator test and operator script to the pull request and main-push filters so changes limited to either file run the proofs.",
+      "rationale": "Run canonical-memory and task recovery proofs when their production owners, runner or direct emulator tests change; the two task-test paths close the unexecuted recovery/expiry guard gap. P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. WP1 replay adds the admission harness, its emulator tests and production input owners to the existing path filters so record-lane changes run the same offline proof; no new workflow, runner or matrix is added. L1 adds the custody-append/nojob emulator tests and lifecycle simulation/property paths to PR and main-push filters, with the existing lifecycle-services install step supplying redis-server, ffmpeg and libopus0; the job forecast explicitly includes one additional daily PR run. SCA-3176 covers the keyed LLM gateway protocol and its direct Firestore proof on PRs and main pushes, with no new runner, matrix or timeout. 2026-11-25 #26303: path filter widened to the static import closure of the suite it runs (derived as the pipeline lab `affected` command computes it). SCA-4737 adds the age-gate unpark emulator test and operator script to the pull request and main-push filters so changes limited to either file run the proofs. Episodes engine removal: drop the deleted backend/utils/episodes/** path-filter entries; no runner, matrix or command change.",
       "triggers": {
         "pull_request": {
           "paths": [
@@ -3935,7 +3935,6 @@
             "backend/utils/agent_capabilities/**",
             "backend/utils/capture/**",
             "backend/utils/enrichment/**",
-            "backend/utils/episodes/**",
             "backend/utils/home_feed/**",
             "backend/utils/llm/**",
             "backend/utils/llms/**",
@@ -4077,7 +4076,6 @@
             "backend/utils/agent_capabilities/**",
             "backend/utils/capture/**",
             "backend/utils/enrichment/**",
-            "backend/utils/episodes/**",
             "backend/utils/home_feed/**",
             "backend/utils/llm/**",
             "backend/utils/llms/**",
@@ -4321,7 +4319,7 @@
     "desktop-backend-contracts.yml": {
       "name": "Desktop Backend Contracts",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. 2026-11-25 #26303: path filter widened to the static import closure of the suite it runs (derived as the pipeline lab `affected` command computes it).",
+      "rationale": "Initial workflow inventory P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. 2026-11-25 #26303: path filter widened to the static import closure of the suite it runs (derived as the pipeline lab `affected` command computes it). Episodes engine removal: drop the deleted backend/utils/episodes/** path-filter entry; no runner, matrix or command change.",
       "triggers": {
         "pull_request": {
           "paths": [
@@ -4369,7 +4367,6 @@
             "backend/utils/capture/**",
             "backend/utils/conversations/**",
             "backend/utils/enrichment/**",
-            "backend/utils/episodes/**",
             "backend/utils/home_feed/**",
             "backend/utils/llm/**",
             "backend/utils/llms/**",
