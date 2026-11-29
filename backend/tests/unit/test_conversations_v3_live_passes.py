@@ -1532,9 +1532,9 @@ async def test_frozen_card_still_settles_at_end(strict, monkeypatch, replaced):
     """Round-9/10 reviews: the revision freezes the open card (with the ids of one or both sources replaced too), then
     the sources end and are re-armed with no new lines. The card keeps its stored lines and claims, its claimed
     spans are never re-published as successors, and it still moves to processing with its notes owed."""
-    scaled_budgets(monkeypatch)
-    size_guard(monkeypatch, factor=10)
-    a, b = entropy_lines('a', 25, 28, 1), entropy_lines('b', 25, 28, 2)
+    scaled_budgets(monkeypatch, 20)  # a twentieth: two 12-line sources, for the per-test budget
+    size_guard(monkeypatch, factor=20)
+    a, b = entropy_lines('a', 12, 28, 1), entropy_lines('b', 12, 28, 2)
     at_b = T0 + timedelta(seconds=a[-1]['end'] + 5)
     landed = at_b + timedelta(seconds=b[-1]['end'])
     put_source(strict, 'r', T0, a, status='in_progress', landed=landed)
@@ -1542,7 +1542,7 @@ async def test_frozen_card_still_settles_at_end(strict, monkeypatch, replaced):
     assert await run(strict, monkeypatch, landed + timedelta(seconds=30)) == 'committed'
     (card,) = derived(strict)
     published = [(s['id'], s['text']) for s in decoded(card)]
-    revised = {'r': entropy_lines('a', 25, 61, 3), 'r2': entropy_lines('b', 25, 61, 4)}
+    revised = {'r': entropy_lines('a', 12, 61, 3), 'r2': entropy_lines('b', 12, 61, 4)}
     for rid in {'none': (), 'one': ('r',), 'both': ('r', 'r2')}[replaced]:
         for line in revised[rid]:
             line['id'] = f"new-{line['id']}"
