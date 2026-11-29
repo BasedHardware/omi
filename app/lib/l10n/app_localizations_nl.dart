@@ -15983,4 +15983,7 @@ class AppLocalizationsNl extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'Kopieën van gesprekken die je al hebt. Ze blijven op deze telefoon totdat de server heeft bevestigd dat er niets ontbreekt, en worden daarna vanzelf gewist.';
+
+  @override
+  String get cancelCheckMyOmi => 'Mijn Omi controleren';
 }

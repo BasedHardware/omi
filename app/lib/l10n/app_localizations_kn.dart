@@ -15994,4 +15994,7 @@ class AppLocalizationsKn extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'ನೀವು ಈಗಾಗಲೇ ಹೊಂದಿರುವ ಸಂವಾದಗಳ ನಕಲುಗಳು. ಸರ್ವರ್ ಏನೂ ಕಾಣೆಯಾಗಿಲ್ಲ ಎಂದು ದೃಢೀಕರಿಸುವವರೆಗೆ ಅವು ಈ ಫೋನ್‌ನಲ್ಲಿ ಇರುತ್ತವೆ, ನಂತರ ತಾವಾಗಿಯೇ ತೆರವುಗೊಳ್ಳುತ್ತವೆ.';
+
+  @override
+  String get cancelCheckMyOmi => 'ನನ್ನ Omi ಪರಿಶೀಲಿಸಿ';
 }

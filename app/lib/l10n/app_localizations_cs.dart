@@ -15940,4 +15940,7 @@ class AppLocalizationsCs extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'Kopie konverzací, které už máte. Zůstanou v tomto telefonu, dokud server nepotvrdí, že nic nechybí, a pak se samy vymažou.';
+
+  @override
+  String get cancelCheckMyOmi => 'Zkontrolovat můj Omi';
 }

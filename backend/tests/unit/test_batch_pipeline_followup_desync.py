@@ -200,7 +200,7 @@ async def test_targeted_wake_bypasses_this_process_backoff(monkeypatch, clock):
     followups.run = AsyncMock(return_value=None)
     await followups.schedule(['r000'], discover=False)
     await asyncio.gather(*list(followups.tasks.values()))
-    followups.run.assert_awaited_once_with('r000')
+    followups.run.assert_awaited_once_with('r000', source='targeted')
 
 
 @pytest.mark.asyncio
@@ -516,7 +516,7 @@ def _paced_runner(monkeypatch, clock_box):
     followups, _ = runner(backlog(5), monkeypatch)
     reads = []
 
-    def candidates():
+    def candidates(hints=None):
         reads.append(clock_box[0])
         return []
 
@@ -547,7 +547,8 @@ async def test_discovery_interval_never_delays_targeted_wakes(monkeypatch):
     followups, reads = _paced_runner(monkeypatch, clock_box)
     started = []
 
-    async def run(segment):
+    async def run(segment, *, source):
+        assert source == 'targeted'
         started.append(segment)
 
     followups.run = AsyncMock(side_effect=run)
@@ -581,7 +582,8 @@ async def test_targeted_wake_to_start_latency_is_observed_at_attempt_entry(monke
     followups.projector.outbox_followup_slots = shared
     entered = []
 
-    async def attempt(segment, *, track_backoff):
+    async def attempt(segment, *, track_backoff, source):
+        assert source == 'targeted'
         entered.append(segment)
 
     followups.run_attempt = attempt
@@ -630,7 +632,8 @@ async def test_duplicate_queue_entry_keeps_the_first_wake_until_attempt_entry(mo
     entered = []
     release_busy = asyncio.Event()
 
-    async def attempt(segment, *, track_backoff):
+    async def attempt(segment, *, track_backoff, source):
+        assert source == 'targeted'
         entered.append(segment)
         if segment == 'busy':
             await release_busy.wait()

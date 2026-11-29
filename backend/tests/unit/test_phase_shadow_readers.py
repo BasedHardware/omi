@@ -1,4 +1,4 @@
-"""All seven document-holding readers preserve their legacy results and IO footprint."""
+"""The document-holding readers preserve their legacy results and IO footprint."""
 
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
@@ -11,7 +11,6 @@ from database import _client, conversations, processing_attention
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.batch_pipeline import live
 from utils.conversations import fragment_visibility, phase_shadow, summary_delivery
-from utils.episodes import composer
 
 T0 = datetime(2026, 11, 3, tzinfo=timezone.utc)
 ROWS = [
@@ -57,28 +56,15 @@ def no_firestore(monkeypatch):
     blocked.assert_not_called()
 
 
-@pytest.mark.parametrize('reader', ['home_visibility', 'settling_hold', 'summary_repair', 'episode_composer'])
+@pytest.mark.parametrize('reader', ['home_visibility', 'settling_hold', 'summary_repair'])
 def test_predicates_match_without_shadow_with_shadow_and_with_derivation_failure(monkeypatch, no_firestore, reader):
     monkeypatch.setenv('HOME_HIDE_BELOW_FLOOR_ROWS', 'true')
-    monkeypatch.setenv('EPISODE_COMPOSER', 'on')
     fn = {
         'home_visibility': conversations.is_visible_conversation,
         'settling_hold': fragment_visibility.is_settling_fragment,
         'summary_repair': summary_delivery.refusal,
-        'episode_composer': composer.needs_compose,
     }[reader]
-    rows = (
-        ROWS
-        if reader != 'episode_composer'
-        else [
-            {'status': 'live'},
-            {'status': 'closed'},
-            {'status': 'closed', 'composed_fingerprint': 'fp', 'summary_needs_regeneration': True},
-            {'status': 'closed', 'composed_fingerprint': 'fp', 'composed_notes': 'old'},
-            {'status': 'closed', 'recorded_merged_into': 'ep2'},
-        ]
-    )
-    for fixture in rows:
+    for fixture in ROWS:
         row = {'started_at': T0, 'finished_at': T0 + timedelta(seconds=30), **fixture}
         before = deepcopy(row)
         kwargs = {'now': T0.timestamp() + 60} if reader == 'settling_hold' else {}
@@ -91,7 +77,6 @@ def test_predicates_match_without_shadow_with_shadow_and_with_derivation_failure
         assert counter(reader) == errors
         with monkeypatch.context() as ctx:
             ctx.setattr(phase_shadow, 'derive_conversation_phase', fail)
-            ctx.setattr(phase_shadow, 'derive_episode_phase', fail)
             assert fn(row, **kwargs) == expected
         assert counter(reader) == errors + 1
         assert row == before

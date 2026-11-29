@@ -4793,5 +4793,6 @@
     "deviceCheckingCopiesCaption": "perbualan yang dirakam",
     "deviceCatchUpAlsoChecking": "+ {duration} sedang disemak",
     "onTheWayCheckingTitle": "Sedang disemak",
-    "onTheWayCheckingFootnote": "Salinan perbualan yang anda sudah ada. Ia kekal pada telefon ini sehingga pelayan mengesahkan tiada apa-apa yang hilang, kemudian dikosongkan secara automatik."
+    "onTheWayCheckingFootnote": "Salinan perbualan yang anda sudah ada. Ia kekal pada telefon ini sehingga pelayan mengesahkan tiada apa-apa yang hilang, kemudian dikosongkan secara automatik.",
+    "cancelCheckMyOmi": "Semak Omi Saya"
 }

@@ -15967,4 +15967,7 @@ class AppLocalizationsLt extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'Jau turimų pokalbių kopijos. Jos lieka šiame telefone, kol serveris patvirtins, kad nieko netrūksta, o tada pačios išsivalo.';
+
+  @override
+  String get cancelCheckMyOmi => 'Patikrinti mano Omi';
 }

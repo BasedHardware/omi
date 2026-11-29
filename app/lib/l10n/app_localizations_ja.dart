@@ -15707,4 +15707,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get onTheWayCheckingFootnote => 'すでにお持ちの会話のコピーです。サーバーが欠落がないことを確認するまでこの端末に残り、その後は自動的に消去されます。';
+
+  @override
+  String get cancelCheckMyOmi => 'Omiを確認';
 }

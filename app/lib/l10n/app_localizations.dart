@@ -27950,6 +27950,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Copies of conversations you already have. They stay on this phone until the server confirms nothing is missing, then clear on their own.'**
   String get onTheWayCheckingFootnote;
+
+  /// Optional link on the cancel subscription feedback step (reasons: not using enough, audio quality). Opens the Omi device page.
+  ///
+  /// In en, this message translates to:
+  /// **'Check My Omi'**
+  String get cancelCheckMyOmi;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

@@ -15944,4 +15944,7 @@ class AppLocalizationsVi extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'Bản sao của những cuộc trò chuyện bạn đã có. Chúng sẽ ở lại trên điện thoại này cho đến khi máy chủ xác nhận không thiếu gì, sau đó tự động xóa sạch.';
+
+  @override
+  String get cancelCheckMyOmi => 'Kiểm tra Omi của tôi';
 }

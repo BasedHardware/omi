@@ -15976,4 +15976,7 @@ class AppLocalizationsLv extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'Sarunu kopijas, kas jums jau ir. Tās paliek šajā telefonā, līdz serveris apstiprina, ka nekas nepietrūkst, pēc tam notīrās pašas.';
+
+  @override
+  String get cancelCheckMyOmi => 'Pārbaudīt manu Omi';
 }

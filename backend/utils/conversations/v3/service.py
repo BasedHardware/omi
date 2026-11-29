@@ -1757,11 +1757,7 @@ def _process(uid, row, token):
         metrics.safe_metric(
             lambda: metrics.SUMMARY_WRITES.labels('rewrite' if row.get('v3_rewrites') else 'first').inc()
         )
-    metrics.safe_metric(
-        lambda: metrics.SUMMARY_LATENCY.observe(
-            max(0, (datetime.now(timezone.utc) - row['finished_at']).total_seconds())
-        )
-    )
+    metrics.safe_metric(lambda: metrics.observe_summary_latency(row, manual, datetime.now(timezone.utc)))
     word_floor_outcomes = None
     if not (passive or manual or row.get('backfilled') or row.get('v3_rewrites')) and any(
         map(has_unspaced_script, texts)

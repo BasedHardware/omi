@@ -4347,6 +4347,35 @@
       "correlation": null
     },
     {
+      "id": "subscriptionCancelHelpTapped",
+      "wire_name": "Subscription Cancel Help Tapped",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "reason": {
+          "type": "enum",
+          "wire_name": "reason",
+          "values": [
+            "too_expensive",
+            "not_using_enough",
+            "missing_features",
+            "audio_quality",
+            "battery_drain",
+            "found_alternative",
+            "other",
+            "none",
+            "unknown"
+          ]
+        }
+      },
+      "consumers": [
+        "subscription-funnel"
+      ],
+      "correlation": null
+    },
+    {
       "id": "subscriptionYearlySwitchShown",
       "wire_name": "Subscription Yearly Switch Shown",
       "status": "active",
@@ -5884,6 +5913,32 @@
       },
       "consumers": [
         "battery-reading-hidden"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "conversationManualEnd",
+      "wire_name": "Conversation Manual End",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "result": {
+          "type": "enum",
+          "wire_name": "result",
+          "values": [
+            "accepted",
+            "not_accepted"
+          ]
+        },
+        "responseMs": {
+          "type": "int",
+          "wire_name": "response_ms"
+        }
+      },
+      "consumers": [
+        "mobile-conversation-manual-end"
       ],
       "correlation": null
     }
