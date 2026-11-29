@@ -1576,8 +1576,6 @@ def _collect_visible_conversation_page(
         return finish(conversations, last_doc, storage_rows=len(conversations), has_more=has_more)
 
     if first_page_ref is not None:
-        if offset:
-            raise ValueError('a positioned first page has no offset')
         first_query = first_page_ref.limit(limit)
     else:
         if budget is not None and offset > 0:

@@ -298,7 +298,8 @@ def test_echoed_created_at_keeps_the_plain_write(fenced):
 
 
 def test_unrelated_patch_writes_no_bit_and_takes_no_fence(fenced):
-    store = fenced({'home_hidden': True}, races=[lambda s: None])
+    # Write preparation copies the stored created_at into every patch; that alone is not a move.
+    store = fenced({'home_hidden': True, 'created_at': NOW}, races=[lambda s: None])
     assert conversations_db.update_conversation('u', 'c', {'language': 'fr'}) is True
     assert index.FIELD not in store.writes[-1]
     assert store.races  # no fenced write was attempted

@@ -21,6 +21,8 @@ from google.api_core.exceptions import AlreadyExists, Conflict
 from google.cloud import firestore
 from prometheus_client import REGISTRY, Counter
 
+from database._client import get_firestore_client
+
 logger = logging.getLogger(__name__)
 
 FIELD = 'home_list_visible'
@@ -222,7 +224,7 @@ def cutoff(uid: str, *, client: Any = None, now: Optional[datetime] = None) -> O
     if refused:
         return None
     if client is None:
-        from database._client import db as client
+        client = get_firestore_client()
     try:
         user_ref = client.collection('users').document(uid)
         ref = user_ref.collection(CUTOFF_COLLECTION).document(CUTOFF_DOC)
