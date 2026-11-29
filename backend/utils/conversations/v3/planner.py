@@ -7,6 +7,7 @@ from utils.conversations.v3 import policy, visibility
 from utils.conversations.v3.outline import SILENCE, playback_origin, sitdown as is_sitdown
 from utils.conversations.v3.word_floor import text_word_count
 
+import os
 import json
 import logging
 
@@ -843,6 +844,31 @@ def _contains_line(row, line, spans):
     return _holds_line(row, line)
 
 
+def absorb_late_speech_enabled() -> bool:
+    """Late speech that the outline plans into the same conversation as a published card joins that card
+    (its notes are rewritten under ``late_rewrite``) instead of becoming a card of its own."""
+    return os.getenv('CONVERSATIONS_V3_ABSORB_LATE_SPEECH', 'off').strip().lower() == 'on'
+
+
+def _absorb_unowned(owners):
+    """Give every unowned line of one planned window the nearest published owner: the previous one, else the
+    next. The outline planned the window as one conversation, so its unowned lines belong with that card."""
+    result = list(owners)
+    previous = None
+    for index, owner in enumerate(result):
+        if owner is not None:
+            previous = owner
+        elif previous is not None:
+            result[index] = previous
+    following = None
+    for index in range(len(result) - 1, -1, -1):
+        if result[index] is not None:
+            following = result[index]
+        else:
+            result[index] = following
+    return result
+
+
 def preserve_finished_windows(planned, existing, recordings=None, *, protect_provisional=False, ownership=None):
     """Late speech cannot move a published finished conversation's boundaries.
 
@@ -888,15 +914,19 @@ def preserve_finished_windows(planned, existing, recordings=None, *, protect_pro
     retained, fresh = {}, []
     published_partitions = set()
     fresh_metadata = {'_published': published, '_published_ids': published_ids}
+    absorb = absorb_late_speech_enabled()
     for window in planned:
         gaps = []
         partition = window.get('_stretch_partition')
+        owners = []
         for line in window['lines']:
             # The same owner the two-hour cap saw (Ownership). Only a protected owner retains the
             # line; one an open row owns stays in the planned window that row continues.
             owner = ownership.owner_of(line)
-            if owner is not None and owner['id'] not in protected:
-                owner = None
+            owners.append(owner if owner is not None and owner['id'] in protected else None)
+        if absorb and any(owners):
+            owners = _absorb_unowned(owners)
+        for line, owner in zip(window['lines'], owners):
             if partition is not None and partition not in published_partitions:
                 spans = published.get(line['conversation_id'], {}).get('claims', ())
                 if owner or any(a < line['end'] and line['start'] < b for a, b in spans):

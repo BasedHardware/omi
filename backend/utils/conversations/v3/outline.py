@@ -4,6 +4,7 @@ Engine carried from d5798e416a6; no episode/daypart policy or persistence.
 """
 
 import hashlib
+import os
 import json
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
@@ -126,8 +127,9 @@ SITDOWN_RULE = (
 
 
 def sitdown(silence_gap):
-    """Sit-down cutting applies whenever the silence gap is longer than the five-minute default."""
-    return silence_gap > SILENCE
+    """Sit-down cutting applies whenever the silence gap is longer than the five-minute default, or at the
+    default gap when CONVERSATIONS_V3_SITDOWN_AT_DEFAULT is on (lab arm: join without a longer close)."""
+    return silence_gap > SILENCE or os.getenv('CONVERSATIONS_V3_SITDOWN_AT_DEFAULT', 'off').strip().lower() == 'on'
 
 
 # Clock slack when matching the same speech captured by two recordings.
@@ -230,6 +232,10 @@ def _held_cuts(members, lines, now, silence_gap, continuity):
             chain = min(chain, line['start'])
         candidates = {r['id']: r for r in row.get(FINISH_PREDECESSORS) or ()}
         candidates.update({rid: r for rid, r in by_id.items() if rid != row['id']})
+        if os.getenv('CONVERSATIONS_V3_FINISH_OWN_HOLD_ONLY', 'off').strip().lower() == 'on':
+            # Lab arm: Finish waits only for its own recording's words; a predecessor's late transcript
+            # joins the finished card afterwards (late speech absorption and the late rewrite).
+            candidates = {}
         for other in candidates.values():
             start, end = _bounds(other)
             if start is None or end is None or not start < begin or not policy.awaiting_batch_transcript(other):
