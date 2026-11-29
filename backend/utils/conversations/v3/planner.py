@@ -850,22 +850,24 @@ def absorb_late_speech_enabled() -> bool:
     return os.getenv('CONVERSATIONS_V3_ABSORB_LATE_SPEECH', 'off').strip().lower() == 'on'
 
 
+def _absorbing(owner):
+    """A published card that may take late speech: never a deleted or discarded one (its speech stays gone)."""
+    return owner is not None and not owner.get('deleted') and not owner.get('discarded')
+
+
 def _absorb_unowned(owners):
-    """Give every unowned line of one planned window the nearest published owner: the previous one, else the
-    next. The outline planned the window as one conversation, so its unowned lines belong with that card."""
+    """Give each unowned line of one planned window the next published owner after it in the window. The
+    outline planned the window as one conversation, so late speech before or inside a published card
+    belongs with it. Speech after the window's last published line stays its own (it is the live
+    continuation, not late speech). A deleted or discarded owner is a barrier: nothing joins it."""
     result = list(owners)
-    previous = None
-    for index, owner in enumerate(result):
+    carry = None
+    for index in range(len(owners) - 1, -1, -1):
+        owner = owners[index]
         if owner is not None:
-            previous = owner
-        elif previous is not None:
-            result[index] = previous
-    following = None
-    for index in range(len(result) - 1, -1, -1):
-        if result[index] is not None:
-            following = result[index]
-        else:
-            result[index] = following
+            carry = owner if _absorbing(owner) else None
+        elif carry is not None:
+            result[index] = carry
     return result
 
 
