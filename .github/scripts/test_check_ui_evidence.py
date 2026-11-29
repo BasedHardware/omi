@@ -257,7 +257,7 @@ class UIEvidenceTests(unittest.TestCase):
         self.commit()
         self.assert_pass(self.run_check(absent_body=True))
 
-    def test_every_ui_path_still_needs_evidence(self) -> None:
+    def test_sampled_ui_paths_and_ui_declaring_files_still_need_evidence(self) -> None:
         cases = {
             "app/lib/pages/home/page.dart": "x",
             "app/lib/widgets/row.dart": "x",
@@ -268,9 +268,20 @@ class UIEvidenceTests(unittest.TestCase):
             "desktop/macos/Desktop/Sources/IntegrationNudges/IntegrationNudgeCard.swift": "import SwiftUI\nstruct C: View {}",
             "desktop/macos/Desktop/Sources/Chrome/Custom.swift": "final class Custom: Base, NSPanel {}",
             "desktop/macos/Desktop/Sources/AppState/Store.swift": "import AppKit\nfinal class Store {}",
-            "desktop/windows/src/views/Home.tsx": "x",
-            "desktop/windows/src/components/row.ts": "x",
+            "app/lib/main.dart": "void main() => runApp(const App());",
+            "app/lib/startup/failure.dart": "class Failure extends StatelessWidget {}",
+            "app/lib/utils/alerts/sheet.dart": "Future<void> ask(c) => showModalBottomSheet(context: c, builder: b);",
+            "app/lib/services/overlay.dart": "class _P extends CustomPainter {}",
+            "app/lib/utils/styles.dart": "const title = TextStyle(fontSize: 18);",
+            "desktop/windows/src/main/overlay.tsx": "x",
             "desktop/windows/src/renderer/src/insightToast.tsx": "x",
+            "desktop/windows/src/renderer/src/components/bar/bar.css": "x",
+            "desktop/windows/src/renderer/src/styles/globals.css": "x",
+            "desktop/windows/src/renderer/src/assets/omilogo.svg": "x",
+            "desktop/windows/src/renderer/index.html": "x",
+            "app/lib/core/app_shell.dart": "class AppShell { Widget build(BuildContext context) => const MobileApp(); }",
+            "app/lib/startup_failure_app.dart": "class StartupFailureApp extends StatelessWidget {}",
+            "app/lib/theme.dart": "ThemeData buildOmiTheme() => ThemeData.dark();",
             "web/frontend/src/Home.tsx": "x",
             "web/frontend/src/styles/app.css": "x",
             "web/admin/app/page.tsx": "x",
@@ -291,17 +302,26 @@ class UIEvidenceTests(unittest.TestCase):
         self.assert_fail(self.run_check(), "no tracked UI screenshot")
         self.assertTrue(CHECK.is_ui_source(path))            # no source in hand: UI
         self.assertFalse(CHECK.is_ui_source(path, "import Foundation\n"))
+        dart = "app/lib/services/blob.dart"
+        (self.root / dart).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / dart).write_bytes(b"\xff\xfe not utf-8 \xff")
+        self.git("checkout", "-q", "--detach", self.base)
+        (self.root / dart).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / dart).write_bytes(b"\xff\xfe not utf-8 \xff")
+        self.commit()
+        self.assert_fail(self.run_check(), "no tracked UI screenshot")
+        self.assertFalse(CHECK.is_ui_source(dart, "class WalService {}\n"))
 
     def test_ui_paths_match_manifest_globs_in_both_lanes(self) -> None:
         from run_checks import load_manifest, resolve_checks
 
         manifest = load_manifest(SCRIPT_DIR.parent / "checks-manifest.yaml")
-        paths = ("app/lib/pages/home.dart", UI_FILE, "desktop/macos/Desktop/Sources/Main.swift", "desktop/windows/src/views/row.ts", "desktop/windows/src/views/Home.tsx", "web/frontend/src/Home.tsx", "web/admin/app/page.tsx")
+        paths = ("app/lib/pages/home.dart", UI_FILE, "desktop/macos/Desktop/Sources/Main.swift", "desktop/windows/src/views/Home.tsx", "desktop/windows/src/renderer/src/styles/globals.css", "web/frontend/src/Home.tsx", "web/admin/app/page.tsx")
         for path in paths:
             self.assertTrue(CHECK.is_ui_source(path), path)
             for lane in ("local", "ci"):
                 self.assertIn("ui-evidence", {check.id for check in resolve_checks(manifest, [path], lane)}, (path, lane))
-        for path in ("backend/main.py", "app/test/home.dart", "desktop/windows/src/main.js", "web/admin/lib/api.ts", "app/lib/main.dart", "desktop/windows/src/main.ts"):
+        for path in ("backend/main.py", "app/test/home.dart", "desktop/windows/src/main.js", "web/admin/lib/api.ts", "desktop/windows/src/main.ts"):
             self.assertFalse(CHECK.is_ui_source(path), path)
 
 

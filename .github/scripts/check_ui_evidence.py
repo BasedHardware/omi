@@ -23,21 +23,29 @@ UI_PATH_RE = re.compile(
     r"app/lib/(?:pages|widgets|ui|l10n)/.+\.dart"
     r"|desktop/macos/Desktop/Sources/(?:Views|Components|Theme|UI)/.+\.swift"
     r"|desktop/macos/Desktop/Sources/.*(?:View|ViewController|Window|Panel)\.swift"
-    r"|desktop/windows/src/(?:components|pages|views|styles)/.+\.(?:ts|tsx)"
+    r"|desktop/windows/src/renderer/.+\.(?:tsx|jsx|css|scss|html|svg|png|jpg|webp)"
     r"|desktop/windows/src/.+\.tsx"
 )
 UI_ASSET_ROOTS = ("web/frontend/src/", "web/admin/app/")
-# Outputs of backend/scripts/generate_{ts,swift}_openapi_types.py; the approval gate exempts the same five.
+# Output of backend/scripts/generate_swift_openapi_types.py, exempt in the approval gate too. Its TypeScript
+# siblings are plain .ts files, which no rule here covers.
 GENERATED_API_FILES = frozenset({
-    "desktop/windows/src/renderer/src/lib/omiApi.generated.ts",
-    "web/app/src/lib/omiApi.generated.ts",
-    "web/admin/lib/services/omi-api/omiApi.generated.ts",
-    "web/personas-open-source/src/lib/omiApi.generated.ts",
     "desktop/macos/Desktop/Sources/Generated/OmiApi.generated.swift",
 })
 TEST_SOURCE_RE = re.compile(r"(?:^|/)__tests__/|\.(?:test|spec)\.(?:tsx|jsx|ts|js)$")
 # Any other macOS Swift source is UI when it imports a UI framework or declares a view type. Read from the
 # pushed commit; a file that cannot be read counts as UI.
+# Any other Dart file under app/lib is UI when it declares a widget, a painter or a route, or opens a dialog or sheet
+# (app/lib/main.dart and a dozen files under startup/, utils/ and services/ do). Read from the pushed commit.
+DART_SOURCE_RE = re.compile(r"app/lib/.+\.dart")
+DART_UI_RE = re.compile(
+    r"\bextends\s+(?:\w+\.)?(?:StatelessWidget|StatefulWidget|State<|HookWidget|ConsumerWidget|ConsumerStatefulWidget"
+    r"|InheritedWidget|RenderObjectWidget|CustomPainter|CustomClipper|PageRoute|ModalRoute|PopupRoute|\w*Widget\b)"
+    r"|\bWidget\s+\w+\s*\(|\bWidget\s+get\b|\bList<Widget>|\bWidgetBuilder\b|\bInlineSpan\b|\bTextSpan\s*\("
+    r"|\bshow(?:Dialog|ModalBottomSheet|CupertinoDialog|CupertinoModalPopup|GeneralDialog|BottomSheet|Menu)\b"
+    r"|\bScaffoldMessenger\b|\bSnackBar\s*\(|\brunApp\s*\(|\b(?:Material|Cupertino|Widgets)App\b"
+    r"|\bThemeData\b|\bTextStyle\s*\(|\bColor\s*\(|\bColors\.|\bBuildContext\b"
+)
 SWIFT_SOURCE_RE = re.compile(r"desktop/macos/Desktop/Sources/.+\.swift")
 SWIFT_UI_RE = re.compile(
     r"\bimport\s+(?:SwiftUI|AppKit|Cocoa|UIKit)\b"
@@ -100,7 +108,8 @@ def git(root: Path, *args: str) -> str:
 
 
 def is_ui_source(relative: str, source: str | None = None) -> bool:
-    """Whether a changed path is rendered UI. ``source`` is a macOS Swift file's text when the caller has it."""
+    """Whether a changed path is rendered UI. ``source`` is a Swift or Dart file's text when the caller has it;
+    without it, a client file that no path rule places counts as UI."""
     if relative in GENERATED_API_FILES or TEST_SOURCE_RE.search(relative):
         return False
     if UI_PATH_RE.fullmatch(relative):
@@ -109,11 +118,14 @@ def is_ui_source(relative: str, source: str | None = None) -> bool:
         return True
     if SWIFT_SOURCE_RE.fullmatch(relative):
         return source is None or SWIFT_UI_RE.search(source) is not None
+    if DART_SOURCE_RE.fullmatch(relative):
+        return source is None or DART_UI_RE.search(source) is not None
     return False
 
 
-def swift_source(root: Path, head: str, relative: str) -> str | None:
-    if not SWIFT_SOURCE_RE.fullmatch(relative) or UI_PATH_RE.fullmatch(relative):
+def content_source(root: Path, head: str, relative: str) -> str | None:
+    """The text of a Swift or Dart client file that no path rule places, or None (which counts as UI)."""
+    if UI_PATH_RE.fullmatch(relative) or not (SWIFT_SOURCE_RE.fullmatch(relative) or DART_SOURCE_RE.fullmatch(relative)):
         return None
     try:
         return git(root, "show", f"{head}:{relative}")
@@ -176,10 +188,8 @@ def validate_added_image(root: Path, head: str, relative: str, tracked: set[str]
 
 
 def evaluate(root: Path, base: str, head: str, changed: set[str], body_file: Path | None) -> list[str]:
-    if not any(is_ui_source(path) for path in changed):
-        return []
     active = diff_paths(root, base, head, "AM")
-    if not any(is_ui_source(path, swift_source(root, head, path)) for path in changed & active):
+    if not any(is_ui_source(path, content_source(root, head, path)) for path in changed & active):
         return []
     tracked = evidence_files(root, head)
     failures = []
