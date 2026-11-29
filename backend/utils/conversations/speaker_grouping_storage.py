@@ -215,10 +215,20 @@ def protect_segments(segments: list[Any], uid: str) -> None:
         _protect_timing_markers(pending, uid)
 
 
+class MultipartSegments(list):
+    """Encrypted sidecars must be revealed independently within each encoded part."""
+
+    def __init__(self, parts):
+        super().__init__()
+        ends = []
+        for part in parts:
+            self.extend(part)
+            ends.append(len(self))
+        self.part_ends = tuple(ends)
+
+
 def reveal_segments(segments: list[Any], uid: str, *, report_rejection: bool = True) -> bool:
     """Reveal accepted sidecars and report whether every stored sidecar passed validation."""
-    from database.transcript_multipart import MultipartSegments
-
     if isinstance(segments, MultipartSegments):
         accepted = True
         start = 0

@@ -27,18 +27,6 @@ class InvalidMultipartTranscript(ValueError):
     """The manifest or a referenced part cannot be verified."""
 
 
-class MultipartSegments(list):
-    """Encrypted sidecars must be revealed independently within each encoded part."""
-
-    def __init__(self, parts):
-        super().__init__()
-        ends = []
-        for part in parts:
-            self.extend(part)
-            ends.append(len(self))
-        self.part_ends = tuple(ends)
-
-
 def _blob(value):
     if isinstance(value, bytes) and 0 < len(value) <= MAX_PART_BYTES:
         return value

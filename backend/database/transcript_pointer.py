@@ -235,10 +235,10 @@ def preload_pointer(uid, pointer) -> None:
         raise TranscriptPointerUnloaded(uid, pointer)
     ref = _enabled_pointer(uid, pointer)
     if isinstance(ref, transcript_multipart.Manifest):
+        from utils.conversations.speaker_grouping_storage import MultipartSegments
+
         try:
-            value = transcript_multipart.MultipartSegments(
-                transcript_multipart.decode_part(uid, blob) for blob in ref.load_encoded(uid)
-            )
+            value = MultipartSegments(transcript_multipart.decode_part(uid, blob) for blob in ref.load_encoded(uid))
         except (ValueError, TypeError, RecursionError, zlib.error) as error:
             raise TranscriptPointerFetchError('Multipart transcript could not be verified') from error
         _memo().decoded[_memo_key(uid, ref)] = value
