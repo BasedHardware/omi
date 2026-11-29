@@ -163,6 +163,8 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
+    'database.conversations.get_home_hybrid_conversations': 'f536592379af7d110aa675f996b00fbff3399e8f5ce65387e9ec798608c285c1',
+    'database.home_visibility_index._certify': '7f785d2bdb22f2cf0ab4f7cc8b01da1ede8c0506c65205f1d83fed33648ddc0d',
     'llm_gateway.gateway.idempotency._request_body': '821d003b89db821c83bd02ba648b9f4a0fba5081d9e450a7cac38192b6382abd',
     'database.legal_holds.list_legal_holds': 'adb83d85cbbabaa98a4d435147d92e2139b4e483c19a9c09e695c5f7fa4c517b',
     'utils.support.holds._events': '360ff57663deaf3c17c934276f219cce74f4a468dc28c8a1145623524625927e',
@@ -1651,6 +1653,40 @@ _add(
             'page_envelope': _PAGE_ENVELOPE,
             'cursor_page': _CURSOR_PAGE,
         },
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.conversations.get_home_hybrid_conversations',
+        ('database.conversations.get_conversations_without_photos',),
+        'Reads only through get_conversations_without_photos with home_branch recent then tail '
+        '(profiles main-list-home-recent and main-list-home-tail).',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.conversations.get_home_hybrid_conversations'],
+    )
+)
+_add(
+    DriverEntry(
+        'database.home_visibility_index.cutoff',
+        base={'uid': UID},
+        neutrals={'now': (T0, 'certification clock; compared after the read, never part of the query')},
+        # The process memo would answer a repeat run without any read; every run certifies fresh.
+        patchers=(
+            lambda client: unittest.mock.patch.object(
+                importlib.import_module('database.home_visibility_index'),
+                '_cutoffs',
+                importlib.import_module('database.home_visibility_index')._Cutoffs(),
+            ),
+        ),
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.home_visibility_index._certify',
+        ('database.home_visibility_index.cutoff',),
+        'The cutoff driver runs certification: one descending created_at probe, limit 1, field mask created_at.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.home_visibility_index._certify'],
     )
 )
 _add(DriverEntry('database.conversations.get_in_progress_conversation', base={'uid': UID}))

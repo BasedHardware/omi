@@ -50,11 +50,13 @@ class Snapshot:
 
 
 class CountingQuery:
-    def __init__(self, data, counts=None, *, filters=(), orders=(), size=None, skip=0, bookmark=None, fields=None):
+    def __init__(
+        self, data, counts=None, *, filters=(), orders=(), size=None, skip=0, bookmark=None, fields=None, at=None
+    ):
         self.data = data
         self.counts = counts if counts is not None else {'reads': 0, 'offsets': [], 'streams': []}
         self.filters, self.orders = filters, orders
-        self.size, self.skip, self.bookmark, self.fields = size, skip, bookmark, fields
+        self.size, self.skip, self.bookmark, self.fields, self.at = size, skip, bookmark, fields, at
         self.on_read = None
 
     def clone(self, **kwargs):
@@ -67,6 +69,7 @@ class CountingQuery:
             skip=self.skip,
             bookmark=self.bookmark,
             fields=self.fields,
+            at=self.at,
         )
         query.__dict__.update(kwargs)
         query.on_read = self.on_read
@@ -100,7 +103,13 @@ class CountingQuery:
         if isinstance(bookmark, Snapshot):
             bookmark = {self.orders[0]: bookmark.row[self.orders[0]], '__name__': bookmark.id}
         assert set(bookmark) == {self.orders[0], '__name__'}
-        return self.clone(bookmark=bookmark)
+        # As in Firestore, a query has one start cursor: start_after replaces start_at.
+        return self.clone(bookmark=bookmark, at=None)
+
+    def start_at(self, values):
+        """An inclusive start on the first order field only (a cursor prefix), as Firestore allows."""
+        assert set(values) == {self.orders[0]}
+        return self.clone(at=values[self.orders[0]], bookmark=None)
 
     def stream(self, **kwargs):
         self.counts['streams'].append(kwargs)
@@ -119,6 +128,8 @@ class CountingQuery:
                     return value is not None and value >= f.value
                 if f.op_string == '<=':
                     return value is not None and value <= f.value
+                if f.op_string == '>':
+                    return value is not None and value > f.value
                 raise AssertionError(f.op_string)
 
             data = [row for row in data if match(row)]
@@ -127,6 +138,8 @@ class CountingQuery:
         if self.bookmark:
             key = (self.bookmark[field], self.bookmark['__name__'])
             data = [row for row in data if (row[field], row['id']) < key]
+        if self.at is not None:
+            data = [row for row in data if row[field] <= self.at]
         self.counts['reads'] += min(self.skip, len(data))
         data = data[self.skip :]
         if self.size is not None:
