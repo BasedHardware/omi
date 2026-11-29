@@ -60,7 +60,6 @@ def harness(monkeypatch):
     monkeypatch.setenv('EPISODES_ENABLED', 'off')
     monkeypatch.setenv('CALLS_RECAP_MODE', 'off')
     # This row has no live episode; retain the enabled notes-scheduling prelude.
-    monkeypatch.delenv('HOME_LIVE_MEMBER_NOTES_DEFERRED_ENABLED', raising=False)
 
     async def fake_run_blocking(_executor, function, *args, **kwargs):
         if function is finalizer.conversations_db.get_conversation:
@@ -191,7 +190,7 @@ async def test_completed_minimum_reaches_processing_under_its_existing_job(harne
     processed = []
 
     async def run(executor, function, *args, **kwargs):
-        if function is finalizer.process_with_episode_budget:
+        if function is finalizer.process_conversation:
             processed.append(args)
             # A failed summary must fail this delivery before terminal fanout,
             # retaining the existing durable job's retry rather than skipping it.
@@ -202,7 +201,6 @@ async def test_completed_minimum_reaches_processing_under_its_existing_job(harne
     with pytest.raises(finalizer.ConversationFinalizationError):
         await _finalize()
     assert len(processed) == 1
-    assert processed[0][0] is finalizer.process_conversation
     assert finalizer.lifecycle_service.complete_finalization_fanout not in calls
 
 

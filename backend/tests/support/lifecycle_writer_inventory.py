@@ -399,15 +399,6 @@ FIELD_SITES = {
             ),
         ),
     ],
-    # Read-only gate input for the member-notes wait; no lifecycle document write.
-    'utils/episodes/member_notes.py': [
-        (
-            'before_notes',
-            'status',
-            "getattr(conversation, 'status', None)",
-            ('finalization_job_id', 'id', 'record_lane_owner', 'source', 'status'),
-        ),
-    ],
     # Close acceptance wire response only; no lifecycle document write.
     'utils/pusher_record_close.py': [
         (
@@ -3810,15 +3801,6 @@ FIELD_SITES = {
                 'composer_version',
                 'summary_needs_regeneration',
             ),
-        ),
-    ],
-    'utils/episodes/home_read.py': [
-        ('project_episode', 'status', "'completed'", ('status',)),
-        (
-            'project_episode',
-            'status',
-            'status',
-            ('emoji', 'finished_at', 'gist', 'id', 'started_at', 'status', 'title'),
         ),
     ],
     'utils/episodes/service.py': [

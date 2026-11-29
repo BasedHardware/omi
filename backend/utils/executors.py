@@ -74,7 +74,6 @@ _TASKS = frozenset(
         'record_episode_finalized',
         'record_moment',
         'attach_conversation',
-        'process_with_episode_budget',
         'process_conversation',
         'extract_memories',
         '_save_summary_vector_fail_soft',

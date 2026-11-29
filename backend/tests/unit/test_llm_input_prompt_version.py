@@ -81,7 +81,9 @@ PINNED: dict[str, dict[str, str]] = {
         # SCA-4146 refreshes the digest for deadline classification only. Keep completed checkpoints reusable.
         # SCA-5535 refreshes it again for an import-path move in utils/llm/output_language.py (the pin moved
         # from config.episodes to config.output_language); prompt text and output are unchanged.
-        'notes-11': '2d5cac0b88541bde324fbd651ab184e0a7cebc3e0d406831689ac12392eab899',
+        # SCA-5535 PR4a drops an unused TYPE_CHECKING import of the deleted episode_evidence module from
+        # utils/llm/conversation_processing.py; prompt text and output are unchanged.
+        'notes-11': 'a002f96b48ef0e0e789cd960c13b64933cd3d758a34aa9db2a49e4c575a003d8',
     },
     'l1': {'l1-1': '0ad51076315481003b05af2a90ce18797539846e35f4970680dff906c00b7d70'},
 }

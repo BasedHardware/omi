@@ -49,6 +49,17 @@ def test_both_lanes_are_queued_to_the_backends_own_worker_route(tmp_path: Path) 
     assert env["SYNC_TASKS_INVOKER_SA"] == local_finalize.invoker_sa(_cfg(tmp_path))
 
 
+def test_playback_audio_builds_are_queued_to_the_backends_merge_route(tmp_path: Path) -> None:
+    """Without these, /v1/sync/audio/{id}/urls answers pending forever and the app shows no player."""
+    env = local_sync.backend_overrides(_cfg(tmp_path, backend_port=12000))
+    assert env["AUDIO_MERGE_TASKS_QUEUE"] == "audio-merge"
+    assert env["AUDIO_MERGE_HANDLER_URL"] == "http://127.0.0.1:12000/v2/audio-merge-jobs/run"
+    queues = local_task_queue.production_queue_settings(REPO_ROOT, local_task_queue.DEFAULT_CONCURRENCY)
+    assert local_sync.AUDIO_MERGE_QUEUE in queues
+    route = (REPO_ROOT / "backend/routers/sync.py").read_text()
+    assert f'@router.post("{local_sync.AUDIO_MERGE_ROUTE}"' in route
+
+
 def test_the_backend_process_gets_them_and_other_children_do_not(tmp_path: Path) -> None:
     cfg = _cfg(tmp_path)
     backend = local_finalize.backend_env(cfg)

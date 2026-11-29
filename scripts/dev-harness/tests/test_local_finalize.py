@@ -134,6 +134,32 @@ def test_dispatcher_env_carries_no_provider_credentials(tmp_path: Path, monkeypa
 
 
 @pytest.mark.skipif(not BACKEND_PYTHON.is_file(), reason="backend/.venv is not set up")
+def test_end_gets_productions_rate_limit_not_the_base_one(tmp_path: Path) -> None:
+    """Production's backend serves RATE_LIMIT_BOOST=100, a live-only key (backend/deploy/ops/live_only.yaml).
+
+    Without it the stack enforced conversations:create's base 10 an hour, so the app's End answered
+    429 ("Didn't go through") from the eleventh End in an hour while production allows a thousand.
+    """
+    import yaml
+
+    live_only = yaml.safe_load((REPO_ROOT / "backend" / "deploy" / "ops" / "live_only.yaml").read_text())
+    assert "backend" in live_only["prod"]["review"]["RATE_LIMIT_BOOST"]
+    overrides = local_finalize.backend_overrides(_cfg(tmp_path))
+    assert overrides["RATE_LIMIT_BOOST"] == "100"
+    env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(REPO_ROOT / "backend"), **overrides}
+    script = (
+        "from utils.rate_limit_config import get_effective_limit as g;"
+        " print(g('conversations:create')[0], g('dev:conversations')[0])"
+    )
+    result = subprocess.run(
+        [str(BACKEND_PYTHON), "-c", script], env=env, capture_output=True, text=True, timeout=120, check=True
+    )
+    end, exempt = (int(value) for value in result.stdout.split())
+    assert end == 1000
+    assert exempt == 25  # boost-exempt ceilings keep their base value, as in production
+
+
+@pytest.mark.skipif(not BACKEND_PYTHON.is_file(), reason="backend/.venv is not set up")
 def test_backends_own_validator_accepts_the_bindings(tmp_path: Path) -> None:
     """utils.cloud_tasks decides whether End and the silence timeout take the durable route."""
     overrides = local_finalize.backend_overrides(_cfg(tmp_path))

@@ -24,6 +24,11 @@ progress for good. This module gives the default stack production's mode:
   (with the code default, ``off``, conversation notes refuse to run at all) and
   ``MEMORY_ENABLED=on`` (unset fences memory intake, so the job fails after the
   summary is written and Cloud Tasks retries it until its attempts run out).
+* Production's rate-limit multiplier, ``RATE_LIMIT_BOOST=100`` (set on the live
+  ``backend`` service only, ``backend/deploy/ops/live_only.yaml``). Without it the
+  stack enforced the base limits, so End (``conversations:create``, 10 an hour per
+  user, denied attempts included) answered 429 from the eleventh End in an hour,
+  the app showed "Didn't go through", and ``backend.log`` had no line for it.
 * Offline only, ``fake-llm``: the pipeline lab's schema-driven fake gateway
   (``backend/testing/pipeline_lab/llm_proxy/fake_upstream.py``), so the
   summary step gets a deterministic answer instead of a refused placeholder
@@ -58,6 +63,7 @@ FINALIZATION_ROUTE = "/v1/conversation-finalization-jobs/run"
 FINALIZATION_LOCATION = "us-central1"
 SHAPED_AGENT_MODE = "on"
 MEMORY_ENABLED = "on"
+RATE_LIMIT_BOOST = "100"  # what the live backend service serves (backend/deploy/ops/live_only.yaml)
 
 
 def invoker_sa(cfg: "HarnessConfig") -> str:
@@ -113,6 +119,7 @@ def backend_overrides(cfg: "HarnessConfig") -> dict[str, str]:
     env = {
         "OMI_SHAPED_AGENT_MODE": SHAPED_AGENT_MODE,
         "MEMORY_ENABLED": MEMORY_ENABLED,
+        "RATE_LIMIT_BOOST": RATE_LIMIT_BOOST,
         "LISTEN_FINALIZATION_DISPATCH_MODE": "cloud_tasks",
         "LISTEN_FINALIZATION_TASKS_QUEUE": FINALIZATION_QUEUE,
         "LISTEN_FINALIZATION_TASKS_HANDLER_URL": handler_url(cfg),

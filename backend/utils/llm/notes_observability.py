@@ -149,7 +149,7 @@ def notes_observation():
 
 
 def observe_notes_output(run, result):
-    from utils.conversations.episode_vacuity import is_vacuous_note
+    from utils.conversations.note_vacuity import is_vacuous_note
 
     run.vacuity = is_vacuous_note(result)
     run.claim_count = len(result.note_claims or [])
