@@ -602,6 +602,8 @@ overlay:
       backend:
         forbidden_env:
         # Cloud Run preserves omitted env entries. Remove the retired rollout keys.
+        # SCA-4102: keep named Home owners dark until the serving and parity gates clear.
+        - OMI_HOME_VISIBILITY_INDEX_OWNERS
         - BATCH_HELD_POLL_SKIP_ENABLED
         - BATCH_PROJECTION_FINISH_BACKOFF_ENABLED
         - DREAM_AGENT_PAID_PERCENT
@@ -769,11 +771,8 @@ overlay:
           # artifacts on open/play/download only. Kill switch: set false.
           PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
           # SCA-3504: client job-status GETs are served by backend. Rollback sets enabled to false.
-          # SCA-4102 David-only QA, David 2026-11-29: hybrid Home read for his account only; percent stays 0.
-          # Rollback: drop this key and roll backend (his indexed continuations restart at page one).
-          OMI_HOME_VISIBILITY_INDEX_OWNERS:
-            value: vi7SA9ckQCe4ccobWNxlbdcNdC23
-            category: rollout
+          # SCA-4102: named Home owners remain empty until all writer receipts,
+          # client qualification, ordered shadow, clean legacy audit and Margin GO are recorded.
           # Read-only referral campaign preview for Nik's three accounts (#24560). Claims, attribution and
           # grants stay off until OMI_REFERRAL_CAMPAIGN_ENABLED. Rollback: drop this key.
           OMI_REFERRAL_CAMPAIGN_PREVIEW_UIDS:
