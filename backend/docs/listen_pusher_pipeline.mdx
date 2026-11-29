@@ -2321,7 +2321,7 @@ reconciliation after later user edits/discards remain follow-ups.
 
 ## Occasion conversations (retired)
 
-Episodes were retired and their engine deleted (SCA-5535, 2026-11-29). `/v1/episodes*` keep their paths for released clients and answer as disabled; `episode_links` still holds the Home feed's dirty receipts and control document. The occasion cohort's longer silence window and reconnect attach went with it; every session uses the normal split.
+Episodes were retired and their engine deleted (SCA-5535, 2026-11-29). `/v1/episodes*` keep their paths for released clients: list, live and by-conversation reads answer `enabled: false`, and by-id and write routes answer 404; `episode_links` still holds the Home feed's dirty receipts and control document. The occasion cohort's longer silence window and reconnect attach went with it; every session uses the normal split.
 
 ## Same-occasion folding across a silence split (smart merge)
 
@@ -3410,10 +3410,9 @@ survive, and home read neutralization preserves them including when a blank
 `user_title` is present. `HOME_NEUTRAL_MINIMUM_TITLES` defaults on and affects
 only floor/short server minimums and loaded eight-word lazy placeholders; off
 preserves stored titles. It performs no transcript refetch.
-`HOME_HIDE_EPISODE_MEMBERS=off` restores member visibility, list-version checks
-and caching. `HOME_HIDE_BELOW_FLOOR_ROWS` (default on) controls floor/minimum
+`HOME_HIDE_BELOW_FLOOR_ROWS` (default on) controls floor/minimum
 visibility. `EPISODE_OUTPUT_LANGUAGE_PIN=off` restores preference-then-capture
-resolution for conversation notes and episodes; valid capture tags also survive
+resolution for conversation notes; valid capture tags also survive
 when no transcript segments were supplied.
 
 ### Home processing ownership (default on)
@@ -3422,18 +3421,13 @@ The live-owner cache and `HOME_LIVE_OWNER_CACHE_ENABLED` were retired with Episo
 
 `HOME_PROCESSING_OWNERSHIP_ENABLED` defaults true; set it to false as a kill switch.
 `HOME_LIVE_MEMBER_NOTES_DEFERRED_ENABLED` was retired with Episodes (SCA-5535).
-`HOME_PROCESSING_OWNERSHIP_UIDS` optionally restricts the switch to named accounts; empty admits all eligible accounts. Live Home/pending suppression requires an admitted `X-Omi-App-Channel` and
-`X-Omi-Home-Ownership: 1`. Live conversation-list suppression additionally requires
-the current episode ID in valid client-held `X-Omi-Home-Episode-Ids` pairs. Missing
-or mismatched echoes (including snapshot-fetch failure) keep recordings visible.
-Filtered/date-scoped Home reads retain their recordings;
-version checks are bypassed for live-dependent lists. `X-Omi-Home-Suppressed-Ids`
-continues to name only acknowledged held snapshots. Pending-work fills past
-suppressed pages, removes fully represented jobs, and adds `recording_count`
-(default one) for distinct recordings across the listed jobs, including chunk
-jobs sharing a recording ID. Partially overlapping jobs count only newly
-represented recordings; identity-free jobs remain separate. Non-presentation
-writer-lease probes do not apply suppression.
+`HOME_PROCESSING_OWNERSHIP_UIDS` optionally restricts the switch to named accounts; empty admits all eligible accounts.
+With the switch on, `/v1/pending-work` drops sync jobs whose conversations are already listed
+and adds `recording_count` (default one) for distinct recordings across the listed jobs,
+including chunk jobs sharing a recording ID. Partially overlapping jobs count only newly
+represented recordings; identity-free jobs remain separate. Nothing is hidden from Home.
+Released apps still send `X-Omi-Home-Ownership` and `X-Omi-Home-Episode-Ids`; with
+Episodes retired (SCA-5535) the server ignores both and sends no `X-Omi-Home-Suppressed-Ids`.
 
 Redis `create_sync_job` stores supplied `recording_ids` and nullable
 `target_conversation_id` before results, with its existing TTL. A session-only
@@ -3441,11 +3435,7 @@ upload may still have no target at admission; no target is inferred.
 
 Live-member notes, which waited on the live episode owner, were deleted with Episodes (SCA-5535).
 
-Live list omissions require exact client-held episode/member pairs, including
-for current live membership and time-overlap ownership. Newly attached or
-unacknowledged members remain visible until fetched. All acknowledged omissions
-are named in `X-Omi-Home-Suppressed-Ids` for local source restoration. The early
-finalizer notes gate also bypasses empty transcripts, including photo-only rows.
+The early finalizer notes gate bypasses empty transcripts, including photo-only rows.
 
 ### Home transcription presentation
 
@@ -3466,11 +3456,9 @@ new upload revision starts a new window bounded by 24 hours for that revision;
 there is no lifetime bound across genuinely new revisions. Set the queue
 hold switch to `off` / `false` / `0` / `no` to restore the stamped deadlines and
 two-hour unstamped fallback. Explicit failed status, dead letter and upload
-failure still fail immediately. Conversation and episode members show
-`processing` / `Transcribing…` until the effective bound; an episode consisting
-only of these captures shares their title. After the bound the conversation
-shows `completed` / `Couldn't transcribe` with `home_step=failed`; episode
-members show `failed`. Confirmed Home placement hides failures; Activity retains
+failure still fail immediately. A conversation shows
+`processing` / `Transcribing…` until the effective bound. After the bound it
+shows `completed` / `Couldn't transcribe` with `home_step=failed`. Confirmed Home placement hides failures; Activity retains
 them (R-20261110-06). Queued captures suppress `summary_retryable` on the wire.
 Firestore status and custody remain unchanged; populated or unstamped rows keep
 their existing presentation. Main conversation list conditional 304 responses

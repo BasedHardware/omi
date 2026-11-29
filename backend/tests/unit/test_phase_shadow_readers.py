@@ -1,4 +1,4 @@
-"""All seven document-holding readers preserve their legacy results and IO footprint."""
+"""The document-holding readers preserve their legacy results and IO footprint."""
 
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone

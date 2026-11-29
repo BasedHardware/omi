@@ -23,7 +23,6 @@ READERS = frozenset(
     {
         'home_visibility',
         'settling_hold',
-        'episode_member',
         'processing_attention',
         'summary_repair',
         'batch_admission',
@@ -100,7 +99,6 @@ def observe(
         phase = derive_conversation_phase(doc)
         expected = {
             'home_visibility': phase in VISIBLE,
-            'episode_member': phase in VISIBLE,
             'settling_hold': phase in WAITING,
             'processing_attention': phase in WAITING,
             'summary_repair': phase == C.TRANSCRIBED,
