@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
@@ -69,6 +70,41 @@ void main() {
       expect(properties.keys.toSet(), {'action', 'surface'});
     }
     expect(events.first, {'action': 'ask_omi', 'surface': 'top_bar'});
+  });
+
+  test('Ask opened carries only the state the conversation was in', () async {
+    ServerConversation of(ConversationStatus status, [ConversationTileState? tile]) => ServerConversation(
+          id: 'c',
+          createdAt: DateTime(2026, 9, 20, 10),
+          structured: Structured('Design review', 'Overview', emoji: '🧠'),
+          status: status,
+          v3: tile == null ? null : ConversationV3Fields(kind: 'conversation', tileState: tile),
+        );
+    const live = ConversationAskOpenedConversationState.live;
+    const finishing = ConversationAskOpenedConversationState.finishing;
+    const finished = ConversationAskOpenedConversationState.finished;
+    // On a v3 account the tile state decides.
+    expect(conversationAskState(of(ConversationStatus.in_progress, ConversationTileState.live), v3: true), live);
+    expect(conversationAskState(of(ConversationStatus.completed, ConversationTileState.transcribing), v3: true),
+        finishing);
+    expect(conversationAskState(of(ConversationStatus.completed, ConversationTileState.writing), v3: true), finishing);
+    expect(conversationAskState(of(ConversationStatus.completed, ConversationTileState.done), v3: true), finished);
+    expect(conversationAskState(of(ConversationStatus.completed, ConversationTileState.failed), v3: true), finished);
+    // Off v3 a stale tile state is ignored and the conversation's own status decides.
+    expect(conversationAskState(of(ConversationStatus.completed, ConversationTileState.live), v3: false), finished);
+    expect(conversationAskState(of(ConversationStatus.in_progress), v3: false), live);
+    expect(conversationAskState(of(ConversationStatus.processing), v3: true), finishing);
+    expect(conversationAskState(of(ConversationStatus.completed), v3: true), finished);
+
+    trackConversationAskOpened(live);
+    await AnalyticsManager.flushPending(force: true);
+    final sent = adapter.events.where((e) => e.$1 == 'Conversation Ask Opened').toList();
+    expect(sent, hasLength(1));
+    expect(
+      Map.fromEntries(
+          sent.single.$2.entries.where((p) => !p.key.startsWith('app_') && p.key != 'platform' && p.key != 'trigger')),
+      {'conversation_state': 'live'},
+    );
   });
 
   group('conversation page', () {

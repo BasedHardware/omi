@@ -1408,6 +1408,9 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   void _openAskOmi(ConversationDetailProvider provider) {
     trackConversationAction(ConversationActionAction.askOmi, ConversationActionSurface.detailBody);
     final convo = provider.conversation;
+    trackConversationAskOpened(
+      conversationAskState(convo, v3: context.read<ConversationsV3Provider?>()?.v3 ?? false),
+    );
     openChatSheet(
       context,
       ChatPage(
