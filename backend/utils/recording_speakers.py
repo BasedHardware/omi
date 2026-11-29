@@ -1,7 +1,7 @@
 """Explicit naming across a recording; never joins embeddings or different scopes.
 
-Episode membership and indexed scopes are augmented by bounded legacy
-origin/session queries. Completeness requires creation-time index provenance;
+Indexed speaking scopes are augmented by bounded legacy origin/session
+queries. Completeness requires creation-time index provenance;
 later index repairs cannot certify a legacy lineage. No migration is needed.
 """
 
