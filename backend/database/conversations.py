@@ -177,7 +177,7 @@ def get_conversation_ids(uid: str) -> List[str]:
 
 
 def _decrypt_conversation_data(
-    conversation_data: Dict[str, Any], uid: str, *, firestore_client=None
+    conversation_data: Dict[str, Any], uid: str, *, firestore_client=None, read_budget: Optional[ListReadBudget] = None
 ) -> Optional[Dict[str, Any]]:
     data = copy.deepcopy(conversation_data)
     if isinstance(data.get('transcript_segments'), dict):
@@ -205,7 +205,7 @@ def _decrypt_conversation_data(
         _reveal_manual_speaker_assignments_for_read(data, uid)
         from database.recurring_voice_privacy import filter_segments
 
-        filter_segments(uid, data['transcript_segments'], firestore_client=firestore_client)
+        filter_segments(uid, data['transcript_segments'], firestore_client=firestore_client, read_budget=read_budget)
         return data
 
     if isinstance(data['transcript_segments'], str):
@@ -238,7 +238,7 @@ def _decrypt_conversation_data(
         reveal_segments(segments, uid)
         from database.recurring_voice_privacy import filter_segments
 
-        filter_segments(uid, segments, firestore_client=firestore_client)
+        filter_segments(uid, segments, firestore_client=firestore_client, read_budget=read_budget)
     _reveal_manual_speaker_assignments_for_read(data, uid)
     return data
 
@@ -743,7 +743,7 @@ def prepare_conversation_for_read(
     level = data.get('data_protection_level')
 
     if level == 'enhanced':
-        decrypted = _decrypt_conversation_data(data, uid, firestore_client=firestore_client)
+        decrypted = _decrypt_conversation_data(data, uid, firestore_client=firestore_client, read_budget=read_budget)
         if decrypted is None:
             return None
         return project_home(
@@ -769,7 +769,7 @@ def prepare_conversation_for_read(
         reveal_segments(segments, uid)
         from database.recurring_voice_privacy import filter_segments
 
-        filter_segments(uid, segments, firestore_client=firestore_client)
+        filter_segments(uid, segments, firestore_client=firestore_client, read_budget=read_budget)
     _reveal_manual_speaker_assignments_for_read(data, uid)
     _reveal_match_scores_for_read(data, uid)
 

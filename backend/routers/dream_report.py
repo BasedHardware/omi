@@ -27,11 +27,11 @@ async def get_runs(
     # Every Firestore read on this path runs with the request budget's per-RPC
     # timeout and no retry, so one stalled op ends the list with the runs already
     # projected plus X-Omi-List-Truncated rather than a bodyless 90 s middleware
-    # 504. The eligibility gate is the path's first read, so a stalled gate is a
+    # 504. The global switch and eligibility check precede listing. A stalled gate is a
     # budget trip with nothing projected: it answers the same truncated 200, not
     # a 504. No docstring: the released OpenAPI description is pinned, and this
     # route's wire contract does not change.
-    budget = list_read_budget_for_request(request, route='GET /v1/dream/runs')
+    budget = list_read_budget_for_request(request, route='GET /v1/dream/runs', strict_documents=True)
     try:
         await run_blocking(db_executor, dream_report.require_owner, uid, budget=budget)
     except ListReadBudgetExhausted:

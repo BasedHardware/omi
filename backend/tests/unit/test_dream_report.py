@@ -1,11 +1,12 @@
 """Owner-only API and independent transactional manual allowances."""
 
+import time
+from collections import Counter
+from datetime import timedelta
+
 import asyncio
 import json
-import time
-import httpx
-from collections import Counter
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,12 +21,12 @@ from config.dream_agent import Caps
 from database import dream_store, review_store
 from database.firestore_retry import FIRESTORE_NO_RETRY
 from routers import dream_report as routes
-from tests.support import dream_firestore
 from tests.support.dream_firestore import DreamFirestore
 from utils import dream_agent, dream_report
 from utils.llm.shaped_agent import Turn
 from scripts.export_openapi import build_openapi
 from scripts.generate_dart_models import build_output
+from tests.support import dream_firestore
 
 from tests.unit.test_dream_harness_runtime import runtime, store, UID
 
@@ -282,10 +283,168 @@ def test_disabled_route_still_answers_404_before_any_read(client, runtime, monke
     """The truncation path must not turn a disabled route into an empty 200."""
     monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '0.25')
     seed_owner(runtime)
-    monkeypatch.setattr(dream_report, 'mode', lambda: 'off')
+    monkeypatch.setattr(dream_report, 'mode', lambda **kwargs: 'off')
     response = client.get('/v1/dream/runs')
     assert response.status_code == 404
     assert 'x-omi-list-truncated' not in {key.lower() for key in response.headers}
+
+
+@pytest.mark.parametrize('enabled, status', [(None, 200), (False, 404)])
+def test_cold_global_flag_get_shares_the_request_budget(client, runtime, monkeypatch, enabled, status):
+    from config import dream_control
+    from database import _client
+
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '0.3')
+    monkeypatch.setattr(dream_control, '_until', 0)
+    monkeypatch.setattr(dream_control, '_allowed', False)
+    monkeypatch.setattr(_client, 'get_firestore_client', lambda: runtime)
+    runtime.rows[('dream_control', 'global')] = {'enabled': enabled}
+    calls = []
+    original_get = dream_firestore.Document.get
+
+    def read_flag(document, transaction=None, *, timeout=None, retry=None, **kwargs):
+        calls.append(document.path)
+        assert document.path == ('dream_control', 'global')
+        assert retry is FIRESTORE_NO_RETRY
+        assert timeout is not None and 0 < timeout <= 0.3
+        if enabled is None:
+            raise DeadlineExceeded('simulated stalled global flag read')
+        return original_get(document, transaction=transaction, timeout=timeout, retry=retry, **kwargs)
+
+    monkeypatch.setattr(dream_firestore.Document, 'get', read_flag)
+    response = client.get('/v1/dream/runs')
+
+    assert response.status_code == status
+    assert calls == [('dream_control', 'global')]
+    if enabled is None:
+        assert response.headers['x-omi-list-truncated'] == 'true'
+        assert response.json()['runs'] == [] and response.json()['mode'] == 'shadow'
+    else:
+        assert 'x-omi-list-truncated' not in response.headers
+
+
+def test_person_report_labels_do_not_reconcile_the_voice_learning_ledger(client, runtime, monkeypatch):
+    from database import users
+
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '2')
+    monkeypatch.setattr(users, 'db', runtime)
+    monkeypatch.setattr(users, 'project_person_learning', lambda *a, **k: pytest.fail('unexpected reconciliation'))
+    seed_owner(runtime, runs=[('person-run', datetime.now(timezone.utc), ['people/junk', 'people/hidden'])])
+    runtime.rows[('users', UID, 'people', 'junk')].update(
+        name='Sam', voice_learning_job={'job_id': 'job', 'conversation_id': 'one'}
+    )
+    runtime.rows[('users', UID, 'people', 'hidden')] = {'name': 'Hidden name', 'is_dismissed': True}
+    response = client.get('/v1/dream/runs')
+
+    assert response.status_code == 200
+    assert 'x-omi-list-truncated' not in response.headers
+    assert [edit['target_label'] for edit in response.json()['runs'][0]['edits']] == [
+        'Person · Sam',
+        'Deleted item',
+    ]
+    assert runtime.transactions == []
+
+
+@pytest.mark.parametrize('level', ['standard', 'enhanced'])
+def test_stalled_conversation_privacy_lookup_truncates_report(client, runtime, monkeypatch, level):
+    from database import conversations, recurring_voices
+
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '0.3')
+    monkeypatch.setattr(conversations, 'get_firestore_client', lambda: runtime)
+    monkeypatch.setattr(recurring_voices, 'get_firestore_client', lambda: runtime)
+    seed_owner(runtime, runs=[('voice-run', datetime.now(timezone.utc), ['conversations/one'])])
+    runtime.rows[('users', UID)] = {recurring_voices.INDEX: {'voice': 'sealed-token'}}
+    profile_path = ('users', UID, recurring_voices.COLLECTION, 'voice')
+    runtime.rows[('users', UID, 'conversations', 'one')].update(
+        conversations.encode_conversation_for_write(
+            UID,
+            {'transcript_segments': [{'id': 'segment', 'text': 'Hello', 'recurring_voice_id': 'voice'}]},
+            level,
+        ),
+        data_protection_level=level,
+    )
+    reads = []
+    original_get = dream_firestore.Document.get
+
+    def read_document(document, transaction=None, *, timeout=None, retry=None, **kwargs):
+        reads.append(document.path)
+        assert transaction is None
+        assert retry is FIRESTORE_NO_RETRY
+        assert timeout is not None and 0 < timeout <= 0.3
+        if document.path == profile_path:
+            raise DeadlineExceeded('simulated stalled privacy lookup')
+        return original_get(document, transaction=transaction, timeout=timeout, retry=retry, **kwargs)
+
+    monkeypatch.setattr(dream_firestore.Document, 'get', read_document)
+    response = client.get('/v1/dream/runs')
+
+    assert response.status_code == 200
+    assert response.headers['x-omi-list-truncated'] == 'true'
+    assert response.json()['runs'] == []
+    assert reads[-2:] == [('users', UID), profile_path]
+    assert runtime.transactions == []
+
+
+def test_stalled_time_zone_read_truncates_conversation_label(runtime, monkeypatch):
+    from database import notifications
+    from utils.conversations import home_titles
+    from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
+
+    monkeypatch.setattr(notifications, 'db', runtime)
+    monkeypatch.setattr(notifications, 'get_memory_cache', lambda: SimpleNamespace(get=lambda key: None))
+    monkeypatch.setattr(home_titles, 'home_neutral_minimum_titles_enabled', lambda: True)
+    row = runtime.rows[('users', UID, 'conversations', 'one')]
+    row.update(
+        structured={'title': 'Provisional', 'title_provenance': 'server_minimum'},
+        finished_at=row['started_at'] + timedelta(seconds=30),
+    )
+    original_get = dream_firestore.Document.get
+
+    def stalled_timezone(document, transaction=None, *, field_paths=None, timeout=None, retry=None, **kwargs):
+        if field_paths == ['time_zone']:
+            assert document.path == ('users', UID)
+            assert retry is FIRESTORE_NO_RETRY
+            assert timeout is not None and 0 < timeout <= 0.3
+            raise DeadlineExceeded('simulated stalled title time-zone lookup')
+        return original_get(document, transaction=transaction, timeout=timeout, retry=retry, **kwargs)
+
+    monkeypatch.setattr(dream_firestore.Document, 'get', stalled_timezone)
+    budget = ListReadBudget(deadline_monotonic=0.3, clock=lambda: 0, strict_documents=True)
+    with pytest.raises(ListReadBudgetExhausted, match='deadline'):
+        home_titles.project_home(UID, row, read_budget=budget)
+
+
+@pytest.mark.parametrize('cap', [1, 3])
+def test_document_cap_bounds_the_query_and_skips_later_reads(client, runtime, monkeypatch, cap):
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '2')
+    monkeypatch.setenv('OMI_LIST_READ_MAX_DOCUMENTS', str(cap))
+    now = datetime.now(timezone.utc)
+    seed_owner(runtime, runs=[('newer', now, []), ('older', now - timedelta(seconds=1), ['people/junk'])])
+    monkeypatch.setattr(dream_report.dream_reads, 'read_record', lambda *a, **k: pytest.fail('unexpected target read'))
+    monkeypatch.setattr(
+        dream_firestore.Query,
+        'count',
+        lambda query: SimpleNamespace(get=lambda **kwargs: pytest.fail('unexpected count RPC')),
+    )
+    original_stream = dream_firestore.Query.stream
+    limits = []
+
+    def read_stream(query, **kwargs):
+        limits.append(query.bound)
+        return original_stream(query, **kwargs)
+
+    monkeypatch.setattr(dream_firestore.Query, 'stream', read_stream)
+    response = client.get('/v1/dream/runs')
+
+    assert response.status_code == 200
+    assert response.headers['x-omi-list-truncated'] == 'true'
+    if cap == 1:
+        assert runtime.reads == [('users', UID)]
+        assert limits == [] and response.json()['runs'] == []
+    else:
+        assert runtime.reads == [('users', UID), ('dream_users', UID)]
+        assert limits == [1]
+        assert [run['run_id'] for run in response.json()['runs']] == ['newer']
 
 
 def test_memory_target_reads_the_canonical_document_once(client, runtime, monkeypatch):

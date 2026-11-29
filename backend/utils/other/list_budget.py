@@ -188,6 +188,7 @@ class ListReadBudget:
         owner_uid: Optional[str] = None,
         context: Any = None,
         clock: Callable[[], float] = time.monotonic,
+        strict_documents: bool = False,
     ) -> "ListReadBudget":
         """Build the route's budget from the middleware-stamped request start."""
         started = None
@@ -210,6 +211,7 @@ class ListReadBudget:
             route=route,
             clock=clock,
             started_monotonic=float(started),
+            strict_documents=strict_documents,
         )
 
     # -- inspection ---------------------------------------------------------
@@ -309,6 +311,7 @@ def list_read_budget_for_request(
     owner_uid: Optional[str] = None,
     context: Any = None,
     clock: Callable[[], float] = time.monotonic,
+    strict_documents: bool = False,
 ) -> ListReadBudget:
     """Route-facing factory: the one budget shared by a list GET's reads."""
     return ListReadBudget.for_request(
@@ -319,6 +322,7 @@ def list_read_budget_for_request(
         owner_uid=owner_uid,
         context=context,
         clock=clock,
+        strict_documents=strict_documents,
     )
 
 
@@ -425,6 +429,7 @@ def budgeted_document_get(
     *,
     transaction: Any = None,
     field_paths: Optional[List[str]] = None,
+    max_timeout: Optional[float] = None,
 ) -> Any:
     """``reference.get()`` under the budget."""
     read_options: dict[str, Any] = {'transaction': transaction} if transaction is not None else {}
@@ -433,6 +438,8 @@ def budgeted_document_get(
     if budget is None:
         return reference.get(**read_options)
     timeout = budget.rpc_timeout()
+    if max_timeout is not None:
+        timeout = min(timeout, max_timeout)
     try:
         snapshot = reference.get(**read_options, timeout=timeout, retry=FIRESTORE_NO_RETRY)
     except TypeError:

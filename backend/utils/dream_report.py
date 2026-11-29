@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 
 from config.dream_agent import Caps, eligible, mode, self_report_enabled
+from config.dream_control import cached_allowed
 from database import dream_store, review_store
 from database._client import get_firestore_client
 from models.dream_report import DreamRun, DreamRunsResponse
@@ -14,7 +15,11 @@ from utils.other.list_budget import ListReadBudgetExhausted, budgeted_document_g
 
 
 def require_owner(uid, *, budget=None):
-    if not self_report_enabled() or mode() == 'off':
+    if budget is None:
+        report_mode = mode() if self_report_enabled() else 'off'
+    else:
+        report_mode = mode(budget=budget)
+    if report_mode == 'off':
         raise HTTPException(404, detail='dream_report_disabled')
     user_ref = get_firestore_client().collection('users').document(uid)
     user = budgeted_document_get(user_ref, budget).to_dict() or {}
@@ -158,15 +163,13 @@ def _bounded(budget, read, fallback, partial_attr='partial_snapshots'):
 def truncated_runs():
     """The truncated response when the eligibility gate itself is cut short.
 
-    The gate is the first read on the path, so a stalled gate has no runs to
-    project. The route still answers 200 plus ``X-Omi-List-Truncated`` per the
-    contract; the feature/mode checks that disable the route run before any
-    read, so a disabled route still answers 404 rather than an empty list.
+    The route has no runs to project if either the global switch or owner
+    check stalls. Report the last observed switch state without refreshing it.
     """
     caps = Caps.from_env()
     return DreamRunsResponse.model_validate(
         dict(
-            mode=mode(),
+            mode='on' if cached_allowed() else 'shadow',
             passes_today=0,
             passes_limit=caps.passes,
             manual_runs_today=0,
@@ -180,14 +183,10 @@ def truncated_runs():
 def list_runs(uid, limit, *, budget=None):
     """The owner's run history inside one request-scoped read budget.
 
-    Reads, at most, the owner state document, one ``limit``-row run stream, and
-    one dirty-count aggregation, plus one deduped target read per edited record
-    across those runs (the session's edit ceiling is 25 per run). Without
-    ``budget`` every read is the released unbounded call. With one, each read
-    carries the budget's per-RPC timeout and no retry; a spent budget returns
-    the runs projected so far and flags the response through
-    ``X-Omi-List-Truncated`` instead of holding the request to the middleware
-    cutoff.
+    One owner-state read, one run stream of at most ``limit`` rows, and one
+    dirty-count aggregation share the budget with target projection. Targets
+    are deduplicated per run, with at most 25 edits per run. A spent budget
+    preserves the runs projected so far and flags the result as truncated.
     """
     caps = Caps.from_env()
     state = _bounded(budget, lambda: dream_store.own_state(uid, budget=budget), {}) or {}
@@ -207,7 +206,7 @@ def list_runs(uid, limit, *, budget=None):
     queued_changes = _bounded(budget, lambda: dream_store.dirty_count(uid, budget=budget), 0)
     return DreamRunsResponse.model_validate(
         dict(
-            mode=mode(),
+            mode='on' if budget is not None else mode(),
             passes_today=int(state.get('passes', 0)) if today else 0,
             passes_limit=caps.passes,
             manual_runs_today=int(state.get('manual_runs', 0)) if today else 0,

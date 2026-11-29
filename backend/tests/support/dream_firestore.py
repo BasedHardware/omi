@@ -59,6 +59,7 @@ class Query:
         self.order = order
         self.descending = descending
         self.bound = bound
+        self._limit = bound
         self.after = after
         self.ids_only = ids_only
 

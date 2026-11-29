@@ -112,7 +112,8 @@ def read_record(uid, ref, *, control_cache=None, diagnostics=None, require_avail
                 copy.deepcopy(raw.get('transcript_segments') or []),
                 bool(raw.get('transcript_segments_compressed')),
             )
-            row = conversations.prepare_conversation_for_read(raw, uid)
+            privacy_kwargs: dict[str, Any] = {'read_budget': budget} if budget is not None else {}
+            row = conversations.prepare_conversation_for_read(raw, uid, **privacy_kwargs)
             if row is None or not isinstance(row.get('transcript_segments', []), list):
                 raise ValueError('agent_transcript_shape')
         except (TypeError, ValueError, zlib.error) as exc:

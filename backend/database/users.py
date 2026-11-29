@@ -1093,8 +1093,8 @@ def get_person(uid: str, person_id: str, *, include_dismissed: bool = False, bud
 
     ``include_dismissed`` is reserved for complete-account export paths. Normal
     product reads must not make dismissed people or their voice data visible.
-    ``budget`` bounds the person document read itself; the learning projection
-    it then applies is a pure projection of that document.
+    Budgeted identity reads use the stored person without reconciling the
+    separate voice-learning ledger.
     """
 
     person_ref = db.collection('users').document(uid).collection('people').document(person_id)
@@ -1105,7 +1105,7 @@ def get_person(uid: str, person_id: str, *, include_dismissed: bool = False, bud
     if not include_dismissed and person_data.get('is_dismissed') is True:
         return None
     person_data.setdefault('id', person_doc.id)
-    return project_person_learning(uid, person_data, firestore_client=db)
+    return person_data if budget is not None else project_person_learning(uid, person_data, firestore_client=db)
 
 
 def get_people(uid: str, *, include_dismissed: bool = False, memoize: bool = False):
