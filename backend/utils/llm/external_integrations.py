@@ -12,7 +12,7 @@ import pytz
 from langchain_core.prompts import ChatPromptTemplate
 from pydantic import ValidationError
 from config.daily_summary_depth import normalize_daily_summary_depth
-from config.episodes import episode_output_language_pinned
+from config.output_language import episode_output_language_pinned
 import database.action_items as action_items_db
 import database.daily_summaries as daily_summaries_db
 import database.goals as goals_db

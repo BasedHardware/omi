@@ -2548,3 +2548,18 @@ async def test_fault_fallback_keeps_custom_sibling_of_withdrawn_default(monkeypa
     assert service == st.STTService.modulate
     assert dialed == ['modulate-custom']
     assert failed == set()
+
+
+def test_plain_parakeet_slot_capability_follows_the_policy_streaming_model(monkeypatch):
+    """Production keeps RNNT's English-only answer; a local stack's declared TDT checkpoint admits `multi`."""
+    target = Target(id='parakeet', family='parakeet', cost_per_audio_hour=0.0)
+    engine = {'parakeet': 'parakeet'}
+    monkeypatch.delenv('LOCAL_PARAKEET_STREAMING_MODEL', raising=False)
+    monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
+    assert live_router.permission_reason(target, None, 'en', (), engine) is None
+    assert live_router.permission_reason(target, None, 'multi', (), engine) == 'capability'
+    monkeypatch.setenv('LOCAL_PARAKEET_STREAMING_MODEL', 'nvidia/parakeet-tdt-0.6b-v3')
+    assert live_router.permission_reason(target, None, 'multi', (), engine) == 'capability'  # ignored outside local
+    monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
+    assert live_router.permission_reason(target, None, 'multi', (), engine) is None
+    assert live_router.permission_reason(target, None, 'es', (), engine) is None

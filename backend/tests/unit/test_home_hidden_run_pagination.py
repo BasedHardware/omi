@@ -351,57 +351,224 @@ def home_request(mode):
     return Request({'type': 'http', 'query_string': b'', 'headers': [(b'x-omi-home-page-mode', mode.encode())]})
 
 
-def test_indexed_home_reads_fifty_candidates_across_equal_timestamp_pages(monkeypatch, routes):
+@pytest.fixture
+def hybrid(monkeypatch, routes):
+    """A served v3 owner whose cutoff is whatever the test sets on ``state['cutoff']``."""
     monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: True)
     monkeypatch.setenv('OMI_HOME_VISIBILITY_INDEX_OWNERS', 'u')
-    hidden = 1200
-    data, _ = owner(before=10, hidden=hidden)
-    # The last document on page one and the first on page two share a sort key.
-    data[PAGE + hidden]['created_at'] = data[PAGE + hidden - 1]['created_at']
+    monkeypatch.delenv('OMI_HOME_VISIBILITY_INDEX_ENABLED', raising=False)
+    state = {'cutoff': None, 'calls': 0}
+
+    def cutoff(uid, **kwargs):
+        state['calls'] += 1
+        return state['cutoff']
+
+    monkeypatch.setattr(home_visibility_index, 'cutoff', cutoff)
+    return state
+
+
+def recent_owner(*, recent_visible, recent_hidden, tail_visible, tail_hidden, ties=False):
+    """Newest first: a stamped slice above the cutoff, then unstamped history at and below it.
+
+    Returns (data, cutoff, legacy-visible ids in Home order). Tail rows carry no bit, or a
+    wrong one, so only the legacy predicate can serve them.
+    """
+    recent = recent_visible + recent_hidden
+    data = rows(recent + tail_visible + tail_hidden, tied=ties)
     for i, row in enumerate(data):
-        if row.get('home_hidden') and i % 2:
-            row.pop('home_hidden')
-            row['recording'] = True
-        home_visibility_index.stamp(row)
-    visible = [
+        row['status'] = 'completed'
+        hidden = (i < recent and i >= recent_visible) or (i >= recent + tail_visible)
+        if hidden:
+            row['recording' if i % 2 else 'home_hidden'] = True
+        if i < recent:
+            home_visibility_index.stamp(row)
+        elif i % 5 == 0:
+            row[home_visibility_index.FIELD] = not visible_row(row)  # a wrong bit the tail must ignore
+    # No history at all: the cutoff sits just below the oldest recent row.
+    cutoff = data[recent]['created_at'] if recent < len(data) else data[-1]['created_at'] - timedelta(seconds=1)
+    legacy = [
         row['id']
         for row in sorted(data, key=lambda row: (row['created_at'], row['id']), reverse=True)
         if db.is_visible_conversation(row, hide_home=True)
     ]
+    return data, cutoff, legacy
 
+
+def visible_row(row):
+    return not (row.get('recording') or row.get('home_hidden'))
+
+
+def walk(routes, *, mode='auto', limit=PAGE, max_pages=40):
+    """Mirror the app: page one with auto, then the answered mode and the returned cursor."""
+    seen, responses, cursor, offset = [], [], None, 0
+    for _ in range(max_pages):
+        body, response = call_route(routes, request=home_request(mode), cursor=cursor, offset=offset, limit=limit)
+        responses.append(response)
+        seen.extend(row['id'] for row in body)
+        mode = response.headers.get('X-Omi-Home-Page-Mode', mode)
+        offset += int(response.headers['X-Omi-Conversation-Page-Size'])
+        if response.headers.get('X-Omi-Has-More') != 'true':
+            return seen, responses
+        cursor = response.headers.get('X-Omi-Next-Cursor')
+        assert cursor or mode != 'indexed', 'an indexed continuation always carries a cursor'
+    raise AssertionError('pagination did not terminate')
+
+
+def test_recent_slice_reads_one_document_per_row_and_skips_hidden_rows(monkeypatch, routes, hybrid):
+    data, cutoff, legacy = recent_owner(recent_visible=120, recent_hidden=1200, tail_visible=40, tail_hidden=10)
+    # Spread the hidden rows through the slice instead of one block.
+    recent = sorted(data[:1320], key=lambda row: row['id'])
+    for i, row in enumerate(recent):
+        hidden = i % 11 != 0
+        row.pop('recording', None)
+        row.pop('home_hidden', None)
+        if hidden:
+            row['home_hidden'] = True
+        home_visibility_index.stamp(row)
+    legacy = [
+        row['id']
+        for row in sorted(data, key=lambda row: (row['created_at'], row['id']), reverse=True)
+        if db.is_visible_conversation(row, hide_home=True)
+    ]
+    hybrid['cutoff'] = cutoff
     query = CountingQuery(data)
     monkeypatch.setattr(db, 'db', query)
+
     first, response = call_route(routes, request=home_request('auto'))
-    assert [row['id'] for row in first] == visible[:PAGE]
+    assert [row['id'] for row in first] == legacy[:PAGE]
     assert response.headers['X-Omi-Home-Page-Mode'] == 'indexed'
     assert query.counts['reads'] == PAGE
 
     second, response = call_route(
         routes, request=home_request('indexed'), cursor=response.headers['X-Omi-Next-Cursor'], offset=PAGE
     )
-    assert [row['id'] for row in second] == visible[PAGE : 2 * PAGE]
-    assert response.headers['X-Omi-Home-Page-Mode'] == 'indexed'
+    assert [row['id'] for row in second] == legacy[PAGE : 2 * PAGE]
     assert query.counts['reads'] == 2 * PAGE
 
-    # Offset-only clients that opted in use offsets from the same candidate set.
-    second, response = call_route(routes, request=home_request('indexed'), offset=PAGE)
-    assert [row['id'] for row in second] == visible[PAGE : 2 * PAGE]
+
+@pytest.mark.parametrize(
+    'shape',
+    [
+        dict(recent_visible=20, recent_hidden=300, tail_visible=200, tail_hidden=150),
+        dict(recent_visible=0, recent_hidden=40, tail_visible=120, tail_hidden=30),
+        dict(recent_visible=50, recent_hidden=0, tail_visible=60, tail_hidden=0),
+        dict(recent_visible=130, recent_hidden=7, tail_visible=0, tail_hidden=0),
+        dict(recent_visible=3, recent_hidden=2, tail_visible=3, tail_hidden=600),
+    ],
+)
+@pytest.mark.parametrize('ties', [False, True])
+def test_hybrid_walk_serves_exactly_the_legacy_rows_in_order(monkeypatch, routes, hybrid, shape, ties):
+    data, cutoff, legacy = recent_owner(**shape, ties=ties)
+    if ties:
+        # Every row shares one timestamp: the cutoff row's own key. Nothing is above it, so the
+        # whole history is tail and the order is document ID alone.
+        cutoff = data[0]['created_at']
+    hybrid['cutoff'] = cutoff
+    monkeypatch.setattr(db, 'db', CountingQuery(data))
+    seen, responses = walk(routes)
+    assert seen == legacy
+    assert {response.headers['X-Omi-Home-Page-Mode'] for response in responses} == {'indexed'}
+
+    monkeypatch.delenv('OMI_HOME_VISIBILITY_INDEX_OWNERS')
+    legacy_seen, legacy_responses = walk(routes, mode='legacy')
+    assert legacy_seen == seen
+    assert {response.headers['X-Omi-Home-Page-Mode'] for response in legacy_responses} == {'legacy'}
 
 
-def test_home_index_leaves_other_queries_and_released_clients_on_legacy(monkeypatch, routes):
-    monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: True)
-    monkeypatch.setenv('OMI_HOME_VISIBILITY_INDEX_OWNERS', 'u')
-    data, visible = owner()
+def test_page_crossing_the_cutoff_fills_from_the_tail_and_keeps_the_boundary_row_once(monkeypatch, routes, hybrid):
+    data, cutoff, legacy = recent_owner(recent_visible=20, recent_hidden=5, tail_visible=100, tail_hidden=0)
+    # Rows tied with the cutoff key stay entirely in the tail, whatever their document IDs.
+    for row in data[25:32]:
+        row['created_at'] = cutoff
+    # A stamped row exactly at the cutoff is still tail, so it is served once.
+    home_visibility_index.stamp(data[26])
+    legacy = [
+        row['id']
+        for row in sorted(data, key=lambda row: (row['created_at'], row['id']), reverse=True)
+        if db.is_visible_conversation(row, hide_home=True)
+    ]
+    hybrid['cutoff'] = cutoff
+    query = CountingQuery(data)
+    monkeypatch.setattr(db, 'db', query)
+
+    first, response = call_route(routes, request=home_request('auto'))
+    assert [row['id'] for row in first] == legacy[:PAGE]
+    # 20 indexed reads (the hidden recent rows are never read), then 30 tail rows.
+    assert query.counts['reads'] == 20 + 30
+    seen, _ = walk(routes)
+    assert seen == legacy
+
+
+def test_cursor_from_another_cutoff_or_tampered_restarts_at_page_one(monkeypatch, routes, hybrid):
+    data, cutoff, legacy = recent_owner(recent_visible=80, recent_hidden=0, tail_visible=80, tail_hidden=0)
+    hybrid['cutoff'] = cutoff
+    monkeypatch.setattr(db, 'db', CountingQuery(data))
+    _, response = call_route(routes, request=home_request('auto'))
+    issued = response.headers['X-Omi-Next-Cursor']
+
+    hybrid['cutoff'] = data[10]['created_at']
+    for token in (issued, issued[:-2] + 'xx', 'not-a-cursor'):
+        body, response = call_route(routes, request=home_request('indexed'), cursor=token, offset=PAGE)
+        assert [row['id'] for row in body] == legacy[:PAGE]
+        assert response.headers['X-Omi-Home-Page-Mode'] == 'legacy'
+
+
+@pytest.mark.parametrize(
+    'mode, kwargs',
+    [
+        # F3: an `auto` continuation's offset or cursor may come from either candidate set.
+        ('auto', {'offset': PAGE}),
+        ('auto', {'offset': PAGE, 'cursor': 'any'}),
+        # An indexed continuation without its cursor cannot be placed in the hybrid order.
+        ('indexed', {'offset': PAGE}),
+    ],
+)
+def test_ambiguous_continuations_restart_at_page_one_as_legacy(monkeypatch, routes, hybrid, mode, kwargs):
+    data, cutoff, legacy = recent_owner(recent_visible=80, recent_hidden=20, tail_visible=80, tail_hidden=0)
+    hybrid['cutoff'] = cutoff
+    monkeypatch.setattr(db, 'db', CountingQuery(data))
+    body, response = call_route(routes, request=home_request(mode), **kwargs)
+    assert [row['id'] for row in body] == legacy[:PAGE]
+    assert response.headers['X-Omi-Home-Page-Mode'] == 'legacy'
+
+
+def test_kill_switch_and_uncertified_owner_serve_legacy(monkeypatch, routes, hybrid):
+    data, cutoff, legacy = recent_owner(recent_visible=80, recent_hidden=20, tail_visible=80, tail_hidden=0)
+    monkeypatch.setattr(db, 'db', CountingQuery(data))
+    hybrid['cutoff'] = cutoff
+    _, response = call_route(routes, request=home_request('auto'))
+    issued = response.headers['X-Omi-Next-Cursor']
+
+    monkeypatch.setenv('OMI_HOME_VISIBILITY_INDEX_ENABLED', 'false')
+    calls = hybrid['calls']
+    body, response = call_route(routes, request=home_request('indexed'), cursor=issued, offset=PAGE)
+    assert [row['id'] for row in body] == legacy[:PAGE]
+    assert response.headers['X-Omi-Home-Page-Mode'] == 'legacy'
+    assert hybrid['calls'] == calls  # off reads no cutoff
+
+    monkeypatch.delenv('OMI_HOME_VISIBILITY_INDEX_ENABLED')
+    hybrid['cutoff'] = None  # e.g. a future-dated newest row
+    body, response = call_route(routes, request=home_request('auto'))
+    assert [row['id'] for row in body] == legacy[:PAGE]
+    assert response.headers['X-Omi-Home-Page-Mode'] == 'legacy'
+
+
+def test_home_index_leaves_other_queries_and_released_clients_on_legacy(monkeypatch, routes, hybrid):
+    data, cutoff, legacy = recent_owner(recent_visible=80, recent_hidden=20, tail_visible=80, tail_hidden=0)
+    hybrid['cutoff'] = cutoff
     monkeypatch.setattr(db, 'db', CountingQuery(data))
 
     for kwargs in (
         {},
         {'request': home_request('auto'), 'start_date': data[-1]['created_at']},
         {'request': home_request('legacy')},
+        {'request': home_request('legacy'), 'offset': PAGE},
     ):
         body, response = call_route(routes, **kwargs)
-        assert [row['id'] for row in body] == visible[:PAGE]
+        expected = legacy[PAGE : 2 * PAGE] if kwargs.get('offset') else legacy[:PAGE]
+        assert [row['id'] for row in body] == expected
         assert response.headers.get('X-Omi-Home-Page-Mode') != 'indexed'
+    assert hybrid['calls'] == 0
 
 
 def test_home_gate_rollback_restarts_indexed_continuations(monkeypatch, routes):
@@ -412,6 +579,31 @@ def test_home_gate_rollback_restarts_indexed_continuations(monkeypatch, routes):
     body, response = call_route(routes, request=home_request('indexed'), offset=1000, cursor='old-cursor')
     assert [row['id'] for row in body] == visible[:PAGE]
     assert response.headers['X-Omi-Home-Page-Mode'] == 'legacy'
+
+
+def test_legacy_audit_counts_rows_above_the_cutoff_without_a_true_bit(monkeypatch, routes):
+    monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: True)
+    monkeypatch.delenv('OMI_HOME_VISIBILITY_INDEX_OWNERS', raising=False)
+    monkeypatch.setenv('OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT', '100')
+    data, cutoff, legacy = recent_owner(recent_visible=30, recent_hidden=0, tail_visible=30, tail_hidden=0)
+    del data[0][home_visibility_index.FIELD]  # a writer that did not stamp
+    data[1][home_visibility_index.FIELD] = False  # a stale bit
+    monkeypatch.setattr(home_visibility_index, 'cutoff', lambda uid, **kwargs: cutoff)
+    monkeypatch.setattr(db, 'db', CountingQuery(data))
+    seen = []
+    monkeypatch.setattr(home_visibility_index, 'audit', lambda rows, at: seen.append(home_audit(rows, at)))
+
+    body, response = call_route(routes, request=home_request('auto'))
+    assert [row['id'] for row in body] == legacy[:PAGE]
+    assert response.headers['X-Omi-Home-Page-Mode'] == 'legacy'
+    assert seen == [{'ok': 28, 'missing': 1, 'false': 1}]
+
+    monkeypatch.setenv('OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT', '0')
+    call_route(routes, request=home_request('auto'))
+    assert len(seen) == 1
+
+
+home_audit = home_visibility_index.audit
 
 
 def test_route_hard_deadline_returns_prepared_prefix(monkeypatch, routes):
@@ -532,7 +724,6 @@ def test_stalled_read_worker_does_not_block_prefix_finalization(monkeypatch, rou
 
 def test_finish_deadline_keeps_unprojected_rows_retryable(monkeypatch, routes):
     from threading import Event
-    from utils.episodes import home_membership
 
     data, _ = owner(before=3, hidden=0, after=0)
     monkeypatch.setattr(db, 'db', CountingQuery(data))
@@ -542,17 +733,18 @@ def test_finish_deadline_keeps_unprojected_rows_retryable(monkeypatch, routes):
     entered, release, exited = Event(), Event(), Event()
     fallbacks = []
     monkeypatch.setattr(routes, 'record_fallback', lambda **kwargs: fallbacks.append(kwargs))
-    original_project = home_membership.project_list
+    original_admissions = routes.transcribing_hold.read_admissions
 
-    def blocked_projection(*args, **kwargs):
+    def blocked_admissions(*args, **kwargs):
         entered.set()
         try:
             release.wait(5)
         finally:
             exited.set()
-        return original_project(*args, **kwargs)
+        return original_admissions(*args, **kwargs)
 
-    monkeypatch.setattr(home_membership, 'project_list', blocked_projection)
+    monkeypatch.setattr(routes.transcribing_hold, 'read_admissions', blocked_admissions)
+
     try:
         result, response = call_route(routes, limit=3)
         assert entered.is_set()

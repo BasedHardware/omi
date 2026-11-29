@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/l10n/app_localizations.dart';
@@ -60,7 +61,7 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   @override
   int get needsAttentionWalsCount => wals.where((w) => w.status == WalStatus.corrupted).length;
   @override
-  int get clearableWalsCount => 0;
+  StorageAmounts get storageAmounts => StorageAmounts.of(const []);
   @override
   bool get syncCompleted => false;
   @override
@@ -264,5 +265,27 @@ void main() {
     expect(find.text('Syncing 19m of audio'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await _capture(tester, '003-mobile-ios-sync-banner-truth.png');
+  });
+
+  testWidgets('Offline Sync card calls copies of saved conversations being checked, not ready to sync', (tester) async {
+    Wal phone(int ago, int seconds, {String? conversationId}) => Wal(
+          timerStart: now.subtract(Duration(seconds: ago)).millisecondsSinceEpoch ~/ 1000,
+          codec: BleAudioCodec.opus,
+          seconds: seconds,
+          status: WalStatus.miss,
+          storage: WalStorage.disk,
+          device: 'synthetic',
+        )..conversationId = conversationId;
+    await _pump(tester, const AutoSyncPage(), WalStatus.miss,
+        recordings: [phone(7200, 9 * 3600, conversationId: 'conv-1'), phone(3600, 6 * 3600, conversationId: 'conv-2')]);
+    expect(find.textContaining('ready to sync'), findsNothing);
+    expect(find.text('Being checked · 15h'), findsOneWidget);
+    expect(find.textContaining('Pending · 15h'), findsNothing, reason: 'the pending chip leaves copies out too');
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    await _pump(tester, const AutoSyncPage(), WalStatus.miss,
+        recordings: [phone(7200, 9 * 3600, conversationId: 'conv-1'), phone(600, 20 * 60)]);
+    expect(find.text('20m ready to sync'), findsOneWidget, reason: 'copies never inflate the ready amount');
   });
 }

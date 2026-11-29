@@ -149,7 +149,6 @@ def _build_fakes() -> dict[str, ModuleType]:
     for name in (
         'database.conversations',
         'database.notifications',
-        'database.tasks',
         'database.trends',
         'database.action_items',
         'database.folders',
@@ -178,6 +177,7 @@ def _build_fakes() -> dict[str, ModuleType]:
         'get_app_result',
         'should_discard_conversation',
         'get_conversation_notes',
+        'conversation_notes_steps',
         'validate_structured_source_segment_ids',
         'generate_summary_with_prompt',
         'SummaryProviderError',
@@ -232,8 +232,6 @@ def _build_fakes() -> dict[str, ModuleType]:
     add('utils.llm.chat', AutoMockModule('utils.llm.chat'))
     add('utils.llm.clients', AutoMockModule('utils.llm.clients'))
     add('utils.notifications', AutoMockModule('utils.notifications'))
-    add('utils.other.hume', AutoMockModule('utils.other.hume'))
-    add('utils.retrieval.rag', AutoMockModule('utils.retrieval.rag'))
     add('utils.webhooks', AutoMockModule('utils.webhooks'))
     add('utils.task_sync', AutoMockModule('utils.task_sync'))
     add('utils.other.storage', AutoMockModule('utils.other.storage'))
