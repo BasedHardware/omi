@@ -373,7 +373,6 @@ FIELD_SITES = {
     ],
     # Home visibility defaults and response metadata only; no lifecycle writes.
     'database/home_feed.py': [
-        ('_visible', 'status', "'completed'", ('status',)),
         (
             'feed.project',
             'status',
@@ -398,15 +397,6 @@ FIELD_SITES = {
                 'summary_available',
                 'title',
             ),
-        ),
-    ],
-    # Read-only gate input for the member-notes wait; no lifecycle document write.
-    'utils/episodes/member_notes.py': [
-        (
-            'before_notes',
-            'status',
-            "getattr(conversation, 'status', None)",
-            ('finalization_job_id', 'id', 'record_lane_owner', 'source', 'status'),
         ),
     ],
     # Close acceptance wire response only; no lifecycle document write.
@@ -1928,93 +1918,6 @@ FIELD_SITES = {
             ),
         )
     ],
-    # Live membership repair uses the existing episode states, under the
-    # recorded-timeline fence; it never changes conversation/audio status.
-    'database/episode_live_members.py': [
-        (
-            'place.commit',
-            'status',
-            "'closed'",
-            (
-                'close_reason',
-                'closed_at',
-                'home_needs_prepare',
-                'pending_boundary',
-                'provisional_items',
-                'recorded_end',
-                'state_version',
-                'status',
-                'summary_needs_regeneration',
-            ),
-        ),
-        ('place.commit', 'status', "'dropped'", ('status',)),
-        (
-            'place.commit',
-            'status',
-            "'live'",
-            (
-                'close_reason',
-                'closed_at',
-                'conversation_ids',
-                'id',
-                'last_activity_at',
-                'member_activity',
-                'started_at',
-                'state_version',
-                'status',
-            ),
-        ),
-    ],
-    'database/episode_recorded_components.py': [
-        ('_state', 'status', "'closed'", ('closed_at', 'member_activity', 'recorded_end', 'state_version', 'status')),
-        ('attach.commit', 'recorded_merged_into', "owner['id']", ('recorded_merged_into', 'state_version')),
-    ],
-    'database/episode_timeline.py': [
-        (
-            '_attach_recorded_window.attach',
-            'status',
-            "'closed'",
-            (
-                'close_reason',
-                'closed_at',
-                'conversation_ids',
-                'id',
-                'last_activity_at',
-                'member_activity',
-                'recovered_conversation_ids',
-                'started_at',
-                'state_version',
-                'status',
-            ),
-        ),
-        (
-            'resume_recorded.resume',
-            'status',
-            "'live'",
-            ('close_reason', 'closed_at', 'closing_conversation_id', 'state_version', 'status', 'wrap_up_requested_at'),
-        ),
-        (
-            'resume_recorded.resume',
-            'wrap_up_requested_at',
-            'None',
-            ('close_reason', 'closed_at', 'closing_conversation_id', 'state_version', 'status', 'wrap_up_requested_at'),
-        ),
-    ],
-    'database/episodes.py': [
-        ('_closed_fields', 'status', "'closed'", ('close_reason', 'closed_at', 'status')),
-        (
-            '_reopen',
-            'status',
-            "'live'",
-            ('close_reason', 'closed_at', 'closing_conversation_id', 'status', 'wrap_up_requested_at'),
-        ),
-        (
-            '_reopen',
-            'wrap_up_requested_at',
-            'None',
-            ('close_reason', 'closed_at', 'closing_conversation_id', 'status', 'wrap_up_requested_at'),
-        ),
-    ],
     'database/fair_use.py': [
         ('renew_fair_use_warning.apply', 'stage', "'warning'", ('stage',)),
         (
@@ -3523,7 +3426,6 @@ FIELD_SITES = {
         ('_store_budget_waiting', 'status', 'ConversationStatus.completed', ('status',)),
         ('_store_deferred_conversation', 'status', 'ConversationStatus.completed', ('status',)),
         ('_store_deferred_conversation', 'status', 'ConversationStatus.processing', ('status',)),
-        ('process_user_expression_measurement_callback', 'status', 'task_status', ('status',)),
     ],
     'utils/conversations/summary_delivery.py': [
         (
@@ -3754,193 +3656,6 @@ FIELD_SITES = {
                 'weighted_tokens',
             ),
         )
-    ],
-    # Per-blocker scheduling metadata only; no recording lifecycle transition.
-    'utils/episodes/compose_wait.py': [
-        (
-            'observation_updates',
-            'compose_transcript_wait_observations',
-            'merged',
-            (
-                'compose_transcript_wait_observations',
-                'compose_transcript_wait_started_at',
-                'compose_transcript_wait_until',
-            ),
-        ),
-    ],
-    'utils/episodes/composer.py': [
-        (
-            '_compose',
-            'composed_fingerprint',
-            'fingerprint(members)',
-            (
-                'compose_deferred_at',
-                'composed_fingerprint',
-                'composed_member_ids',
-                'composed_notes',
-                'composer_version',
-                'summary_needs_regeneration',
-            ),
-        ),
-        (
-            '_compose.finish',
-            'composed_fingerprint',
-            'print_',
-            (
-                'compose_deferred_at',
-                'compose_failures',
-                'composed_at',
-                'composed_fingerprint',
-                'composed_member_ids',
-                'composed_notes',
-                'composer_version',
-                'summary_needs_regeneration',
-                'usage',
-            ),
-        ),
-        (
-            '_write_single_member.finish',
-            'composed_fingerprint',
-            'print_',
-            (
-                'compose_deferred_at',
-                'compose_failures',
-                'composed_at',
-                'composed_fingerprint',
-                'composed_member_ids',
-                'composed_notes',
-                'composer_version',
-                'summary_needs_regeneration',
-            ),
-        ),
-    ],
-    'utils/episodes/home_read.py': [
-        ('project_episode', 'status', "'completed'", ('status',)),
-        (
-            'project_episode',
-            'status',
-            'status',
-            ('emoji', 'finished_at', 'gist', 'id', 'started_at', 'status', 'title'),
-        ),
-    ],
-    'utils/episodes/service.py': [
-        ('_close', 'status', "'dropped'", ('status',)),
-        ('_reconcile', 'status', "'kept' if task_id else 'dropped'", ('status',)),
-        ('dismiss_item', 'status', "'dismissed'", ('status',)),
-        (
-            'new_episode',
-            'status',
-            "'live'",
-            (
-                'applied',
-                'bullets',
-                'calendar_identity',
-                'close_reason',
-                'closed_at',
-                'closing_conversation_id',
-                'conversation_ids',
-                'created_at',
-                'id',
-                'last_activity_at',
-                'member_activity',
-                'moments',
-                'open_questions',
-                'pending_boundary',
-                'people',
-                'primary_conversation_id',
-                'provisional_items',
-                'sources',
-                'started_at',
-                'state_updated_at',
-                'status',
-                'title',
-                'usage',
-                'wrap_up_requested_at',
-            ),
-        ),
-        (
-            'new_episode',
-            'wrap_up_requested_at',
-            'None',
-            (
-                'applied',
-                'bullets',
-                'calendar_identity',
-                'close_reason',
-                'closed_at',
-                'closing_conversation_id',
-                'conversation_ids',
-                'created_at',
-                'id',
-                'last_activity_at',
-                'member_activity',
-                'moments',
-                'open_questions',
-                'pending_boundary',
-                'people',
-                'primary_conversation_id',
-                'provisional_items',
-                'sources',
-                'started_at',
-                'state_updated_at',
-                'status',
-                'title',
-                'usage',
-                'wrap_up_requested_at',
-            ),
-        ),
-        (
-            'to_wire',
-            'status',
-            "episode.get('status') or 'closed'",
-            (
-                'bullets',
-                'close_reason',
-                'closed_at',
-                'compose_deferred',
-                'conversation_ids',
-                'follow_ups',
-                'id',
-                'last_activity_at',
-                'lede',
-                'moments',
-                'people',
-                'provisional_items',
-                'sources',
-                'started_at',
-                'state_updated_at',
-                'status',
-                'timer_started_at',
-                'title',
-            ),
-        ),
-        (
-            'to_wire',
-            'status',
-            "item.get('status') or 'provisional'",
-            (
-                'action_item_id',
-                'conversation_id',
-                'created_at',
-                'due_at',
-                'explicit',
-                'id',
-                'kind',
-                'segment_offset',
-                'status',
-                'text',
-            ),
-        ),
-        ('wrap_up', 'wrap_up_requested_at', 'now', ('wrap_up_requested_at',)),
-    ],
-    'utils/episodes/state.py': [
-        ('apply_update', 'status', "'dropped'", ('status',)),
-        (
-            'apply_update',
-            'status',
-            "'provisional'",
-            ('action_item_id', 'conversation_id', 'created_at', 'id', 'segment_offset', 'status'),
-        ),
     ],
     'utils/fair_use.py': [
         (
@@ -4568,10 +4283,6 @@ FIELD_SITES = {
     ],
     'utils/other/endpoints.py': [
         ('enforce_account_deletion_http_access', 'status', 'status', ('code', 'retryable', 'status'))
-    ],
-    'utils/other/hume.py': [
-        ('HumeClient.request_user_expression_mersurement', 'status', 'resp.status_code', ('message', 'status')),
-        ('HumeJobCallbackModel.__init__', 'status', 'status', ('status',)),
     ],
     'utils/processing_backlog.py': [
         ('allowance_increased.limit', 'status', "'active'", ('current_period_end', 'status'))

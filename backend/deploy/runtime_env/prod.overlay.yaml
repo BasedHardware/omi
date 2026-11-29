@@ -86,6 +86,9 @@ overlay:
         BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED: {value: 'false', category: ops_kill}
         PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
         PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
+        # David 2026-11-28: lifecycle v2 serve ramp 1% -> 10% -> 100% by 12-12 (SCA-5312). Rollback: percent '0'.
+        LIFECYCLE_V2_MODE: {value: shadow, category: rollout}
+        LIFECYCLE_V2_MODE_SERVE_PERCENT: {value: '1', category: rollout}
         PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
         PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED: {value: 'true', category: ops_kill}
         # Allowance watch reads the same monthly doc the Cloud Run billing gate trusts (SCA-1750).
@@ -98,17 +101,7 @@ overlay:
         FSR_USAGE_MONTH_TOTAL_EPOCH: {value: c2fs_20261026_r1, category: rollout}
         # Quiet-check empty exit (David 0192a6, lead2 9b4ffd); evaluated on backend-sync. Kill switch: false.
         EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED: {value: 'true', category: ops_kill}
-        EPISODE_COMPOSER_CONTEXT_ENABLED: {value: 'true', category: ops_kill}
-        EPISODE_COMPOSER_DETAIL_ENABLED: {value: 'true', category: ops_kill}
-        EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED: {value: 'true', category: ops_kill}
-        EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED: {value: 'true', category: ops_kill}
         HOME_SETTLED_EMPTY_WIRE_ENABLED: {value: 'true', category: ops_kill}
-        EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED: {value: 'false', category: ops_kill}
-        # Episodes off in prod (product decision 2026-11-16). Rollback: remove or set on.
-        EPISODES_ENABLED: {value: 'off', category: ops_kill}
-        OCCASION_CONVERSATIONS_ENABLED: {value: 'off', category: rollout}
-        EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED: {value: 'true', category: ops_kill}
-        EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED: {value: 'true', category: ops_kill}
         CONVERSATION_NOTES_SCALED_DETAIL_ENABLED: {value: 'true', category: ops_kill}
         QUIET_EMPTY_EXIT_ENABLED: {value: 'true', category: rollout}
         # SCA-4019: a phone/pendant socket drop holds its mobile server-batch capture open for the
@@ -347,6 +340,9 @@ overlay:
         SYNC_TASKS_LOCATION: {value: us-central1, category: reliability}
         PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
         PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
+        # David 2026-11-28: lifecycle v2 serve ramp 1% -> 10% -> 100% by 12-12 (SCA-5312). Rollback: percent '0'.
+        LIFECYCLE_V2_MODE: {value: shadow, category: rollout}
+        LIFECYCLE_V2_MODE_SERVE_PERCENT: {value: '1', category: rollout}
         PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
         PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED: {value: 'true', category: ops_kill}
         PUSHER_RECORD_SEAL_WAKE_ENABLED: {value: 'true', category: ops_kill}
@@ -356,16 +352,7 @@ overlay:
         FSR_USAGE_MONTH_TOTAL_EPOCH: {value: c2fs_20261026_r1, category: rollout}
         # Mirrors backend-listen (co-host env parity); evaluated on backend-sync. Kill switch: false.
         EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED: {value: 'true', category: ops_kill}
-        EPISODE_COMPOSER_CONTEXT_ENABLED: {value: 'true', category: ops_kill}
-        EPISODE_COMPOSER_DETAIL_ENABLED: {value: 'true', category: ops_kill}
-        EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED: {value: 'true', category: ops_kill}
-        EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED: {value: 'true', category: ops_kill}
         HOME_SETTLED_EMPTY_WIRE_ENABLED: {value: 'true', category: ops_kill}
-        EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED: {value: 'false', category: ops_kill}
-        # Episodes off in prod (product decision 2026-11-16). Rollback: remove or set on.
-        EPISODES_ENABLED: {value: 'off', category: ops_kill}
-        EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED: {value: 'true', category: ops_kill}
-        EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED: {value: 'true', category: ops_kill}
         CONVERSATION_NOTES_SCALED_DETAIL_ENABLED: {value: 'true', category: ops_kill}
         QUIET_EMPTY_EXIT_ENABLED: {value: 'true', category: rollout}
         HOME_TRANSCRIPTION_PRESENTATION_GATE: {value: 'true', category: ops_kill}
@@ -596,6 +583,8 @@ overlay:
       backend:
         forbidden_env:
         # Cloud Run preserves omitted env entries. Remove the retired rollout keys.
+        # SCA-4102: keep named Home owners dark until the serving and parity gates clear.
+        - OMI_HOME_VISIBILITY_INDEX_OWNERS
         - BATCH_HELD_POLL_SKIP_ENABLED
         - BATCH_PROJECTION_FINISH_BACKOFF_ENABLED
         - DREAM_AGENT_PAID_PERCENT
@@ -653,6 +642,20 @@ overlay:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
+          TYPESENSE_HOST_PORT: {value: '443', category: rollout}
+          OMI_LANGSMITH_PROMPT_CACHE_TTL_SECONDS: {value: '3600', category: rollout}
+          OMI_LANGSMITH_AGENTIC_PROMPT_NAME: {value: 'agentic-chat-main', category: rollout}
+          NOTES_SHORT_CLIP_FLOOR: {value: 'false', category: rollout}
+          LANGSMITH_TRACING: {value: 'false', category: rollout}
+          LANGCHAIN_TRACING_V2: {value: 'false', category: rollout}
+          HTTP_POST_TIMEOUT: {value: '600', category: rollout}
+          HTTP_GET_TIMEOUT: {value: '30', category: rollout}
+          HTTP_DEFAULT_TIMEOUT: {value: '600', category: rollout}
+          HTTP_AUDIO_MERGE_RUN_TIMEOUT: {value: '600', category: rollout}
+          HOME_FEED_ENABLED: {value: 'false', category: rollout}
+          FAIR_USE_ENABLED: {value: 'true', category: rollout}
+          BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
+          AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}
           # SCA-2918 locked-closure sizes: one value on every closure loader (activation manifest). The owner list
           # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is unbound here: nobody is admitted until its secret is bound.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
@@ -689,22 +692,15 @@ overlay:
           BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED: {value: 'false', category: ops_kill}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
+          # David 2026-11-28: lifecycle v2 serve ramp 1% -> 10% -> 100% by 12-12 (SCA-5312). Rollback: percent '0'.
+          LIFECYCLE_V2_MODE: {value: shadow, category: rollout}
+          LIFECYCLE_V2_MODE_SERVE_PERCENT: {value: '1', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
           PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED: {value: 'true', category: ops_kill}
           EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED: {value: 'true', category: ops_kill}
-          EPISODE_COMPOSER_CONTEXT_ENABLED: {value: 'true', category: ops_kill}
-          EPISODE_COMPOSER_DETAIL_ENABLED: {value: 'true', category: ops_kill}
           # Preserve the serving backend timings (ro-prod readback, 2026-11-15; SCA-2404).
-          EPISODE_COMPOSE_TRANSCRIPT_WAIT_SECONDS: {value: '1200', category: config}
           FIRST_SUMMARY_DEADLINE_SECONDS: {value: '60', category: config}
-          EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED: {value: 'true', category: ops_kill}
-          EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED: {value: 'true', category: ops_kill}
           HOME_SETTLED_EMPTY_WIRE_ENABLED: {value: 'true', category: ops_kill}
-          EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED: {value: 'false', category: ops_kill}
-          # Episodes off in prod (product decision 2026-11-16). Rollback: remove or set on.
-          EPISODES_ENABLED: {value: 'off', category: ops_kill}
-          EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED: {value: 'true', category: ops_kill}
-          EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED: {value: 'true', category: ops_kill}
           CONVERSATION_NOTES_SCALED_DETAIL_ENABLED: {value: 'true', category: ops_kill}
           RECORD_FRESH_MERGE_ENABLED: {value: 'false', category: ops_kill}
           RECORD_NOTES_EAGER_ENABLED: {value: 'false', category: ops_kill}
@@ -717,6 +713,8 @@ overlay:
           HOME_TRANSCRIPTION_DEADLINE_SECONDS: {value: '7200', category: config}
           HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED: {value: 'true', category: ops_kill}
           SYNC_FUTURE_CAPTURE_CLAMP_ENABLED: {value: 'false', category: rollout}
+          # Notes wait 120 s (code floor) instead of 600 s after the last synced audio. Rollback: remove (default 600).
+          SYNC_PROCESSING_QUIET_SECONDS: {value: '120', category: rollout}
           RECORD_SEAL_REPAIR_FRESH_ENABLED: {value: 'true', category: ops_kill}
           RECORD_INTAKE_AGE_PRIORITY_ENABLED: {value: 'true', category: ops_kill}
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
@@ -735,6 +733,9 @@ overlay:
           ENRICHMENT_FIRST_WEEK_TASKS_QUEUE: {value: enrichment-first-week, category: reliability}
           FIRST_WEEK_SUMMARY_DEADLINE_HOURS: {value: '168', category: config}
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
+          FIRST_WEEK_FORCED_CLOSE_ENABLED: {value: 'false', category: ops_kill}
+          FIRST_WEEK_CLOSE_RESERVE_HOURS: {value: '24', category: config}
+          FIRST_WEEK_REPAIR_ADMISSION_LIMIT: {value: '4', category: config}
           ENRICHMENT_TASKS_HANDLER_URL: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: reliability}
           ENRICHMENT_TASKS_OIDC_AUDIENCE: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: service_auth}
 
@@ -743,6 +744,8 @@ overlay:
           # artifacts on open/play/download only. Kill switch: set false.
           PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
           # SCA-3504: client job-status GETs are served by backend. Rollback sets enabled to false.
+          # SCA-4102: named Home owners remain empty until all writer receipts,
+          # client qualification, ordered shadow, clean legacy audit and Margin GO are recorded.
           # Read-only referral campaign preview for Nik's three accounts (#24560). Claims, attribution and
           # grants stay off until OMI_REFERRAL_CAMPAIGN_ENABLED. Rollback: drop this key.
           OMI_REFERRAL_CAMPAIGN_PREVIEW_UIDS:
@@ -1088,6 +1091,24 @@ overlay:
             secret: DREAM_AGENT_FEEDBACK_SALT
             version: latest
         env:
+          SONIOX_ORDERED_FINALIZE: {value: 'false', category: rollout}
+          RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
+          RECORD_WAL_DUPLICATE_SHADOW_PRE_FENCE: {value: 'true', category: rollout}
+          RECORD_WAL_DUPLICATE_SHADOW_EPOCH: {value: '1795738890', category: rollout}
+          NOTES_SHORT_CLIP_FLOOR: {value: 'false', category: rollout}
+          LANGCHAIN_TRACING_V2: {value: 'false', category: rollout}
+          HTTP_SYNC_JOBS_RUN_TIMEOUT: {value: '1500', category: rollout}
+          HTTP_POST_TIMEOUT: {value: '600', category: rollout}
+          HTTP_DEFAULT_TIMEOUT: {value: '600', category: rollout}
+          HTTP_AUDIO_MERGE_RUN_TIMEOUT: {value: '600', category: rollout}
+          HOME_FEED_ENABLED: {value: 'false', category: rollout}
+          FIRST_SUMMARY_DEADLINE_SECONDS: {value: '60', category: rollout}
+          FAIR_USE_ENABLED: {value: 'true', category: rollout}
+          CONVERSATION_BATCH_PURGE_COALESCING_ENABLED: {value: 'false', category: rollout}
+          CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: rollout}
+          BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
+          BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED: {value: 'false', category: rollout}
+          AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}
           # SCA-2918 locked-closure sizes: one value on every closure loader (activation manifest). The owner list
           # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is unbound here: nobody is admitted until its secret is bound.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
@@ -1110,19 +1131,13 @@ overlay:
           BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED: {value: 'true', category: ops_kill}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
+          # David 2026-11-28: lifecycle v2 serve ramp 1% -> 10% -> 100% by 12-12 (SCA-5312). Rollback: percent '0'.
+          LIFECYCLE_V2_MODE: {value: shadow, category: rollout}
+          LIFECYCLE_V2_MODE_SERVE_PERCENT: {value: '1', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
           PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED: {value: 'true', category: ops_kill}
           EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED: {value: 'true', category: ops_kill}
-          EPISODE_COMPOSER_CONTEXT_ENABLED: {value: 'true', category: ops_kill}
-          EPISODE_COMPOSER_DETAIL_ENABLED: {value: 'true', category: ops_kill}
-          EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED: {value: 'true', category: ops_kill}
-          EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED: {value: 'true', category: ops_kill}
           HOME_SETTLED_EMPTY_WIRE_ENABLED: {value: 'true', category: ops_kill}
-          EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED: {value: 'false', category: ops_kill}
-          # Episodes off in prod (product decision 2026-11-16). Rollback: remove or set on.
-          EPISODES_ENABLED: {value: 'off', category: ops_kill}
-          EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED: {value: 'true', category: ops_kill}
-          EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED: {value: 'true', category: ops_kill}
           CONVERSATION_NOTES_SCALED_DETAIL_ENABLED: {value: 'true', category: ops_kill}
           RECORD_FRESH_MERGE_ENABLED: {value: 'false', category: ops_kill}
           RECORD_NOTES_EAGER_ENABLED: {value: 'false', category: ops_kill}
@@ -1152,7 +1167,7 @@ overlay:
           # Soniox (Modulate failover, no Soniox cap; page omi-batch-soniox-daily-hours); fresh English
           # overflows to Modulate past the GPU SLO; percent is the runtime ramp. Kill switches: BATCH_VENDOR_OVERFLOW_ENABLED /
           # BATCH_VENDOR_ROUTING_ENABLED = false. Removing the line serves the builtin table.
-          BATCH_VENDOR_ROUTE_TABLE: {value: '{"schema_version":1,"table_version":"soniox-unsupported-1127","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}', category: rollout}
+          BATCH_VENDOR_ROUTE_TABLE: &soniox_unsupported_1127 {value: '{"schema_version":1,"table_version":"soniox-unsupported-1127","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}', category: rollout}
           # RECENT English also overflows while its own GPU backlog is past the SLO (David 2026-11-16,
           # L4 stockout: ~35k RECENT ready, FRESH ~4). Modulate cap 3000 -> 5000 audio-h/day in the same
           # ruling. Rollback: 'fresh' (today's FRESH-only overflow).
@@ -1175,6 +1190,9 @@ overlay:
           ENRICHMENT_FIRST_WEEK_TASKS_QUEUE: {value: enrichment-first-week, category: reliability}
           FIRST_WEEK_SUMMARY_DEADLINE_HOURS: {value: '168', category: config}
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
+          FIRST_WEEK_FORCED_CLOSE_ENABLED: {value: 'false', category: ops_kill}
+          FIRST_WEEK_CLOSE_RESERVE_HOURS: {value: '24', category: config}
+          FIRST_WEEK_REPAIR_ADMISSION_LIMIT: {value: '4', category: config}
           ENRICHMENT_TASKS_HANDLER_URL: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: reliability}
           ENRICHMENT_TASKS_OIDC_AUDIENCE: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: service_auth}
           # Plan C8: provider-STT wakes (BYOK and non-Parakeet units) on the provider-stt queue, served by
@@ -1502,6 +1520,8 @@ overlay:
           SYNC_LEGACY_COMPLETION_CONVERGENCE:
             value: 'true'
             category: rollout
+          # Notes wait 120 s (code floor) instead of 600 s after the last synced audio. Rollback: remove (default 600).
+          SYNC_PROCESSING_QUIET_SECONDS: {value: '120', category: rollout}
           SYNC_REPROCESS_SETTLE_SECONDS:
             value: '600'
             category: rollout
@@ -1540,6 +1560,38 @@ overlay:
         - SYNC_REPROCESS_COALESCE_ENABLED
         - REPEAT_WORK_REVISION_ENABLED
         env:
+          OBJECT_LAKE_WRITE_PERCENT: {value: '0', category: rollout}
+          OBJECT_LAKE_WRITE_ENABLED: {value: 'false', category: rollout}
+          OBJECT_LAKE_READ_ENABLED: {value: 'true', category: rollout}
+          OBJECT_LAKE_INLINE_MAX_BYTES: {value: '4096', category: rollout}
+          TYPESENSE_HOST_PORT: {value: '443', category: rollout}
+          SUMMARY_DEBT_REPAIR_ENABLED: {value: 'false', category: rollout}
+          SONIOX_ORDERED_FINALIZE: {value: 'false', category: rollout}
+          RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
+          PROVIDER_STT_TASKS_QUEUE: {value: 'provider-stt', category: rollout}
+          PROVIDER_STT_TASKS_OIDC_AUDIENCE: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app', category: rollout}
+          PROVIDER_STT_TASKS_HANDLER_URL: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app', category: rollout}
+          NOTES_SHORT_CLIP_FLOOR: {value: 'false', category: rollout}
+          MEETING_NOTES_EVIDENCE_WAIT_SECONDS: {value: '25', category: rollout}
+          LISTEN_FINALIZATION_RECOVERY_MINIMUM_TERMINAL_ENABLED: {value: 'true', category: rollout}
+          LISTEN_FINALIZATION_RECONCILE_INTERVAL_SECONDS: {value: '10', category: rollout}
+          LISTEN_FINALIZATION_DURABLE_ATTEMPT_CAP_ENABLED: {value: 'true', category: rollout}
+          LISTEN_BATCH_RECONNECT_ENABLED: {value: 'true', category: rollout}
+          LANGCHAIN_TRACING_V2: {value: 'false', category: rollout}
+          HTTP_SYNC_JOBS_RUN_TIMEOUT: {value: '1500', category: rollout}
+          HTTP_POST_TIMEOUT: {value: '600', category: rollout}
+          HTTP_DEFAULT_TIMEOUT: {value: '600', category: rollout}
+          HTTP_AUDIO_MERGE_RUN_TIMEOUT: {value: '600', category: rollout}
+          HOME_FEED_ENABLED: {value: 'false', category: rollout}
+          FIRST_SUMMARY_DEADLINE_SECONDS: {value: '60', category: rollout}
+          FAIR_USE_ENABLED: {value: 'true', category: rollout}
+          DREAM_AGENT_MANUAL_RUNS_PER_DAY: {value: '3', category: rollout}
+          DREAM_AGENT_HUNT_INTERVAL_HOURS: {value: '2', category: rollout}
+          CONVERSATION_BATCH_PURGE_COALESCING_ENABLED: {value: 'false', category: rollout}
+          CONVERSATIONS_V3_BACKFILL: {value: 'on', category: rollout}
+          BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
+          BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED: {value: 'false', category: rollout}
+          AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}
           # SCA-2918 locked-closure sizes: one value on every closure loader (activation manifest). The owner list
           # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is unbound here: nobody is admitted until its secret is bound.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
@@ -1562,19 +1614,13 @@ overlay:
           BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED: {value: 'false', category: ops_kill}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
+          # David 2026-11-28: lifecycle v2 serve ramp 1% -> 10% -> 100% by 12-12 (SCA-5312). Rollback: percent '0'.
+          LIFECYCLE_V2_MODE: {value: shadow, category: rollout}
+          LIFECYCLE_V2_MODE_SERVE_PERCENT: {value: '1', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
           PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED: {value: 'true', category: ops_kill}
           EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED: {value: 'true', category: ops_kill}
-          EPISODE_COMPOSER_CONTEXT_ENABLED: {value: 'true', category: ops_kill}
-          EPISODE_COMPOSER_DETAIL_ENABLED: {value: 'true', category: ops_kill}
-          EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED: {value: 'true', category: ops_kill}
-          EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED: {value: 'true', category: ops_kill}
           HOME_SETTLED_EMPTY_WIRE_ENABLED: {value: 'true', category: ops_kill}
-          EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED: {value: 'false', category: ops_kill}
-          # Episodes off in prod (product decision 2026-11-16). Rollback: remove or set on.
-          EPISODES_ENABLED: {value: 'off', category: ops_kill}
-          EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED: {value: 'true', category: ops_kill}
-          EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED: {value: 'true', category: ops_kill}
           CONVERSATION_NOTES_SCALED_DETAIL_ENABLED: {value: 'true', category: ops_kill}
           RECORD_FRESH_MERGE_ENABLED: {value: 'false', category: ops_kill}
           RECORD_NOTES_EAGER_ENABLED: {value: 'false', category: ops_kill}
@@ -1624,6 +1670,9 @@ overlay:
           ENRICHMENT_FIRST_WEEK_TASKS_QUEUE: {value: enrichment-first-week, category: reliability}
           FIRST_WEEK_SUMMARY_DEADLINE_HOURS: {value: '168', category: config}
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
+          FIRST_WEEK_FORCED_CLOSE_ENABLED: {value: 'false', category: ops_kill}
+          FIRST_WEEK_CLOSE_RESERVE_HOURS: {value: '24', category: config}
+          FIRST_WEEK_REPAIR_ADMISSION_LIMIT: {value: '4', category: config}
           ENRICHMENT_TASKS_HANDLER_URL: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: reliability}
           ENRICHMENT_TASKS_OIDC_AUDIENCE: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: service_auth}
 
@@ -1905,6 +1954,8 @@ overlay:
           SYNC_LEGACY_COMPLETION_CONVERGENCE:
             value: 'true'
             category: rollout
+          # Notes wait 120 s (code floor) instead of 600 s after the last synced audio. Rollback: remove (default 600).
+          SYNC_PROCESSING_QUIET_SECONDS: {value: '120', category: rollout}
           SYNC_REPROCESS_SETTLE_SECONDS:
             value: '600'
             category: rollout
@@ -1944,6 +1995,19 @@ overlay:
         - REPEAT_WORK_REVISION_ENABLED
         - HOSTED_DIARIZATION_API_URL
         env:
+          TYPESENSE_HOST_PORT: {value: '443', category: rollout}
+          SYNC_LINEAGE_RESOLVE_ENABLED: {value: 'true', category: rollout}
+          SONIOX_ORDERED_FINALIZE: {value: 'false', category: rollout}
+          NOTES_SHORT_CLIP_FLOOR: {value: 'false', category: rollout}
+          LANGCHAIN_TRACING_V2: {value: 'false', category: rollout}
+          HTTP_GET_TIMEOUT: {value: '30', category: rollout}
+          HTTP_DEFAULT_TIMEOUT: {value: '600', category: rollout}
+          HOME_FEED_ENABLED: {value: 'false', category: rollout}
+          FIRST_SUMMARY_DEADLINE_SECONDS: {value: '120', category: rollout}
+          FAIR_USE_ENABLED: {value: 'true', category: rollout}
+          BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
+          BATCH_PIPELINE_PROVIDER_MERGE_MEMBERSHIP_ENABLED: {value: 'true', category: rollout}
+          BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH: {value: '1', category: rollout}
           # SCA-2918 locked-closure sizes: one value on every closure loader (activation manifest). The owner list
           # (CONVERSATIONS_V3_LOCKED_CLOSURE_OWNERS) is unbound here: nobody is admitted until its secret is bound.
           CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE: {value: '2048', category: config}
@@ -1953,11 +2017,10 @@ overlay:
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'off', category: ops_kill}
           CONVERSATIONS_V3_FAST_FINISH: {value: 'on', category: ops_kill}
           CONVERSATIONS_V3_FAST_FINISH_CHUNKED: {value: 'on', category: ops_kill}
-          # SCA-4434 canary: long (over 20 min) chunked fast finishes for 25% of owners, at most 2 h of
-          # their provider audio (retries, overlaps and language probe included) per UTC day across the
-          # fleet, in one shared Redis counter; long passes are refused when Redis cannot answer.
-          CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT: {value: '25', category: rollout}
-          CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS: {value: '7200', category: config}
+          # SCA-5555: widen long Finish on the record-admission carrier. The Redis reservation
+          # still fails closed; this daily cap is non-binding in normal traffic.
+          CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT: {value: '100', category: rollout}
+          CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS: {value: '1000000000', category: config}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
             value: 'off'
             category: rollout
@@ -1965,9 +2028,9 @@ overlay:
           # next UTC day). Rollback: 'false' in one config train (David 2026-11-18, support-packet decision 13).
           UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'true', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
-          # Margin-40 O1 inverse: full deploys must retain the admitted 200/10/class16 cadence.
+          # SCA-4928: preserve the serving Integration 200/20/class16 cadence.
           BATCH_PIPELINE_SERVING_SWEEP_PAGE_ROWS: {value: '200', category: rollout}
-          BATCH_PIPELINE_SERVING_TICK_SECONDS: {value: '10', category: rollout}
+          BATCH_PIPELINE_SERVING_TICK_SECONDS: {value: '20', category: rollout}
           BATCH_PIPELINE_PROJECTION_FOLLOWUP_SLOTS: {value: '4', category: rollout}
           BATCH_PROJECTION_FINISH_CLASSIFY_PAGE_LIMIT: {value: '16', category: rollout}
           # SCA-2283: retain the behavior of the serving pre-flag image until custody admission.
@@ -1983,24 +2046,19 @@ overlay:
           # because Cloud Run merges env (deleting the key would leave 'off'). Only the literal 'off' disables it.
           BATCH_PIPELINE_SERVING_PROJECTION_SWEEP: {value: 'true', category: ops_kill}
           # BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST (#25673 canary) is a private uid binding:
-          # it is omitted here so deploys keep the live value; set it on the service at deploy time.
+          # it is omitted here and carried by name (backend/deploy/ops/live_only.yaml), so omi-deployer
+          # copies the serving value. Change it through the fold-back path in runtime_env/README.md.
           # Silent read skipping on (SCA-1824 canary READBACK -13.5% reads); kill switch: set false.
           BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED: {value: 'true', category: ops_kill}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
+          # David 2026-11-28: lifecycle v2 serve ramp 1% -> 10% -> 100% by 12-12 (SCA-5312). Rollback: percent '0'.
+          LIFECYCLE_V2_MODE: {value: shadow, category: rollout}
+          LIFECYCLE_V2_MODE_SERVE_PERCENT: {value: '1', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
           PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED: {value: 'true', category: ops_kill}
           EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED: {value: 'true', category: ops_kill}
-          EPISODE_COMPOSER_CONTEXT_ENABLED: {value: 'true', category: ops_kill}
-          EPISODE_COMPOSER_DETAIL_ENABLED: {value: 'true', category: ops_kill}
-          EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED: {value: 'true', category: ops_kill}
-          EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED: {value: 'true', category: ops_kill}
           HOME_SETTLED_EMPTY_WIRE_ENABLED: {value: 'true', category: ops_kill}
-          EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED: {value: 'false', category: ops_kill}
-          # Episodes off in prod (product decision 2026-11-16). Rollback: remove or set on.
-          EPISODES_ENABLED: {value: 'off', category: ops_kill}
-          EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED: {value: 'true', category: ops_kill}
-          EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED: {value: 'true', category: ops_kill}
           CONVERSATION_NOTES_SCALED_DETAIL_ENABLED: {value: 'true', category: ops_kill}
           RECORD_FRESH_MERGE_ENABLED: {value: 'false', category: ops_kill}
           RECORD_NOTES_EAGER_ENABLED: {value: 'false', category: ops_kill}
@@ -2018,6 +2076,8 @@ overlay:
           HOME_TRANSCRIPTION_DEADLINE_SECONDS: {value: '7200', category: config}
           HOME_TRANSCRIPTION_QUEUE_HOLD_ENABLED: {value: 'true', category: ops_kill}
           SYNC_FUTURE_CAPTURE_CLAMP_ENABLED: {value: 'true', category: rollout}
+          # Notes wait 120 s (code floor) instead of 600 s after the last synced audio. Rollback: remove (default 600).
+          SYNC_PROCESSING_QUIET_SECONDS: {value: '120', category: rollout}
           RECORD_SEAL_REPAIR_FRESH_ENABLED: {value: 'true', category: ops_kill}
           RECORD_INTAKE_AGE_PRIORITY_ENABLED: {value: 'true', category: ops_kill}
           HOME_TRANSCRIPTION_MAX_AGE_SECONDS: {value: '86400', category: config}
@@ -2025,13 +2085,8 @@ overlay:
           # Off on backend-integration: this host has no HOSTED_DIARIZATION_API_URL (listed in forbidden_env),
           # so its batch final pass can only fall back. Keep the URL absent here or re-enable the pass.
           BATCH_FINAL_PASS_ENABLED: {value: 'false', category: ops_kill}
-          # Standing batch vendor route table (lead2 863cd6, David 49b7e4/065da8): compact JSON of
-          # backend/deploy/batch-pipeline/vendor_route_table.prod.json (soniox-unsupported-1127), pinned
-          # by tests/unit/test_batch_vendor_route_table_prod.py. Languages Parakeet cannot serve start on
-          # Soniox (Modulate failover, no Soniox cap; page omi-batch-soniox-daily-hours); fresh English
-          # overflows to Modulate past the GPU SLO; percent is the runtime ramp. Kill switches: BATCH_VENDOR_OVERFLOW_ENABLED /
-          # BATCH_VENDOR_ROUTING_ENABLED = false. Removing the line serves the builtin table.
-          BATCH_VENDOR_ROUTE_TABLE: {value: '{"schema_version":1,"table_version":"soniox-unsupported-1127","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}', category: rollout}
+          # SCA-4928: preserve the serving Integration route table until its vendor rollout is admitted.
+          BATCH_VENDOR_ROUTE_TABLE: {value: '{"schema_version":1,"table_version":"en-overflow-1116","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":1000.0,"monthly_budget_usd":null,"failover_only":true,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}', category: rollout}
           # RECENT English also overflows while its own GPU backlog is past the SLO (David 2026-11-16,
           # L4 stockout: ~35k RECENT ready, FRESH ~4). Modulate cap 3000 -> 5000 audio-h/day in the same
           # ruling. Rollback: 'fresh' (today's FRESH-only overflow).
@@ -2060,6 +2115,9 @@ overlay:
           ENRICHMENT_FIRST_WEEK_TASKS_QUEUE: {value: enrichment-first-week, category: reliability}
           FIRST_WEEK_SUMMARY_DEADLINE_HOURS: {value: '168', category: config}
           FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED: {value: 'false', category: ops_kill}
+          FIRST_WEEK_FORCED_CLOSE_ENABLED: {value: 'false', category: ops_kill}
+          FIRST_WEEK_CLOSE_RESERVE_HOURS: {value: '24', category: config}
+          FIRST_WEEK_REPAIR_ADMISSION_LIMIT: {value: '4', category: config}
           ENRICHMENT_TASKS_HANDLER_URL: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: reliability}
           ENRICHMENT_TASKS_OIDC_AUDIENCE: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run', category: service_auth}
           # Plan C8: provider-STT wakes (BYOK and non-Parakeet units) on the provider-stt queue, served by
@@ -2299,9 +2357,15 @@ overlay:
         - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_PERCENT
         - BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED
         env:
+          # Keep the pump's existing pins when Integration preserves its serving settings.
+          BATCH_PIPELINE_SERVING_TICK_SECONDS: {value: '10', category: rollout}
+          BATCH_VENDOR_ROUTE_TABLE: *soniox_unsupported_1127
           CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: ops_kill}
           # The pump derives from integration; keep its own fast finish at the code default (cohort).
           CONVERSATIONS_V3_FAST_FINISH: {value: 'cohort', category: ops_kill}
+          # Retain the pump's pre-widening values independently of Integration.
+          CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT: {value: '25', category: rollout}
+          CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS: {value: '7200', category: config}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
             value: 'off'
             category: rollout

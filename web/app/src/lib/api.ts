@@ -2384,25 +2384,93 @@ export async function deleteMcpApiKey(keyId: string): Promise<void> {
 // Data Export & Knowledge Graph
 // ============================================================================
 
-/**
- * Export all user data as a downloadable JSON blob (streamed from backend).
- */
+const EXPORT_ROUTE = '/v1/users/export';
+// Match the backend's final bytes, including the closing brace.
+const EXPORT_COMPLETION_SUFFIX = new TextEncoder().encode(
+  ',\n  "export_complete": true\n}\n',
+);
+
+const EXPORT_ERROR_MESSAGES = {
+  timeout: 'Data export timed out. Please try again.',
+  incomplete: 'The data export was interrupted. Please try again.',
+  failed: 'Failed to export data. Please try again.',
+} as const;
+
+export class DataExportError extends Error {
+  constructor(
+    public readonly reason: keyof typeof EXPORT_ERROR_MESSAGES,
+    public readonly status?: number,
+  ) {
+    super(EXPORT_ERROR_MESSAGES[reason]);
+    this.name = 'DataExportError';
+  }
+}
+
+function hasExportCompletionSuffix(chunks: readonly Uint8Array[]): boolean {
+  let remaining = EXPORT_COMPLETION_SUFFIX.length;
+  for (let i = chunks.length - 1; i >= 0 && remaining > 0; i--) {
+    const chunk = chunks[i];
+    for (let j = chunk.length - 1; j >= 0 && remaining > 0; j--) {
+      if (chunk[j] !== EXPORT_COMPLETION_SUFFIX[--remaining]) return false;
+    }
+  }
+  return remaining === 0;
+}
+
+/** Read the streamed export and build the download only after a complete response. */
 export async function exportAllData(): Promise<Blob> {
-  const token = await getIdToken();
-  if (!token) {
-    throw new Error('Not authenticated');
+  let status: number | undefined;
+  try {
+    const token = await getIdToken();
+    if (!token) throw new DataExportError('failed');
+
+    const response = await fetch(`${API_BASE_URL}${EXPORT_ROUTE}?stream=true`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    status = response.status;
+    if (status !== 200) {
+      void response.body?.cancel().catch(() => {});
+      throw new DataExportError(
+        status === 504 || status === 408 ? 'timeout' : 'failed',
+        status,
+      );
+    }
+    if (!response.body) throw new DataExportError('incomplete', status);
+
+    const reader = response.body.getReader();
+    const chunks: Uint8Array<ArrayBuffer>[] = [];
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value.length > 0) chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    if (!hasExportCompletionSuffix(chunks))
+      throw new DataExportError('incomplete', status);
+    return new Blob(chunks, {
+      type: response.headers.get('content-type') || 'application/json',
+    });
+  } catch (error) {
+    const failure =
+      error instanceof DataExportError
+        ? error
+        : new DataExportError(
+            error instanceof Error && error.name === 'TimeoutError'
+              ? 'timeout'
+              : status === 200
+              ? 'incomplete'
+              : 'failed',
+            status,
+          );
+    console.error(
+      `GET ${EXPORT_ROUTE} status=${status ?? 'unavailable'} export=${failure.reason}`,
+    );
+    throw failure;
   }
-  const response = await fetch(`${API_BASE_URL}/v1/users/export`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!response.ok) {
-    throw new Error(`Export failed: ${response.status} ${response.statusText}`);
-  }
-  const blob = await response.blob();
-  if (blob.size === 0) {
-    throw new Error('Export failed: server returned an empty file');
-  }
-  return blob;
 }
 
 /**

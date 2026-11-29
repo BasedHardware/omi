@@ -5,6 +5,9 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
+import 'package:omi/widgets/top_bar_glass.dart';
+import 'package:omi/widgets/footer_glass.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
@@ -259,6 +262,10 @@ class _LiveCapture extends CaptureProvider {
 
   /// Taps on End: the pendant double-tap's action, without draining a real capture.
   int endCalls = 0;
+  int pauseCalls = 0;
+
+  @override
+  Future<void> pauseCapture() async => pauseCalls++;
   String? endedLiveId;
 
   int finishCalls = 0;
@@ -1620,6 +1627,219 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.descendant(of: title, matching: find.text('Launch checklist')), findsOneWidget);
+      await _dispose(tester, home);
+    });
+  });
+
+  testWidgets(
+      'experimental design: before the server lists the conversation, the live page has the title and the Live tag, no tabs',
+      (tester) async {
+    ExperimentalDesign.debugOverride = true;
+    addTearDown(() => ExperimentalDesign.debugOverride = null);
+    await withClock(Clock.fixed(_now), () async {
+      final home = await _pumpHome(tester, v3: true);
+      home.liveOpen = false;
+      await home.conversationsV3.refresh();
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byType(V3LivePlaceholderRow));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byKey(const Key('live_conversation_shell')), findsOneWidget);
+      expect(find.byType(ConversationDetailPage), findsNothing);
+      final title = find.byKey(const Key('live_page_v3_title'));
+      expect(find.descendant(of: title, matching: find.text('Listening')), findsOneWidget);
+      // No tabs until the server has the conversation (no summary before that); the Live tag
+      // under the title; no jump-to-latest button.
+      expect(find.byKey(const Key('conversation_tab_summary')), findsNothing);
+      expect(find.byKey(const Key('conversation_tab_transcript')), findsNothing);
+      final tag = find.byKey(const Key('live_conversation_shell_live_tag'));
+      expect(find.descendant(of: tag, matching: find.textContaining('Live')), findsOneWidget);
+      expect(tester.getTopLeft(tag).dy, greaterThan(tester.getBottomLeft(title).dy));
+      // Pause on glass at the start, a flat red End at the end.
+      final pause = find.byKey(const Key('capture_pause_button'));
+      expect(tester.getSize(pause), const Size(56, 56));
+      expect(find.descendant(of: pause, matching: find.byType(BackdropFilter)), findsOneWidget);
+      expect(tester.getRect(pause).right, lessThan(tester.getRect(finishButton).left));
+      expect(find.bySemanticsLabel('End Conversation'), findsOneWidget);
+      // Ask Omi already in its place between them, dimmed and without a tap, until the server has
+      // the conversation.
+      final ask = find.byKey(const Key('live_shell_ask_omi'));
+      expect(tester.getRect(ask).left, greaterThan(tester.getRect(pause).right));
+      expect(tester.getRect(ask).right, lessThan(tester.getRect(finishButton).left));
+      expect(tester.widget<FooterGlassSurface>(ask).onTap, isNull);
+      expect(tester.widget<Text>(find.descendant(of: ask, matching: find.text('Ask Omi'))).style?.color,
+          OmiColors.textTertiary);
+      // Star and the menu already in the top bar, faded and without a tap, for the same reason.
+      final star = find.byKey(const Key('live_shell_star'));
+      final more = find.byKey(const Key('live_shell_more'));
+      expect(tester.widget<OmiIconButton>(star).onPressed, isNull);
+      expect(tester.widget<OmiIconButton>(more).onPressed, isNull);
+      expect(tester.getRect(star).right, lessThanOrEqualTo(tester.getRect(more).left));
+      final actions = find.byKey(const Key('live_shell_actions'));
+      expect(tester.widget<TopBarGlass>(actions).dimmed, isTrue);
+      // No press bubble while they cannot be used.
+      for (final item in tester.widgetList<GlassPressItem>(
+        find.descendant(of: actions, matching: find.byType(GlassPressItem)),
+      )) {
+        expect(item.enabled, isFalse);
+      }
+      expect(
+          tester
+              .widget<FooterGlassSurface>(find.descendant(of: actions, matching: find.byType(FooterGlassSurface)))
+              .dimmed,
+          isTrue);
+      await tester.tap(pause);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(home.capture.pauseCalls, 1);
+      await tester.tap(finishButton);
+      await settleDetailTab(tester);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(home.capture.finishCalls, 1);
+      expect(find.byType(LiveEpisodePage), findsNothing);
+      await _dispose(tester, home);
+    });
+  });
+
+  testWidgets('experimental design: the live page becomes the conversation page when the server lists it',
+      (tester) async {
+    ExperimentalDesign.debugOverride = true;
+    addTearDown(() => ExperimentalDesign.debugOverride = null);
+    await withClock(Clock.fixed(_now), () async {
+      final home = await _pumpHome(tester, v3: true);
+      home.liveOpen = false;
+      home.publishManualEnds();
+      await home.conversationsV3.refresh();
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byType(V3LivePlaceholderRow));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byKey(const Key('live_conversation_shell')), findsOneWidget);
+      final route = ModalRoute.of(tester.element(find.byType(LiveEpisodePage)));
+
+      // The page's own re-read finds the conversation: same route, now its conversation page.
+      home.liveOpen = true;
+      await tester.pump(const Duration(seconds: 15));
+      // Every frame of the change is a whole page. The conversation page is first built under the
+      // Listening layout, which stays on screen until that page has laid itself out, and then fades
+      // away over it while Ask Omi and the top bar's buttons fade from its unusable look to usable.
+      final ask = find.byKey(const ValueKey('detail_ask_omi'));
+      final shell = find.byKey(const Key('live_conversation_shell'));
+      double shellOpacity() => tester
+          .widget<AnimatedOpacity>(find.ancestor(of: shell, matching: find.byType(AnimatedOpacity)).first)
+          .opacity;
+      bool askDimmed() =>
+          tester.widget<FooterGlassSurface>(find.descendant(of: ask, matching: find.byType(FooterGlassSurface))).dimmed;
+      var covered = 0;
+      for (var frame = 0; frame < 12 && shellOpacity() == 1; frame++) {
+        if (find.byType(ConversationDetailPage).evaluate().isNotEmpty) {
+          covered++;
+          expect(askDimmed(), isTrue);
+        }
+        await tester.pump();
+      }
+      expect(covered, greaterThanOrEqualTo(3), reason: 'the conversation page lays out before it shows');
+      // The fade starts over a whole conversation page.
+      expect(shell, findsOneWidget);
+      expect(shellOpacity(), 0);
+      expect(ask, findsOneWidget, reason: 'no frame without the footer');
+      expect(find.byKey(const Key('conversation_star')), findsOneWidget, reason: 'no frame without the top bar');
+      expect(find.text('Press and hold a line to name who\'s speaking.'), findsOneWidget,
+          reason: 'no frame without the transcript');
+      expect(askDimmed(), isFalse);
+      expect(tester.widget<TopBarGlass>(find.byType(TopBarGlass).first).dimmed, isFalse);
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(shell, findsOneWidget, reason: 'still fading');
+      await tester.pump(LiveEpisodePageState.shellFade);
+      await tester.pump();
+      expect(shell, findsNothing);
+      // The tabs came in with the page, under the fade, and stand at their full height.
+      final tabs = find.byKey(const Key('conversation_tab_transcript'));
+      expect(tabs, findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(
+          tester.getSize(find.ancestor(of: tabs, matching: find.byType(SizeTransition)).first).height, greaterThan(30));
+      expect(find.byKey(const Key('live_conversation_shell')), findsNothing);
+      expect(find.byType(ConversationDetailPage), findsOneWidget);
+      expect(ModalRoute.of(tester.element(find.byType(ConversationDetailPage))), same(route));
+      expect(find.byKey(const Key('live_conversation_end')), findsOneWidget);
+      expect(find.byKey(const ValueKey('detail_ask_omi')), findsOneWidget);
+      // The top bar's surfaces, the title and the footer share the page's 16pt side margins.
+      final width = tester.getSize(find.byType(ConversationDetailPage)).width;
+      final bars = find.byType(TopBarGlass);
+      expect(bars, findsNWidgets(2));
+      expect(tester.getRect(bars.first).left, 16);
+      expect(tester.getRect(bars.last).right, width - 16);
+      expect(tester.getRect(find.byKey(const Key('live_conversation_end'))).right, width - 16);
+
+      // It stays that conversation's page when the server stops listing it as in progress.
+      home.liveOpen = false;
+      await home.conversationsV3.refresh();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(ConversationDetailPage), findsOneWidget);
+      expect(find.byKey(const Key('live_conversation_shell')), findsNothing);
+      await _dispose(tester, home);
+    });
+  });
+
+  testWidgets('experimental design: the live page opens as the conversation page when the server already lists it',
+      (tester) async {
+    ExperimentalDesign.debugOverride = true;
+    addTearDown(() => ExperimentalDesign.debugOverride = null);
+    await withClock(Clock.fixed(_now), () async {
+      final home = await _pumpHome(tester, v3: true);
+      final context = tester.element(find.byType(ConversationsPage));
+      unawaited(Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const LiveEpisodePage())));
+      await tester.pump();
+      expect(find.byKey(const Key('live_conversation_shell')), findsNothing, reason: 'no frame of the other layout');
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(ConversationDetailPage), findsOneWidget);
+      expect(find.byKey(const Key('live_page_v3_title')), findsNothing);
+      await _dispose(tester, home);
+    });
+  });
+
+  testWidgets('experimental design: End is a frosted button that fits a 320pt bar and ends the capture',
+      (tester) async {
+    ExperimentalDesign.debugOverride = true;
+    addTearDown(() => ExperimentalDesign.debugOverride = null);
+    await withClock(Clock.fixed(_now), () async {
+      final home = await _pumpHome(tester, v3: true, size: const Size(320, 640));
+      home.publishManualEnds();
+      await tester.tap(find.text('Launch checklist'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(tester.takeException(), isNull, reason: 'no overflow in the bar');
+      final end = find.byKey(const Key('live_conversation_end'));
+      expect(find.descendant(of: end, matching: find.byType(FooterGlassSurface)), findsNothing, reason: 'flat red');
+      expect(tester.widget<Text>(find.descendant(of: end, matching: find.text('End'))).style!.color, Colors.white);
+      expect(find.bySemanticsLabel('End Conversation'), findsOneWidget, reason: 'full name for a screen reader');
+      // Pause at the start, Ask Omi between, End at the end.
+      final pause = find.byKey(const Key('live_conversation_pause'));
+      final ask = find.byKey(const ValueKey('detail_ask_omi'));
+      expect(tester.getSize(pause), const Size(56, 56));
+      expect(find.bySemanticsLabel('Pause'), findsOneWidget);
+      expect(tester.getRect(pause).right, lessThan(tester.getRect(ask).left));
+      expect(tester.getRect(ask).right, lessThan(tester.getRect(end).left));
+      expect(tester.getSize(ask).width, greaterThan(100), reason: 'Ask Omi keeps the middle');
+      // Pause and Ask Omi are the frosted white buttons, with nothing drawn under the row.
+      expect(find.descendant(of: pause, matching: find.byType(BackdropFilter)), findsOneWidget);
+      expect(find.descendant(of: ask, matching: find.byType(BackdropFilter)), findsOneWidget);
+      expect(find.byKey(const ValueKey('detail_live_tray')), findsNothing);
+      await tester.tap(pause);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(home.capture.pauseCalls, 1);
+      expect(tester.getSize(end).width, lessThanOrEqualTo(320 * 0.45 + 2));
+      expect(tester.getSize(end).height, 56);
+      // Filtered Home cannot show Processing, so a successful End stays on detail.
+      home.conversations.showStarredOnly = true;
+      await tester.tap(end);
+      expect(home.capture.endCalls, 1);
+      await tester.pump(const Duration(milliseconds: 500));
       await _dispose(tester, home);
     });
   });

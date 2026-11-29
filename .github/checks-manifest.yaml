@@ -92,7 +92,7 @@ checks:
     reason: "2026-10-18 policy-window incident: obligations admitted at first-summary percent zero were graded under another revision's policy; fail reads of snapshot-owned batch keys outside the immutable resolver; keep live switches behind their helper and warn on unowned E1b worker/process keys"
   - id: record-token-lease-promql
     command: ["bash", "scripts/dev-harness/run-python.sh", "backend/scripts/check_record_token_lease_promql.py"]
-    triggers: ["backend/charts/monitoring/**", "backend/tests/promql/record_token_lease.py", "backend/scripts/check_record_token_lease_promql.py", ".github/checks-manifest.yaml"]
+    triggers: ["backend/charts/monitoring/**", "backend/tests/promql/record_token_lease.py", "backend/tests/promql/batch_privacy_dead_letter.py", "backend/scripts/check_record_token_lease_promql.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     platforms: ["linux", "macos"]
     reason: "#25018 pre-review: prove the actual lease backlog warning across CronJob replacement, invalid clocks and release gaps with real PromQL instead of uncaught manual-only backtests"
@@ -108,7 +108,7 @@ checks:
     reason: "#24477 and #25309: exempt only the five API generator outputs; other Swift files retain complete immutable source evidence, and Nik or David must approve current-head UI changes"
   - id: ui-evidence
     command: ["python3", ".github/scripts/check_ui_evidence.py", "--changed-files", "{changed_files}", "--base", "{target_base}", "--head", "{head}", "--pr-body-file", "{pr_body_file}"]
-    triggers: ["app/lib/**/*.dart", "desktop/macos/Desktop/Sources/**/*.swift", "desktop/windows/src/**/*.ts", "desktop/windows/src/**/*.tsx", "web/frontend/src/**", "web/admin/app/**", ".github/scripts/check_ui_evidence.py", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py"]
+    triggers: ["app/lib/**/*.dart", "desktop/macos/Desktop/Sources/**/*.swift", "desktop/windows/src/**/*.ts", "desktop/windows/src/**/*.tsx", "desktop/windows/src/renderer/**", "web/frontend/src/**", "web/admin/app/**", ".github/scripts/check_ui_evidence.py", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py"]
     lanes: ["local", "ci"]
     requires_pr_body: true
     reason: "UI changes require a tracked screenshot reference or an explicit UI-Evidence: none declaration; added screenshots must follow the shared UI evidence filename and manifest contract"
@@ -1029,6 +1029,11 @@ checks:
     triggers: [".github/scripts/measure_ci_budget.py", ".github/scripts/test_measure_ci_budget.py", ".github/workflows/ci-budget-audit.yml"]
     lanes: ["local", "ci"]
     reason: "weekly audit must skip unused jobs, detect over-budget p50, and update one tracking issue"
+  - id: backend-unit-scope-contract
+    command: ["python3", ".github/actions/ci-tier/test_backend_unit_scope.py"]
+    triggers: [".github/actions/ci-tier/backend_unit_scope.py", ".github/actions/ci-tier/test_backend_unit_scope.py", ".github/workflows/backend-unit-tests.yml", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "the Backend unit suite check reports on every pull request so it can be required; out of scope is decided from the workflow's own push paths and any doubt runs the suite"
   - id: backend-unit-plan-contract
     command: ["python3", ".github/actions/ci-tier/test_plan_backend_unit_selection.py"]
     triggers: [".github/actions/ci-tier/plan_backend_unit_selection.sh", ".github/actions/ci-tier/test_plan_backend_unit_selection.py", ".github/workflows/backend-unit-tests.yml", ".github/checks-manifest.yaml"]

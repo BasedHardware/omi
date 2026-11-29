@@ -39,6 +39,7 @@ import 'package:omi/services/live_preview/live_preview_engine.dart';
 import 'package:omi/services/live_preview/live_preview_notes.dart';
 import 'package:omi/services/live_preview/live_preview_telemetry.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/widgets/transcript.dart';
 import 'package:omi/utils/enums.dart';
@@ -811,6 +812,23 @@ void main() {
         }
       });
     }
+
+    testWidgets('Home v3 placeholder keeps its words while the pendant reconnects, under live_words_cascade ($theme)',
+        (tester) async {
+      android = onAndroid;
+      ReliabilityExperiments.overrideForTesting({'live_words_cascade', 'vendor_recognizer_on_opened_app'});
+      addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+      final (preview, _) = await tester.runAsync(() => previewIn(_State.streaming)) ?? (null, null);
+      final capture = captureFor(_State.streaming, preview, source: 'omi', verified: false);
+      addTearDown(capture.dispose);
+      await shoot(tester, name('home-placeholder-preview-connecting', light),
+          light: light, home: placeholderRow(), capture: capture);
+
+      // The title says the link is being verified; the words heard so far stay under it.
+      expect(find.text(en.captureConnecting), findsOneWidget);
+      final subtitle = tester.widget<Text>(find.byKey(const Key('v3_live_placeholder_preview')));
+      expect(subtitle.data, contains('overnight run looks clean'));
+    });
 
     testWidgets('Continues pill keeps its compact visual inside the larger hit area ($theme)', (tester) async {
       android = onAndroid;
