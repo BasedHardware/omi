@@ -2713,9 +2713,13 @@ void main() {
     expect(fresh.every((w) => w.filePath != 'old_disk.bin'), isTrue);
   });
 
-  for (final autoSync in [true, false]) {
-    test('a transport-sent pendant shutdown tail respects automatic sync ($autoSync)', () async {
-      SharedPreferencesUtil().autoSyncOfflineRecordings = autoSync;
+  for (final (label, autoSync) in [('allowed', true), ('off', false), ('unknown', false)]) {
+    test('a transport-sent pendant shutdown tail respects automatic sync ($label)', () async {
+      if (label == 'unknown') {
+        await (await SharedPreferences.getInstance()).setString('customSttConfig', '{malformed');
+      } else {
+        SharedPreferencesUtil().autoSyncOfflineRecordings = autoSync;
+      }
       final legacyHold = Wal(
         timerStart: 1900000000,
         codec: BleAudioCodec.opus,

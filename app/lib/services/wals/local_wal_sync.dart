@@ -1337,11 +1337,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     }
     // A socket send does not confirm custody. For ordinary pendant capture,
     // use the existing pending queue and let a server receipt settle the copy.
-    final automatic = _isPendantFrame(first) &&
-        !phoneOnly &&
-        !LocalSttCustody.keepsPhoneAudio &&
-        preferences.autoSyncOfflineRecordings &&
-        !preferences.useCustomStt;
+    final automatic = _isPendantFrame(first) && !phoneOnly;
     return (status: WalStatus.miss, held: !automatic);
   }
 
@@ -1472,6 +1468,20 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       final wal = wals[i];
 
       if (wal.storage == WalStorage.mem) {
+        if (wal.status == WalStatus.miss &&
+            !wal.holdForUser &&
+            !wal.onDeviceOnly &&
+            wal.totalFrames > 0 &&
+            wal.syncedFrameOffset == wal.totalFrames) {
+          // Ordinary live tails use the same raw consent checks as recovered
+          // audio. Malformed settings must not turn into automatic permission.
+          try {
+            wal.holdForUser = _cloudUploadNeedsHold(await SharedPreferences.getInstance());
+          } catch (_) {
+            wal.holdForUser = true;
+          }
+          if (!_isCurrent(generation)) return;
+        }
         // A policy edge may share a partially filled chunk with previously sent
         // frames. Conservatively retain the whole chunk; never upload its local tail.
         // Custody was latched when these frames were captured.
@@ -1579,7 +1589,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         _liveProofPendingWalIds.remove(_durableKey(wal));
       }
       if (_isCurrent(generation) &&
-          durableWals.any((wal) => wal.syncedFrameOffset == wal.totalFrames && isAutoUploadEligible(wal))) {
+          durableWals.any(
+              (wal) => wal.totalFrames > 0 && wal.syncedFrameOffset == wal.totalFrames && isAutoUploadEligible(wal))) {
         unawaited(RecordingTransferCoordinator.instance.wake(WakeTrigger.periodic));
       }
     }
