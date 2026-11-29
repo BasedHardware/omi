@@ -13,6 +13,8 @@ import asyncio
 import io
 import json
 import sys
+import threading
+import time
 import wave
 from pathlib import Path
 
@@ -279,6 +281,75 @@ def test_transcribe_while_loading_is_503() -> None:
         assert (await client.post("/v1/transcribe", data=form)).status == 503
 
     _run(_app(loaded=False), scenario)
+
+
+class HeldWords(FakeWords):
+    """FakeWords whose decode does not return until the test releases it: a model busy with a backlog."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.release = threading.Event()
+        self.entered = threading.Event()
+
+    def transcribe_batch(self, samples):
+        self.entered.set()
+        assert self.release.wait(10)
+        return super().transcribe_batch(samples)
+
+
+def test_stream_answers_keepalive_pings_while_the_model_is_busy() -> None:
+    # The backend's websockets client pings every 20 s and drops the socket after 20 s without a
+    # pong (1006): the reader must keep answering while an utterance waits for the model.
+    words = HeldWords()
+    transcriber = service.Transcriber(words)
+
+    async def scenario(client) -> None:
+        ws = await client.ws_connect("/v3/stream", autoping=False)
+        assert json.loads((await ws.receive()).data) == {"type": "ready"}
+        await ws.send_bytes(pcm16(audio(("speech", 2.0), ("silence", 1.0))))
+        assert await asyncio.to_thread(words.entered.wait, 5)
+        await ws.ping(b"alive")
+        pong = await ws.receive(timeout=2)
+        assert pong.type == WSMsgType.PONG and pong.data == b"alive"
+        words.release.set()
+        segment = await ws.receive(timeout=5)
+        assert json.loads(segment.data)["text"] == "w0 w1"
+        await ws.close()
+
+    try:
+        _run(service.build_app(lambda: transcriber, energy_vad), scenario)
+    finally:
+        words.release.set()
+
+
+def test_a_waiting_live_utterance_takes_the_model_before_a_waiting_file_utterance() -> None:
+    lock = service.ModelLock()
+    order: list[str] = []
+    held, release = threading.Event(), threading.Event()
+
+    def backlog_file() -> None:
+        with lock.hold(live=False):
+            held.set()
+            assert release.wait(5)
+
+    def waiter(name: str, live: bool) -> None:
+        with lock.hold(live=live):
+            order.append(name)
+
+    first = threading.Thread(target=backlog_file)
+    first.start()
+    assert held.wait(5)
+    queued_file = threading.Thread(target=waiter, args=("file", False))
+    queued_file.start()
+    live = threading.Thread(target=waiter, args=("live", True))
+    live.start()
+    deadline = time.monotonic() + 5
+    while lock._live_waiting != 1 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    release.set()
+    for thread in (first, queued_file, live):
+        thread.join(5)
+    assert order == ["live", "file"]
 
 
 def test_decode_upload_downmixes_and_resamples_wav() -> None:

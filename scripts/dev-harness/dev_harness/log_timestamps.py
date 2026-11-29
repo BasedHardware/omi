@@ -52,3 +52,22 @@ def install() -> bool:
         if not isinstance(handler.formatter, _Stamped):
             handler.setFormatter(_Stamped(handler.formatter))
     return True
+
+
+def keep_request_lines() -> int:
+    """Turn uvicorn's request lines back on in a harness backend. Call after importing the app.
+
+    Production's entrypoint switches them off (``configure_logging(access_policy='platform')`` in
+    ``backend/main.py``) because its load balancer records every request. A local stack has no load
+    balancer, so ``backend.log`` had no record of any HTTP answer: an End refused with 429 looked the
+    same as one that never answered. Health-probe 200s stay hidden, as the backend's filter does
+    whenever request lines are on. Returns how many filters were switched.
+    """
+    from omi_logging import AccessFilter  # the backend's module; importable wherever the app is
+
+    switched = 0
+    for log_filter in logging.getLogger("uvicorn.access").filters:
+        if isinstance(log_filter, AccessFilter) and log_filter.off:
+            log_filter.off = False
+            switched += 1
+    return switched
