@@ -14,6 +14,10 @@ typedef ConversationPlaybackSeekHandler = Future<void> Function(double wallSecon
 /// speaker clip) can stop at its end.
 typedef ConversationPlaybackPauseHandler = Future<void> Function();
 
+/// Whether the player can start strictly at a wall-clock point: it falls inside
+/// a captured span of the audio the bar will play.
+typedef ConversationPlayablePoint = bool Function(double wallSeconds);
+
 /// A bounded stretch of the wall timeline played on its own: a speaker clip in
 /// the naming sheet. Playback pauses when the playhead reaches [end].
 @immutable
@@ -70,7 +74,9 @@ class ConversationPlaybackController extends ChangeNotifier {
   double? _readerWall;
   bool _playingLineAbove = false;
   bool _failed = false;
+  bool _clipFailed = false;
   ConversationPlaybackPauseHandler? _pauseHandler;
+  ConversationPlayablePoint? _playableAt;
 
   double? _pendingWall;
   bool _pendingStrict = false;
@@ -100,6 +106,19 @@ class ConversationPlaybackController extends ChangeNotifier {
   /// The player could not load or play (the bar shows why). A clip in the
   /// naming sheet, which covers the bar, says so too.
   bool get playbackFailed => _failed;
+
+  /// The last clip could not start: its line has no captured audio where the
+  /// player would play it. Only the clip failed; the bar is untouched.
+  bool get clipFailed => _clipFailed;
+
+  /// A player is mounted that can say which points are playable. False while the
+  /// bar is gone (the page drops it while the keyboard is up), when nothing could
+  /// start a clip.
+  bool get canPlay => _seekHandler != null && _playableAt != null;
+
+  /// A clip starting at [wallSeconds] can play: a player is mounted and the
+  /// point falls inside a captured span ([ConversationPlayablePoint]).
+  bool canPlayAt(double wallSeconds) => canPlay && _playableAt!(wallSeconds);
 
   /// "Back to Current" is offered only while audio plays and the reader has
   /// taken the scroll away from the playing line. Paused, a reader scroll moves
@@ -145,12 +164,31 @@ class ConversationPlaybackController extends ChangeNotifier {
     }
   }
 
-  void attachSeekHandler(ConversationPlaybackSeekHandler handler) {
+  /// The bar's seek handler and, for clips, its [playableAt] check. Attaching or
+  /// detaching changes [canPlay]; listeners hear about it once the current frame
+  /// is done, since the bar attaches in initState and detaches in dispose.
+  void attachSeekHandler(ConversationPlaybackSeekHandler handler, {ConversationPlayablePoint? playableAt}) {
     _seekHandler = handler;
+    _playableAt = playableAt;
+    _notifyAfterFrame();
   }
 
   void detachSeekHandler(ConversationPlaybackSeekHandler handler) {
-    if (identical(_seekHandler, handler)) _seekHandler = null;
+    if (!identical(_seekHandler, handler)) return;
+    _seekHandler = null;
+    _playableAt = null;
+    _notifyAfterFrame(clearClip: true);
+  }
+
+  /// Notifies (and clears the clip) after the current synchronous work: a
+  /// widget's initState or dispose runs while the tree is locked, and a listener
+  /// that rebuilds then would assert.
+  void _notifyAfterFrame({bool clearClip = false}) {
+    scheduleMicrotask(() {
+      if (_isDisposed) return;
+      if (clearClip && activeClip.value != null) activeClip.value = null;
+      notifyListeners();
+    });
   }
 
   void attachPauseHandler(ConversationPlaybackPauseHandler handler) {
@@ -165,18 +203,34 @@ class ConversationPlaybackController extends ChangeNotifier {
   void reportFailure(bool failed) {
     if (_isDisposed || _failed == failed) return;
     _failed = failed;
-    if (failed && activeClip.value != null) activeClip.value = null;
+    // A failure while a clip plays pauses it too, so nothing keeps playing
+    // behind the sheet.
+    if (failed) stopClip();
+    notifyListeners();
+  }
+
+  /// The bar could not map the active clip's start onto the audio. The clip
+  /// ends and says so in the sheet; the bar keeps no failure and no pending
+  /// point, so its own Play is unaffected.
+  void reportClipUnplayable() {
+    if (_isDisposed || activeClip.value == null) return;
+    activeClip.value = null;
+    _clipFailed = true;
+    clearPending();
     notifyListeners();
   }
 
   /// Plays [start, end) of the wall timeline and pauses at [end]: a speaker
   /// clip. Seeks strict, like a line tap, so a clip never jumps into a later
-  /// span. Tapping the playing clip again stops it ([stopClip]).
+  /// span. Tapping the playing clip again stops it ([stopClip]). Refused when
+  /// no mounted player can play [start] ([canPlayAt]): it would never start.
   void playClip(double start, double end) {
-    if (_isDisposed || end <= start) return;
-    seek(start, play: true, strict: true);
-    _clipEntered = false;
-    activeClip.value = PlaybackClip(start: start, end: end);
+    if (_isDisposed || end <= start || !canPlayAt(start)) return;
+    if (_clipFailed) {
+      _clipFailed = false;
+      notifyListeners();
+    }
+    _seek(start, play: true, strict: true, clip: PlaybackClip(start: start, end: end));
   }
 
   /// Stops the clip that is playing, if any, and pauses the player.
@@ -239,8 +293,13 @@ class ConversationPlaybackController extends ChangeNotifier {
     final changed = _isPlaying || _isLoaded;
     _isPlaying = false;
     _isLoaded = false;
-    if (activeClip.value != null) activeClip.value = null;
-    if (notify && changed) notifyListeners();
+    if (notify) {
+      if (activeClip.value != null) activeClip.value = null;
+      if (changed) notifyListeners();
+    } else if (activeClip.value != null) {
+      // Widget disposal: the clip's listeners must not rebuild inside it.
+      _notifyAfterFrame(clearClip: true);
+    }
   }
 
   /// A reader gesture owns the scroll: playback keeps going, following stops.
@@ -296,11 +355,16 @@ class ConversationPlaybackController extends ChangeNotifier {
   /// before the player exists. When the player is not loaded yet the intent is
   /// also recorded as pending so a later Play applies it; [play] forwards to
   /// the seek handler anyway, which initializes the player then seeks.
-  void seek(double wallSeconds, {bool play = false, bool strict = false}) {
+  void seek(double wallSeconds, {bool play = false, bool strict = false}) =>
+      _seek(wallSeconds, play: play, strict: strict, clip: null);
+
+  /// [clip] is the clip this seek starts, set before the seek handler runs so
+  /// the bar can tell a clip from a line tap; any other seek ends a clip.
+  void _seek(double wallSeconds, {required bool play, required bool strict, required PlaybackClip? clip}) {
     if (_isDisposed) return;
     _intentGeneration++;
-    // Any other seek replaces a clip that was playing (playClip sets its clip after this).
-    if (activeClip.value != null) activeClip.value = null;
+    _clipEntered = false;
+    if (activeClip.value != clip) activeClip.value = clip;
     _pausedWall = null;
     // Pending is kept on every explicit seek — a stale in-flight seek must
     // never drop the newest intent; the bar clears it only after applying it.

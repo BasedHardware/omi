@@ -25,20 +25,13 @@ double nextPlaybackSpeed(double current) {
 /// gap would snap forward to the span after it, and Back could leave the
 /// playhead where it was. The result is clamped to the start and end of the
 /// captured audio and returned on the wall timeline, which is what
-/// `ConversationPlaybackController.seek` takes.
-///
-/// Without a [mapper] (parts that cannot be placed in time) the skip runs on
-/// the wall clock, clamped to [0, wallEnd].
+/// `ConversationPlaybackController.seek` takes. The player offers no skips
+/// without a [mapper].
 double skipWallTarget({
   required double currentWall,
   required double deltaSeconds,
-  required AudioTimelineMapper? mapper,
-  required double wallEnd,
+  required AudioTimelineMapper mapper,
 }) {
-  if (mapper == null || mapper.isEmpty) {
-    final end = wallEnd > 0 ? wallEnd : 0.0;
-    return (currentWall + deltaSeconds).clamp(0.0, end).toDouble();
-  }
   final artifact = mapper.wallToArtifact(currentWall);
   final target = (artifact + deltaSeconds).clamp(0.0, mapper.capturedDuration).toDouble();
   return mapper.artifactToWall(target);

@@ -12,8 +12,8 @@ final _gapped = AudioTimelineMapper(const [
   ConversationAudioSpan(fileId: 'b', wallOffset: 360, artifactOffset: 60, len: 60),
 ]);
 
-double _skip(double from, double delta, {AudioTimelineMapper? mapper, double wallEnd = 420}) =>
-    skipWallTarget(currentWall: from, deltaSeconds: delta, mapper: mapper ?? _gapped, wallEnd: wallEnd);
+double _skip(double from, double delta, {AudioTimelineMapper? mapper}) =>
+    skipWallTarget(currentWall: from, deltaSeconds: delta, mapper: mapper ?? _gapped);
 
 void main() {
   group('playback speed', () {
@@ -82,13 +82,7 @@ void main() {
       final mapper = AudioTimelineMapper(const [
         ConversationAudioSpan(fileId: 'a', wallOffset: 12, artifactOffset: 0, len: 60),
       ]);
-      expect(_skip(20, -15, mapper: mapper, wallEnd: 72), 12);
-    });
-
-    test('without a mapper the skip runs on the wall clock, clamped to the wall end', () {
-      expect(skipWallTarget(currentWall: 10, deltaSeconds: -15, mapper: null, wallEnd: 90), 0);
-      expect(skipWallTarget(currentWall: 80, deltaSeconds: 15, mapper: null, wallEnd: 90), 90);
-      expect(skipWallTarget(currentWall: 40, deltaSeconds: 15, mapper: null, wallEnd: 90), 55);
+      expect(_skip(20, -15, mapper: mapper), 12);
     });
   });
 }

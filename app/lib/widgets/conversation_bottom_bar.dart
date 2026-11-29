@@ -51,7 +51,7 @@ const int _waveformBars = 36;
 /// same amount while it is expanded, so the last line stays clear of the bar.
 const double kDetailPlayerExpandedExtra = 44;
 
-/// [speed] as the player shows it: "1×", "1.25×", in the reader's number format (English digits
+/// [speed] as the player shows it: "1×", "1.5×", "2×", in the reader's number format (English digits
 /// for a locale intl has no number data for).
 String formatPlaybackSpeed(double speed, String locale) {
   final known = Intl.verifiedLocale(locale, NumberFormat.localeExists, onFailure: (_) => 'en');
@@ -214,7 +214,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     super.initState();
     _audioSourceSnapshot = _audioSourceFingerprint();
     _calculateTotalDuration();
-    widget.playbackController?.attachSeekHandler(_seekWallHandler);
+    widget.playbackController?.attachSeekHandler(_seekWallHandler, playableAt: _clipPlayableAt);
     widget.playbackController?.attachPauseHandler(_pauseHandler);
     // Provide the seek function to parent widget
     widget.onSeekFunctionReady?.call(seekToTranscriptSegment);
@@ -226,7 +226,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     if (widget.playbackController != oldWidget.playbackController) {
       oldWidget.playbackController?.detachSeekHandler(_seekWallHandler);
       oldWidget.playbackController?.detachPauseHandler(_pauseHandler);
-      widget.playbackController?.attachSeekHandler(_seekWallHandler);
+      widget.playbackController?.attachSeekHandler(_seekWallHandler, playableAt: _clipPlayableAt);
       widget.playbackController?.attachPauseHandler(_pauseHandler);
     }
     if (widget.conversation?.id != oldWidget.conversation?.id) {
@@ -359,6 +359,41 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     _trackStartOffsets = metadata.offsets;
     _totalDuration = metadata.total;
     _wallEndSeconds = metadata.wallEnd;
+    _metadataMapper = _expectedMapper(widget.conversation);
+  }
+
+  /// Before the audio loads: the wall↔audio map the player will most likely use, read from the
+  /// conversation alone — the dense artifact's spans, else the parts placed by their start times.
+  /// Null when the parts cannot be placed, as [ConversationPlaybackPlan.resolve] would find.
+  AudioTimelineMapper? _metadataMapper;
+
+  static AudioTimelineMapper? _expectedMapper(ServerConversation? conversation) {
+    if (conversation == null || !conversation.hasAudio()) return null;
+    final stamp = conversation.conversationAudio;
+    if (stamp != null && stamp.spans.isNotEmpty) return AudioTimelineMapper(stamp.spans);
+    final start = conversation.startedAt ?? conversation.createdAt;
+    final spans = <ConversationAudioSpan>[];
+    var offset = 0.0;
+    for (final file in ConversationPlaybackPlan.sortedFiles(conversation.audioFiles)) {
+      final startedAt = file.startedAt;
+      if (startedAt == null || file.duration <= 0) return null;
+      spans.add(ConversationAudioSpan(
+        fileId: file.id,
+        wallOffset: startedAt.difference(start).inMilliseconds / 1000,
+        artifactOffset: offset,
+        len: file.duration,
+      ));
+      offset += file.duration;
+    }
+    return spans.isEmpty ? null : AudioTimelineMapper(spans);
+  }
+
+  /// Whether a clip starting at [wallSeconds] can play: it maps strictly into captured audio, on
+  /// the loaded player's map, or on the expected one before loading. A loaded player with no map
+  /// plays no clips.
+  bool _clipPlayableAt(double wallSeconds) {
+    final mapper = _isAudioInitialized ? _timelineMapper : _metadataMapper;
+    return mapper != null && mapper.wallToArtifactStrict(wallSeconds) != null;
   }
 
   ({double wallEnd, Duration total, List<Duration> offsets}) _conversationMetadata(ServerConversation? conversation) {
@@ -428,13 +463,17 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     final intent = controller?.intentGeneration;
 
     final mapper = _timelineMapper;
-    if (mapper == null) {
-      _setFailure(_AudioFailure.unmappable);
-      return;
-    }
-    final artifact = strict ? mapper.wallToArtifactStrict(wallSeconds) : mapper.wallToArtifact(wallSeconds);
+    final artifact = mapper == null
+        ? null
+        : (strict ? mapper.wallToArtifactStrict(wallSeconds) : mapper.wallToArtifact(wallSeconds));
     if (artifact == null) {
-      _setFailure(_AudioFailure.unmappable);
+      // A speaker clip that cannot start ends on its own; it never puts the whole player into
+      // Audio Unavailable (clips are offered only where they map, so this is a race with loading).
+      if (controller?.activeClip.value != null) {
+        controller!.reportClipUnplayable();
+      } else {
+        _setFailure(_AudioFailure.unmappable);
+      }
       return;
     }
     if (_failure == _AudioFailure.unmappable) {
@@ -564,23 +603,38 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     await player.pause();
   }
 
-  /// Applies and remembers a playback speed. The playhead and transcript follow read positions,
-  /// not elapsed time, so they stay right at any speed.
-  void _setSpeed(double speed) {
+  /// Applies a playback speed and remembers it once the player has taken it. If the player refuses,
+  /// the label goes back to the speed that is actually playing and nothing is stored. The playhead
+  /// and transcript follow read positions, not elapsed time, so they stay right at any speed.
+  Future<void> _setSpeed(double speed) async {
     final next = normalizePlaybackSpeed(speed);
     if (next == _speed) return;
+    final previous = _speed;
     setState(() => _speed = next);
-    SharedPreferencesUtil().playbackSpeed = next;
     final player = _audioPlayer;
-    if (player != null) unawaited(_applySpeed(player));
+    if (player != null && !await _applySpeed(player, next)) {
+      if (mounted && _speed == next) setState(() => _speed = previous);
+      return;
+    }
+    SharedPreferencesUtil().playbackSpeed = next;
   }
 
-  Future<void> _applySpeed(AudioPlayer player) async {
+  /// True when the player took [speed].
+  Future<bool> _applySpeed(AudioPlayer player, double speed) async {
     try {
-      await player.setSpeed(_speed);
+      await player.setSpeed(speed);
+      return true;
     } catch (e) {
       Logger.debug('Audio speed change failed for ${widget.conversation?.id}: $e');
+      return false;
     }
+  }
+
+  /// A freshly loaded player starts at the remembered speed; if it refuses, the label says 1×.
+  Future<void> _applyRememberedSpeed(AudioPlayer player) async {
+    final speed = _speed;
+    if (await _applySpeed(player, speed)) return;
+    if (mounted && identical(player, _audioPlayer) && _speed == speed) setState(() => _speed = 1.0);
   }
 
   /// Skips [deltaSeconds] of heard audio from the playhead, through the controller's seek so the
@@ -588,15 +642,12 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
   void _skip(double deltaSeconds) {
     widget.onAudioInteraction?.call();
     final controller = widget.playbackController;
-    if (controller == null) return;
+    final mapper = _timelineMapper;
+    if (controller == null || mapper == null) return;
     OmiHaptics.light();
-    final target = skipWallTarget(
-      currentWall: controller.wallPosition.value,
-      deltaSeconds: deltaSeconds,
-      mapper: _timelineMapper,
-      wallEnd: _wallEndSeconds,
+    controller.seek(
+      skipWallTarget(currentWall: controller.wallPosition.value, deltaSeconds: deltaSeconds, mapper: mapper),
     );
-    controller.seek(target);
   }
 
   /// Polls for playable URLs inside the shared 90 s budget; each fetch and
@@ -733,7 +784,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     }
 
     _audioPlayer = player;
-    if (_speed != 1.0) unawaited(_applySpeed(player));
+    if (_speed != 1.0) unawaited(_applyRememberedSpeed(player));
     _singleArtifact = plan.singleUrl != null;
     _timelineMapper = plan.mapper;
     _trackStartOffsets = plan.partOffsets;
@@ -1280,7 +1331,8 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     );
   }
 
-  /// The expanded player's lower row: back 15 s, pause and forward 15 s in the middle, the speed
+  /// The expanded player's lower row: back 15 s, pause and forward 15 s in the middle (pause alone
+  /// when the audio has no wall map to skip on), the speed
   /// at the trailing edge. The two sides share what is left equally, so the three stay centred on
   /// any width; on a narrow phone the speed scales down rather than overflowing.
   Widget _buildTransportRow() {
@@ -1293,21 +1345,26 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
       key: const Key('detail_audio_transport'),
       children: [
         const Spacer(),
-        OmiIconButton(
-          key: const Key('detail_audio_skip_back'),
-          icon: const _SkipGlyph(forward: false),
-          label: l10n.playbackSkipBack('${kPlaybackSkipSeconds.toInt()}'),
-          onPressed: canSkip ? () => _skip(-kPlaybackSkipSeconds) : null,
-        ),
-        const SizedBox(width: OmiSpacing.xxs),
+        // Skips need the wall↔audio map; audio that cannot be placed in time plays without them.
+        if (canSkip) ...[
+          OmiIconButton(
+            key: const Key('detail_audio_skip_back'),
+            icon: const _SkipGlyph(forward: false),
+            label: l10n.playbackSkipBack('${kPlaybackSkipSeconds.toInt()}'),
+            onPressed: () => _skip(-kPlaybackSkipSeconds),
+          ),
+          const SizedBox(width: OmiSpacing.xxs),
+        ],
         _buildPlayPauseButton(),
-        const SizedBox(width: OmiSpacing.xxs),
-        OmiIconButton(
-          key: const Key('detail_audio_skip_forward'),
-          icon: const _SkipGlyph(forward: true),
-          label: l10n.playbackSkipForward('${kPlaybackSkipSeconds.toInt()}'),
-          onPressed: canSkip ? () => _skip(kPlaybackSkipSeconds) : null,
-        ),
+        if (canSkip) ...[
+          const SizedBox(width: OmiSpacing.xxs),
+          OmiIconButton(
+            key: const Key('detail_audio_skip_forward'),
+            icon: const _SkipGlyph(forward: true),
+            label: l10n.playbackSkipForward('${kPlaybackSkipSeconds.toInt()}'),
+            onPressed: () => _skip(kPlaybackSkipSeconds),
+          ),
+        ],
         Expanded(
           child: Align(
             alignment: AlignmentDirectional.centerEnd,
@@ -1340,7 +1397,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
   void _cycleSpeed() {
     widget.onAudioInteraction?.call();
     OmiHaptics.selection();
-    _setSpeed(nextPlaybackSpeed(_speed));
+    unawaited(_setSpeed(nextPlaybackSpeed(_speed)));
   }
 
   /// Play/pause: a 40 pt circle in the primary ink, labelled for screen readers.

@@ -42,16 +42,24 @@ class SpeakerVoiceSample {
   static const double minClipSeconds = 1.5;
 
   /// [lines] are one voice's lines. Clips are drawn only from lines in [playable] (the lines on
-  /// this conversation's player clock), when given: the longest lines, as they carry the most
-  /// voice, up to [maxClips], then put back in time order.
-  static SpeakerVoiceSample from(Iterable<TranscriptSegment> lines, {Set<String>? playable, int maxClips = 3}) {
+  /// this conversation's player clock) and whose start passes [playableAt] (captured audio there),
+  /// when given: the longest lines, as they carry the most voice, up to [maxClips], then put back
+  /// in time order.
+  static SpeakerVoiceSample from(
+    Iterable<TranscriptSegment> lines, {
+    Set<String>? playable,
+    bool Function(double wallSeconds)? playableAt,
+    int maxClips = 3,
+  }) {
     var talk = 0.0;
     final candidates = <TranscriptSegment>[];
     for (final line in lines) {
       final length = line.end - line.start;
       if (!length.isFinite || length <= 0) continue;
       talk += length;
-      if (playable == null || playable.contains(line.id)) candidates.add(line);
+      if ((playable == null || playable.contains(line.id)) && (playableAt == null || playableAt(line.start))) {
+        candidates.add(line);
+      }
     }
     final longEnough = candidates.where((line) => line.end - line.start >= minClipSeconds).toList();
     final pool = longEnough.isNotEmpty ? longEnough : candidates;
@@ -77,10 +85,18 @@ class SpeakerVoiceSample {
 
 /// "Talk time 4m 12s" and, when the conversation has a player, the speaker's clips: play one to
 /// hear the voice, tap again to stop. A clip pauses by itself at its end.
+///
+/// Clips are offered only where the player can start them ([ConversationPlaybackController.canPlayAt]):
+/// a line whose start has no captured audio is left out, and with no wall map there are none. While
+/// no player is mounted (the page drops it while the keyboard is up) the rows stay, disabled.
 class SpeakerVoiceSampleSection extends StatelessWidget {
-  const SpeakerVoiceSampleSection({super.key, required this.sample, this.playback});
+  const SpeakerVoiceSampleSection({super.key, required this.lines, this.playableIds, this.playback});
 
-  final SpeakerVoiceSample sample;
+  /// One voice's lines.
+  final Iterable<TranscriptSegment> lines;
+
+  /// Lines on [playback]'s clock; null treats every line as on it.
+  final Set<String>? playableIds;
 
   /// The detail page's player; null (a live capture, no audio) shows the talk time alone.
   final ConversationPlaybackController? playback;
@@ -89,47 +105,65 @@ class SpeakerVoiceSampleSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final playback = this.playback;
-    final clips = playback == null ? const <SpeakerClip>[] : sample.clips;
-    if (sample.talkSeconds <= 0 && clips.isEmpty) return const SizedBox.shrink();
+    final talk = SpeakerVoiceSample.from(lines, maxClips: 0).talkSeconds;
+    if (talk <= 0) return const SizedBox.shrink();
     return Column(
       key: const Key('speaker_voice_sample'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          l10n.speakerTalkTime(OmiDuration.compact(sample.talkSeconds.round(), l10n)),
+          l10n.speakerTalkTime(OmiDuration.compact(talk.round(), l10n)),
           key: const Key('speaker_talk_time'),
           style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
         ),
-        if (playback != null && clips.isNotEmpty) ...[
-          const SizedBox(height: OmiSpacing.xs),
+        if (playback != null)
           ListenableBuilder(
             listenable: Listenable.merge([playback, playback.activeClip]),
-            builder: (context, _) => Column(
-              children: [
-                for (final clip in clips) _ClipRow(clip: clip, playback: playback),
-                if (playback.playbackFailed)
-                  Padding(
-                    padding: const EdgeInsets.only(top: OmiSpacing.xxs),
-                    child: Text(
-                      l10n.playbackAudioLoadFailed,
-                      key: const Key('speaker_clip_failed'),
-                      style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
-                    ),
-                  ),
-              ],
-            ),
+            builder: (context, _) {
+              final canPlay = playback.canPlay;
+              // Unmounted, the player cannot say which starts map; keep the rows (disabled) so the
+              // sheet does not jump while a name is typed.
+              final clips = SpeakerVoiceSample.from(
+                lines,
+                playable: playableIds,
+                playableAt: canPlay ? playback.canPlayAt : null,
+              ).clips;
+              if (clips.isEmpty) return const SizedBox.shrink();
+              final failure = playback.playbackFailed
+                  ? l10n.playbackAudioLoadFailed
+                  : (playback.clipFailed ? l10n.playbackAudioUnavailable : null);
+              return Padding(
+                padding: const EdgeInsets.only(top: OmiSpacing.xs),
+                child: Column(
+                  children: [
+                    for (final clip in clips) _ClipRow(clip: clip, playback: playback, enabled: canPlay),
+                    if (failure != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: OmiSpacing.xxs),
+                        child: Text(
+                          failure,
+                          key: const Key('speaker_clip_failed'),
+                          style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
           ),
-        ],
       ],
     );
   }
 }
 
 class _ClipRow extends StatelessWidget {
-  const _ClipRow({required this.clip, required this.playback});
+  const _ClipRow({required this.clip, required this.playback, required this.enabled});
 
   final SpeakerClip clip;
   final ConversationPlaybackController playback;
+
+  /// A player is mounted that can start the clip.
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
@@ -137,7 +171,7 @@ class _ClipRow extends StatelessWidget {
     final active = playback.activeClip.value;
     final playing = active != null && active.start == clip.start && active.end == clip.end;
     // Started but the audio has not begun yet (first load, a seek in flight).
-    final starting = playing && !playback.isPlaying;
+    final starting = enabled && playing && !playback.isPlaying;
     final at = OmiDuration.offset(clip.start);
     return Padding(
       key: Key('speaker_clip_${clip.segmentId}'),
@@ -156,10 +190,12 @@ class _ClipRow extends StatelessWidget {
               icon: Icon(playing ? Icons.stop_rounded : Icons.play_arrow_rounded, size: 20),
               label: playing ? l10n.speakerClipStop : l10n.speakerClipPlay(at),
               fillColor: OmiColors.surface2,
-              onPressed: () {
-                OmiHaptics.light();
-                playing ? playback.stopClip() : playback.playClip(clip.start, clip.end);
-              },
+              onPressed: !enabled
+                  ? null
+                  : () {
+                      OmiHaptics.light();
+                      playing ? playback.stopClip() : playback.playClip(clip.start, clip.end);
+                    },
             ),
           const SizedBox(width: OmiSpacing.xs),
           Expanded(

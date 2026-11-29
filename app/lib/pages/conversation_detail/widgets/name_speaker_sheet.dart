@@ -235,7 +235,7 @@ class NameSpeakerBottomSheet extends StatefulWidget {
   State<NameSpeakerBottomSheet> createState() => _NameSpeakerBottomSheetState();
 }
 
-class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> {
+class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> with WidgetsBindingObserver {
   List<TranscriptSegment>? _recordingLines;
   List<TranscriptSegment> get _segments => _recordingLines ?? widget.segments;
 
@@ -368,6 +368,7 @@ class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _loadRecordingLines();
     });
@@ -427,8 +428,21 @@ class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> {
     });
   }
 
+  /// A clip's 8 s bound is enforced from the player's position reports in Dart
+  /// ([ConversationPlaybackController.playClip]); just_audio has no native end point that leaves
+  /// the conversation's playlist and wall mapping alone (`setClip` reloads the source as a single
+  /// clipped URI with clip-relative positions). Once the app leaves the screen those reports may
+  /// stop while the audio session keeps playing, so a clip would run on past its end. Stop it.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden || state == AppLifecycleState.paused) {
+      widget.clipPlayback?.stopClip();
+    }
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     // A clip still playing stops with the sheet.
     widget.clipPlayback?.stopClip();
     _controller.dispose();
@@ -460,7 +474,8 @@ class _NameSpeakerBottomSheetState extends State<NameSpeakerBottomSheet> {
                       _buildHeader(),
                       const SizedBox(height: OmiSpacing.sm),
                       SpeakerVoiceSampleSection(
-                        sample: SpeakerVoiceSample.from(_sameSpeakerLines, playable: widget.playableSegmentIds),
+                        lines: _sameSpeakerLines.toList(),
+                        playableIds: widget.playableSegmentIds,
                         playback: widget.clipPlayback,
                       ),
                       const SizedBox(height: 16),

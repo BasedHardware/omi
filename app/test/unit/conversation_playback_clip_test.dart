@@ -17,12 +17,19 @@ TranscriptSegment _line(String id, double start, double end) => TranscriptSegmen
 final _lines = [for (var i = 0; i < 10; i++) _line('s$i', i * 10.0, i * 10.0 + 8)];
 
 /// A controller with a recording seek and pause handler, already loaded like the bar leaves it.
+/// Captured audio covers wall 0–100 except a gap at 60–70, as the bar's map would say.
+bool _playable(double wall) => wall >= 0 && wall < 100 && !(wall >= 60 && wall < 70);
+
+Future<void> _seekRecorder(List<String> calls, double wall, {required bool play, required bool strict}) async =>
+    calls.add('seek:$wall:${play ? 'play' : 'hold'}:${strict ? 'strict' : 'snap'}');
+
 ({ConversationPlaybackController controller, List<String> calls}) _loaded() {
   final calls = <String>[];
   final controller = ConversationPlaybackController(segments: _lines);
-  controller.attachSeekHandler((wall, {required play, required strict}) async {
-    calls.add('seek:$wall:${play ? 'play' : 'hold'}:${strict ? 'strict' : 'snap'}');
-  });
+  controller.attachSeekHandler(
+    (wall, {required play, required strict}) => _seekRecorder(calls, wall, play: play, strict: strict),
+    playableAt: _playable,
+  );
   controller.attachPauseHandler(() async => calls.add('pause'));
   controller.reportPlayback(wallSeconds: 0, playing: false, loaded: true);
   return (controller: controller, calls: calls);
@@ -89,18 +96,76 @@ void main() {
       expect(controller.activeClip.value, isNull);
     });
 
-    test('a load failure ends the clip and is reported to listeners', () {
-      final (:controller, calls: _) = _loaded();
+    test('a playback failure during a clip pauses it, so nothing plays on behind the sheet', () {
+      final (:controller, :calls) = _loaded();
       addTearDown(controller.dispose);
       var notified = 0;
       controller.addListener(() => notified++);
       controller.playClip(40, 48);
+      controller.reportPlayback(wallSeconds: 40.2, playing: true, loaded: true);
+      calls.clear();
       controller.reportFailure(true);
+      expect(calls, ['pause']);
       expect(controller.playbackFailed, isTrue);
       expect(controller.activeClip.value, isNull);
       expect(notified, greaterThan(0));
       controller.reportFailure(false);
       expect(controller.playbackFailed, isFalse);
+    });
+
+    test('with no player mounted a clip is refused: nothing to start it, so no endless spinner', () async {
+      final controller = ConversationPlaybackController(segments: _lines);
+      addTearDown(controller.dispose);
+      expect(controller.canPlay, isFalse);
+      controller.playClip(20, 26);
+      expect(controller.activeClip.value, isNull);
+      expect(controller.hasPending, isFalse, reason: 'a refused clip leaves no read point behind');
+
+      // The bar mounts, then is dropped (the keyboard rose) with a clip playing.
+      final calls = <String>[];
+      Future<void> handler(double wall, {required bool play, required bool strict}) =>
+          _seekRecorder(calls, wall, play: play, strict: strict);
+      controller.attachSeekHandler(handler, playableAt: _playable);
+      expect(controller.canPlay, isTrue);
+      controller.playClip(20, 26);
+      expect(controller.activeClip.value, isNotNull);
+      await Future<void>.delayed(Duration.zero); // the attach's own notification
+      var notified = 0;
+      controller.addListener(() => notified++);
+      controller.detachSeekHandler(handler);
+      expect(controller.canPlay, isFalse);
+      expect(notified, 0, reason: 'detaching runs inside widget disposal: listeners hear after it');
+      await Future<void>.delayed(Duration.zero);
+      expect(notified, 1);
+      expect(controller.activeClip.value, isNull);
+      controller.playClip(30, 36);
+      expect(controller.activeClip.value, isNull);
+      expect(calls, ['seek:20.0:play:strict']);
+    });
+
+    test('a clip whose start has no captured audio is refused', () {
+      final (:controller, :calls) = _loaded();
+      addTearDown(controller.dispose);
+      expect(controller.canPlayAt(65), isFalse, reason: 'inside the gap');
+      expect(controller.canPlayAt(100), isFalse, reason: 'exactly on the last span end');
+      controller.playClip(65, 70);
+      controller.playClip(100, 105);
+      expect(controller.activeClip.value, isNull);
+      expect(calls, isEmpty);
+    });
+
+    test('a clip the bar cannot map ends on its own and leaves the player without a failure', () {
+      final (:controller, :calls) = _loaded();
+      addTearDown(controller.dispose);
+      controller.playClip(40, 48);
+      controller.reportClipUnplayable();
+      expect(controller.activeClip.value, isNull);
+      expect(controller.clipFailed, isTrue);
+      expect(controller.playbackFailed, isFalse, reason: 'the bar keeps no Audio Unavailable for a clip');
+      expect(controller.hasPending, isFalse, reason: 'the bar\'s next Play does not retry the unmappable point');
+      controller.playClip(20, 26);
+      expect(controller.clipFailed, isFalse, reason: 'a new clip starts clean');
+      expect(calls.last, 'seek:20.0:play:strict');
     });
   });
 

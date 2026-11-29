@@ -9,6 +9,7 @@ import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/conversation_detail/widgets/name_speaker_sheet.dart';
 import 'package:omi/providers/people_provider.dart';
+import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/audio/conversation_playback_controller.dart';
 
 TranscriptSegment _line(String id, double start, double end, {int speaker = 1}) => TranscriptSegment(
@@ -58,14 +59,18 @@ Future<void> _pumpSheet(
   await tester.pumpAndSettle();
 }
 
-({ConversationPlaybackController controller, List<String> calls}) _player() {
+({ConversationPlaybackController controller, List<String> calls, ConversationPlaybackSeekHandler handler}) _player({
+  bool Function(double wall)? playableAt,
+}) {
   final calls = <String>[];
   final controller = ConversationPlaybackController(segments: _segments);
-  controller.attachSeekHandler((wall, {required play, required strict}) async {
+  Future<void> handler(double wall, {required bool play, required bool strict}) async {
     calls.add('seek:$wall:${play ? 'play' : 'hold'}:${strict ? 'strict' : 'snap'}');
-  });
+  }
+
+  controller.attachSeekHandler(handler, playableAt: playableAt ?? (_) => true);
   controller.attachPauseHandler(() async => calls.add('pause'));
-  return (controller: controller, calls: calls);
+  return (controller: controller, calls: calls, handler: handler);
 }
 
 void main() {
@@ -82,7 +87,7 @@ void main() {
 
   testWidgets('with a player it lists the three longest lines as clips, in time order, with their lengths',
       (tester) async {
-    final (:controller, calls: _) = _player();
+    final (:controller, calls: _, handler: _) = _player();
     addTearDown(controller.dispose);
     await _pumpSheet(tester, playback: controller);
 
@@ -102,7 +107,7 @@ void main() {
   });
 
   testWidgets('play seeks strict and plays; the clip pauses at its end; Stop stops it', (tester) async {
-    final (:controller, :calls) = _player();
+    final (:controller, :calls, handler: _) = _player();
     addTearDown(controller.dispose);
     controller.reportPlayback(wallSeconds: 0, playing: false, loaded: true);
     await _pumpSheet(tester, playback: controller);
@@ -132,7 +137,7 @@ void main() {
   });
 
   testWidgets('a clip that cannot load says so in the sheet', (tester) async {
-    final (:controller, calls: _) = _player();
+    final (:controller, calls: _, handler: _) = _player();
     addTearDown(controller.dispose);
     await _pumpSheet(tester, playback: controller);
     await tester.tap(find.bySemanticsLabel('Play clip at 0:30'));
@@ -144,7 +149,7 @@ void main() {
   });
 
   testWidgets('closing the sheet stops a clip that is playing', (tester) async {
-    final (:controller, :calls) = _player();
+    final (:controller, :calls, handler: _) = _player();
     addTearDown(controller.dispose);
     await _pumpSheet(tester, playback: controller);
     await tester.tap(find.bySemanticsLabel('Play clip at 0:00'));
@@ -158,11 +163,92 @@ void main() {
   });
 
   testWidgets('lines off this conversation\'s clock are not offered as clips', (tester) async {
-    final (:controller, calls: _) = _player();
+    final (:controller, calls: _, handler: _) = _player();
     addTearDown(controller.dispose);
     await _pumpSheet(tester, playback: controller, playable: {'c'});
     expect(find.byKey(const Key('speaker_clip_c')), findsOneWidget);
     expect(find.byKey(const Key('speaker_clip_b')), findsNothing);
     expect(find.text('Talk time 23s'), findsOneWidget);
+  });
+
+  testWidgets('a line whose start has no captured audio is not offered as a clip', (tester) async {
+    // Line b starts at 0:30, inside a gap in the captured audio.
+    final (:controller, calls: _, handler: _) = _player(playableAt: (wall) => wall < 20 || wall >= 50);
+    addTearDown(controller.dispose);
+    await _pumpSheet(tester, playback: controller);
+    expect(find.byKey(const Key('speaker_clip_b')), findsNothing);
+    expect(find.byKey(const Key('speaker_clip_a')), findsOneWidget);
+    expect(find.byKey(const Key('speaker_clip_c')), findsOneWidget);
+  });
+
+  testWidgets('audio that cannot be placed in time offers no clips, only the talk time', (tester) async {
+    final (:controller, calls: _, handler: _) = _player(playableAt: (_) => false);
+    addTearDown(controller.dispose);
+    await _pumpSheet(tester, playback: controller);
+    expect(find.text('Talk time 23s'), findsOneWidget);
+    expect(find.byKey(const Key('speaker_clip_a')), findsNothing);
+    expect(find.byKey(const Key('speaker_clip_b')), findsNothing);
+  });
+
+  testWidgets('while the player is unmounted (keyboard up) the clips are disabled, not spinning', (tester) async {
+    final (:controller, :calls, :handler) = _player();
+    addTearDown(controller.dispose);
+    await _pumpSheet(tester, playback: controller);
+    await tester.tap(find.bySemanticsLabel('Play clip at 0:30'));
+    await tester.pump();
+    expect(controller.activeClip.value, isNotNull);
+
+    controller.detachSeekHandler(handler);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(controller.activeClip.value, isNull);
+    final button = tester.widget<OmiIconButton>(find.byKey(const Key('speaker_clip_play_b')));
+    expect(button.onPressed, isNull, reason: 'shown disabled until the player is back');
+    expect(find.byType(OmiSpinner), findsNothing);
+
+    calls.clear();
+    await tester.tap(find.byKey(const Key('speaker_clip_play_b')));
+    await tester.pump();
+    expect(calls, isEmpty);
+
+    controller.attachSeekHandler(handler, playableAt: (_) => true);
+    // The bar remounting notifies after its frame; the rows rebuild on the next.
+    await tester.pump();
+    await tester.pump();
+    expect(tester.widget<OmiIconButton>(find.byKey(const Key('speaker_clip_play_b'))).onPressed, isNotNull);
+  });
+
+  testWidgets('a clip the player cannot map says so in the sheet, without failing the player', (tester) async {
+    final (:controller, calls: _, handler: _) = _player();
+    addTearDown(controller.dispose);
+    await _pumpSheet(tester, playback: controller);
+    await tester.tap(find.bySemanticsLabel('Play clip at 0:30'));
+    await tester.pump();
+    controller.reportClipUnplayable();
+    await tester.pump();
+    expect(find.text('Audio Unavailable'), findsOneWidget);
+    expect(controller.playbackFailed, isFalse);
+    expect(find.bySemanticsLabel('Play clip at 0:30'), findsOneWidget);
+  });
+
+  testWidgets('leaving the app stops a clip, since its end is enforced from Dart', (tester) async {
+    final (:controller, :calls, handler: _) = _player();
+    addTearDown(controller.dispose);
+    addTearDown(() => tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+    controller.reportPlayback(wallSeconds: 0, playing: false, loaded: true);
+    await _pumpSheet(tester, playback: controller);
+    await tester.tap(find.bySemanticsLabel('Play clip at 0:30'));
+    await tester.pump();
+    controller.reportPlayback(wallSeconds: 30.2, playing: true, loaded: true);
+    await tester.pump();
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(controller.activeClip.value, isNotNull, reason: 'a passing system overlay is not leaving');
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    expect(calls.last, 'pause');
+    expect(controller.activeClip.value, isNull);
   });
 }

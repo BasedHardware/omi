@@ -36,13 +36,22 @@ TranscriptSegment _segment(String id, double start, double end) => TranscriptSeg
       translations: [],
     );
 
-ServerConversation _conversation(String id, List<TranscriptSegment> segments) => ServerConversation(
+/// [placed] false gives the audio file no start time: its parts cannot be placed on the wall clock.
+ServerConversation _conversation(String id, List<TranscriptSegment> segments, {bool placed = true}) =>
+    ServerConversation(
       id: id,
       createdAt: _start,
       startedAt: _start,
       structured: Structured('A call', ''),
       audioFiles: [
-        AudioFile(id: 'a', uid: 'u', conversationId: id, chunkTimestamps: const [], duration: 420, startedAt: _start),
+        AudioFile(
+          id: 'a',
+          uid: 'u',
+          conversationId: id,
+          chunkTimestamps: const [],
+          duration: 420,
+          startedAt: placed ? _start : null,
+        ),
       ],
       transcriptSegments: segments,
     );
@@ -77,6 +86,7 @@ class _FakeAudioDevice {
   MockStreamHandlerEventSink? events;
   MockStreamHandlerEventSink? data;
   bool playing = false;
+  bool failSpeed = false;
   double positionSec = 0;
 
   void emit({bool? playing, double? positionSec, bool reportPlaying = true}) {
@@ -125,6 +135,7 @@ void _fakeAudioPlatform(WidgetTester tester, _FakeAudioDevice fake) {
           fake.emit(playing: false);
           return <String, dynamic>{};
         case 'setSpeed':
+          if (fake.failSpeed) throw PlatformException(code: 'speed_failed');
           fake.calls.add('speed:${args?['speed']}');
           return <String, dynamic>{};
         default:
@@ -154,6 +165,7 @@ Future<ConversationPlaybackController> _pumpDetail(
   WidgetTester tester,
   ServerConversation conversation, {
   required List<ConversationAudioSpan> spans,
+  ApiResult<AudioUrlsResponse>? urls,
   required _FakeAudioDevice fake,
 }) async {
   _fakeAudioPlatform(tester, fake);
@@ -203,7 +215,7 @@ Future<ConversationPlaybackController> _pumpDetail(
                 onTabSelected: (_) {},
                 onStopPressed: () {},
                 conversation: conversation,
-                fetchAudioUrls: (_) async => _dense(spans),
+                fetchAudioUrls: (_) async => urls ?? _dense(spans),
                 playbackController: controller,
               ),
             ],
@@ -514,6 +526,75 @@ void main() {
       final pill = find.byKey(const Key('detail_audio_back_to_current'));
       expect(pill, findsOneWidget);
       expect(find.descendant(of: pill, matching: find.byIcon(Icons.arrow_downward_rounded)), findsOneWidget);
+      await _remove(tester);
+    });
+  });
+
+  group('review fixes', () {
+    testWidgets('a speed the player refuses leaves the label and the stored speed as they were', (tester) async {
+      final fake = _FakeAudioDevice();
+      await _pumpDetail(tester, _conversation('c8', _lines), spans: _oneSpan, fake: fake);
+      await _play(tester, fake);
+      await tester.pumpAndSettle();
+      fake.failSpeed = true;
+      await tester.tap(find.byKey(const Key('detail_audio_speed')));
+      await _flush(tester);
+      expect(find.text('1\u00d7'), findsOneWidget, reason: 'the label says what is actually playing');
+      expect(SharedPreferencesUtil().playbackSpeed, 1.0, reason: 'a refused speed is not remembered');
+
+      fake.failSpeed = false;
+      await tester.tap(find.byKey(const Key('detail_audio_speed')));
+      await _flush(tester);
+      expect(find.text('1.5\u00d7'), findsOneWidget);
+      expect(SharedPreferencesUtil().playbackSpeed, 1.5);
+      await _remove(tester);
+    });
+
+    testWidgets('audio with no wall map plays with pause alone: no skip buttons', (tester) async {
+      final fake = _FakeAudioDevice();
+      await _pumpDetail(
+        tester,
+        _conversation('c9', _lines, placed: false),
+        spans: _oneSpan,
+        fake: fake,
+        urls: ApiSuccess(AudioUrlsResponse(files: [
+          AudioFileUrlInfo(
+            id: 'a',
+            status: 'cached',
+            signedUrl: 'https://audio.test/a.mp3',
+            contentType: 'audio/mpeg',
+            duration: 420,
+          ),
+        ])),
+      );
+      await _play(tester, fake);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('detail_audio_transport')), findsOneWidget);
+      expect(find.bySemanticsLabel('Pause'), findsOneWidget);
+      expect(find.byKey(const Key('detail_audio_skip_back')), findsNothing);
+      expect(find.byKey(const Key('detail_audio_skip_forward')), findsNothing);
+      await _remove(tester);
+    });
+
+    testWidgets('a clip the loaded audio cannot map ends on its own; the player keeps working', (tester) async {
+      final fake = _FakeAudioDevice();
+      // The file says wall 0–420 is captured; the loaded artifact has a gap from 60 to 360.
+      final controller = await _pumpDetail(tester, _conversation('c10', _lines), spans: _gapSpans, fake: fake);
+      expect(controller.canPlayAt(100), isTrue, reason: 'before loading, the file times say 1:40 has audio');
+
+      controller.playClip(100, 108);
+      await _flush(tester);
+      expect(controller.activeClip.value, isNull);
+      expect(controller.clipFailed, isTrue);
+      expect(controller.playbackFailed, isFalse);
+      expect(find.text('Audio Unavailable'), findsNothing, reason: 'a clip never fails the whole player');
+      expect(controller.canPlayAt(100), isFalse, reason: 'loaded, the real map knows 1:40 is in the gap');
+      expect(controller.canPlayAt(20), isTrue);
+
+      fake.calls.clear();
+      await tester.tap(find.bySemanticsLabel('Play'));
+      await _flush(tester);
+      expect(fake.calls, contains('play'), reason: 'Play still plays');
       await _remove(tester);
     });
   });
