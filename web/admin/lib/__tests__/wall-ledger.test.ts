@@ -334,6 +334,25 @@ describe("ledger → TV groups", () => {
     expect(Array.from(ledgerAllInByDay(l).keys())).toEqual([days(4)[3]]);
   });
 
+  it("gaps a complete day with no spend rows even when the view reports zero cost", () => {
+    const [d] = days(1);
+    const l: LedgerHistory = {
+      lines: [],
+      margin: [marginDay(d, { variableUsd: 0, allInUsd: 0 })],
+    };
+    expect(ledgerCostFrame(l, 1)).toEqual([
+      expect.objectContaining({
+        gap: "no spend_daily rows",
+        total: null,
+        revenuePerDay: 1000,
+      }),
+    ]);
+    expect(ledgerAllInByDay(l).size).toBe(0);
+    expect(ledgerVariableMargin(l, { days: 1, targetPct: 50 }).source).toBe(
+      "No usable ledger day"
+    );
+  });
+
   it("gaps a day whose stack does not add up to margin_daily's totals", () => {
     const [d] = days(1);
     // All-in short by 5¢: lines and totals from different runs.

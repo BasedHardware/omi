@@ -140,14 +140,16 @@ export interface LedgerDayState {
 
 /** Why a ledger day is not usable, or null when it is. ONE rule for every
  * ledger consumer (the cost chart, All-in/day, Cost / user, Margin by plan and
- * the Variable margin tile, review r2): current basis AND complete AND the
- * stack reconciles with margin_daily within $0.01 AND a 7-day margin exists. */
+ * the Variable margin tile): current basis, complete, spend rows that
+ * reconcile with margin_daily within $0.01, and a 7-day
+ * margin exists. */
 export function ledgerDayGap(
   margin: LedgerMarginDay | null,
   lines: LedgerLine[]
 ): string | null {
   if (!margin && !lines.length) return "no ledger rows";
   if (!margin) return "no margin_daily row";
+  if (!lines.length) return "no spend_daily rows";
   const versions = new Set(
     [
       ...(margin.basisVersion ?? "none").split(","),
