@@ -11,7 +11,7 @@ from secrets import randbelow
 import ssl
 import time
 
-from aiohttp import ClientError, ClientSession, ClientTimeout, ClientWSTimeout, TraceConfig, WSMsgType, web
+from aiohttp import ClientError, ClientSession, ClientTimeout, TraceConfig, WSMsgType, web
 from prometheus_client import CONTENT_TYPE_LATEST, REGISTRY, CollectorRegistry, Counter, Gauge, generate_latest
 from yarl import URL
 
@@ -212,7 +212,6 @@ class Gateway:
                     endpoint,
                     autoclose=False,
                     max_msg_size=LISTEN_MAX_MESSAGE_BYTES,
-                    timeout=ClientWSTimeout(ws_close=3),
                 )
             except (ClientError, asyncio.TimeoutError):
                 if admission:
