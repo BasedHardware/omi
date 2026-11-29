@@ -1439,7 +1439,6 @@
     "storeAudioOnPhone": "Keep audio on phone",
     "on": "เปิด",
     "storeAudioDescription": "Recent conversations play instantly from your phone. Omi keeps the last 7 days, up to 2 GB, and always keeps audio that hasn't uploaded yet. Choose Always to keep everything.",
-    "enableLocalStorage": "เปิดใช้งานที่เก็บข้อมูลในเครื่อง",
     "cloudStorageEnabled": "เปิดใช้งานที่เก็บข้อมูลบนคลาวด์แล้ว",
     "cloudStorageDisabled": "ปิดใช้งานที่เก็บข้อมูลบนคลาวด์แล้ว",
     "enableCloudStorage": "เปิดใช้งานที่เก็บข้อมูลบนคลาวด์",
@@ -4794,5 +4793,13 @@
     "localAudioKeepRecent": "Last 7 days",
     "localAudioKeepAlways": "Always",
     "localAudioKeepRecentSubtitle": "Recent conversations play instantly. Up to 2 GB.",
-    "localAudioKeepAlwaysSubtitle": "Every recording stays on this phone."
+    "localAudioKeepAlwaysSubtitle": "Every recording stays on this phone.",
+    "syncCardNoNewRecordings": "No new recordings to sync",
+    "deviceAlsoCatchingUp": "catching up from your Omi",
+    "localAudioKeepDays": "{days} days",
+    "localAudioKeepUntilDeleted": "Until you delete it",
+    "localAudioKeepCurrentSubtitle": "Your current setting. Choose one below to change it.",
+    "localAudioKeepRecentConfirmTitle": "Keep only the last 7 days?",
+    "localAudioKeepRecentConfirmMessage": "Audio older than 7 days will be removed from this phone. Your conversations stay, and any audio Omi keeps in the cloud stays there.",
+    "localAudioKeepRecentConfirmAction": "Remove older audio"
 }

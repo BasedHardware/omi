@@ -76,6 +76,8 @@ class DeviceStatsRow extends StatelessWidget {
             label: l10n.deviceNotUploading,
             value: OmiDuration.compact(_minutes(pipeline.phoneSeconds), l10n),
             caption: l10n.deviceSafeOnPhone,
+            // The pendant transfer still runs; the failure never hides it, nor it the failure.
+            secondCaption: pipeline.transferring ? l10n.deviceAlsoCatchingUp : null,
             onTap: onOpenCatchUp,
           ),
         AudioPipelineState.waitingForInternet => _StatTile(

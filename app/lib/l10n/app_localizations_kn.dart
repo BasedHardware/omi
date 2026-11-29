@@ -4714,9 +4714,6 @@ class AppLocalizationsKn extends AppLocalizations {
       'Recent conversations play instantly from your phone. Omi keeps the last 7 days, up to 2 GB, and always keeps audio that hasn\'t uploaded yet. Choose Always to keep everything.';
 
   @override
-  String get enableLocalStorage => 'ಸ್ಥಳೀಯ ಭಾಂಡಾರ ಸಕ್ರಿಯ ಮಾಡಿ';
-
-  @override
   String get cloudStorageEnabled => 'ಕ್ಲೌಡ್ ಭಾಂಡಾರ ಸಕ್ರಿಯ';
 
   @override
@@ -16000,4 +15997,31 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get localAudioKeepAlwaysSubtitle => 'Every recording stays on this phone.';
+
+  @override
+  String get syncCardNoNewRecordings => 'No new recordings to sync';
+
+  @override
+  String get deviceAlsoCatchingUp => 'catching up from your Omi';
+
+  @override
+  String localAudioKeepDays(int days) {
+    return '$days days';
+  }
+
+  @override
+  String get localAudioKeepUntilDeleted => 'Until you delete it';
+
+  @override
+  String get localAudioKeepCurrentSubtitle => 'Your current setting. Choose one below to change it.';
+
+  @override
+  String get localAudioKeepRecentConfirmTitle => 'Keep only the last 7 days?';
+
+  @override
+  String get localAudioKeepRecentConfirmMessage =>
+      'Audio older than 7 days will be removed from this phone. Your conversations stay, and any audio Omi keeps in the cloud stays there.';
+
+  @override
+  String get localAudioKeepRecentConfirmAction => 'Remove older audio';
 }

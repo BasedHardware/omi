@@ -5594,10 +5594,6 @@
     "@storeAudioDescription": {
         "description": "Footer under the two 'Keep audio on phone' choices, explaining what each keeps."
     },
-    "enableLocalStorage": "Enable Local Storage",
-    "@enableLocalStorage": {
-        "description": "enableLocalStorage label"
-    },
     "cloudStorageEnabled": "Cloud storage enabled",
     "@cloudStorageEnabled": {
         "description": "cloudStorageEnabled label"
@@ -19529,5 +19525,42 @@
     "localAudioKeepAlwaysSubtitle": "Every recording stays on this phone.",
     "@localAudioKeepAlwaysSubtitle": {
         "description": "Subtitle under the 'Always' choice for keeping audio on the phone."
+    },
+    "syncCardNoNewRecordings": "No new recordings to sync",
+    "@syncCardNoNewRecordings": {
+        "description": "Offline Sync status card title when the only recordings left on the phone are backup copies of conversations that are already saved: calm, with no claim that everything has uploaded."
+    },
+    "deviceAlsoCatchingUp": "catching up from your Omi",
+    "@deviceAlsoCatchingUp": {
+        "description": "Device page stat tile second caption, after 'Not uploading · {duration} · safe on this phone': audio is also moving from the Omi pendant to the phone right now."
+    },
+    "localAudioKeepDays": "{days} days",
+    "@localAudioKeepDays": {
+        "description": "'Keep audio on phone' row value and current-setting label for an older install that removes synced audio after a number of days. {days} is a whole number like 30.",
+        "placeholders": {
+            "days": {
+                "type": "int"
+            }
+        }
+    },
+    "localAudioKeepUntilDeleted": "Until you delete it",
+    "@localAudioKeepUntilDeleted": {
+        "description": "'Keep audio on phone' row value and current-setting label for an older install that keeps synced audio on the phone until the user deletes it."
+    },
+    "localAudioKeepCurrentSubtitle": "Your current setting. Choose one below to change it.",
+    "@localAudioKeepCurrentSubtitle": {
+        "description": "Subtitle under the read-only current-setting row on the 'Keep audio on phone' page, above the two choices."
+    },
+    "localAudioKeepRecentConfirmTitle": "Keep only the last 7 days?",
+    "@localAudioKeepRecentConfirmTitle": {
+        "description": "Confirmation dialog title before switching 'Keep audio on phone' to 'Last 7 days', which removes older audio from the phone."
+    },
+    "localAudioKeepRecentConfirmMessage": "Audio older than 7 days will be removed from this phone. Your conversations stay, and any audio Omi keeps in the cloud stays there.",
+    "@localAudioKeepRecentConfirmMessage": {
+        "description": "Confirmation dialog message before switching to 'Last 7 days': older audio leaves the phone; conversations and cloud copies are kept."
+    },
+    "localAudioKeepRecentConfirmAction": "Remove older audio",
+    "@localAudioKeepRecentConfirmAction": {
+        "description": "Destructive confirm button in the 'Keep only the last 7 days?' dialog."
     }
 }

@@ -58,6 +58,31 @@ class _FailingSyncProvider extends InertSyncProvider {
   List<Wal> walsForDisplayFilter(WalDisplayFilter filter) => _wals;
 }
 
+/// Only backup copies of saved conversations are left on the phone.
+class _CopiesOnlySyncProvider extends InertSyncProvider {
+  _CopiesOnlySyncProvider() {
+    final now = DateTime.now();
+    _wals = [
+      Wal(
+          timerStart: DateTime(now.year, now.month, now.day, 6).millisecondsSinceEpoch ~/ 1000,
+          codec: BleAudioCodec.opus,
+          seconds: 6 * 3600,
+          status: WalStatus.miss,
+          storage: WalStorage.disk,
+          device: 'pendant',
+          conversationId: 'c1'),
+    ];
+  }
+
+  late final List<Wal> _wals;
+  @override
+  List<Wal> get allWals => _wals;
+  @override
+  List<Wal> get displaySortedWals => _wals;
+  @override
+  List<Wal> walsForDisplayFilter(WalDisplayFilter filter) => _wals;
+}
+
 class _HistorySyncProvider extends InertSyncProvider {
   _HistorySyncProvider() {
     final now = DateTime.now();
@@ -302,6 +327,34 @@ final conversationsScenarios = <AuditScenario>[
       expect(find.text("Uploads aren't going through"), findsOneWidget);
       expect(find.textContaining('Being checked'), findsNothing);
       await a.shot('Open Offline Sync while uploads fail');
+    },
+  ),
+  AuditScenario(
+    id: 'conversations-offline-sync-copies-only',
+    title: 'Offline Sync with only backup copies left',
+    page: 'lib/pages/conversations/auto_sync_page.dart (AutoSyncPage)',
+    state: 'Nothing new to upload; 6 h of backup copies of saved conversations are still on the phone',
+    run: (a) async {
+      await a.pump(const AutoSyncPage(),
+          providers: [ChangeNotifierProvider<SyncProvider>(create: (_) => _CopiesOnlySyncProvider())]);
+      expect(find.text('No new recordings to sync'), findsOneWidget);
+      expect(find.text('All recordings synced'), findsNothing);
+      await a.shot('Calm, with no completion claim');
+    },
+  ),
+  AuditScenario(
+    id: 'conversations-keep-audio-legacy',
+    title: 'Keep audio on phone on an upgraded install',
+    page: 'lib/pages/conversations/local_storage_page.dart (LocalStoragePage)',
+    state: 'Upgraded install still on Auto-Remove after 30 days; then Last 7 days is tapped',
+    prefs: const {'autoRemoveSyncedCopies': true, 'autoRemoveSyncedCopiesDays': 30},
+    run: (a) async {
+      await a.pump(const LocalStoragePage(), scaffold: false);
+      expect(find.byKey(const Key('keep_audio_current')), findsOneWidget);
+      await a.shot('The current 30-day setting, read-only, above the two choices');
+      await a.tap(find.byKey(const Key('keep_audio_recent')));
+      expect(find.text('Keep only the last 7 days?'), findsOneWidget);
+      await a.shot('Choosing Last 7 days asks first', step: 'confirm');
     },
   ),
   AuditScenario(

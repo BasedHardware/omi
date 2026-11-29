@@ -538,8 +538,9 @@ class _SyncPageState extends State<SyncPage> {
       titleColor = Colors.orangeAccent;
     } else if (readyToSync > 0 && pending.where((w) => w.status == WalStatus.miss).every(walIsConversationCopy)) {
       // Only backup copies of conversations the server already has: nothing is on its way
-      // (ruling David 2026-11-29). The sync details sheet still lists them.
-      title = l.syncCardAllBackedUp;
+      // (ruling David 2026-11-29), but they have not uploaded, so no completion claim either. The
+      // sync details sheet still lists them.
+      title = l.syncCardNoNewRecordings;
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : Colors.grey.shade400;
     } else if (readyToSync > 0 && pipeline.state == AudioPipelineState.notUploading) {
       // A server or account error, named as one; Sync stays available for a deliberate retry.

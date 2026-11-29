@@ -273,6 +273,41 @@ final conversationDetailScenarios = <AuditScenario>[
     },
   ),
   AuditScenario(
+    id: 'conversation-detail-local-audio-missing',
+    title: 'Transcript player when audio only this phone had is partly gone',
+    page: 'lib/widgets/conversation_bottom_bar.dart (ConversationBottomBar)',
+    state: 'A conversation transcribed on the phone (no server audio) whose recording file was deleted',
+    run: (a) async {
+      final startedAt = DateTime(2026, 11, 28, 9);
+      final conversation = ServerConversation(
+        id: 'audit-local-missing',
+        createdAt: startedAt,
+        startedAt: startedAt,
+        finishedAt: startedAt.add(const Duration(minutes: 2)),
+        status: ConversationStatus.completed,
+        structured: Structured('Standup notes', 'Shipping the player first.', emoji: '\u{1F4DD}', category: 'work'),
+        transcriptSegments: [
+          TranscriptSegment(
+            id: '0',
+            text: 'Let us ship the local player first.',
+            speaker: 'SPEAKER_1',
+            isUser: false,
+            personId: null,
+            start: 1,
+            end: 50,
+            translations: [],
+          ),
+        ],
+      );
+      final previous = LocalPlayback.find;
+      LocalPlayback.find = (_) async => LocalConversationAudio.partialMissingFile;
+      addTearDown(() => LocalPlayback.find = previous);
+      await _pumpDetail(a, conversation, tab: _transcriptTab);
+      expect(find.text('Audio Unavailable'), findsOneWidget);
+      await a.shot('Open the transcript: the player says the audio is unavailable', step: 'transcript');
+    },
+  ),
+  AuditScenario(
     id: 'conversation-detail-summary',
     title: 'Conversation summary, top bar and overflow menu',
     page: _page,

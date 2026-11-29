@@ -313,6 +313,15 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('a pendant transfer never hides failing uploads, and the failure never hides the transfer',
+      (tester) async {
+    await pump(tester,
+        _Sync(wals: [_wal(minutes: 60), _phone(minutes: 20)..timerStart += 7200], state: _transferring, failing: true));
+    expect(find.descendant(of: notUploading, matching: find.text('safe on this phone')), findsOneWidget);
+    expect(find.descendant(of: notUploading, matching: find.text('catching up from your Omi')), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('backup copies of saved conversations never count on the device page', (tester) async {
     await pump(tester, _Sync(wals: [_phone(minutes: 900, conversationId: 'conv-1')]));
     expect(find.text('Catching up'), findsNothing);

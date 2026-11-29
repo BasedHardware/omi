@@ -108,7 +108,7 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xxs),
                 child: Text(
-                  pipeline.isCatchingUp
+                  pipeline.transferring
                       ? l.onTheWayMovingFromOmi
                       : online
                           ? l.onTheWayUploadsByItself
