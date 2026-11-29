@@ -3070,8 +3070,6 @@ def update_conversation(
 
 
 _VISIBILITY_PATCH_ATTEMPTS = 3
-# Fields whose change can alter which Home index branch a row belongs to, or its bit.
-_HOME_INDEX_TRIGGER_FIELDS = (*home_visibility_index.FLAGS, 'created_at')
 
 
 class _VisibilityPatchRaced(Exception):
@@ -3104,8 +3102,12 @@ def _update_conversation_once(uid, conversation_id, doc_ref, update_data, *, rec
     )
     guard_match_score_size(prepared_data, doc_snapshot.to_dict(), getattr(doc_ref, 'path', None))
     # A created_at move can carry an unstamped row above an owner's Home index cutoff, so it
-    # restamps (from the fenced snapshot) like a change to either source flag.
-    changes_visibility = any(field in prepared_data for field in _HOME_INDEX_TRIGGER_FIELDS)
+    # restamps (from the fenced snapshot) like a change to either source flag. Callers that
+    # echo the stored created_at back keep the plain, unfenced write.
+    current = doc_snapshot.to_dict() or {}
+    changes_visibility = any(flag in prepared_data for flag in home_visibility_index.FLAGS) or (
+        'created_at' in prepared_data and prepared_data['created_at'] != current.get('created_at')
+    )
     if changes_visibility:
         home_visibility_index.stamp(prepared_data, doc_snapshot.to_dict())
     try:
