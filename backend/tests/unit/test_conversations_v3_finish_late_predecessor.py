@@ -22,9 +22,8 @@ ORIGIN = 'origin-1'
 
 @pytest.fixture(autouse=True)
 def _predecessor_hold(monkeypatch):
-    # This module covers the predecessor hold: the kill-switch path of CONVERSATIONS_V3_FINISH_OWN_HOLD_ONLY
-    # and CONVERSATIONS_V3_ABSORB_LATE_SPEECH. test_conversations_v3_late_speech_absorb covers the default.
-    monkeypatch.setenv('CONVERSATIONS_V3_FINISH_OWN_HOLD_ONLY', 'off')
+    # These contracts predate late speech absorption; they pin its kill-switch path.
+    # test_conversations_v3_late_speech_absorb covers the default.
     monkeypatch.setenv('CONVERSATIONS_V3_ABSORB_LATE_SPEECH', 'off')
 
 

@@ -169,13 +169,6 @@ def absorb_late_speech_enabled() -> bool:
     return default_on('CONVERSATIONS_V3_ABSORB_LATE_SPEECH')
 
 
-def finish_own_hold_only_enabled() -> bool:
-    """Default on. A Finish waits (bounded) only for its own recording's words; an earlier recording's late
-    batch transcript joins the finished card when it lands (``absorb_late_speech_enabled``). Off restores
-    the predecessor hold (``outline._held_cuts``), which delays the Finish card by up to ``FINISH_WAIT``."""
-    return default_on('CONVERSATIONS_V3_FINISH_OWN_HOLD_ONLY') and absorb_late_speech_enabled()
-
-
 def stretch_cohesion_enabled() -> bool:
     return os.getenv('CONVERSATIONS_V3_STRETCH_COHESION', 'on').strip().lower() not in {'off', 'false', '0', 'no'}
 
