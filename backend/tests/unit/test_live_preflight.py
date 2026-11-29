@@ -343,9 +343,54 @@ class LivePreflightTest(unittest.TestCase):
         self.assertEqual(self.check('typo')[1], 'key_unread')
         self.assertTrue(all(c[0] == 'git' for c in self.calls))
 
-    def test_split_traffic_fails_closed(self):
-        self.evidence['service']['status']['traffic'][0]['percent'] = 50
-        self.assertEqual(self.check()[1], 'not_live')
+    def test_split_traffic_proves_every_serving_arm(self):
+        traffic = self.evidence['service']['status']['traffic']
+        traffic[0]['percent'] = 90
+        traffic.append({'percent': 10, 'revisionName': 'backend-arm-two'})
+        self.assertTrue(self.check()[0])
+        # The older arm is described but lacks the required commits.
+        base = self.runner
+
+        def runner(argv, **kwargs):
+            if argv[:4] == ['gcloud', 'run', 'revisions', 'describe'] and argv[4] == 'backend-arm-two':
+                doc = copy.deepcopy(self.evidence['revision'])
+                for container in doc['spec']['containers']:
+                    container['env'] = [{'name': 'OMI_BACKEND_RELEASE_SHA', 'value': self.a}]
+                return subprocess.CompletedProcess(argv, 0, json.dumps(doc), '')
+            return base(argv, **kwargs)
+
+        with patch.object(self, 'runner', runner):
+            result = self.check()
+        self.assertEqual(result[1], 'not_live')
+        self.assertEqual(result[2]['serving'], self.a[:7])
+        self.assertEqual(result[2]['requires'], self.b[:7])
+
+    def test_traffic_arm_without_a_revision_is_unreadable(self):
+        self.evidence['service']['status']['traffic'].append({'percent': 10})
+        result = self.check()
+        self.assertEqual(result[1], 'not_live')
+        self.assertEqual(result[2]['serving'], 'unknown')
+        self.assertFalse(self.queries)
+
+    def test_out_of_scope_entry_is_not_a_scrape_gate(self):
+        self.update(
+            'backend/charts/monitoring/expected-targets.prod.yaml',
+            {
+                'scrape_jobs': [
+                    {
+                        'name': 'cloud-run-application-metrics',
+                        'source': 'prometheus.googleapis.com/omi_',
+                        'ramp_coverage': 'outside',
+                        'ramp_coverage_reason': 'fixture: not routing evidence',
+                    }
+                ]
+            },
+        )
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertTrue(self.check()[0])
+        self.assertIn('RAMP_PREFLIGHT NOTE scrape_out_of_scope job=cloud-run-application-metrics', output.getvalue())
+        self.assertEqual(self.queries, ['omi_example_total'])
 
     def test_unresolved_serving_commit(self):
         self.serving = 'f' * 40

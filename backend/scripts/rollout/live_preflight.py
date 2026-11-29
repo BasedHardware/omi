@@ -116,12 +116,18 @@ def image_family(image: str | None) -> str | None:
     return image
 
 
-def serving_revision(service: dict) -> str | None:
-    # Vendored algorithm from omi-workspace infra/rollout/bin/serving_revision.py.
+def serving_arms(service: dict) -> list[dict]:
+    """Every arm that serves traffic, not only a single 100% revision.
+
+    R-20261129-01 lets a deployer hold a split between two revisions (90/10 today),
+    and a routing flag applies to both, so every arm has to be proved. A traffic
+    entry with no revision name, or no traffic at all, is unreadable: the caller
+    refuses rather than proving a subset.
+    """
     traffic = [t for t in service.get('status', {}).get('traffic', []) if t.get('percent')]
-    if len(traffic) == 1 and traffic[0].get('percent') == 100:
-        return traffic[0].get('revisionName')
-    return None
+    if not traffic or any(not t.get('revisionName') for t in traffic):
+        return []
+    return [{'revision': t['revisionName'], 'percent': t['percent']} for t in traffic]
 
 
 class MixedWrite(ValueError):
@@ -371,21 +377,28 @@ class Prover:
             service = self.json_command(
                 gcloud + ['services', 'describe', name, *options, '--format=json(status.traffic)']
             )
-            revision = serving_revision(service)
-            if not revision:
+            arms = serving_arms(service)
+            if not arms:
                 return [(None, 'unknown')]
-            doc = self.json_command(
-                gcloud + ['revisions', 'describe', revision, *options, self.cloud_run_format('spec.containers')]
-            )
-            container = doc['spec']['containers'][0]
-            env_sha = next(
-                (e.get('value') for e in container.get('env', []) if e.get('name') == 'OMI_BACKEND_RELEASE_SHA'), None
-            )
-            image = container['image']
-            if env_sha:
-                return [(self.commit(env_sha), image)]
-            sha = self.image_commit(image)
-            return [(sha or self.commit(doc.get('metadata', {}).get('labels', {}).get('commit-sha')), image)]
+            commits = []
+            for arm in arms:
+                doc = self.json_command(
+                    gcloud
+                    + ['revisions', 'describe', arm['revision'], *options, self.cloud_run_format('spec.containers')]
+                )
+                container = doc['spec']['containers'][0]
+                env_sha = next(
+                    (e.get('value') for e in container.get('env', []) if e.get('name') == 'OMI_BACKEND_RELEASE_SHA'),
+                    None,
+                )
+                image = container['image']
+                sha = self.commit(env_sha) if env_sha else None
+                if sha is None:
+                    sha = self.image_commit(image)
+                if sha is None:
+                    sha = self.commit(doc.get('metadata', {}).get('labels', {}).get('commit-sha'))
+                commits.append((sha, image))
+            return commits
         if platform == 'cloud-run-job':
             doc = self.json_command(
                 gcloud
@@ -578,6 +591,15 @@ class Prover:
             if entry['name'] in checked:
                 continue
             checked.add(entry['name'])
+            # Routing scope only: an entry whose metrics are not this ramp's
+            # evidence (declared, reviewed) cannot refuse the step. Absence of a
+            # declaration keeps the entry in scope.
+            if entry.get('ramp_coverage') == 'outside':
+                print(
+                    f"RAMP_PREFLIGHT NOTE scrape_out_of_scope job={entry['name']} runtime={runtime['name']}"
+                    f" reason={entry.get('ramp_coverage_reason', '-')}"
+                )
+                continue
             # An entry may pin the live matcher when the scrape label differs from
             # its display name (parakeet already does); the name alone can query a
             # job that never exists and read every healthy scrape as dead.
