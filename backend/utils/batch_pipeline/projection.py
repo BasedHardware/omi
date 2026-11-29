@@ -1269,7 +1269,7 @@ class Projector:
                         )
                         receipt = receipt_box[0]
                         record_labels(assigned[2])
-                        capture_latency.observe(item, binding.owner_id, self.clock())
+                        capture_latency.observe(item, binding.owner_id, self.clock(), job)
                 if experiment('batch_frame_outcomes', binding.owner_id):
                     # Experiment batch_frame_outcomes: this part settled above (assigned, or empty),
                     # so record its text spans for the upload's status. Best-effort and after the

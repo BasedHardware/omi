@@ -74,9 +74,52 @@ def test_observation_never_fails_the_write_it_follows(samples, monkeypatch):
     assert samples == []
 
 
+@pytest.fixture
+def admitted_samples(monkeypatch):
+    seen = []
+    for arrival in capture_latency.ARRIVALS:
+        for rollout in capture_latency.ROLLOUTS:
+            monkeypatch.setattr(
+                capture_latency.ADMITTED_TO_TEXT.labels(arrival, rollout),
+                'observe',
+                lambda seconds, arrival=arrival, rollout=rollout: seen.append((arrival, rollout, seconds)),
+            )
+    return seen
+
+
+@pytest.mark.parametrize(
+    'admitted, arrival',
+    [(1020.0, 'on_time'), (1615.0, 'on_time'), (1616.0, 'late'), (22615.0, 'late'), (22616.0, 'backlog')],
+)
+def test_the_server_share_runs_from_admission_and_is_split_by_how_late_the_audio_arrived(
+    samples, admitted_samples, monkeypatch, admitted, arrival
+):
+    monkeypatch.delenv(reliability_experiments.ENV, raising=False)
+    # Audio ended at 1015; the phone delivered it at ``admitted``; the text was committed 40 s after that.
+    capture_latency.observe(_item(), 'owner', admitted + 40.0, {'enqueued_at': admitted})
+    assert admitted_samples == [(arrival, 'none', 40.0)]
+    assert samples == [('none', admitted + 40.0 - 1015.0)]
+
+
+def test_a_phone_clock_ahead_of_the_server_is_on_time(samples, admitted_samples, monkeypatch):
+    monkeypatch.delenv(reliability_experiments.ENV, raising=False)
+    capture_latency.observe(_item(), 'owner', 1012.0, {'enqueued_at': 1005.0})
+    assert admitted_samples == [('on_time', 'none', 7.0)]
+
+
+@pytest.mark.parametrize(
+    'job', [None, {}, {'enqueued_at': None}, {'enqueued_at': 'soon'}, {'enqueued_at': float('nan')}]
+)
+def test_a_unit_without_an_admission_stamp_keeps_only_the_capture_series(samples, admitted_samples, monkeypatch, job):
+    monkeypatch.delenv(reliability_experiments.ENV, raising=False)
+    capture_latency.observe(_item(), 'owner', 1045.0, job)
+    assert samples == [('none', 30.0)]
+    assert admitted_samples == []
+
+
 def test_it_is_observed_once_after_a_committed_speech_write_only():
     source = (BACKEND / 'utils/batch_pipeline/projection.py').read_text()
-    call = 'capture_latency.observe(item, binding.owner_id, self.clock())'
+    call = 'capture_latency.observe(item, binding.owner_id, self.clock(), job)'
     assert source.count(call) == 1
     at = source.index(call)
     # Directly after the committed assignment's receipt: not on the empty, replay, hold or quarantine paths.
@@ -91,3 +134,4 @@ def test_the_series_leave_the_services_that_project(profile):
     keep = next(rule for rule in rules if rule['action'] == 'keep')
     for suffix in ('bucket', 'count', 'sum'):
         assert re.fullmatch(keep['regex'], f'omi_batch_pipeline_capture_to_text_seconds_{suffix}')
+        assert re.fullmatch(keep['regex'], f'omi_batch_pipeline_admitted_to_text_seconds_{suffix}')

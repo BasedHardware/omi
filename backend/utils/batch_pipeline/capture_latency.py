@@ -9,6 +9,12 @@ holds and quarantines are not observed.
 ``none``. The flag store buckets each rule separately, so at a partial percentage most accounts are ``some``; an
 allow-list stage and a full rollout read as ``all`` against ``none``. A process without a flag store reads ``none``.
 
+``omi_batch_pipeline_admitted_to_text_seconds`` is the server's share of that wait for the same units: admission of
+the upload (the job row's ``enqueued_at``) to the commit. ``arrival`` says how old the audio already was when the
+server admitted it: ``on_time`` (within the fresh bar, 10 minutes), ``late`` (up to 6 hours) or ``backlog`` (older:
+a phone or pendant that held its files and then sent them together). Capture-to-text cannot answer "how fast do we
+work through audio that arrived late", because for such audio it is almost all time spent on the device.
+
 Observation never fails the write it follows.
 """
 
@@ -20,6 +26,7 @@ import math
 from prometheus_client import Histogram
 
 from config import reliability_experiments
+from config.batch_pipeline import FRESH_CAPTURE_LAG_SECONDS
 
 logger = logging.getLogger(__name__)
 
@@ -32,8 +39,20 @@ CAPTURE_TO_TEXT = Histogram(
     ['rollout'],
     buckets=(5, 10, 20, 30, 60, 120, 300, 600, 1800, 3600, 21600, 86400),
 )
+ARRIVALS = ('on_time', 'late', 'backlog')
+# The phone sends audio under 6 hours old newest first and older audio oldest first; the same bound splits here.
+BACKLOG_LAG_SECONDS = 21600.0
+ADMITTED_TO_TEXT = Histogram(
+    'omi_batch_pipeline_admitted_to_text_seconds',
+    'Server admission of a batch unit to its transcript committed into a conversation, by how late the audio '
+    'arrived and by rollout cohort',
+    ['arrival', 'rollout'],
+    buckets=(5, 10, 20, 30, 60, 120, 300, 600, 1800, 3600, 21600, 86400),
+)
 for rollout in ROLLOUTS:
     CAPTURE_TO_TEXT.labels(rollout)
+    for arrival in ARRIVALS:
+        ADMITTED_TO_TEXT.labels(arrival, rollout)
 
 
 def rollout_cohort(uid: str | None) -> str:
@@ -44,12 +63,26 @@ def rollout_cohort(uid: str | None) -> str:
     return 'some' if any(answers) else 'none'
 
 
-def observe(item, uid: str | None, now: float) -> None:
+def arrival_class(lag_seconds: float) -> str:
+    """How old the audio was at admission. A phone clock ahead of the server (negative lag) is on time."""
+    if lag_seconds <= FRESH_CAPTURE_LAG_SECONDS:
+        return 'on_time'
+    return 'late' if lag_seconds <= BACKLOG_LAG_SECONDS else 'backlog'
+
+
+def observe(item, uid: str | None, now: float, job: dict | None = None) -> None:
     try:
-        seconds = float(now) - (float(item.capture_at) + float(item.duration_seconds))
+        captured = float(item.capture_at) + float(item.duration_seconds)
+        seconds = float(now) - captured
         if not math.isfinite(seconds):
             return
+        rollout = rollout_cohort(uid)
         # A phone clock ahead of the server gives a small negative wait; it is still a delivered unit.
-        CAPTURE_TO_TEXT.labels(rollout_cohort(uid)).observe(max(0.0, seconds))
+        CAPTURE_TO_TEXT.labels(rollout).observe(max(0.0, seconds))
+        admitted = (job or {}).get('enqueued_at')
+        if isinstance(admitted, (int, float)) and not isinstance(admitted, bool) and math.isfinite(admitted):
+            ADMITTED_TO_TEXT.labels(arrival_class(admitted - captured), rollout).observe(
+                max(0.0, float(now) - admitted)
+            )
     except Exception as error:
         logger.warning('event=capture_to_text outcome=error exception_type=%s', type(error).__name__)
