@@ -1117,86 +1117,140 @@ def scaled_merge(monkeypatch):
     monkeypatch.setattr(size_merge, 'DOCUMENT_LIMIT', size_merge.DOCUMENT_LIMIT // 10)
 
 
+def visible(strict):
+    return [(row['id'], [s['id'] for s in row['transcript_segments']]) for row in derived(strict)]
+
+
+async def passes_against_main(strict, monkeypatch, steps):
+    """Run ``steps`` (each puts input and returns the pass's ``now``) with the size merge, then again as main."""
+    from utils.conversations.v3 import size_merge
+
+    results = []
+    for mode in ('merge', 'main'):
+        strict.rows.clear()
+        if mode == 'main':
+
+            async def nothing(*_args):
+                return None
+
+            monkeypatch.setattr(size_merge, 'merged_rows', nothing)
+        snapshots = []
+        for step in steps:
+            now, entries = step()
+            assert await reconcile_at(strict, monkeypatch, now, outline_entries=entries) == 'committed'
+            snapshots.append(visible(strict))
+        results.append(snapshots)
+    return results
+
+
 @pytest.mark.asyncio
-async def test_published_merged_card_keeps_its_lines_as_speech_grows(strict, monkeypatch):
-    """Round-4 review (700 lines, then 1,000): the merged open card never shrinks; later speech gets a new card."""
+@pytest.mark.parametrize('case', ['re_outline', 'one_more_line', 'revised_text'])
+async def test_live_cards_never_size_merge_and_match_main(strict, monkeypatch, case):
+    """Round-5 review: a published card that is still open grows, re-outlines and re-cuts exactly as on main."""
     from tests.unit.test_conversations_v3_engine import dinner_segments
 
     scaled_merge(monkeypatch)
-    segments = dinner_segments(lines=140, minutes=60)
-    first = segments[:70]
-    end = T0 + timedelta(seconds=first[-1]['end'])
-    put_recording(strict, first, status='in_progress', landed=end)
-    assert await reconcile_at(strict, monkeypatch, end + timedelta(seconds=30)) == 'committed'
-    (card,) = derived(strict)
-    published = [s['id'] for s in card['transcript_segments']]
-    assert published == [s['id'] for s in first]  # main would have cut it near line 48
+    monkeypatch.setenv('CONVERSATIONS_V3_STRETCH_COHESION', 'on' if case == 'one_more_line' else 'off')
+    segments = dinner_segments(lines=71, minutes=30)
+    topic = {'kind': 'conversation', 'line': '', 'people': [], 'sections': []}
+    one = [{'first_line': 1, 'title': 'Talk', **topic}]
 
-    end = T0 + timedelta(seconds=segments[-1]['end'])
-    put_recording(strict, segments, status='in_progress', landed=end)
-    assert await reconcile_at(strict, monkeypatch, end + timedelta(seconds=30)) == 'committed'
-    rows = derived(strict)
-    same = next(row for row in rows if row['id'] == card['id'])
-    assert [s['id'] for s in same['transcript_segments']] == published
-    later = [s['id'] for row in rows if row['id'] != card['id'] for s in row['transcript_segments']]
-    assert later == [s['id'] for s in segments[70:]]
+    def live(lines, entries=one, revise=False):
+        def step():
+            put = deepcopy(lines)
+            if revise:
+                for segment in put:
+                    segment['text'] = ' '.join([segment['text']] * 3)
+            end = T0 + timedelta(seconds=put[-1]['end'])
+            put_recording(strict, put, status='in_progress', landed=end)
+            return end + timedelta(seconds=30), entries
+
+        return step
+
+    if case == 're_outline':
+        steps = [live(segments[:70]), live(segments[:70], one + [{'first_line': 36, 'title': 'New', **topic}])]
+    elif case == 'one_more_line':
+        steps = [live(segments[:70]), live(segments[:71])]
+    else:
+        steps = [live(segments[:45]), live(segments[:45], revise=True)]
+    merged, main = await passes_against_main(strict, monkeypatch, steps)
+    assert merged == main
+    assert len(main[-1]) > 1 or case == 'one_more_line'
 
 
 @pytest.mark.asyncio
-async def test_late_speech_into_a_merged_locked_card_stays_under_the_limits(strict, monkeypatch):
-    """Round-4 review: late speech as large as a merged, locked card lands in it under Firestore's limits / 10."""
-    from database.conversations_v3_row_codec import CHECKED_ENCODING
+@pytest.mark.parametrize('size', ['overflow', 'small'])
+async def test_late_speech_into_a_locked_card_never_overflows_it(strict, monkeypatch, size):
+    """Round-5 review: late speech that would push a merged, End-locked card past the limits goes to a
+    continuation row (the card and its claims unchanged); a small late append lands in the card as on main."""
     from tests.unit.test_conversations_v3_engine import dinner_segments
-    from utils.firestore_document_size import estimate_firestore_document_bytes as size
+    from utils.conversations.v3 import locked_append, planner
+    from utils.firestore_document_size import estimate_firestore_document_bytes as stored_size
 
     scaled_merge(monkeypatch)
+    monkeypatch.setattr(locked_append, 'FIELD_LIMIT', locked_append.FIELD_LIMIT // 10)
+    monkeypatch.setattr(locked_append, 'DOCUMENT_LIMIT', locked_append.DOCUMENT_LIMIT // 10)
     original_set = StrictFirestoreTransaction.set
-    largest = []
 
     def limited_set(tx, ref, row, **kwargs):
+        # Firestore's limits / 10, like every other bound in this test.
         if row.get('v3_derived'):
-            field = size({'transcript_segments': row.get('transcript_segments')}, None)
-            document = size(row, '/'.join(ref.path))
-            largest.append((field, document))
-            if field > 1048487 // 10 or document > 1024 * 1024 // 10:
+            field = stored_size({'transcript_segments': row.get('transcript_segments')}, None)
+            if field > 1048487 // 10 or stored_size(row, '/'.join(ref.path)) > 1024 * 1024 // 10:
                 raise InvalidArgument('The value of property "transcript_segments" is longer than 1048487 bytes')
         return original_set(tx, ref, row, **kwargs)
 
     monkeypatch.setattr(StrictFirestoreTransaction, 'set', limited_set)
     first = dinner_segments(lines=70, minutes=30)
-    end = T0 + timedelta(seconds=first[-1]['end'])
-    put_recording(strict, first, status='completed', landed=end)
-    assert await reconcile_at(strict, monkeypatch, end + timedelta(minutes=10)) == 'committed'
+    last = T0 + timedelta(seconds=first[-1]['end'])
+    put_recording(strict, first, status='completed', landed=last)
+    assert await reconcile_at(strict, monkeypatch, last + timedelta(minutes=10)) == 'committed'
     (card,) = derived(strict)
-    assert len(card['transcript_segments']) == 70 and CHECKED_ENCODING not in card
+    assert len(card['transcript_segments']) == 70  # main would have cut it near line 48
+    end = last + timedelta(seconds=280)
+    strict.rows[path(card['id'])].update({planner.CUT_FIELD: end, 'manual_end': True})
     claims = deepcopy(strict.rows[path('r')]['claims'])
+    stored = deepcopy(strict.rows[path(card['id'])]['transcript_segments'])
 
-    # A second recording lands late with as much speech again, all inside the locked card's window.
+    rng = random.Random(5)
+    count = 30 if size == 'overflow' else 2
+    words = 120 if size == 'overflow' else 4
     late = [
         {
-            **segment,
-            'id': f"late-{segment['id']}",
-            'text': ' '.join(reversed(segment['text'].split())),
-            'start': segment['start'] + 3,
-            'end': segment['start'] + 4,
+            'id': f'late-{i}',
+            'text': ' '.join(base64.b64encode(rng.randbytes(15)).decode() for _ in range(words)),
+            'start': 5.0 + 8 * i,
+            'end': 5.0 + 8 * i + 6,
+            'is_user': True,
         }
-        for segment in dinner_segments(lines=70, minutes=30)[:-1]
+        for i in range(count)
     ]
     strict.rows[path('r2')] = {
         'id': 'r2',
         'recording': True,
         'source': 'omi',
         'status': 'completed',
-        'started_at': T0,
-        'finished_at': T0 + timedelta(seconds=late[-1]['end']),
+        'started_at': last + timedelta(seconds=1),
+        'finished_at': last + timedelta(seconds=1 + late[-1]['end']),
         'data_protection_level': 'standard',
         'transcript_segments': late,
         'v3_pending': True,
-        'v3_pending_since': end + timedelta(minutes=20),
-        'v3_speech_landed_at': end + timedelta(minutes=20),
+        'v3_pending_since': last + timedelta(minutes=20),
+        'v3_speech_landed_at': last + timedelta(minutes=20),
     }
-    assert await reconcile_at(strict, monkeypatch, end + timedelta(minutes=30)) == 'committed'
-    (grown,) = derived(strict)
-    assert grown['id'] == card['id'] and len(grown['transcript_segments']) == 70 + len(late)
+    assert await reconcile_at(strict, monkeypatch, last + timedelta(minutes=30)) == 'committed'
+    rows = derived(strict)
+    kept = next(row for row in rows if row['id'] == card['id'])
     assert all(claim in strict.rows[path('r')]['claims'] for claim in claims)
-    assert max(field for field, _ in largest) <= 1048487 // 10
+    if size == 'small':
+        assert len(rows) == 1 and len(kept['transcript_segments']) == 72
+        return
+    assert kept['transcript_segments'] == stored  # the locked card is unchanged
+    (continuation,) = [row for row in rows if row['id'] != card['id']]
+    assert [s['id'] for s in continuation['transcript_segments']] == [s['id'] for s in late]
+    assert {claim['conversation_id'] for claim in strict.rows[path('r2')]['claims']} == {continuation['id']}
+    # Without the routing the grown card is past the limits and the pass parks, as on main.
+    strict.rows[path('r2')].update(v3_pending=True, claims=[])
+    strict.rows.pop(path(continuation['id']))
+    monkeypatch.setattr(locked_append, 'overflows', lambda *args: False)
+    assert await reconcile_at(strict, monkeypatch, last + timedelta(minutes=40)) == 'blocked'

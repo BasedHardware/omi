@@ -68,7 +68,7 @@ from utils.conversations.v3 import (
     context,
 )
 from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
-from utils.conversations.v3 import live_tail, size_merge
+from utils.conversations.v3 import live_tail, locked_append, size_merge
 from utils.conversations.v3 import capture_device
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -844,7 +844,11 @@ async def _plan_projection(
                 and (not window['finished'] or window.get('_defer_lock', False))
             )
             excluded = used | locked_ids if deferred_lock else used
-            prior = existing.get(window.get('existing_id')) or _match(window, existing, excluded, preferred=preferred)
+            prior = existing.get(window.get('existing_id')) or (
+                None
+                if window.get(locked_append.CONTINUATION_FIELD)
+                else _match(window, existing, excluded, preferred=preferred)
+            )
             if live and window.get('_outline_failed') and not (prior or {}).get('_v3_protected'):
                 # A repair never replaces windows with the fallback outline's failed tiles; retry later.
                 raise Conflict('rederive_live_outline_failed')
@@ -867,6 +871,21 @@ async def _plan_projection(
                 allocated=allocated,
                 manual_end_home_visible=manual_end_home_visible_enabled(),
             )
+            if prior and not planner.is_unlocked(prior) and not prior.get('deleted') and not revoked_native:
+                # Late speech a locked row would grow past the storage limits goes to a continuation row; the
+                # locked row keeps its published lines and claims (v3/locked_append).
+                held, late = locked_append.split(window, prior)
+                if held and late and await run_blocking(db_executor, locked_append.overflows, uid, row, prior):
+                    windows.append(locked_append.continuation(window, late))
+                    window = {**window, 'lines': held}
+                    row = planner.build(
+                        uid,
+                        window,
+                        recordings,
+                        current_window,
+                        allocated=allocated,
+                        manual_end_home_visible=manual_end_home_visible_enabled(),
+                    )
             if owner_cuts and row.get('manual_end') and not row.get(planner.CUT_FIELD):
                 # Experiment end_open_conversation: remember the End that closed this conversation, so
                 # speech recorded before it that lands later still belongs here (planner.Ownership).
@@ -1059,18 +1078,9 @@ async def _plan_projection(
 
     size_cuts = set()
     windows, merge, reserved = await plan(size_cuts=size_cuts)
-    for _ in range(size_merge.ATTEMPTS if size_cuts and not derive else 0):
-        # A stored row spanning one of main's size cuts was merged by an earlier pass: it keeps its lines,
-        # planned as locked at its stored extent (main's locked-run rule), and main's cuts apply after it.
-        pins = size_merge.pinned(groups, size_cuts, ownership)
-        if not pins:
-            break
-        ownership.locked_ids |= pins
-        size_cuts = set()
-        windows, merge, reserved = await plan(size_cuts=size_cuts)
     if size_cuts and not derive and merge is None:
         # Main made pure size cuts: drop those the merged rows provably store without (v3/size_merge).
-        merged = await size_merge.merged_rows(uid, groups, windows, size_cuts, existing, plan, build)
+        merged = await size_merge.merged_rows(uid, groups, windows, reserved, size_cuts, existing, plan, build)
         if merged is not None:
             return merged
     return await build(windows, merge, reserved)

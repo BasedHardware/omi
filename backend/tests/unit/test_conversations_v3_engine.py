@@ -1186,27 +1186,87 @@ async def test_sibling_that_inherits_a_large_prior_keeps_main_rows(monkeypatch, 
         assert field < FIELD_LIMIT and document < DOCUMENT_LIMIT
 
 
+def provenance_segments(count, scope, label, offset=0.0):
+    """Lines with a stable original batch unit and label; segment ids repeat across recordings."""
+    rng = random.Random(scope)
+    return [
+        {
+            'id': f's{i}',
+            'text': ' '.join(rng.choice(['alpha', 'beta', 'gamma', 'delta', 'kappa']) for _ in range(12)),
+            'speaker': f'SPEAKER_{label:02d}',
+            'speaker_id': label,
+            'is_user': False,
+            'start': offset + 20.0 * i,
+            'end': offset + 20.0 * i + 15,
+            'provider_speaker': {'provider': 'soniox', 'id': label, 'scope': scope, 'timing_store': 'batch'},
+        }
+        for i in range(count)
+    ]
+
+
 @pytest.mark.asyncio
-async def test_merge_that_loses_speaker_placements_keeps_main_rows(monkeypatch, caplog):
-    """One batch unit over the sidecar capacity: main's parts keep every placement, the merged row would not."""
+async def test_merge_that_rebinds_speaker_provenance_keeps_main_rows(monkeypatch, caplog):
+    """Round-5 review: two recordings reuse segment ids; one merged row would bind one unit's labels to both."""
     from utils.conversations import speaker_grouping_storage
+    from utils.conversations.v3 import size_merge
 
     monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
-    size_merge = scaled(monkeypatch)
-    # The sidecar and timing capacities at a tenth too, so main's ~48-line parts fit and a merged row does not.
-    monkeypatch.setattr(speaker_grouping_storage, 'MAX_SEGMENTS', 64)
-    monkeypatch.setattr(speaker_grouping_storage, 'MAX_BYTES', 64 * 1024 // 10)
-    segments = dinner_segments(lines=150, minutes=65)
-    for segment in segments:
-        segment['provider_speaker']['scope'] = 'final:batch:one-unit'
-    source = recording(segments=segments)
-    groups = outline.stretches([source], NOW + timedelta(hours=2))
-    main = ids(main_capped(groups[0]['lines']))
-    assert len(main) > 2
+    monkeypatch.setattr(speaker_grouping_storage, 'MAX_SEGMENTS', 25)  # 32-line rows take the timing path
+    first = recording('a', segments=provenance_segments(32, 'final:batch:unit-a', 1))
+    second = recording('b', at=NOW + timedelta(seconds=650), segments=provenance_segments(32, 'final:batch:unit-b', 2))
+    groups = outline.stretches([first, second], NOW + timedelta(hours=2))
+    lines = groups[0]['lines']
+    assert len(groups) == 1 and len(lines) == 64
+    sizes = [planner._transcript_bytes(line) for line in lines]  # pyright: ignore[reportPrivateUsage]
+    monkeypatch.setattr(planner, 'TRANSCRIPT_BUDGET', sum(sizes[:32]))  # main cuts exactly between them
+    main = ids(main_capped(lines))
+    assert [len(part) for part in main] == [32, 32]
     with caplog.at_level('INFO', logger=size_merge.logger.name):
-        rows = await plan_rows(monkeypatch, groups, {'r': source})
+        rows = await plan_rows(monkeypatch, groups, {'a': first, 'b': second})
     assert row_ids(rows) == main
-    assert 'outcome=kept_evidence' in caplog.text
+    assert 'outcome=kept_provenance' in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_transient_sidecar_failure_on_a_sibling_falls_back_to_main(monkeypatch, caplog):
+    """Round-5 review: a failure confined to checking an unmerged sibling would carry it without its evidence."""
+    from types import SimpleNamespace
+
+    from utils.conversations import speaker_grouping_storage
+    from utils.conversations.v3 import size_merge
+
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
+    scaled(monkeypatch)
+    real = speaker_grouping_storage.encryption
+    failing = [False]
+
+    def encrypt(payload, uid):
+        if failing[0]:
+            raise RuntimeError('transient')
+        return real.encrypt(payload, uid)
+
+    monkeypatch.setattr(speaker_grouping_storage, 'encryption', SimpleNamespace(encrypt=encrypt, decrypt=real.decrypt))
+    sizes = size_merge._sizes  # pyright: ignore[reportPrivateUsage]
+
+    def sibling_fails(uid, row, prior):
+        failing[0] = row.get(size_merge.STRETCH_FIELD) is None
+        try:
+            return sizes(uid, row, prior)
+        finally:
+            failing[0] = False
+
+    monkeypatch.setattr(size_merge, '_sizes', sibling_fails)
+    merged = recording('a', segments=dinner_segments(lines=70))
+    sibling = recording('b', at=NOW + timedelta(hours=2), segments=dinner_segments(lines=8, minutes=8))
+    groups = outline.stretches([merged, sibling], NOW + timedelta(hours=4))
+    assert [len(group['lines']) for group in groups] == [70, 8]
+    with caplog.at_level('INFO', logger=size_merge.logger.name):
+        rows = await plan_rows(monkeypatch, groups, {'a': merged, 'b': sibling})
+    assert [len(row['transcript_segments']) for row in rows] == [
+        *map(len, main_capped(groups[0]['lines'])),
+        8,
+    ]
+    assert 'outcome=kept_provenance' in caplog.text
 
 
 @pytest.mark.asyncio
@@ -1243,7 +1303,7 @@ async def test_transient_sidecar_failure_in_the_check_falls_back_to_main(monkeyp
     with caplog.at_level('INFO', logger=size_merge.logger.name):
         rows = await plan_rows(monkeypatch, groups, {'r': source})
     assert row_ids(rows) == ids(main_capped(groups[0]['lines']))
-    assert 'outcome=kept_evidence' in caplog.text
+    assert 'outcome=kept_provenance' in caplog.text
 
 
 @pytest.mark.asyncio
@@ -1265,7 +1325,7 @@ async def test_merge_check_is_one_encode_per_merged_row_off_the_event_loop(monke
     source = recording(segments=dinner_segments(lines=70))
     groups = outline.stretches([source], NOW + timedelta(hours=2))
     assert len(await plan_rows(monkeypatch, groups, {'r': source})) == 1
-    assert encodes == [False]
+    assert len(encodes) == 3 and not any(encodes)  # the merged row, then main's two rows for provenance
     # A long overflow within 89 minutes: main's size cuts, one merged row tried, over the limit, main's rows.
     encodes.clear()
     source = recording(segments=dinner_segments(lines=300, minutes=89), data_protection_level='enhanced')

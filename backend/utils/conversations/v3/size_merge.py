@@ -2,20 +2,20 @@
 
 Main's planner cuts wherever its per-line estimate (``planner._transcript_bytes``, uncompressed, several times
 the stored size) passes ``TRANSCRIPT_BUDGET``, so ordinary speech is cut mid-conversation. ``_plan_projection``
-plans main's windows and records those pure size cuts (``planner.windows(size_cuts=...)``). A stored row that
-owns lines on both sides of one of them is a row an earlier pass merged (``pinned``): it is planned as locked
-at its stored extent, so no plan moves lines out of it. The pass then plans once more with the size cuts not
-made (``keep``), builds those rows exactly as they will be committed, and takes that plan only if:
+plans main's windows and records those pure size cuts (``planner.windows(size_cuts=...)``). It then plans once
+more with them not made (``keep``), builds those rows exactly as they will be committed, and takes that plan
+only if:
 
 - each of its boundaries is one of main's and each main boundary it drops is a size cut;
-- each merged row keeps at least the speaker placements main's rows keep for the same lines (the codec's own
-  ``protect_segments`` then ``reveal_segments`` round trip);
-- each merged row exists, and is fresh or rewrites an unlocked, undeleted row;
+- each merged row exists, commits final in this pass (ended, not provisional: ``not planner.is_unlocked``), and
+  is fresh or rewrites an unlocked, undeleted row, so a live card only ever grows exactly as on main;
 - every row of the plan, merged or not, encoded by the commit's codec with the transcript inline, has a
-  ``transcript_segments`` field of at most ``FIELD_LIMIT`` and a document of at most ``DOCUMENT_LIMIT``.
+  ``transcript_segments`` field of at most ``FIELD_LIMIT`` and a document of at most ``DOCUMENT_LIMIT``;
+- every stable line occurrence of the plan decodes and reveals (``reveal_segments`` accepts every sidecar) to
+  exactly the speaker provenance (provider, unit, label, timing store) main's built rows decode to.
 
-Every row of a taken plan carries that encoding (``CHECKED_ENCODING``) and the commit writes those bytes. A
-stretch that fails keeps main's cuts; a sibling row that fails, or no stretch left, means main's rows.
+Every row of a taken plan carries its checked encoding (``CHECKED_ENCODING``) and the commit writes those bytes.
+A stretch that fails keeps main's cuts; a sibling row or provenance that fails means main's rows.
 """
 
 import logging
@@ -23,7 +23,6 @@ from copy import deepcopy
 
 from database import conversations
 from database.conversations_v3_row_codec import CHECKED_ENCODING, encode_row
-from models.transcript_segment import GROUPING_INTERNAL_FIELDS
 from utils.conversations import speaker_grouping_storage
 from utils.conversations.v3 import planner
 from utils.executors import db_executor, run_blocking
@@ -31,14 +30,13 @@ from utils.firestore_document_size import estimate_firestore_document_bytes
 
 logger = logging.getLogger(__name__)
 
-# Firestore: a 1,048,487-byte property and a 1 MiB document. A merged row that later locks takes late speech
-# through main's locked-row path; at these limits a late append as large as the row itself still fits both.
+# Firestore: a 1,048,487-byte property and a 1 MiB document; the margin leaves room for later late speech, and
+# a late append past v3/locked_append's limits goes to a continuation row.
 FIELD_LIMIT = 400 * 1024
 DOCUMENT_LIMIT = 480 * 1024
 # Plans tried per pass. Each failed attempt drops at least one stretch, and every attempt is one plan and build.
 ATTEMPTS = 3
-# Transient (``_v3_``): ``(stretch index, main parts it joins, speaker placements main's parts keep)`` of a merged
-# window and of its row.
+# Transient (``_v3_``): ``(stretch index, main parts it joins)`` of a merged window and of its row.
 STRETCH_FIELD = '_v3_size_merged'
 
 
@@ -57,68 +55,58 @@ def _starts(windows):
     return {planner.line_key(window['lines'][0]) for window in windows}
 
 
-def pinned(groups, cuts, ownership):
-    """Ids of stored, undeleted, unlocked rows that own lines on both sides of one of main's size cuts ``cuts``."""
-    ids = set()
-    for group in groups:
-        lines = group['lines']
-        owners = None
-        for index, line in enumerate(lines):
-            if index == 0 or planner.line_key(line) not in cuts:
-                continue
-            if owners is None:
-                owners = [ownership.owner_of(each) for each in lines]
-            before = {row['id'] for row in owners[:index] if row is not None and not row.get('deleted')}
-            ids |= before & {row['id'] for row in owners[index:] if row is not None}
-    return ids - ownership.locked_ids
-
-
-_PLACEMENT_FIELDS = tuple(field for field in GROUPING_INTERNAL_FIELDS if field != speaker_grouping_storage.FIELD)
-
-
-def _count(segments):
-    return sum(any(field in segment for field in _PLACEMENT_FIELDS) for segment in segments)
-
-
-def _stored_placements(uid, encoded):
-    # The placements the encoded bytes keep, read back as the serving path reads them (on a copy).
-    segments = deepcopy(
-        conversations.decode_transcript_segments_blob(
-            uid, encoded.get('transcript_segments'), bool(encoded.get('transcript_segments_compressed'))
+def _provenance(uid, row, encoded):
+    """``{(segment id, start): (provider, unit, label, timing store)}`` the encoded row reads back, or None when
+    any sidecar or the transcript fails to decode or authenticate."""
+    try:
+        segments = deepcopy(
+            conversations.decode_transcript_segments_blob(
+                uid, encoded.get('transcript_segments'), bool(encoded.get('transcript_segments_compressed'))
+            )
         )
-    )
-    speaker_grouping_storage.reveal_segments(segments, uid, report_rejection=False)
-    return _count(segments)
+        if not speaker_grouping_storage.reveal_segments(segments, uid, report_rejection=False):
+            return None
+        origin = row['started_at'].timestamp()
+        result = {}
+        for segment in segments:
+            speaker = segment.get('provider_speaker')
+            key = (segment.get('id'), round(origin + float(segment.get('start') or 0), 3))
+            result[key] = (
+                tuple(speaker.get(field) for field in ('provider', 'scope', 'id', 'timing_store'))
+                if isinstance(speaker, dict)
+                else None
+            )
+        return result
+    except Exception:
+        return None
 
 
-def _placements(uid, lines):
-    # Speaker placements through the commit codec's own round trip (``protect_segments`` inside the encode,
-    # then decode and ``reveal_segments``), on copies that are never stored.
-    data = {'transcript_segments': [deepcopy(line['segment']) for line in lines]}
-    with speaker_grouping_storage.quiet():
-        encoded = conversations._prepare_conversation_for_write(  # pyright: ignore[reportPrivateUsage]
-            data, uid, 'standard', allow_offload=False
-        )
-    return _stored_placements(uid, encoded)
-
-
-def evidence_lost(uid, windows, base):
-    """Stretch indexes whose merged window keeps fewer speaker placements than main's windows for its lines.
-
-    Each merged window's mark gains the count main's parts keep, which its checked encoding must also keep.
-    """
-    lost = set()
-    for window in windows:
-        mark = window.get(STRETCH_FIELD)
-        if mark is None or mark[0] in lost:
+def _plan_provenance(uid, rows, existing, encodings=None):
+    # One map for every line occurrence of a plan's rows; None when any row fails or a line occurs twice.
+    result = {}
+    for row in rows:
+        if row.get('deleted'):
             continue
-        keys = {planner.line_key(line) for line in window['lines']}
-        main = sum(_placements(uid, part['lines']) for part in base if planner.line_key(part['lines'][0]) in keys)
-        window[STRETCH_FIELD] = (*mark[:2], main)
-        if _placements(uid, window['lines']) < main:
-            lost.add(mark[0])
-            _log('kept_evidence', mark[1])
-    return lost
+        encoded = (encodings or {}).get(id(row))
+        if encoded is None:
+            try:
+                with speaker_grouping_storage.quiet():
+                    encoded = encode_row(uid, row, existing.get(row['id']), allow_offload=False)
+            except Exception:
+                return None
+        lines = _provenance(uid, row, encoded)
+        if lines is None or result.keys() & lines.keys():
+            return None
+        result.update(lines)
+    return result
+
+
+def provenance_matches(uid, rows, main_rows, existing):
+    """Whether the checked rows decode to exactly the speaker provenance of main's rows, line for line."""
+    mine = _plan_provenance(
+        uid, rows, existing, {id(row): row[CHECKED_ENCODING] for row in rows if CHECKED_ENCODING in row}
+    )
+    return mine is not None and mine == _plan_provenance(uid, main_rows, existing)
 
 
 def _sizes(uid, row, prior):
@@ -141,8 +129,13 @@ def check(uid, rows, existing, accepted=None):
         if row.get('deleted'):
             continue
         mark = row.get(STRETCH_FIELD)
-        index, parts, expected = mark if mark is not None else (None, 1, 0)
+        index, parts = mark if mark is not None else (None, 1)
         prior = existing.get(row['id'])
+        if mark is not None and planner.is_unlocked(row):
+            # A row still open or provisional keeps growing as on main; only a final row merges.
+            failed.add(index)
+            _log('kept_live', parts)
+            continue
         if mark is not None and prior is not None and (prior.get('deleted') or not planner.is_unlocked(prior)):
             failed.add(index)
             _log('kept_locked', parts)
@@ -157,16 +150,6 @@ def check(uid, rows, existing, accepted=None):
             failed.add(index)
             _log('kept_oversize' if mark is not None else 'kept_sibling', parts, field, document)
             continue
-        if mark is not None:
-            try:
-                kept = _stored_placements(uid, encoded)
-            except Exception:
-                kept = -1
-            if kept < expected:
-                # The bytes to be written lost speaker evidence main keeps (e.g. a transient sidecar failure).
-                failed.add(index)
-                _log('kept_evidence', parts, field, document)
-                continue
         row[CHECKED_ENCODING] = encoded
         if mark is not None and accepted is not None:
             accepted.append((index, parts, field, document))
@@ -176,11 +159,12 @@ def check(uid, rows, existing, accepted=None):
     return failed
 
 
-async def merged_rows(uid, groups, base, cuts, existing, plan, build):
+async def merged_rows(uid, groups, base, base_reserved, cuts, existing, plan, build):
     """Rows with some of main's size cuts ``cuts`` dropped, or None for main's rows (``base``: main's windows).
 
     ``plan(keep)`` returns ``(windows, merge, reserved)``; ``build(windows, merge, reserved, effects)`` builds the
     rows and appends its side effects to ``effects`` instead of running them. They run only for the rows returned.
+    Main's rows are built once, on copies of its windows, only to compare speaker provenance.
     """
     stretch = {planner.line_key(line): index for index, group in enumerate(groups) for line in group['lines']}
     main = _starts(base)
@@ -196,10 +180,12 @@ async def merged_rows(uid, groups, base, cuts, existing, plan, build):
             joined = sum(planner.line_key(line) in keep for line in window['lines'][1:])
             if joined:
                 index = stretch.get(planner.line_key(window['lines'][0]))
-                window[STRETCH_FIELD] = (index, joined + 1, 0)
+                window[STRETCH_FIELD] = (index, joined + 1)
                 merged.add(index)
-        if not bad:
-            bad = await run_blocking(db_executor, evidence_lost, uid, windows, base)
+                if not window['finished'] and index not in bad:
+                    # An unfinished window builds an open row: it keeps growing as on main, never merged.
+                    bad.add(index)
+                    _log('kept_live', joined + 1)
         if not bad:
             effects, accepted = [], []
             rows = await build(windows, merge, reserved, effects)
@@ -209,6 +195,11 @@ async def merged_rows(uid, groups, base, cuts, existing, plan, build):
                 return None  # a row outside every merge would not store as this plan builds it
             if not bad:
                 if not merged:
+                    return None
+                main_rows = await build([dict(window) for window in base], None, set(base_reserved), [])
+                if not await run_blocking(db_executor, provenance_matches, uid, rows, main_rows, existing):
+                    for _, parts, field, document in accepted:
+                        _log('kept_provenance', parts, field, document)
                     return None
                 for effect in effects:
                     await run_blocking(db_executor, effect)
