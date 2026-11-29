@@ -37,6 +37,7 @@ class FakeGrafana:
         self.writes = []
         self.ignore_writes = False
         self.contacts = [{'name': 'Omi - Services Alerting (Telegram)', 'type': 'telegram'}]
+        self.before_write = None
 
     def rules(self):
         return copy.deepcopy(self.live)
@@ -45,11 +46,24 @@ class FakeGrafana:
         if path.endswith('contact-points'):
             return self.contacts
         if method == 'GET':
-            assert path == '/api/folders/folder'
-            return {'uid': 'folder'}
-        self.writes.append((method, path, body, editable))
+            if path.startswith('/api/folders/'):
+                return {'uid': path.rsplit('/', 1)[-1]}
+            raise AssertionError(f'unexpected read {path}')
+        self.writes.append((method, path, copy.deepcopy(body), editable))
+        if self.before_write is not None:
+            callback, self.before_write = self.before_write, None
+            callback()
         if not self.ignore_writes:
-            self.live[body['uid']] = copy.deepcopy(body)
+            uid = body['uid'] if body is not None else path.rsplit('/', 1)[-1]
+            if method == 'DELETE':
+                self.live.pop(uid, None)
+            elif method in ('POST', 'PUT'):
+                saved = copy.deepcopy(body)
+                current = self.live.get(uid, {})
+                saved['provenance'] = current.get('provenance', '') if editable else 'api'
+                self.live[uid] = saved
+            else:
+                raise AssertionError(f'unexpected provisioning method {method}')
         return body
 
 
@@ -69,7 +83,13 @@ def test_apply_backs_up_before_writes_and_strips_runtime_fields(provisioner, tmp
     api = FakeGrafana({'example': old})
     backup = tmp_path / 'backup.json'
     assert provisioner.reconcile(api, desired, backup=backup) == []
-    assert json.loads(backup.read_text()) == {'rules': [old], 'created_uids': ['new']}
+    assert json.loads(backup.read_text()) == {
+        'schema_version': 1,
+        'source_sha': '',
+        'source_run_id': '',
+        'rules': [old],
+        'created_uids': ['new'],
+    }
     assert backup.stat().st_mode & 0o777 == 0o600
     assert [write[0] for write in api.writes] == ['PUT', 'POST']
     assert all('id' not in write[2] and 'updated' not in write[2] for write in api.writes)
@@ -80,6 +100,127 @@ def test_noop_does_not_write_and_preserves_extra_live_rules(provisioner, tmp_pat
     assert provisioner.reconcile(api, {'example': rule()}, backup=tmp_path / 'backup') == [
         'extra: live but uncommitted (retained)'
     ]
+    assert api.writes == []
+
+
+def _soniox_rule(uid):
+    return {
+        **rule(uid),
+        'condition': 'B',
+        'data': [
+            {
+                'refId': 'A',
+                'queryType': '',
+                'datasourceUid': 'gmp-cloud-run',
+                'relativeTimeRange': {'from': 900, 'to': 0},
+                'model': {'expr': 'up', 'refId': 'A'},
+            },
+            {
+                'refId': 'B',
+                'datasourceUid': '__expr__',
+                'relativeTimeRange': {'from': 0, 'to': 0},
+                'model': {'expression': 'A > 1', 'refId': 'B'},
+            },
+        ],
+        'for': '5m',
+        'noDataState': 'OK',
+        'execErrState': 'KeepLast',
+        'isPaused': False,
+        'notification_settings': {'receiver': 'Omi - Services Alerting (Telegram)'},
+    }
+
+
+def test_soniox_preimage_is_durable_before_legacy_apply_and_only_target_changes(provisioner, tmp_path, monkeypatch):
+    uid = provisioner.SONIOX_DAILY_HOURS_UID
+    soniox = _soniox_rule(uid)
+    canaries = {
+        canary_uid: {
+            **rule(canary_uid),
+            'isPaused': False,
+            'execErrState': 'Alerting',
+            'noDataState': 'Alerting',
+        }
+        for canary_uid in provisioner.CANARY_UIDS
+    }
+    desired = {uid: soniox, 'unrelated': rule('unrelated'), **canaries}
+    scoped = provisioner.select_rules(desired, soniox_alert_only=True)
+    assert set(scoped) == {uid}
+
+    prior = {**_soniox_rule(uid), 'title': 'captured prior definition', 'provenance': 'api'}
+    api = FakeGrafana(
+        {
+            uid: prior,
+            'unrelated': {**rule('unrelated'), 'title': 'leave unchanged', 'provenance': 'api'},
+            **{key: {**value, 'provenance': 'api'} for key, value in canaries.items()},
+        }
+    )
+    probed = []
+    monkeypatch.setitem(
+        provisioner.reconcile.__globals__,
+        'probe_datasources',
+        lambda api, rules: probed.append(set(rules)) or [],
+    )
+    backup = tmp_path / 'soniox-backup.json'
+    source_sha = 'a' * 40
+    source_run_id = '46045070289'
+    provisioner.prepare_soniox_alert(
+        api,
+        scoped,
+        desired,
+        backup,
+        source_sha=source_sha,
+        source_run_id=source_run_id,
+    )
+
+    # The prepare step is read-only; the workflow uploads this file before the
+    # second command is allowed to apply the new rule.
+    assert api.writes == []
+    snapshot = json.loads(backup.read_text())
+    assert snapshot['schema_version'] == 3
+    assert snapshot['source_sha'] == source_sha
+    assert snapshot['source_run_id'] == source_run_id
+    assert snapshot['soniox_alert_rollback']['previous_rule'] == prior
+    assert snapshot['soniox_alert_rollback']['desired_provenance'] == 'api'
+    assert backup.stat().st_mode & 0o777 == 0o600
+
+    provisioner.apply_soniox_snapshot(api, snapshot, soniox)
+
+    assert probed == [set(provisioner.CANARY_UIDS)]
+    assert len(api.writes) == 1
+    assert api.writes[0][0] == 'PUT'
+    assert api.writes[0][1].endswith('/' + uid)
+    assert api.writes[0][1].startswith(provisioner.API)
+    assert provisioner.comparable(api.live[uid]) == provisioner.comparable(soniox)
+    assert api.live[uid]['provenance'] == 'api'
+    assert api.live['unrelated']['title'] == 'leave unchanged'
+
+
+def test_soniox_apply_refuses_preapply_definition_drift(provisioner, tmp_path):
+    uid = provisioner.SONIOX_DAILY_HOURS_UID
+    desired = _soniox_rule(uid)
+    previous = {**_soniox_rule(uid), 'title': 'captured before edit', 'provenance': 'api'}
+    snapshot = {
+        'soniox_alert_rollback': {
+            'uid': uid,
+            'desired': provisioner.definition(desired),
+            'previous_rule': previous,
+            'desired_provenance': 'api',
+        }
+    }
+    api = FakeGrafana({uid: {**previous, 'title': 'concurrent edit'}})
+
+    with pytest.raises(ValueError, match='changed since the pre-apply snapshot'):
+        provisioner.apply_soniox_snapshot(api, snapshot, desired)
+    assert api.live[uid]['title'] == 'concurrent edit'
+    assert api.writes == []
+
+
+def test_soniox_only_read_check_ignores_unrelated_live_rules(provisioner):
+    uid = provisioner.SONIOX_DAILY_HOURS_UID
+    desired = {uid: rule(uid)}
+    api = FakeGrafana({uid: rule(uid), 'unrelated': rule('unrelated')})
+
+    assert provisioner.reconcile(api, desired, soniox_alert_only=True) == []
     assert api.writes == []
 
 
@@ -482,3 +623,176 @@ def test_bulk_apply_preserves_live_redis_pilot(provisioner, tmp_path):
     assert len(api.writes) == 1
     assert api.writes[0][1] == provisioner.API + '/example'
     assert api.live[uid] == previous
+
+
+# SCA-2119: a production dispatch may be narrowed to the reviewed census scope.
+# These tests pin selection, write scope, backup scope and the canary gate.
+
+
+def test_census_scope_selects_exactly_the_registry_rendered_rules(provisioner):
+    generator = SimpleNamespace(
+        **runpy.run_path(str(Path(__file__).resolve().parents[2] / 'scripts/generate_batch_census_alerts.py'))
+    )
+    rendered = [item['uid'] for item in generator.rules()]
+    scope = provisioner.monitoring_scope.resolve('census')
+    assert len(rendered) == 29
+    assert [path.name for path in scope.dashboards] == ['batch-stuck-census.json']
+    assert provisioner.monitoring_scope.select_uids(scope) == rendered
+
+
+def test_shipped_scopes_resolve_against_the_repo_trees(provisioner):
+    scopes = provisioner.monitoring_scope.load()
+    assert set(scopes) == {'census'}
+    for scope in scopes.values():
+        assert provisioner.monitoring_scope.select_uids(scope)
+
+
+def test_unknown_scope_and_absent_scope_rules_fail_closed(provisioner):
+    with pytest.raises(ValueError, match='unknown monitoring scope'):
+        provisioner.monitoring_scope.resolve('not-a-scope')
+    scope = provisioner.monitoring_scope.resolve('census')
+    only_one = {'omi-census-snapshot-blind': rule('omi-census-snapshot-blind')}
+    with pytest.raises(ValueError, match='absent from the combined export'):
+        provisioner.scoped_rules(only_one, scope)
+
+
+def test_scoped_drift_does_not_report_out_of_scope_rules(provisioner):
+    api = FakeGrafana({'example': rule(), 'unrelated': rule('unrelated')})
+    assert provisioner.reconcile(api, {'example': rule()}, scope='census') == []
+    assert provisioner.reconcile(api, {'example': {**rule(), 'title': 'drifted'}}, scope='census') == [
+        'example: divergent fields: title'
+    ]
+
+
+def test_scoped_apply_writes_only_scope_rules_and_backs_up_only_them(provisioner, tmp_path):
+    api = FakeGrafana({'example': {**rule(), 'title': 'old'}, 'unrelated': rule('unrelated')})
+    backup = tmp_path / 'backup'
+    assert provisioner.reconcile(api, {'example': rule()}, backup=backup, scope='census') == []
+    assert [write[0] for write in api.writes] == ['PUT']
+    snapshot = json.loads(backup.read_text())
+    assert snapshot['scope'] == 'census'
+    assert [item['uid'] for item in snapshot['rules']] == ['example']
+    assert snapshot['created_uids'] == []
+    assert backup.stat().st_mode & 0o777 == 0o600
+
+
+def test_unscoped_apply_keeps_the_whole_export_backup(provisioner, tmp_path):
+    api = FakeGrafana({'example': {**rule(), 'title': 'old'}, 'unrelated': rule('unrelated')})
+    backup = tmp_path / 'backup'
+    assert provisioner.reconcile(api, {'example': rule()}, backup=backup) == [
+        'unrelated: live but uncommitted (retained)'
+    ]
+    snapshot = json.loads(backup.read_text())
+    assert set(snapshot) == {'schema_version', 'source_sha', 'source_run_id', 'rules', 'created_uids'}
+    assert {item['uid'] for item in snapshot['rules']} == {'example', 'unrelated'}
+
+
+def canary(provisioner, uid):
+    return {
+        **rule(uid),
+        'execErrState': 'Alerting',
+        'noDataState': 'Alerting',
+        'data': [
+            {
+                'refId': 'A',
+                'relativeTimeRange': {'from': 900, 'to': 0},
+                'datasourceUid': 'prometheus',
+                'model': {},
+            },
+            {
+                'refId': 'B',
+                'datasourceUid': '__expr__',
+                'model': {'conditions': [{'evaluator': {'type': 'lt', 'params': [0]}}]},
+            },
+        ],
+    }
+
+
+def test_scoped_keep_last_requires_installed_canaries_before_any_write(provisioner, tmp_path):
+    keep_last = {**rule(), 'execErrState': 'KeepLast'}
+    canaries = {uid: canary(provisioner, uid) for uid in provisioner.CANARY_UIDS}
+    api = FakeGrafana({})
+    backup = tmp_path / 'backup'
+    differences = provisioner.reconcile(
+        api, {'example': keep_last}, backup=backup, scope='census', canary_rules=canaries
+    )
+    assert differences == [
+        f'{uid}: scoped apply needs the committed datasource canary installed unchanged'
+        for uid in sorted(provisioner.CANARY_UIDS)
+    ]
+    assert api.writes == []
+    assert not backup.exists()
+
+
+def test_scoped_keep_last_probe_failure_blocks_writes(provisioner, tmp_path):
+    keep_last = {**rule(), 'execErrState': 'KeepLast'}
+    canaries = {uid: canary(provisioner, uid) for uid in provisioner.CANARY_UIDS}
+
+    class UnhealthyProbe(FakeGrafana):
+        def request(self, path, body=None, method='GET', *, editable=False):
+            if path == '/api/ds/query':
+                return {'results': {}}
+            return super().request(path, body, method, editable=editable)
+
+    api = UnhealthyProbe(dict(canaries))
+    backup = tmp_path / 'backup'
+    differences = provisioner.reconcile(
+        api, {'example': keep_last}, backup=backup, scope='census', canary_rules=canaries
+    )
+    assert differences and all('query failed' in item for item in differences)
+    assert api.writes == []
+    assert not backup.exists()
+
+
+def mixed_provenance_group(folder='other', rule_group='other-group', prefix='other'):
+    """Two live rules in one group that no single provisioner owns."""
+    return {
+        f'{prefix}-ui': {**rule(f'{prefix}-ui'), 'folderUID': folder, 'ruleGroup': rule_group, 'provenance': ''},
+        f'{prefix}-api': {**rule(f'{prefix}-api'), 'folderUID': folder, 'ruleGroup': rule_group, 'provenance': 'api'},
+    }
+
+
+def test_unscoped_apply_still_rejects_mixed_provenance_in_an_unrelated_live_group(provisioner, tmp_path):
+    """A full run keeps the pre-scope guard: every live group must be single-provenance."""
+    live = {'example': rule(), **mixed_provenance_group()}
+    api = FakeGrafana(live)
+    backup = tmp_path / 'backup'
+    with pytest.raises(ValueError, match='mixed provenance'):
+        provisioner.reconcile(api, {'example': {**rule(), 'title': 'new'}}, backup=backup)
+    assert api.writes == []
+    assert not backup.exists()
+
+
+def test_scoped_apply_ignores_an_unrelated_group_even_with_mixed_provenance(provisioner, tmp_path):
+    """The census scope must not be blocked by provenance drift it cannot touch."""
+    live = {'example': {**rule(), 'title': 'old'}, **mixed_provenance_group()}
+    api = FakeGrafana(live)
+    backup = tmp_path / 'backup'
+    assert provisioner.reconcile(api, {'example': rule()}, backup=backup, scope='census') == []
+    assert [write[0] for write in api.writes] == ['PUT']
+    snapshot = json.loads(backup.read_text())
+    assert [item['uid'] for item in snapshot['rules']] == ['example']
+
+
+def test_scoped_apply_still_rejects_mixed_provenance_in_a_group_it_can_write(provisioner, tmp_path):
+    """Narrowing the scan must not license a partial takeover of the census group."""
+    live = {'example': {**rule(), 'provenance': ''}, 'sibling': {**rule('sibling'), 'provenance': 'api'}}
+    api = FakeGrafana(live)
+    backup = tmp_path / 'backup'
+    with pytest.raises(ValueError, match='mixed provenance'):
+        provisioner.reconcile(api, {'example': {**rule(), 'title': 'new'}}, backup=backup, scope='census')
+    assert api.writes == []
+    assert not backup.exists()
+
+
+@pytest.mark.parametrize('mode', [['--lint'], ['--soniox-alert-only', '--lint']])
+def test_offline_lint_resolves_scopes_against_the_full_export(provisioner, monkeypatch, mode):
+    """The Soniox dispatch lints a narrowed rule set; scopes still resolve fully."""
+    monkeypatch.setattr(sys, 'argv', ['provision_monitoring_alerts.py', *mode])
+    assert provisioner.main() == 0
+
+
+def test_probe_datasources_cannot_be_narrowed_by_a_scope(provisioner, monkeypatch):
+    """A scoped probe would skip every canary and report a hollow pass."""
+    monkeypatch.setattr(sys, 'argv', ['provision_monitoring_alerts.py', '--probe-datasources', '--scope', 'census'])
+    assert provisioner.main() == 1

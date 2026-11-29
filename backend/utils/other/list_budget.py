@@ -188,6 +188,7 @@ class ListReadBudget:
         owner_uid: Optional[str] = None,
         context: Any = None,
         clock: Callable[[], float] = time.monotonic,
+        strict_documents: bool = False,
     ) -> "ListReadBudget":
         """Build the route's budget from the middleware-stamped request start."""
         started = None
@@ -210,6 +211,7 @@ class ListReadBudget:
             route=route,
             clock=clock,
             started_monotonic=float(started),
+            strict_documents=strict_documents,
         )
 
     # -- inspection ---------------------------------------------------------
@@ -309,6 +311,7 @@ def list_read_budget_for_request(
     owner_uid: Optional[str] = None,
     context: Any = None,
     clock: Callable[[], float] = time.monotonic,
+    strict_documents: bool = False,
 ) -> ListReadBudget:
     """Route-facing factory: the one budget shared by a list GET's reads."""
     return ListReadBudget.for_request(
@@ -319,6 +322,7 @@ def list_read_budget_for_request(
         owner_uid=owner_uid,
         context=context,
         clock=clock,
+        strict_documents=strict_documents,
     )
 
 
@@ -352,6 +356,10 @@ def budgeted_stream_list(query: Any, budget: Optional[ListReadBudget]) -> List[A
         # Test fakes predating the budget seam do not accept a timeout kwarg;
         # the deadline still bites on the next charge/check.
         iterator = query.stream()
+    except _FirestoreDeadlineExceeded as exc:
+        # A client that starts the RPC eagerly raises here instead of mid-iteration.
+        budget.mark_exhausted('deadline')
+        raise ListReadBudgetExhausted('deadline') from exc
     docs: List[Any] = []
     exhausted: Optional[_FirestoreDeadlineExceeded] = None
     try:
@@ -382,19 +390,25 @@ def budgeted_stream_list(query: Any, budget: Optional[ListReadBudget]) -> List[A
     return docs
 
 
-def budgeted_get_all(client: Any, refs: Iterable[Any], budget: Optional[ListReadBudget]) -> List[Any]:
-    """Materialize ``client.get_all(refs)`` under the budget."""
+def budgeted_get_all(
+    client: Any, refs: Iterable[Any], budget: Optional[ListReadBudget], *, field_paths: Optional[List[str]] = None
+) -> List[Any]:
+    """Materialize ``client.get_all(refs)`` under the budget.
+
+    ``field_paths`` (when given) is the read's projection, as on a query's ``select``.
+    """
     ref_list = list(refs)
+    projection = {'field_paths': field_paths} if field_paths else {}
     if budget is None:
-        return list(client.get_all(ref_list))
+        return list(client.get_all(ref_list, **projection))
     timeout = budget.rpc_timeout()
     if _strict_document_budget(budget) and len(ref_list) > budget.remaining_documents:
         budget.mark_exhausted('documents')
         raise ListReadBudgetExhausted('documents')
     try:
-        snapshots = list(client.get_all(ref_list, timeout=timeout, retry=FIRESTORE_NO_RETRY))
+        snapshots = list(client.get_all(ref_list, timeout=timeout, retry=FIRESTORE_NO_RETRY, **projection))
     except TypeError:
-        snapshots = list(client.get_all(ref_list))
+        snapshots = list(client.get_all(ref_list, **projection))
     except _FirestoreDeadlineExceeded as exc:
         budget.mark_exhausted('deadline')
         raise ListReadBudgetExhausted('deadline') from exc
@@ -409,12 +423,23 @@ def budgeted_get_all(client: Any, refs: Iterable[Any], budget: Optional[ListRead
     return snapshots
 
 
-def budgeted_document_get(reference: Any, budget: Optional[ListReadBudget], *, transaction: Any = None) -> Any:
+def budgeted_document_get(
+    reference: Any,
+    budget: Optional[ListReadBudget],
+    *,
+    transaction: Any = None,
+    field_paths: Optional[List[str]] = None,
+    max_timeout: Optional[float] = None,
+) -> Any:
     """``reference.get()`` under the budget."""
-    read_options = {'transaction': transaction} if transaction is not None else {}
+    read_options: dict[str, Any] = {'transaction': transaction} if transaction is not None else {}
+    if field_paths is not None:
+        read_options['field_paths'] = field_paths
     if budget is None:
         return reference.get(**read_options)
     timeout = budget.rpc_timeout()
+    if max_timeout is not None:
+        timeout = min(timeout, max_timeout)
     try:
         snapshot = reference.get(**read_options, timeout=timeout, retry=FIRESTORE_NO_RETRY)
     except TypeError:
@@ -463,6 +488,9 @@ def budgeted_stream_iter(
         except TypeError:
             # Test fakes predating the budget seam do not accept a timeout kwarg.
             iterator = query.stream()
+    except _FirestoreDeadlineExceeded as exc:
+        budget.mark_exhausted('deadline')
+        raise ListReadBudgetExhausted('deadline') from exc
     iterator = iter(iterator)
     emitted = False
     try:

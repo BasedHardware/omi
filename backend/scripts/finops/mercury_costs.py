@@ -336,7 +336,9 @@ def spend_saas_rows(rows: list[dict], dates: list[str], config: dict) -> list[di
     coverage/unmapped markers so classification completeness still gates rates.
     The legacy mercury_saas_daily calculation retains its existing contract.
     """
-    split_vendors = {'anthropic', 'replicate', 'xai', 'openrouter'}
+    # Pinecone is its own variable usage line (invoice ÷ days, ruling (i) 2026-11-28).
+    # PostHog is its own line at its bank run rate (the class split adds it once).
+    split_vendors = {'anthropic', 'replicate', 'xai', 'openrouter', 'pinecone', 'posthog'}
     return saas_rows([row for row in rows if row['vendor'] not in split_vendors], dates, config)
 
 

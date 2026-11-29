@@ -27,9 +27,6 @@ environments:
           CONVERSATIONS_V3_RECORDING_ROTATION: {value: 'off', category: rollout}
           CONVERSATIONS_V3_ROTATION_MIN_SECONDS: {value: '180', category: rollout}
           CONVERSATIONS_V3_ROTATION_MAX_SECONDS: {value: '300', category: rollout}
-          HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED:
-            value: 'true'
-            category: ops_kill
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
             value: 'true'
             category: ops_kill
@@ -42,8 +39,6 @@ environments:
           UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'false', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
           PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
-          SYNC_POLL_BACKOFF_ENABLED: {value: 'false', category: rollout}
-          SYNC_POLL_BACKOFF_PERCENT: {value: '0', category: rollout}
           SYNC_RECORD_COVERAGE_WAIT_MEMO:
             value: 'true'
             category: ops_kill
@@ -153,7 +148,9 @@ environments:
           SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED:
             value: 'off'
             category: ops_kill
-          CAPTURE_GROUP_CONTAINMENT_MODE: {value: shadow, category: rollout}
+          CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
+          NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
+          CALLS_RECAP_MODE: {value: 'off', category: rollout}
           TRANSLATION_DEMAND_GATE_ENABLED: {value: 'true', category: rollout}
           TRANSLATION_ONOPEN_ENABLED: {value: 'true', category: rollout}
           TRANSLATION_CACHE_TTL: {value: '86400', category: rollout}
@@ -397,28 +394,7 @@ environments:
           EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED:
             value: 'true'
             category: ops_kill
-          EPISODE_COMPOSER_CONTEXT_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSER_DETAIL_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED:
-            value: 'true'
-            category: ops_kill
           HOME_SETTLED_EMPTY_WIRE_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED:
-            value: 'false'
-            category: ops_kill
-          EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED:
             value: 'true'
             category: ops_kill
           CONVERSATION_NOTES_SCALED_DETAIL_ENABLED:
@@ -508,9 +484,6 @@ environments:
           CONVERSATION_TERMINAL_FAMILY_MODE:
             value: 'on'
             category: ops_kill
-          HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED:
-            value: 'true'
-            category: ops_kill
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
             value: 'true'
             category: ops_kill
@@ -552,8 +525,6 @@ environments:
           BATCH_LIVE_STT_RETIRE_PERCENT: {value: '0', category: rollout}
           BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'false', category: rollout}
           PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
-          SYNC_POLL_BACKOFF_ENABLED: {value: 'false', category: rollout}
-          SYNC_POLL_BACKOFF_PERCENT: {value: '0', category: rollout}
           SYNC_RECORD_COVERAGE_WAIT_MEMO:
             value: 'true'
             category: ops_kill
@@ -593,7 +564,9 @@ environments:
           CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
             value: 'true'
             category: ops_kill
-          CAPTURE_GROUP_CONTAINMENT_MODE: {value: shadow, category: rollout}
+          CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
+          NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
+          CALLS_RECAP_MODE: {value: 'off', category: rollout}
           CLIENT_SUMMARIES_AT_CAP_ENABLED: {value: 'true', category: rollout}
           LLM_GATEWAY_ACCOUNTING_ENABLED: {value: 'true', category: rollout}
           MEMORY_ENABLED:
@@ -641,28 +614,7 @@ environments:
           EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED:
             value: 'true'
             category: ops_kill
-          EPISODE_COMPOSER_CONTEXT_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSER_DETAIL_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED:
-            value: 'true'
-            category: ops_kill
           HOME_SETTLED_EMPTY_WIRE_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED:
-            value: 'false'
-            category: ops_kill
-          EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED:
             value: 'true'
             category: ops_kill
           CONVERSATION_NOTES_SCALED_DETAIL_ENABLED:
@@ -893,7 +845,7 @@ environments:
             source: environment
           CONVERSATIONS_V3_STAGE:
             source: literal
-            value: beta
+            value: all
           CONVERSATIONS_V3_FIRST_APP_BUILD:
             source: literal
             value: ''
@@ -972,6 +924,10 @@ environments:
         PROACTIVITY_V2_POSTHOG_HOST: {value: 'https://us.posthog.com', category: rollout}
         OMI_FIRESTORE_DATA_PLANE_PROJECT:
           value: based-hardware
+        CONVERSATIONS_V3_STAGE: {value: all, category: rollout}
+        CONVERSATIONS_V3_FIRST_APP_BUILD:
+          value: ''
+          category: config
       secrets:
         SCREEN_VECTOR_STRIPE_API_KEY:
           env_var: SCREEN_VECTOR_STRIPE_READ_SECRET
@@ -1041,9 +997,6 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
-            HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED:
-              value: 'true'
-              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1071,7 +1024,6 @@ environments:
               env_var: LADDER_V1_ARCHITECT_YEAR_PRICE_ID
               provisional: true
             PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
-            SYNC_POLL_BACKOFF_ENABLED: {value: 'false', category: rollout}
             SYNC_RECORD_COVERAGE_WAIT_MEMO:
               value: 'true'
               category: ops_kill
@@ -1197,7 +1149,9 @@ environments:
             CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
               value: 'true'
               category: ops_kill
-            CAPTURE_GROUP_CONTAINMENT_MODE: {value: shadow, category: rollout}
+            CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
+            NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
+            CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1342,28 +1296,7 @@ environments:
             EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED:
               value: 'true'
               category: ops_kill
-            EPISODE_COMPOSER_CONTEXT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSER_DETAIL_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED:
-              value: 'true'
-              category: ops_kill
             HOME_SETTLED_EMPTY_WIRE_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED:
-              value: 'false'
-              category: ops_kill
-            EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED:
               value: 'true'
               category: ops_kill
             CONVERSATION_NOTES_SCALED_DETAIL_ENABLED:
@@ -1403,7 +1336,6 @@ environments:
             HOME_PROCESSING_MAX_AGE_SECONDS:
               value: '21600'
               category: config
-            SYNC_POLL_BACKOFF_PERCENT: {value: '0', category: rollout}
             OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
             OMI_CUSTOMER_DATA_PROJECT:
               value: based-hardware
@@ -1429,7 +1361,7 @@ environments:
             HOSTED_PUSHER_API_URL:
               value: http://pusher.omiapi.com
               category: service_discovery
-            CONVERSATIONS_V3_STAGE: {value: beta, category: rollout}
+            CONVERSATIONS_V3_STAGE: {value: all, category: rollout}
             CONVERSATIONS_V3_FIRST_APP_BUILD:
               value: ''
               category: config
@@ -1475,9 +1407,6 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
-            HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED:
-              value: 'true'
-              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1487,8 +1416,6 @@ environments:
             UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'false', category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
             PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
-            SYNC_POLL_BACKOFF_ENABLED: {value: 'false', category: rollout}
-            SYNC_POLL_BACKOFF_PERCENT: {value: '0', category: rollout}
             SYNC_RECORD_COVERAGE_WAIT_MEMO:
               value: 'true'
               category: ops_kill
@@ -1617,7 +1544,9 @@ environments:
             CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
               value: 'true'
               category: ops_kill
-            CAPTURE_GROUP_CONTAINMENT_MODE: {value: shadow, category: rollout}
+            CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
+            NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
+            CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1767,28 +1696,7 @@ environments:
             EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED:
               value: 'true'
               category: ops_kill
-            EPISODE_COMPOSER_CONTEXT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSER_DETAIL_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED:
-              value: 'true'
-              category: ops_kill
             HOME_SETTLED_EMPTY_WIRE_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED:
-              value: 'false'
-              category: ops_kill
-            EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED:
               value: 'true'
               category: ops_kill
             CONVERSATION_NOTES_SCALED_DETAIL_ENABLED:
@@ -1852,7 +1760,7 @@ environments:
             OMI_PARITY_PACK_EXPORT_INTERVAL_SECONDS:
               value: '3600'
               category: replay_capture
-            CONVERSATIONS_V3_STAGE: {value: beta, category: rollout}
+            CONVERSATIONS_V3_STAGE: {value: all, category: rollout}
             CONVERSATIONS_V3_FIRST_APP_BUILD:
               value: ''
               category: config
@@ -1898,9 +1806,6 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
-            HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED:
-              value: 'true'
-              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -1919,8 +1824,6 @@ environments:
               value: '8'
               category: reliability
             PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
-            SYNC_POLL_BACKOFF_ENABLED: {value: 'false', category: rollout}
-            SYNC_POLL_BACKOFF_PERCENT: {value: '0', category: rollout}
             SYNC_RECORD_COVERAGE_WAIT_MEMO:
               value: 'true'
               category: ops_kill
@@ -2043,7 +1946,9 @@ environments:
             CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
               value: 'true'
               category: ops_kill
-            CAPTURE_GROUP_CONTAINMENT_MODE: {value: shadow, category: rollout}
+            CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
+            NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
+            CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -2176,28 +2081,7 @@ environments:
             EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED:
               value: 'true'
               category: ops_kill
-            EPISODE_COMPOSER_CONTEXT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSER_DETAIL_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED:
-              value: 'true'
-              category: ops_kill
             HOME_SETTLED_EMPTY_WIRE_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED:
-              value: 'false'
-              category: ops_kill
-            EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED:
               value: 'true'
               category: ops_kill
             CONVERSATION_NOTES_SCALED_DETAIL_ENABLED:
@@ -2259,7 +2143,7 @@ environments:
               category: replay_capture
             CONVERSATION_RELEVANCE_JEV_PERCENT:
               value: '0'
-            CONVERSATIONS_V3_STAGE: {value: beta, category: rollout}
+            CONVERSATIONS_V3_STAGE: {value: all, category: rollout}
             CONVERSATIONS_V3_FIRST_APP_BUILD:
               value: ''
               category: config
@@ -2311,9 +2195,6 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
-            HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED:
-              value: 'true'
-              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -2323,8 +2204,6 @@ environments:
             UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'false', category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
             PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
-            SYNC_POLL_BACKOFF_ENABLED: {value: 'false', category: rollout}
-            SYNC_POLL_BACKOFF_PERCENT: {value: '0', category: rollout}
             SYNC_RECORD_COVERAGE_WAIT_MEMO:
               value: 'true'
               category: ops_kill
@@ -2447,7 +2326,9 @@ environments:
             CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
               value: 'true'
               category: ops_kill
-            CAPTURE_GROUP_CONTAINMENT_MODE: {value: shadow, category: rollout}
+            CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
+            NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
+            CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -2549,28 +2430,7 @@ environments:
             EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED:
               value: 'true'
               category: ops_kill
-            EPISODE_COMPOSER_CONTEXT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSER_DETAIL_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED:
-              value: 'true'
-              category: ops_kill
             HOME_SETTLED_EMPTY_WIRE_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED:
-              value: 'false'
-              category: ops_kill
-            EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED:
               value: 'true'
               category: ops_kill
             CONVERSATION_NOTES_SCALED_DETAIL_ENABLED:
@@ -2641,7 +2501,7 @@ environments:
               category: replay_capture
             CONVERSATION_RELEVANCE_JEV_PERCENT:
               value: '0'
-            CONVERSATIONS_V3_STAGE: {value: beta, category: rollout}
+            CONVERSATIONS_V3_STAGE: {value: all, category: rollout}
             CONVERSATIONS_V3_FIRST_APP_BUILD:
               value: ''
               category: config
@@ -2718,11 +2578,13 @@ environments:
             DEMAND_PROCESSING_TOOL_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
+            NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
+            CALLS_RECAP_MODE: {value: 'off', category: rollout}
             OMI_CUSTOMER_DATA_PROJECT:
               value: based-hardware
             GOOGLE_CLOUD_PROJECT:
               value: based-hardware
-            CONVERSATIONS_V3_STAGE: {value: beta, category: rollout}
+            CONVERSATIONS_V3_STAGE: {value: all, category: rollout}
             CONVERSATIONS_V3_FIRST_APP_BUILD:
               value: ''
               category: config
@@ -2799,7 +2661,7 @@ environments:
               value: based-hardware
             GOOGLE_CLOUD_PROJECT:
               value: based-hardware
-            CONVERSATIONS_V3_STAGE: {value: beta, category: rollout}
+            CONVERSATIONS_V3_STAGE: {value: all, category: rollout}
             CONVERSATIONS_V3_FIRST_APP_BUILD:
               value: ''
               category: config
@@ -2845,7 +2707,7 @@ environments:
               value: based-hardware
             GOOGLE_CLOUD_PROJECT:
               value: based-hardware
-            CONVERSATIONS_V3_STAGE: {value: beta, category: rollout}
+            CONVERSATIONS_V3_STAGE: {value: all, category: rollout}
             CONVERSATIONS_V3_FIRST_APP_BUILD:
               value: ''
               category: config
@@ -2904,7 +2766,7 @@ environments:
               value: based-hardware
             BASE_API_URL:
               value: https://api.omiapi.com
-            CONVERSATIONS_V3_STAGE: {value: beta, category: rollout}
+            CONVERSATIONS_V3_STAGE: {value: all, category: rollout}
             CONVERSATIONS_V3_FIRST_APP_BUILD:
               value: ''
               category: config
@@ -2974,9 +2836,6 @@ environments:
           CONVERSATIONS_V3_RECORDING_ROTATION: {value: 'off', category: rollout}
           CONVERSATIONS_V3_ROTATION_MIN_SECONDS: {value: '180', category: rollout}
           CONVERSATIONS_V3_ROTATION_MAX_SECONDS: {value: '300', category: rollout}
-          HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED:
-            value: 'true'
-            category: ops_kill
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
             value: 'true'
             category: ops_kill
@@ -2989,8 +2848,6 @@ environments:
           UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'false', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
           PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
-          SYNC_POLL_BACKOFF_ENABLED: {value: 'true', category: rollout}
-          SYNC_POLL_BACKOFF_PERCENT: {value: '5', category: rollout}
           SYNC_RECORD_COVERAGE_WAIT_MEMO:
             value: 'true'
             category: ops_kill
@@ -3100,7 +2957,9 @@ environments:
           SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED:
             value: 'off'
             category: ops_kill
-          CAPTURE_GROUP_CONTAINMENT_MODE: {value: shadow, category: rollout}
+          CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
+          NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
+          CALLS_RECAP_MODE: {value: 'off', category: rollout}
           TRANSLATION_DEMAND_GATE_ENABLED: {value: 'true', category: rollout}
           TRANSLATION_ONOPEN_ENABLED: {value: 'true', category: rollout}
           TRANSLATION_CACHE_TTL: {value: '86400', category: rollout}
@@ -3333,6 +3192,7 @@ environments:
           BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
           BATCH_PIPELINE_RECOVERY_UID_ALLOWLIST: {value: '', category: rollout}
+          CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
           STT_CAP_DISPATCH_ENFORCEMENT:
             secret:
               name: prod-omi-backend-listen-private-env
@@ -3345,7 +3205,7 @@ environments:
             secret:
               name: prod-omi-backend-listen-private-env
               key: MEDIA_NOISE_MODE_SERVE_UID_SHA256S
-          MEDIA_NOISE_MODE: {value: shadow, category: rollout}
+          MEDIA_NOISE_MODE: {value: 'off', category: rollout}
           MEDIA_NOISE_MODE_SERVE_PERCENT: {value: '0', category: rollout}
           NOTES_SHORT_CLIP_FLOOR: {value: 'true', category: rollout}
           BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED:
@@ -3353,6 +3213,8 @@ environments:
             category: ops_kill
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
+          LIFECYCLE_V2_MODE: {value: shadow, category: rollout}
+          LIFECYCLE_V2_MODE_SERVE_PERCENT: {value: '1', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
           PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED:
             value: 'true'
@@ -3372,32 +3234,7 @@ environments:
           EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED:
             value: 'true'
             category: ops_kill
-          EPISODE_COMPOSER_CONTEXT_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSER_DETAIL_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED:
-            value: 'true'
-            category: ops_kill
           HOME_SETTLED_EMPTY_WIRE_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED:
-            value: 'false'
-            category: ops_kill
-          EPISODES_ENABLED:
-            value: 'off'
-            category: ops_kill
-          OCCASION_CONVERSATIONS_ENABLED: {value: 'off', category: rollout}
-          EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED:
             value: 'true'
             category: ops_kill
           CONVERSATION_NOTES_SCALED_DETAIL_ENABLED:
@@ -3456,7 +3293,7 @@ environments:
           OMI_FLAGS_FIRESTORE_DATABASE:
             value: omi-flags
             category: service_discovery
-          OMI_FLAGS_SOURCE: {value: dual, category: rollout}
+          OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
           PARAKEET_WINDOW_REPLICA_RECOVERY_ENABLED:
             value: 'false'
             category: ops_kill
@@ -3479,8 +3316,8 @@ environments:
             value: https://us.posthog.com
             category: telemetry
           MENTOR_PIPELINE: {value: cohort, category: rollout}
-          SPEAKER_GROUPING_SHADOW: {value: cohort, category: rollout}
-          SPEAKER_GROUPING_SHADOW_PERCENT: {value: '10', category: rollout}
+          SPEAKER_GROUPING_SHADOW: {value: 'off', category: rollout}
+          SPEAKER_GROUPING_SHADOW_PERCENT: {value: '0', category: rollout}
           SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST: {value: vi7SA9ckQCe4ccobWNxlbdcNdC23, category: rollout}
           OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
           PARAKEET_WINDOW_FIRST_TEXT_DEADLINE_SECONDS:
@@ -3581,9 +3418,6 @@ environments:
           CONVERSATION_TERMINAL_FAMILY_MODE:
             value: 'on'
             category: ops_kill
-          HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED:
-            value: 'true'
-            category: ops_kill
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
             value: 'true'
             category: ops_kill
@@ -3625,8 +3459,6 @@ environments:
           BATCH_LIVE_STT_RETIRE_PERCENT: {value: '0', category: rollout}
           BATCH_PIPELINE_LIVE_ADMISSION_ENABLED: {value: 'false', category: rollout}
           PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
-          SYNC_POLL_BACKOFF_ENABLED: {value: 'true', category: rollout}
-          SYNC_POLL_BACKOFF_PERCENT: {value: '5', category: rollout}
           SYNC_RECORD_COVERAGE_WAIT_MEMO:
             value: 'true'
             category: ops_kill
@@ -3666,7 +3498,9 @@ environments:
           CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
             value: 'true'
             category: ops_kill
-          CAPTURE_GROUP_CONTAINMENT_MODE: {value: shadow, category: rollout}
+          CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
+          NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
+          CALLS_RECAP_MODE: {value: 'off', category: rollout}
           CLIENT_SUMMARIES_AT_CAP_ENABLED: {value: 'true', category: rollout}
           LLM_GATEWAY_ACCOUNTING_ENABLED: {value: 'true', category: rollout}
           MEMORY_ENABLED:
@@ -3702,6 +3536,7 @@ environments:
           CONVERSATION_RELEVANCE_JEV_PERCENT:
             category: ops_kill
             value: '100'
+          CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
           SYNC_TASKS_PROJECT:
             value: based-hardware
             category: reliability
@@ -3710,6 +3545,8 @@ environments:
             category: reliability
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
+          LIFECYCLE_V2_MODE: {value: shadow, category: rollout}
+          LIFECYCLE_V2_MODE_SERVE_PERCENT: {value: '1', category: rollout}
           PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
           PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED:
             value: 'true'
@@ -3720,31 +3557,7 @@ environments:
           EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED:
             value: 'true'
             category: ops_kill
-          EPISODE_COMPOSER_CONTEXT_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSER_DETAIL_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED:
-            value: 'true'
-            category: ops_kill
           HOME_SETTLED_EMPTY_WIRE_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED:
-            value: 'false'
-            category: ops_kill
-          EPISODES_ENABLED:
-            value: 'off'
-            category: ops_kill
-          EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED:
-            value: 'true'
-            category: ops_kill
-          EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED:
             value: 'true'
             category: ops_kill
           CONVERSATION_NOTES_SCALED_DETAIL_ENABLED:
@@ -3788,7 +3601,7 @@ environments:
           OMI_FLAGS_FIRESTORE_DATABASE:
             value: omi-flags
             category: service_discovery
-          OMI_FLAGS_SOURCE: {value: dual, category: rollout}
+          OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
           HOSTED_DIARIZATION_API_URL:
             value: http://172.16.160.20/diarizer-batch
             category: service_discovery
@@ -3798,8 +3611,8 @@ environments:
           TRANSCRIPTION_FINAL_PASS_PERCENT: {value: '5', category: rollout}
           TRANSCRIPTION_FINAL_PASS_AUTHORITATIVE: {value: 'true', category: rollout}
           TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED: {value: 'true', category: rollout}
-          TRANSCRIPTION_SHADOW_ENABLED: {value: 'true', category: rollout}
-          TRANSCRIPTION_SHADOW_KILL_SWITCH: {value: 'false', category: rollout}
+          TRANSCRIPTION_SHADOW_ENABLED: {value: 'false', category: rollout}
+          TRANSCRIPTION_SHADOW_KILL_SWITCH: {value: 'true', category: rollout}
           TRANSCRIPTION_SHADOW_UID_ALLOWLIST: {value: vi7SA9ckQCe4ccobWNxlbdcNdC23, category: rollout}
           TRANSCRIPTION_SHADOW_PERCENT: {value: '5', category: rollout}
           TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS: {value: '1200', category: rollout}
@@ -3828,8 +3641,8 @@ environments:
             value: https://us.posthog.com
             category: telemetry
           MENTOR_PIPELINE: {value: cohort, category: rollout}
-          SPEAKER_GROUPING_SHADOW: {value: cohort, category: rollout}
-          SPEAKER_GROUPING_SHADOW_PERCENT: {value: '10', category: rollout}
+          SPEAKER_GROUPING_SHADOW: {value: 'off', category: rollout}
+          SPEAKER_GROUPING_SHADOW_PERCENT: {value: '0', category: rollout}
           SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST: {value: vi7SA9ckQCe4ccobWNxlbdcNdC23, category: rollout}
           OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
           OMI_CUSTOMER_DATA_PROJECT:
@@ -3946,12 +3759,15 @@ environments:
             source: environment
           SYNC_TASKS_INVOKER_SA:
             source: environment
+          FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
+            source: literal
+            value: 'false'
           CONVERSATIONS_V3:
             source: literal
             value: 'on'
           CONVERSATIONS_V3_STAGE:
             source: literal
-            value: beta
+            value: all
           CONVERSATIONS_V3_FIRST_APP_BUILD:
             source: literal
             value: ''
@@ -4039,12 +3855,22 @@ environments:
         OMI_CUSTOMER_DATA_PROJECT:
           value: based-hardware
           category: service_discovery
+        FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
+          value: 'false'
+          category: ops_kill
         POSTHOG_HOST:
           value: https://us.posthog.com
           category: telemetry
         MENTOR_PIPELINE: {value: cohort, category: rollout}
         OMI_FIRESTORE_DATA_PLANE_PROJECT:
           value: based-hardware
+        CONVERSATIONS_V3:
+          value: 'on'
+          category: ops_kill
+        CONVERSATIONS_V3_STAGE: {value: all, category: rollout}
+        CONVERSATIONS_V3_FIRST_APP_BUILD:
+          value: ''
+          category: config
       secrets:
         SCREEN_VECTOR_STRIPE_API_KEY:
           env_var: SCREEN_VECTOR_STRIPE_READ_SECRET
@@ -4070,6 +3896,7 @@ environments:
       services:
         backend:
           forbidden_env:
+          - OMI_HOME_VISIBILITY_INDEX_OWNERS
           - BATCH_HELD_POLL_SKIP_ENABLED
           - BATCH_PROJECTION_FINISH_BACKOFF_ENABLED
           - DREAM_AGENT_PAID_PERCENT
@@ -4156,9 +3983,6 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
-            HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED:
-              value: 'true'
-              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -4186,7 +4010,6 @@ environments:
               env_var: LADDER_V1_ARCHITECT_YEAR_PRICE_ID
               provisional: true
             PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
-            SYNC_POLL_BACKOFF_ENABLED: {value: 'true', category: rollout}
             SYNC_RECORD_COVERAGE_WAIT_MEMO:
               value: 'true'
               category: ops_kill
@@ -4199,7 +4022,7 @@ environments:
             OMI_EXTERNAL_LIST_POLLING_CACHE_ENABLED: {value: 'true', category: rollout}
             OMI_EXTERNAL_LIST_POLLING_CACHE_PERCENT: {value: '100', category: rollout}
             VAD_CACHE_TTL_SECONDS: {value: '86400', category: rollout}
-            BATCH_PIPELINE_SHADOW_PERCENT: {value: '25', category: rollout}
+            BATCH_PIPELINE_SHADOW_PERCENT: {value: '0', category: rollout}
             BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR:
               value: '200'
               category: ops_kill
@@ -4312,7 +4135,9 @@ environments:
             CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
               value: 'true'
               category: ops_kill
-            CAPTURE_GROUP_CONTAINMENT_MODE: {value: shadow, category: rollout}
+            CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
+            NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
+            CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -4447,6 +4272,42 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            TYPESENSE_HOST_PORT: {value: '443', category: rollout}
+            OMI_LANGSMITH_PROMPT_CACHE_TTL_SECONDS: {value: '3600', category: rollout}
+            OMI_LANGSMITH_AGENTIC_PROMPT_NAME: {value: agentic-chat-main, category: rollout}
+            NOTES_SHORT_CLIP_FLOOR: {value: 'false', category: rollout}
+            LANGSMITH_TRACING: {value: 'false', category: rollout}
+            LANGCHAIN_TRACING_V2: {value: 'false', category: rollout}
+            HTTP_POST_TIMEOUT: {value: '600', category: rollout}
+            HTTP_GET_TIMEOUT: {value: '30', category: rollout}
+            HTTP_DEFAULT_TIMEOUT: {value: '600', category: rollout}
+            HTTP_AUDIO_MERGE_RUN_TIMEOUT: {value: '600', category: rollout}
+            HOME_FEED_ENABLED: {value: 'false', category: rollout}
+            FAIR_USE_ENABLED: {value: 'true', category: rollout}
+            BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
+            AUDIO_MERGE_DISPATCH_MODE: {value: cloud_tasks, category: rollout}
+            CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE:
+              value: '2048'
+              category: config
+            CONVERSATIONS_V3_LOCKED_DERIVED_BYTES:
+              value: '8388608'
+              category: config
+            CONVERSATIONS_V3_LOCKED_MAX_BATCHES:
+              value: '6'
+              category: config
+            CONVERSATIONS_V3_LOCKED_DAILY_PASSES:
+              value: '20'
+              category: config
+            CONVERSATIONS_V3_LIVE_TITLE:
+              value: 'on'
+              category: ops_kill
+            CONVERSATIONS_V3_FAST_FINISH:
+              value: 'on'
+              category: ops_kill
+            CONVERSATIONS_V3_FAST_FINISH_CHUNKED:
+              value: 'on'
+              category: ops_kill
+            CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
             ANDROID_BILLING: {value: stripe, category: rollout}
             PLAY_RTDN_OIDC_AUDIENCE:
               value: https://api.omi.me/v2/internal/play-billing/rtdn
@@ -4470,6 +4331,8 @@ environments:
               category: ops_kill
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
+            LIFECYCLE_V2_MODE: {value: shadow, category: rollout}
+            LIFECYCLE_V2_MODE_SERVE_PERCENT: {value: '1', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
             PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED:
               value: 'true'
@@ -4477,37 +4340,10 @@ environments:
             EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED:
               value: 'true'
               category: ops_kill
-            EPISODE_COMPOSER_CONTEXT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSER_DETAIL_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_WAIT_SECONDS:
-              value: '1200'
-              category: config
             FIRST_SUMMARY_DEADLINE_SECONDS:
               value: '60'
               category: config
-            EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED:
-              value: 'true'
-              category: ops_kill
             HOME_SETTLED_EMPTY_WIRE_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED:
-              value: 'false'
-              category: ops_kill
-            EPISODES_ENABLED:
-              value: 'off'
-              category: ops_kill
-            EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED:
               value: 'true'
               category: ops_kill
             CONVERSATION_NOTES_SCALED_DETAIL_ENABLED:
@@ -4536,6 +4372,7 @@ environments:
               value: 'true'
               category: ops_kill
             SYNC_FUTURE_CAPTURE_CLAMP_ENABLED: {value: 'false', category: rollout}
+            SYNC_PROCESSING_QUIET_SECONDS: {value: '120', category: rollout}
             RECORD_SEAL_REPAIR_FRESH_ENABLED:
               value: 'true'
               category: ops_kill
@@ -4564,13 +4401,30 @@ environments:
             ENRICHMENT_FRESH_TASKS_QUEUE:
               value: enrichment-fresh
               category: reliability
+            ENRICHMENT_FIRST_WEEK_TASKS_QUEUE:
+              value: enrichment-first-week
+              category: reliability
+            FIRST_WEEK_SUMMARY_DEADLINE_HOURS:
+              value: '168'
+              category: config
+            FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
+              value: 'false'
+              category: ops_kill
+            FIRST_WEEK_FORCED_CLOSE_ENABLED:
+              value: 'false'
+              category: ops_kill
+            FIRST_WEEK_CLOSE_RESERVE_HOURS:
+              value: '24'
+              category: config
+            FIRST_WEEK_REPAIR_ADMISSION_LIMIT:
+              value: '4'
+              category: config
             ENRICHMENT_TASKS_HANDLER_URL:
               value: https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run
               category: reliability
             ENRICHMENT_TASKS_OIDC_AUDIENCE:
               value: https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run
               category: service_auth
-            SYNC_POLL_BACKOFF_PERCENT: {value: '5', category: rollout}
             OMI_REFERRAL_CAMPAIGN_PREVIEW_UIDS: {value: 'viUv7GtdoHXbK1UBCDlPuTDuPgJ2,kiTPO8XwMlOpFpb4x1diyMg213j2,UZXlf0K6KlNbPmkNwPH73krNwhj1',
               category: rollout}
             OMI_FLAGS_FIRESTORE_PROJECT:
@@ -4579,7 +4433,7 @@ environments:
             OMI_FLAGS_FIRESTORE_DATABASE:
               value: omi-flags
               category: service_discovery
-            OMI_FLAGS_SOURCE: {value: dual, category: rollout}
+            OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
             HOSTED_DIARIZATION_API_URL:
               value: http://172.16.160.20/diarizer-batch
               category: service_discovery
@@ -4588,8 +4442,8 @@ environments:
             TRANSCRIPTION_FINAL_PASS_PERCENT: {value: '5', category: rollout}
             TRANSCRIPTION_FINAL_PASS_AUTHORITATIVE: {value: 'true', category: rollout}
             TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED: {value: 'true', category: rollout}
-            TRANSCRIPTION_SHADOW_ENABLED: {value: 'true', category: rollout}
-            TRANSCRIPTION_SHADOW_KILL_SWITCH: {value: 'false', category: rollout}
+            TRANSCRIPTION_SHADOW_ENABLED: {value: 'false', category: rollout}
+            TRANSCRIPTION_SHADOW_KILL_SWITCH: {value: 'true', category: rollout}
             TRANSCRIPTION_SHADOW_PERCENT: {value: '5', category: rollout}
             TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS: {value: '1200', category: rollout}
             TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_AUDIO_HOURS: {value: '150', category: rollout}
@@ -4620,8 +4474,8 @@ environments:
               value: phc_z3qUFhGUgYIOMYnfxVSrLmYISQvbgph8iREQv3sez3Y
               category: telemetry
             MENTOR_PIPELINE: {value: cohort, category: rollout}
-            SPEAKER_GROUPING_SHADOW: {value: cohort, category: rollout}
-            SPEAKER_GROUPING_SHADOW_PERCENT: {value: '10', category: rollout}
+            SPEAKER_GROUPING_SHADOW: {value: 'off', category: rollout}
+            SPEAKER_GROUPING_SHADOW_PERCENT: {value: '0', category: rollout}
             OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
             FIREBASE_SIGNER_SERVICE_ACCOUNT:
               value: backend-runtime@based-hardware.iam.gserviceaccount.com
@@ -4702,7 +4556,7 @@ environments:
             CONVERSATIONS_V3:
               value: 'on'
               category: ops_kill
-            CONVERSATIONS_V3_STAGE: {value: beta, category: rollout}
+            CONVERSATIONS_V3_STAGE: {value: all, category: rollout}
             CONVERSATIONS_V3_FIRST_APP_BUILD:
               value: ''
               category: config
@@ -4752,9 +4606,6 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'true'
               category: ops_kill
-            HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED:
-              value: 'true'
-              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -4764,8 +4615,6 @@ environments:
             UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'true', category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
             PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
-            SYNC_POLL_BACKOFF_ENABLED: {value: 'true', category: rollout}
-            SYNC_POLL_BACKOFF_PERCENT: {value: '5', category: rollout}
             SYNC_RECORD_COVERAGE_WAIT_MEMO:
               value: 'true'
               category: ops_kill
@@ -4776,7 +4625,7 @@ environments:
               value: 'true'
               category: ops_kill
             VAD_CACHE_TTL_SECONDS: {value: '7200', category: rollout}
-            BATCH_PIPELINE_SHADOW_PERCENT: {value: '25', category: rollout}
+            BATCH_PIPELINE_SHADOW_PERCENT: {value: '0', category: rollout}
             BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR:
               value: '200'
               category: ops_kill
@@ -4894,7 +4743,9 @@ environments:
             CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
               value: 'true'
               category: ops_kill
-            CAPTURE_GROUP_CONTAINMENT_MODE: {value: shadow, category: rollout}
+            CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
+            NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
+            CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -5035,6 +4886,37 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            SONIOX_ORDERED_FINALIZE: {value: 'false', category: rollout}
+            RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
+            RECORD_WAL_DUPLICATE_SHADOW_PRE_FENCE: {value: 'true', category: rollout}
+            RECORD_WAL_DUPLICATE_SHADOW_EPOCH: {value: '1795738890', category: rollout}
+            NOTES_SHORT_CLIP_FLOOR: {value: 'false', category: rollout}
+            LANGCHAIN_TRACING_V2: {value: 'false', category: rollout}
+            HTTP_SYNC_JOBS_RUN_TIMEOUT: {value: '1500', category: rollout}
+            HTTP_POST_TIMEOUT: {value: '600', category: rollout}
+            HTTP_DEFAULT_TIMEOUT: {value: '600', category: rollout}
+            HTTP_AUDIO_MERGE_RUN_TIMEOUT: {value: '600', category: rollout}
+            HOME_FEED_ENABLED: {value: 'false', category: rollout}
+            FIRST_SUMMARY_DEADLINE_SECONDS: {value: '60', category: rollout}
+            FAIR_USE_ENABLED: {value: 'true', category: rollout}
+            CONVERSATION_BATCH_PURGE_COALESCING_ENABLED: {value: 'false', category: rollout}
+            CONVERSATIONS_V3_LIVE_TITLE: {value: 'on', category: rollout}
+            BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
+            BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED: {value: 'false', category: rollout}
+            AUDIO_MERGE_DISPATCH_MODE: {value: cloud_tasks, category: rollout}
+            CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE:
+              value: '2048'
+              category: config
+            CONVERSATIONS_V3_LOCKED_DERIVED_BYTES:
+              value: '8388608'
+              category: config
+            CONVERSATIONS_V3_LOCKED_MAX_BATCHES:
+              value: '6'
+              category: config
+            CONVERSATIONS_V3_LOCKED_DAILY_PASSES:
+              value: '20'
+              category: config
+            CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
             CONVERSATIONS_V3_BACKFILL:
               value: 'on'
               category: ops_kill
@@ -5046,6 +4928,8 @@ environments:
               category: ops_kill
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
+            LIFECYCLE_V2_MODE: {value: shadow, category: rollout}
+            LIFECYCLE_V2_MODE_SERVE_PERCENT: {value: '1', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
             PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED:
               value: 'true'
@@ -5053,31 +4937,7 @@ environments:
             EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED:
               value: 'true'
               category: ops_kill
-            EPISODE_COMPOSER_CONTEXT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSER_DETAIL_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED:
-              value: 'true'
-              category: ops_kill
             HOME_SETTLED_EMPTY_WIRE_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED:
-              value: 'false'
-              category: ops_kill
-            EPISODES_ENABLED:
-              value: 'off'
-              category: ops_kill
-            EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED:
               value: 'true'
               category: ops_kill
             CONVERSATION_NOTES_SCALED_DETAIL_ENABLED:
@@ -5125,7 +4985,7 @@ environments:
             BATCH_FINAL_PASS_ENABLED:
               value: 'true'
               category: ops_kill
-            BATCH_VENDOR_ROUTE_TABLE: {value: '{"schema_version":1,"table_version":"en-overflow-1116","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":1000.0,"monthly_budget_usd":null,"failover_only":true,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
+            BATCH_VENDOR_ROUTE_TABLE: {value: '{"schema_version":1,"table_version":"soniox-unsupported-1127","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
               category: rollout}
             BATCH_VENDOR_OVERFLOW_PRIORITIES:
               value: fresh,recent
@@ -5146,6 +5006,24 @@ environments:
             ENRICHMENT_FRESH_TASKS_QUEUE:
               value: enrichment-fresh
               category: reliability
+            ENRICHMENT_FIRST_WEEK_TASKS_QUEUE:
+              value: enrichment-first-week
+              category: reliability
+            FIRST_WEEK_SUMMARY_DEADLINE_HOURS:
+              value: '168'
+              category: config
+            FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
+              value: 'false'
+              category: ops_kill
+            FIRST_WEEK_FORCED_CLOSE_ENABLED:
+              value: 'false'
+              category: ops_kill
+            FIRST_WEEK_CLOSE_RESERVE_HOURS:
+              value: '24'
+              category: config
+            FIRST_WEEK_REPAIR_ADMISSION_LIMIT:
+              value: '4'
+              category: config
             ENRICHMENT_TASKS_HANDLER_URL:
               value: https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run
               category: reliability
@@ -5167,7 +5045,7 @@ environments:
             OMI_FLAGS_FIRESTORE_DATABASE:
               value: omi-flags
               category: service_discovery
-            OMI_FLAGS_SOURCE: {value: dual, category: rollout}
+            OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
             SUMMARY_DEBT_REPAIR_ENABLED: {value: 'false', category: rollout}
             HOSTED_DIARIZATION_API_URL:
               value: http://172.16.160.20/diarizer-batch
@@ -5177,8 +5055,8 @@ environments:
             TRANSCRIPTION_FINAL_PASS_PERCENT: {value: '5', category: rollout}
             TRANSCRIPTION_FINAL_PASS_AUTHORITATIVE: {value: 'true', category: rollout}
             TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED: {value: 'true', category: rollout}
-            TRANSCRIPTION_SHADOW_ENABLED: {value: 'true', category: rollout}
-            TRANSCRIPTION_SHADOW_KILL_SWITCH: {value: 'false', category: rollout}
+            TRANSCRIPTION_SHADOW_ENABLED: {value: 'false', category: rollout}
+            TRANSCRIPTION_SHADOW_KILL_SWITCH: {value: 'true', category: rollout}
             TRANSCRIPTION_SHADOW_PERCENT: {value: '5', category: rollout}
             TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS: {value: '1200', category: rollout}
             TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_AUDIO_HOURS: {value: '150', category: rollout}
@@ -5196,8 +5074,8 @@ environments:
             DREAM_AGENT_TOKENS_PER_MINUTE: {value: '2000000', category: rollout}
             DREAM_AGENT_CANARY_UID: {value: dream-canary-prod-01, category: rollout}
             MENTOR_PIPELINE: {value: cohort, category: rollout}
-            SPEAKER_GROUPING_SHADOW: {value: cohort, category: rollout}
-            SPEAKER_GROUPING_SHADOW_PERCENT: {value: '10', category: rollout}
+            SPEAKER_GROUPING_SHADOW: {value: 'off', category: rollout}
+            SPEAKER_GROUPING_SHADOW_PERCENT: {value: '0', category: rollout}
             LISTEN_FINALIZATION_DURABLE_ATTEMPT_CAP_ENABLED: {value: 'true', category: rollout}
             LISTEN_FINALIZATION_RECOVERY_MINIMUM_TERMINAL_ENABLED: {value: 'true', category: rollout}
             OMI_CUSTOMER_DATA_PROJECT:
@@ -5268,6 +5146,7 @@ environments:
             SYNC_JOB_COMPLETED_TTL_SECONDS: {value: '21600', category: rollout}
             SYNC_JOB_METRIC_ONCE_TTL_SECONDS: {value: '3600', category: rollout}
             SYNC_LEGACY_COMPLETION_CONVERGENCE: {value: 'true', category: rollout}
+            SYNC_PROCESSING_QUIET_SECONDS: {value: '120', category: rollout}
             SYNC_TASKS_MAX_ATTEMPTS:
               value: '5'
               category: reliability
@@ -5281,7 +5160,7 @@ environments:
             CONVERSATIONS_V3:
               value: 'on'
               category: ops_kill
-            CONVERSATIONS_V3_STAGE: {value: beta, category: rollout}
+            CONVERSATIONS_V3_STAGE: {value: all, category: rollout}
             CONVERSATIONS_V3_FIRST_APP_BUILD:
               value: ''
               category: config
@@ -5332,9 +5211,6 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'false'
               category: ops_kill
-            HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED:
-              value: 'true'
-              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -5353,8 +5229,6 @@ environments:
               value: '8'
               category: reliability
             PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
-            SYNC_POLL_BACKOFF_ENABLED: {value: 'false', category: rollout}
-            SYNC_POLL_BACKOFF_PERCENT: {value: '0', category: rollout}
             SYNC_RECORD_COVERAGE_WAIT_MEMO:
               value: 'true'
               category: ops_kill
@@ -5365,7 +5239,7 @@ environments:
               value: 'true'
               category: ops_kill
             VAD_CACHE_TTL_SECONDS: {value: '7200', category: rollout}
-            BATCH_PIPELINE_SHADOW_PERCENT: {value: '25', category: rollout}
+            BATCH_PIPELINE_SHADOW_PERCENT: {value: '0', category: rollout}
             BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR:
               value: '200'
               category: ops_kill
@@ -5477,7 +5351,9 @@ environments:
             CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
               value: 'true'
               category: ops_kill
-            CAPTURE_GROUP_CONTAINMENT_MODE: {value: shadow, category: rollout}
+            CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
+            NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
+            CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -5601,6 +5477,54 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
+            OBJECT_LAKE_WRITE_PERCENT: {value: '0', category: rollout}
+            OBJECT_LAKE_WRITE_ENABLED: {value: 'false', category: rollout}
+            OBJECT_LAKE_READ_ENABLED: {value: 'true', category: rollout}
+            OBJECT_LAKE_INLINE_MAX_BYTES: {value: '4096', category: rollout}
+            TYPESENSE_HOST_PORT: {value: '443', category: rollout}
+            SUMMARY_DEBT_REPAIR_ENABLED: {value: 'false', category: rollout}
+            SONIOX_ORDERED_FINALIZE: {value: 'false', category: rollout}
+            RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
+            PROVIDER_STT_TASKS_QUEUE: {value: provider-stt, category: rollout}
+            PROVIDER_STT_TASKS_OIDC_AUDIENCE: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app', category: rollout}
+            PROVIDER_STT_TASKS_HANDLER_URL: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app', category: rollout}
+            NOTES_SHORT_CLIP_FLOOR: {value: 'false', category: rollout}
+            MEETING_NOTES_EVIDENCE_WAIT_SECONDS: {value: '25', category: rollout}
+            LISTEN_FINALIZATION_RECOVERY_MINIMUM_TERMINAL_ENABLED: {value: 'true', category: rollout}
+            LISTEN_FINALIZATION_RECONCILE_INTERVAL_SECONDS: {value: '10', category: rollout}
+            LISTEN_FINALIZATION_DURABLE_ATTEMPT_CAP_ENABLED: {value: 'true', category: rollout}
+            LISTEN_BATCH_RECONNECT_ENABLED: {value: 'true', category: rollout}
+            LANGCHAIN_TRACING_V2: {value: 'false', category: rollout}
+            HTTP_SYNC_JOBS_RUN_TIMEOUT: {value: '1500', category: rollout}
+            HTTP_POST_TIMEOUT: {value: '600', category: rollout}
+            HTTP_DEFAULT_TIMEOUT: {value: '600', category: rollout}
+            HTTP_AUDIO_MERGE_RUN_TIMEOUT: {value: '600', category: rollout}
+            HOME_FEED_ENABLED: {value: 'false', category: rollout}
+            FIRST_SUMMARY_DEADLINE_SECONDS: {value: '60', category: rollout}
+            FAIR_USE_ENABLED: {value: 'true', category: rollout}
+            DREAM_AGENT_MANUAL_RUNS_PER_DAY: {value: '3', category: rollout}
+            DREAM_AGENT_HUNT_INTERVAL_HOURS: {value: '2', category: rollout}
+            CONVERSATION_BATCH_PURGE_COALESCING_ENABLED: {value: 'false', category: rollout}
+            CONVERSATIONS_V3_BACKFILL: {value: 'on', category: rollout}
+            BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
+            BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED: {value: 'false', category: rollout}
+            AUDIO_MERGE_DISPATCH_MODE: {value: cloud_tasks, category: rollout}
+            CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE:
+              value: '2048'
+              category: config
+            CONVERSATIONS_V3_LOCKED_DERIVED_BYTES:
+              value: '8388608'
+              category: config
+            CONVERSATIONS_V3_LOCKED_MAX_BATCHES:
+              value: '6'
+              category: config
+            CONVERSATIONS_V3_LOCKED_DAILY_PASSES:
+              value: '20'
+              category: config
+            CONVERSATIONS_V3_LIVE_TITLE:
+              value: 'on'
+              category: ops_kill
+            CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
             BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED:
               value: 'false'
               category: ops_kill
@@ -5609,6 +5533,8 @@ environments:
               category: ops_kill
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
+            LIFECYCLE_V2_MODE: {value: shadow, category: rollout}
+            LIFECYCLE_V2_MODE_SERVE_PERCENT: {value: '1', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
             PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED:
               value: 'true'
@@ -5616,31 +5542,7 @@ environments:
             EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED:
               value: 'true'
               category: ops_kill
-            EPISODE_COMPOSER_CONTEXT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSER_DETAIL_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED:
-              value: 'true'
-              category: ops_kill
             HOME_SETTLED_EMPTY_WIRE_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED:
-              value: 'false'
-              category: ops_kill
-            EPISODES_ENABLED:
-              value: 'off'
-              category: ops_kill
-            EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED:
               value: 'true'
               category: ops_kill
             CONVERSATION_NOTES_SCALED_DETAIL_ENABLED:
@@ -5665,7 +5567,7 @@ environments:
             OMI_FLAGS_FIRESTORE_DATABASE:
               value: omi-flags
               category: service_discovery
-            OMI_FLAGS_SOURCE: {value: dual, category: rollout}
+            OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
             HOME_TRANSCRIPTION_PRESENTATION_GATE:
               value: 'true'
               category: ops_kill
@@ -5691,7 +5593,7 @@ environments:
             BATCH_FINAL_PASS_ENABLED:
               value: 'true'
               category: ops_kill
-            BATCH_VENDOR_ROUTE_TABLE: {value: '{"schema_version":1,"table_version":"en-overflow-1116","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":1000.0,"monthly_budget_usd":null,"failover_only":true,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
+            BATCH_VENDOR_ROUTE_TABLE: {value: '{"schema_version":1,"table_version":"soniox-unsupported-1127","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
               category: rollout}
             BATCH_VENDOR_OVERFLOW_PRIORITIES:
               value: fresh,recent
@@ -5712,6 +5614,24 @@ environments:
             ENRICHMENT_FRESH_TASKS_QUEUE:
               value: enrichment-fresh
               category: reliability
+            ENRICHMENT_FIRST_WEEK_TASKS_QUEUE:
+              value: enrichment-first-week
+              category: reliability
+            FIRST_WEEK_SUMMARY_DEADLINE_HOURS:
+              value: '168'
+              category: config
+            FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
+              value: 'false'
+              category: ops_kill
+            FIRST_WEEK_FORCED_CLOSE_ENABLED:
+              value: 'false'
+              category: ops_kill
+            FIRST_WEEK_CLOSE_RESERVE_HOURS:
+              value: '24'
+              category: config
+            FIRST_WEEK_REPAIR_ADMISSION_LIMIT:
+              value: '4'
+              category: config
             ENRICHMENT_TASKS_HANDLER_URL:
               value: https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run
               category: reliability
@@ -5726,8 +5646,8 @@ environments:
             TRANSCRIPTION_FINAL_PASS_PERCENT: {value: '5', category: rollout}
             TRANSCRIPTION_FINAL_PASS_AUTHORITATIVE: {value: 'true', category: rollout}
             TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED: {value: 'true', category: rollout}
-            TRANSCRIPTION_SHADOW_ENABLED: {value: 'true', category: rollout}
-            TRANSCRIPTION_SHADOW_KILL_SWITCH: {value: 'false', category: rollout}
+            TRANSCRIPTION_SHADOW_ENABLED: {value: 'false', category: rollout}
+            TRANSCRIPTION_SHADOW_KILL_SWITCH: {value: 'true', category: rollout}
             TRANSCRIPTION_SHADOW_PERCENT: {value: '5', category: rollout}
             TRANSCRIPTION_SHADOW_DAILY_AUDIO_HOURS: {value: '1200', category: rollout}
             TRANSCRIPTION_SYNC_FINAL_PASS_HOURLY_AUDIO_HOURS: {value: '150', category: rollout}
@@ -5739,8 +5659,8 @@ environments:
               category: reliability
             DREAM_AGENT_PASSES_PER_DAY: {value: '48', category: rollout}
             MENTOR_PIPELINE: {value: cohort, category: rollout}
-            SPEAKER_GROUPING_SHADOW: {value: cohort, category: rollout}
-            SPEAKER_GROUPING_SHADOW_PERCENT: {value: '10', category: rollout}
+            SPEAKER_GROUPING_SHADOW: {value: 'off', category: rollout}
+            SPEAKER_GROUPING_SHADOW_PERCENT: {value: '0', category: rollout}
             OMI_CUSTOMER_DATA_PROJECT:
               value: based-hardware
             LISTEN_FINALIZATION_DISPATCH_MODE:
@@ -5812,6 +5732,7 @@ environments:
             SYNC_JOB_COMPLETED_TTL_SECONDS: {value: '21600', category: rollout}
             SYNC_JOB_METRIC_ONCE_TTL_SECONDS: {value: '3600', category: rollout}
             SYNC_LEGACY_COMPLETION_CONVERGENCE: {value: 'true', category: rollout}
+            SYNC_PROCESSING_QUIET_SECONDS: {value: '120', category: rollout}
             SYNC_TASKS_MAX_ATTEMPTS:
               value: '5'
               category: reliability
@@ -5825,7 +5746,7 @@ environments:
             CONVERSATIONS_V3:
               value: 'on'
               category: ops_kill
-            CONVERSATIONS_V3_STAGE: {value: beta, category: rollout}
+            CONVERSATIONS_V3_STAGE: {value: all, category: rollout}
             CONVERSATIONS_V3_FIRST_APP_BUILD:
               value: ''
               category: config
@@ -5880,9 +5801,6 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'false'
               category: ops_kill
-            HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED:
-              value: 'true'
-              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -5892,8 +5810,6 @@ environments:
             UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'true', category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
             PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
-            SYNC_POLL_BACKOFF_ENABLED: {value: 'true', category: rollout}
-            SYNC_POLL_BACKOFF_PERCENT: {value: '5', category: rollout}
             SYNC_RECORD_COVERAGE_WAIT_MEMO:
               value: 'true'
               category: ops_kill
@@ -5903,7 +5819,7 @@ environments:
             SYNC_RECORD_DECODE_FAILURE_MEMO:
               value: 'true'
               category: ops_kill
-            BATCH_PIPELINE_SHADOW_PERCENT: {value: '25', category: rollout}
+            BATCH_PIPELINE_SHADOW_PERCENT: {value: '0', category: rollout}
             BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR:
               value: '200'
               category: ops_kill
@@ -6016,7 +5932,9 @@ environments:
             CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
               value: 'true'
               category: ops_kill
-            CAPTURE_GROUP_CONTAINMENT_MODE: {value: shadow, category: rollout}
+            CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
+            NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
+            CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -6109,8 +6027,48 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
+            TYPESENSE_HOST_PORT: {value: '443', category: rollout}
+            SYNC_LINEAGE_RESOLVE_ENABLED: {value: 'true', category: rollout}
+            SONIOX_ORDERED_FINALIZE: {value: 'false', category: rollout}
+            NOTES_SHORT_CLIP_FLOOR: {value: 'false', category: rollout}
+            LANGCHAIN_TRACING_V2: {value: 'false', category: rollout}
+            HTTP_GET_TIMEOUT: {value: '30', category: rollout}
+            HTTP_DEFAULT_TIMEOUT: {value: '600', category: rollout}
+            HOME_FEED_ENABLED: {value: 'false', category: rollout}
+            FIRST_SUMMARY_DEADLINE_SECONDS: {value: '120', category: rollout}
+            FAIR_USE_ENABLED: {value: 'true', category: rollout}
+            BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
+            BATCH_PIPELINE_PROVIDER_MERGE_MEMBERSHIP_ENABLED: {value: 'true', category: rollout}
+            BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH: {value: '1', category: rollout}
+            CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE:
+              value: '2048'
+              category: config
+            CONVERSATIONS_V3_LOCKED_DERIVED_BYTES:
+              value: '8388608'
+              category: config
+            CONVERSATIONS_V3_LOCKED_MAX_BATCHES:
+              value: '6'
+              category: config
+            CONVERSATIONS_V3_LOCKED_DAILY_PASSES:
+              value: '20'
+              category: config
+            CONVERSATIONS_V3_LIVE_TITLE:
+              value: 'off'
+              category: ops_kill
+            CONVERSATIONS_V3_FAST_FINISH:
+              value: 'on'
+              category: ops_kill
+            CONVERSATIONS_V3_FAST_FINISH_CHUNKED:
+              value: 'on'
+              category: ops_kill
+            CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT: {value: '100', category: rollout}
+            CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS:
+              value: '1000000000'
+              category: config
+            CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
             BATCH_PIPELINE_SERVING_SWEEP_PAGE_ROWS: {value: '200', category: rollout}
-            BATCH_PIPELINE_SERVING_TICK_SECONDS: {value: '10', category: rollout}
+            BATCH_PIPELINE_SERVING_TICK_SECONDS: {value: '20', category: rollout}
+            BATCH_PIPELINE_PROJECTION_FOLLOWUP_SLOTS: {value: '4', category: rollout}
             BATCH_PROJECTION_FINISH_CLASSIFY_PAGE_LIMIT: {value: '16', category: rollout}
             BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED:
               value: 'false'
@@ -6123,6 +6081,8 @@ environments:
               category: ops_kill
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
+            LIFECYCLE_V2_MODE: {value: shadow, category: rollout}
+            LIFECYCLE_V2_MODE_SERVE_PERCENT: {value: '1', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
             PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED:
               value: 'true'
@@ -6130,31 +6090,7 @@ environments:
             EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED:
               value: 'true'
               category: ops_kill
-            EPISODE_COMPOSER_CONTEXT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSER_DETAIL_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED:
-              value: 'true'
-              category: ops_kill
             HOME_SETTLED_EMPTY_WIRE_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED:
-              value: 'false'
-              category: ops_kill
-            EPISODES_ENABLED:
-              value: 'off'
-              category: ops_kill
-            EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED:
               value: 'true'
               category: ops_kill
             CONVERSATION_NOTES_SCALED_DETAIL_ENABLED:
@@ -6182,7 +6118,7 @@ environments:
             OMI_FLAGS_FIRESTORE_DATABASE:
               value: omi-flags
               category: service_discovery
-            OMI_FLAGS_SOURCE: {value: dual, category: rollout}
+            OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
             HOME_TRANSCRIPTION_PRESENTATION_GATE:
               value: 'true'
               category: ops_kill
@@ -6193,6 +6129,7 @@ environments:
               value: 'true'
               category: ops_kill
             SYNC_FUTURE_CAPTURE_CLAMP_ENABLED: {value: 'true', category: rollout}
+            SYNC_PROCESSING_QUIET_SECONDS: {value: '120', category: rollout}
             RECORD_SEAL_REPAIR_FRESH_ENABLED:
               value: 'true'
               category: ops_kill
@@ -6208,7 +6145,7 @@ environments:
             BATCH_FINAL_PASS_ENABLED:
               value: 'false'
               category: ops_kill
-            BATCH_VENDOR_ROUTE_TABLE: {value: '{"schema_version":1,"table_version":"en-overflow-1116","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":1000.0,"monthly_budget_usd":null,"failover_only":true,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
+            BATCH_VENDOR_ROUTE_TABLE: {value: '{"schema_version":1,"table_version":"soniox-unsupported-1127","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
               category: rollout}
             BATCH_VENDOR_OVERFLOW_PRIORITIES:
               value: fresh,recent
@@ -6229,6 +6166,24 @@ environments:
             ENRICHMENT_FRESH_TASKS_QUEUE:
               value: enrichment-fresh
               category: reliability
+            ENRICHMENT_FIRST_WEEK_TASKS_QUEUE:
+              value: enrichment-first-week
+              category: reliability
+            FIRST_WEEK_SUMMARY_DEADLINE_HOURS:
+              value: '168'
+              category: config
+            FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
+              value: 'false'
+              category: ops_kill
+            FIRST_WEEK_FORCED_CLOSE_ENABLED:
+              value: 'false'
+              category: ops_kill
+            FIRST_WEEK_CLOSE_RESERVE_HOURS:
+              value: '24'
+              category: config
+            FIRST_WEEK_REPAIR_ADMISSION_LIMIT:
+              value: '4'
+              category: config
             ENRICHMENT_TASKS_HANDLER_URL:
               value: https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run
               category: reliability
@@ -6266,6 +6221,15 @@ environments:
             BATCH_PIPELINE_SERVING_METRICS_MIN_REFRESH_SECONDS:
               value: '60'
               category: reliability
+            BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_ENABLED:
+              value: 'true'
+              category: ops_kill
+            BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_PERCENT:
+              value: '1'
+              category: ops_kill
+            BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED:
+              value: 'true'
+              category: ops_kill
             OMI_SHAPED_AGENT_MODE: {value: 'on', category: rollout}
             DREAM_AGENT_ENABLED: {value: 'true', category: rollout}
             DREAM_AGENT_CONCURRENCY:
@@ -6275,8 +6239,8 @@ environments:
               value: '64'
               category: reliability
             MENTOR_PIPELINE: {value: cohort, category: rollout}
-            SPEAKER_GROUPING_SHADOW: {value: cohort, category: rollout}
-            SPEAKER_GROUPING_SHADOW_PERCENT: {value: '10', category: rollout}
+            SPEAKER_GROUPING_SHADOW: {value: 'off', category: rollout}
+            SPEAKER_GROUPING_SHADOW_PERCENT: {value: '0', category: rollout}
             OMI_CUSTOMER_DATA_PROJECT:
               value: based-hardware
             ACCOUNT_DELETION_DISPATCH_MODE:
@@ -6319,7 +6283,7 @@ environments:
             CONVERSATIONS_V3:
               value: 'on'
               category: ops_kill
-            CONVERSATIONS_V3_STAGE: {value: beta, category: rollout}
+            CONVERSATIONS_V3_STAGE: {value: all, category: rollout}
             CONVERSATIONS_V3_FIRST_APP_BUILD:
               value: ''
               category: config
@@ -6373,9 +6337,6 @@ environments:
             BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED:
               value: 'false'
               category: ops_kill
-            HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED:
-              value: 'true'
-              category: ops_kill
             PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -6385,8 +6346,6 @@ environments:
             UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'true', category: rollout}
             UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
             PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
-            SYNC_POLL_BACKOFF_ENABLED: {value: 'true', category: rollout}
-            SYNC_POLL_BACKOFF_PERCENT: {value: '5', category: rollout}
             SYNC_RECORD_COVERAGE_WAIT_MEMO:
               value: 'true'
               category: ops_kill
@@ -6396,7 +6355,7 @@ environments:
             SYNC_RECORD_DECODE_FAILURE_MEMO:
               value: 'true'
               category: ops_kill
-            BATCH_PIPELINE_SHADOW_PERCENT: {value: '25', category: rollout}
+            BATCH_PIPELINE_SHADOW_PERCENT: {value: '0', category: rollout}
             BATCH_PIPELINE_SHADOW_PAID_RECOVERY_PER_HOUR:
               value: '200'
               category: ops_kill
@@ -6509,7 +6468,9 @@ environments:
             CONVERSATION_SMART_MERGE_FLATTEN_ENABLED:
               value: 'true'
               category: ops_kill
-            CAPTURE_GROUP_CONTAINMENT_MODE: {value: shadow, category: rollout}
+            CAPTURE_GROUP_CONTAINMENT_MODE: {value: 'off', category: rollout}
+            NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
+            CALLS_RECAP_MODE: {value: 'off', category: rollout}
             SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
               value: 'true'
               category: ops_kill
@@ -6602,8 +6563,48 @@ environments:
             BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_ASYNC_PROJECTION_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'on', category: rollout}
+            TYPESENSE_HOST_PORT: {value: '443', category: rollout}
+            SYNC_LINEAGE_RESOLVE_ENABLED: {value: 'true', category: rollout}
+            SONIOX_ORDERED_FINALIZE: {value: 'false', category: rollout}
+            NOTES_SHORT_CLIP_FLOOR: {value: 'false', category: rollout}
+            LANGCHAIN_TRACING_V2: {value: 'false', category: rollout}
+            HTTP_GET_TIMEOUT: {value: '30', category: rollout}
+            HTTP_DEFAULT_TIMEOUT: {value: '600', category: rollout}
+            HOME_FEED_ENABLED: {value: 'false', category: rollout}
+            FIRST_SUMMARY_DEADLINE_SECONDS: {value: '120', category: rollout}
+            FAIR_USE_ENABLED: {value: 'true', category: rollout}
+            BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
+            BATCH_PIPELINE_PROVIDER_MERGE_MEMBERSHIP_ENABLED: {value: 'true', category: rollout}
+            BATCH_PIPELINE_MERGE_CATCH_UP_DEPTH: {value: '1', category: rollout}
+            CONVERSATIONS_V3_LOCKED_DERIVED_ALLOWANCE:
+              value: '2048'
+              category: config
+            CONVERSATIONS_V3_LOCKED_DERIVED_BYTES:
+              value: '8388608'
+              category: config
+            CONVERSATIONS_V3_LOCKED_MAX_BATCHES:
+              value: '6'
+              category: config
+            CONVERSATIONS_V3_LOCKED_DAILY_PASSES:
+              value: '20'
+              category: config
+            CONVERSATIONS_V3_LIVE_TITLE:
+              value: 'on'
+              category: ops_kill
+            CONVERSATIONS_V3_FAST_FINISH:
+              value: cohort
+              category: ops_kill
+            CONVERSATIONS_V3_FAST_FINISH_CHUNKED:
+              value: 'on'
+              category: ops_kill
+            CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT: {value: '25', category: rollout}
+            CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS:
+              value: '7200'
+              category: config
+            CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
             BATCH_PIPELINE_SERVING_SWEEP_PAGE_ROWS: {value: '200', category: rollout}
             BATCH_PIPELINE_SERVING_TICK_SECONDS: {value: '10', category: rollout}
+            BATCH_PIPELINE_PROJECTION_FOLLOWUP_SLOTS: {value: '4', category: rollout}
             BATCH_PROJECTION_FINISH_CLASSIFY_PAGE_LIMIT: {value: '16', category: rollout}
             BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED:
               value: 'false'
@@ -6616,6 +6617,8 @@ environments:
               category: ops_kill
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED: {value: 'false', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT: {value: '100', category: rollout}
+            LIFECYCLE_V2_MODE: {value: shadow, category: rollout}
+            LIFECYCLE_V2_MODE_SERVE_PERCENT: {value: '1', category: rollout}
             PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S: {value: '', category: rollout}
             PUSHER_RECORD_CLOSE_FAST_PATH_ENABLED:
               value: 'true'
@@ -6623,31 +6626,7 @@ environments:
             EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED:
               value: 'true'
               category: ops_kill
-            EPISODE_COMPOSER_CONTEXT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSER_DETAIL_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED:
-              value: 'true'
-              category: ops_kill
             HOME_SETTLED_EMPTY_WIRE_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED:
-              value: 'false'
-              category: ops_kill
-            EPISODES_ENABLED:
-              value: 'off'
-              category: ops_kill
-            EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED:
-              value: 'true'
-              category: ops_kill
-            EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED:
               value: 'true'
               category: ops_kill
             CONVERSATION_NOTES_SCALED_DETAIL_ENABLED:
@@ -6675,7 +6654,7 @@ environments:
             OMI_FLAGS_FIRESTORE_DATABASE:
               value: omi-flags
               category: service_discovery
-            OMI_FLAGS_SOURCE: {value: dual, category: rollout}
+            OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
             HOME_TRANSCRIPTION_PRESENTATION_GATE:
               value: 'true'
               category: ops_kill
@@ -6686,6 +6665,7 @@ environments:
               value: 'true'
               category: ops_kill
             SYNC_FUTURE_CAPTURE_CLAMP_ENABLED: {value: 'true', category: rollout}
+            SYNC_PROCESSING_QUIET_SECONDS: {value: '120', category: rollout}
             RECORD_SEAL_REPAIR_FRESH_ENABLED:
               value: 'true'
               category: ops_kill
@@ -6701,7 +6681,7 @@ environments:
             BATCH_FINAL_PASS_ENABLED:
               value: 'false'
               category: ops_kill
-            BATCH_VENDOR_ROUTE_TABLE: {value: '{"schema_version":1,"table_version":"en-overflow-1116","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":1000.0,"monthly_budget_usd":null,"failover_only":true,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
+            BATCH_VENDOR_ROUTE_TABLE: {value: '{"schema_version":1,"table_version":"soniox-unsupported-1127","selection":"ordered","gpu_floor_percent":0.0,"routes":{"gpu":{"price_usd_per_audio_hour":null,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"modulate":{"price_usd_per_audio_hour":0.06,"daily_audio_hours_cap":5000.0,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"},"soniox":{"price_usd_per_audio_hour":0.12,"daily_audio_hours_cap":null,"monthly_budget_usd":null,"failover_only":false,"speaker_turns":"discard"}},"rows":[{"language_class":"en","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"},{"route":"soniox","quality_tier":"accepted","quality_source":"staging_drill"}]},{"language_class":"gpu_supported","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"gpu_unsupported","options":[{"route":"soniox","quality_tier":"accepted","quality_source":"public_eval_1127"},{"route":"modulate","quality_tier":"accepted","quality_source":"legacy_parity"}]},{"language_class":"*","options":[{"route":"gpu","quality_tier":"accepted","quality_source":"legacy_parity"}]}]}',
               category: rollout}
             BATCH_VENDOR_OVERFLOW_PRIORITIES:
               value: fresh,recent
@@ -6722,6 +6702,24 @@ environments:
             ENRICHMENT_FRESH_TASKS_QUEUE:
               value: enrichment-fresh
               category: reliability
+            ENRICHMENT_FIRST_WEEK_TASKS_QUEUE:
+              value: enrichment-first-week
+              category: reliability
+            FIRST_WEEK_SUMMARY_DEADLINE_HOURS:
+              value: '168'
+              category: config
+            FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
+              value: 'false'
+              category: ops_kill
+            FIRST_WEEK_FORCED_CLOSE_ENABLED:
+              value: 'false'
+              category: ops_kill
+            FIRST_WEEK_CLOSE_RESERVE_HOURS:
+              value: '24'
+              category: config
+            FIRST_WEEK_REPAIR_ADMISSION_LIMIT:
+              value: '4'
+              category: config
             ENRICHMENT_TASKS_HANDLER_URL:
               value: https://backend-integration-hhibjajaja-uc.a.run.app/v2/enrichment/run
               category: reliability
@@ -6768,8 +6766,8 @@ environments:
               value: '64'
               category: reliability
             MENTOR_PIPELINE: {value: cohort, category: rollout}
-            SPEAKER_GROUPING_SHADOW: {value: cohort, category: rollout}
-            SPEAKER_GROUPING_SHADOW_PERCENT: {value: '10', category: rollout}
+            SPEAKER_GROUPING_SHADOW: {value: 'off', category: rollout}
+            SPEAKER_GROUPING_SHADOW_PERCENT: {value: '0', category: rollout}
             OMI_CUSTOMER_DATA_PROJECT:
               value: based-hardware
             ACCOUNT_DELETION_DISPATCH_MODE:
@@ -6818,7 +6816,7 @@ environments:
             CONVERSATIONS_V3:
               value: 'on'
               category: ops_kill
-            CONVERSATIONS_V3_STAGE: {value: beta, category: rollout}
+            CONVERSATIONS_V3_STAGE: {value: all, category: rollout}
             CONVERSATIONS_V3_FIRST_APP_BUILD:
               value: ''
               category: config
@@ -6842,6 +6840,9 @@ environments:
           - CONVERSATION_LLM_INPUT_DEDUPE_ENABLED
           - REPEAT_WORK_REVISION_ENABLED
           - HOSTED_DIARIZATION_API_URL
+          - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_ENABLED
+          - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_PERCENT
+          - BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED
           service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       jobs:
         notifications-job:
@@ -6898,12 +6899,17 @@ environments:
             DEMAND_PROCESSING_TOOL_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED: {value: 'false', category: rollout}
             DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
+            NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
+            CALLS_RECAP_MODE: {value: 'off', category: rollout}
+            FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
+              value: 'false'
+              category: ops_kill
             OMI_CUSTOMER_DATA_PROJECT:
               value: based-hardware
             CONVERSATIONS_V3:
               value: 'on'
               category: ops_kill
-            CONVERSATIONS_V3_STAGE: {value: beta, category: rollout}
+            CONVERSATIONS_V3_STAGE: {value: all, category: rollout}
             CONVERSATIONS_V3_FIRST_APP_BUILD:
               value: ''
               category: config
@@ -6969,6 +6975,9 @@ environments:
             OMI_ENV_STAGE:
               value: prod
               category: runtime_identity
+            FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
+              value: 'false'
+              category: ops_kill
             REDIS_DB_HOST:
               value: redis-13151.c1.us-central1-2.gce.redns.redis-cloud.com
             REDIS_DB_PORT:
@@ -6980,7 +6989,7 @@ environments:
             CONVERSATIONS_V3:
               value: 'on'
               category: ops_kill
-            CONVERSATIONS_V3_STAGE: {value: beta, category: rollout}
+            CONVERSATIONS_V3_STAGE: {value: all, category: rollout}
             CONVERSATIONS_V3_FIRST_APP_BUILD:
               value: ''
               category: config
@@ -7023,6 +7032,9 @@ environments:
               default: prod-omi-frame-requests-temporary
               provisional: false
               category: storage_retention
+            FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
+              value: 'false'
+              category: ops_kill
             OMI_CUSTOMER_DATA_PROJECT:
               value: based-hardware
             GOOGLE_CLOUD_PROJECT:
@@ -7030,7 +7042,7 @@ environments:
             CONVERSATIONS_V3:
               value: 'on'
               category: ops_kill
-            CONVERSATIONS_V3_STAGE: {value: beta, category: rollout}
+            CONVERSATIONS_V3_STAGE: {value: all, category: rollout}
             CONVERSATIONS_V3_FIRST_APP_BUILD:
               value: ''
               category: config
@@ -7084,6 +7096,9 @@ environments:
             DAY3_REENGAGEMENT_EMAIL_KILL_SWITCH:
               value: 'false'
               category: lifecycle_email
+            FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED:
+              value: 'false'
+              category: ops_kill
             OMI_CUSTOMER_DATA_PROJECT:
               value: based-hardware
             BASE_API_URL:
@@ -7091,7 +7106,7 @@ environments:
             CONVERSATIONS_V3:
               value: 'on'
               category: ops_kill
-            CONVERSATIONS_V3_STAGE: {value: beta, category: rollout}
+            CONVERSATIONS_V3_STAGE: {value: all, category: rollout}
             CONVERSATIONS_V3_FIRST_APP_BUILD:
               value: ''
               category: config
