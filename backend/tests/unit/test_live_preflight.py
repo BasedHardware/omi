@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 import urllib.error
 from contextlib import redirect_stdout
@@ -69,6 +70,7 @@ class LivePreflightTest(unittest.TestCase):
         self.evidence = json.loads((FIXTURES / 'evidence.json').read_text())
         self.up = self.evidence['matrix']
         self.clean = self.evidence['matrix']
+        self.refresh_scrape_timestamps()
         self.calls = []
         self.queries = []
 
@@ -136,6 +138,11 @@ class LivePreflightTest(unittest.TestCase):
         if '/blobs/' in request.full_url:
             return self.evidence['config']
         self.fail('Unexpected HTTP call')
+
+    def refresh_scrape_timestamps(self, age=0):
+        now = time.time()
+        for series in self.up['data']['result']:
+            series['values'] = [[now - age, value] for _, value in series['values']]
 
     def check(self, key='feature', **kw):
         return lp.preflight(key, 25, self.repo, runner=self.runner, fetch=self.fetch, **kw)
@@ -343,9 +350,54 @@ class LivePreflightTest(unittest.TestCase):
         self.assertEqual(self.check('typo')[1], 'key_unread')
         self.assertTrue(all(c[0] == 'git' for c in self.calls))
 
-    def test_split_traffic_fails_closed(self):
-        self.evidence['service']['status']['traffic'][0]['percent'] = 50
-        self.assertEqual(self.check()[1], 'not_live')
+    def test_split_traffic_proves_every_serving_arm(self):
+        traffic = self.evidence['service']['status']['traffic']
+        traffic[0]['percent'] = 90
+        traffic.append({'percent': 10, 'revisionName': 'backend-arm-two'})
+        self.assertTrue(self.check()[0])
+        # The older arm is described but lacks the required commits.
+        base = self.runner
+
+        def runner(argv, **kwargs):
+            if argv[:4] == ['gcloud', 'run', 'revisions', 'describe'] and argv[4] == 'backend-arm-two':
+                doc = copy.deepcopy(self.evidence['revision'])
+                for container in doc['spec']['containers']:
+                    container['env'] = [{'name': 'OMI_BACKEND_RELEASE_SHA', 'value': self.a}]
+                return subprocess.CompletedProcess(argv, 0, json.dumps(doc), '')
+            return base(argv, **kwargs)
+
+        with patch.object(self, 'runner', runner):
+            result = self.check()
+        self.assertEqual(result[1], 'not_live')
+        self.assertEqual(result[2]['serving'], self.a[:7])
+        self.assertEqual(result[2]['requires'], self.b[:7])
+
+    def test_traffic_arm_without_a_revision_is_unreadable(self):
+        self.evidence['service']['status']['traffic'].append({'percent': 10})
+        result = self.check()
+        self.assertEqual(result[1], 'not_live')
+        self.assertEqual(result[2]['serving'], 'unknown')
+        self.assertFalse(self.queries)
+
+    def test_out_of_scope_entry_is_not_a_scrape_gate(self):
+        self.update(
+            'backend/charts/monitoring/expected-targets.prod.yaml',
+            {
+                'scrape_jobs': [
+                    {
+                        'name': 'cloud-run-application-metrics',
+                        'source': 'prometheus.googleapis.com/omi_',
+                        'ramp_coverage': 'outside',
+                        'ramp_coverage_reason': 'fixture: not routing evidence',
+                    }
+                ]
+            },
+        )
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertTrue(self.check()[0])
+        self.assertIn('RAMP_PREFLIGHT NOTE scrape_out_of_scope job=cloud-run-application-metrics', output.getvalue())
+        self.assertEqual(self.queries, ['omi_example_total'])
 
     def test_unresolved_serving_commit(self):
         self.serving = 'f' * 40
@@ -361,6 +413,16 @@ class LivePreflightTest(unittest.TestCase):
             with self.subTest(result=result):
                 self.up = {'status': 'success', 'data': {'resultType': 'matrix', 'result': result}}
                 self.assertEqual(self.check()[1], expected)
+
+    def test_stale_up_sample_refuses_scrape(self):
+        # A target that stops reporting keeps its last value; age is the answer.
+        self.refresh_scrape_timestamps(age=600)
+        result = self.check()
+        self.assertEqual(result[1], 'scrape_dead')
+        self.assertEqual(result[2]['stale'], 1)
+        self.assertEqual(result[2]['up'], 1.0)
+        self.refresh_scrape_timestamps()
+        self.assertTrue(self.check()[0])
 
     def test_metric_empty_zero_and_non_matrix(self):
         for result in ([], [{'values': [[1, '0']]}]):
