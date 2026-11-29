@@ -13472,7 +13472,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get syncDetailsWaitingOnPhone => 'Đang chờ trên điện thoại này';
 
   @override
-  String get syncDetailsTranscribing => 'Đã tải lên, đang chờ máy chủ';
+  String get syncDetailsTranscribing => 'Transcribing';
 
   @override
   String get syncDetailsAudioFiles => 'Tệp âm thanh';
@@ -13599,12 +13599,6 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get onboardingPermissionTapToFix => 'Nhấn để khắc phục';
-
-  @override
-  String get homePendingTitle => 'Cuộc trò chuyện đang đến';
-
-  @override
-  String get homePendingCatchingUp => 'Đang xử lý âm thanh trước đó';
 
   @override
   String get onTheWayTitle => 'Đang đến';
@@ -14580,11 +14574,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get syncRejectionTooLarge => 'Quá lớn';
 
   @override
-  String deviceOnPhoneQueue(Object duration) {
-    return '$duration trên điện thoại';
-  }
-
-  @override
   String get syncCardUploadsPaused => 'Tải lên tạm dừng trong chốc lát — sẽ tự động tiếp tục';
 
   @override
@@ -14616,12 +14605,6 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get livePreviewTurnOnLiveText => 'Bật văn bản trực tiếp';
-
-  @override
-  String get deviceCatchUpOnItsWay => 'đang trên đường gửi lên';
-
-  @override
-  String get deviceCatchUpWhenOnline => 'khi có mạng';
 
   @override
   String get onTheWayUploadsByItself => 'Tự động tải lên. Cuộc trò chuyện sẽ hiện dần khi dữ liệu đến nơi.';
@@ -14978,11 +14961,6 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get livePreviewNoEngineTitle => 'Đang ghi âm an toàn';
-
-  @override
-  String onTheWayCatchingUp(String duration) {
-    return 'Đang xử lý nốt $duration';
-  }
 
   @override
   String get onTheWayDetailsForSupport => 'Chi tiết cho bộ phận hỗ trợ';
@@ -15925,23 +15903,39 @@ class AppLocalizationsVi extends AppLocalizations {
   String get storageClearFailed => 'Không thể xóa. Vui lòng thử lại.';
 
   @override
-  String get syncDetailsBeingChecked => 'Từ các cuộc trò chuyện đã ghi âm, đang được kiểm tra';
+  String get syncDetailsBeingChecked => 'Backup copies of saved conversations';
 
   @override
-  String get deviceCheckingCopies => 'Đang kiểm tra';
+  String get deviceCatchUpFromOmi => 'from your Omi';
 
   @override
-  String get deviceCheckingCopiesCaption => 'cuộc trò chuyện đã ghi âm';
+  String get deviceNotUploading => 'Not uploading';
 
   @override
-  String deviceCatchUpAlsoChecking(String duration) {
-    return '+ $duration đang được kiểm tra';
+  String get deviceSafeOnPhone => 'safe on this phone';
+
+  @override
+  String deviceUploadingQueue(String duration) {
+    return '$duration uploading';
   }
 
   @override
-  String get onTheWayCheckingTitle => 'Đang được kiểm tra';
+  String get onTheWayMovingFromOmi => 'Moving audio from your Omi to this phone. Conversations fill in as it lands.';
 
   @override
-  String get onTheWayCheckingFootnote =>
-      'Bản sao của những cuộc trò chuyện bạn đã có. Chúng sẽ ở lại trên điện thoại này cho đến khi máy chủ xác nhận không thiếu gì, sau đó tự động xóa sạch.';
+  String get uploadsNotGoingThrough => 'Uploads aren\'t going through';
+
+  @override
+  String uploadsSafeOnPhone(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count recordings are safe on this phone. Omi keeps trying on its own.',
+      one: '1 recording is safe on this phone. Omi keeps trying on its own.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get syncDetailsCouldNotUpload => 'Couldn\'t upload';
 }

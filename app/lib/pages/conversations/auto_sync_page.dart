@@ -24,6 +24,8 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
+import 'package:omi/providers/connectivity_provider.dart';
+import 'package:omi/utils/sync/audio_pipeline_status.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
 import 'package:omi/utils/sync_confirmation.dart';
 import 'synced_conversations_page.dart';
@@ -143,9 +145,10 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
               w.syncDisplayState == WalSyncDisplayState.waiting || w.syncDisplayState == WalSyncDisplayState.retrying,
         )
         .toList();
-    // Copies of conversations the server already created are being checked, not ready to sync.
+    // Backup copies of conversations the server already has are not ready to sync and never headline
+    // the card (ruling David 2026-11-29); the sync details sheet lists them.
     final readyWals = waitingWals.where((w) => !walIsConversationCopy(w)).toList();
-    final checkingSeconds = walSeconds(waitingWals.where(walIsConversationCopy));
+    final pipeline = p.pipelineStatus(online: context.read<ConnectivityProvider?>()?.isConnected ?? true);
 
     final isActive = s.isSyncing || s.isFetchingConversations;
     // An edge throttle clears by itself and needs nothing from the user, so it is not shown (David, 11-02).
@@ -222,16 +225,18 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
           }),
         );
       }
+    } else if (readyWals.isNotEmpty && pipeline.state == AudioPipelineState.notUploading) {
+      // A server or account error, named as one; Sync stays available for a deliberate retry.
+      title = l.uploadsNotGoingThrough;
+      subtitle = l.uploadsSafeOnPhone(pipeline.phoneRecordings);
+      titleColor = Colors.orangeAccent;
+      action = statusActionPill(l.sync, OmiColors.accent, startSync);
     } else if (readyWals.isNotEmpty || unlistedRingSeconds > 0) {
       final seconds = walSeconds(readyWals) + unlistedRingSeconds;
       title = seconds > 0
           ? l.syncCardReadyAmount(dur(seconds))
           : l.syncCardReadyCount(groupRecordingBlocks(readyWals).length);
       action = statusActionPill(l.sync, OmiColors.accent, startSync);
-    } else if (checkingSeconds > 0) {
-      title = '${l.onTheWayCheckingTitle} · ${dur(checkingSeconds)}';
-      subtitle = l.onTheWayCheckingFootnote;
-      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : Colors.grey.shade400;
     } else if (p.derivedWals.stalledUploadsAt().isNotEmpty) {
       title = l.deviceUploadsWaitingOnServer;
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : Colors.grey.shade400;

@@ -13469,7 +13469,7 @@ class AppLocalizationsSk extends AppLocalizations {
   String get syncDetailsWaitingOnPhone => 'Čaká v tomto telefóne';
 
   @override
-  String get syncDetailsTranscribing => 'Nahrané, čaká na server';
+  String get syncDetailsTranscribing => 'Transcribing';
 
   @override
   String get syncDetailsAudioFiles => 'Zvukové súbory';
@@ -13596,12 +13596,6 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get onboardingPermissionTapToFix => 'Ťuknutím opravíte';
-
-  @override
-  String get homePendingTitle => 'Konverzácie na ceste';
-
-  @override
-  String get homePendingCatchingUp => 'Spracúvame skorší zvuk';
 
   @override
   String get onTheWayTitle => 'Na ceste';
@@ -14573,11 +14567,6 @@ class AppLocalizationsSk extends AppLocalizations {
   String get syncRejectionTooLarge => 'Príliš veľké';
 
   @override
-  String deviceOnPhoneQueue(Object duration) {
-    return '$duration v telefóne';
-  }
-
-  @override
   String get syncCardUploadsPaused => 'Nahrávanie je na chvíľu pozastavené — automaticky pokračuje';
 
   @override
@@ -14609,12 +14598,6 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get livePreviewTurnOnLiveText => 'Zapnúť živý text';
-
-  @override
-  String get deviceCatchUpOnItsWay => 'na ceste';
-
-  @override
-  String get deviceCatchUpWhenOnline => 'keď budete online';
 
   @override
   String get onTheWayUploadsByItself => 'Nahráva sa samo. Konverzácie sa dopĺňajú, ako nahrávky prichádzajú.';
@@ -14973,11 +14956,6 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get livePreviewNoEngineTitle => 'Bezpečne nahráva';
-
-  @override
-  String onTheWayCatchingUp(String duration) {
-    return '$duration na ceste';
-  }
 
   @override
   String get onTheWayDetailsForSupport => 'Detaily pre podporu';
@@ -15918,23 +15896,39 @@ class AppLocalizationsSk extends AppLocalizations {
   String get storageClearFailed => 'Nepodarilo sa odstrániť. Skúste to znova.';
 
   @override
-  String get syncDetailsBeingChecked => 'Z nahraných konverzácií, kontroluje sa';
+  String get syncDetailsBeingChecked => 'Backup copies of saved conversations';
 
   @override
-  String get deviceCheckingCopies => 'Kontrola';
+  String get deviceCatchUpFromOmi => 'from your Omi';
 
   @override
-  String get deviceCheckingCopiesCaption => 'nahrané konverzácie';
+  String get deviceNotUploading => 'Not uploading';
 
   @override
-  String deviceCatchUpAlsoChecking(String duration) {
-    return '+ $duration sa kontroluje';
+  String get deviceSafeOnPhone => 'safe on this phone';
+
+  @override
+  String deviceUploadingQueue(String duration) {
+    return '$duration uploading';
   }
 
   @override
-  String get onTheWayCheckingTitle => 'Kontroluje sa';
+  String get onTheWayMovingFromOmi => 'Moving audio from your Omi to this phone. Conversations fill in as it lands.';
 
   @override
-  String get onTheWayCheckingFootnote =>
-      'Kópie konverzácií, ktoré už máte. Zostávajú v tomto telefóne, kým server nepotvrdí, že nič nechýba, a potom sa vymažú automaticky.';
+  String get uploadsNotGoingThrough => 'Uploads aren\'t going through';
+
+  @override
+  String uploadsSafeOnPhone(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count recordings are safe on this phone. Omi keeps trying on its own.',
+      one: '1 recording is safe on this phone. Omi keeps trying on its own.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get syncDetailsCouldNotUpload => 'Couldn\'t upload';
 }

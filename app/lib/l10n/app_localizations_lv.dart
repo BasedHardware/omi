@@ -13506,7 +13506,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get syncDetailsWaitingOnPhone => 'Gaida šajā tālrunī';
 
   @override
-  String get syncDetailsTranscribing => 'Augšupielādēts, gaida serveri';
+  String get syncDetailsTranscribing => 'Transcribing';
 
   @override
   String get syncDetailsAudioFiles => 'Audio faili';
@@ -13633,12 +13633,6 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get onboardingPermissionTapToFix => 'Pieskarieties, lai labotu';
-
-  @override
-  String get homePendingTitle => 'Sarunas ceļā';
-
-  @override
-  String get homePendingCatchingUp => 'Apstrādājam iepriekšējo audio';
 
   @override
   String get onTheWayTitle => 'Ceļā';
@@ -14612,11 +14606,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String get syncRejectionTooLarge => 'Pārāk liels';
 
   @override
-  String deviceOnPhoneQueue(Object duration) {
-    return '$duration telefonā';
-  }
-
-  @override
   String get syncCardUploadsPaused => 'Augšupielādes īsu brīdi ir pauzētas — tās automātiski atsāksies';
 
   @override
@@ -14648,12 +14637,6 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get livePreviewTurnOnLiveText => 'Ieslēgt tiešraides tekstu';
-
-  @override
-  String get deviceCatchUpOnItsWay => 'ceļā';
-
-  @override
-  String get deviceCatchUpWhenOnline => 'kad būsiet tiešsaistē';
 
   @override
   String get onTheWayUploadsByItself =>
@@ -15013,11 +14996,6 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get livePreviewNoEngineTitle => 'Droši ieraksta';
-
-  @override
-  String onTheWayCatchingUp(String duration) {
-    return '$duration tiek apstrādāts';
-  }
 
   @override
   String get onTheWayDetailsForSupport => 'Informācija atbalsta komandai';
@@ -15957,23 +15935,39 @@ class AppLocalizationsLv extends AppLocalizations {
   String get storageClearFailed => 'Nevarēja izdzēst. Mēģiniet vēlreiz.';
 
   @override
-  String get syncDetailsBeingChecked => 'No ierakstītajām sarunām, notiek pārbaude';
+  String get syncDetailsBeingChecked => 'Backup copies of saved conversations';
 
   @override
-  String get deviceCheckingCopies => 'Pārbauda';
+  String get deviceCatchUpFromOmi => 'from your Omi';
 
   @override
-  String get deviceCheckingCopiesCaption => 'ierakstītas sarunas';
+  String get deviceNotUploading => 'Not uploading';
 
   @override
-  String deviceCatchUpAlsoChecking(String duration) {
-    return '+ $duration tiek pārbaudītas';
+  String get deviceSafeOnPhone => 'safe on this phone';
+
+  @override
+  String deviceUploadingQueue(String duration) {
+    return '$duration uploading';
   }
 
   @override
-  String get onTheWayCheckingTitle => 'Notiek pārbaude';
+  String get onTheWayMovingFromOmi => 'Moving audio from your Omi to this phone. Conversations fill in as it lands.';
 
   @override
-  String get onTheWayCheckingFootnote =>
-      'Sarunu kopijas, kas jums jau ir. Tās paliek šajā telefonā, līdz serveris apstiprina, ka nekas nepietrūkst, pēc tam notīrās pašas.';
+  String get uploadsNotGoingThrough => 'Uploads aren\'t going through';
+
+  @override
+  String uploadsSafeOnPhone(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count recordings are safe on this phone. Omi keeps trying on its own.',
+      one: '1 recording is safe on this phone. Omi keeps trying on its own.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get syncDetailsCouldNotUpload => 'Couldn\'t upload';
 }

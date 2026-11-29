@@ -13505,7 +13505,7 @@ class AppLocalizationsUk extends AppLocalizations {
   String get syncDetailsWaitingOnPhone => 'Очікує на цьому телефоні';
 
   @override
-  String get syncDetailsTranscribing => 'Завантажено, очікування сервера';
+  String get syncDetailsTranscribing => 'Transcribing';
 
   @override
   String get syncDetailsAudioFiles => 'Аудіофайли';
@@ -13632,12 +13632,6 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get onboardingPermissionTapToFix => 'Торкніться, щоб виправити';
-
-  @override
-  String get homePendingTitle => 'Розмови в дорозі';
-
-  @override
-  String get homePendingCatchingUp => 'Обробляємо попереднє аудіо';
 
   @override
   String get onTheWayTitle => 'У дорозі';
@@ -14609,11 +14603,6 @@ class AppLocalizationsUk extends AppLocalizations {
   String get syncRejectionTooLarge => 'Занадто великий';
 
   @override
-  String deviceOnPhoneQueue(Object duration) {
-    return '$duration на телефоні';
-  }
-
-  @override
   String get syncCardUploadsPaused => 'Завантаження ненадоло призупинено — воно відновиться автоматично';
 
   @override
@@ -14645,12 +14634,6 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get livePreviewTurnOnLiveText => 'Увімкнути текст наживо';
-
-  @override
-  String get deviceCatchUpOnItsWay => 'в дорозі';
-
-  @override
-  String get deviceCatchUpWhenOnline => 'коли з\'явиться інтернет';
 
   @override
   String get onTheWayUploadsByItself => 'Завантажується самостійно. Розмови з\'являться, щойно записи надійдуть.';
@@ -15011,11 +14994,6 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get livePreviewNoEngineTitle => 'Безпечний запис';
-
-  @override
-  String onTheWayCatchingUp(String duration) {
-    return 'Наздоганяємо $duration';
-  }
 
   @override
   String get onTheWayDetailsForSupport => 'Подробиці для підтримки';
@@ -15957,23 +15935,39 @@ class AppLocalizationsUk extends AppLocalizations {
   String get storageClearFailed => 'Не вдалося видалити. Спробуйте ще раз.';
 
   @override
-  String get syncDetailsBeingChecked => 'З записаних розмов, перевіряється';
+  String get syncDetailsBeingChecked => 'Backup copies of saved conversations';
 
   @override
-  String get deviceCheckingCopies => 'Перевірка';
+  String get deviceCatchUpFromOmi => 'from your Omi';
 
   @override
-  String get deviceCheckingCopiesCaption => 'записаних розмов';
+  String get deviceNotUploading => 'Not uploading';
 
   @override
-  String deviceCatchUpAlsoChecking(String duration) {
-    return '+ $duration перевіряється';
+  String get deviceSafeOnPhone => 'safe on this phone';
+
+  @override
+  String deviceUploadingQueue(String duration) {
+    return '$duration uploading';
   }
 
   @override
-  String get onTheWayCheckingTitle => 'Перевіряється';
+  String get onTheWayMovingFromOmi => 'Moving audio from your Omi to this phone. Conversations fill in as it lands.';
 
   @override
-  String get onTheWayCheckingFootnote =>
-      'Копії розмов, які у вас уже є. Вони залишаться на цьому телефоні, доки сервер не підтвердить, що нічого не бракує, а потім очистяться самостійно.';
+  String get uploadsNotGoingThrough => 'Uploads aren\'t going through';
+
+  @override
+  String uploadsSafeOnPhone(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count recordings are safe on this phone. Omi keeps trying on its own.',
+      one: '1 recording is safe on this phone. Omi keeps trying on its own.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get syncDetailsCouldNotUpload => 'Couldn\'t upload';
 }

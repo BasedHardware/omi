@@ -13497,7 +13497,7 @@ class AppLocalizationsPt extends AppLocalizations {
   String get syncDetailsWaitingOnPhone => 'Aguardando este celular';
 
   @override
-  String get syncDetailsTranscribing => 'Enviado, aguardando o servidor';
+  String get syncDetailsTranscribing => 'Transcribing';
 
   @override
   String get syncDetailsAudioFiles => 'Arquivos de áudio';
@@ -13624,12 +13624,6 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get onboardingPermissionTapToFix => 'Toque para corrigir';
-
-  @override
-  String get homePendingTitle => 'Conversas a caminho';
-
-  @override
-  String get homePendingCatchingUp => 'Processando áudio anterior';
 
   @override
   String get onTheWayTitle => 'A caminho';
@@ -14606,11 +14600,6 @@ class AppLocalizationsPt extends AppLocalizations {
   String get syncRejectionTooLarge => 'Muito grande';
 
   @override
-  String deviceOnPhoneQueue(Object duration) {
-    return '$duration no telefone';
-  }
-
-  @override
   String get syncCardUploadsPaused => 'Envios pausados por um momento — serão retomados automaticamente';
 
   @override
@@ -14642,12 +14631,6 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get livePreviewTurnOnLiveText => 'Ativar texto ao vivo';
-
-  @override
-  String get deviceCatchUpOnItsWay => 'a caminho';
-
-  @override
-  String get deviceCatchUpWhenOnline => 'quando estiver online';
 
   @override
   String get onTheWayUploadsByItself => 'Envia sozinho. As conversas aparecem conforme o áudio chega.';
@@ -15005,11 +14988,6 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get livePreviewNoEngineTitle => 'Gravando com segurança';
-
-  @override
-  String onTheWayCatchingUp(String duration) {
-    return '$duration a caminho';
-  }
 
   @override
   String get onTheWayDetailsForSupport => 'Detalhes para o suporte';
@@ -15952,23 +15930,39 @@ class AppLocalizationsPt extends AppLocalizations {
   String get storageClearFailed => 'Não foi possível excluir. Tente novamente.';
 
   @override
-  String get syncDetailsBeingChecked => 'De conversas gravadas, em verificação';
+  String get syncDetailsBeingChecked => 'Backup copies of saved conversations';
 
   @override
-  String get deviceCheckingCopies => 'Verificando';
+  String get deviceCatchUpFromOmi => 'from your Omi';
 
   @override
-  String get deviceCheckingCopiesCaption => 'conversas gravadas';
+  String get deviceNotUploading => 'Not uploading';
 
   @override
-  String deviceCatchUpAlsoChecking(String duration) {
-    return '+ $duration em verificação';
+  String get deviceSafeOnPhone => 'safe on this phone';
+
+  @override
+  String deviceUploadingQueue(String duration) {
+    return '$duration uploading';
   }
 
   @override
-  String get onTheWayCheckingTitle => 'Em verificação';
+  String get onTheWayMovingFromOmi => 'Moving audio from your Omi to this phone. Conversations fill in as it lands.';
 
   @override
-  String get onTheWayCheckingFootnote =>
-      'Cópias de conversas que você já tem. Elas ficam neste telefone até o servidor confirmar que nada está faltando e, então, são limpas automaticamente.';
+  String get uploadsNotGoingThrough => 'Uploads aren\'t going through';
+
+  @override
+  String uploadsSafeOnPhone(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count recordings are safe on this phone. Omi keeps trying on its own.',
+      one: '1 recording is safe on this phone. Omi keeps trying on its own.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get syncDetailsCouldNotUpload => 'Couldn\'t upload';
 }

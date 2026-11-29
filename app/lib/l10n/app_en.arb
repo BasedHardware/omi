@@ -16237,9 +16237,9 @@
     "@syncDetailsWaitingOnPhone": {
         "description": "Sync details row label: audio on the phone that has not been uploaded yet."
     },
-    "syncDetailsTranscribing": "Uploaded, awaiting server",
+    "syncDetailsTranscribing": "Transcribing",
     "@syncDetailsTranscribing": {
-        "description": "Sync details stage label for uploaded audio awaiting a confirmed server outcome."
+        "description": "Status for recordings the server received and is turning into conversations. Shown on sync rows, On the Way and the sync details sheet."
     },
     "syncDetailsAudioFiles": "Audio files",
     "@syncDetailsAudioFiles": {
@@ -16412,14 +16412,6 @@
     "onboardingPermissionTapToFix": "Tap to fix",
     "@onboardingPermissionTapToFix": {
         "description": "Onboarding permissions: shown on a denied permission card; tapping opens Settings"
-    },
-    "homePendingTitle": "Conversations on the way",
-    "@homePendingTitle": {
-        "description": "Home row title while recordings are still turning into conversations"
-    },
-    "homePendingCatchingUp": "Catching up on earlier audio",
-    "@homePendingCatchingUp": {
-        "description": "Home row title when a long backlog of recordings is still being processed"
     },
     "onTheWayTitle": "On the Way",
     "@onTheWayTitle": {
@@ -17798,13 +17790,6 @@
     "@syncRejectionTooLarge": {
         "description": "The audio file is too large to upload"
     },
-    "deviceOnPhoneQueue": "{duration} on phone",
-    "@deviceOnPhoneQueue": {
-        "description": "Audio queued on the phone waiting to upload, with its duration",
-        "placeholders": {
-            "duration": {}
-        }
-    },
     "syncCardUploadsPaused": "Uploads paused for a moment — they'll resume automatically",
     "@syncCardUploadsPaused": {
         "description": "Upload cooldown copy for a per-account dispatch hold, not server capacity"
@@ -17849,14 +17834,6 @@
     "livePreviewTurnOnLiveText": "Turn on live text",
     "@livePreviewTurnOnLiveText": {
         "description": "Link to the speech settings where the platform can deep-link to them."
-    },
-    "deviceCatchUpOnItsWay": "on its way",
-    "@deviceCatchUpOnItsWay": {
-        "description": "Lowercase caption on the Device Settings 'Catching up' stat tile, under a duration like '8h 14m': the recordings are uploading by themselves. A chevron follows; tapping opens the On the Way page."
-    },
-    "deviceCatchUpWhenOnline": "when online",
-    "@deviceCatchUpWhenOnline": {
-        "description": "Lowercase caption on the Device Settings 'Catching up' stat tile, under a duration like '8h 14m', while the phone has no internet: the recordings will upload once it is back online. A chevron follows."
     },
     "onTheWayUploadsByItself": "Uploads by itself. Conversations fill in as it lands.",
     "@onTheWayUploadsByItself": {
@@ -18298,15 +18275,6 @@
     "livePreviewNoEngineTitle": "Recording safely",
     "@livePreviewNoEngineTitle": {
         "description": "No-engine preview card title."
-    },
-    "onTheWayCatchingUp": "{duration} catching up",
-    "@onTheWayCatchingUp": {
-        "description": "Headline of the On the Way page: how much recorded audio is still uploading or being turned into conversations. {duration} is like '8h 14m'.",
-        "placeholders": {
-            "duration": {
-                "type": "String"
-            }
-        }
     },
     "onTheWayDetailsForSupport": "Details for support",
     "@onTheWayDetailsForSupport": {
@@ -19500,33 +19468,50 @@
     "@storageClearFailed": {
         "description": "Error toast when nothing could be deleted."
     },
-    "syncDetailsBeingChecked": "From recorded conversations, being checked",
+    "syncDetailsBeingChecked": "Backup copies of saved conversations",
     "@syncDetailsBeingChecked": {
-        "description": "Sync details row label. Audio copies on the phone that belong to conversations the server already created; they stay until the server confirms nothing is missing. Shown next to a duration such as '15h'."
+        "description": "Sync details sheet row label: copies of conversations the server already saved, kept on the phone until the server confirms nothing is missing. Followed by a duration."
     },
-    "deviceCheckingCopies": "Checking",
-    "@deviceCheckingCopies": {
-        "description": "Short label on the device page stat line, followed by a duration such as '15h'. Copies of recorded conversations the server is confirming. Keep it to one short word."
+    "deviceCatchUpFromOmi": "from your Omi",
+    "@deviceCatchUpFromOmi": {
+        "description": "Device page stat tile caption under 'Catching up' and a duration: the audio is moving from the Omi pendant to this phone right now."
     },
-    "deviceCheckingCopiesCaption": "recorded conversations",
-    "@deviceCheckingCopiesCaption": {
-        "description": "Caption after 'Checking 15h' on the device page stat line: what is being checked. Lowercase fragment."
+    "deviceNotUploading": "Not uploading",
+    "@deviceNotUploading": {
+        "description": "Device page stat tile label when uploads keep failing because of a server or account error. Shown above a duration of audio that has not uploaded."
     },
-    "deviceCatchUpAlsoChecking": "+ {duration} being checked",
-    "@deviceCatchUpAlsoChecking": {
-        "description": "Second caption on the device page 'Catching up' stat line: how much more audio is copies of recorded conversations being confirmed. {duration} is like '15h'.",
+    "deviceSafeOnPhone": "safe on this phone",
+    "@deviceSafeOnPhone": {
+        "description": "Device page stat tile caption under 'Not uploading' or 'Waiting for internet' and a duration: reassures that the recorded audio is kept on this phone."
+    },
+    "deviceUploadingQueue": "{duration} uploading",
+    "@deviceUploadingQueue": {
+        "description": "Device page stat tile second caption: how much phone audio is uploading normally. {duration} is a short duration like '12m' or '1h 5m'.",
         "placeholders": {
             "duration": {
                 "type": "String"
             }
         }
     },
-    "onTheWayCheckingTitle": "Being checked",
-    "@onTheWayCheckingTitle": {
-        "description": "Section header and row title on the On the Way page for copies of conversations the server already created, kept until it confirms nothing is missing."
+    "onTheWayMovingFromOmi": "Moving audio from your Omi to this phone. Conversations fill in as it lands.",
+    "@onTheWayMovingFromOmi": {
+        "description": "On the Way page header while audio is transferring from the Omi pendant to the phone."
     },
-    "onTheWayCheckingFootnote": "Copies of conversations you already have. They stay on this phone until the server confirms nothing is missing, then clear on their own.",
-    "@onTheWayCheckingFootnote": {
-        "description": "Explanation under the 'Being checked' section on the On the Way page. Reassuring, plain language."
+    "uploadsNotGoingThrough": "Uploads aren't going through",
+    "@uploadsNotGoingThrough": {
+        "description": "Title shown on On the Way, Offline Sync and Activity when uploads keep failing because of a server or account error (not the user's fault)."
+    },
+    "uploadsSafeOnPhone": "{count, plural, =1{1 recording is safe on this phone. Omi keeps trying on its own.} other{{count} recordings are safe on this phone. Omi keeps trying on its own.}}",
+    "@uploadsSafeOnPhone": {
+        "description": "Subtitle under 'Uploads aren't going through': how many recordings are kept on the phone while uploads fail, and that the app retries automatically.",
+        "placeholders": {
+            "count": {
+                "type": "int"
+            }
+        }
+    },
+    "syncDetailsCouldNotUpload": "Couldn't upload",
+    "@syncDetailsCouldNotUpload": {
+        "description": "Sync details sheet row label for phone audio that could not upload because uploads keep failing. Followed by a duration."
     }
 }

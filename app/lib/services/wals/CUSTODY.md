@@ -212,6 +212,16 @@ not imply success or renew a pending span. All backlog counts remain available.
 Guard: `test/unit/sync_attention_policy_test.dart` and
 `test/providers/sync_provider_needs_attention_retry_test.dart`.
 
+Status words follow one derivation, `AudioPipelineStatus` (`lib/utils/sync/audio_pipeline_status.dart`,
+ruling David 2026-11-29). "Catching up" shows only while audio moves from the pendant to the phone
+(`SyncProvider.isPendantTransferActive`). Phone uploads are a plain status ("{d} uploading"), or,
+while `UploadHealth` reports failing (three server or transport failures spanning ten minutes, or
+any 401/403), "Not uploading · safe on this phone" and "Uploads aren't going through". Pacing waits,
+429 and per-recording refusals never count as failing. Backup copies of saved conversations,
+server processing, confirmed/retained audio, on-device and Transcribe Later queues never enter
+these figures. `UploadHealth` is display only: it never changes retries, custody or deletion.
+Guard: `test/unit/audio_pipeline_status_test.dart`, `test/unit/upload_health_test.dart`.
+
 ## Offline Sync cleanup acceptance (#24783)
 
 - [x] Saved Custom STT coverage uses the recorded session mode, independent of later preferences.

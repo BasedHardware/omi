@@ -13558,7 +13558,7 @@ class AppLocalizationsEl extends AppLocalizations {
   String get syncDetailsWaitingOnPhone => 'Αναμονή για αυτό το τηλέφωνο';
 
   @override
-  String get syncDetailsTranscribing => 'Μεταφορτώθηκε, αναμονή διακομιστή';
+  String get syncDetailsTranscribing => 'Transcribing';
 
   @override
   String get syncDetailsAudioFiles => 'Αρχεία ήχου';
@@ -13686,12 +13686,6 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get onboardingPermissionTapToFix => 'Πατήστε για διόρθωση';
-
-  @override
-  String get homePendingTitle => 'Συνομιλίες καθ\' οδόν';
-
-  @override
-  String get homePendingCatchingUp => 'Επεξεργασία προηγούμενου ήχου';
 
   @override
   String get onTheWayTitle => 'Καθ\' οδόν';
@@ -14675,11 +14669,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get syncRejectionTooLarge => 'Πολύ μεγάλο';
 
   @override
-  String deviceOnPhoneQueue(Object duration) {
-    return '$duration στο τηλέφωνο';
-  }
-
-  @override
   String get syncCardUploadsPaused => 'Οι μεταφορτώσεις τέθηκαν προσωρινά σε παύση — θα συνεχιστούν αυτόματα';
 
   @override
@@ -14711,12 +14700,6 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get livePreviewTurnOnLiveText => 'Ενεργοποίηση ζωντανού κειμένου';
-
-  @override
-  String get deviceCatchUpOnItsWay => 'στο δρόμο';
-
-  @override
-  String get deviceCatchUpWhenOnline => 'μόλις επανέλθει η σύνδεση';
 
   @override
   String get onTheWayUploadsByItself =>
@@ -15077,11 +15060,6 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get livePreviewNoEngineTitle => 'Ασφαλή εγγραφή';
-
-  @override
-  String onTheWayCatchingUp(String duration) {
-    return 'Απομένουν $duration';
-  }
 
   @override
   String get onTheWayDetailsForSupport => 'Λεπτομέρειες για την υποστήριξη';
@@ -16029,23 +16007,39 @@ class AppLocalizationsEl extends AppLocalizations {
   String get storageClearFailed => 'Δεν ήταν δυνατή η διαγραφή. Δοκιμάστε ξανά.';
 
   @override
-  String get syncDetailsBeingChecked => 'Από ηχογραφημένες συνομιλίες, υπό έλεγχο';
+  String get syncDetailsBeingChecked => 'Backup copies of saved conversations';
 
   @override
-  String get deviceCheckingCopies => 'Έλεγχος';
+  String get deviceCatchUpFromOmi => 'from your Omi';
 
   @override
-  String get deviceCheckingCopiesCaption => 'ηχογραφημένες συνομιλίες';
+  String get deviceNotUploading => 'Not uploading';
 
   @override
-  String deviceCatchUpAlsoChecking(String duration) {
-    return '+ $duration υπό έλεγχο';
+  String get deviceSafeOnPhone => 'safe on this phone';
+
+  @override
+  String deviceUploadingQueue(String duration) {
+    return '$duration uploading';
   }
 
   @override
-  String get onTheWayCheckingTitle => 'Υπό έλεγχο';
+  String get onTheWayMovingFromOmi => 'Moving audio from your Omi to this phone. Conversations fill in as it lands.';
 
   @override
-  String get onTheWayCheckingFootnote =>
-      'Αντίγραφα συνομιλιών που έχετε ήδη. Παραμένουν σε αυτό το τηλέφωνο μέχρι ο διακομιστής να επιβεβαιώσει ότι δεν λείπει τίποτα, και μετά σβήνουν από μόνα τους.';
+  String get uploadsNotGoingThrough => 'Uploads aren\'t going through';
+
+  @override
+  String uploadsSafeOnPhone(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count recordings are safe on this phone. Omi keeps trying on its own.',
+      one: '1 recording is safe on this phone. Omi keeps trying on its own.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get syncDetailsCouldNotUpload => 'Couldn\'t upload';
 }

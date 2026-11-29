@@ -13475,7 +13475,7 @@ class AppLocalizationsNo extends AppLocalizations {
   String get syncDetailsWaitingOnPhone => 'Venter på denne telefonen';
 
   @override
-  String get syncDetailsTranscribing => 'Lastet opp, venter på server';
+  String get syncDetailsTranscribing => 'Transcribing';
 
   @override
   String get syncDetailsAudioFiles => 'Lydfiler';
@@ -13602,12 +13602,6 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get onboardingPermissionTapToFix => 'Trykk for å fikse';
-
-  @override
-  String get homePendingTitle => 'Samtaler på vei';
-
-  @override
-  String get homePendingCatchingUp => 'Tar igjen tidligere lyd';
 
   @override
   String get onTheWayTitle => 'På vei';
@@ -14582,11 +14576,6 @@ class AppLocalizationsNo extends AppLocalizations {
   String get syncRejectionTooLarge => 'For stor';
 
   @override
-  String deviceOnPhoneQueue(Object duration) {
-    return '$duration på telefonen';
-  }
-
-  @override
   String get syncCardUploadsPaused => 'Opplastinger er satt på pause en stund — de fortsetter automatisk';
 
   @override
@@ -14618,12 +14607,6 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get livePreviewTurnOnLiveText => 'Slå på direkte tekst';
-
-  @override
-  String get deviceCatchUpOnItsWay => 'på vei';
-
-  @override
-  String get deviceCatchUpWhenOnline => 'når du er på nett';
 
   @override
   String get onTheWayUploadsByItself => 'Laster opp av seg selv. Samtaler dukker opp etter hvert som det kommer frem.';
@@ -14981,11 +14964,6 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get livePreviewNoEngineTitle => 'Tar opp trygt';
-
-  @override
-  String onTheWayCatchingUp(String duration) {
-    return '$duration på vei';
-  }
 
   @override
   String get onTheWayDetailsForSupport => 'Detaljer for kundestøtte';
@@ -15928,23 +15906,39 @@ class AppLocalizationsNo extends AppLocalizations {
   String get storageClearFailed => 'Kunne ikke slette. Prøv igjen.';
 
   @override
-  String get syncDetailsBeingChecked => 'Fra opptak av samtaler, sjekkes';
+  String get syncDetailsBeingChecked => 'Backup copies of saved conversations';
 
   @override
-  String get deviceCheckingCopies => 'Sjekker';
+  String get deviceCatchUpFromOmi => 'from your Omi';
 
   @override
-  String get deviceCheckingCopiesCaption => 'opptak av samtaler';
+  String get deviceNotUploading => 'Not uploading';
 
   @override
-  String deviceCatchUpAlsoChecking(String duration) {
-    return '+ $duration sjekkes';
+  String get deviceSafeOnPhone => 'safe on this phone';
+
+  @override
+  String deviceUploadingQueue(String duration) {
+    return '$duration uploading';
   }
 
   @override
-  String get onTheWayCheckingTitle => 'Under sjekking';
+  String get onTheWayMovingFromOmi => 'Moving audio from your Omi to this phone. Conversations fill in as it lands.';
 
   @override
-  String get onTheWayCheckingFootnote =>
-      'Kopier av samtaler du allerede har. De blir på denne telefonen til serveren bekrefter at ingenting mangler, og tømmes så automatisk.';
+  String get uploadsNotGoingThrough => 'Uploads aren\'t going through';
+
+  @override
+  String uploadsSafeOnPhone(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count recordings are safe on this phone. Omi keeps trying on its own.',
+      one: '1 recording is safe on this phone. Omi keeps trying on its own.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get syncDetailsCouldNotUpload => 'Couldn\'t upload';
 }

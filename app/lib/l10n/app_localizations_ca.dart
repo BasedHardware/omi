@@ -13542,7 +13542,7 @@ class AppLocalizationsCa extends AppLocalizations {
   String get syncDetailsWaitingOnPhone => 'Esperant aquest mòbil';
 
   @override
-  String get syncDetailsTranscribing => 'Pujat, esperant el servidor';
+  String get syncDetailsTranscribing => 'Transcribing';
 
   @override
   String get syncDetailsAudioFiles => 'Fitxers d\'àudio';
@@ -13669,12 +13669,6 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get onboardingPermissionTapToFix => 'Toca per solucionar-ho';
-
-  @override
-  String get homePendingTitle => 'Converses en camí';
-
-  @override
-  String get homePendingCatchingUp => 'Posant al dia l\'àudio anterior';
 
   @override
   String get onTheWayTitle => 'En camí';
@@ -14652,11 +14646,6 @@ class AppLocalizationsCa extends AppLocalizations {
   String get syncRejectionTooLarge => 'Massa gran';
 
   @override
-  String deviceOnPhoneQueue(Object duration) {
-    return '$duration al telèfon';
-  }
-
-  @override
   String get syncCardUploadsPaused => 'Les pujades estan en pausa un moment — es reprendran automàticament';
 
   @override
@@ -14688,12 +14677,6 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get livePreviewTurnOnLiveText => 'Activa el text en directe';
-
-  @override
-  String get deviceCatchUpOnItsWay => 'en camí';
-
-  @override
-  String get deviceCatchUpWhenOnline => 'quan hi hagi connexió';
 
   @override
   String get onTheWayUploadsByItself =>
@@ -15052,11 +15035,6 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get livePreviewNoEngineTitle => 'Enregistrant de forma segura';
-
-  @override
-  String onTheWayCatchingUp(String duration) {
-    return 'Falten $duration per pujar';
-  }
 
   @override
   String get onTheWayDetailsForSupport => 'Detalls per al suport';
@@ -16003,23 +15981,39 @@ class AppLocalizationsCa extends AppLocalizations {
   String get storageClearFailed => 'No s\'ha pogut eliminar. Torneu-ho a provar.';
 
   @override
-  String get syncDetailsBeingChecked => 'De converses enregistrades, en comprovació';
+  String get syncDetailsBeingChecked => 'Backup copies of saved conversations';
 
   @override
-  String get deviceCheckingCopies => 'Comprovant';
+  String get deviceCatchUpFromOmi => 'from your Omi';
 
   @override
-  String get deviceCheckingCopiesCaption => 'converses enregistrades';
+  String get deviceNotUploading => 'Not uploading';
 
   @override
-  String deviceCatchUpAlsoChecking(String duration) {
-    return '+ $duration en comprovació';
+  String get deviceSafeOnPhone => 'safe on this phone';
+
+  @override
+  String deviceUploadingQueue(String duration) {
+    return '$duration uploading';
   }
 
   @override
-  String get onTheWayCheckingTitle => 'En comprovació';
+  String get onTheWayMovingFromOmi => 'Moving audio from your Omi to this phone. Conversations fill in as it lands.';
 
   @override
-  String get onTheWayCheckingFootnote =>
-      'Còpies de converses que ja teniu. Es queden en aquest telèfon fins que el servidor confirmi que no falta res, i llavors s\'esborren soles.';
+  String get uploadsNotGoingThrough => 'Uploads aren\'t going through';
+
+  @override
+  String uploadsSafeOnPhone(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count recordings are safe on this phone. Omi keeps trying on its own.',
+      one: '1 recording is safe on this phone. Omi keeps trying on its own.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get syncDetailsCouldNotUpload => 'Couldn\'t upload';
 }

@@ -13502,7 +13502,7 @@ class AppLocalizationsSl extends AppLocalizations {
   String get syncDetailsWaitingOnPhone => 'Čaka na tem telefonu';
 
   @override
-  String get syncDetailsTranscribing => 'Naloženo, čaka na strežnik';
+  String get syncDetailsTranscribing => 'Transcribing';
 
   @override
   String get syncDetailsAudioFiles => 'Zvočne datoteke';
@@ -13629,12 +13629,6 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get onboardingPermissionTapToFix => 'Tapnite za popravilo';
-
-  @override
-  String get homePendingTitle => 'Pogovori na poti';
-
-  @override
-  String get homePendingCatchingUp => 'Obdelujemo prejšnji zvok';
 
   @override
   String get onTheWayTitle => 'Na poti';
@@ -14605,11 +14599,6 @@ class AppLocalizationsSl extends AppLocalizations {
   String get syncRejectionTooLarge => 'Preveliko';
 
   @override
-  String deviceOnPhoneQueue(Object duration) {
-    return '$duration na telefonu';
-  }
-
-  @override
   String get syncCardUploadsPaused => 'Nalaganje je za trenutek zaustavljeno — samodejno se bo nadaljevalo';
 
   @override
@@ -14641,12 +14630,6 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get livePreviewTurnOnLiveText => 'Vklopi besedilo v živo';
-
-  @override
-  String get deviceCatchUpOnItsWay => 'na poti';
-
-  @override
-  String get deviceCatchUpWhenOnline => 'ko boste povezani';
 
   @override
   String get onTheWayUploadsByItself => 'Nalaga se samodejno. Pogovori se dopolnjujejo, ko posnetki prihajajo.';
@@ -15006,11 +14989,6 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get livePreviewNoEngineTitle => 'Varno snema';
-
-  @override
-  String onTheWayCatchingUp(String duration) {
-    return '$duration na poti';
-  }
 
   @override
   String get onTheWayDetailsForSupport => 'Podrobnosti za podporo';
@@ -15951,23 +15929,39 @@ class AppLocalizationsSl extends AppLocalizations {
   String get storageClearFailed => 'Brisanje ni uspelo. Poskusite znova.';
 
   @override
-  String get syncDetailsBeingChecked => 'Iz posnetih pogovorov, v preverjanju';
+  String get syncDetailsBeingChecked => 'Backup copies of saved conversations';
 
   @override
-  String get deviceCheckingCopies => 'Preverjanje';
+  String get deviceCatchUpFromOmi => 'from your Omi';
 
   @override
-  String get deviceCheckingCopiesCaption => 'posneti pogovori';
+  String get deviceNotUploading => 'Not uploading';
 
   @override
-  String deviceCatchUpAlsoChecking(String duration) {
-    return '+ $duration v preverjanju';
+  String get deviceSafeOnPhone => 'safe on this phone';
+
+  @override
+  String deviceUploadingQueue(String duration) {
+    return '$duration uploading';
   }
 
   @override
-  String get onTheWayCheckingTitle => 'V preverjanju';
+  String get onTheWayMovingFromOmi => 'Moving audio from your Omi to this phone. Conversations fill in as it lands.';
 
   @override
-  String get onTheWayCheckingFootnote =>
-      'Kopije pogovorov, ki jih že imate. Ostanejo na tem telefonu, dokler strežnik ne potrdi, da nič ne manjka, nato pa se same izbrišejo.';
+  String get uploadsNotGoingThrough => 'Uploads aren\'t going through';
+
+  @override
+  String uploadsSafeOnPhone(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count recordings are safe on this phone. Omi keeps trying on its own.',
+      one: '1 recording is safe on this phone. Omi keeps trying on its own.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get syncDetailsCouldNotUpload => 'Couldn\'t upload';
 }

@@ -13266,7 +13266,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncDetailsWaitingOnPhone => '等待此手机上传';
 
   @override
-  String get syncDetailsTranscribing => '已上传，等待服务器';
+  String get syncDetailsTranscribing => 'Transcribing';
 
   @override
   String get syncDetailsAudioFiles => '音频文件';
@@ -13391,12 +13391,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get onboardingPermissionTapToFix => '点按以修复';
-
-  @override
-  String get homePendingTitle => '对话正在生成';
-
-  @override
-  String get homePendingCatchingUp => '正在处理之前的音频';
 
   @override
   String get onTheWayTitle => '处理中';
@@ -14353,11 +14347,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get syncRejectionTooLarge => '过大';
 
   @override
-  String deviceOnPhoneQueue(Object duration) {
-    return '手机上还有$duration';
-  }
-
-  @override
   String get syncCardUploadsPaused => '上传已暂停片刻 — 将自动恢复';
 
   @override
@@ -14389,12 +14378,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get livePreviewTurnOnLiveText => '打开实况文本';
-
-  @override
-  String get deviceCatchUpOnItsWay => '在路上';
-
-  @override
-  String get deviceCatchUpWhenOnline => '联网后';
 
   @override
   String get onTheWayUploadsByItself => '自动上传。录音到达后，对话会自动补全。';
@@ -14743,11 +14726,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get livePreviewNoEngineTitle => '正在安全录制';
-
-  @override
-  String onTheWayCatchingUp(String duration) {
-    return '还有 $duration 的录音待处理';
-  }
 
   @override
   String get onTheWayDetailsForSupport => '支持详情';
@@ -15665,22 +15643,39 @@ class AppLocalizationsZh extends AppLocalizations {
   String get storageClearFailed => '删除失败，请重试。';
 
   @override
-  String get syncDetailsBeingChecked => '来自已录制的对话，正在检查';
+  String get syncDetailsBeingChecked => 'Backup copies of saved conversations';
 
   @override
-  String get deviceCheckingCopies => '检查中';
+  String get deviceCatchUpFromOmi => 'from your Omi';
 
   @override
-  String get deviceCheckingCopiesCaption => '已录制的对话';
+  String get deviceNotUploading => 'Not uploading';
 
   @override
-  String deviceCatchUpAlsoChecking(String duration) {
-    return '+ $duration 检查中';
+  String get deviceSafeOnPhone => 'safe on this phone';
+
+  @override
+  String deviceUploadingQueue(String duration) {
+    return '$duration uploading';
   }
 
   @override
-  String get onTheWayCheckingTitle => '检查中';
+  String get onTheWayMovingFromOmi => 'Moving audio from your Omi to this phone. Conversations fill in as it lands.';
 
   @override
-  String get onTheWayCheckingFootnote => '您已有对话的副本。这些副本会保留在此手机上，直到服务器确认没有任何缺失，然后自动清除。';
+  String get uploadsNotGoingThrough => 'Uploads aren\'t going through';
+
+  @override
+  String uploadsSafeOnPhone(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count recordings are safe on this phone. Omi keeps trying on its own.',
+      one: '1 recording is safe on this phone. Omi keeps trying on its own.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get syncDetailsCouldNotUpload => 'Couldn\'t upload';
 }

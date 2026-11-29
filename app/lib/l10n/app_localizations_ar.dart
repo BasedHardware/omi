@@ -13399,7 +13399,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get syncDetailsWaitingOnPhone => 'في انتظار هذا الهاتف';
 
   @override
-  String get syncDetailsTranscribing => 'تم الرفع، بانتظار الخادم';
+  String get syncDetailsTranscribing => 'Transcribing';
 
   @override
   String get syncDetailsAudioFiles => 'ملفات صوتية';
@@ -13526,12 +13526,6 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get onboardingPermissionTapToFix => 'اضغط للإصلاح';
-
-  @override
-  String get homePendingTitle => 'محادثات في الطريق';
-
-  @override
-  String get homePendingCatchingUp => 'جارٍ اللحاق بالصوت السابق';
 
   @override
   String get onTheWayTitle => 'في الطريق';
@@ -14497,11 +14491,6 @@ class AppLocalizationsAr extends AppLocalizations {
   String get syncRejectionTooLarge => 'كبير جدًا';
 
   @override
-  String deviceOnPhoneQueue(Object duration) {
-    return '$duration على الهاتف';
-  }
-
-  @override
   String get syncCardUploadsPaused => 'تم إيقاف الرفع مؤقتًا — سيستأنف تلقائيًا';
 
   @override
@@ -14533,12 +14522,6 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get livePreviewTurnOnLiveText => 'تشغيل النص المباشر';
-
-  @override
-  String get deviceCatchUpOnItsWay => 'في الطريق';
-
-  @override
-  String get deviceCatchUpWhenOnline => 'عند الاتصال بالإنترنت';
 
   @override
   String get onTheWayUploadsByItself => 'يُرفَع تلقائيًا. تظهر المحادثات فور وصول التسجيلات.';
@@ -14893,11 +14876,6 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get livePreviewNoEngineTitle => 'يسجّل بأمان';
-
-  @override
-  String onTheWayCatchingUp(String duration) {
-    return '$duration قيد الرفع';
-  }
 
   @override
   String get onTheWayDetailsForSupport => 'تفاصيل لفريق الدعم';
@@ -15834,23 +15812,39 @@ class AppLocalizationsAr extends AppLocalizations {
   String get storageClearFailed => 'تعذر الحذف. حاول مرة أخرى.';
 
   @override
-  String get syncDetailsBeingChecked => 'من المحادثات المسجلة، قيد التحقق';
+  String get syncDetailsBeingChecked => 'Backup copies of saved conversations';
 
   @override
-  String get deviceCheckingCopies => 'جاري التحقق';
+  String get deviceCatchUpFromOmi => 'from your Omi';
 
   @override
-  String get deviceCheckingCopiesCaption => 'محادثات مسجلة';
+  String get deviceNotUploading => 'Not uploading';
 
   @override
-  String deviceCatchUpAlsoChecking(String duration) {
-    return '+ $duration قيد التحقق';
+  String get deviceSafeOnPhone => 'safe on this phone';
+
+  @override
+  String deviceUploadingQueue(String duration) {
+    return '$duration uploading';
   }
 
   @override
-  String get onTheWayCheckingTitle => 'قيد التحقق';
+  String get onTheWayMovingFromOmi => 'Moving audio from your Omi to this phone. Conversations fill in as it lands.';
 
   @override
-  String get onTheWayCheckingFootnote =>
-      'نسخ من محادثات لديك بالفعل. تبقى على هذا الهاتف حتى يؤكد الخادم أن لا شيء مفقود، ثم تُمسح تلقائيًا.';
+  String get uploadsNotGoingThrough => 'Uploads aren\'t going through';
+
+  @override
+  String uploadsSafeOnPhone(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count recordings are safe on this phone. Omi keeps trying on its own.',
+      one: '1 recording is safe on this phone. Omi keeps trying on its own.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get syncDetailsCouldNotUpload => 'Couldn\'t upload';
 }

@@ -13527,7 +13527,7 @@ class AppLocalizationsTe extends AppLocalizations {
   String get syncDetailsWaitingOnPhone => 'ఈ ఫోన్‌లో వేచి ఉంది';
 
   @override
-  String get syncDetailsTranscribing => 'అప్‌లోడ్ అయింది, సర్వర్ కోసం వేచి ఉంది';
+  String get syncDetailsTranscribing => 'Transcribing';
 
   @override
   String get syncDetailsAudioFiles => 'ఆడియో ఫైళ్లు';
@@ -13654,12 +13654,6 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get onboardingPermissionTapToFix => 'సరిచేయడానికి నొక్కండి';
-
-  @override
-  String get homePendingTitle => 'సంభాషణలు వస్తున్నాయి';
-
-  @override
-  String get homePendingCatchingUp => 'మునుపటి ఆడియో ప్రాసెస్ అవుతోంది';
 
   @override
   String get onTheWayTitle => 'మార్గంలో ఉంది';
@@ -14641,11 +14635,6 @@ class AppLocalizationsTe extends AppLocalizations {
   String get syncRejectionTooLarge => 'చాలా పెద్దది';
 
   @override
-  String deviceOnPhoneQueue(Object duration) {
-    return 'ఫోన్‌లో $duration';
-  }
-
-  @override
   String get syncCardUploadsPaused => 'అప్‌లోడ్‌లు కొద్దిసేపు నిలిచిపోయాయి — అవి స్వయంచాలకంగా కొనసాగుతాయి';
 
   @override
@@ -14677,12 +14666,6 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get livePreviewTurnOnLiveText => 'లైవ్ టెక్స్ట్ ఆన్ చేయండి';
-
-  @override
-  String get deviceCatchUpOnItsWay => 'వచ్చుతోంది';
-
-  @override
-  String get deviceCatchUpWhenOnline => 'ఆన్‌లైన్‌కి వచ్చాక';
 
   @override
   String get onTheWayUploadsByItself => 'తానంతట తానే అప్‌లోడ్ అవుతుంది. చేరుకున్న కొద్దీ సంభాషణలు ఏర్పడతాయి.';
@@ -15041,11 +15024,6 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get livePreviewNoEngineTitle => 'సురక్షితంగా రికార్డ్ అవుతోంది';
-
-  @override
-  String onTheWayCatchingUp(String duration) {
-    return '$duration పూర్తి అవుతోంది';
-  }
 
   @override
   String get onTheWayDetailsForSupport => 'సపోర్ట్ కోసం వివరాలు';
@@ -15988,23 +15966,39 @@ class AppLocalizationsTe extends AppLocalizations {
   String get storageClearFailed => 'తొలగించడం సాధ్యం కాలేదు. మళ్లీ ప్రయత్నించండి.';
 
   @override
-  String get syncDetailsBeingChecked => 'రికార్డ్ చేసిన సంభాషణల నుండి, తనిఖీ అవుతోంది';
+  String get syncDetailsBeingChecked => 'Backup copies of saved conversations';
 
   @override
-  String get deviceCheckingCopies => 'తనిఖీ';
+  String get deviceCatchUpFromOmi => 'from your Omi';
 
   @override
-  String get deviceCheckingCopiesCaption => 'రికార్డ్ చేసిన సంభాషణలు';
+  String get deviceNotUploading => 'Not uploading';
 
   @override
-  String deviceCatchUpAlsoChecking(String duration) {
-    return '+ $duration తనిఖీ అవుతోంది';
+  String get deviceSafeOnPhone => 'safe on this phone';
+
+  @override
+  String deviceUploadingQueue(String duration) {
+    return '$duration uploading';
   }
 
   @override
-  String get onTheWayCheckingTitle => 'తనిఖీ అవుతోంది';
+  String get onTheWayMovingFromOmi => 'Moving audio from your Omi to this phone. Conversations fill in as it lands.';
 
   @override
-  String get onTheWayCheckingFootnote =>
-      'మీకు ఇప్పటికే ఉన్న సంభాషణల కాపీలు. ఏమీ లేకపోవడం లేదని సర్వర్ నిర్ధారించే వరకు అవి ఈ ఫోన్‌లో ఉంటాయి, తర్వాత స్వయంగా తొలగిపోతాయి.';
+  String get uploadsNotGoingThrough => 'Uploads aren\'t going through';
+
+  @override
+  String uploadsSafeOnPhone(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count recordings are safe on this phone. Omi keeps trying on its own.',
+      one: '1 recording is safe on this phone. Omi keeps trying on its own.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get syncDetailsCouldNotUpload => 'Couldn\'t upload';
 }

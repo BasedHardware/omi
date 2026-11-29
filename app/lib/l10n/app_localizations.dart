@@ -23949,10 +23949,10 @@ abstract class AppLocalizations {
   /// **'Waiting on this phone'**
   String get syncDetailsWaitingOnPhone;
 
-  /// Sync details stage label for uploaded audio awaiting a confirmed server outcome.
+  /// Status for recordings the server received and is turning into conversations. Shown on sync rows, On the Way and the sync details sheet.
   ///
   /// In en, this message translates to:
-  /// **'Uploaded, awaiting server'**
+  /// **'Transcribing'**
   String get syncDetailsTranscribing;
 
   /// Sync details row label: number of raw audio files the app holds.
@@ -24194,18 +24194,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Tap to fix'**
   String get onboardingPermissionTapToFix;
-
-  /// Home row title while recordings are still turning into conversations
-  ///
-  /// In en, this message translates to:
-  /// **'Conversations on the way'**
-  String get homePendingTitle;
-
-  /// Home row title when a long backlog of recordings is still being processed
-  ///
-  /// In en, this message translates to:
-  /// **'Catching up on earlier audio'**
-  String get homePendingCatchingUp;
 
   /// Title of the page listing recordings not yet turned into conversations
   ///
@@ -25809,12 +25797,6 @@ abstract class AppLocalizations {
   /// **'Too large'**
   String get syncRejectionTooLarge;
 
-  /// Audio queued on the phone waiting to upload, with its duration
-  ///
-  /// In en, this message translates to:
-  /// **'{duration} on phone'**
-  String deviceOnPhoneQueue(Object duration);
-
   /// Upload cooldown copy for a per-account dispatch hold, not server capacity
   ///
   /// In en, this message translates to:
@@ -25868,18 +25850,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Turn on live text'**
   String get livePreviewTurnOnLiveText;
-
-  /// Lowercase caption on the Device Settings 'Catching up' stat tile, under a duration like '8h 14m': the recordings are uploading by themselves. A chevron follows; tapping opens the On the Way page.
-  ///
-  /// In en, this message translates to:
-  /// **'on its way'**
-  String get deviceCatchUpOnItsWay;
-
-  /// Lowercase caption on the Device Settings 'Catching up' stat tile, under a duration like '8h 14m', while the phone has no internet: the recordings will upload once it is back online. A chevron follows.
-  ///
-  /// In en, this message translates to:
-  /// **'when online'**
-  String get deviceCatchUpWhenOnline;
 
   /// One quiet line under the On the Way headline and progress bar: the user does not need to do anything; conversations appear as the audio arrives on the server.
   ///
@@ -26348,12 +26318,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Recording safely'**
   String get livePreviewNoEngineTitle;
-
-  /// Headline of the On the Way page: how much recorded audio is still uploading or being turned into conversations. {duration} is like '8h 14m'.
-  ///
-  /// In en, this message translates to:
-  /// **'{duration} catching up'**
-  String onTheWayCatchingUp(String duration);
 
   /// Small text link at the bottom of On the Way, and the title of the page it opens: a plain technical list of every pending recording with its status codes, meant for the support team.
   ///
@@ -27915,41 +27879,59 @@ abstract class AppLocalizations {
   /// **'Couldn\'t delete. Try again.'**
   String get storageClearFailed;
 
-  /// Sync details row label. Audio copies on the phone that belong to conversations the server already created; they stay until the server confirms nothing is missing. Shown next to a duration such as '15h'.
+  /// Sync details sheet row label: copies of conversations the server already saved, kept on the phone until the server confirms nothing is missing. Followed by a duration.
   ///
   /// In en, this message translates to:
-  /// **'From recorded conversations, being checked'**
+  /// **'Backup copies of saved conversations'**
   String get syncDetailsBeingChecked;
 
-  /// Short label on the device page stat line, followed by a duration such as '15h'. Copies of recorded conversations the server is confirming. Keep it to one short word.
+  /// Device page stat tile caption under 'Catching up' and a duration: the audio is moving from the Omi pendant to this phone right now.
   ///
   /// In en, this message translates to:
-  /// **'Checking'**
-  String get deviceCheckingCopies;
+  /// **'from your Omi'**
+  String get deviceCatchUpFromOmi;
 
-  /// Caption after 'Checking 15h' on the device page stat line: what is being checked. Lowercase fragment.
+  /// Device page stat tile label when uploads keep failing because of a server or account error. Shown above a duration of audio that has not uploaded.
   ///
   /// In en, this message translates to:
-  /// **'recorded conversations'**
-  String get deviceCheckingCopiesCaption;
+  /// **'Not uploading'**
+  String get deviceNotUploading;
 
-  /// Second caption on the device page 'Catching up' stat line: how much more audio is copies of recorded conversations being confirmed. {duration} is like '15h'.
+  /// Device page stat tile caption under 'Not uploading' or 'Waiting for internet' and a duration: reassures that the recorded audio is kept on this phone.
   ///
   /// In en, this message translates to:
-  /// **'+ {duration} being checked'**
-  String deviceCatchUpAlsoChecking(String duration);
+  /// **'safe on this phone'**
+  String get deviceSafeOnPhone;
 
-  /// Section header and row title on the On the Way page for copies of conversations the server already created, kept until it confirms nothing is missing.
+  /// Device page stat tile second caption: how much phone audio is uploading normally. {duration} is a short duration like '12m' or '1h 5m'.
   ///
   /// In en, this message translates to:
-  /// **'Being checked'**
-  String get onTheWayCheckingTitle;
+  /// **'{duration} uploading'**
+  String deviceUploadingQueue(String duration);
 
-  /// Explanation under the 'Being checked' section on the On the Way page. Reassuring, plain language.
+  /// On the Way page header while audio is transferring from the Omi pendant to the phone.
   ///
   /// In en, this message translates to:
-  /// **'Copies of conversations you already have. They stay on this phone until the server confirms nothing is missing, then clear on their own.'**
-  String get onTheWayCheckingFootnote;
+  /// **'Moving audio from your Omi to this phone. Conversations fill in as it lands.'**
+  String get onTheWayMovingFromOmi;
+
+  /// Title shown on On the Way, Offline Sync and Activity when uploads keep failing because of a server or account error (not the user's fault).
+  ///
+  /// In en, this message translates to:
+  /// **'Uploads aren\'t going through'**
+  String get uploadsNotGoingThrough;
+
+  /// Subtitle under 'Uploads aren't going through': how many recordings are kept on the phone while uploads fail, and that the app retries automatically.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 recording is safe on this phone. Omi keeps trying on its own.} other{{count} recordings are safe on this phone. Omi keeps trying on its own.}}'**
+  String uploadsSafeOnPhone(int count);
+
+  /// Sync details sheet row label for phone audio that could not upload because uploads keep failing. Followed by a duration.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t upload'**
+  String get syncDetailsCouldNotUpload;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

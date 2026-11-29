@@ -13467,7 +13467,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get syncDetailsWaitingOnPhone => 'Ootab selles telefonis';
 
   @override
-  String get syncDetailsTranscribing => 'Üles laaditud, ootab serverit';
+  String get syncDetailsTranscribing => 'Transcribing';
 
   @override
   String get syncDetailsAudioFiles => 'Helifailid';
@@ -13594,12 +13594,6 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get onboardingPermissionTapToFix => 'Puuduta parandamiseks';
-
-  @override
-  String get homePendingTitle => 'Vestlused teel';
-
-  @override
-  String get homePendingCatchingUp => 'Varasema heli töötlemine';
 
   @override
   String get onTheWayTitle => 'Teel';
@@ -14571,11 +14565,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get syncRejectionTooLarge => 'Liiga suur';
 
   @override
-  String deviceOnPhoneQueue(Object duration) {
-    return '$duration telefonis';
-  }
-
-  @override
   String get syncCardUploadsPaused => 'Üleslaadimine on hetkeks peatatud — see jätkub automaatselt';
 
   @override
@@ -14607,12 +14596,6 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get livePreviewTurnOnLiveText => 'Lülita reaalajas tekst sisse';
-
-  @override
-  String get deviceCatchUpOnItsWay => 'teel';
-
-  @override
-  String get deviceCatchUpWhenOnline => 'võrgus olles';
 
   @override
   String get onTheWayUploadsByItself => 'Laadib ise üles. Vestlused täituvad, kui see kohale jõuab.';
@@ -14970,11 +14953,6 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get livePreviewNoEngineTitle => 'Salvestab turvaliselt';
-
-  @override
-  String onTheWayCatchingUp(String duration) {
-    return 'Veel $duration töödelda';
-  }
 
   @override
   String get onTheWayDetailsForSupport => 'Üksikasjad toe jaoks';
@@ -15915,23 +15893,39 @@ class AppLocalizationsEt extends AppLocalizations {
   String get storageClearFailed => 'Kustutamine ei õnnestunud. Proovige uuesti.';
 
   @override
-  String get syncDetailsBeingChecked => 'Salvestatud vestlustest, kontrollimisel';
+  String get syncDetailsBeingChecked => 'Backup copies of saved conversations';
 
   @override
-  String get deviceCheckingCopies => 'Kontrollimisel';
+  String get deviceCatchUpFromOmi => 'from your Omi';
 
   @override
-  String get deviceCheckingCopiesCaption => 'salvestatud vestlused';
+  String get deviceNotUploading => 'Not uploading';
 
   @override
-  String deviceCatchUpAlsoChecking(String duration) {
-    return '+ $duration kontrollimisel';
+  String get deviceSafeOnPhone => 'safe on this phone';
+
+  @override
+  String deviceUploadingQueue(String duration) {
+    return '$duration uploading';
   }
 
   @override
-  String get onTheWayCheckingTitle => 'Kontrollimisel';
+  String get onTheWayMovingFromOmi => 'Moving audio from your Omi to this phone. Conversations fill in as it lands.';
 
   @override
-  String get onTheWayCheckingFootnote =>
-      'Koopiad vestlustest, mis teil juba on. Need jäävad sellesse telefoni, kuni server kinnitab, et midagi ei puudu, ja seejärel kaovad iseenesest.';
+  String get uploadsNotGoingThrough => 'Uploads aren\'t going through';
+
+  @override
+  String uploadsSafeOnPhone(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count recordings are safe on this phone. Omi keeps trying on its own.',
+      one: '1 recording is safe on this phone. Omi keeps trying on its own.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get syncDetailsCouldNotUpload => 'Couldn\'t upload';
 }

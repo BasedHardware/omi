@@ -80,6 +80,7 @@ import 'capture_committed_journal.dart';
 import 'package:omi/backend/schema/message_event.dart';
 import 'package:omi/services/experiments/client_refactor_flags.dart';
 import 'package:omi/services/wals/upload_trace.dart';
+import 'package:omi/services/wals/upload_health.dart';
 
 part 'capture_committed_custody.dart';
 part 'on_device_prepared_upload.dart';
@@ -2594,6 +2595,17 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     }
   }
 
+  /// Feeds [UploadHealth] (status display only). A per-recording refusal, a recording-scoped
+  /// wait and rate limiting are not "uploads failing"; a server error and an account refusal are.
+  void _observeUploadHealth(SyncUploadHttpException e, {required bool definitive, required bool scopedWait}) {
+    if (definitive || scopedWait || e.statusCode == 429) return;
+    if (e.statusCode == 401 || e.statusCode == 403) {
+      UploadHealth.instance.recordFailure(UploadFailureKind.auth);
+    } else if (e.statusCode >= 500 && (e.retryAfterSeconds ?? 0) <= 0) {
+      UploadHealth.instance.recordFailure(UploadFailureKind.server);
+    }
+  }
+
   void _clearRecoveryMarkers(List<Wal> accepted, int generation) {
     if (!_isCurrent(generation)) return;
     final marked = accepted.where((wal) => wal.keptForTranscriptRecovery).toList();
@@ -2917,6 +2929,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
 
         _observeNativeUpload(batchWals);
         UploadTrace.instance.accepted(oldest.id);
+        UploadHealth.instance.recordAccepted();
         if (result.completed != null) {
           // 200 fast-path: server processed synchronously and returned a result.
           final r = result.completed!;
@@ -3032,6 +3045,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         if (e is SyncRecordingWaitException) clockRecoveryAttempted = false;
         if (!definitive && !scopedWait) batchesFailed++;
         final authenticationFailed = e.statusCode == 401 || e.statusCode == 403;
+        _observeUploadHealth(e, definitive: definitive, scopedWait: scopedWait);
         if (definitive) {
           await applyUploadRefusals(batchWals, generation, e);
         } else {
@@ -3075,6 +3089,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       } catch (e) {
         Logger.debug('Local WAL upload batch failed: $e, continuing with remaining files');
         batchesFailed++;
+        UploadHealth.instance
+            .recordFailure(isTransientNetworkError(e) ? UploadFailureKind.network : UploadFailureKind.server);
         if (!isTransientNetworkError(e)) {
           resp.localUploadPermanentFailures++;
           resp.localUploadPermanentError = e.toString();
@@ -3261,6 +3277,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       );
       // The server took it: a later retry of this file starts a fresh trace.
       UploadTrace.instance.accepted(walToSync.id);
+      UploadHealth.instance.recordAccepted();
       mobileBatchUploadHold?.forget(walToSync);
 
       _observeNativeUpload([walToSync]);
@@ -3343,6 +3360,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         _notifyUpdated(generation);
         return resp;
       }
+      _observeUploadHealth(e, definitive: false, scopedWait: isRecordingScopedSyncWaitReasonCode(e.reasonCode));
       if (e.statusCode == 401 || e.statusCode == 403) {
         walToSync.retryCount = walMaxAutoRetries;
         walToSync.lastRetryAt = _now().millisecondsSinceEpoch ~/ 1000;
@@ -3353,6 +3371,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       await _saveWalsToFile(generation);
       rethrow;
     } catch (e) {
+      UploadHealth.instance
+          .recordFailure(isTransientNetworkError(e) ? UploadFailureKind.network : UploadFailureKind.server);
       walToSync.retryCount++;
       Logger.debug('Single WAL upload failed: $e');
       DebugLogManager.logError(e, null, 'Single WAL upload failed: ${e.toString()}', {'walId': wal.id});
