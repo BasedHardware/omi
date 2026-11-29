@@ -71,8 +71,6 @@ T = TypeVar("T")
 # Static task vocabulary: never derive metric labels from arguments or task IDs.
 _TASKS = frozenset(
     {
-        'record_moment',
-        'attach_conversation',
         'process_conversation',
         'extract_memories',
         '_save_summary_vector_fail_soft',
