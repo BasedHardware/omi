@@ -12284,7 +12284,7 @@
     "onTheWayDayProcessesOn": "{date} அன்று செயலாக்கம்",
     "transcriptHoldLineHint": "யார் பேசுகிறார் என்று பெயரிட ஒரு வரியை அழுத்திப் பிடிக்கவும்.",
     "experimentalDesign": "சோதனை வடிவமைப்பு",
-    "experimentalDesignDescription": "வெளியீட்டுக்கு முன் முகப்பு மற்றும் உரையாடல்களின் புதிய தோற்றத்தை முயற்சிக்கவும்.",
+    "experimentalDesignDescription": "வெளியீட்டுக்கு முன் புதிய வடிவமைப்பை முயற்சிக்கவும்.",
     "endConversationShort": "முடி",
     "storageUploadedTitle": "ஏற்கனவே பதிவேற்றப்பட்டது",
     "storageUploadedSubtitle": "எழுத்துப்பெயர்ப்பு செய்யப்பட்டது. ஃபோனில் உள்ள நகலை அகற்றினாலும் எதுவும் இழக்கப்படாது.",
@@ -12308,5 +12308,11 @@
     "storageClearDone": "{duration} நீக்கப்பட்டது",
     "storageClearPartial": "{deleted} நீக்கப்பட்டது. {remaining} நீக்க முடியவில்லை.",
     "storageClearOmiUnreachable": "{duration} இன்னும் உங்கள் Omi இல் உள்ளது. அதை இணைத்து மீண்டும் முயலுங்கள்.",
-    "storageClearFailed": "நீக்க முடியவில்லை. மீண்டும் முயலுங்கள்."
+    "storageClearFailed": "நீக்க முடியவில்லை. மீண்டும் முயலுங்கள்.",
+    "syncDetailsBeingChecked": "பதிவு செய்யப்பட்ட உரையாடல்களில் இருந்து, சரிபார்க்கப்படுகிறது",
+    "deviceCheckingCopies": "சரிபார்க்கிறது",
+    "deviceCheckingCopiesCaption": "பதிவு செய்யப்பட்ட உரையாடல்கள்",
+    "deviceCatchUpAlsoChecking": "+ {duration} சரிபார்க்கப்படுகிறது",
+    "onTheWayCheckingTitle": "சரிபார்க்கப்படுகிறது",
+    "onTheWayCheckingFootnote": "நீங்கள் ஏற்கனவே கொண்டிருக்கும் உரையாடல்களின் நகல்கள். சர்வர் எதுவும் விடுபடவில்லை என உறுதிப்படுத்தும் வரை இவை இந்த ஃபோனில் இருக்கும், அதன்பிறகு தானாகவே நீக்கப்படும்."
 }

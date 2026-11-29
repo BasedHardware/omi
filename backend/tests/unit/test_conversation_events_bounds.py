@@ -231,7 +231,6 @@ def router():
         "utils.retrieval.tools.calendar_tools": _pkg("utils.retrieval.tools.calendar_tools"),
         "utils.retrieval.tools.google_utils": _pkg("utils.retrieval.tools.google_utils"),
         # Detail escalation is outside these bounds tests; keep its outbox behind a stubbed seam.
-        "utils.episodes.member_notes": _pkg("utils.episodes.member_notes"),
         "utils.request_validation": request_validation,
     }
 

@@ -372,6 +372,8 @@ AREA_TESTS = (
             'backend/database/episodes.py',
             'backend/database/episode_timeline.py',
             'backend/utils/episodes/',
+            'backend/utils/summary_context/',
+            'backend/utils/boundary_evidence/',
             'backend/utils/fair_use.py',
             'backend/database/fair_use.py',
             'backend/utils/sync/assignment.py',

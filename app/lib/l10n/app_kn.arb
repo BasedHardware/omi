@@ -12284,7 +12284,7 @@
     "onTheWayDayProcessesOn": "{date} ರಂದು ಪ್ರಕ್ರಿಯೆ",
     "transcriptHoldLineHint": "ಯಾರು ಮಾತನಾಡುತ್ತಿದ್ದಾರೆ ಎಂದು ಹೆಸರಿಸಲು ಸಾಲನ್ನು ಒತ್ತಿ ಹಿಡಿಯಿರಿ.",
     "experimentalDesign": "ಪ್ರಾಯೋಗಿಕ ವಿನ್ಯಾಸ",
-    "experimentalDesignDescription": "ಬಿಡುಗಡೆಗೆ ಮೊದಲು ಹೋಮ್ ಮತ್ತು ಸಂಭಾಷಣೆಗಳ ಹೊಸ ನೋಟವನ್ನು ಪ್ರಯತ್ನಿಸಿ.",
+    "experimentalDesignDescription": "ಬಿಡುಗಡೆಗೆ ಮೊದಲು ಹೊಸ ವಿನ್ಯಾಸವನ್ನು ಪ್ರಯತ್ನಿಸಿ.",
     "endConversationShort": "ಮುಗಿಸಿ",
     "storageUploadedTitle": "ಈಗಾಗಲೇ ಅಪ್‌ಲೋಡ್ ಆಗಿದೆ",
     "storageUploadedSubtitle": "ಪ್ರತಿಲಿಪಿ ಮಾಡಲಾಗಿದೆ. ಫೋನ್‌ನ ಪ್ರತಿಯನ್ನು ತೆಗೆದುಹಾಕಿದರೂ ಏನೂ ನಷ್ಟವಾಗುವುದಿಲ್ಲ.",
@@ -12308,5 +12308,11 @@
     "storageClearDone": "{duration} ಅಳಿಸಲಾಗಿದೆ",
     "storageClearPartial": "{deleted} ಅಳಿಸಲಾಗಿದೆ. {remaining} ಅಳಿಸಲು ಸಾಧ್ಯವಾಗಿಲ್ಲ.",
     "storageClearOmiUnreachable": "{duration} ಇನ್ನೂ ನಿಮ್ಮ Omi ನಲ್ಲಿದೆ. ಸಂಪರ್ಕಿಸಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
-    "storageClearFailed": "ಅಳಿಸಲು ಸಾಧ್ಯವಾಗಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ."
+    "storageClearFailed": "ಅಳಿಸಲು ಸಾಧ್ಯವಾಗಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.",
+    "syncDetailsBeingChecked": "ರೆಕಾರ್ಡ್ ಮಾಡಿದ ಸಂವಾದಗಳಿಂದ, ಪರಿಶೀಲನೆ ನಡೆಯುತ್ತಿದೆ",
+    "deviceCheckingCopies": "ಪರಿಶೀಲನೆ",
+    "deviceCheckingCopiesCaption": "ರೆಕಾರ್ಡ್ ಮಾಡಿದ ಸಂವಾದಗಳು",
+    "deviceCatchUpAlsoChecking": "+ {duration} ಪರಿಶೀಲನೆ ನಡೆಯುತ್ತಿದೆ",
+    "onTheWayCheckingTitle": "ಪರಿಶೀಲನೆ ನಡೆಯುತ್ತಿದೆ",
+    "onTheWayCheckingFootnote": "ನೀವು ಈಗಾಗಲೇ ಹೊಂದಿರುವ ಸಂವಾದಗಳ ನಕಲುಗಳು. ಸರ್ವರ್ ಏನೂ ಕಾಣೆಯಾಗಿಲ್ಲ ಎಂದು ದೃಢೀಕರಿಸುವವರೆಗೆ ಅವು ಈ ಫೋನ್‌ನಲ್ಲಿ ಇರುತ್ತವೆ, ನಂತರ ತಾವಾಗಿಯೇ ತೆರವುಗೊಳ್ಳುತ್ತವೆ."
 }

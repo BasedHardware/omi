@@ -609,3 +609,75 @@ test('R29 carry scans Swift in the range by content', async () => {
   await run(f);
   assert.equal(f.statuses.at(-1).state,'failure');
 });
+
+// David 2026-11-28: the PR's own UI hunks decide, not ancestry.
+function contentFixture({approvedFiles, headFiles}) {
+  const f = carryFixture({rangeFiles:[{filename:'app/lib/pages/home.dart'}], status:'diverged'});
+  f.github.rest.repos.compareCommitsWithBasehead = async args => {
+    f.calls.push(args);
+    const [, head] = args.basehead.split('...');
+    const files = head === f.approved ? approvedFiles : head === B ? headFiles
+      : [{filename:'app/lib/pages/home.dart'}];
+    return {data:{files,commits:[{sha:head}],total_commits:1,status:'diverged'}};
+  };
+  return f;
+}
+const home = (patch, extra = {}) => ({filename:'app/lib/pages/home.dart', status:'modified', patch, ...extra});
+test('a rebase keeps the approval when the PR UI hunks are the same at moved lines', async () => {
+  const f = contentFixture({
+    approvedFiles:[home('@@ -10,2 +10,3 @@\n ctx\n+Text(a)'), {filename:'backend/x.py', patch:'@@ -1 +1 @@\n+1'}],
+    headFiles:[home('@@ -40,2 +40,3 @@\n ctx\n+Text(a)'), {filename:'backend/x.py', patch:'@@ -1 +1 @@\n+2'}],
+  });
+  await run(f);
+  assert.equal(f.statuses.at(-1).state,'success');
+  assert.ok(f.calls.some(c => c.basehead === `${f.p.base.sha}...${f.approved}`));
+});
+test('content carry refuses edited, added, removed, unreadable and patchless UI changes', async () => {
+  for (const [label, approvedFiles, headFiles] of [
+    ['edited', [home('@@ -1 +1 @@\n+Text(a)')], [home('@@ -1 +1 @@\n+Text(b)')]],
+    ['added', [home('@@ -1 +1 @@\n+Text(a)')], [home('@@ -1 +1 @@\n+Text(a)'),
+      {filename:'app/lib/widgets/new.dart', status:'added', patch:'@@ -0,0 +1 @@\n+x'}]],
+    ['removed', [home('@@ -1 +1 @@\n+Text(a)'), {filename:'app/lib/widgets/w.dart', status:'added', patch:'@@ -0,0 +1 @@\n+x'}],
+      [home('@@ -1 +1 @@\n+Text(a)')]],
+    ['patchless', [home(undefined)], [home(undefined)]],
+    ['truncated', Array(300).fill(home('@@ -1 +1 @@\n+a')), Array(300).fill(home('@@ -1 +1 @@\n+a'))],
+  ]) {
+    const f = contentFixture({approvedFiles, headFiles});
+    await run(f).catch(() => {});  // a truncated head list fails the whole evaluation closed
+    assert.equal(f.statuses.at(-1).state,'failure',label);
+  }
+  const f = contentFixture({approvedFiles:[home('@@ -1 +1 @@\n+Text(a)')], headFiles:[home('@@ -1 +1 @@\n+Text(a)')]});
+  f.comments[1].push(cmd(2,'reject',f.approved));
+  await run(f);
+  assert.equal(f.statuses.at(-1).state,'failure','a later reject still withdraws');
+});
+
+test('a stack carry compares the PR UI change against main, not the lane tip', async () => {
+  const f = contentFixture({approvedFiles:[home('@@ -1 +1 @@\n+Text(a)')], headFiles:[home('@@ -1 +1 @@\n+Text(a)')]});
+  const main = 'e'.repeat(40);
+  f.p.base = {ref:'lane/x', sha:'c'.repeat(40)};
+  f.context.payload = {issue:{number:1,pull_request:{}}};
+  f.headSha = B;
+  f.github.rest.git.getRef = async ({ref}) => ref === 'heads/main' ? {data:{object:{sha:main}}}
+    : (() => { if (!f.refs.has(ref)) throw Object.assign(new Error('Reference not found'),{status:404}); })();
+  const lane = [home('@@ -1 +1 @@\n+Text(a)'), {filename:'app/lib/widgets/lane.dart', status:'added', patch:'@@ -0,0 +1 @@\n+L2'}];
+  const approvedFromMain = [home('@@ -1 +1 @@\n+Text(a)')];
+  f.github.rest.repos.compareCommitsWithBasehead = async args => {
+    f.calls.push(args);
+    const [base, head] = args.basehead.split('...');
+    const files = base === main ? (head === f.approved ? approvedFromMain : lane) : [home('@@ -1 +1 @@\n+Text(a)')];
+    return {data:{files,commits:[{sha:head}],total_commits:1,status:'diverged'}};
+  };
+  await run(f).catch(() => {});
+  assert.equal(f.statuses.at(-1).state,'failure','UI the lane added after the approval refuses the carry');
+  assert.ok(f.calls.some(c => c.basehead === `${main}...${f.approved}`));
+  assert.ok(!f.calls.some(c => c.basehead === `${f.p.base.sha}...${f.approved}`));
+  // Same UI change against main at both heads: the stack carry holds.
+  const g = contentFixture({approvedFiles:approvedFromMain, headFiles:approvedFromMain});
+  Object.assign(g.p, {base:{ref:'lane/x', sha:'c'.repeat(40)}});
+  g.context.payload = {issue:{number:1,pull_request:{}}};
+  g.headSha = B;
+  g.github.rest.git.getRef = f.github.rest.git.getRef;
+  await run(g);
+  assert.equal(g.statuses.at(-1).state,'success');
+});

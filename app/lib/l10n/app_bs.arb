@@ -12284,7 +12284,7 @@
     "onTheWayDayProcessesOn": "Obradit će se {date}",
     "transcriptHoldLineHint": "Pritisnite i držite red da imenujete ko govori.",
     "experimentalDesign": "Eksperimentalni dizajn",
-    "experimentalDesignDescription": "Isprobajte novi izgled početnog ekrana i razgovora prije objave.",
+    "experimentalDesignDescription": "Isprobajte novi dizajn prije objave.",
     "endConversationShort": "Završi",
     "storageUploadedTitle": "Već otpremljeno",
     "storageUploadedSubtitle": "Prepisano je. Brisanjem kopije s telefona ne gubite ništa.",
@@ -12308,5 +12308,11 @@
     "storageClearDone": "Izbrisano {duration}",
     "storageClearPartial": "Izbrisano {deleted}. {remaining} se nije moglo izbrisati.",
     "storageClearOmiUnreachable": "{duration} je još uvijek na vašem Omi. Povežite ga i pokušajte ponovo.",
-    "storageClearFailed": "Brisanje nije uspjelo. Pokušajte ponovo."
+    "storageClearFailed": "Brisanje nije uspjelo. Pokušajte ponovo.",
+    "syncDetailsBeingChecked": "Iz snimljenih razgovora, u provjeri",
+    "deviceCheckingCopies": "Provjera",
+    "deviceCheckingCopiesCaption": "snimljeni razgovori",
+    "deviceCatchUpAlsoChecking": "+ {duration} u provjeri",
+    "onTheWayCheckingTitle": "U provjeri",
+    "onTheWayCheckingFootnote": "Kopije razgovora koje već imate. Ostaju na ovom telefonu dok server ne potvrdi da ništa ne nedostaje, a zatim se same očiste."
 }

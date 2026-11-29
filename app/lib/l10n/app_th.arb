@@ -4763,7 +4763,7 @@
     "onTheWayDayProcessesOn": "ประมวลผลในวันที่ {date}",
     "transcriptHoldLineHint": "แตะบรรทัดค้างไว้เพื่อตั้งชื่อผู้พูด",
     "experimentalDesign": "ดีไซน์ทดลอง",
-    "experimentalDesignDescription": "ลองใช้หน้าตาใหม่ของหน้าหลักและบทสนทนาก่อนเปิดตัว",
+    "experimentalDesignDescription": "ลองใช้ดีไซน์ใหม่ก่อนเปิดตัว",
     "endConversationShort": "จบ",
     "storageUploadedTitle": "อัปโหลดแล้ว",
     "storageUploadedSubtitle": "ถอดความแล้ว ลบสำเนาในโทรศัพท์ได้โดยไม่สูญเสียอะไรเลย",
@@ -4787,5 +4787,11 @@
     "storageClearDone": "ลบแล้ว {duration}",
     "storageClearPartial": "ลบแล้ว {deleted} แต่ {remaining} ลบไม่สำเร็จ",
     "storageClearOmiUnreachable": "{duration} ยังอยู่ใน Omi ของคุณ เชื่อมต่อแล้วลองอีกครั้ง",
-    "storageClearFailed": "ลบไม่สำเร็จ กรุณาลองใหม่"
+    "storageClearFailed": "ลบไม่สำเร็จ กรุณาลองใหม่",
+    "syncDetailsBeingChecked": "จากการสนทนาที่บันทึกไว้ กำลังตรวจสอบ",
+    "deviceCheckingCopies": "กำลังตรวจสอบ",
+    "deviceCheckingCopiesCaption": "การสนทนาที่บันทึกไว้",
+    "deviceCatchUpAlsoChecking": "+ {duration} กำลังตรวจสอบ",
+    "onTheWayCheckingTitle": "กำลังตรวจสอบ",
+    "onTheWayCheckingFootnote": "สำเนาของการสนทนาที่คุณมีอยู่แล้ว ข้อมูลเหล่านี้จะอยู่ในโทรศัพท์เครื่องนี้จนกว่าเซิร์ฟเวอร์จะยืนยันว่าไม่มีอะไรขาดหาย จากนั้นจะล้างอัตโนมัติ"
 }

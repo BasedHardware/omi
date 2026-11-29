@@ -15822,7 +15822,7 @@ class AppLocalizationsSk extends AppLocalizations {
   String get experimentalDesign => 'Experimentálny dizajn';
 
   @override
-  String get experimentalDesignDescription => 'Vyskúšajte nový vzhľad domovskej obrazovky a konverzácií pred vydaním.';
+  String get experimentalDesignDescription => 'Vyskúšajte nový dizajn pred vydaním.';
 
   @override
   String get endConversationShort => 'Ukončiť';
@@ -15916,4 +15916,25 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Nepodarilo sa odstrániť. Skúste to znova.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Z nahraných konverzácií, kontroluje sa';
+
+  @override
+  String get deviceCheckingCopies => 'Kontrola';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'nahrané konverzácie';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration sa kontroluje';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Kontroluje sa';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Kópie konverzácií, ktoré už máte. Zostávajú v tomto telefóne, kým server nepotvrdí, že nič nechýba, a potom sa vymažú automaticky.';
 }

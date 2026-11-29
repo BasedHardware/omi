@@ -15838,7 +15838,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get experimentalDesign => 'Deneysel tasarım';
 
   @override
-  String get experimentalDesignDescription => 'Ana sayfa ve konuşmaların yeni görünümünü yayınlanmadan önce deneyin.';
+  String get experimentalDesignDescription => 'Yeni tasarımı yayınlanmadan önce deneyin.';
 
   @override
   String get endConversationShort => 'Bitir';
@@ -15930,4 +15930,25 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Silinemedi. Tekrar deneyin.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Kaydedilen konuşmalardan, kontrol ediliyor';
+
+  @override
+  String get deviceCheckingCopies => 'Kontrol';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'kaydedilen konuşmalar';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration kontrol ediliyor';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Kontrol ediliyor';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Zaten sahip olduğunuz konuşmaların kopyaları. Sunucu hiçbir şeyin eksik olmadığını onaylayana kadar bu telefonda kalır, ardından kendiliğinden temizlenir.';
 }

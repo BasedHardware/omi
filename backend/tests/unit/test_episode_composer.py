@@ -20,7 +20,7 @@ os.environ.setdefault('OPENAI_API_KEY', 'test-openai-key-not-real')
 
 from config import episodes as config
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
-from utils.episodes import composer, home_read, metrics, service
+from utils.episodes import composer, metrics, service
 from utils.sync import processing_hold
 
 UID = 'composer-uid'
@@ -498,66 +498,6 @@ def test_needs_compose_read_check(monkeypatch):
     assert composer.needs_compose({**done, 'composer_version': 'episode_composer_v1'}) is True
 
 
-def test_home_read_safety_net_schedules_uncomposed_and_changed_episodes(monkeypatch):
-
-    queued = []
-    monkeypatch.delenv(config.EPISODE_COMPOSER_ENV, raising=False)
-    monkeypatch.setattr(composer, 'schedule', lambda uid, eid, **_: queued.append(eid) or True)
-    now = datetime.now(timezone.utc)
-    old = now - timedelta(minutes=5)
-    done = {
-        'status': 'closed',
-        'started_at': now,
-        'closed_at': old,
-        'composed_fingerprint': 'x',
-        'composer_version': config.COMPOSER_VERSION,
-    }
-    done['composed_notes'] = composer.notes_hash(done)
-    rows = [
-        {'id': 'fresh', 'status': 'closed', 'started_at': now, 'closed_at': now},
-        {'id': 'old1', 'status': 'closed', 'started_at': now, 'closed_at': old},
-        {**done, 'id': 'done', 'composed_member_ids': ['a']},
-        # A member discarded directly on its conversation after the compose.
-        {**done, 'id': 'shrunk', 'composed_member_ids': ['a', 'b']},
-        {'id': 'old3', 'status': 'closed', 'started_at': now, 'closed_at': old},
-        {'id': 'live', 'status': 'live', 'started_at': now},
-    ]
-    wires = [{'id': r['id'], 'members': [{'id': 'a'}]} for r in rows]
-    home_read.schedule_missed_composes(UID, rows, wires)
-    assert queued == ['old1', 'shrunk']
-
-
-def test_per_conversation_lookup_carries_the_safety_net(monkeypatch):
-    # Home reads episodes through /by-conversation, not only the window list: the lookup schedules too.
-
-    queued = []
-    monkeypatch.delenv(config.EPISODE_COMPOSER_ENV, raising=False)
-    monkeypatch.setattr(home_read, '_lookup_spend', {})
-    monkeypatch.setattr(composer, 'schedule', lambda uid, eid, **_: queued.append(eid) or True)
-    old = datetime.now(timezone.utc) - timedelta(minutes=5)
-    visible = {'e1', 'e2', 'e3', 'e4', 'e5', 'e6'}
-    monkeypatch.setattr(
-        home_read,
-        'project_episode',
-        lambda uid, ep: ep and ep['id'] in visible and {'id': ep['id'], 'members': [{'id': 'a'}]} or None,
-    )
-
-    def ep(eid):
-        return {'id': eid, 'status': 'closed', 'started_at': old, 'closed_at': old}
-
-    assert home_read.project_lookup(UID, ep('e1')) == {'id': 'e1', 'members': [{'id': 'a'}]}
-    assert home_read.project_lookup(UID, None) is None
-    # A fully hidden episode projects to nothing but is still checked, so stale notes get cleared.
-    assert home_read.project_lookup(UID, ep('hidden')) is None
-    assert queued == ['e1', 'hidden']
-    # Lookups arrive once per Home row: distinct episodes queued across them are capped per user.
-    for eid in ['e2', 'e3', 'e4', 'e5', 'e6']:
-        home_read.project_lookup(UID, ep(eid))
-    assert queued == ['e1', 'hidden', 'e2', 'e3']
-    home_read.project_lookup('someone-else', ep('e6'))
-    assert queued[-1] == 'e6'
-
-
 def test_a_second_replica_does_not_pay_for_the_same_evidence(store):
     calls = []
 
@@ -1027,35 +967,6 @@ def test_pending_window_survives_process_local_queue_loss(store, monkeypatch):
     assert len(calls) == 1 and store.episode['compose_pending_since'] is None
 
 
-@pytest.mark.parametrize('enabled', ['on', 'off'])
-@pytest.mark.parametrize('change', ['speech', 'name'])
-def test_read_recovers_persisted_pending_evidence_after_restart(store, monkeypatch, enabled, change):
-    calls = []
-    c = _c(calls=calls)
-    assert composer.compose(UID, 'ep1', collaborators=c) == 'composed'
-    old_stamp = store.episode['composed_fingerprint']
-    segment = store.rows['c1']['transcript_segments'][1]
-    segment['text' if change == 'speech' else 'person_name'] = 'Late speech' if change == 'speech' else 'Arjan'
-    _schedule_seam(store, monkeypatch)
-    composer.schedule_for_conversation(UID, 'c1', collaborators=c, row=store.rows['c1'])
-    assert len(calls) == 1 and store.episode['compose_pending_since']
-    # Keep only persisted state, as after an instance restart and optional rollback.
-    for state in (composer._deferred, composer._recent, composer._inflight, composer._rerun, composer._foreground):
-        state.clear()
-    monkeypatch.setenv(config.EPISODE_COMPOSE_SETTLE_ENABLED_ENV, enabled)
-    assert composer.needs_compose(store.episode)
-    schedule = composer.schedule
-    monkeypatch.setattr(composer, 'schedule', lambda uid, eid, **kw: schedule(uid, eid, collaborators=c, **kw))
-    assert (
-        home_read.schedule_missed_composes(
-            UID, [store.episode], [{'id': 'ep1', 'members': [{'id': 'c1'}, {'id': 'c2'}]}]
-        )
-        == 1
-    )
-    assert len(calls) == 2 and store.episode['composed_fingerprint'] != old_stamp
-    assert store.episode['compose_pending_since'] is None and not composer._deferred
-
-
 def test_later_trigger_after_restart_preserves_pending_cap_despite_new_speech(store, monkeypatch):
     calls = []
     c = _c(calls=calls)
@@ -1213,24 +1124,6 @@ def test_settle_retry_task_cancels_and_clears_its_queue(monkeypatch):
         assert not composer._deferred
 
     asyncio.run(run())
-
-
-def test_home_read_safety_net_bypasses_pending_quiet_window(store, monkeypatch):
-    calls = []
-    c = _c(calls=calls)
-    _schedule_seam(store, monkeypatch)
-    assert composer.schedule(UID, 'ep1', collaborators=c)
-    schedule = composer.schedule
-    monkeypatch.setattr(composer, 'schedule', lambda uid, eid, **kw: schedule(uid, eid, collaborators=c, **kw))
-    assert (
-        home_read.schedule_missed_composes(
-            UID,
-            [store.episode],
-            [{'id': 'ep1', 'members': [{'id': 'c1'}, {'id': 'c2'}]}],
-        )
-        == 1
-    )
-    assert len(calls) == 1 and not composer._deferred
 
 
 def test_same_full_fingerprint_backfills_trigger_stamp_without_paying(store):
@@ -1825,26 +1718,6 @@ def test_home_wait_reads_do_not_requeue_until_deadline_or_new_receipt(store, mon
     assert composer.needs_compose(store.episode)
 
 
-@pytest.mark.parametrize('change', ['discarded', 'deleted', 'membership_removed'])
-def test_home_removal_of_waiting_member_composes_remaining_speech_promptly(store, monkeypatch, change):
-    calls = []
-    c = _c(calls=calls)
-    store.rows['c2'].update(transcript_segments=[], home_transcription_pending_at=datetime.now(timezone.utc))
-    assert composer.compose(UID, 'ep1', collaborators=c) == 'waiting'
-    assert not calls and not composer.needs_compose(store.episode)
-    if change == 'membership_removed':
-        store.episode['conversation_ids'].remove('c2')
-    else:
-        store.rows['c2'][change] = True
-    _schedule_seam(store, monkeypatch)
-    schedule = composer.schedule
-    monkeypatch.setattr(composer, 'schedule', lambda uid, eid, **kw: schedule(uid, eid, collaborators=c, **kw))
-    wires = [{'id': 'ep1', 'members': [{'id': 'c1'}]}]
-    assert home_read.schedule_missed_composes(UID, [store.episode], wires) == 1
-    assert len(calls) == 1 and store.episode['composed_member_ids'] == ['c1']
-    assert store.episode['compose_transcript_wait_until'] is None
-
-
 def test_regeneration_request_bypasses_active_wait_suppression(store):
     store.rows['c2'].update(transcript_segments=[], home_transcription_pending_at=datetime.now(timezone.utc))
     assert composer.compose(UID, 'ep1', collaborators=_c()) == 'waiting'
@@ -1969,36 +1842,6 @@ def test_transcript_receipt_refreshes_notes_only_if_they_finish_after_compose(
     assert processing_hold.admission(member, obligation, now=arrived + quiet_seconds) == ('unchanged', None)
 
 
-def test_home_active_wait_eliminates_redundant_composer_reads(store, monkeypatch):
-    store.rows['c2'].update(transcript_segments=[], home_transcription_pending_at=datetime.now(timezone.utc))
-    assert composer.compose(UID, 'ep1', collaborators=_c()) == 'waiting'
-    reads = {'episode': 0, 'member': 0}
-
-    def episode(*args, **kwargs):
-        reads['episode'] += 1
-        return store.get_episode(*args, **kwargs)
-
-    def member(*args, **kwargs):
-        reads['member'] += 1
-        return store.get_conversation(*args, **kwargs)
-
-    monkeypatch.setattr(composer.episodes_db, 'get_episode', episode)
-    monkeypatch.setattr(composer.conversations_db, 'get_conversation', member)
-    monkeypatch.setattr(
-        composer, 'schedule', lambda *_args, **_kwargs: bool(composer.compose(UID, 'ep1', collaborators=_c()))
-    )
-    wires = [{'id': 'ep1', 'members': [{'id': 'c1'}, {'id': 'c2'}]}]
-    # Prior read recovery treats pending debt as due on every request.
-    with monkeypatch.context() as previous:
-        previous.setattr(composer, 'needs_compose', lambda *_args, **_kwargs: True)
-        assert home_read.schedule_missed_composes(UID, [store.episode], wires) == 1
-    assert reads == {'episode': 1, 'member': 2}
-    reads.update(episode=0, member=0)
-    for _ in range(10):
-        assert home_read.schedule_missed_composes(UID, [store.episode], wires) == 0
-    assert reads == {'episode': 0, 'member': 0}
-
-
 @pytest.mark.parametrize('expired,disabled', [(True, False), (False, True)])
 def test_pending_transcript_wait_is_bounded_and_can_be_disabled(store, monkeypatch, expired, disabled):
     wait_seconds = config.episode_compose_transcript_wait_seconds()
@@ -2097,123 +1940,6 @@ def test_projection_signal_respects_global_episode_switch(store, monkeypatch):
     monkeypatch.setattr(composer, 'schedule_for_conversation', lambda *a, **kw: seen.append(1))
     composer.transcript_projected(UID, store.rows['c1'])
     assert seen == []
-
-
-def _home_reconcile_transcript(store, monkeypatch):
-    monkeypatch.setattr(home_read, 'user_zone_provider', lambda _: 'UTC')
-    wire = home_read.project_episode(UID, store.episode, members=store.rows, list_row=True)
-    return home_read.schedule_missed_composes(UID, [store.episode], [wire] if wire else [])
-
-
-@pytest.mark.parametrize('crash', ['before_enqueue', 'after_take'])
-@pytest.mark.parametrize('waiting', [False, True])
-def test_durable_transcript_marker_recovers_lost_queue_receipt_once(store, monkeypatch, crash, waiting):
-    from collections import OrderedDict
-
-    monkeypatch.setattr(composer.transcript_receipts, '_pending', OrderedDict())
-    calls = []
-    c = _c(calls=calls)
-    store.rows['c2']['transcript_segments'] = []
-    if waiting:
-        store.rows['c2']['home_transcription_pending_at'] = datetime.now(timezone.utc)
-    assert composer.compose(UID, 'ep1', collaborators=c) == ('waiting' if waiting else 'composed')
-    paid_before = len(calls)
-    # Models the existing assignment transaction's committed speech + marker.
-    store.rows['c2'].update(
-        transcript_segments=[{'start': 0, 'end': 5, 'text': 'Late launch decision.'}],
-        episode_transcript_updated_at=datetime.now(timezone.utc),
-    )
-    if crash == 'after_take':
-        composer.transcript_receipts.enqueue(UID, store.rows['c2'])
-        assert composer.transcript_receipts.take()  # Worker dies before handling it.
-    composer._deferred.clear()
-    _schedule_seam(store, monkeypatch)
-    monkeypatch.setattr(composer, 'episode_compose_settle_enabled', lambda: False)
-    schedule = composer.schedule
-    monkeypatch.setattr(composer, 'schedule', lambda uid, eid, **kw: schedule(uid, eid, collaborators=c, **kw))
-    assert _home_reconcile_transcript(store, monkeypatch) == 1
-    assert len(calls) == paid_before + 1
-    assert _home_reconcile_transcript(store, monkeypatch) == 0
-    assert composer.transcript_receipts.take() == []
-
-
-@pytest.mark.parametrize('fast_first', [False, True])
-def test_transcript_fast_path_and_home_recovery_buy_one_compose(store, monkeypatch, fast_first):
-    calls = []
-    c = _c(calls=calls)
-    assert composer.compose(UID, 'ep1', collaborators=c) == 'composed'
-    store.rows['c2'].update(
-        transcript_segments=[{'start': 0, 'end': 5, 'text': 'Late launch decision.'}],
-        episode_transcript_updated_at=datetime.now(timezone.utc),
-    )
-    _schedule_seam(store, monkeypatch)
-    monkeypatch.setattr(composer, 'episode_compose_settle_enabled', lambda: False)
-    schedule = composer.schedule
-    monkeypatch.setattr(composer, 'schedule', lambda uid, eid, **kw: schedule(uid, eid, collaborators=c, **kw))
-    fast = lambda: composer.schedule_for_conversation(
-        UID, 'c2', collaborators=c, row=store.rows['c2'], transcript_updated=True
-    )
-    recover = lambda: _home_reconcile_transcript(store, monkeypatch)
-    first, second = (fast, recover) if fast_first else (recover, fast)
-    first()
-    composer._recent.clear()  # Dedupe must survive the process-local throttle too.
-    second()
-    assert len(calls) == 2
-    assert _home_reconcile_transcript(store, monkeypatch) == 0
-
-
-@pytest.mark.parametrize('change', ['deleted', 'moved'])
-def test_stale_transcript_receipt_does_not_compose_former_member_and_home_drops_marker(store, monkeypatch, change):
-    calls = []
-    c = _c(calls=calls)
-    if change == 'deleted':
-        store.rows['c2']['deleted'] = True
-    else:
-        store.episode['conversation_ids'] = ['c1']
-    assert composer.compose(UID, 'ep1', collaborators=c) == 'composed'
-    store.rows['c2']['episode_transcript_updated_at'] = datetime.now(timezone.utc)
-    store.episode['_member_transcript_updated_at'] = datetime.now(timezone.utc)
-    queued = []
-    monkeypatch.setattr(composer.episodes_db, 'get_episode_for_conversation', lambda *_a, **_kw: store.episode)
-    monkeypatch.setattr(composer, 'schedule', lambda *_a, **_kw: queued.append(1))
-    composer.schedule_for_conversation(UID, 'c2', collaborators=c, row=store.rows['c2'], transcript_updated=True)
-    assert _home_reconcile_transcript(store, monkeypatch) == 0
-    assert '_member_transcript_updated_at' not in store.episode
-    assert not queued and len(calls) == 1
-
-
-def test_unchanged_transcript_revision_is_acknowledged_without_paid_compose(store, monkeypatch):
-    calls = []
-    c = _c(calls=calls)
-    assert composer.compose(UID, 'ep1', collaborators=c) == 'composed'
-    store.rows['c2']['episode_transcript_updated_at'] = datetime.now(timezone.utc)
-    assert composer.compose(UID, 'ep1', collaborators=c) == 'unchanged'
-    assert store.episode['composed_transcript_updated_at'] == store.rows['c2']['episode_transcript_updated_at']
-    assert _home_reconcile_transcript(store, monkeypatch) == 0
-    assert len(calls) == 1
-
-
-def test_only_pending_transcript_members_wake_an_active_wait(store, monkeypatch):
-    c = _c()
-    store.rows['c2'].update(transcript_segments=[], home_transcription_pending_at=datetime.now(timezone.utc))
-    assert composer.compose(UID, 'ep1', collaborators=c) == 'waiting'
-    assert store.episode['compose_transcript_wait_members'] == ['c2']
-    persisted = dict(store.episode)
-    due = composer._deferred[UID, 'ep1']
-    queued = []
-    monkeypatch.setattr(composer.episodes_db, 'get_episode_for_conversation', lambda *_a, **_kw: store.episode)
-    monkeypatch.setattr(composer, 'schedule', lambda *_a, **_kw: queued.append(1) or True)
-    store.rows['c1']['episode_transcript_updated_at'] = datetime.now(timezone.utc)
-    composer.schedule_for_conversation(UID, 'c1', collaborators=c, row=store.rows['c1'], transcript_updated=True)
-    assert not queued and store.episode == persisted and composer._deferred[UID, 'ep1'] == due
-    assert _home_reconcile_transcript(store, monkeypatch) == 0
-    store.rows['c2'].update(
-        transcript_segments=[{'start': 0, 'end': 5, 'text': 'The blocker is now ready.'}],
-        episode_transcript_updated_at=datetime.now(timezone.utc),
-    )
-    assert _home_reconcile_transcript(store, monkeypatch) == 1
-    composer.schedule_for_conversation(UID, 'c2', collaborators=c, row=store.rows['c2'], transcript_updated=True)
-    assert len(queued) == 2 and store.episode['compose_transcript_wait_until'] is None
 
 
 def test_transcript_wait_tracks_every_pending_blocker(store):

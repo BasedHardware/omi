@@ -4763,7 +4763,7 @@
     "onTheWayDayProcessesOn": "Επεξεργασία στις {date}",
     "transcriptHoldLineHint": "Πατήστε παρατεταμένα μια γραμμή για να ονομάσετε ποιος μιλάει.",
     "experimentalDesign": "Πειραματικός σχεδιασμός",
-    "experimentalDesignDescription": "Δοκιμάστε τη νέα εμφάνιση της Αρχικής και των συνομιλιών πριν κυκλοφορήσει.",
+    "experimentalDesignDescription": "Δοκιμάστε τη νέα σχεδίαση πριν κυκλοφορήσει.",
     "endConversationShort": "Τέλος",
     "storageUploadedTitle": "Έχει ήδη μεταφορτωθεί",
     "storageUploadedSubtitle": "Έχει ήδη απομαγνητοφωνηθεί. Αφαιρώντας το αντίγραφο από το τηλέφωνο, δεν χάνετε τίποτα.",
@@ -4787,5 +4787,11 @@
     "storageClearDone": "Διαγράφηκε {duration}",
     "storageClearPartial": "Διαγράφηκε {deleted}. Δεν ήταν δυνατή η διαγραφή των {remaining}.",
     "storageClearOmiUnreachable": "{duration} βρίσκεται ακόμη στο Omi σας. Συνδέστε το και δοκιμάστε ξανά.",
-    "storageClearFailed": "Δεν ήταν δυνατή η διαγραφή. Δοκιμάστε ξανά."
+    "storageClearFailed": "Δεν ήταν δυνατή η διαγραφή. Δοκιμάστε ξανά.",
+    "syncDetailsBeingChecked": "Από ηχογραφημένες συνομιλίες, υπό έλεγχο",
+    "deviceCheckingCopies": "Έλεγχος",
+    "deviceCheckingCopiesCaption": "ηχογραφημένες συνομιλίες",
+    "deviceCatchUpAlsoChecking": "+ {duration} υπό έλεγχο",
+    "onTheWayCheckingTitle": "Υπό έλεγχο",
+    "onTheWayCheckingFootnote": "Αντίγραφα συνομιλιών που έχετε ήδη. Παραμένουν σε αυτό το τηλέφωνο μέχρι ο διακομιστής να επιβεβαιώσει ότι δεν λείπει τίποτα, και μετά σβήνουν από μόνα τους."
 }

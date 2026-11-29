@@ -4763,7 +4763,7 @@
     "onTheWayDayProcessesOn": "{date} को प्रोसेस होगा",
     "transcriptHoldLineHint": "कौन बोल रहा है, उसका नाम देने के लिए किसी पंक्ति को दबाकर रखें।",
     "experimentalDesign": "प्रायोगिक डिज़ाइन",
-    "experimentalDesignDescription": "रिलीज़ से पहले होम और बातचीत का नया रूप आज़माएँ।",
+    "experimentalDesignDescription": "रिलीज़ से पहले नया डिज़ाइन आज़माएँ।",
     "endConversationShort": "समाप्त",
     "storageUploadedTitle": "पहले ही अपलोड हो चुका है",
     "storageUploadedSubtitle": "ट्रांसक्राइब हो चुका है। फ़ोन कॉपी हटाने से कुछ नहीं खोया जाएगा।",
@@ -4787,5 +4787,11 @@
     "storageClearDone": "{duration} हटा दिया गया",
     "storageClearPartial": "{deleted} हटा दिया गया। {remaining} हटाया नहीं जा सका।",
     "storageClearOmiUnreachable": "{duration} अभी भी आपके Omi पर है। इसे कनेक्ट करें और पुनः प्रयास करें।",
-    "storageClearFailed": "हटाया नहीं जा सका। पुनः प्रयास करें।"
+    "storageClearFailed": "हटाया नहीं जा सका। पुनः प्रयास करें।",
+    "syncDetailsBeingChecked": "रिकॉर्ड की गई बातचीत से, जांच हो रही है",
+    "deviceCheckingCopies": "जांच",
+    "deviceCheckingCopiesCaption": "रिकॉर्ड की गई बातचीत",
+    "deviceCatchUpAlsoChecking": "+ {duration} जांच में",
+    "onTheWayCheckingTitle": "जांच हो रही है",
+    "onTheWayCheckingFootnote": "आपके पास पहले से मौजूद बातचीत की कॉपियां। ये इस फ़ोन पर तब तक रहती हैं जब तक सर्वर यह पुष्टि नहीं कर देता कि कुछ भी गायब नहीं है, और फिर अपने आप हट जाती हैं।"
 }

@@ -198,10 +198,16 @@ async function all(snapshot: WallPayload | null, s = sources()) {
 }
 
 beforeEach(() => {
+  // The pre-ledger all-in model (`OMI_TV_COST_SOURCE=legacy`, the rollback);
+  // ledger mode is covered by wall-ledger.test.ts.
+  vi.stubEnv("OMI_TV_COST_SOURCE", "legacy");
   resetSeriesCache();
   resetWallCache();
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+});
 
 describe("v3 series agree with the v2 snapshot", () => {
   it("capture-source segments cover the activation cohort", async () => {

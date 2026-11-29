@@ -6,6 +6,7 @@
 // cooldown and UI intents must all reach the same request owner or concurrent
 // passes double-upload (app/lib/services/capture/OWNERSHIP.md,
 // app/lib/services/wals/CUSTODY.md).
+import 'package:omi/utils/sync/offline_sync_amounts.dart';
 import 'package:omi/utils/analytics/lag_work_registry.dart';
 import 'dart:async';
 import 'package:omi/services/wals/wal_derived_views.dart';
@@ -343,8 +344,9 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
 
   // Computed properties for backward compatibility
   List<Wal> get missingWals => derivedWals.missing;
-  int get missingWalsInSeconds =>
-      missingWals.isEmpty ? 0 : missingWals.map((val) => val.seconds).reduce((a, b) => a + b);
+
+  /// Offline Sync chip seconds; copies of saved conversations ([walIsConversationCopy]) are being checked.
+  int get missingWalsInSeconds => missingWals.fold(0, (sum, w) => walIsConversationCopy(w) ? sum : sum + w.seconds);
 
   /// Missing WALs that are still on device storage (SD card or Limitless flash page)
   /// These are files that need to be downloaded from the hardware device

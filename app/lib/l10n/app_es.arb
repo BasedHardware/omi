@@ -4763,7 +4763,7 @@
     "onTheWayDayProcessesOn": "Se procesan el {date}",
     "transcriptHoldLineHint": "Mantén pulsada una línea para poner nombre a quien habla.",
     "experimentalDesign": "Diseño experimental",
-    "experimentalDesignDescription": "Prueba el nuevo aspecto de Inicio y de las conversaciones antes de su lanzamiento.",
+    "experimentalDesignDescription": "Prueba el nuevo diseño antes de su lanzamiento.",
     "endConversationShort": "Finalizar",
     "storageUploadedTitle": "Ya subido",
     "storageUploadedSubtitle": "Transcrito. Si eliminas la copia del teléfono, no perderás nada.",
@@ -4787,5 +4787,11 @@
     "storageClearDone": "Se eliminó {duration}",
     "storageClearPartial": "Se eliminó {deleted}. No se pudo eliminar {remaining}.",
     "storageClearOmiUnreachable": "{duration} sigue en tu Omi. Conéctalo e inténtalo de nuevo.",
-    "storageClearFailed": "No se pudo eliminar. Inténtalo de nuevo."
+    "storageClearFailed": "No se pudo eliminar. Inténtalo de nuevo.",
+    "syncDetailsBeingChecked": "De conversaciones grabadas, en comprobación",
+    "deviceCheckingCopies": "Comprobando",
+    "deviceCheckingCopiesCaption": "conversaciones grabadas",
+    "deviceCatchUpAlsoChecking": "+ {duration} en comprobación",
+    "onTheWayCheckingTitle": "En comprobación",
+    "onTheWayCheckingFootnote": "Copias de conversaciones que ya tienes. Permanecen en este teléfono hasta que el servidor confirme que no falta nada, y luego se borran solas."
 }

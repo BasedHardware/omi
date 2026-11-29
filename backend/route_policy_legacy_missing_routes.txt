@@ -327,7 +327,6 @@ backend-main:http:POST:/v1/admin/fair-use/user/{uid}/set-stage
 backend-main:http:POST:/v1/advice
 backend-main:http:POST:/v1/advice/mark-all-read
 backend-main:http:POST:/v1/agent/execute-tool
-backend-main:http:POST:/v1/agents/hume/callback
 backend-main:http:POST:/v1/announcements
 backend-main:http:POST:/v1/announcements/{announcement_id}/dismiss
 backend-main:http:POST:/v1/app/generate
