@@ -190,16 +190,19 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
       [
         // One instruction and a few example topics, never questions to read out: the reader just talks.
         Semantics(header: true, child: Text(l10n.firstMemoryFreeTalkTitle, style: OmiType.title1)),
-        const SizedBox(height: OmiSpacing.xs),
-        Text(
-          device ? l10n.firstMemoryFreeTalkDevice : l10n.firstMemoryFreeTalkPhone,
-          style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, height: 1.45),
-        ),
-        const SizedBox(height: OmiSpacing.xs),
-        Text(
-          l10n.firstMemoryFreeTalkHints,
-          style: OmiType.footnote.copyWith(color: OmiColors.textTertiary, height: 1.45),
-        ),
+        // While another recording runs, the talk instructions would contradict the notice below.
+        if (_phase != _Phase.busy) ...[
+          const SizedBox(height: OmiSpacing.xs),
+          Text(
+            device ? l10n.firstMemoryFreeTalkDevice : l10n.firstMemoryFreeTalkPhone,
+            style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, height: 1.45),
+          ),
+          const SizedBox(height: OmiSpacing.xs),
+          Text(
+            l10n.firstMemoryFreeTalkHints,
+            style: OmiType.footnote.copyWith(color: OmiColors.textTertiary, height: 1.45),
+          ),
+        ],
         const SizedBox(height: OmiSpacing.lg),
         if (_phase == _Phase.needsMicrophone)
           _Notice(text: l10n.firstMemoryMicrophoneNeeded)

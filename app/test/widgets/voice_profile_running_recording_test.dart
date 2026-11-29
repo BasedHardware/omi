@@ -210,6 +210,9 @@ void main() {
     expect(find.byKey(const Key('voice_profile_recording_in_progress')), findsOneWidget);
     expect(find.textContaining('Finish it first'), findsOneWidget);
     expect(find.text('Learning your voice'), findsNothing);
+    // No "just talk" instructions next to a notice that says not to.
+    expect(find.textContaining('Just talk'), findsNothing);
+    expect(find.textContaining('For example'), findsNothing);
     final continueButton = tester.widget<OmiButton>(find.byKey(const Key('first_memory_continue')));
     expect(continueButton.onPressed, isNull);
     expect(find.byKey(const Key('first_memory_skip')), findsOneWidget);
