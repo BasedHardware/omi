@@ -8,7 +8,7 @@ import os
 from datetime import datetime, timezone
 from importlib import import_module
 from zoneinfo import ZoneInfo
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, TYPE_CHECKING, cast
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, cast
 
 from google.api_core.exceptions import DeadlineExceeded
 
@@ -41,9 +41,6 @@ from .discard_parser import DiscardConversation, LenientDiscardParser
 from .gateway_error_contract import is_byok_rate_limit_gateway_error
 from utils.byok import has_byok_keys
 from utils.conversations.meeting_participants import MeetingRoster
-
-if TYPE_CHECKING:
-    from utils.conversations.episode_evidence import EvidenceItem
 
 from utils.llm.conversation_notes_prompts import (
     ACTION_ITEM_EXTRACTION_RULES,

@@ -17,7 +17,6 @@ from models.speaker_evidence import SpeakerEvidence, VoiceCluster, SpeakerCandid
 from models.structured import Structured
 from models.transcript_segment import TranscriptSegment
 from utils.conversations.transcript_for_llm import render_cluster_transcript
-from utils.episodes import incremental, moment_render
 from utils.llm import notes_packet as packet
 from utils.llm import output_language, conversation_topic, notes_output_contract as contract
 from utils.llm import notes_short_clip
@@ -36,7 +35,6 @@ def isolated_flags(monkeypatch):
         monkeypatch.delenv(flag + '_SERVE_PERCENT', raising=False)
         monkeypatch.delenv(flag + '_SERVE_UID_SHA256S', raising=False)
     monkeypatch.setattr(packet, 'get_evidence', lambda *_args: None)
-    monkeypatch.setattr(incremental, 'get_user_name', lambda *_a, **_kw: None)
     from utils.llm import known_spellings
 
     monkeypatch.setattr(
@@ -262,23 +260,6 @@ def test_scopes_do_not_collapse_reused_numeric_speaker_keys():
     assert len(mapping) == 2 and '[synthetic-a c0]' in text and '[synthetic-b c1]' in text
 
 
-def test_episode_moments_drop_classified_noise_and_use_the_notes_owner_gate(monkeypatch):
-    monkeypatch.setenv(packet.FLAG, 'serve')
-    fixture = FIXTURES['two_speakers_unknown_owner']
-    named = moment_render.name_segments(fixture['segments'], {})
-    assert not any(row['is_user'] for row in named)
-    rendered = incremental.render_moment(named, uid='synthetic-account')
-    assert 'Owner:' not in rendered.text and 'Speaker ' not in rendered.text
-    assert 'spk c0 ?' in rendered.text
-    language = FIXTURES['english_with_noise']
-    moment = incremental.render_moment(language['segments'], uid='synthetic-account')
-    assert language['segments'][1]['text'] not in moment.text
-    messages = incremental.build_messages('{}', moment.text, now=START, tz_name='UTC', output_language='en')
-    assert 'Write all output in en.' in messages[0][1]
-    assert 'Keep names and quoted words verbatim.' in messages[0][1]
-    assert 'language the people speak' not in messages[0][1]
-
-
 def test_topic_title_has_resolved_english_instruction_and_no_chinese_noise(monkeypatch):
     monkeypatch.setenv(packet.FLAG, 'serve')
     fixture = FIXTURES['english_with_noise']
@@ -303,15 +284,6 @@ def test_topic_title_has_resolved_english_instruction_and_no_chinese_noise(monke
     assert result.title == 'Workshop volunteer schedule'
     assert prompts[0].startswith('Write all output in en.')
     assert fixture['segments'][1]['text'] not in prompts[0]
-
-
-@pytest.mark.parametrize('mode', ['off', 'shadow', 'typo'])
-def test_episode_shadow_has_exact_legacy_text(monkeypatch, mode):
-    monkeypatch.setenv(packet.FLAG, mode)
-    moment = incremental.render_moment([{'text': 'A synthetic remark', 'is_user': True}], uid='synthetic-account')
-    assert moment.text == 'Unknown speaker: A synthetic remark'
-    messages = incremental.build_messages('{}', moment.text, now=START, tz_name='UTC')
-    assert messages[0] == ('system', incremental.PROMPT_PREFIX)
 
 
 @pytest.mark.parametrize('words,minimum', [(1, True), (11, True), (12, False), (13, False)])
@@ -627,13 +599,6 @@ def test_shadow_packet_build_failure_returns_exact_legacy_packet(monkeypatch, ca
             == original
         )
     assert 'check=packet outcome=error' in caplog.text and 'synthetic content' not in caplog.text
-
-
-def test_shadow_moment_name_projection_is_the_exact_existing_labels(monkeypatch):
-    monkeypatch.setenv(packet.FLAG, 'shadow')
-    rows = FIXTURES['two_speakers_unknown_owner']['segments']
-    named = moment_render.name_segments(rows, {})
-    assert named == rows
 
 
 def test_external_audio_fragments_also_get_the_model_free_minimum(monkeypatch):

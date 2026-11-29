@@ -145,6 +145,8 @@ class WalSyncs implements IWalSync {
     return usesIndependentRingDrain ? 'on' : 'holdout';
   }
 
+  String? get fleetRingDeviceId => isRingBufferFirmware(_resolvedFirmware) ? _device?.id : null;
+
   void configureRingDrain(
     bool Function() shouldDrain, {
     bool independentDrainAllowed = true,

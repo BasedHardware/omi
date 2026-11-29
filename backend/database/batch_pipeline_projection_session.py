@@ -80,6 +80,14 @@ def _input_privacy_ids(binding, job, *, detach_source_alias=False):
 
 def ready_followup_privacy_ids(segment, binding, job, entry):
     """Limit read-only coalescing to ordinary ready receipts with bound hints."""
+    try:
+        return _ready_followup_privacy_ids(segment, binding, job, entry)
+    except (TypeError, ValueError, KeyError, AttributeError):
+        # Malformed or partially migrated rows still take the authoritative path.
+        return None
+
+
+def _ready_followup_privacy_ids(segment, binding, job, entry):
     receipt = entry.get('projection') or {}
     if (
         entry.get('protocol_version') != 1
@@ -115,6 +123,7 @@ def ready_followup_privacy_ids(segment, binding, job, entry):
 
 class ProjectionSession:
     capture_followup_privacy = False
+    capture_followup_privacy_from_snapshot = False
 
     def __init__(
         self,
@@ -358,7 +367,16 @@ class ProjectionSession:
                 # it. Reconcile its receipt, while later input parts still owe
                 # their own assignments. Never authorize input deletion here.
 
-    def prepare(self, transaction, *, replay=True, privacy_deleted=False, privacy_refusal=None, privacy_replay=False):
+    def prepare(
+        self,
+        transaction,
+        *,
+        replay=True,
+        privacy_deleted=False,
+        privacy_refusal=None,
+        privacy_replay=False,
+        lazy_owner=False,
+    ):
         if privacy_deleted and privacy_refusal is not None:
             raise ProjectionBlocked('privacy dispositions must be distinct')
         self._privacy_refusal_transaction = None
@@ -371,7 +389,7 @@ class ProjectionSession:
         self.job = self.store.ref('jobs', self.segment_id).get(transaction=transaction).to_dict() or {}
         self.entry = self.result_ref.get(transaction=transaction).to_dict() or {}
         assert_delivery_claim(self.segment_id, self.entry)
-        owner = self.owner_ref.get(transaction=transaction).to_dict() or {}
+        owner = None if lazy_owner else (self.owner_ref.get(transaction=transaction).to_dict() or {})
         self.ledger = self.ledger_ref.get(transaction=transaction).to_dict() or {}
         if (
             not self.job.get('projection_binding')
@@ -403,6 +421,10 @@ class ProjectionSession:
             or 'previous_segment_id' not in self.entry
         ):
             raise ProjectionBlocked('immutable result binding mismatch')
+        if self.capture_followup_privacy_from_snapshot:
+            self.capture_followup_privacy = (
+                ready_followup_privacy_ids(self.segment_id, self.binding, self.job, self.entry) is not None
+            )
         try:
             self._prepare_privacy(transaction, privacy_deleted=privacy_deleted)
         except BatchPrivacyBlocked as error:
@@ -461,6 +483,8 @@ class ProjectionSession:
             return
         from database.batch_pipeline_privacy import erased_predecessors
 
+        if owner is None:
+            owner = self.owner_ref.get(transaction=transaction).to_dict() or {}
         erased = erased_predecessors(
             self.client,
             transaction,

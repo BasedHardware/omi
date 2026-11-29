@@ -26,7 +26,6 @@ environment_shared:
         CONVERSATIONS_V3_RECORDING_ROTATION: {value: 'off', category: rollout}
         CONVERSATIONS_V3_ROTATION_MIN_SECONDS: {value: '180', category: rollout}
         CONVERSATIONS_V3_ROTATION_MAX_SECONDS: {value: '300', category: rollout}
-        HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED: {value: 'true', category: ops_kill}
         PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED: {value: 'true', category: ops_kill}
         LISTEN_PREVIEW_BATCH_CUSTODY_ENABLED: {value: 'true', category: rollout}
         SERVER_BATCH_UNSUPPORTED_LANGUAGES: {value: '', category: ops_kill}
@@ -178,6 +177,12 @@ environment_shared:
           value: 'off'
           category: ops_kill
         CAPTURE_GROUP_CONTAINMENT_MODE:
+          value: 'off'
+          category: rollout
+        NOTES_PACKET_V2_MODE:
+          value: 'off'
+          category: rollout
+        CALLS_RECAP_MODE:
           value: 'off'
           category: rollout
         TRANSLATION_DEMAND_GATE_ENABLED:
@@ -544,7 +549,6 @@ environment_shared:
         BATCH_PIPELINE_PROJECTION_GHOST_SETTLE_COHORT: {value: 'g1', category: config}
         PUSHER_STORAGE_PCM_BUDGET_MB: {value: '0', category: ops_kill}
         CONVERSATION_TERMINAL_FAMILY_MODE: {value: 'on', category: ops_kill}
-        HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED: {value: 'true', category: ops_kill}
         PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED: {value: 'true', category: ops_kill}
         HOSTED_LID_API_URL: {value: '', category: service_discovery}
         RECORD_SEAL_OVERLAP_TRIM_ENABLED: {value: 'true', category: ops_kill}
@@ -656,6 +660,12 @@ environment_shared:
           value: 'true'
           category: ops_kill
         CAPTURE_GROUP_CONTAINMENT_MODE:
+          value: 'off'
+          category: rollout
+        NOTES_PACKET_V2_MODE:
+          value: 'off'
+          category: rollout
+        CALLS_RECAP_MODE:
           value: 'off'
           category: rollout
         CLIENT_SUMMARIES_AT_CAP_ENABLED:
@@ -950,7 +960,6 @@ environment_shared:
         env:
           CONVERSATION_TERMINAL_FAMILY_MODE: {value: 'on', category: ops_kill}
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED: {value: 'true', category: ops_kill}
-          HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED: {value: 'true', category: ops_kill}
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED: {value: 'true', category: ops_kill}
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
@@ -1129,6 +1138,12 @@ environment_shared:
             value: 'true'
             category: ops_kill
           CAPTURE_GROUP_CONTAINMENT_MODE:
+            value: 'off'
+            category: rollout
+          NOTES_PACKET_V2_MODE:
+            value: 'off'
+            category: rollout
+          CALLS_RECAP_MODE:
             value: 'off'
             category: rollout
           SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
@@ -1373,7 +1388,6 @@ environment_shared:
         env:
           CONVERSATION_TERMINAL_FAMILY_MODE: {value: 'on', category: ops_kill}
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED: {value: 'true', category: ops_kill}
-          HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED: {value: 'true', category: ops_kill}
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED: {value: 'true', category: ops_kill}
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
@@ -1540,6 +1554,12 @@ environment_shared:
             value: 'true'
             category: ops_kill
           CAPTURE_GROUP_CONTAINMENT_MODE:
+            value: 'off'
+            category: rollout
+          NOTES_PACKET_V2_MODE:
+            value: 'off'
+            category: rollout
+          CALLS_RECAP_MODE:
             value: 'off'
             category: rollout
           SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
@@ -1749,7 +1769,6 @@ environment_shared:
         env:
           CONVERSATION_TERMINAL_FAMILY_MODE: {value: 'on', category: ops_kill}
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED: {value: 'true', category: ops_kill}
-          HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED: {value: 'true', category: ops_kill}
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED: {value: 'true', category: ops_kill}
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
@@ -1915,6 +1934,12 @@ environment_shared:
             value: 'true'
             category: ops_kill
           CAPTURE_GROUP_CONTAINMENT_MODE:
+            value: 'off'
+            category: rollout
+          NOTES_PACKET_V2_MODE:
+            value: 'off'
+            category: rollout
+          CALLS_RECAP_MODE:
             value: 'off'
             category: rollout
           SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
@@ -2107,7 +2132,6 @@ environment_shared:
         env:
           CONVERSATION_TERMINAL_FAMILY_MODE: {value: 'on', category: ops_kill}
           BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED: {value: 'true', category: ops_kill}
-          HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED: {value: 'true', category: ops_kill}
           PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED: {value: 'true', category: ops_kill}
           STT_CAP_DISPATCH_ENFORCEMENT: {value: 'false', category: rollout}
           STT_CAP_DISPATCH_COHORT: {value: '', category: rollout}
@@ -2268,6 +2292,12 @@ environment_shared:
             value: 'true'
             category: ops_kill
           CAPTURE_GROUP_CONTAINMENT_MODE:
+            value: 'off'
+            category: rollout
+          NOTES_PACKET_V2_MODE:
+            value: 'off'
+            category: rollout
+          CALLS_RECAP_MODE:
             value: 'off'
             category: rollout
           SYNC_FINALIZE_TARGET_RECOVERY_ENABLED:
@@ -2477,6 +2507,8 @@ environment_shared:
           DEMAND_PROCESSING_TOOL_ENABLED: {value: 'false', category: rollout}
           DEMAND_PROCESSING_SURFACE_REPORTING_ENABLED: {value: 'false', category: rollout}
           DEMAND_PROCESSING_PERCENT: {value: '0', category: rollout}
+          NOTES_PACKET_V2_MODE: {value: 'off', category: rollout}
+          CALLS_RECAP_MODE: {value: 'off', category: rollout}
       x-connector-sync-job:
         flags:
           --task-timeout: 3600s
