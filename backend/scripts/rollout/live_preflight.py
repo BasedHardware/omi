@@ -15,6 +15,7 @@ import math
 import re
 import subprocess
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -25,6 +26,16 @@ import yaml
 ROOT = Path(__file__).resolve().parents[3]
 METRIC = re.compile(r'\bomi_[a-z0-9_]+\b')
 SHA = re.compile(r'[0-9a-f]{7,40}')
+# OCI-built images are the norm for GKE roles; a Docker-only Accept list makes
+# every one of them read as HTTP 404 MANIFEST_UNKNOWN (`transport_failed`).
+IMAGE_ACCEPT = ', '.join(
+    (
+        'application/vnd.docker.distribution.manifest.v2+json',
+        'application/vnd.docker.distribution.manifest.list.v2+json',
+        'application/vnd.oci.image.manifest.v1+json',
+        'application/vnd.oci.image.index.v1+json',
+    )
+)
 RAMP_NAMES = frozenset(
     {
         'batch-pipeline',
@@ -197,6 +208,10 @@ class Prover:
     def command(self, argv: list[str], *, empty_ok: bool = False) -> str:
         try:
             result = self.runner(argv, timeout=self.timeout())
+        except subprocess.TimeoutExpired:
+            # A slow read is not a failing read: naming it `command_failed` made a
+            # cold pickaxe look like a broken Git repository.
+            raise Unread(argv[0], 'timeout') from None
         except (OSError, subprocess.SubprocessError):
             raise Unread(argv[0], 'command_failed') from None
         if result.returncode and not (empty_ok and result.returncode == 1):
@@ -207,9 +222,14 @@ class Prover:
         return self.command(['git', '-C', str(self.repo), *args], empty_ok=empty_ok)
 
     def ancestor(self, older: str, newer: str) -> bool:
-        result = self.runner(
-            ['git', '-C', str(self.repo), 'merge-base', '--is-ancestor', older, newer], timeout=self.timeout()
-        )
+        try:
+            result = self.runner(
+                ['git', '-C', str(self.repo), 'merge-base', '--is-ancestor', older, newer], timeout=self.timeout()
+            )
+        except subprocess.TimeoutExpired:
+            raise Unread('git', 'timeout') from None
+        except (OSError, subprocess.SubprocessError):
+            raise Unread('git', 'ancestry_failed') from None
         if result.returncode not in (0, 1):
             raise Unread('git', 'ancestry_failed')
         return result.returncode == 0
@@ -229,17 +249,17 @@ class Prover:
 
     def request(self, url: str, *, registry: bool = False) -> dict:
         auth = 'Bearer ' + self.token()
+        accept = 'application/json'
         if registry:
             auth = 'Basic ' + base64.b64encode(('oauth2accesstoken:' + self.token()).encode()).decode()
-        request = urllib.request.Request(
-            url,
-            headers={
-                'Authorization': auth,
-                'Accept': 'application/vnd.docker.distribution.manifest.v2+json',
-            },
-        )
+            accept = IMAGE_ACCEPT
+        request = urllib.request.Request(url, headers={'Authorization': auth, 'Accept': accept})
         try:
             return self.fetch(request, timeout=self.timeout())
+        except urllib.error.HTTPError as error:
+            # A registry refusal (wrong path, missing manifest, no pull right) is
+            # evidence the read did not answer, not a network fault; keep the code.
+            raise Unread('image' if registry else 'prometheus', f'http_{error.code}') from None
         except (OSError, ValueError, http.client.HTTPException):
             raise Unread('image' if registry else 'prometheus', 'transport_failed') from None
 
@@ -265,7 +285,8 @@ class Prover:
         if not (host == 'gcr.io' or host.endswith('.gcr.io') or host.endswith('-docker.pkg.dev')):
             return None
         manifest = self.request(f'https://{host}/v2/{repository}/manifests/{digest}', registry=True)
-        if 'manifests' in manifest:
+        index = manifest if 'manifests' in manifest else None
+        if index is not None:
             candidates = [
                 m
                 for m in manifest['manifests']
@@ -291,8 +312,37 @@ class Prover:
                     if line.split()[1] == tree
                 ]
                 sha = witnesses[-1] if witnesses else None
+        if sha is None:
+            sha = self.attested_commit(index, host, repository)
         self.image_commits[image] = sha
         return sha
+
+    def attested_commit(self, index: dict | None, host: str, repository: str) -> str | None:
+        """Source revision from the image's own build provenance.
+
+        Promoted GKE images are re-tagged digests with no `omi.release.*` labels,
+        so labels cannot bind them. Buildx attaches an in-toto SLSA statement to
+        the index that names the commit it built; accept it only when it is
+        attached to this index and resolves to a commit. Anything else stays
+        unbound and the caller keeps refusing.
+        """
+        for entry in (index or {}).get('manifests', []):
+            if entry.get('annotations', {}).get('vnd.docker.reference.type') != 'attestation-manifest':
+                continue
+            attestation = self.request(f'https://{host}/v2/{repository}/manifests/{entry["digest"]}', registry=True)
+            for layer in attestation.get('layers', []):
+                if layer.get('mediaType') != 'application/vnd.in-toto+json':
+                    continue
+                statement = self.request(f'https://{host}/v2/{repository}/blobs/{layer["digest"]}', registry=True)
+                vcs = (statement.get('predicate') or {}).get('runDetails', {}).get('metadata', {}).get(
+                    'buildkit_metadata', {}
+                ).get('vcs') or {}
+                revision = vcs.get('revision')
+                if isinstance(revision, str) and re.fullmatch(r'[0-9a-f]{40}', revision):
+                    sha = self.commit(revision)
+                    if sha:
+                        return sha
+        return None
 
     @staticmethod
     def cloud_run_format(containers: str) -> str:
@@ -367,17 +417,31 @@ class Prover:
         commits = []
         for pod in pods:
             containers = pod['spec']['containers']
-            images = [
-                c['image']
+            selected = [
+                c
                 for c in containers
                 if c.get('name') == name
                 or c['image'].split('@')[0].rsplit('/', 1)[-1].split(':')[0]
                 in {runtime['current_image'], runtime.get('image'), name}
             ]
-            if not images:
+            if not selected:
                 commits.append((None, 'unknown'))
-            for image in images:
-                commits.append((self.image_commit(image), image))
+            # Cloud Run revisions carry OMI_BACKEND_RELEASE_SHA; GKE pods are
+            # admitted the same way. Prefer it over image labels so an unlabeled
+            # promotion digest does not read as unbound when the pod names its
+            # own release.
+            env_sha = next(
+                (
+                    e.get('value')
+                    for c in selected
+                    for e in c.get('env', []) or []
+                    if e.get('name') == 'OMI_BACKEND_RELEASE_SHA'
+                ),
+                None,
+            )
+            bound = self.commit(env_sha) if env_sha else None
+            for container in selected:
+                commits.append((bound or self.image_commit(container['image']), container['image']))
         return commits
 
     def metric(self, query: str) -> list[list[float]]:
@@ -493,21 +557,34 @@ class Prover:
                 print(f"RAMP_PREFLIGHT NOTE scrape_not_applicable runtime={runtime['name']}")
                 continue
             candidates = [
-                job['name']
-                for job in jobs
-                if (runtime['platform'] == 'cloud-run' and job.get('source') == 'prometheus.googleapis.com/omi_')
-                or (runtime['platform'] == 'gke' and job['name'] == runtime['name'] + '-metrics')
+                entry
+                for entry in jobs
+                if (runtime['platform'] == 'cloud-run' and entry.get('source') == 'prometheus.googleapis.com/omi_')
+                or (runtime['platform'] == 'gke' and entry['name'] == runtime['name'] + '-metrics')
             ]
             if len(candidates) != 1:
                 return False, 'scrape_unknown', {'runtime': runtime['name']}
-            job = candidates[0]
-            if job in checked:
+            entry = candidates[0]
+            if entry['name'] in checked:
                 continue
-            checked.add(job)
-            samples = self.metric('min(up{job=' + json.dumps(job) + '})')
+            checked.add(entry['name'])
+            # An entry may pin the live matcher when the scrape label differs from
+            # its display name (parakeet already does); the name alone can query a
+            # job that never exists and read every healthy scrape as dead.
+            matcher = entry.get('job_matcher') or 'job=' + json.dumps(entry['name'])
+            samples = self.metric('min(up{' + matcher + '})')
             flat = [v for series in samples for v in series]
             if not flat or any(not points for points in samples) or any(v != 1 for v in flat):
-                return False, 'scrape_dead', {'key': key, 'job': job, 'up': min(flat) if flat else 'absent'}
+                return (
+                    False,
+                    'scrape_dead',
+                    {
+                        'key': key,
+                        'job': entry['name'],
+                        'matcher': matcher,
+                        'up': min(flat) if flat else 'absent',
+                    },
+                )
         rows = self.source('config/feature-flags.yaml')['flags']
         row = next((r for r in rows if r['key'] == key), {})
         clean = (row.get('ramp') or {}).get('clean_metric') or ''
