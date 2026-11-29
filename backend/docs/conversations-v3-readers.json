@@ -931,7 +931,7 @@
     "policy": "conversations",
     "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
   },
-  "backend/utils/episodes/composer_default_context_io.py:collection": {
+  "backend/utils/summary_context/composer_default_context_io.py:collection": {
     "policy": "conversations",
     "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
   },
@@ -1002,10 +1002,6 @@
   "backend/utils/recording_speakers.py:get_conversation": {
     "policy": "conversations",
     "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
-  },
-  "backend/utils/retrieval/rag.py:get_conversations_by_id": {
-    "policy": "conversations",
-    "reason": "Batch hydration inherits the default recording exclusion."
   },
   "backend/utils/retrieval/tool_services/action_items.py:get_conversation": {
     "policy": "conversations",

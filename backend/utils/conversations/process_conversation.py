@@ -9,7 +9,6 @@ vs custom-STT credit gates sit here so one path cannot bill the wrong budget
 """
 
 from utils import funded_processing
-from utils.episodes import member_notes
 from utils.sync import processing_hold
 from utils.conversations.summary_delivery import PROCESS_CONTEXT
 from utils.processing_backlog import defer_estimate
@@ -56,7 +55,6 @@ from utils.conversations.wake_word import has_structural_wake_word_marker
 import database.conversations as conversations_db
 import database.notifications as notification_db
 import database.users as users_db
-import database.tasks as tasks_db
 import database.goals as goals_db
 import database.action_items as action_items_db
 import database.folders as folders_db
@@ -160,7 +158,6 @@ from utils.conversations.relevance_io import (
     short_clip_relevance,
     occasion_retention,
 )
-from utils.conversations.factory import deserialize_conversation
 from utils.conversations.projection_payload import (
     clear_summary_retryable,
     client_processing_mutation,
@@ -222,7 +219,6 @@ from utils.managed_compute import (
 from models.other import Person
 from models.structured import Section, Structured  # type: ignore[reportAttributeAccessIssue]  # SDK/fallback export is runtime-complete.
 from utils.notifications import send_important_conversation_message
-from models.task import Task, TaskStatus, TaskAction, TaskActionProvider
 from models.notification_message import NotificationMessage
 from utils.default_summary_template import DEFAULT_SUMMARY_APP_ID, default_summary_app
 from utils.apps import get_available_app_model_by_id, get_available_apps, update_persona_prompt
@@ -261,20 +257,12 @@ from utils.llm.chat import (
     retrieve_metadata_from_text,
     retrieve_metadata_from_message,
     retrieve_metadata_fields_from_structured,
-    obtain_emotional_message,
 )
 from utils.llm.external_integrations import get_message_structure
 from utils.llm.clients import generate_embedding
 from utils.notifications import send_notification
 from utils.other.from_segments_timing import mark_from_segments_persisted
 from utils.other.request_deadline import RequestDeadlineExceeded, require_request_budget
-from utils.other.hume import (
-    get_hume,
-    HumeJobCallbackModel,
-    HumeJobModelPredictionResponseModel,
-    HumePredictionEmotionResponseModel,
-)
-from utils.retrieval.rag import retrieve_rag_conversation_context
 from utils.webhooks import conversation_created_webhook
 from utils.notifications import send_action_item_data_message, sync_action_item_reminder
 from utils.task_sync import auto_sync_action_items_batch
@@ -773,8 +761,6 @@ def _get_structured_steps(
         from utils.conversations import llm_input_dedupe
 
         require_request_budget()
-        if not live_recap:
-            member_notes.before_model(uid, main_conv, trigger, finalization_fence=finalization_fence)
         yield
         require_request_budget()
         with track_usage(uid, Features.CONVERSATION_STRUCTURE):
@@ -810,7 +796,6 @@ def _get_structured_steps(
     except (
         ConversationAbsorbed,
         SyncConversationPersistenceFenced,
-        member_notes.LiveMemberNotesDeferred,
         RequestDeadlineExceeded,
         V3Conflict,
         v3_service.models.BackfillNotesDeletionBlocked,
@@ -2816,7 +2801,6 @@ def _process_conversation_steps(
     if isinstance(conversation, Conversation) and not conversation.python_finalization_owned:
         raise FinalizationOwnedElsewhere()
     require_request_budget()
-    member_notes.before_notes(uid, conversation, trigger, finalization_fence=finalization_fence)
     generated_conversation_id = str(uuid.uuid4()) if _is_ingress_create(conversation) else None
     bind_generation(uid, generated_conversation_id)
     silent_backfill = trigger is ProcessingTrigger.SILENT_BACKFILL
@@ -2825,7 +2809,10 @@ def _process_conversation_steps(
     historical_tier = historical_minimum.historical_tier.is_historical(conversation)
     v3_backfilled = v3_policy.flag(conversation, 'v3_derived') and v3_policy.flag(conversation, 'backfilled')
     historical = silent_backfill or historical_tier or v3_backfilled
-    backlog_authorized = trigger is ProcessingTrigger.BACKLOG_CHOICE
+    backlog_authorized = trigger in {
+        ProcessingTrigger.BACKLOG_CHOICE,
+        ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE,
+    }
     mode = PROCESSING_MODES[trigger]
     force_process, is_reprocess = mode.run_now, mode.reprocess
     settle_manual_deferral = trigger is ProcessingTrigger.USER_REPROCESS and getattr(conversation, 'deferred', False)
@@ -2946,6 +2933,8 @@ def _process_conversation_steps(
             return conversation
         if waiting:
             conversation.processing_deferred = False
+    if trigger is ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE and getattr(conversation, 'processing_deferred', False):
+        conversation.processing_deferred = False
     # The synthetic release-probe identity (dev pusher release lane) is
     # exempt from the desktop deferral gates below so the probe certifies
     # the full terminal desktop path end to end. New desktop gates must
@@ -3262,7 +3251,11 @@ def _process_conversation_steps(
     explicit_selection_failures: list[ExplicitAppSelectionFailedError] = []
     user_reprocess = trigger is ProcessingTrigger.USER_REPROCESS
     effect_kwargs = {}
-    if trigger in {ProcessingTrigger.SYNC_UPDATE, ProcessingTrigger.BACKLOG_CHOICE}:
+    if trigger in {
+        ProcessingTrigger.SYNC_UPDATE,
+        ProcessingTrigger.BACKLOG_CHOICE,
+        ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE,
+    }:
         effect_kwargs['effect_source'] = ConversationEffectSource(
             conversation.id, conversation.sync_content_revision, conversation.finalization_owner_epoch
         )
@@ -3381,7 +3374,12 @@ def _process_conversation_steps(
                     'template-only reprocess: keeping derived effects uid=%s conversation=%s', uid, conversation.id
                 )
             memories_ran = False
-            if not lazy_effects and not defer_memory_extraction and not template_only:
+            if (
+                not lazy_effects
+                and not defer_memory_extraction
+                and trigger is not ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE
+                and not template_only
+            ):
                 # Canonical source replacement is universal and intentionally
                 # fail-closed. Do not hide a retryable apply/store failure in an
                 # unobserved future while reporting finalization as successful.
@@ -3529,162 +3527,6 @@ def _send_important_conversation_notification_if_needed(uid: str, conversation: 
         f"Sending important conversation notification for {conversation.id} (duration: {duration_seconds/60:.1f} mins)"
     )
     send_important_conversation_message(uid, conversation.id)
-
-
-def process_user_emotion(uid: str, language_code: str, conversation: Conversation, urls: List[str]) -> None:
-    logger.info(f'process_user_emotion conversation.id= {conversation.id}')
-
-    # save task
-    now = datetime.now()
-    task = Task(
-        id=str(uuid.uuid4()),
-        action=TaskAction.HUME_MERSURE_USER_EXPRESSION,
-        user_uid=uid,
-        memory_id=conversation.id,
-        created_at=now,
-        status=TaskStatus.PROCESSING,
-    )
-    tasks_db.create(task.dict())
-
-    # emotion
-    ok = get_hume().request_user_expression_mersurement(urls)
-    if "error" in ok:
-        err = ok["error"]
-        logger.error(err)
-        return
-    job = ok["result"]
-    request_id = job.id
-    if not request_id or len(request_id) == 0:
-        logger.info(f"Can not request users feeling. uid: {uid}")
-        return
-
-    # update task
-    task.request_id = request_id
-    task.updated_at = datetime.now()
-    tasks_db.update(task.id, task.dict())
-
-    return
-
-
-def process_user_expression_measurement_callback(
-    provider: str, request_id: str, callback: HumeJobCallbackModel
-) -> None:
-    support_providers = [TaskActionProvider.HUME]
-    if provider not in support_providers:
-        logger.info(f"Provider is not supported. {provider}")
-        return
-
-    # Get task
-    task_action = ""
-    if provider == TaskActionProvider.HUME:
-        task_action = TaskAction.HUME_MERSURE_USER_EXPRESSION
-    if len(task_action) == 0:
-        logger.info("Task action is empty")
-        return
-
-    task_data = tasks_db.get_task_by_action_request(task_action, request_id)
-    if task_data is None:
-        logger.warning(f"Task not found. Action: {task_action}, Request ID: {request_id}")
-        return
-
-    task = Task(**task_data)
-
-    # Update
-    task_status = task.status
-    if callback.status == "COMPLETED":
-        task_status = TaskStatus.DONE
-    elif callback.status == "FAILED":
-        task_status = TaskStatus.ERROR
-    else:
-        logger.info(f"Not support status {callback.status}")
-        return
-
-    # Not changed
-    if task_status == task.status:
-        logger.info("Task status are synced")
-        return
-
-    task.status = task_status
-    task.updated_at = datetime.now()
-    tasks_db.update(task.id, task.dict())
-
-    # done or not
-    if task.status != TaskStatus.DONE:
-        logger.info(f"Task is not done yet. Uid: {task.user_uid}, task_id: {task.id}, status: {task.status}")
-        return
-
-    uid = cast(str, task.user_uid)
-    memory_id = cast(str, task.memory_id)
-
-    # Save predictions
-    if len(callback.predictions) > 0:
-        conversations_db.store_model_emotion_predictions_result(uid, memory_id, provider, callback.predictions)
-
-    # Conversation
-    conversation_data = conversations_db.get_conversation(uid, memory_id)
-    if conversation_data is None:
-        logger.warning(f"Conversation is not found. Uid: {uid}. Conversation: {memory_id}")
-        return
-
-    conversation = deserialize_conversation(conversation_data)
-
-    # Get prediction
-    predictions = callback.predictions
-    logger.info(predictions)
-    if len(predictions) == 0 or len(predictions[0].emotions) == 0:
-        logger.info(f"Can not predict user's expression. Uid: {uid}")
-        return
-
-    # Filter users emotions only
-    users_frames: List[Tuple[float, float]] = []
-    for seg in filter(lambda seg: seg.is_user and 0 <= seg.start < seg.end, conversation.transcript_segments):
-        users_frames.append((seg.start, seg.end))
-    # print(users_frames)
-
-    if len(users_frames) == 0:
-        logger.info(f"User time frames are empty. Uid: {uid}")
-        return
-
-    users_predictions: List[HumeJobModelPredictionResponseModel] = []
-    for prediction in predictions:
-        for uf in users_frames:
-            logger.info(f"{uf} {prediction.time}")
-            if uf[0] <= prediction.time[0] and prediction.time[1] <= uf[1]:
-                users_predictions.append(prediction)
-                break
-    if len(users_predictions) == 0:
-        logger.info(f"Predictions are filtered by user transcript segments. Uid: {uid}")
-        return
-
-    # Top emotions
-    emotion_filters: List[str] = []
-    user_emotions: List[HumePredictionEmotionResponseModel] = []
-    for up in users_predictions:
-        user_emotions += up.emotions
-    emotions = HumeJobModelPredictionResponseModel.get_top_emotion_names(user_emotions, 1, 0.5)
-    # print(emotions)
-    if len(emotion_filters) > 0:
-        emotions = list(filter(lambda emotion: emotion in emotion_filters, emotions))
-    if len(emotions) == 0:
-        logger.info(f"Can not extract users emmotion. uid: {uid}")
-        return
-
-    emotion = ','.join(emotions)
-    logger.info(f"Emotion Uid: {uid} {emotion}")
-
-    # Ask llms about notification content
-    title = "omi"
-    context_str, _ = retrieve_rag_conversation_context(uid, conversation)
-
-    response: str = obtain_emotional_message(
-        uid, conversation.transcript_segments, conversation.get_person_ids(), context_str, emotion
-    )
-    message = response
-
-    # Send the notification
-    send_notification(uid, title, message, None)
-
-    return
 
 
 def retrieve_in_progress_conversation(uid: str) -> Optional[Dict[str, Any]]:

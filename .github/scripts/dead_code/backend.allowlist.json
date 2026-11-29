@@ -55,6 +55,22 @@
     {
       "path": "backend/database/pipeline_ledger.py",
       "reason": "C1a-core ships the in-flight ledger contract dormant (no live transition hooks by design) so the reviewed CAS/idempotency/revision/read contract can merge under the 500-line cap. C1a2 adds the seal/notes/upload-failure callers and removes this entry. Contract behavior is exercised by backend/tests/unit/test_pipeline_ledger.py and backend/tests/integration/test_pipeline_ledger_firestore.py."
+    },
+    {
+      "path": "backend/database/episode_empty_members.py",
+      "reason": "Episodes engine, disconnected from every serving path in SCA-5535 PR3. PR4 deletes it with the rest of utils/episodes and the finalization replay rules (SCA-3181); do not wire it back."
+    },
+    {
+      "path": "backend/utils/episodes/batch_close.py",
+      "reason": "Episodes engine, disconnected from every serving path in SCA-5535 PR3. PR4 deletes it with the rest of utils/episodes and the finalization replay rules (SCA-3181); do not wire it back."
+    },
+    {
+      "path": "backend/utils/episodes/home_membership.py",
+      "reason": "Episodes engine, disconnected from every serving path in SCA-5535 PR3. PR4 deletes it with the rest of utils/episodes and the finalization replay rules (SCA-3181); do not wire it back."
+    },
+    {
+      "path": "backend/utils/episodes/member_notes.py",
+      "reason": "Episodes engine, disconnected from every serving path in SCA-5535 PR3. PR4 deletes it with the rest of utils/episodes and the finalization replay rules (SCA-3181); do not wire it back."
     }
   ]
 }

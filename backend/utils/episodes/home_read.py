@@ -18,10 +18,12 @@ from utils.conversations import transcribing_hold, legacy_empty_wire, empty_capt
 from utils.conversations import home_step as home_step_projection
 from utils.conversations import phase_shadow
 
-from config.episodes import (
+from config.home import (
     home_hide_below_floor_rows_enabled,
     home_step_projection_enabled,
     home_transcription_queue_hold_enabled,
+)
+from config.episodes import (
     HOME_IDLE_CLOSES_PER_READ,
     COMPOSER_LOOKUP_SCHEDULES_PER_WINDOW,
     COMPOSER_MAX_SCHEDULED_PER_READ,

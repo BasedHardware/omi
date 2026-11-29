@@ -27717,6 +27717,30 @@ abstract class AppLocalizations {
   /// **'Processes {date}'**
   String onTheWayDayProcessesOn(String date);
 
+  /// Shown above a conversation transcript: how to open the menu on a transcript line. Must read naturally on both iOS and Android.
+  ///
+  /// In en, this message translates to:
+  /// **'Press and hold a line to name who\'s speaking.'**
+  String get transcriptHoldLineHint;
+
+  /// Developer Settings toggle title: turn on the experimental look of Home and conversations
+  ///
+  /// In en, this message translates to:
+  /// **'Experimental Design'**
+  String get experimentalDesign;
+
+  /// Subtitle for the Experimental Design toggle in Developer Settings
+  ///
+  /// In en, this message translates to:
+  /// **'Try the new design before it\'s released.'**
+  String get experimentalDesignDescription;
+
+  /// Short label of the button that ends the conversation in progress, in a bar beside Pause and Ask Omi; keep it to one short word
+  ///
+  /// In en, this message translates to:
+  /// **'End'**
+  String get endConversationShort;
+
   /// Manage Storage sheet (Offline Sync): row title for audio files kept on the phone whose upload is done and whose conversations exist.
   ///
   /// In en, this message translates to:
@@ -27854,6 +27878,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Couldn\'t delete. Try again.'**
   String get storageClearFailed;
+
+  /// Sync details row label. Audio copies on the phone that belong to conversations the server already created; they stay until the server confirms nothing is missing. Shown next to a duration such as '15h'.
+  ///
+  /// In en, this message translates to:
+  /// **'From recorded conversations, being checked'**
+  String get syncDetailsBeingChecked;
+
+  /// Short label on the device page stat line, followed by a duration such as '15h'. Copies of recorded conversations the server is confirming. Keep it to one short word.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking'**
+  String get deviceCheckingCopies;
+
+  /// Caption after 'Checking 15h' on the device page stat line: what is being checked. Lowercase fragment.
+  ///
+  /// In en, this message translates to:
+  /// **'recorded conversations'**
+  String get deviceCheckingCopiesCaption;
+
+  /// Second caption on the device page 'Catching up' stat line: how much more audio is copies of recorded conversations being confirmed. {duration} is like '15h'.
+  ///
+  /// In en, this message translates to:
+  /// **'+ {duration} being checked'**
+  String deviceCatchUpAlsoChecking(String duration);
+
+  /// Section header and row title on the On the Way page for copies of conversations the server already created, kept until it confirms nothing is missing.
+  ///
+  /// In en, this message translates to:
+  /// **'Being checked'**
+  String get onTheWayCheckingTitle;
+
+  /// Explanation under the 'Being checked' section on the On the Way page. Reassuring, plain language.
+  ///
+  /// In en, this message translates to:
+  /// **'Copies of conversations you already have. They stay on this phone until the server confirms nothing is missing, then clear on their own.'**
+  String get onTheWayCheckingFootnote;
 
   /// Title of the first-run data and privacy consent step, above four short privacy promises.
   ///

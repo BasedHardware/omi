@@ -15838,6 +15838,18 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Halte eine Zeile gedrückt, um zu benennen, wer spricht.';
+
+  @override
+  String get experimentalDesign => 'Experimentelles Design';
+
+  @override
+  String get experimentalDesignDescription => 'Teste das neue Design vor der Veröffentlichung.';
+
+  @override
+  String get endConversationShort => 'Beenden';
+
+  @override
   String get storageUploadedTitle => 'Bereits hochgeladen';
 
   @override
@@ -15927,6 +15939,27 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Löschen fehlgeschlagen. Versuche es erneut.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Kopien aufgezeichneter Unterhaltungen werden geprüft';
+
+  @override
+  String get deviceCheckingCopies => 'Wird geprüft';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'aufgezeichnete Unterhaltungen';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration wird geprüft';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Wird geprüft';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Kopien von Unterhaltungen, die Sie bereits haben. Sie bleiben auf diesem Telefon, bis der Server bestätigt, dass nichts fehlt, und werden danach von selbst gelöscht.';
 
   @override
   String get consentPromisesTitle => 'Your conversations stay yours';

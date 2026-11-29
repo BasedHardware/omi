@@ -15826,6 +15826,18 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Πατήστε παρατεταμένα μια γραμμή για να ονομάσετε ποιος μιλάει.';
+
+  @override
+  String get experimentalDesign => 'Πειραματικός σχεδιασμός';
+
+  @override
+  String get experimentalDesignDescription => 'Δοκιμάστε τη νέα σχεδίαση πριν κυκλοφορήσει.';
+
+  @override
+  String get endConversationShort => 'Τέλος';
+
+  @override
   String get storageUploadedTitle => 'Έχει ήδη μεταφορτωθεί';
 
   @override
@@ -15915,6 +15927,27 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Δεν ήταν δυνατή η διαγραφή. Δοκιμάστε ξανά.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Από ηχογραφημένες συνομιλίες, υπό έλεγχο';
+
+  @override
+  String get deviceCheckingCopies => 'Έλεγχος';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'ηχογραφημένες συνομιλίες';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration υπό έλεγχο';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Υπό έλεγχο';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Αντίγραφα συνομιλιών που έχετε ήδη. Παραμένουν σε αυτό το τηλέφωνο μέχρι ο διακομιστής να επιβεβαιώσει ότι δεν λείπει τίποτα, και μετά σβήνουν από μόνα τους.';
 
   @override
   String get consentPromisesTitle => 'Your conversations stay yours';

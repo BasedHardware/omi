@@ -15732,6 +15732,18 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Kimin konuştuğunu adlandırmak için bir satıra basılı tutun.';
+
+  @override
+  String get experimentalDesign => 'Deneysel tasarım';
+
+  @override
+  String get experimentalDesignDescription => 'Yeni tasarımı yayınlanmadan önce deneyin.';
+
+  @override
+  String get endConversationShort => 'Bitir';
+
+  @override
   String get storageUploadedTitle => 'Zaten yüklendi';
 
   @override
@@ -15818,6 +15830,27 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Silinemedi. Tekrar deneyin.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Kaydedilen konuşmalardan, kontrol ediliyor';
+
+  @override
+  String get deviceCheckingCopies => 'Kontrol';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'kaydedilen konuşmalar';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration kontrol ediliyor';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Kontrol ediliyor';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Zaten sahip olduğunuz konuşmaların kopyaları. Sunucu hiçbir şeyin eksik olmadığını onaylayana kadar bu telefonda kalır, ardından kendiliğinden temizlenir.';
 
   @override
   String get consentPromisesTitle => 'Your conversations stay yours';

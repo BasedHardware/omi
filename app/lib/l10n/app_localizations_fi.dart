@@ -15727,6 +15727,18 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Paina riviä pitkään nimetäksesi puhujan.';
+
+  @override
+  String get experimentalDesign => 'Kokeellinen ulkoasu';
+
+  @override
+  String get experimentalDesignDescription => 'Kokeile uutta ulkoasua ennen julkaisua.';
+
+  @override
+  String get endConversationShort => 'Lopeta';
+
+  @override
   String get storageUploadedTitle => 'Jo ladattu';
 
   @override
@@ -15814,6 +15826,27 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Poisto ei onnistunut. Yritä uudelleen.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Tallennetuista keskusteluista, tarkistetaan';
+
+  @override
+  String get deviceCheckingCopies => 'Tarkistetaan';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'tallennettuja keskusteluja';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration tarkistetaan';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Tarkistetaan';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Kopioita keskusteluista, jotka sinulla jo on. Ne säilyvät tällä puhelimella, kunnes palvelin vahvistaa, ettei mitään puutu, ja sitten poistuvat itsestään.';
 
   @override
   String get consentPromisesTitle => 'Your conversations stay yours';

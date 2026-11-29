@@ -15750,6 +15750,18 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Toque e segure uma linha para dar nome a quem fala.';
+
+  @override
+  String get experimentalDesign => 'Design experimental';
+
+  @override
+  String get experimentalDesignDescription => 'Experimente o novo design antes do lançamento.';
+
+  @override
+  String get endConversationShort => 'Encerrar';
+
+  @override
   String get storageUploadedTitle => 'Já enviado';
 
   @override
@@ -15838,6 +15850,27 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Não foi possível excluir. Tente novamente.';
+
+  @override
+  String get syncDetailsBeingChecked => 'De conversas gravadas, em verificação';
+
+  @override
+  String get deviceCheckingCopies => 'Verificando';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'conversas gravadas';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration em verificação';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Em verificação';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Cópias de conversas que você já tem. Elas ficam neste telefone até o servidor confirmar que nada está faltando e, então, são limpas automaticamente.';
 
   @override
   String get consentPromisesTitle => 'Your conversations stay yours';

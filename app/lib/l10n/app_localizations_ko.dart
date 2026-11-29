@@ -15497,6 +15497,18 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => '줄을 길게 누르면 말하는 사람의 이름을 지정할 수 있습니다.';
+
+  @override
+  String get experimentalDesign => '실험적 디자인';
+
+  @override
+  String get experimentalDesignDescription => '새로운 디자인을 출시 전에 사용해 보세요.';
+
+  @override
+  String get endConversationShort => '종료';
+
+  @override
   String get storageUploadedTitle => '업로드됨';
 
   @override
@@ -15582,6 +15594,26 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get storageClearFailed => '삭제하지 못했습니다. 다시 시도해 주세요.';
+
+  @override
+  String get syncDetailsBeingChecked => '녹음된 대화에서, 확인 중';
+
+  @override
+  String get deviceCheckingCopies => '확인 중';
+
+  @override
+  String get deviceCheckingCopiesCaption => '녹음된 대화';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration 확인 중';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => '확인 중';
+
+  @override
+  String get onTheWayCheckingFootnote => '이미 있는 대화의 복사본입니다. 서버가 누락된 항목이 없는지 확인할 때까지 이 휴대폰에 남아 있다가 자동으로 지워집니다.';
 
   @override
   String get consentPromisesTitle => 'Your conversations stay yours';

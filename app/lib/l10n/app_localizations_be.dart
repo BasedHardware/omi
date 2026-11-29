@@ -15757,6 +15757,18 @@ class AppLocalizationsBe extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Націсніце і ўтрымлівайце радок, каб назваць таго, хто гаворыць.';
+
+  @override
+  String get experimentalDesign => 'Эксперыментальны дызайн';
+
+  @override
+  String get experimentalDesignDescription => 'Паспрабуйце новы дызайн да выхаду.';
+
+  @override
+  String get endConversationShort => 'Завяршыць';
+
+  @override
   String get storageUploadedTitle => 'Ужо запампавана';
 
   @override
@@ -15845,6 +15857,27 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Не атрымалася выдаліць. Паспрабуйце яшчэ раз.';
+
+  @override
+  String get syncDetailsBeingChecked => 'З запісаных размоў, правяраюцца';
+
+  @override
+  String get deviceCheckingCopies => 'Правяраецца';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'запісаныя размовы';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration правяраецца';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Правяраюцца';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Копіі размоў, якія ў вас ужо ёсць. Яны застаюцца на гэтым тэлефоне, пакуль сервер не пацвердзіць, што нічога не страчана, а затым выдаляюцца самі.';
 
   @override
   String get consentPromisesTitle => 'Your conversations stay yours';

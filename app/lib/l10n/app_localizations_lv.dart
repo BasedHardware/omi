@@ -15757,6 +15757,18 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Nospiediet un turiet rindu, lai nosauktu runātāju.';
+
+  @override
+  String get experimentalDesign => 'Eksperimentālais dizains';
+
+  @override
+  String get experimentalDesignDescription => 'Izmēģiniet jauno dizainu pirms tā izlaišanas.';
+
+  @override
+  String get endConversationShort => 'Beigt';
+
+  @override
   String get storageUploadedTitle => 'Jau augšupielādēts';
 
   @override
@@ -15843,6 +15855,27 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Nevarēja izdzēst. Mēģiniet vēlreiz.';
+
+  @override
+  String get syncDetailsBeingChecked => 'No ierakstītajām sarunām, notiek pārbaude';
+
+  @override
+  String get deviceCheckingCopies => 'Pārbauda';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'ierakstītas sarunas';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration tiek pārbaudītas';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Notiek pārbaude';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Sarunu kopijas, kas jums jau ir. Tās paliek šajā telefonā, līdz serveris apstiprina, ka nekas nepietrūkst, pēc tam notīrās pašas.';
 
   @override
   String get consentPromisesTitle => 'Your conversations stay yours';

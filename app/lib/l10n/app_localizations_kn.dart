@@ -15773,6 +15773,18 @@ class AppLocalizationsKn extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'ಯಾರು ಮಾತನಾಡುತ್ತಿದ್ದಾರೆ ಎಂದು ಹೆಸರಿಸಲು ಸಾಲನ್ನು ಒತ್ತಿ ಹಿಡಿಯಿರಿ.';
+
+  @override
+  String get experimentalDesign => 'ಪ್ರಾಯೋಗಿಕ ವಿನ್ಯಾಸ';
+
+  @override
+  String get experimentalDesignDescription => 'ಬಿಡುಗಡೆಗೆ ಮೊದಲು ಹೊಸ ವಿನ್ಯಾಸವನ್ನು ಪ್ರಯತ್ನಿಸಿ.';
+
+  @override
+  String get endConversationShort => 'ಮುಗಿಸಿ';
+
+  @override
   String get storageUploadedTitle => 'ಈಗಾಗಲೇ ಅಪ್‌ಲೋಡ್ ಆಗಿದೆ';
 
   @override
@@ -15861,6 +15873,27 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'ಅಳಿಸಲು ಸಾಧ್ಯವಾಗಿಲ್ಲ. ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.';
+
+  @override
+  String get syncDetailsBeingChecked => 'ರೆಕಾರ್ಡ್ ಮಾಡಿದ ಸಂವಾದಗಳಿಂದ, ಪರಿಶೀಲನೆ ನಡೆಯುತ್ತಿದೆ';
+
+  @override
+  String get deviceCheckingCopies => 'ಪರಿಶೀಲನೆ';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'ರೆಕಾರ್ಡ್ ಮಾಡಿದ ಸಂವಾದಗಳು';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration ಪರಿಶೀಲನೆ ನಡೆಯುತ್ತಿದೆ';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'ಪರಿಶೀಲನೆ ನಡೆಯುತ್ತಿದೆ';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'ನೀವು ಈಗಾಗಲೇ ಹೊಂದಿರುವ ಸಂವಾದಗಳ ನಕಲುಗಳು. ಸರ್ವರ್ ಏನೂ ಕಾಣೆಯಾಗಿಲ್ಲ ಎಂದು ದೃಢೀಕರಿಸುವವರೆಗೆ ಅವು ಈ ಫೋನ್‌ನಲ್ಲಿ ಇರುತ್ತವೆ, ನಂತರ ತಾವಾಗಿಯೇ ತೆರವುಗೊಳ್ಳುತ್ತವೆ.';
 
   @override
   String get consentPromisesTitle => 'Your conversations stay yours';

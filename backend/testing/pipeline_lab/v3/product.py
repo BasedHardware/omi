@@ -6,7 +6,7 @@ Nothing here re-implements v3: arrivals go through the product's admission
 The lab adds only the seams production gets from its infrastructure:
 
 - **admission evidence**: production admits an owner at stage ``beta`` when the owner's app
-  has called the episodes and v3 live routes (two Redis markers). :func:`admit` writes them
+  has called the beta and v3 live routes (two Redis markers). :func:`admit` writes them
   with the product's own writers, as the phone would, then asks ``conversations_v3_enabled``;
 - **Cloud Tasks**: ``v3/tasks.LoopbackTasks`` (installed by the run);
 - **attribution**: outline calls are tagged with the stretch's first recording id and notes
@@ -27,7 +27,7 @@ from testing.pipeline_lab.v3.feed import Arrival, pre_v3_row, speech_segments
 V3_MODULES = (
     'config.conversations_v3',
     'utils.cloud_tasks',
-    'utils.episodes.client_gate',
+    'utils.conversations.beta_client_marker',
     'utils.conversations.v3.client_capability',
     'utils.conversations.v3.triggers',
     'utils.conversations.v3.outline',
@@ -44,9 +44,9 @@ def admit(uid: str) -> dict[str, Any]:
     """Write the app-capability evidence the phone leaves, then read admission back."""
     from config.conversations_v3 import conversations_v3_enabled
     from utils.conversations.v3 import client_capability
-    from utils.episodes import client_gate
+    from utils.conversations import beta_client_marker
 
-    client_gate.note_client_seen(uid)
+    beta_client_marker.note_client_seen(uid)
     client_capability.note_capable(uid)
     return {'admitted': bool(conversations_v3_enabled(uid))}
 

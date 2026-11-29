@@ -15716,6 +15716,18 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'برای نام‌گذاری گوینده، روی یک خط فشار دهید و نگه دارید.';
+
+  @override
+  String get experimentalDesign => 'طراحی آزمایشی';
+
+  @override
+  String get experimentalDesignDescription => 'طراحی جدید را پیش از انتشار امتحان کنید.';
+
+  @override
+  String get endConversationShort => 'پایان';
+
+  @override
   String get storageUploadedTitle => 'قبلاً آپلود شده';
 
   @override
@@ -15803,6 +15815,27 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'حذف انجام نشد. دوباره تلاش کنید.';
+
+  @override
+  String get syncDetailsBeingChecked => 'از گفتگوهای ضبط‌شده، در حال بررسی';
+
+  @override
+  String get deviceCheckingCopies => 'در حال بررسی';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'گفتگوهای ضبط‌شده';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration در حال بررسی';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'در حال بررسی';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'نسخه‌هایی از گفتگوهایی که از قبل دارید. این نسخه‌ها روی این گوشی می‌مانند تا سرور تأیید کند هیچ چیزی کم نیست، سپس خودبه‌خود پاک می‌شوند.';
 
   @override
   String get consentPromisesTitle => 'Your conversations stay yours';

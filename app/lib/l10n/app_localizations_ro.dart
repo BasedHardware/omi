@@ -15787,6 +15787,18 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Ține apăsat pe un rând pentru a numi cine vorbește.';
+
+  @override
+  String get experimentalDesign => 'Design experimental';
+
+  @override
+  String get experimentalDesignDescription => 'Încearcă noul design înainte de lansare.';
+
+  @override
+  String get endConversationShort => 'Încheie';
+
+  @override
   String get storageUploadedTitle => 'Deja încărcate';
 
   @override
@@ -15875,6 +15887,27 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Nu s-a putut șterge. Încearcă din nou.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Din conversații înregistrate, în curs de verificare';
+
+  @override
+  String get deviceCheckingCopies => 'Se verifică';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'conversații înregistrate';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration în curs de verificare';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'În curs de verificare';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Copii ale conversațiilor pe care le ai deja. Rămân pe acest telefon până când serverul confirmă că nu lipsește nimic, apoi se șterg singure.';
 
   @override
   String get consentPromisesTitle => 'Your conversations stay yours';

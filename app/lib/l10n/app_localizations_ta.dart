@@ -15829,6 +15829,18 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'யார் பேசுகிறார் என்று பெயரிட ஒரு வரியை அழுத்திப் பிடிக்கவும்.';
+
+  @override
+  String get experimentalDesign => 'சோதனை வடிவமைப்பு';
+
+  @override
+  String get experimentalDesignDescription => 'வெளியீட்டுக்கு முன் புதிய வடிவமைப்பை முயற்சிக்கவும்.';
+
+  @override
+  String get endConversationShort => 'முடி';
+
+  @override
   String get storageUploadedTitle => 'ஏற்கனவே பதிவேற்றப்பட்டது';
 
   @override
@@ -15918,6 +15930,27 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'நீக்க முடியவில்லை. மீண்டும் முயலுங்கள்.';
+
+  @override
+  String get syncDetailsBeingChecked => 'பதிவு செய்யப்பட்ட உரையாடல்களில் இருந்து, சரிபார்க்கப்படுகிறது';
+
+  @override
+  String get deviceCheckingCopies => 'சரிபார்க்கிறது';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'பதிவு செய்யப்பட்ட உரையாடல்கள்';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration சரிபார்க்கப்படுகிறது';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'சரிபார்க்கப்படுகிறது';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'நீங்கள் ஏற்கனவே கொண்டிருக்கும் உரையாடல்களின் நகல்கள். சர்வர் எதுவும் விடுபடவில்லை என உறுதிப்படுத்தும் வரை இவை இந்த ஃபோனில் இருக்கும், அதன்பிறகு தானாகவே நீக்கப்படும்.';
 
   @override
   String get consentPromisesTitle => 'Your conversations stay yours';

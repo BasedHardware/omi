@@ -15749,6 +15749,18 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Pritisnite in pridržite vrstico, da poimenujete, kdo govori.';
+
+  @override
+  String get experimentalDesign => 'Poskusni dizajn';
+
+  @override
+  String get experimentalDesignDescription => 'Preizkusite novi videz pred izidom.';
+
+  @override
+  String get endConversationShort => 'Končaj';
+
+  @override
   String get storageUploadedTitle => 'Že naloženo';
 
   @override
@@ -15837,6 +15849,27 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Brisanje ni uspelo. Poskusite znova.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Iz posnetih pogovorov, v preverjanju';
+
+  @override
+  String get deviceCheckingCopies => 'Preverjanje';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'posneti pogovori';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration v preverjanju';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'V preverjanju';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Kopije pogovorov, ki jih že imate. Ostanejo na tem telefonu, dokler strežnik ne potrdi, da nič ne manjka, nato pa se same izbrišejo.';
 
   @override
   String get consentPromisesTitle => 'Your conversations stay yours';

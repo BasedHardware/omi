@@ -15733,6 +15733,18 @@ class AppLocalizationsUr extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'بولنے والے کا نام رکھنے کے لیے کسی سطر کو دبا کر رکھیں۔';
+
+  @override
+  String get experimentalDesign => 'تجرباتی ڈیزائن';
+
+  @override
+  String get experimentalDesignDescription => 'ریلیز سے پہلے نیا ڈیزائن آزمائیں۔';
+
+  @override
+  String get endConversationShort => 'ختم';
+
+  @override
   String get storageUploadedTitle => 'پہلے ہی اپ لوڈ ہو چکا ہے';
 
   @override
@@ -15821,6 +15833,27 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'حذف نہیں ہو سکا۔ دوبارہ کوشش کریں۔';
+
+  @override
+  String get syncDetailsBeingChecked => 'ریکارڈ شدہ بات چیتوں سے، چیک ہو رہا ہے';
+
+  @override
+  String get deviceCheckingCopies => 'چیک ہو رہا ہے';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'ریکارڈ شدہ بات چیت';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration چیک ہو رہا ہے';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'چیک ہو رہا ہے';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'بات چیتوں کی کاپیاں جو آپ کے پاس پہلے سے موجود ہیں۔ یہ اس فون پر اس وقت تک رہیں گی جب تک سرور تصدیق نہ کر لے کہ کچھ بھی غائب نہیں، پھر خود بخود صاف ہو جائیں گی۔';
 
   @override
   String get consentPromisesTitle => 'Your conversations stay yours';

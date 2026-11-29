@@ -15713,6 +15713,18 @@ class AppLocalizationsEt extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Vajuta ja hoia rida, et anda kõnelejale nimi.';
+
+  @override
+  String get experimentalDesign => 'Eksperimentaalne kujundus';
+
+  @override
+  String get experimentalDesignDescription => 'Proovi uut kujundust enne selle avaldamist.';
+
+  @override
+  String get endConversationShort => 'Lõpeta';
+
+  @override
   String get storageUploadedTitle => 'Juba üles laaditud';
 
   @override
@@ -15801,6 +15813,27 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Kustutamine ei õnnestunud. Proovige uuesti.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Salvestatud vestlustest, kontrollimisel';
+
+  @override
+  String get deviceCheckingCopies => 'Kontrollimisel';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'salvestatud vestlused';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration kontrollimisel';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Kontrollimisel';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Koopiad vestlustest, mis teil juba on. Need jäävad sellesse telefoni, kuni server kinnitab, et midagi ei puudu, ja seejärel kaovad iseenesest.';
 
   @override
   String get consentPromisesTitle => 'Your conversations stay yours';

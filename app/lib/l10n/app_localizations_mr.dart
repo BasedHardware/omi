@@ -15729,6 +15729,18 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'कोण बोलत आहे त्याला नाव देण्यासाठी ओळ दाबून धरा.';
+
+  @override
+  String get experimentalDesign => 'प्रायोगिक डिझाइन';
+
+  @override
+  String get experimentalDesignDescription => 'प्रकाशनापूर्वी नवीन डिझाइन वापरून पहा.';
+
+  @override
+  String get endConversationShort => 'समाप्त';
+
+  @override
   String get storageUploadedTitle => 'आधीच अपलोड झाले';
 
   @override
@@ -15817,6 +15829,27 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'हटवता आले नाही. पुन्हा प्रयत्न करा.';
+
+  @override
+  String get syncDetailsBeingChecked => 'रेकॉर्ड केलेली संभाषणे, तपासणी सुरू आहे';
+
+  @override
+  String get deviceCheckingCopies => 'तपासणी';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'रेकॉर्ड केलेली संभाषणे';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration तपासले जात आहे';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'तपासले जात आहे';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'तुमच्याकडे आधीच असलेल्या संभाषणांच्या प्रती. सर्व्हर काहीही कमी नाही याची खात्री देईपर्यंत त्या या फोनवर राहतात आणि नंतर आपोआप साफ होतात.';
 
   @override
   String get consentPromisesTitle => 'Your conversations stay yours';

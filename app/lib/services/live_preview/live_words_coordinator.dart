@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_tail.dart';
 import 'package:omi/services/live_preview/live_words_log.dart';
@@ -158,7 +159,9 @@ class LiveWordsCoordinator {
     if (!_started || !_enabled() || !_cascade()) return null;
     try {
       final tail = LiveTail.payload(preview.wordsUntil(endedAt), endedAt: endedAt);
-      preview.cutAtEnd(endedAt);
+      // Experimental design: the words stay on screen until the server has accepted this End
+      // ([onEndAccepted]); an End that fails or never answers hides nothing.
+      if (!ExperimentalDesign.enabled) preview.cutAtEnd(endedAt);
       vendor.markEnd(endedAt);
       // Counts only: never a word.
       _log('end_cut', {
@@ -172,6 +175,14 @@ class LiveWordsCoordinator {
       _log('end_cut_failed', {'type': error.runtimeType.toString()});
       return null;
     }
+  }
+
+  /// Experimental design: the server accepted the End pressed at [endedAt]; the live words are cut
+  /// there now (a page still closing keeps them until it is gone, [LivePreviewController.holdEndCut]).
+  void onEndAccepted(DateTime endedAt) {
+    if (!_started || !_enabled() || !_cascade() || !ExperimentalDesign.enabled) return;
+    preview.cutAtEnd(endedAt);
+    _log('end_cut_applied', const {});
   }
 
   void _reportCounters() {

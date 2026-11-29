@@ -532,7 +532,6 @@ def test_stalled_read_worker_does_not_block_prefix_finalization(monkeypatch, rou
 
 def test_finish_deadline_keeps_unprojected_rows_retryable(monkeypatch, routes):
     from threading import Event
-    from utils.episodes import home_membership
 
     data, _ = owner(before=3, hidden=0, after=0)
     monkeypatch.setattr(db, 'db', CountingQuery(data))
@@ -542,17 +541,18 @@ def test_finish_deadline_keeps_unprojected_rows_retryable(monkeypatch, routes):
     entered, release, exited = Event(), Event(), Event()
     fallbacks = []
     monkeypatch.setattr(routes, 'record_fallback', lambda **kwargs: fallbacks.append(kwargs))
-    original_project = home_membership.project_list
+    original_admissions = routes.transcribing_hold.read_admissions
 
-    def blocked_projection(*args, **kwargs):
+    def blocked_admissions(*args, **kwargs):
         entered.set()
         try:
             release.wait(5)
         finally:
             exited.set()
-        return original_project(*args, **kwargs)
+        return original_admissions(*args, **kwargs)
 
-    monkeypatch.setattr(home_membership, 'project_list', blocked_projection)
+    monkeypatch.setattr(routes.transcribing_hold, 'read_admissions', blocked_admissions)
+
     try:
         result, response = call_route(routes, limit=3)
         assert entered.is_set()

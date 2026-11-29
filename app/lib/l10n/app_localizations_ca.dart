@@ -15801,6 +15801,18 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Mantén premuda una línia per posar nom a qui parla.';
+
+  @override
+  String get experimentalDesign => 'Disseny experimental';
+
+  @override
+  String get experimentalDesignDescription => 'Prova el nou disseny abans que es publiqui.';
+
+  @override
+  String get endConversationShort => 'Finalitza';
+
+  @override
   String get storageUploadedTitle => 'Ja està pujat';
 
   @override
@@ -15889,6 +15901,27 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'No s\'ha pogut eliminar. Torneu-ho a provar.';
+
+  @override
+  String get syncDetailsBeingChecked => 'De converses enregistrades, en comprovació';
+
+  @override
+  String get deviceCheckingCopies => 'Comprovant';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'converses enregistrades';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration en comprovació';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'En comprovació';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Còpies de converses que ja teniu. Es queden en aquest telèfon fins que el servidor confirmi que no falta res, i llavors s\'esborren soles.';
 
   @override
   String get consentPromisesTitle => 'Your conversations stay yours';

@@ -15786,6 +15786,18 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'ఎవరు మాట్లాడుతున్నారో పేరు పెట్టడానికి ఒక పంక్తిని నొక్కి పట్టుకోండి.';
+
+  @override
+  String get experimentalDesign => 'ప్రయోగాత్మక డిజైన్';
+
+  @override
+  String get experimentalDesignDescription => 'విడుదలకు ముందే కొత్త డిజైన్‌ను ప్రయత్నించండి.';
+
+  @override
+  String get endConversationShort => 'ముగించు';
+
+  @override
   String get storageUploadedTitle => 'ఇప్పటికే అప్‌లోడ్ చేయబడింది';
 
   @override
@@ -15874,6 +15886,27 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'తొలగించడం సాధ్యం కాలేదు. మళ్లీ ప్రయత్నించండి.';
+
+  @override
+  String get syncDetailsBeingChecked => 'రికార్డ్ చేసిన సంభాషణల నుండి, తనిఖీ అవుతోంది';
+
+  @override
+  String get deviceCheckingCopies => 'తనిఖీ';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'రికార్డ్ చేసిన సంభాషణలు';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration తనిఖీ అవుతోంది';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'తనిఖీ అవుతోంది';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'మీకు ఇప్పటికే ఉన్న సంభాషణల కాపీలు. ఏమీ లేకపోవడం లేదని సర్వర్ నిర్ధారించే వరకు అవి ఈ ఫోన్‌లో ఉంటాయి, తర్వాత స్వయంగా తొలగిపోతాయి.';
 
   @override
   String get consentPromisesTitle => 'Your conversations stay yours';

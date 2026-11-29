@@ -28,10 +28,13 @@ const approverCommands = comments => comments
   .filter(c => APPROVER_IDS.has(c.user?.id) && COMMAND.test(c.body.trim()))
   .sort((a, b) => a.id - b.id);
 
-// R29 (David, 2026-11-20): an approval carries to a later head only when the
-// newest approver command on the PR is an /approve-ui for an earlier head (any
-// later /reject-ui withdraws it) and nothing was said about the current head.
-// The caller must still prove the UI did not change between the two heads.
+// An approval carries to a later head only when the newest approver command on
+// the PR is an /approve-ui for an earlier head (any later /reject-ui withdraws
+// it) and nothing was said about the current head. The caller must still prove
+// the UI did not change: either no UI file in approved..head (R29, David
+// 2026-11-20), or the PR's own UI hunks are the same at both heads (David
+// 2026-11-28: approvals bind to the PR and what changed, so a rebase or merge
+// from main keeps them).
 function carryCandidate(comments, headSha) {
   const commands = approverCommands(comments);
   if (commands.some(c => c.body.trim().match(COMMAND)[2] === headSha)) return null;
@@ -130,6 +133,30 @@ async function unchangedUI(github, repo, approvedSha, headSha) {
   try {
     const range = await evidence(github, repo, {base:{sha:approvedSha}, head:{sha:headSha}});
     return ['ahead','identical'].includes(range.status) && !touchesUI(range.files);
+  } catch (error) {
+    return false;
+  }
+}
+
+// The PR's own UI change at one head: each UI file's status, rename source and
+// patch against the merge base, with hunk line numbers removed (main moving the
+// file shifts them). A UI file without a readable patch keys as null.
+const HUNK_HEADER = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/gm;
+const uiChange = files => new Map(files
+  .filter(f => f.ui || isUI(f.filename) || (f.previous_filename && isUI(f.previous_filename)))
+  .map(f => [f.filename, typeof f.patch === 'string'
+    ? JSON.stringify([f.status, f.previous_filename || null, f.patch.replace(HUNK_HEADER, '@@')]) : null]));
+
+// David 2026-11-28: the approved head's UI change equals the current head's,
+// each compared with the base branch from its merge base. Any unreadable
+// evidence, a missing patch, or a UI file on one side only refuses the carry.
+async function sameUIChange(github, repo, baseSha, approvedSha, headSha) {
+  try {
+    const before = uiChange((await evidence(github, repo, {base:{sha:baseSha}, head:{sha:approvedSha}})).files);
+    const after = uiChange((await evidence(github, repo, {base:{sha:baseSha}, head:{sha:headSha}})).files);
+    if (before.size !== after.size) return false;
+    for (const [path, key] of after) if (key === null || before.get(path) !== key) return false;
+    return true;
   } catch (error) {
     return false;
   }
@@ -235,7 +262,9 @@ async function evaluateHead({github, context, headSha, requestId}) {
       });
       let result = decision(pr,files,commits,comments);
       const candidate = result.allowed || result.incomplete ? null : carryCandidate(comments,sha);
-      if (candidate && await unchangedUI(github,repo,candidate,sha)) {
+      if (candidate && (await unchangedUI(github,repo,candidate,sha)
+        // Compare against the base the requirement used: main for stacks, so lane UI counts.
+        || await sameUIChange(github,repo,stack ? main : pr.base.sha,candidate,sha))) {
         result = decision(pr,files,commits,comments,true);
       }
       allowed &&= result.allowed;
@@ -245,8 +274,8 @@ async function evaluateHead({github, context, headSha, requestId}) {
         await github.rest.issues.createComment({...repo,issue_number:pr.number,body:
           `${marker}\n@kodjima33 UI changes involving Git-on-my-level require your approval. `
           + `Review the current diff, then comment \`/approve-ui ${sha}\`. `
-          + 'A later head keeps the approval only when it adds commits on top with no UI changes; '
-          + 'a UI change, rebase or force-push needs a fresh one. To withdraw it, comment `/reject-ui <full head SHA>`. '
+          + 'A later head keeps the approval while the PR\'s own UI changes stay the same, including after a rebase '
+          + 'or a merge from main; a new or edited UI change needs a fresh one. To withdraw it, comment `/reject-ui <full head SHA>`. '
           + 'Non-UI work and unrelated access are unaffected.'});
       }
     }
@@ -348,3 +377,4 @@ module.exports.evaluateDispatch = evaluateDispatch;
 module.exports.decision = decision;
 module.exports.evidence = evidence;
 module.exports.carryCandidate = carryCandidate;
+module.exports.sameUIChange = sameUIChange;

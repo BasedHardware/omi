@@ -19310,6 +19310,22 @@
             }
         }
     },
+    "transcriptHoldLineHint": "Press and hold a line to name who's speaking.",
+    "@transcriptHoldLineHint": {
+        "description": "Shown above a conversation transcript: how to open the menu on a transcript line. Must read naturally on both iOS and Android."
+    },
+    "experimentalDesign": "Experimental Design",
+    "@experimentalDesign": {
+        "description": "Developer Settings toggle title: turn on the experimental look of Home and conversations"
+    },
+    "experimentalDesignDescription": "Try the new design before it's released.",
+    "@experimentalDesignDescription": {
+        "description": "Subtitle for the Experimental Design toggle in Developer Settings"
+    },
+    "endConversationShort": "End",
+    "@endConversationShort": {
+        "description": "Short label of the button that ends the conversation in progress, in a bar beside Pause and Ask Omi; keep it to one short word"
+    },
     "storageUploadedTitle": "Already uploaded",
     "@storageUploadedTitle": {
         "description": "Manage Storage sheet (Offline Sync): row title for audio files kept on the phone whose upload is done and whose conversations exist."
@@ -19452,6 +19468,35 @@
     "storageClearFailed": "Couldn't delete. Try again.",
     "@storageClearFailed": {
         "description": "Error toast when nothing could be deleted."
+    },
+    "syncDetailsBeingChecked": "From recorded conversations, being checked",
+    "@syncDetailsBeingChecked": {
+        "description": "Sync details row label. Audio copies on the phone that belong to conversations the server already created; they stay until the server confirms nothing is missing. Shown next to a duration such as '15h'."
+    },
+    "deviceCheckingCopies": "Checking",
+    "@deviceCheckingCopies": {
+        "description": "Short label on the device page stat line, followed by a duration such as '15h'. Copies of recorded conversations the server is confirming. Keep it to one short word."
+    },
+    "deviceCheckingCopiesCaption": "recorded conversations",
+    "@deviceCheckingCopiesCaption": {
+        "description": "Caption after 'Checking 15h' on the device page stat line: what is being checked. Lowercase fragment."
+    },
+    "deviceCatchUpAlsoChecking": "+ {duration} being checked",
+    "@deviceCatchUpAlsoChecking": {
+        "description": "Second caption on the device page 'Catching up' stat line: how much more audio is copies of recorded conversations being confirmed. {duration} is like '15h'.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "onTheWayCheckingTitle": "Being checked",
+    "@onTheWayCheckingTitle": {
+        "description": "Section header and row title on the On the Way page for copies of conversations the server already created, kept until it confirms nothing is missing."
+    },
+    "onTheWayCheckingFootnote": "Copies of conversations you already have. They stay on this phone until the server confirms nothing is missing, then clear on their own.",
+    "@onTheWayCheckingFootnote": {
+        "description": "Explanation under the 'Being checked' section on the On the Way page. Reassuring, plain language."
     },
     "consentPromisesTitle": "Your conversations stay yours",
     "@consentPromisesTitle": {

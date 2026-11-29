@@ -15760,6 +15760,18 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Tekan dan tahan satu baris untuk menamakan siapa yang bercakap.';
+
+  @override
+  String get experimentalDesign => 'Reka bentuk percubaan';
+
+  @override
+  String get experimentalDesignDescription => 'Cuba reka bentuk baharu sebelum ia dikeluarkan.';
+
+  @override
+  String get endConversationShort => 'Tamat';
+
+  @override
   String get storageUploadedTitle => 'Sudah dimuat naik';
 
   @override
@@ -15848,6 +15860,27 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Tidak dapat memadam. Cuba lagi.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Dari perbualan yang dirakam, sedang disemak';
+
+  @override
+  String get deviceCheckingCopies => 'Menyemak';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'perbualan yang dirakam';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration sedang disemak';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Sedang disemak';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Salinan perbualan yang anda sudah ada. Ia kekal pada telefon ini sehingga pelayan mengesahkan tiada apa-apa yang hilang, kemudian dikosongkan secara automatik.';
 
   @override
   String get consentPromisesTitle => 'Your conversations stay yours';

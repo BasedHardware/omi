@@ -15726,6 +15726,18 @@ class AppLocalizationsNo extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Trykk og hold på en linje for å gi navn til den som snakker.';
+
+  @override
+  String get experimentalDesign => 'Eksperimentelt design';
+
+  @override
+  String get experimentalDesignDescription => 'Prøv det nye designet før det lanseres.';
+
+  @override
+  String get endConversationShort => 'Avslutt';
+
+  @override
   String get storageUploadedTitle => 'Allerede lastet opp';
 
   @override
@@ -15814,6 +15826,27 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Kunne ikke slette. Prøv igjen.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Fra opptak av samtaler, sjekkes';
+
+  @override
+  String get deviceCheckingCopies => 'Sjekker';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'opptak av samtaler';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration sjekkes';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Under sjekking';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Kopier av samtaler du allerede har. De blir på denne telefonen til serveren bekrefter at ingenting mangler, og tømmes så automatisk.';
 
   @override
   String get consentPromisesTitle => 'Your conversations stay yours';

@@ -15704,6 +15704,18 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Press and hold a line to name who\'s speaking.';
+
+  @override
+  String get experimentalDesign => 'Experimental Design';
+
+  @override
+  String get experimentalDesignDescription => 'Try the new design before it\'s released.';
+
+  @override
+  String get endConversationShort => 'End';
+
+  @override
   String get storageUploadedTitle => 'Already uploaded';
 
   @override
@@ -15791,6 +15803,27 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Couldn\'t delete. Try again.';
+
+  @override
+  String get syncDetailsBeingChecked => 'From recorded conversations, being checked';
+
+  @override
+  String get deviceCheckingCopies => 'Checking';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'recorded conversations';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration being checked';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Being checked';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Copies of conversations you already have. They stay on this phone until the server confirms nothing is missing, then clear on their own.';
 
   @override
   String get consentPromisesTitle => 'Your conversations stay yours';

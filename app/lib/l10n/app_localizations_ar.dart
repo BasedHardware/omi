@@ -15634,6 +15634,18 @@ class AppLocalizationsAr extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'اضغط مطولاً على أي سطر لتسمية المتحدث.';
+
+  @override
+  String get experimentalDesign => 'التصميم التجريبي';
+
+  @override
+  String get experimentalDesignDescription => 'جرّب التصميم الجديد قبل إصداره.';
+
+  @override
+  String get endConversationShort => 'إنهاء';
+
+  @override
   String get storageUploadedTitle => 'تم الرفع بالفعل';
 
   @override
@@ -15720,6 +15732,27 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'تعذر الحذف. حاول مرة أخرى.';
+
+  @override
+  String get syncDetailsBeingChecked => 'من المحادثات المسجلة، قيد التحقق';
+
+  @override
+  String get deviceCheckingCopies => 'جاري التحقق';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'محادثات مسجلة';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration قيد التحقق';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'قيد التحقق';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'نسخ من محادثات لديك بالفعل. تبقى على هذا الهاتف حتى يؤكد الخادم أن لا شيء مفقود، ثم تُمسح تلقائيًا.';
 
   @override
   String get consentPromisesTitle => 'Your conversations stay yours';

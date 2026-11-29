@@ -15728,6 +15728,18 @@ class AppLocalizationsSr extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Притисните и држите ред да именујете ко говори.';
+
+  @override
+  String get experimentalDesign => 'Експериментални дизајн';
+
+  @override
+  String get experimentalDesignDescription => 'Испробајте нови дизајн пре објављивања.';
+
+  @override
+  String get endConversationShort => 'Заврши';
+
+  @override
   String get storageUploadedTitle => 'Већ отпремљено';
 
   @override
@@ -15815,6 +15827,27 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Није могуће обрисати. Покушајте поново.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Од снимљених разговора, у провери';
+
+  @override
+  String get deviceCheckingCopies => 'Провера';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'снимљени разговори';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration у провери';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'У провери';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Копије разговора које већ имаш. Остају на овом телефону док сервер не потврди да ништа не недостаје, а затим се саме обришу.';
 
   @override
   String get consentPromisesTitle => 'Your conversations stay yours';
