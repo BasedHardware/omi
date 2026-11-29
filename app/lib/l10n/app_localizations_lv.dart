@@ -4687,14 +4687,14 @@ class AppLocalizationsLv extends AppLocalizations {
   String get enable => 'Iespējot';
 
   @override
-  String get storeAudioOnPhone => 'Keep audio on phone';
+  String get storeAudioOnPhone => 'Saglabāt audio tālrunī';
 
   @override
   String get on => 'Ieslēgts';
 
   @override
   String get storeAudioDescription =>
-      'Recent conversations play instantly from your phone. Omi keeps the last 7 days, up to 2 GB, and always keeps audio that hasn\'t uploaded yet. Choose Always to keep everything.';
+      'Nesenās sarunas tālrunī var atskaņot uzreiz. Omi saglabā pēdējo 7 dienu ierakstus (līdz 2 GB) un vienmēr patur vēl neaugšupielādēto audio. Izvēlieties “Vienmēr”, lai saglabātu visu.';
 
   @override
   String get cloudStorageEnabled => 'Mākoņkrātuve iespējota';
@@ -13403,7 +13403,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get syncDetailsWaitingOnPhone => 'Gaida šajā tālrunī';
 
   @override
-  String get syncDetailsTranscribing => 'Transcribing';
+  String get syncDetailsTranscribing => 'Transkribē';
 
   @override
   String get syncDetailsAudioFiles => 'Audio faili';
@@ -15832,146 +15832,147 @@ class AppLocalizationsLv extends AppLocalizations {
   String get storageClearFailed => 'Nevarēja izdzēst. Mēģiniet vēlreiz.';
 
   @override
-  String get syncDetailsBeingChecked => 'Backup copies of saved conversations';
+  String get syncDetailsBeingChecked => 'Saglabāto sarunu dublējumkopijas';
 
   @override
-  String get consentPromisesTitle => 'Your conversations stay yours';
+  String get consentPromisesTitle => 'Jūsu sarunas paliek jūsu ziņā';
 
   @override
-  String get consentPromiseEncrypted => 'Encrypted in transit and at rest.';
+  String get consentPromiseEncrypted => 'Šifrēti pārsūtīšanas un glabāšanas laikā.';
 
   @override
-  String get consentPromiseOpenSource => 'Omi is open source, so anyone can check what it does.';
+  String get consentPromiseOpenSource => 'Omi ir atvērtā pirmkoda lietotne, tāpēc ikviens var pārbaudīt, ko tā dara.';
 
   @override
-  String get consentPromiseDeleteAnytime => 'Delete any conversation, or all your data, anytime.';
+  String get consentPromiseDeleteAnytime => 'Jebkurā laikā varat dzēst jebkuru sarunu vai visus savus datus.';
 
   @override
-  String get consentPromiseNoTraining => 'Our AI partners don\'t train their models on your conversations.';
+  String get consentPromiseNoTraining => 'Mūsu MI partneri neizmanto jūsu sarunas savu modeļu apmācībai.';
 
   @override
-  String get permissionPrimingBlocked => 'This is turned off in Settings. Turn it on there to use it.';
+  String get permissionPrimingBlocked => 'Tas ir izslēgts iestatījumos. Lai to izmantotu, ieslēdziet to tur.';
 
   @override
-  String get permissionPrimingNotificationsTitle => 'Get your follow-ups the moment they\'re ready';
+  String get permissionPrimingNotificationsTitle => 'Saņemiet atgādinājumus, tiklīdz tie ir gatavi';
 
   @override
   String get permissionPrimingNotificationsBody =>
-      'Omi sends conversation summaries, task reminders, and replies from your apps. You can change this anytime in Settings.';
+      'Omi sūta sarunu kopsavilkumus, uzdevumu atgādinājumus un atbildes no jūsu lietotnēm. To jebkurā laikā varat mainīt iestatījumos.';
 
   @override
-  String get permissionPrimingNotificationsCta => 'Allow notifications';
+  String get permissionPrimingNotificationsCta => 'Atļaut paziņojumus';
 
   @override
-  String get permissionPrimingNotificationsSample => 'Your chat with Sam: 3 follow-ups to send';
+  String get permissionPrimingNotificationsSample => 'Jūsu saruna ar Samu: 3 turpmākas darbības, ko nosūtīt';
 
   @override
-  String get permissionPrimingLocationTitle => 'Remember where things happened';
+  String get permissionPrimingLocationTitle => 'Atcerieties, kur viss notika';
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi notes where each conversation happened, so you can find it later by place. You can change this anytime in Settings.';
+      'Omi atzīmē, kur notika katra saruna, lai vēlāk to varētu atrast pēc vietas. To jebkurā laikā varat mainīt iestatījumos.';
 
   @override
-  String get permissionPrimingLocationCta => 'Allow location';
+  String get permissionPrimingLocationCta => 'Atļaut atrašanās vietu';
 
   @override
-  String get permissionPrimingLocationSample => 'Coffee with Sam · Downtown';
+  String get permissionPrimingLocationSample => 'Kafija ar Samu · Pilsētas centrs';
 
   @override
-  String get permissionPrimingBackgroundTitle => 'Keep Omi working in the background';
+  String get permissionPrimingBackgroundTitle => 'Ļaujiet Omi darboties fonā';
 
   @override
-  String get pairingWakeKeepClose => 'Keep it close to your phone for the next step.';
+  String get pairingWakeKeepClose => 'Nākamajā darbībā turiet to tālruņa tuvumā.';
 
   @override
-  String get pairingHavingTrouble => 'Having trouble?';
+  String get pairingHavingTrouble => 'Vai radušās problēmas?';
 
   @override
-  String get pairingHoldCloseTitle => 'Hold Omi close to your phone';
+  String get pairingHoldCloseTitle => 'Turiet Omi tālruņa tuvumā';
 
   @override
-  String get pairingLookingForOmi => 'Looking for your Omi…';
+  String get pairingLookingForOmi => 'Meklē jūsu Omi…';
 
   @override
-  String get pairingConnecting => 'Connecting…';
+  String get pairingConnecting => 'Savienojas…';
 
   @override
-  String get pairingConnected => 'Connected';
+  String get pairingConnected => 'Savienots';
 
   @override
-  String get pairingPickerClosed => 'The pairing window was closed.';
+  String get pairingPickerClosed => 'Savienošanas logs tika aizvērts.';
 
   @override
-  String get pairingReadyTitle => 'Your Omi is ready';
+  String get pairingReadyTitle => 'Jūsu Omi ir gatavs';
 
   @override
-  String get firstMemoryListeningDevice => 'Listening through your Omi';
+  String get firstMemoryListeningDevice => 'Klausās caur jūsu Omi';
 
   @override
-  String get firstMemoryListeningPhone => 'Listening through your phone';
+  String get firstMemoryListeningPhone => 'Klausās caur jūsu tālruni';
 
   @override
-  String get firstMemoryRoughDraft => 'Live text is a rough draft. The saved version is cleaner.';
+  String get firstMemoryRoughDraft => 'Tiešraides teksts ir melnraksts. Saglabātā versija būs labāka.';
 
   @override
-  String get firstMemoryLearningVoice => 'Learning your voice';
+  String get firstMemoryLearningVoice => 'Apgūst jūsu balsi';
 
   @override
-  String get firstMemoryVoiceLearned => 'Omi knows your voice';
+  String get firstMemoryVoiceLearned => 'Omi pazīst jūsu balsi';
 
   @override
-  String get firstMemoryMicrophoneNeeded => 'Omi needs your microphone to hear you.';
+  String get firstMemoryMicrophoneNeeded => 'Lai jūs dzirdētu, Omi ir nepieciešama piekļuve mikrofonam.';
 
   @override
-  String get firstMemoryAllowMicrophone => 'Allow microphone';
+  String get firstMemoryAllowMicrophone => 'Atļaut mikrofonu';
 
   @override
-  String get firstMemoryCouldNotStart => 'Omi couldn\'t start listening. You can skip this for now.';
+  String get firstMemoryCouldNotStart => 'Omi neizdevās sākt klausīties. Pagaidām varat šo izlaist.';
 
   @override
-  String get firstMemoryFreeTalkTitle => 'Tell Omi about your week';
+  String get firstMemoryFreeTalkTitle => 'Pastāstiet Omi par savu nedēļu';
 
   @override
-  String get firstMemoryFreeTalkDevice => 'Just talk. Your Omi is already listening, no buttons needed.';
+  String get firstMemoryFreeTalkDevice => 'Vienkārši runājiet. Jūsu Omi jau klausās, pogas nav jāspiež.';
 
   @override
-  String get firstMemoryFreeTalkPhone => 'Just talk. For now Omi listens through your phone.';
+  String get firstMemoryFreeTalkPhone => 'Vienkārši runājiet. Pagaidām Omi klausās caur jūsu tālruni.';
 
   @override
   String get firstMemoryFreeTalkHints =>
-      'For example: what you\'re working on, what you do for fun, or who you\'ll see this week.';
+      'Piemēram, ar ko nodarbojaties, ko darāt brīvajā laikā vai ko šonedēļ satiksiet.';
 
   @override
-  String get firstMemoryTranscriptPlaceholder => 'Your words show up here as you talk.';
+  String get firstMemoryTranscriptPlaceholder => 'Jūsu vārdi parādīsies šeit, kamēr runāsiet.';
 
   @override
-  String get pairingAddDevice => 'Add Device';
+  String get pairingAddDevice => 'Pievienot ierīci';
 
   @override
-  String get pairingAddDeviceHint => 'Turn on your device and hold it close to your phone, then tap Add Device.';
+  String get pairingAddDeviceHint => 'Ieslēdziet ierīci, turiet to tālruņa tuvumā un pieskarieties “Pievienot ierīci”.';
 
   @override
-  String get pairingLookingForDevice => 'Looking for your device…';
+  String get pairingLookingForDevice => 'Meklē jūsu ierīci…';
 
   @override
-  String get pairingConnectFailed => 'Couldn\'t connect. Keep your device close and turned on, then try again.';
+  String get pairingConnectFailed =>
+      'Neizdevās izveidot savienojumu. Turiet ierīci ieslēgtu un tuvumā, pēc tam mēģiniet vēlreiz.';
 
   @override
-  String get pairingPickerUnavailable => 'The pairing window couldn\'t open. Try again in a moment.';
+  String get pairingPickerUnavailable => 'Neizdevās atvērt savienošanas logu. Pēc brīža mēģiniet vēlreiz.';
 
   @override
-  String get pairingSetupFailed => 'Setup didn\'t finish. Keep your device close to your phone and try again.';
+  String get pairingSetupFailed => 'Iestatīšanu neizdevās pabeigt. Turiet ierīci tālruņa tuvumā un mēģiniet vēlreiz.';
 
   @override
-  String get deviceOnboardingSkipStep => 'Skip this step';
+  String get deviceOnboardingSkipStep => 'Izlaist šo darbību';
 
   @override
-  String get voiceProfileNotesOnTheWay => 'Your notes are on their way to Home';
+  String get voiceProfileNotesOnTheWay => 'Jūsu piezīmes jau ceļā uz sākumlapu';
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice.';
+      'Omi pašlaik ieraksta sarunu. Vispirms pabeidziet to, pēc tam atgriezieties, lai mācītu Omi savu balsi.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16002,75 +16003,77 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String get deviceCatchUpFromOmi => 'from your Omi';
+  String get deviceCatchUpFromOmi => 'no jūsu Omi';
 
   @override
-  String get deviceNotUploading => 'Not uploading';
+  String get deviceNotUploading => 'Netiek augšupielādēts';
 
   @override
-  String get deviceSafeOnPhone => 'safe on this phone';
+  String get deviceSafeOnPhone => 'drošībā šajā tālrunī';
 
   @override
   String deviceUploadingQueue(String duration) {
-    return '$duration uploading';
+    return 'Augšupielādē $duration';
   }
 
   @override
-  String get onTheWayMovingFromOmi => 'Moving audio from your Omi to this phone. Conversations fill in as it lands.';
+  String get onTheWayMovingFromOmi =>
+      'Audio tiek pārsūtīts no jūsu Omi uz šo tālruni. Sarunas tiek papildinātas, kad audio pienāk.';
 
   @override
-  String get uploadsNotGoingThrough => 'Uploads aren\'t going through';
+  String get uploadsNotGoingThrough => 'Neizdodas augšupielādēt';
 
   @override
   String uploadsSafeOnPhone(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count recordings are safe on this phone. Omi keeps trying on its own.',
-      one: '1 recording is safe on this phone. Omi keeps trying on its own.',
+      other: 'Ieraksti ir drošībā šajā tālrunī. Skaits: $count. Omi automātiski mēģina vēlreiz.',
+      one: '1 ieraksts ir drošībā šajā tālrunī. Omi automātiski mēģina vēlreiz.',
     );
     return '$_temp0';
   }
 
   @override
-  String get syncDetailsCouldNotUpload => 'Couldn\'t upload';
+  String get syncDetailsCouldNotUpload => 'Neizdevās augšupielādēt';
 
   @override
-  String get localAudioKeepRecent => 'Last 7 days';
+  String get localAudioKeepRecent => 'Pēdējās 7 dienas';
 
   @override
-  String get localAudioKeepAlways => 'Always';
+  String get localAudioKeepAlways => 'Vienmēr';
 
   @override
-  String get localAudioKeepRecentSubtitle => 'Recent conversations play instantly. Up to 2 GB.';
+  String get localAudioKeepRecentSubtitle => 'Nesenās sarunas var atskaņot uzreiz. Līdz 2 GB.';
 
   @override
-  String get localAudioKeepAlwaysSubtitle => 'Every recording stays on this phone.';
+  String get localAudioKeepAlwaysSubtitle => 'Visi ieraksti paliek šajā tālrunī.';
 
   @override
-  String get syncCardNoNewRecordings => 'No new recordings to sync';
+  String get syncCardNoNewRecordings => 'Nav jaunu ierakstu, ko sinhronizēt';
 
   @override
-  String get deviceAlsoCatchingUp => 'catching up from your Omi';
+  String get deviceAlsoCatchingUp => 'arī tiek pārsūtīts no jūsu Omi';
 
   @override
   String localAudioKeepDays(int days) {
-    return '$days days';
+    return '$days dienas';
   }
 
   @override
-  String get localAudioKeepUntilDeleted => 'Until you delete it';
+  String get localAudioKeepUntilDeleted => 'Līdz izdzēšanai';
 
   @override
-  String get localAudioKeepCurrentSubtitle => 'Your current setting. Choose one below to change it.';
+  String get localAudioKeepCurrentSubtitle =>
+      'Pašreizējais iestatījums. Izvēlieties kādu no tālāk norādītajām opcijām, lai to mainītu.';
 
   @override
-  String get localAudioKeepRecentConfirmTitle => 'Keep only the last 7 days?';
+  String get localAudioKeepRecentConfirmTitle => 'Saglabāt tikai pēdējās 7 dienas?';
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Audio older than 7 days will be removed from this phone. Your conversations stay, and any audio Omi keeps in the cloud stays there.';
+      'Audio, kas ir vecāks par 7 dienām, tiks noņemts no šī tālruņa. Sarunas paliks, un arī Omi mākonī saglabātais audio paliks tur.';
 
   @override
-  String get localAudioKeepRecentConfirmAction => 'Remove older audio';
+  String get localAudioKeepRecentConfirmAction => 'Noņemt vecāko audio';
 }

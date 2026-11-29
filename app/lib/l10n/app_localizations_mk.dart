@@ -4698,14 +4698,14 @@ class AppLocalizationsMk extends AppLocalizations {
   String get enable => 'Активирај';
 
   @override
-  String get storeAudioOnPhone => 'Keep audio on phone';
+  String get storeAudioOnPhone => 'Чувај аудио на телефонот';
 
   @override
   String get on => 'Вклучено';
 
   @override
   String get storeAudioDescription =>
-      'Recent conversations play instantly from your phone. Omi keeps the last 7 days, up to 2 GB, and always keeps audio that hasn\'t uploaded yet. Choose Always to keep everything.';
+      'Неодамнешните разговори се репродуцираат веднаш од телефонот. Omi ги чува снимките од последните 7 дена (до 2 GB) и секогаш го чува аудиото што сè уште не е прикачено. Изберете „Секогаш“ за да задржите сè.';
 
   @override
   String get cloudStorageEnabled => 'Облачно складирање активирано';
@@ -13431,7 +13431,7 @@ class AppLocalizationsMk extends AppLocalizations {
   String get syncDetailsWaitingOnPhone => 'Чека на овој телефон';
 
   @override
-  String get syncDetailsTranscribing => 'Transcribing';
+  String get syncDetailsTranscribing => 'Се транскрибира';
 
   @override
   String get syncDetailsAudioFiles => 'Аудио датотеки';
@@ -15863,146 +15863,148 @@ class AppLocalizationsMk extends AppLocalizations {
   String get storageClearFailed => 'Не можеше да се избрише. Обидете се повторно.';
 
   @override
-  String get syncDetailsBeingChecked => 'Backup copies of saved conversations';
+  String get syncDetailsBeingChecked => 'Резервни копии од зачуваните разговори';
 
   @override
-  String get consentPromisesTitle => 'Your conversations stay yours';
+  String get consentPromisesTitle => 'Вашите разговори остануваат ваши';
 
   @override
-  String get consentPromiseEncrypted => 'Encrypted in transit and at rest.';
+  String get consentPromiseEncrypted => 'Шифрирани при пренос и складирање.';
 
   @override
-  String get consentPromiseOpenSource => 'Omi is open source, so anyone can check what it does.';
+  String get consentPromiseOpenSource => 'Omi е со отворен код, па секој може да провери што прави.';
 
   @override
-  String get consentPromiseDeleteAnytime => 'Delete any conversation, or all your data, anytime.';
+  String get consentPromiseDeleteAnytime => 'Избришете кој било разговор или сите ваши податоци во секое време.';
 
   @override
-  String get consentPromiseNoTraining => 'Our AI partners don\'t train their models on your conversations.';
+  String get consentPromiseNoTraining => 'Нашите партнери за ВИ не ги обучуваат своите модели со вашите разговори.';
 
   @override
-  String get permissionPrimingBlocked => 'This is turned off in Settings. Turn it on there to use it.';
+  String get permissionPrimingBlocked => 'Ова е исклучено во Поставки. Вклучете го таму за да го користите.';
 
   @override
-  String get permissionPrimingNotificationsTitle => 'Get your follow-ups the moment they\'re ready';
+  String get permissionPrimingNotificationsTitle => 'Добијте ги потсетниците штом бидат подготвени';
 
   @override
   String get permissionPrimingNotificationsBody =>
-      'Omi sends conversation summaries, task reminders, and replies from your apps. You can change this anytime in Settings.';
+      'Omi испраќа резимеа од разговори, потсетници за задачи и одговори од вашите апликации. Ова може да го промените во секое време во Поставки.';
 
   @override
-  String get permissionPrimingNotificationsCta => 'Allow notifications';
+  String get permissionPrimingNotificationsCta => 'Дозволи известувања';
 
   @override
-  String get permissionPrimingNotificationsSample => 'Your chat with Sam: 3 follow-ups to send';
+  String get permissionPrimingNotificationsSample => 'Вашиот разговор со Sam: 3 следни чекори за испраќање';
 
   @override
-  String get permissionPrimingLocationTitle => 'Remember where things happened';
+  String get permissionPrimingLocationTitle => 'Запомнете каде се случиле работите';
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi notes where each conversation happened, so you can find it later by place. You can change this anytime in Settings.';
+      'Omi бележи каде се одржал секој разговор, за подоцна да можете да го најдете според местото. Ова може да го промените во секое време во Поставки.';
 
   @override
-  String get permissionPrimingLocationCta => 'Allow location';
+  String get permissionPrimingLocationCta => 'Дозволи локација';
 
   @override
-  String get permissionPrimingLocationSample => 'Coffee with Sam · Downtown';
+  String get permissionPrimingLocationSample => 'Кафе со Sam · Центар';
 
   @override
-  String get permissionPrimingBackgroundTitle => 'Keep Omi working in the background';
+  String get permissionPrimingBackgroundTitle => 'Оставете Omi да работи во заднина';
 
   @override
-  String get pairingWakeKeepClose => 'Keep it close to your phone for the next step.';
+  String get pairingWakeKeepClose => 'За следниот чекор, држете го блиску до телефонот.';
 
   @override
-  String get pairingHavingTrouble => 'Having trouble?';
+  String get pairingHavingTrouble => 'Имате проблеми?';
 
   @override
-  String get pairingHoldCloseTitle => 'Hold Omi close to your phone';
+  String get pairingHoldCloseTitle => 'Држете го Omi блиску до телефонот';
 
   @override
-  String get pairingLookingForOmi => 'Looking for your Omi…';
+  String get pairingLookingForOmi => 'Се бара вашиот Omi…';
 
   @override
-  String get pairingConnecting => 'Connecting…';
+  String get pairingConnecting => 'Се поврзува…';
 
   @override
-  String get pairingConnected => 'Connected';
+  String get pairingConnected => 'Поврзано';
 
   @override
-  String get pairingPickerClosed => 'The pairing window was closed.';
+  String get pairingPickerClosed => 'Прозорецот за спарување беше затворен.';
 
   @override
-  String get pairingReadyTitle => 'Your Omi is ready';
+  String get pairingReadyTitle => 'Вашиот Omi е подготвен';
 
   @override
-  String get firstMemoryListeningDevice => 'Listening through your Omi';
+  String get firstMemoryListeningDevice => 'Слуша преку вашиот Omi';
 
   @override
-  String get firstMemoryListeningPhone => 'Listening through your phone';
+  String get firstMemoryListeningPhone => 'Слуша преку вашиот телефон';
 
   @override
-  String get firstMemoryRoughDraft => 'Live text is a rough draft. The saved version is cleaner.';
+  String get firstMemoryRoughDraft => 'Текстот во живо е нацрт. Зачуваната верзија е почиста.';
 
   @override
-  String get firstMemoryLearningVoice => 'Learning your voice';
+  String get firstMemoryLearningVoice => 'Го учи вашиот глас';
 
   @override
-  String get firstMemoryVoiceLearned => 'Omi knows your voice';
+  String get firstMemoryVoiceLearned => 'Omi го препознава вашиот глас';
 
   @override
-  String get firstMemoryMicrophoneNeeded => 'Omi needs your microphone to hear you.';
+  String get firstMemoryMicrophoneNeeded => 'На Omi ѝ треба микрофонот за да ве слуша.';
 
   @override
-  String get firstMemoryAllowMicrophone => 'Allow microphone';
+  String get firstMemoryAllowMicrophone => 'Дозволи микрофон';
 
   @override
-  String get firstMemoryCouldNotStart => 'Omi couldn\'t start listening. You can skip this for now.';
+  String get firstMemoryCouldNotStart => 'Omi не успеа да започне со слушање. Засега може да го прескокнете ова.';
 
   @override
-  String get firstMemoryFreeTalkTitle => 'Tell Omi about your week';
+  String get firstMemoryFreeTalkTitle => 'Раскажете му на Omi за вашата недела';
 
   @override
-  String get firstMemoryFreeTalkDevice => 'Just talk. Your Omi is already listening, no buttons needed.';
+  String get firstMemoryFreeTalkDevice => 'Само зборувајте. Вашиот Omi веќе слуша, не се потребни копчиња.';
 
   @override
-  String get firstMemoryFreeTalkPhone => 'Just talk. For now Omi listens through your phone.';
+  String get firstMemoryFreeTalkPhone => 'Само зборувајте. Засега Omi слуша преку вашиот телефон.';
 
   @override
   String get firstMemoryFreeTalkHints =>
-      'For example: what you\'re working on, what you do for fun, or who you\'ll see this week.';
+      'На пример: на што работите, што правите за забава или кого ќе видите оваа недела.';
 
   @override
-  String get firstMemoryTranscriptPlaceholder => 'Your words show up here as you talk.';
+  String get firstMemoryTranscriptPlaceholder => 'Вашите зборови ќе се појавуваат тука додека зборувате.';
 
   @override
-  String get pairingAddDevice => 'Add Device';
+  String get pairingAddDevice => 'Додај уред';
 
   @override
-  String get pairingAddDeviceHint => 'Turn on your device and hold it close to your phone, then tap Add Device.';
+  String get pairingAddDeviceHint => 'Вклучете го уредот и држете го блиску до телефонот, па допрете „Додај уред“.';
 
   @override
-  String get pairingLookingForDevice => 'Looking for your device…';
+  String get pairingLookingForDevice => 'Се бара вашиот уред…';
 
   @override
-  String get pairingConnectFailed => 'Couldn\'t connect. Keep your device close and turned on, then try again.';
+  String get pairingConnectFailed => 'Не може да се поврзе. Држете го уредот вклучен и блиску, па обидете се повторно.';
 
   @override
-  String get pairingPickerUnavailable => 'The pairing window couldn\'t open. Try again in a moment.';
+  String get pairingPickerUnavailable =>
+      'Прозорецот за спарување не може да се отвори. Обидете се повторно по кратко време.';
 
   @override
-  String get pairingSetupFailed => 'Setup didn\'t finish. Keep your device close to your phone and try again.';
+  String get pairingSetupFailed =>
+      'Поставувањето не заврши. Држете го уредот блиску до телефонот и обидете се повторно.';
 
   @override
-  String get deviceOnboardingSkipStep => 'Skip this step';
+  String get deviceOnboardingSkipStep => 'Прескокни го овој чекор';
 
   @override
-  String get voiceProfileNotesOnTheWay => 'Your notes are on their way to Home';
+  String get voiceProfileNotesOnTheWay => 'Вашите белешки се на пат кон Почетна';
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice.';
+      'Omi снима разговор во моментов. Прво завршете го, па вратете се за да го научите Omi на вашиот глас.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16033,75 +16035,77 @@ class AppLocalizationsMk extends AppLocalizations {
   }
 
   @override
-  String get deviceCatchUpFromOmi => 'from your Omi';
+  String get deviceCatchUpFromOmi => 'од вашиот Omi';
 
   @override
-  String get deviceNotUploading => 'Not uploading';
+  String get deviceNotUploading => 'Не се прикачува';
 
   @override
-  String get deviceSafeOnPhone => 'safe on this phone';
+  String get deviceSafeOnPhone => 'безбедно на овој телефон';
 
   @override
   String deviceUploadingQueue(String duration) {
-    return '$duration uploading';
+    return 'Се прикачува $duration';
   }
 
   @override
-  String get onTheWayMovingFromOmi => 'Moving audio from your Omi to this phone. Conversations fill in as it lands.';
+  String get onTheWayMovingFromOmi =>
+      'Аудиото се префрла од вашиот Omi на овој телефон. Разговорите се дополнуваат кога ќе пристигне.';
 
   @override
-  String get uploadsNotGoingThrough => 'Uploads aren\'t going through';
+  String get uploadsNotGoingThrough => 'Прикачувањата не поминуваат';
 
   @override
   String uploadsSafeOnPhone(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count recordings are safe on this phone. Omi keeps trying on its own.',
-      one: '1 recording is safe on this phone. Omi keeps trying on its own.',
+      other: '$count снимки се безбедни на овој телефон. Omi автоматски продолжува да се обидува.',
+      one: '1 снимка е безбедна на овој телефон. Omi автоматски продолжува да се обидува.',
     );
     return '$_temp0';
   }
 
   @override
-  String get syncDetailsCouldNotUpload => 'Couldn\'t upload';
+  String get syncDetailsCouldNotUpload => 'Не може да се прикачи';
 
   @override
-  String get localAudioKeepRecent => 'Last 7 days';
+  String get localAudioKeepRecent => 'Последни 7 дена';
 
   @override
-  String get localAudioKeepAlways => 'Always';
+  String get localAudioKeepAlways => 'Секогаш';
 
   @override
-  String get localAudioKeepRecentSubtitle => 'Recent conversations play instantly. Up to 2 GB.';
+  String get localAudioKeepRecentSubtitle => 'Неодамнешните разговори се репродуцираат веднаш. До 2 GB.';
 
   @override
-  String get localAudioKeepAlwaysSubtitle => 'Every recording stays on this phone.';
+  String get localAudioKeepAlwaysSubtitle => 'Секоја снимка останува на овој телефон.';
 
   @override
-  String get syncCardNoNewRecordings => 'No new recordings to sync';
+  String get syncCardNoNewRecordings => 'Нема нови снимки за синхронизирање';
 
   @override
-  String get deviceAlsoCatchingUp => 'catching up from your Omi';
+  String get deviceAlsoCatchingUp => 'исто така се префрла од вашиот Omi';
 
   @override
   String localAudioKeepDays(int days) {
-    return '$days days';
+    return '$days дена';
   }
 
   @override
-  String get localAudioKeepUntilDeleted => 'Until you delete it';
+  String get localAudioKeepUntilDeleted => 'Додека не ги избришете';
 
   @override
-  String get localAudioKeepCurrentSubtitle => 'Your current setting. Choose one below to change it.';
+  String get localAudioKeepCurrentSubtitle =>
+      'Вашата тековна поставка. Изберете една од опциите подолу за да ја промените.';
 
   @override
-  String get localAudioKeepRecentConfirmTitle => 'Keep only the last 7 days?';
+  String get localAudioKeepRecentConfirmTitle => 'Да се зачуваат само последните 7 дена?';
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Audio older than 7 days will be removed from this phone. Your conversations stay, and any audio Omi keeps in the cloud stays there.';
+      'Аудиото постаро од 7 дена ќе биде отстрането од овој телефон. Разговорите ќе останат, а аудиото што Omi го чува во облакот ќе остане таму.';
 
   @override
-  String get localAudioKeepRecentConfirmAction => 'Remove older audio';
+  String get localAudioKeepRecentConfirmAction => 'Отстрани постаро аудио';
 }

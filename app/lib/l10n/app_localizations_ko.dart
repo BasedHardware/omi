@@ -4608,14 +4608,14 @@ class AppLocalizationsKo extends AppLocalizations {
   String get enable => '활성화';
 
   @override
-  String get storeAudioOnPhone => 'Keep audio on phone';
+  String get storeAudioOnPhone => '오디오를 휴대폰에 보관';
 
   @override
   String get on => 'On';
 
   @override
   String get storeAudioDescription =>
-      'Recent conversations play instantly from your phone. Omi keeps the last 7 days, up to 2 GB, and always keeps audio that hasn\'t uploaded yet. Choose Always to keep everything.';
+      '최근 대화는 휴대폰에서 바로 재생됩니다. Omi는 최근 7일간의 녹음을 최대 2GB까지 보관하며, 업로드되지 않은 오디오는 항상 보관합니다. 모두 보관하려면 항상 보관을 선택하세요.';
 
   @override
   String get cloudStorageEnabled => '클라우드 저장소 활성화됨';
@@ -13188,7 +13188,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get syncDetailsWaitingOnPhone => '이 휴대폰에서 대기 중';
 
   @override
-  String get syncDetailsTranscribing => 'Transcribing';
+  String get syncDetailsTranscribing => '텍스트 변환 중';
 
   @override
   String get syncDetailsAudioFiles => '오디오 파일';
@@ -15572,146 +15572,142 @@ class AppLocalizationsKo extends AppLocalizations {
   String get storageClearFailed => '삭제하지 못했습니다. 다시 시도해 주세요.';
 
   @override
-  String get syncDetailsBeingChecked => 'Backup copies of saved conversations';
+  String get syncDetailsBeingChecked => '저장된 대화의 백업 사본';
 
   @override
-  String get consentPromisesTitle => 'Your conversations stay yours';
+  String get consentPromisesTitle => '대화는 언제나 회원님의 것입니다';
 
   @override
-  String get consentPromiseEncrypted => 'Encrypted in transit and at rest.';
+  String get consentPromiseEncrypted => '전송 중에도 저장 중에도 암호화됩니다.';
 
   @override
-  String get consentPromiseOpenSource => 'Omi is open source, so anyone can check what it does.';
+  String get consentPromiseOpenSource => 'Omi는 오픈 소스이므로 누구나 작동 방식을 확인할 수 있습니다.';
 
   @override
-  String get consentPromiseDeleteAnytime => 'Delete any conversation, or all your data, anytime.';
+  String get consentPromiseDeleteAnytime => '언제든 대화 하나 또는 모든 데이터를 삭제할 수 있습니다.';
 
   @override
-  String get consentPromiseNoTraining => 'Our AI partners don\'t train their models on your conversations.';
+  String get consentPromiseNoTraining => 'AI 파트너는 회원님의 대화로 모델을 학습하지 않습니다.';
 
   @override
-  String get permissionPrimingBlocked => 'This is turned off in Settings. Turn it on there to use it.';
+  String get permissionPrimingBlocked => '설정에서 꺼져 있습니다. 사용하려면 설정에서 켜세요.';
 
   @override
-  String get permissionPrimingNotificationsTitle => 'Get your follow-ups the moment they\'re ready';
+  String get permissionPrimingNotificationsTitle => '후속 작업이 준비되는 즉시 받아보세요';
 
   @override
-  String get permissionPrimingNotificationsBody =>
-      'Omi sends conversation summaries, task reminders, and replies from your apps. You can change this anytime in Settings.';
+  String get permissionPrimingNotificationsBody => 'Omi는 대화 요약, 작업 알림, 앱의 답장을 보냅니다. 언제든 설정에서 변경할 수 있습니다.';
 
   @override
-  String get permissionPrimingNotificationsCta => 'Allow notifications';
+  String get permissionPrimingNotificationsCta => '알림 허용';
 
   @override
-  String get permissionPrimingNotificationsSample => 'Your chat with Sam: 3 follow-ups to send';
+  String get permissionPrimingNotificationsSample => 'Sam님과의 대화: 보낼 후속 작업 3개';
 
   @override
-  String get permissionPrimingLocationTitle => 'Remember where things happened';
+  String get permissionPrimingLocationTitle => '어떤 일이 어디서 있었는지 기억하세요';
 
   @override
-  String get permissionPrimingLocationBody =>
-      'Omi notes where each conversation happened, so you can find it later by place. You can change this anytime in Settings.';
+  String get permissionPrimingLocationBody => 'Omi는 각 대화가 이루어진 장소를 기록하므로 나중에 장소별로 찾을 수 있습니다. 언제든 설정에서 변경할 수 있습니다.';
 
   @override
-  String get permissionPrimingLocationCta => 'Allow location';
+  String get permissionPrimingLocationCta => '위치 허용';
 
   @override
-  String get permissionPrimingLocationSample => 'Coffee with Sam · Downtown';
+  String get permissionPrimingLocationSample => 'Sam님과 커피 · 다운타운';
 
   @override
-  String get permissionPrimingBackgroundTitle => 'Keep Omi working in the background';
+  String get permissionPrimingBackgroundTitle => 'Omi가 백그라운드에서도 작동하도록 허용';
 
   @override
-  String get pairingWakeKeepClose => 'Keep it close to your phone for the next step.';
+  String get pairingWakeKeepClose => '다음 단계에서 사용할 수 있도록 휴대폰 가까이에 두세요.';
 
   @override
-  String get pairingHavingTrouble => 'Having trouble?';
+  String get pairingHavingTrouble => '문제가 있나요?';
 
   @override
-  String get pairingHoldCloseTitle => 'Hold Omi close to your phone';
+  String get pairingHoldCloseTitle => 'Omi를 휴대폰 가까이에 두세요';
 
   @override
-  String get pairingLookingForOmi => 'Looking for your Omi…';
+  String get pairingLookingForOmi => 'Omi를 찾는 중…';
 
   @override
-  String get pairingConnecting => 'Connecting…';
+  String get pairingConnecting => '연결 중…';
 
   @override
-  String get pairingConnected => 'Connected';
+  String get pairingConnected => '연결됨';
 
   @override
-  String get pairingPickerClosed => 'The pairing window was closed.';
+  String get pairingPickerClosed => '페어링 창이 닫혔습니다.';
 
   @override
-  String get pairingReadyTitle => 'Your Omi is ready';
+  String get pairingReadyTitle => 'Omi를 사용할 준비가 됐어요';
 
   @override
-  String get firstMemoryListeningDevice => 'Listening through your Omi';
+  String get firstMemoryListeningDevice => 'Omi로 듣는 중';
 
   @override
-  String get firstMemoryListeningPhone => 'Listening through your phone';
+  String get firstMemoryListeningPhone => '휴대폰으로 듣는 중';
 
   @override
-  String get firstMemoryRoughDraft => 'Live text is a rough draft. The saved version is cleaner.';
+  String get firstMemoryRoughDraft => '실시간 텍스트는 초안입니다. 저장된 버전은 더 깔끔합니다.';
 
   @override
-  String get firstMemoryLearningVoice => 'Learning your voice';
+  String get firstMemoryLearningVoice => '목소리 학습 중';
 
   @override
-  String get firstMemoryVoiceLearned => 'Omi knows your voice';
+  String get firstMemoryVoiceLearned => 'Omi가 회원님의 목소리를 알아요';
 
   @override
-  String get firstMemoryMicrophoneNeeded => 'Omi needs your microphone to hear you.';
+  String get firstMemoryMicrophoneNeeded => 'Omi가 회원님의 목소리를 들으려면 마이크가 필요합니다.';
 
   @override
-  String get firstMemoryAllowMicrophone => 'Allow microphone';
+  String get firstMemoryAllowMicrophone => '마이크 허용';
 
   @override
-  String get firstMemoryCouldNotStart => 'Omi couldn\'t start listening. You can skip this for now.';
+  String get firstMemoryCouldNotStart => 'Omi가 듣기를 시작하지 못했습니다. 지금은 건너뛸 수 있습니다.';
 
   @override
-  String get firstMemoryFreeTalkTitle => 'Tell Omi about your week';
+  String get firstMemoryFreeTalkTitle => 'Omi에게 이번 주에 대해 이야기해 보세요';
 
   @override
-  String get firstMemoryFreeTalkDevice => 'Just talk. Your Omi is already listening, no buttons needed.';
+  String get firstMemoryFreeTalkDevice => '편하게 말씀하세요. Omi가 이미 듣고 있으니 버튼을 누를 필요가 없습니다.';
 
   @override
-  String get firstMemoryFreeTalkPhone => 'Just talk. For now Omi listens through your phone.';
+  String get firstMemoryFreeTalkPhone => '편하게 말씀하세요. 지금은 휴대폰을 통해 Omi가 듣고 있습니다.';
 
   @override
-  String get firstMemoryFreeTalkHints =>
-      'For example: what you\'re working on, what you do for fun, or who you\'ll see this week.';
+  String get firstMemoryFreeTalkHints => '예를 들어, 진행 중인 일이나 취미, 이번 주에 만날 사람을 이야기해 보세요.';
 
   @override
-  String get firstMemoryTranscriptPlaceholder => 'Your words show up here as you talk.';
+  String get firstMemoryTranscriptPlaceholder => '말씀하시면 여기에 내용이 표시됩니다.';
 
   @override
-  String get pairingAddDevice => 'Add Device';
+  String get pairingAddDevice => '기기 추가';
 
   @override
-  String get pairingAddDeviceHint => 'Turn on your device and hold it close to your phone, then tap Add Device.';
+  String get pairingAddDeviceHint => '기기를 켜서 휴대폰 가까이에 둔 다음 기기 추가를 탭하세요.';
 
   @override
-  String get pairingLookingForDevice => 'Looking for your device…';
+  String get pairingLookingForDevice => '기기를 찾는 중…';
 
   @override
-  String get pairingConnectFailed => 'Couldn\'t connect. Keep your device close and turned on, then try again.';
+  String get pairingConnectFailed => '연결하지 못했습니다. 기기를 켠 채 가까이 두고 다시 시도하세요.';
 
   @override
-  String get pairingPickerUnavailable => 'The pairing window couldn\'t open. Try again in a moment.';
+  String get pairingPickerUnavailable => '페어링 창을 열지 못했습니다. 잠시 후 다시 시도하세요.';
 
   @override
-  String get pairingSetupFailed => 'Setup didn\'t finish. Keep your device close to your phone and try again.';
+  String get pairingSetupFailed => '설정이 완료되지 않았습니다. 기기를 휴대폰 가까이에 두고 다시 시도하세요.';
 
   @override
-  String get deviceOnboardingSkipStep => 'Skip this step';
+  String get deviceOnboardingSkipStep => '이 단계 건너뛰기';
 
   @override
-  String get voiceProfileNotesOnTheWay => 'Your notes are on their way to Home';
+  String get voiceProfileNotesOnTheWay => '메모가 홈으로 전송되고 있습니다';
 
   @override
-  String get voiceProfileRecordingInProgress =>
-      'Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice.';
+  String get voiceProfileRecordingInProgress => 'Omi가 지금 대화를 녹음하고 있습니다. 먼저 녹음을 마친 다음 돌아와서 Omi에게 목소리를 알려주세요.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -15742,75 +15738,75 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
-  String get deviceCatchUpFromOmi => 'from your Omi';
+  String get deviceCatchUpFromOmi => 'Omi에서';
 
   @override
-  String get deviceNotUploading => 'Not uploading';
+  String get deviceNotUploading => '업로드되지 않음';
 
   @override
-  String get deviceSafeOnPhone => 'safe on this phone';
+  String get deviceSafeOnPhone => '이 휴대폰에 안전하게 저장됨';
 
   @override
   String deviceUploadingQueue(String duration) {
-    return '$duration uploading';
+    return '$duration 업로드 중';
   }
 
   @override
-  String get onTheWayMovingFromOmi => 'Moving audio from your Omi to this phone. Conversations fill in as it lands.';
+  String get onTheWayMovingFromOmi => 'Omi에서 이 휴대폰으로 오디오를 옮기는 중입니다. 오디오가 도착하면 대화가 채워집니다.';
 
   @override
-  String get uploadsNotGoingThrough => 'Uploads aren\'t going through';
+  String get uploadsNotGoingThrough => '업로드되지 않음';
 
   @override
   String uploadsSafeOnPhone(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count recordings are safe on this phone. Omi keeps trying on its own.',
-      one: '1 recording is safe on this phone. Omi keeps trying on its own.',
+      other: '녹음 $count개가 이 휴대폰에 안전하게 저장되어 있습니다. Omi가 자동으로 다시 시도합니다.',
+      one: '녹음 1개가 이 휴대폰에 안전하게 저장되어 있습니다. Omi가 자동으로 다시 시도합니다.',
     );
     return '$_temp0';
   }
 
   @override
-  String get syncDetailsCouldNotUpload => 'Couldn\'t upload';
+  String get syncDetailsCouldNotUpload => '업로드하지 못함';
 
   @override
-  String get localAudioKeepRecent => 'Last 7 days';
+  String get localAudioKeepRecent => '최근 7일';
 
   @override
-  String get localAudioKeepAlways => 'Always';
+  String get localAudioKeepAlways => '항상 보관';
 
   @override
-  String get localAudioKeepRecentSubtitle => 'Recent conversations play instantly. Up to 2 GB.';
+  String get localAudioKeepRecentSubtitle => '최근 대화를 바로 재생할 수 있습니다. 최대 2GB.';
 
   @override
-  String get localAudioKeepAlwaysSubtitle => 'Every recording stays on this phone.';
+  String get localAudioKeepAlwaysSubtitle => '모든 녹음이 이 휴대폰에 보관됩니다.';
 
   @override
-  String get syncCardNoNewRecordings => 'No new recordings to sync';
+  String get syncCardNoNewRecordings => '동기화할 새 녹음이 없습니다';
 
   @override
-  String get deviceAlsoCatchingUp => 'catching up from your Omi';
+  String get deviceAlsoCatchingUp => 'Omi에서 옮기는 중';
 
   @override
   String localAudioKeepDays(int days) {
-    return '$days days';
+    return '$days일';
   }
 
   @override
-  String get localAudioKeepUntilDeleted => 'Until you delete it';
+  String get localAudioKeepUntilDeleted => '삭제할 때까지';
 
   @override
-  String get localAudioKeepCurrentSubtitle => 'Your current setting. Choose one below to change it.';
+  String get localAudioKeepCurrentSubtitle => '현재 설정입니다. 변경하려면 아래에서 하나를 선택하세요.';
 
   @override
-  String get localAudioKeepRecentConfirmTitle => 'Keep only the last 7 days?';
+  String get localAudioKeepRecentConfirmTitle => '최근 7일만 보관할까요?';
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Audio older than 7 days will be removed from this phone. Your conversations stay, and any audio Omi keeps in the cloud stays there.';
+      '7일이 지난 오디오는 이 휴대폰에서 삭제됩니다. 대화는 그대로 남고, Omi가 클라우드에 보관하는 오디오도 계속 유지됩니다.';
 
   @override
-  String get localAudioKeepRecentConfirmAction => 'Remove older audio';
+  String get localAudioKeepRecentConfirmAction => '오래된 오디오 삭제';
 }

@@ -4704,14 +4704,14 @@ class AppLocalizationsCa extends AppLocalizations {
   String get enable => 'Activar';
 
   @override
-  String get storeAudioOnPhone => 'Keep audio on phone';
+  String get storeAudioOnPhone => 'Conserva l\'àudio al telèfon';
 
   @override
   String get on => 'On';
 
   @override
   String get storeAudioDescription =>
-      'Recent conversations play instantly from your phone. Omi keeps the last 7 days, up to 2 GB, and always keeps audio that hasn\'t uploaded yet. Choose Always to keep everything.';
+      'Les converses recents es reprodueixen a l\'instant des del telèfon. Omi conserva els últims 7 dies, fins a 2 GB, i sempre conserva l\'àudio que encara no s\'ha pujat. Tria «Sempre» per conservar-ho tot.';
 
   @override
   String get cloudStorageEnabled => 'Emmagatzematge al núvol activat';
@@ -13439,7 +13439,7 @@ class AppLocalizationsCa extends AppLocalizations {
   String get syncDetailsWaitingOnPhone => 'Esperant aquest mòbil';
 
   @override
-  String get syncDetailsTranscribing => 'Transcribing';
+  String get syncDetailsTranscribing => 'S\'està transcrivint';
 
   @override
   String get syncDetailsAudioFiles => 'Fitxers d\'àudio';
@@ -15878,146 +15878,150 @@ class AppLocalizationsCa extends AppLocalizations {
   String get storageClearFailed => 'No s\'ha pogut eliminar. Torneu-ho a provar.';
 
   @override
-  String get syncDetailsBeingChecked => 'Backup copies of saved conversations';
+  String get syncDetailsBeingChecked => 'Còpies de seguretat de les converses desades';
 
   @override
-  String get consentPromisesTitle => 'Your conversations stay yours';
+  String get consentPromisesTitle => 'Les teves converses són teves';
 
   @override
-  String get consentPromiseEncrypted => 'Encrypted in transit and at rest.';
+  String get consentPromiseEncrypted => 'Xifrades durant l\'enviament i l\'emmagatzematge.';
 
   @override
-  String get consentPromiseOpenSource => 'Omi is open source, so anyone can check what it does.';
+  String get consentPromiseOpenSource => 'Omi és de codi obert, així que tothom pot comprovar què fa.';
 
   @override
-  String get consentPromiseDeleteAnytime => 'Delete any conversation, or all your data, anytime.';
+  String get consentPromiseDeleteAnytime => 'Elimina qualsevol conversa o totes les teves dades en qualsevol moment.';
 
   @override
-  String get consentPromiseNoTraining => 'Our AI partners don\'t train their models on your conversations.';
+  String get consentPromiseNoTraining => 'Els nostres socis d\'IA no entrenen els seus models amb les teves converses.';
 
   @override
-  String get permissionPrimingBlocked => 'This is turned off in Settings. Turn it on there to use it.';
+  String get permissionPrimingBlocked => 'Això està desactivat a Configuració. Activa-ho allà per fer-ho servir.';
 
   @override
-  String get permissionPrimingNotificationsTitle => 'Get your follow-ups the moment they\'re ready';
+  String get permissionPrimingNotificationsTitle => 'Rep els seguiments tan bon punt estiguin a punt';
 
   @override
   String get permissionPrimingNotificationsBody =>
-      'Omi sends conversation summaries, task reminders, and replies from your apps. You can change this anytime in Settings.';
+      'Omi envia resums de converses, recordatoris de tasques i respostes de les teves aplicacions. Pots canviar-ho en qualsevol moment a Configuració.';
 
   @override
-  String get permissionPrimingNotificationsCta => 'Allow notifications';
+  String get permissionPrimingNotificationsCta => 'Permet les notificacions';
 
   @override
-  String get permissionPrimingNotificationsSample => 'Your chat with Sam: 3 follow-ups to send';
+  String get permissionPrimingNotificationsSample => 'El teu xat amb Sam: 3 seguiments per enviar';
 
   @override
-  String get permissionPrimingLocationTitle => 'Remember where things happened';
+  String get permissionPrimingLocationTitle => 'Recorda on han passat les coses';
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi notes where each conversation happened, so you can find it later by place. You can change this anytime in Settings.';
+      'Omi anota on ha tingut lloc cada conversa perquè després la puguis trobar per lloc. Pots canviar-ho en qualsevol moment a Configuració.';
 
   @override
-  String get permissionPrimingLocationCta => 'Allow location';
+  String get permissionPrimingLocationCta => 'Permet l\'accés a la ubicació';
 
   @override
-  String get permissionPrimingLocationSample => 'Coffee with Sam · Downtown';
+  String get permissionPrimingLocationSample => 'Cafè amb Sam · Centre';
 
   @override
-  String get permissionPrimingBackgroundTitle => 'Keep Omi working in the background';
+  String get permissionPrimingBackgroundTitle => 'Mantén Omi actiu en segon pla';
 
   @override
-  String get pairingWakeKeepClose => 'Keep it close to your phone for the next step.';
+  String get pairingWakeKeepClose => 'Mantén-lo a prop del telèfon per al pas següent.';
 
   @override
-  String get pairingHavingTrouble => 'Having trouble?';
+  String get pairingHavingTrouble => 'Tens problemes?';
 
   @override
-  String get pairingHoldCloseTitle => 'Hold Omi close to your phone';
+  String get pairingHoldCloseTitle => 'Acosta Omi al telèfon';
 
   @override
-  String get pairingLookingForOmi => 'Looking for your Omi…';
+  String get pairingLookingForOmi => 'S\'està cercant Omi…';
 
   @override
-  String get pairingConnecting => 'Connecting…';
+  String get pairingConnecting => 'S\'està connectant…';
 
   @override
-  String get pairingConnected => 'Connected';
+  String get pairingConnected => 'Connectat';
 
   @override
-  String get pairingPickerClosed => 'The pairing window was closed.';
+  String get pairingPickerClosed => 'S\'ha tancat la finestra d\'aparellament.';
 
   @override
-  String get pairingReadyTitle => 'Your Omi is ready';
+  String get pairingReadyTitle => 'El teu Omi està a punt';
 
   @override
-  String get firstMemoryListeningDevice => 'Listening through your Omi';
+  String get firstMemoryListeningDevice => 'Escoltant a través del teu Omi';
 
   @override
-  String get firstMemoryListeningPhone => 'Listening through your phone';
+  String get firstMemoryListeningPhone => 'Escoltant a través del telèfon';
 
   @override
-  String get firstMemoryRoughDraft => 'Live text is a rough draft. The saved version is cleaner.';
+  String get firstMemoryRoughDraft => 'El text en directe és un esborrany. La versió desada és més polida.';
 
   @override
-  String get firstMemoryLearningVoice => 'Learning your voice';
+  String get firstMemoryLearningVoice => 'Aprenent la teva veu';
 
   @override
-  String get firstMemoryVoiceLearned => 'Omi knows your voice';
+  String get firstMemoryVoiceLearned => 'Omi ja coneix la teva veu';
 
   @override
-  String get firstMemoryMicrophoneNeeded => 'Omi needs your microphone to hear you.';
+  String get firstMemoryMicrophoneNeeded => 'Omi necessita el micròfon per sentir-te.';
 
   @override
-  String get firstMemoryAllowMicrophone => 'Allow microphone';
+  String get firstMemoryAllowMicrophone => 'Permet el micròfon';
 
   @override
-  String get firstMemoryCouldNotStart => 'Omi couldn\'t start listening. You can skip this for now.';
+  String get firstMemoryCouldNotStart => 'Omi no ha pogut començar a escoltar. Pots ometre-ho de moment.';
 
   @override
-  String get firstMemoryFreeTalkTitle => 'Tell Omi about your week';
+  String get firstMemoryFreeTalkTitle => 'Explica la teva setmana a Omi';
 
   @override
-  String get firstMemoryFreeTalkDevice => 'Just talk. Your Omi is already listening, no buttons needed.';
+  String get firstMemoryFreeTalkDevice => 'Parla i prou. El teu Omi ja t\'està escoltant; no cal prémer cap botó.';
 
   @override
-  String get firstMemoryFreeTalkPhone => 'Just talk. For now Omi listens through your phone.';
+  String get firstMemoryFreeTalkPhone => 'Parla i prou. De moment Omi t\'escolta a través del telèfon.';
 
   @override
   String get firstMemoryFreeTalkHints =>
-      'For example: what you\'re working on, what you do for fun, or who you\'ll see this week.';
+      'Per exemple: en què treballes, què t\'agrada fer en el teu temps lliure o a qui veuràs aquesta setmana.';
 
   @override
-  String get firstMemoryTranscriptPlaceholder => 'Your words show up here as you talk.';
+  String get firstMemoryTranscriptPlaceholder => 'Les teves paraules apareixeran aquí mentre parles.';
 
   @override
-  String get pairingAddDevice => 'Add Device';
+  String get pairingAddDevice => 'Afegeix un dispositiu';
 
   @override
-  String get pairingAddDeviceHint => 'Turn on your device and hold it close to your phone, then tap Add Device.';
+  String get pairingAddDeviceHint =>
+      'Encén el dispositiu i acosta\'l al telèfon; després, toca «Afegeix un dispositiu».';
 
   @override
-  String get pairingLookingForDevice => 'Looking for your device…';
+  String get pairingLookingForDevice => 'S\'està cercant el dispositiu…';
 
   @override
-  String get pairingConnectFailed => 'Couldn\'t connect. Keep your device close and turned on, then try again.';
+  String get pairingConnectFailed =>
+      'No s\'ha pogut connectar. Mantén el dispositiu a prop i encès, i torna-ho a provar.';
 
   @override
-  String get pairingPickerUnavailable => 'The pairing window couldn\'t open. Try again in a moment.';
+  String get pairingPickerUnavailable =>
+      'No s\'ha pogut obrir la finestra d\'aparellament. Torna-ho a provar d\'aquí a un moment.';
 
   @override
-  String get pairingSetupFailed => 'Setup didn\'t finish. Keep your device close to your phone and try again.';
+  String get pairingSetupFailed =>
+      'La configuració no s\'ha acabat. Mantén el dispositiu a prop del telèfon i torna-ho a provar.';
 
   @override
-  String get deviceOnboardingSkipStep => 'Skip this step';
+  String get deviceOnboardingSkipStep => 'Omet aquest pas';
 
   @override
-  String get voiceProfileNotesOnTheWay => 'Your notes are on their way to Home';
+  String get voiceProfileNotesOnTheWay => 'Les teves notes ja van cap a Inici';
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice.';
+      'Omi està enregistrant una conversa ara mateix. Acaba-la primer i després torna per ensenyar la teva veu a Omi.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -16048,75 +16052,76 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
-  String get deviceCatchUpFromOmi => 'from your Omi';
+  String get deviceCatchUpFromOmi => 'des del teu Omi';
 
   @override
-  String get deviceNotUploading => 'Not uploading';
+  String get deviceNotUploading => 'No s\'està pujant';
 
   @override
-  String get deviceSafeOnPhone => 'safe on this phone';
+  String get deviceSafeOnPhone => 'segur en aquest telèfon';
 
   @override
   String deviceUploadingQueue(String duration) {
-    return '$duration uploading';
+    return 'S\'estan pujant $duration';
   }
 
   @override
-  String get onTheWayMovingFromOmi => 'Moving audio from your Omi to this phone. Conversations fill in as it lands.';
+  String get onTheWayMovingFromOmi =>
+      'S\'està transferint l\'àudio del teu Omi a aquest telèfon. Les converses apareixeran a mesura que arribin.';
 
   @override
-  String get uploadsNotGoingThrough => 'Uploads aren\'t going through';
+  String get uploadsNotGoingThrough => 'No es poden pujar els fitxers';
 
   @override
   String uploadsSafeOnPhone(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count recordings are safe on this phone. Omi keeps trying on its own.',
-      one: '1 recording is safe on this phone. Omi keeps trying on its own.',
+      other: '$count enregistraments són segurs en aquest telèfon. Omi ho continua intentant automàticament.',
+      one: '1 enregistrament és segur en aquest telèfon. Omi ho continua intentant automàticament.',
     );
     return '$_temp0';
   }
 
   @override
-  String get syncDetailsCouldNotUpload => 'Couldn\'t upload';
+  String get syncDetailsCouldNotUpload => 'No s\'ha pogut pujar';
 
   @override
-  String get localAudioKeepRecent => 'Last 7 days';
+  String get localAudioKeepRecent => 'Últims 7 dies';
 
   @override
-  String get localAudioKeepAlways => 'Always';
+  String get localAudioKeepAlways => 'Sempre';
 
   @override
-  String get localAudioKeepRecentSubtitle => 'Recent conversations play instantly. Up to 2 GB.';
+  String get localAudioKeepRecentSubtitle => 'Les converses recents es reprodueixen a l\'instant. Fins a 2 GB.';
 
   @override
-  String get localAudioKeepAlwaysSubtitle => 'Every recording stays on this phone.';
+  String get localAudioKeepAlwaysSubtitle => 'Tots els enregistraments es conserven en aquest telèfon.';
 
   @override
-  String get syncCardNoNewRecordings => 'No new recordings to sync';
+  String get syncCardNoNewRecordings => 'No hi ha enregistraments nous per sincronitzar';
 
   @override
-  String get deviceAlsoCatchingUp => 'catching up from your Omi';
+  String get deviceAlsoCatchingUp => 'també arriba del teu Omi';
 
   @override
   String localAudioKeepDays(int days) {
-    return '$days days';
+    return '$days dies';
   }
 
   @override
-  String get localAudioKeepUntilDeleted => 'Until you delete it';
+  String get localAudioKeepUntilDeleted => 'Fins que l\'eliminis';
 
   @override
-  String get localAudioKeepCurrentSubtitle => 'Your current setting. Choose one below to change it.';
+  String get localAudioKeepCurrentSubtitle => 'La teva configuració actual. Tria\'n una a continuació per canviar-la.';
 
   @override
-  String get localAudioKeepRecentConfirmTitle => 'Keep only the last 7 days?';
+  String get localAudioKeepRecentConfirmTitle => 'Conservar només els últims 7 dies?';
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Audio older than 7 days will be removed from this phone. Your conversations stay, and any audio Omi keeps in the cloud stays there.';
+      'S\'eliminarà d\'aquest telèfon l\'àudio de fa més de 7 dies. Les converses es conservaran, igual que qualsevol àudio que Omi guardi al núvol.';
 
   @override
-  String get localAudioKeepRecentConfirmAction => 'Remove older audio';
+  String get localAudioKeepRecentConfirmAction => 'Elimina l\'àudio antic';
 }

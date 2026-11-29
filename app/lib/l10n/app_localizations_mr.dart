@@ -4686,14 +4686,14 @@ class AppLocalizationsMr extends AppLocalizations {
   String get enable => 'सक्षम करा';
 
   @override
-  String get storeAudioOnPhone => 'Keep audio on phone';
+  String get storeAudioOnPhone => 'फोनवर ऑडिओ ठेवा';
 
   @override
   String get on => 'चालू';
 
   @override
   String get storeAudioDescription =>
-      'Recent conversations play instantly from your phone. Omi keeps the last 7 days, up to 2 GB, and always keeps audio that hasn\'t uploaded yet. Choose Always to keep everything.';
+      'अलीकडील संभाषणे फोनवरून लगेच प्ले होतात. Omi मागील 7 दिवसांच्या रेकॉर्डिंग्ज, कमाल 2 GB पर्यंत, ठेवते आणि अपलोड न झालेला ऑडिओ नेहमी ठेवते. सर्व काही ठेवण्यासाठी “नेहमी” निवडा.';
 
   @override
   String get cloudStorageEnabled => 'क्लाउड संग्रहण सक्षम केला';
@@ -13375,7 +13375,7 @@ class AppLocalizationsMr extends AppLocalizations {
   String get syncDetailsWaitingOnPhone => 'या फोनवर प्रतीक्षेत';
 
   @override
-  String get syncDetailsTranscribing => 'Transcribing';
+  String get syncDetailsTranscribing => 'लिप्यंतरण करत आहे';
 
   @override
   String get syncDetailsAudioFiles => 'ऑडिओ फाइल्स';
@@ -15806,146 +15806,146 @@ class AppLocalizationsMr extends AppLocalizations {
   String get storageClearFailed => 'हटवता आले नाही. पुन्हा प्रयत्न करा.';
 
   @override
-  String get syncDetailsBeingChecked => 'Backup copies of saved conversations';
+  String get syncDetailsBeingChecked => 'सेव्ह केलेल्या संभाषणांच्या बॅकअप प्रती';
 
   @override
-  String get consentPromisesTitle => 'Your conversations stay yours';
+  String get consentPromisesTitle => 'तुमची संभाषणे तुमचीच राहतात';
 
   @override
-  String get consentPromiseEncrypted => 'Encrypted in transit and at rest.';
+  String get consentPromiseEncrypted => 'पाठवताना आणि साठवताना एन्क्रिप्ट केलेले.';
 
   @override
-  String get consentPromiseOpenSource => 'Omi is open source, so anyone can check what it does.';
+  String get consentPromiseOpenSource => 'Omi ओपन सोर्स आहे, त्यामुळे ते काय करते हे कोणीही तपासू शकते.';
 
   @override
-  String get consentPromiseDeleteAnytime => 'Delete any conversation, or all your data, anytime.';
+  String get consentPromiseDeleteAnytime => 'कोणतेही संभाषण किंवा तुमचा सर्व डेटा कधीही हटवा.';
 
   @override
-  String get consentPromiseNoTraining => 'Our AI partners don\'t train their models on your conversations.';
+  String get consentPromiseNoTraining => 'आमचे AI भागीदार तुमच्या संभाषणांवर त्यांच्या मॉडेलना प्रशिक्षण देत नाहीत.';
 
   @override
-  String get permissionPrimingBlocked => 'This is turned off in Settings. Turn it on there to use it.';
+  String get permissionPrimingBlocked => 'हे सेटिंग्जमध्ये बंद आहे. वापरण्यासाठी ते तिथे सुरू करा.';
 
   @override
-  String get permissionPrimingNotificationsTitle => 'Get your follow-ups the moment they\'re ready';
+  String get permissionPrimingNotificationsTitle => 'तयार होताच तुमचे फॉलो-अप मिळवा';
 
   @override
   String get permissionPrimingNotificationsBody =>
-      'Omi sends conversation summaries, task reminders, and replies from your apps. You can change this anytime in Settings.';
+      'Omi संभाषणांचे सारांश, कामांची स्मरणपत्रे आणि तुमच्या अॅप्समधील उत्तरे पाठवते. तुम्ही हे सेटिंग्जमध्ये कधीही बदलू शकता.';
 
   @override
-  String get permissionPrimingNotificationsCta => 'Allow notifications';
+  String get permissionPrimingNotificationsCta => 'सूचना अनुमत करा';
 
   @override
-  String get permissionPrimingNotificationsSample => 'Your chat with Sam: 3 follow-ups to send';
+  String get permissionPrimingNotificationsSample => 'Sam सोबतचे तुमचे संभाषण: पाठवण्यासाठी 3 फॉलो-अप';
 
   @override
-  String get permissionPrimingLocationTitle => 'Remember where things happened';
+  String get permissionPrimingLocationTitle => 'गोष्टी कुठे घडल्या ते लक्षात ठेवा';
 
   @override
   String get permissionPrimingLocationBody =>
-      'Omi notes where each conversation happened, so you can find it later by place. You can change this anytime in Settings.';
+      'Omi प्रत्येक संभाषण कुठे झाले ते नोंदवते, त्यामुळे तुम्ही ते नंतर ठिकाणानुसार शोधू शकता. तुम्ही हे सेटिंग्जमध्ये कधीही बदलू शकता.';
 
   @override
-  String get permissionPrimingLocationCta => 'Allow location';
+  String get permissionPrimingLocationCta => 'स्थान अनुमत करा';
 
   @override
-  String get permissionPrimingLocationSample => 'Coffee with Sam · Downtown';
+  String get permissionPrimingLocationSample => 'Sam सोबत कॉफी · डाउनटाउन';
 
   @override
-  String get permissionPrimingBackgroundTitle => 'Keep Omi working in the background';
+  String get permissionPrimingBackgroundTitle => 'Omi ला बॅकग्राउंडमध्ये काम करू द्या';
 
   @override
-  String get pairingWakeKeepClose => 'Keep it close to your phone for the next step.';
+  String get pairingWakeKeepClose => 'पुढील पायरीसाठी ते फोनजवळ ठेवा.';
 
   @override
-  String get pairingHavingTrouble => 'Having trouble?';
+  String get pairingHavingTrouble => 'समस्या येत आहेत?';
 
   @override
-  String get pairingHoldCloseTitle => 'Hold Omi close to your phone';
+  String get pairingHoldCloseTitle => 'Omi फोनजवळ ठेवा';
 
   @override
-  String get pairingLookingForOmi => 'Looking for your Omi…';
+  String get pairingLookingForOmi => 'तुमचे Omi शोधत आहे…';
 
   @override
-  String get pairingConnecting => 'Connecting…';
+  String get pairingConnecting => 'कनेक्ट करत आहे…';
 
   @override
-  String get pairingConnected => 'Connected';
+  String get pairingConnected => 'कनेक्ट झाले';
 
   @override
-  String get pairingPickerClosed => 'The pairing window was closed.';
+  String get pairingPickerClosed => 'पेअरिंग विंडो बंद झाली.';
 
   @override
-  String get pairingReadyTitle => 'Your Omi is ready';
+  String get pairingReadyTitle => 'तुमचे Omi तयार आहे';
 
   @override
-  String get firstMemoryListeningDevice => 'Listening through your Omi';
+  String get firstMemoryListeningDevice => 'तुमच्या Omi द्वारे ऐकत आहे';
 
   @override
-  String get firstMemoryListeningPhone => 'Listening through your phone';
+  String get firstMemoryListeningPhone => 'तुमच्या फोनद्वारे ऐकत आहे';
 
   @override
-  String get firstMemoryRoughDraft => 'Live text is a rough draft. The saved version is cleaner.';
+  String get firstMemoryRoughDraft => 'थेट मजकूर हा प्राथमिक मसुदा आहे. सेव्ह केलेली आवृत्ती अधिक स्वच्छ असेल.';
 
   @override
-  String get firstMemoryLearningVoice => 'Learning your voice';
+  String get firstMemoryLearningVoice => 'तुमचा आवाज शिकत आहे';
 
   @override
-  String get firstMemoryVoiceLearned => 'Omi knows your voice';
+  String get firstMemoryVoiceLearned => 'Omi ला तुमचा आवाज ओळखता येतो';
 
   @override
-  String get firstMemoryMicrophoneNeeded => 'Omi needs your microphone to hear you.';
+  String get firstMemoryMicrophoneNeeded => 'तुमचे ऐकण्यासाठी Omi ला मायक्रोफोनची गरज आहे.';
 
   @override
-  String get firstMemoryAllowMicrophone => 'Allow microphone';
+  String get firstMemoryAllowMicrophone => 'मायक्रोफोन अनुमत करा';
 
   @override
-  String get firstMemoryCouldNotStart => 'Omi couldn\'t start listening. You can skip this for now.';
+  String get firstMemoryCouldNotStart => 'Omi ला ऐकणे सुरू करता आले नाही. तुम्ही हे आत्तासाठी वगळू शकता.';
 
   @override
-  String get firstMemoryFreeTalkTitle => 'Tell Omi about your week';
+  String get firstMemoryFreeTalkTitle => 'Omi ला तुमच्या आठवड्याबद्दल सांगा';
 
   @override
-  String get firstMemoryFreeTalkDevice => 'Just talk. Your Omi is already listening, no buttons needed.';
+  String get firstMemoryFreeTalkDevice => 'फक्त बोला. तुमचे Omi आधीच ऐकत आहे, बटणे दाबण्याची गरज नाही.';
 
   @override
-  String get firstMemoryFreeTalkPhone => 'Just talk. For now Omi listens through your phone.';
+  String get firstMemoryFreeTalkPhone => 'फक्त बोला. आत्तासाठी Omi तुमच्या फोनद्वारे ऐकत आहे.';
 
   @override
   String get firstMemoryFreeTalkHints =>
-      'For example: what you\'re working on, what you do for fun, or who you\'ll see this week.';
+      'उदाहरणार्थ: तुम्ही कशावर काम करत आहात, मजेसाठी काय करता किंवा या आठवड्यात कोणाला भेटणार आहात.';
 
   @override
-  String get firstMemoryTranscriptPlaceholder => 'Your words show up here as you talk.';
+  String get firstMemoryTranscriptPlaceholder => 'तुम्ही बोलत असताना तुमचे शब्द इथे दिसतील.';
 
   @override
-  String get pairingAddDevice => 'Add Device';
+  String get pairingAddDevice => 'डिव्हाइस जोडा';
 
   @override
-  String get pairingAddDeviceHint => 'Turn on your device and hold it close to your phone, then tap Add Device.';
+  String get pairingAddDeviceHint => 'डिव्हाइस सुरू करा आणि फोनजवळ ठेवा, मग “डिव्हाइस जोडा” वर टॅप करा.';
 
   @override
-  String get pairingLookingForDevice => 'Looking for your device…';
+  String get pairingLookingForDevice => 'तुमचे डिव्हाइस शोधत आहे…';
 
   @override
-  String get pairingConnectFailed => 'Couldn\'t connect. Keep your device close and turned on, then try again.';
+  String get pairingConnectFailed => 'कनेक्ट करता आले नाही. डिव्हाइस सुरू ठेवून फोनजवळ ठेवा, मग पुन्हा प्रयत्न करा.';
 
   @override
-  String get pairingPickerUnavailable => 'The pairing window couldn\'t open. Try again in a moment.';
+  String get pairingPickerUnavailable => 'पेअरिंग विंडो उघडता आली नाही. थोड्या वेळाने पुन्हा प्रयत्न करा.';
 
   @override
-  String get pairingSetupFailed => 'Setup didn\'t finish. Keep your device close to your phone and try again.';
+  String get pairingSetupFailed => 'सेटअप पूर्ण झाले नाही. डिव्हाइस फोनजवळ ठेवा आणि पुन्हा प्रयत्न करा.';
 
   @override
-  String get deviceOnboardingSkipStep => 'Skip this step';
+  String get deviceOnboardingSkipStep => 'ही पायरी वगळा';
 
   @override
-  String get voiceProfileNotesOnTheWay => 'Your notes are on their way to Home';
+  String get voiceProfileNotesOnTheWay => 'तुमच्या नोंदी होमकडे पाठवल्या जात आहेत';
 
   @override
   String get voiceProfileRecordingInProgress =>
-      'Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice.';
+      'Omi सध्या संभाषण रेकॉर्ड करत आहे. आधी ते पूर्ण करा, मग Omi ला तुमचा आवाज शिकवण्यासाठी परत या.';
 
   @override
   String playbackSkipBack(String seconds) {
@@ -15976,75 +15976,76 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
-  String get deviceCatchUpFromOmi => 'from your Omi';
+  String get deviceCatchUpFromOmi => 'तुमच्या Omi मधून';
 
   @override
-  String get deviceNotUploading => 'Not uploading';
+  String get deviceNotUploading => 'अपलोड होत नाही';
 
   @override
-  String get deviceSafeOnPhone => 'safe on this phone';
+  String get deviceSafeOnPhone => 'या फोनवर सुरक्षित';
 
   @override
   String deviceUploadingQueue(String duration) {
-    return '$duration uploading';
+    return '$duration अपलोड होत आहे';
   }
 
   @override
-  String get onTheWayMovingFromOmi => 'Moving audio from your Omi to this phone. Conversations fill in as it lands.';
+  String get onTheWayMovingFromOmi =>
+      'तुमच्या Omi मधून ऑडिओ या फोनवर हलवला जात आहे. ऑडिओ येताच संभाषणे पूर्ण होत जातील.';
 
   @override
-  String get uploadsNotGoingThrough => 'Uploads aren\'t going through';
+  String get uploadsNotGoingThrough => 'अपलोड होत नाहीत';
 
   @override
   String uploadsSafeOnPhone(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count recordings are safe on this phone. Omi keeps trying on its own.',
-      one: '1 recording is safe on this phone. Omi keeps trying on its own.',
+      other: '$count रेकॉर्डिंग्ज या फोनवर सुरक्षित आहेत. Omi आपोआप पुन्हा प्रयत्न करत राहते.',
+      one: '1 रेकॉर्डिंग या फोनवर सुरक्षित आहे. Omi आपोआप पुन्हा प्रयत्न करत राहते.',
     );
     return '$_temp0';
   }
 
   @override
-  String get syncDetailsCouldNotUpload => 'Couldn\'t upload';
+  String get syncDetailsCouldNotUpload => 'अपलोड करता आले नाही';
 
   @override
-  String get localAudioKeepRecent => 'Last 7 days';
+  String get localAudioKeepRecent => 'मागील 7 दिवस';
 
   @override
-  String get localAudioKeepAlways => 'Always';
+  String get localAudioKeepAlways => 'नेहमी';
 
   @override
-  String get localAudioKeepRecentSubtitle => 'Recent conversations play instantly. Up to 2 GB.';
+  String get localAudioKeepRecentSubtitle => 'अलीकडील संभाषणे लगेच प्ले होतात. कमाल 2 GB.';
 
   @override
-  String get localAudioKeepAlwaysSubtitle => 'Every recording stays on this phone.';
+  String get localAudioKeepAlwaysSubtitle => 'प्रत्येक रेकॉर्डिंग या फोनवर राहते.';
 
   @override
-  String get syncCardNoNewRecordings => 'No new recordings to sync';
+  String get syncCardNoNewRecordings => 'सिंक करण्यासाठी नवीन रेकॉर्डिंग नाहीत';
 
   @override
-  String get deviceAlsoCatchingUp => 'catching up from your Omi';
+  String get deviceAlsoCatchingUp => 'तुमच्या Omi मधूनही येत आहे';
 
   @override
   String localAudioKeepDays(int days) {
-    return '$days days';
+    return '$days दिवस';
   }
 
   @override
-  String get localAudioKeepUntilDeleted => 'Until you delete it';
+  String get localAudioKeepUntilDeleted => 'तुम्ही हटवेपर्यंत';
 
   @override
-  String get localAudioKeepCurrentSubtitle => 'Your current setting. Choose one below to change it.';
+  String get localAudioKeepCurrentSubtitle => 'तुमची सध्याची सेटिंग. बदलण्यासाठी खालीलपैकी एक निवडा.';
 
   @override
-  String get localAudioKeepRecentConfirmTitle => 'Keep only the last 7 days?';
+  String get localAudioKeepRecentConfirmTitle => 'फक्त मागील 7 दिवस ठेवायचे?';
 
   @override
   String get localAudioKeepRecentConfirmMessage =>
-      'Audio older than 7 days will be removed from this phone. Your conversations stay, and any audio Omi keeps in the cloud stays there.';
+      '7 दिवसांपेक्षा जुना ऑडिओ या फोनवरून काढला जाईल. तुमची संभाषणे राहतील आणि Omi क्लाउडमध्ये ठेवलेला ऑडिओही तिथेच राहील.';
 
   @override
-  String get localAudioKeepRecentConfirmAction => 'Remove older audio';
+  String get localAudioKeepRecentConfirmAction => 'जुना ऑडिओ काढा';
 }
