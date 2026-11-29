@@ -2,7 +2,7 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
 const {join} = require('node:path');
-const {decision, swiftUI, touchesUI} = require('../ui-author-approval.cjs');
+const {decision, swiftUI} = require('../ui-author-approval.cjs');
 const actor = {id:9387252};
 const nik = {id:43514161};
 const pr = {user:{id:1},head:{sha:'a'.repeat(40)},commits:1,changed_files:1};
@@ -702,6 +702,10 @@ test('Swift that only imports a UI framework is not UI; anything that can draw i
     'import AppKit\nfinal class Chrome: NSPanel {}',
     'final class Bare: Base, NSViewController {}',
     'import SwiftUI\nextension Thing { func style() -> some ShapeStyle { .tint } }',
+    // Rendering policy with no view in the file: sizes, radii and positions decide what is drawn.
+    'import SwiftUI\nenum NodeVisualPolicy { static func radius(zoom: CGFloat) -> CGFloat { zoom > 1 ? 16 : 12 } }',
+    'import AppKit\nimport SwiftUI\nstruct RenderPlanner { let viewportSize: CGSize; let maximumNodeLimit = 1_200 }',
+    'import AppKit\nfunc origin(in frame: NSRect) -> NSPoint { frame.origin }',
   ]) assert.equal(swiftUI(source),true,source);
 });
 test('a Swift file that imports AppKit for a non-drawing API needs no approval', async () => {
@@ -732,28 +736,15 @@ test('test sources are not UI; the views they test are', async () => {
   f.github.rest.repos.getContent = async () => assert.fail('test sources are not read');
   await run(f); assert.equal(f.statuses.at(-1).state,'success');
 });
-test('generated l10n output follows its .arb source and is gated alone', () => {
-  const en = {filename:'app/lib/l10n/app_en.arb'};
-  const out = ['app/lib/l10n/app_localizations.dart','app/lib/l10n/app_localizations_de.dart','app/lib/l10n/app_localizations_pt_BR.dart']
-    .map(filename => ({filename}));
-  // The .arb change still needs approval; the output adds nothing to it.
-  assert.equal(decision({...pr,user:actor},[en,...out],[],[]).allowed,false);
-  assert.equal(touchesUI([en,...out]),true);
-  // Output edited without any .arb is a hand edit to shipped strings: gated.
+test('generated l10n output stays gated, with or without its .arb source', () => {
+  const out = ['app/lib/l10n/app_localizations.dart','app/lib/l10n/app_localizations_de.dart'].map(filename => ({filename}));
   assert.equal(decision({...pr,user:actor},out,[],[]).allowed,false);
-  // A non-English .arb is user-visible text and stays gated.
-  assert.equal(decision({...pr,user:actor},[{filename:'app/lib/l10n/app_de.arb'}],[],[]).allowed,false);
-  // Other Dart in the l10n directory is not generated output.
-  assert.equal(touchesUI([en,{filename:'app/lib/l10n/extensions.dart'}]),true);
-  assert.equal(decision({...pr,user:actor},[{filename:'app/lib/l10n/extensions.dart'}],[],[]).allowed,false);
+  assert.equal(decision({...pr,user:actor},[{filename:'app/lib/l10n/app_en.arb'},...out],[],[]).allowed,false);
 });
-test('a rebase that regenerates l10n output keeps the approval when the .arb change is the same', async () => {
+test('a later hand edit to generated l10n output drops a carried approval', async () => {
   const arb = patch => ({filename:'app/lib/l10n/app_en.arb', status:'modified', patch});
   const out = patch => ({filename:'app/lib/l10n/app_localizations_en.dart', status:'modified', patch});
-  const same = contentFixture({approvedFiles:[arb('@@ -1 +1 @@\n+"a": "A"'), out('@@ -10 +10 @@\n+String get a => "A";')],
-    headFiles:[arb('@@ -5 +5 @@\n+"a": "A"'), out('@@ -90,2 +90,3 @@\n context\n+String get a => "A";')]});
-  await run(same); assert.equal(same.statuses.at(-1).state,'success');
-  const edited = contentFixture({approvedFiles:[arb('@@ -1 +1 @@\n+"a": "A"'), out('@@ -10 +10 @@\n+x')],
-    headFiles:[arb('@@ -1 +1 @@\n+"a": "B"'), out('@@ -10 +10 @@\n+x')]});
+  const edited = contentFixture({approvedFiles:[arb('@@ -1 +1 @@\n+"a": "A"'), out('@@ -10 +10 @@\n+String get a => "A";')],
+    headFiles:[arb('@@ -1 +1 @@\n+"a": "A"'), out('@@ -10 +10 @@\n+String get a => "Changed by hand";')]});
   await run(edited); assert.equal(edited.statuses.at(-1).state,'failure');
 });

@@ -18,10 +18,6 @@ const MARKER = '<!-- ui-author-approval:git-on-my-level -->';
 const isActor = user => user?.id === ACTOR_ID;
 // Test sources never ship, so a change to one cannot change what a user sees.
 const TEST_SOURCE = /(^|\/)__tests__\/|\.(test|spec)\.(tsx|jsx|ts|js)$|^desktop\/macos\/Desktop\/Tests\//;
-// `flutter gen-l10n` output. It is derived from the .arb files, which stay gated,
-// so it is ignored only in a change that also carries an .arb file.
-const L10N_OUTPUT = /^app\/lib\/l10n\/app_localizations(_[A-Za-z_]+)?\.dart$/;
-const L10N_SOURCE = /^app\/lib\/l10n\/[^/]+\.arb$/;
 // A macOS Swift file is UI when it declares an AppKit or UIKit view type, or
 // imports a UI framework and uses anything from it that can draw. Importing
 // AppKit for NSWorkspace or SwiftUI for ObservableObject alone is not UI. The
@@ -38,6 +34,8 @@ const SWIFT_UI_USE = new RegExp([
   '\\bNS(?:App|Application|Color|Font|Image|Cursor|Screen|Event|Responder|Text\\w*|Control|Table\\w*|Outline\\w*|Scroll\\w*|Stack\\w*|Visual\\w*|Hosting\\w*|Animation\\w*|Appearance|StatusBar|StatusItem|Graphics\\w*|Bezier\\w*|Attributed\\w*|Dock\\w*|Drag\\w*)\\b',
   '@(?:ViewBuilder|State|StateObject|Binding|Environment|EnvironmentObject|ObservedObject|FocusState|SceneStorage|Namespace|main)\\b',
   '#Preview|\\bPreviewProvider\\b|\\bwithAnimation\\b',
+  // Geometry: a file that computes sizes, positions or radii decides what is drawn even when a view elsewhere draws it.
+  '\\b(?:CGFloat|CGSize|CGPoint|CGRect|CGVector|CGAffineTransform|CGColor|CGPath|CGContext|NSRect|NSSize|NSPoint|NSEdgeInsets|EdgeInsets|Angle|UnitPoint|Alignment)\\b',
   '\\.(?:font|padding|frame|foregroundColor|foregroundStyle|background|overlay|opacity|sheet|alert|popover|toolbar|onTapGesture|onAppear|animation|cornerRadius|shadow|offset)\\(',
 ].join('|'));
 const swiftUI = source => SWIFT_UI_TYPE.test(source) || (SWIFT_UI_IMPORT.test(source) && SWIFT_UI_USE.test(source));
@@ -46,13 +44,8 @@ const isUI = path => !GENERATED_API_FILES.has(path) && !TEST_SOURCE.test(path) &
   || /^desktop\/windows\/src\/renderer\/.*\.(tsx|jsx|css|scss|html|svg|png|jpg|webp)$/.test(path)
   || /\.(figma|sketch)$/.test(path));
 
-const uiFiles = files => {
-  const derived = files.some(f => L10N_SOURCE.test(f.filename) || L10N_SOURCE.test(f.previous_filename || ''));
-  return files
-    .filter(f => f.ui || isUI(f.filename) || (f.previous_filename && isUI(f.previous_filename)))
-    .filter(f => !(derived && L10N_OUTPUT.test(f.filename)
-      && (!f.previous_filename || L10N_OUTPUT.test(f.previous_filename))));
-};
+const uiFiles = files => files
+  .filter(f => f.ui || isUI(f.filename) || (f.previous_filename && isUI(f.previous_filename)));
 const touchesUI = files => uiFiles(files).length > 0;
 const COMMAND = /^\/(approve|reject)-ui ([a-f0-9]{40})\s*$/;
 const approverCommands = comments => comments
@@ -409,4 +402,3 @@ module.exports.evidence = evidence;
 module.exports.carryCandidate = carryCandidate;
 module.exports.sameUIChange = sameUIChange;
 module.exports.swiftUI = swiftUI;
-module.exports.touchesUI = touchesUI;
