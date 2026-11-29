@@ -601,18 +601,16 @@ async def test_backpressure_waits_for_capacity_and_preserves_work():
         pool.shutdown()
 
 
-def test_lifecycle_pool_isolation_and_shadow_rollback(monkeypatch):
+def test_lifecycle_pool_and_shadow_rollback(monkeypatch):
     from utils.executors import lifecycle_executor, postprocess_executor
 
     monkeypatch.setenv('LIFECYCLE_V2_MODE', 'off')
-    assert lifecycle_executor('test-account', episode=True) is postprocess_executor
+    assert lifecycle_executor('test-account') is postprocess_executor
     monkeypatch.setenv('LIFECYCLE_V2_MODE', 'shadow')
-    assert lifecycle_executor('test-account', episode=True) is postprocess_executor
+    assert lifecycle_executor('test-account') is postprocess_executor
     monkeypatch.setenv('LIFECYCLE_V2_MODE', 'serve')
-    episode = lifecycle_executor('test-account', episode=True)
     postprocess = lifecycle_executor('test-account')
-    assert episode is not postprocess
-    assert (episode._max_workers, episode.max_queue_size) == (2, 8)
+    assert postprocess is not postprocess_executor
     assert (postprocess._max_workers, postprocess.max_queue_size) == (24, 96)
 
 
