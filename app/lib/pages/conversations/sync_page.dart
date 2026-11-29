@@ -5,7 +5,6 @@ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:provider/provider.dart';
 
-import 'package:omi/backend/preferences.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/conversations/sync_cooldown_copy.dart';
 import 'package:omi/pages/on_device/on_device_queue_banner.dart';
@@ -355,8 +354,6 @@ class _SyncPageState extends State<SyncPage> {
   }
 
   Widget _buildSettingsCard() {
-    final isPhoneStorageOn = SharedPreferencesUtil().unlimitedLocalStorageEnabled;
-
     return Container(
       decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: BorderRadius.circular(20)),
       child: Column(
@@ -366,7 +363,7 @@ class _SyncPageState extends State<SyncPage> {
               return _buildSettingsItem(
                 icon: FontAwesomeIcons.mobile,
                 title: context.l10n.storeAudioOnPhone,
-                status: isPhoneStorageOn ? context.l10n.on : context.l10n.off,
+                status: keepAudioOnPhoneValue(context.l10n),
                 onTap: () {
                   routeToPage(context, const LocalStoragePage()).then((_) => setState(() {}));
                 },

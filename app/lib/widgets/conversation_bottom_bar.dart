@@ -209,6 +209,9 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
   /// The decoded WAVs of the local player; deleted with the player.
   LocalWalWavCache? _localCache;
 
+  /// The files the local player holds a retention lease on; released with the player.
+  List<String> _leasedWalIds = const [];
+
   bool get _hasPlayableAudio =>
       (widget.conversation?.hasAudio() ?? false) || _localAudio?.coverage == LocalAudioCoverage.full;
 
@@ -365,6 +368,10 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     final localCache = _localCache;
     _localCache = null;
     if (localCache != null) unawaited(localCache.dispose());
+    if (_leasedWalIds.isNotEmpty) {
+      LocalPlayback.release(_leasedWalIds);
+      _leasedWalIds = const [];
+    }
     _isAudioInitialized = false;
     _isAudioLoading = false;
     _showPreparingLabel = false;
@@ -797,6 +804,8 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     final mapper = AudioTimelineMapper(local.spans);
     _audioPlayer = player;
     _localCache = cache;
+    _leasedWalIds = [for (final part in parts) part.wal.id];
+    LocalPlayback.lease(_leasedWalIds);
     _singleArtifact = false;
     _timelineMapper = mapper;
     _trackStartOffsets = [

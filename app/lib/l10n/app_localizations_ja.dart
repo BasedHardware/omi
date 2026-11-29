@@ -4613,13 +4613,14 @@ class AppLocalizationsJa extends AppLocalizations {
   String get enable => '有効にする';
 
   @override
-  String get storeAudioOnPhone => 'スマートフォンに音声を保存';
+  String get storeAudioOnPhone => 'Keep audio on phone';
 
   @override
   String get on => 'オン';
 
   @override
-  String get storeAudioDescription => 'すべての音声録音を電話にローカルで保存します。無効にすると、ストレージ容量を節約するために失敗したアップロードのみが保持されます。';
+  String get storeAudioDescription =>
+      'Recent conversations play instantly from your phone. Omi keeps the last 7 days, up to 2 GB, and always keeps audio that hasn\'t uploaded yet. Choose Always to keep everything.';
 
   @override
   String get enableLocalStorage => 'ローカルストレージを有効にする';
@@ -15702,4 +15703,16 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get syncDetailsCouldNotUpload => 'Couldn\'t upload';
+
+  @override
+  String get localAudioKeepRecent => 'Last 7 days';
+
+  @override
+  String get localAudioKeepAlways => 'Always';
+
+  @override
+  String get localAudioKeepRecentSubtitle => 'Recent conversations play instantly. Up to 2 GB.';
+
+  @override
+  String get localAudioKeepAlwaysSubtitle => 'Every recording stays on this phone.';
 }

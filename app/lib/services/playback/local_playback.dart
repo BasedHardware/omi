@@ -4,6 +4,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/playback/local_conversation_audio.dart';
 import 'package:omi/services/services.dart';
+import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 
@@ -14,6 +15,18 @@ abstract final class LocalPlayback {
   static const offFlag = 'local_conversation_playback_off';
 
   static Future<LocalConversationAudio> Function(ServerConversation conversation) find = findInLedger;
+
+  /// Keeps retention from deleting the files being played until [release].
+  static void Function(Iterable<String> walIds) lease = (ids) => _ledger()?.leasePlayback(ids);
+  static void Function(Iterable<String> walIds) release = (ids) => _ledger()?.releasePlayback(ids);
+
+  static LocalWalSyncImpl? _ledger() {
+    try {
+      return ServiceManager.instance().wal.getSyncs().phone;
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// The signed-in account's ledger rows, matched by [LocalConversationAudio.match]. A matched file
   /// that is gone from disk (deleted, cleared by the OS) makes the match partial: the server plays.

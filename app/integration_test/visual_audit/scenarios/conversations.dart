@@ -14,6 +14,7 @@ import 'package:omi/backend/schema/schema.dart';
 import 'package:omi/backend/schema/home_feed.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/pages/conversations/auto_sync_page.dart';
+import 'package:omi/pages/conversations/local_storage_page.dart';
 import 'package:omi/pages/conversations/conversations_page.dart';
 import 'package:omi/pages/conversations/daily_recaps_page.dart';
 import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
@@ -301,6 +302,32 @@ final conversationsScenarios = <AuditScenario>[
       expect(find.text("Uploads aren't going through"), findsOneWidget);
       expect(find.textContaining('Being checked'), findsNothing);
       await a.shot('Open Offline Sync while uploads fail');
+    },
+  ),
+  AuditScenario(
+    id: 'conversations-offline-sync-keep-audio',
+    title: 'Offline Sync storage on a new install',
+    page: 'lib/pages/conversations/auto_sync_page.dart (AutoSyncPage)',
+    state: 'New install on the 7-day policy: Keep audio on phone reads Last 7 days and Auto-Remove is gone',
+    prefs: const {'localAudioRetention': 'recent'},
+    run: (a) async {
+      await a.pump(const AutoSyncPage());
+      expect(find.text('Keep audio on phone'), findsOneWidget);
+      expect(find.text('Last 7 days'), findsOneWidget);
+      expect(find.text('Auto-Remove Synced Copies'), findsNothing);
+      await a.shot('Open Offline Sync on a new install');
+    },
+  ),
+  AuditScenario(
+    id: 'conversations-keep-audio-page',
+    title: 'Keep audio on phone',
+    page: 'lib/pages/conversations/local_storage_page.dart (LocalStoragePage)',
+    state: 'New install on the 7-day policy',
+    prefs: const {'localAudioRetention': 'recent'},
+    run: (a) async {
+      await a.pump(const LocalStoragePage(), scaffold: false);
+      expect(find.byKey(const Key('keep_audio_recent')), findsOneWidget);
+      await a.shot('Open Keep audio on phone');
     },
   ),
   AuditScenario(

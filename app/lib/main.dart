@@ -356,7 +356,10 @@ Future _init() async {
   }
   await PhysicalQualification.startupStage(
     'autoremove_default',
-    SharedPreferencesUtil().migrateAutoRemoveSyncedCopiesDefault,
+    () async {
+      await SharedPreferencesUtil().migrateAutoRemoveSyncedCopiesDefault();
+      await SharedPreferencesUtil().migrateLocalAudioRetentionDefault();
+    },
   );
   OnboardingSyncRuntime.initialize();
   SiriIntegration.instance.installEvents();

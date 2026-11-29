@@ -4708,14 +4708,14 @@ class AppLocalizationsRo extends AppLocalizations {
   String get enable => 'Activează';
 
   @override
-  String get storeAudioOnPhone => 'Stochează audio pe telefon';
+  String get storeAudioOnPhone => 'Keep audio on phone';
 
   @override
   String get on => 'Pornit';
 
   @override
   String get storeAudioDescription =>
-      'Păstrați toate înregistrările audio stocate local pe telefon. Când este dezactivat, doar încărcările eșuate sunt păstrate pentru a economisi spațiu.';
+      'Recent conversations play instantly from your phone. Omi keeps the last 7 days, up to 2 GB, and always keeps audio that hasn\'t uploaded yet. Choose Always to keep everything.';
 
   @override
   String get enableLocalStorage => 'Activare stocare locală';
@@ -16002,4 +16002,16 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get syncDetailsCouldNotUpload => 'Couldn\'t upload';
+
+  @override
+  String get localAudioKeepRecent => 'Last 7 days';
+
+  @override
+  String get localAudioKeepAlways => 'Always';
+
+  @override
+  String get localAudioKeepRecentSubtitle => 'Recent conversations play instantly. Up to 2 GB.';
+
+  @override
+  String get localAudioKeepAlwaysSubtitle => 'Every recording stays on this phone.';
 }

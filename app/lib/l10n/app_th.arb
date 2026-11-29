@@ -1436,9 +1436,9 @@
     "privacyNotice": "ประกาศความเป็นส่วนตัว",
     "recordingsMayCaptureOthers": "การบันทึกอาจบันทึกเสียงของผู้อื่น ตรวจสอบให้แน่ใจว่าคุณได้รับความยินยอมจากผู้เข้าร่วมทุกคนก่อนเปิดใช้งาน",
     "enable": "เปิดใช้งาน",
-    "storeAudioOnPhone": "จัดเก็บเสียงในโทรศัพท์",
+    "storeAudioOnPhone": "Keep audio on phone",
     "on": "เปิด",
-    "storeAudioDescription": "เก็บการบันทึกเสียงทั้งหมดไว้ในโทรศัพท์ของคุณ เมื่อปิดใช้งาน จะเก็บเฉพาะการอัปโหลดที่ล้มเหลวเพื่อประหยัดพื้นที่",
+    "storeAudioDescription": "Recent conversations play instantly from your phone. Omi keeps the last 7 days, up to 2 GB, and always keeps audio that hasn't uploaded yet. Choose Always to keep everything.",
     "enableLocalStorage": "เปิดใช้งานที่เก็บข้อมูลในเครื่อง",
     "cloudStorageEnabled": "เปิดใช้งานที่เก็บข้อมูลบนคลาวด์แล้ว",
     "cloudStorageDisabled": "ปิดใช้งานที่เก็บข้อมูลบนคลาวด์แล้ว",
@@ -4790,5 +4790,9 @@
     "onTheWayMovingFromOmi": "Moving audio from your Omi to this phone. Conversations fill in as it lands.",
     "uploadsNotGoingThrough": "Uploads aren't going through",
     "uploadsSafeOnPhone": "{count, plural, =1{1 recording is safe on this phone. Omi keeps trying on its own.} other{{count} recordings are safe on this phone. Omi keeps trying on its own.}}",
-    "syncDetailsCouldNotUpload": "Couldn't upload"
+    "syncDetailsCouldNotUpload": "Couldn't upload",
+    "localAudioKeepRecent": "Last 7 days",
+    "localAudioKeepAlways": "Always",
+    "localAudioKeepRecentSubtitle": "Recent conversations play instantly. Up to 2 GB.",
+    "localAudioKeepAlwaysSubtitle": "Every recording stays on this phone."
 }

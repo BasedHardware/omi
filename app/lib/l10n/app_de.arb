@@ -1436,9 +1436,9 @@
     "privacyNotice": "Datenschutzhinweis",
     "recordingsMayCaptureOthers": "Aufnahmen können die Stimmen anderer erfassen. Stellen Sie sicher, dass Sie die Zustimmung aller Teilnehmer haben, bevor Sie aktivieren.",
     "enable": "Aktivieren",
-    "storeAudioOnPhone": "Audio auf dem Telefon speichern",
+    "storeAudioOnPhone": "Keep audio on phone",
     "on": "On",
-    "storeAudioDescription": "Bewahren Sie alle Audioaufnahmen lokal auf Ihrem Telefon auf. Bei Deaktivierung werden nur fehlgeschlagene Uploads gespeichert, um Speicherplatz zu sparen.",
+    "storeAudioDescription": "Recent conversations play instantly from your phone. Omi keeps the last 7 days, up to 2 GB, and always keeps audio that hasn't uploaded yet. Choose Always to keep everything.",
     "enableLocalStorage": "Lokalen Speicher aktivieren",
     "cloudStorageEnabled": "Cloud-Speicher aktiviert",
     "cloudStorageDisabled": "Cloud-Speicher deaktiviert",
@@ -4790,5 +4790,9 @@
     "onTheWayMovingFromOmi": "Moving audio from your Omi to this phone. Conversations fill in as it lands.",
     "uploadsNotGoingThrough": "Uploads aren't going through",
     "uploadsSafeOnPhone": "{count, plural, =1{1 recording is safe on this phone. Omi keeps trying on its own.} other{{count} recordings are safe on this phone. Omi keeps trying on its own.}}",
-    "syncDetailsCouldNotUpload": "Couldn't upload"
+    "syncDetailsCouldNotUpload": "Couldn't upload",
+    "localAudioKeepRecent": "Last 7 days",
+    "localAudioKeepAlways": "Always",
+    "localAudioKeepRecentSubtitle": "Recent conversations play instantly. Up to 2 GB.",
+    "localAudioKeepAlwaysSubtitle": "Every recording stays on this phone."
 }

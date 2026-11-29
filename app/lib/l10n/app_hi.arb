@@ -1436,9 +1436,9 @@
     "privacyNotice": "गोपनीयता सूचना",
     "recordingsMayCaptureOthers": "रिकॉर्डिंग दूसरों की आवाज़ें कैप्चर कर सकती हैं। सक्षम करने से पहले सभी प्रतिभागियों की सहमति सुनिश्चित करें।",
     "enable": "सक्षम करें",
-    "storeAudioOnPhone": "ऑडियो फोन में संग्रहित करें",
+    "storeAudioOnPhone": "Keep audio on phone",
     "on": "चालू",
-    "storeAudioDescription": "सभी ऑडियो रिकॉर्डिंग को अपने फ़ोन पर स्थानीय रूप से संग्रहीत रखें। अक्षम होने पर, केवल विफल अपलोड संग्रहण स्थान बचाने के लिए रखे जाते हैं।",
+    "storeAudioDescription": "Recent conversations play instantly from your phone. Omi keeps the last 7 days, up to 2 GB, and always keeps audio that hasn't uploaded yet. Choose Always to keep everything.",
     "enableLocalStorage": "स्थानीय संग्रहण सक्षम करें",
     "cloudStorageEnabled": "क्लाउड स्टोरेज सक्षम",
     "cloudStorageDisabled": "क्लाउड स्टोरेज अक्षम",
@@ -4790,5 +4790,9 @@
     "onTheWayMovingFromOmi": "Moving audio from your Omi to this phone. Conversations fill in as it lands.",
     "uploadsNotGoingThrough": "Uploads aren't going through",
     "uploadsSafeOnPhone": "{count, plural, =1{1 recording is safe on this phone. Omi keeps trying on its own.} other{{count} recordings are safe on this phone. Omi keeps trying on its own.}}",
-    "syncDetailsCouldNotUpload": "Couldn't upload"
+    "syncDetailsCouldNotUpload": "Couldn't upload",
+    "localAudioKeepRecent": "Last 7 days",
+    "localAudioKeepAlways": "Always",
+    "localAudioKeepRecentSubtitle": "Recent conversations play instantly. Up to 2 GB.",
+    "localAudioKeepAlwaysSubtitle": "Every recording stays on this phone."
 }

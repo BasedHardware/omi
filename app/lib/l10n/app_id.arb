@@ -1436,9 +1436,9 @@
     "privacyNotice": "Pemberitahuan Privasi",
     "recordingsMayCaptureOthers": "Rekaman dapat menangkap suara orang lain. Pastikan Anda memiliki persetujuan dari semua peserta sebelum mengaktifkan.",
     "enable": "Aktifkan",
-    "storeAudioOnPhone": "Simpan Audio di Ponsel",
+    "storeAudioOnPhone": "Keep audio on phone",
     "on": "Aktif",
-    "storeAudioDescription": "Simpan semua rekaman audio secara lokal di ponsel Anda. Saat dinonaktifkan, hanya unggahan yang gagal yang disimpan untuk menghemat ruang penyimpanan.",
+    "storeAudioDescription": "Recent conversations play instantly from your phone. Omi keeps the last 7 days, up to 2 GB, and always keeps audio that hasn't uploaded yet. Choose Always to keep everything.",
     "enableLocalStorage": "Aktifkan Penyimpanan Lokal",
     "cloudStorageEnabled": "Penyimpanan cloud diaktifkan",
     "cloudStorageDisabled": "Penyimpanan cloud dinonaktifkan",
@@ -4825,5 +4825,9 @@
     "onTheWayMovingFromOmi": "Moving audio from your Omi to this phone. Conversations fill in as it lands.",
     "uploadsNotGoingThrough": "Uploads aren't going through",
     "uploadsSafeOnPhone": "{count, plural, =1{1 recording is safe on this phone. Omi keeps trying on its own.} other{{count} recordings are safe on this phone. Omi keeps trying on its own.}}",
-    "syncDetailsCouldNotUpload": "Couldn't upload"
+    "syncDetailsCouldNotUpload": "Couldn't upload",
+    "localAudioKeepRecent": "Last 7 days",
+    "localAudioKeepAlways": "Always",
+    "localAudioKeepRecentSubtitle": "Recent conversations play instantly. Up to 2 GB.",
+    "localAudioKeepAlwaysSubtitle": "Every recording stays on this phone."
 }

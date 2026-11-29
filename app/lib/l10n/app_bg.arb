@@ -1436,9 +1436,9 @@
     "privacyNotice": "Известие за поверителност",
     "recordingsMayCaptureOthers": "Записите могат да уловят гласовете на други хора. Уверете се, че имате съгласието на всички участници преди активиране.",
     "enable": "Активиране",
-    "storeAudioOnPhone": "Съхранявай аудио на телефона",
+    "storeAudioOnPhone": "Keep audio on phone",
     "on": "Вкл",
-    "storeAudioDescription": "Съхранявайте всички аудио записи локално на телефона си. Когато е деактивирано, само неуспешните качвания се запазват, за да се спести място.",
+    "storeAudioDescription": "Recent conversations play instantly from your phone. Omi keeps the last 7 days, up to 2 GB, and always keeps audio that hasn't uploaded yet. Choose Always to keep everything.",
     "enableLocalStorage": "Активиране на локално хранилище",
     "cloudStorageEnabled": "Облачното хранилище е активирано",
     "cloudStorageDisabled": "Облачното хранилище е деактивирано",
@@ -4790,5 +4790,9 @@
     "onTheWayMovingFromOmi": "Moving audio from your Omi to this phone. Conversations fill in as it lands.",
     "uploadsNotGoingThrough": "Uploads aren't going through",
     "uploadsSafeOnPhone": "{count, plural, =1{1 recording is safe on this phone. Omi keeps trying on its own.} other{{count} recordings are safe on this phone. Omi keeps trying on its own.}}",
-    "syncDetailsCouldNotUpload": "Couldn't upload"
+    "syncDetailsCouldNotUpload": "Couldn't upload",
+    "localAudioKeepRecent": "Last 7 days",
+    "localAudioKeepAlways": "Always",
+    "localAudioKeepRecentSubtitle": "Recent conversations play instantly. Up to 2 GB.",
+    "localAudioKeepAlwaysSubtitle": "Every recording stays on this phone."
 }

@@ -119,6 +119,31 @@ that immutable input instead of running speech recognition again and changing an
 The outbox remains on failure and clears only with the durable conversation result. Flag:
 `clients_from_segments_chunks`; guard: `unit/on_device_runner_test.dart` restart test.
 
+## Synced retention policy (new installs)
+
+Confirmed audio stays on the phone after release so recent conversations play locally. Which
+retention applies (ruling David 2026-11-29):
+
+- **"Always"** (`unlimitedLocalStorageEnabled`): nothing confirmed is deleted automatically, under
+  either policy.
+- **New installs** (`localAudioRetention == recent`, set on the first launch of a not-yet-onboarded
+  install): `LocalAudioRetention` deletes confirmed audio (`synced`, `syncedAt > 0`) once its
+  recording ended more than 7 days ago and it was confirmed more than 24 hours ago. Then the oldest
+  go until retained audio fits 2 GB, and below 2 GB free the oldest go until 2.5 GB is free. A
+  PostHog payload `local_audio_retention` (`days` 1–30, `cap_mb` 256–10240) tunes it.
+- **Upgraded installs** keep the legacy Auto-Remove sweep (`autoRemoveSyncedCopiesDays` after
+  `syncedAt`), unchanged except below.
+
+Under every policy, retention never deletes:
+- custody (waiting, uploading, failed, refused, `syncedAt == 0`);
+- Transcribe Later holds;
+- on-device pending audio;
+- files the player has leased (`leasePlayback`);
+- the audio of an on-device result (`onDeviceConversation`). Its only copy is on the phone,
+  because from-segments uploads text only.
+
+Deletion still goes through `_deleteWal`. Guard: `test/unit/local_audio_retention_test.dart`.
+
 ## Local playback (reader only)
 
 The conversation player plays the phone's own recordings when they hold a whole conversation

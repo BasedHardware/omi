@@ -4710,14 +4710,14 @@ class AppLocalizationsHu extends AppLocalizations {
   String get enable => 'Engedélyezés';
 
   @override
-  String get storeAudioOnPhone => 'Hanganyag tárolása telefonon';
+  String get storeAudioOnPhone => 'Keep audio on phone';
 
   @override
   String get on => 'Be';
 
   @override
   String get storeAudioDescription =>
-      'Tartsa az összes hangfelvételt helyileg tárolva a telefonján. Letiltva csak a sikertelen feltöltések maradnak meg a tárhely megtakarítása érdekében.';
+      'Recent conversations play instantly from your phone. Omi keeps the last 7 days, up to 2 GB, and always keeps audio that hasn\'t uploaded yet. Choose Always to keep everything.';
 
   @override
   String get enableLocalStorage => 'Helyi tárolás engedélyezése';
@@ -15994,4 +15994,16 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get syncDetailsCouldNotUpload => 'Couldn\'t upload';
+
+  @override
+  String get localAudioKeepRecent => 'Last 7 days';
+
+  @override
+  String get localAudioKeepAlways => 'Always';
+
+  @override
+  String get localAudioKeepRecentSubtitle => 'Recent conversations play instantly. Up to 2 GB.';
+
+  @override
+  String get localAudioKeepAlwaysSubtitle => 'Every recording stays on this phone.';
 }

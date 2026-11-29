@@ -1437,9 +1437,9 @@
     "privacyNotice": "プライバシー通知",
     "recordingsMayCaptureOthers": "録音により他の人の声が記録される場合があります。有効にする前に、すべての参加者の同意を得てください。",
     "enable": "有効にする",
-    "storeAudioOnPhone": "スマートフォンに音声を保存",
+    "storeAudioOnPhone": "Keep audio on phone",
     "on": "オン",
-    "storeAudioDescription": "すべての音声録音を電話にローカルで保存します。無効にすると、ストレージ容量を節約するために失敗したアップロードのみが保持されます。",
+    "storeAudioDescription": "Recent conversations play instantly from your phone. Omi keeps the last 7 days, up to 2 GB, and always keeps audio that hasn't uploaded yet. Choose Always to keep everything.",
     "enableLocalStorage": "ローカルストレージを有効にする",
     "cloudStorageEnabled": "クラウドストレージが有効",
     "cloudStorageDisabled": "クラウドストレージが無効",
@@ -4790,5 +4790,9 @@
     "onTheWayMovingFromOmi": "Moving audio from your Omi to this phone. Conversations fill in as it lands.",
     "uploadsNotGoingThrough": "Uploads aren't going through",
     "uploadsSafeOnPhone": "{count, plural, =1{1 recording is safe on this phone. Omi keeps trying on its own.} other{{count} recordings are safe on this phone. Omi keeps trying on its own.}}",
-    "syncDetailsCouldNotUpload": "Couldn't upload"
+    "syncDetailsCouldNotUpload": "Couldn't upload",
+    "localAudioKeepRecent": "Last 7 days",
+    "localAudioKeepAlways": "Always",
+    "localAudioKeepRecentSubtitle": "Recent conversations play instantly. Up to 2 GB.",
+    "localAudioKeepAlwaysSubtitle": "Every recording stays on this phone."
 }

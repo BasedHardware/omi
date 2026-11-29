@@ -81,6 +81,7 @@ import 'package:omi/backend/schema/message_event.dart';
 import 'package:omi/services/experiments/client_refactor_flags.dart';
 import 'package:omi/services/wals/upload_trace.dart';
 import 'package:omi/services/wals/upload_health.dart';
+import 'package:omi/services/wals/local_audio_retention.dart';
 
 part 'capture_committed_custody.dart';
 part 'on_device_prepared_upload.dart';
@@ -422,6 +423,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   final WalCoverageTelemetryEmitter? _staleWalTelemetry;
   DateTime? _lastStaleWalReportAt;
   final Future<int?> Function()? _freeDiskBytesOverride;
+  final Future<int?> Function(Wal wal)? _walFileLengthOverride;
+  final Future<Object?> Function()? _retentionPayloadOverride;
   final Future<void> Function(Duration duration)? _sleepOverride;
   final WalBacklogTelemetry _backlogTelemetry;
   late final MobileHeldWalSignal _heldWalSignal = MobileHeldWalSignal(
@@ -543,6 +546,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     WalCoverageTelemetryEmitter? staleWalTelemetry,
     void Function(WalStopDrain)? stopDrainTelemetry,
     Future<int?> Function()? freeDiskBytes,
+    Future<int?> Function(Wal wal)? walFileLength,
+    Future<Object?> Function()? retentionPayload,
     Future<void> Function(Duration duration)? sleep,
     PendantRingCustody? custody,
     Future<DeviceConnection?> Function(String deviceId)? connectionResolver,
@@ -567,6 +572,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         _staleWalTelemetry = staleWalTelemetry,
         _stopDrainTelemetry = stopDrainTelemetry,
         _freeDiskBytesOverride = freeDiskBytes,
+        _walFileLengthOverride = walFileLength,
+        _retentionPayloadOverride = retentionPayload,
         _sleepOverride = sleep,
         _custody = custody ?? PendantRingCustody.shared,
         _connectionResolver = connectionResolver;
@@ -1797,6 +1804,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     var unknownSpaceDiagnostic = false;
     final free = await _freeDiskBytes();
     if (!_isCurrent(admittedGeneration)) return false;
+    _maybeFreeRetainedAudio(free);
     if (free == null) {
       if (failClosedOnUnknownSpace) {
         blockReason = 'disk_space_unknown';
@@ -1869,6 +1877,102 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   @override
   Future<int> applySyncedCopyRetention() => _removeExpiredSyncedCopies();
 
+  /// Files the conversation player is reading: retention leaves them until released. A user delete
+  /// or account purge still removes them (and the player falls back or stops).
+  final Map<String, int> _playbackLeases = {};
+
+  void leasePlayback(Iterable<String> walIds) {
+    for (final id in walIds) {
+      _playbackLeases.update(id, (n) => n + 1, ifAbsent: () => 1);
+    }
+  }
+
+  void releasePlayback(Iterable<String> walIds) {
+    for (final id in walIds) {
+      final n = (_playbackLeases[id] ?? 0) - 1;
+      if (n <= 0) {
+        _playbackLeases.remove(id);
+      } else {
+        _playbackLeases[id] = n;
+      }
+    }
+  }
+
+  Future<int>? _recentRetentionInFlight;
+  DateTime? _lastLowDiskRetentionAt;
+
+  /// The 7-day / 2 GB policy (new installs; [LocalAudioRetention]). One pass at a time.
+  Future<int> _applyRecentAudioRetention() => _recentRetentionInFlight ??= () async {
+        try {
+          return await _runRecentAudioRetention();
+        } finally {
+          _recentRetentionInFlight = null;
+        }
+      }();
+
+  Future<int> _runRecentAudioRetention() async {
+    final generation = _sessionGeneration;
+    Object? payload;
+    try {
+      payload = await (_retentionPayloadOverride?.call() ??
+          AnalyticsManager().getFeatureFlagPayload(LocalAudioRetention.remoteFlag).timeout(const Duration(seconds: 2)));
+    } catch (_) {
+      payload = null; // Unknown tuning keeps the compiled defaults.
+    }
+    final policy = LocalAudioRetention.fromPayload(payload);
+    if (!_isCurrent(generation)) return 0;
+    // All three durable buckets share the phone's storage, as in the legacy sweep.
+    final rows = [..._retiredWals, ..._foreignWals, ..._wals].where(LocalAudioRetention.deletable).toList();
+    if (rows.isEmpty) return 0;
+    final sizes = <Wal, int>{};
+    for (final wal in rows) {
+      sizes[wal] = await (_walFileLengthOverride ?? _walFileLength)(wal) ?? 0;
+      if (!_isCurrent(generation)) return 0;
+    }
+    final free = await _freeDiskBytes();
+    if (!_isCurrent(generation)) return 0;
+    final doomed = policy.select(
+      rows,
+      nowSeconds: _now().millisecondsSinceEpoch ~/ 1000,
+      sizeOf: (wal) => sizes[wal] ?? 0,
+      freeBytes: free,
+      protectedIds: _playbackLeases.keys.toSet(),
+    );
+    if (doomed.isEmpty) return 0;
+    var removed = 0, bytes = 0;
+    for (final wal in doomed) {
+      if (!_isCurrent(generation)) break;
+      // Re-check at delete time: a row can change while sizes were read.
+      if (!LocalAudioRetention.deletable(wal) || _playbackLeases.containsKey(wal.id)) continue;
+      if (await _deleteWal(wal, generation: generation)) {
+        removed++;
+        bytes += sizes[wal] ?? 0;
+      }
+    }
+    if (removed == 0) return 0;
+    await _saveWalsToFile(generation);
+    _notifyUpdated(generation);
+    DebugLogManager.logEvent('wal_synced_copy_autoremove', {
+      'policy': 'recent_audio',
+      'days': policy.days,
+      'cap_bytes': policy.capBytes,
+      'removed': removed,
+      'removed_bytes': bytes,
+    });
+    return removed;
+  }
+
+  /// Low disk under the 7-day policy frees retained audio at once rather than at the next sweep.
+  void _maybeFreeRetainedAudio(int? freeBytes) {
+    if (freeBytes == null || freeBytes >= LocalAudioRetention.defaultLowDiskFloorBytes) return;
+    if (!SharedPreferencesUtil().localAudioRecentPolicy) return;
+    final last = _lastLowDiskRetentionAt;
+    final now = _now();
+    if (last != null && now.difference(last) < const Duration(minutes: 10)) return;
+    _lastLowDiskRetentionAt = now;
+    unawaited(_applyRecentAudioRetention().catchError((Object _) => 0));
+  }
+
   @override
   Future<int> purgeAccountWals(String uid) => _purgeAccountWals(uid);
   @override
@@ -1876,6 +1980,9 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
 
   Future<int> _removeExpiredSyncedCopies() async {
     final prefs = SharedPreferencesUtil();
+    // "Always" keeps every recording on the phone under either policy.
+    if (prefs.unlimitedLocalStorageEnabled) return 0;
+    if (prefs.localAudioRetention == SharedPreferencesUtil.localAudioRecent) return _applyRecentAudioRetention();
     if (!prefs.autoRemoveSyncedCopies) return 0;
     final generation = _sessionGeneration;
     final cutoff = _now().millisecondsSinceEpoch ~/ 1000 - prefs.autoRemoveSyncedCopiesDays * Duration.secondsPerDay;
@@ -1889,7 +1996,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
               wal.storage == WalStorage.disk &&
               wal.status == WalStatus.synced &&
               wal.syncedAt > 0 &&
-              wal.syncedAt <= cutoff,
+              wal.syncedAt <= cutoff &&
+              // An on-device result's audio is its only copy: the server holds text, not audio.
+              wal.onDeviceConversation == null &&
+              !_playbackLeases.containsKey(wal.id),
         )
         .toList();
     if (expired.isEmpty) return 0;

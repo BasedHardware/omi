@@ -8901,10 +8901,10 @@ abstract class AppLocalizations {
   /// **'Enable'**
   String get enable;
 
-  /// Settings label for storing audio locally on phone
+  /// Offline Sync storage settings row title and page title: how long recordings stay on this phone. Its value reads 'Last 7 days', 'Always' or 'Off'.
   ///
   /// In en, this message translates to:
-  /// **'Store Audio on Phone'**
+  /// **'Keep audio on phone'**
   String get storeAudioOnPhone;
 
   /// Toggle state label when enabled
@@ -8913,10 +8913,10 @@ abstract class AppLocalizations {
   /// **'On'**
   String get on;
 
-  /// storeAudioDescription label
+  /// Footer under the two 'Keep audio on phone' choices, explaining what each keeps.
   ///
   /// In en, this message translates to:
-  /// **'Keep all audio recordings stored locally on your phone. When disabled, only failed uploads are kept to save storage space.'**
+  /// **'Recent conversations play instantly from your phone. Omi keeps the last 7 days, up to 2 GB, and always keeps audio that hasn\'t uploaded yet. Choose Always to keep everything.'**
   String get storeAudioDescription;
 
   /// enableLocalStorage label
@@ -27932,6 +27932,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Couldn\'t upload'**
   String get syncDetailsCouldNotUpload;
+
+  /// 'Keep audio on phone' choice and row value: keep the last 7 days of recordings on this phone (up to 2 GB).
+  ///
+  /// In en, this message translates to:
+  /// **'Last 7 days'**
+  String get localAudioKeepRecent;
+
+  /// 'Keep audio on phone' choice and row value: keep every recording on this phone.
+  ///
+  /// In en, this message translates to:
+  /// **'Always'**
+  String get localAudioKeepAlways;
+
+  /// Subtitle under the 'Last 7 days' choice for keeping audio on the phone.
+  ///
+  /// In en, this message translates to:
+  /// **'Recent conversations play instantly. Up to 2 GB.'**
+  String get localAudioKeepRecentSubtitle;
+
+  /// Subtitle under the 'Always' choice for keeping audio on the phone.
+  ///
+  /// In en, this message translates to:
+  /// **'Every recording stays on this phone.'**
+  String get localAudioKeepAlwaysSubtitle;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {
