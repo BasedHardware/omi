@@ -4318,9 +4318,6 @@ environments:
             EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED:
               value: 'true'
               category: ops_kill
-            EPISODE_COMPOSE_TRANSCRIPT_WAIT_SECONDS:
-              value: '1200'
-              category: config
             FIRST_SUMMARY_DEADLINE_SECONDS:
               value: '60'
               category: config
