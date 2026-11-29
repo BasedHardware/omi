@@ -71,7 +71,6 @@ T = TypeVar("T")
 # Static task vocabulary: never derive metric labels from arguments or task IDs.
 _TASKS = frozenset(
     {
-        'record_episode_finalized',
         'record_moment',
         'attach_conversation',
         'process_conversation',
@@ -446,21 +445,21 @@ _lifecycle_pools: dict[str, MonitoredThreadPoolExecutor] = {}
 _lifecycle_pools_lock = threading.Lock()
 
 
-def lifecycle_executor(uid: str, *, episode: bool = False) -> MonitoredThreadPoolExecutor:
-    """Isolate episode bookkeeping first; backpressure admitted postprocessing.
+def lifecycle_executor(uid: str) -> MonitoredThreadPoolExecutor:
+    """Backpressure admitted postprocessing.
 
     The legacy pool remains unchanged for shadow and off users. Async callers
     await capacity on these pools; sync submission fails explicitly on saturation.
     """
     if not serving_for(LIFECYCLE_V2_MODE_ENV, uid):
         return postprocess_executor
-    name = 'episode' if episode else 'postprocess_v2'
+    name = 'postprocess_v2'
     with _lifecycle_pools_lock:
         if name not in _lifecycle_pools:
             pool = MonitoredThreadPoolExecutor(
                 name,
-                max_workers=2 if episode else 24,
-                max_queue_size=8 if episode else 96,
+                max_workers=24,
+                max_queue_size=96,
                 wait_on_saturation=True,
                 thread_name_prefix=name,
             )

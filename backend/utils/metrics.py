@@ -578,8 +578,6 @@ JEV_DECISION_LABELS = {
             'capture_same_scene',
             'capture_resummary',
             'conversation_smart_merge',
-            'episode_boundary',
-            'episode_boundary_f',
         }
     ),
     'outcome': frozenset(

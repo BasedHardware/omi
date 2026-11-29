@@ -1529,9 +1529,6 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
         'omi_notes_agent_estimated_cost_usd_sum',
         'omi_notes_agent_tokens_total',
         'omi_notes_agent_transport_skips_total',
-        'omi_episode_moment_cost_usd_total',
-        'omi_episode_moment_tokens_total',
-        'omi_episode_moment_updates_total',
     ):
         assert kept(name), name
     for component in ('sync', 'summary_delivery', 'storage'):
