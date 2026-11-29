@@ -194,6 +194,9 @@ def test_evidence_uses_control_sha_and_exact_candidate_not_deploy_for_evidence()
     doc = yaml.safe_load((ROOT / '.github/workflows/gcp_backend_listen_helm.yml').read_text())
     steps = {s['name']: s for s in doc['jobs']['helm-upgrade']['steps']}
     assert steps['Checkout trusted overlay evidence controls']['with']['ref'] == '${{ github.workflow_sha }}'
+    scripts_tree = subprocess.check_output(['git', 'rev-parse', 'HEAD:.github/scripts'], cwd=ROOT, text=True).strip()
+    guard = steps['Verify staged evidence scripts before Python']['run']
+    assert f'reviewed_scripts_tree={scripts_tree}' in guard.splitlines()
     assert "inputs.expected_sha" in steps['Checkout']['with']['ref']
     assert 'LISTEN_PRIVATE_VALUES_YAML' not in steps['Reconstruct evidence runtime before credentials'].get('env', {})
     receipt = steps['Produce private-overlay effect receipt without mutation']
