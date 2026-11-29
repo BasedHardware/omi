@@ -624,7 +624,7 @@ async def test_overlapping_turns_at_the_cap_keep_one_owner_across_passes(strict,
     assert seen[0]['a'] != seen[0]['b'] == seen[0]['c']
 
 
-def main_capped(lines, sections, committed=(), *, size_cap=False):
+def main_capped(lines, sections, committed=(), *, size_cap=False, gate=None):
     # planner._capped before this change (main b301dc3): cut at the section nearest the middle.
     from utils.conversations.v3.planner import CAP
 

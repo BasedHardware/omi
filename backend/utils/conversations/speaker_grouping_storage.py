@@ -10,6 +10,8 @@ Compact batch timing provenance is deduplicated by unit and bounded per conversa
 import json
 import logging
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 from models.transcript_segment import GROUPING_INTERNAL_FIELDS, strip_grouping_internal_fields
@@ -28,7 +30,30 @@ MAX_TIMING_TOTAL_ENCODED_BYTES = 384 * 1024
 PREDICTION_TTL_SECONDS = 30 * 24 * 60 * 60
 
 
+class EvidenceCapacity(ValueError):
+    """The evidence exceeds a sidecar bound: the transcript stores without it."""
+
+
+class ProbeFailure(RuntimeError):
+    """A size probe hit a failure other than capacity; its measure would be of a different copy."""
+
+
+_QUIET: ContextVar[bool] = ContextVar('speaker_grouping_quiet', default=False)
+
+
+@contextmanager
+def quiet():
+    """The writer's behaviour without fallback telemetry: a size check of a row written (and reported) later."""
+    token = _QUIET.set(True)
+    try:
+        yield
+    finally:
+        _QUIET.reset(token)
+
+
 def _unavailable(outcome: str) -> None:
+    if _QUIET.get():
+        return
     try:
         record_fallback(
             component='other',
@@ -65,7 +90,7 @@ def _timing_record(record: dict[str, Any]) -> dict[str, Any] | None:
     return result if len(json.dumps(result).encode()) <= MAX_TIMING_BYTES else None
 
 
-def _protect_timing_markers(pending, uid: str) -> None:
+def _protect_timing_markers(pending, uid: str, *, probe: bool = False) -> None:
     # Re-scoping hides the original unit/label, so bind each unit's stamp to its
     # segment ids inside the encrypted sidecar, not to mutable public scopes.
     units: dict[str, Any] = {}
@@ -77,10 +102,10 @@ def _protect_timing_markers(pending, uid: str) -> None:
                     continue
                 plaintext = encryption.decrypt(existing, uid)
                 if plaintext == existing:
-                    continue
+                    raise ValueError('authentication')
                 record = json.loads(plaintext)
                 if record.get('id') != segment.get('id'):
-                    continue
+                    raise ValueError('binding')
                 if 'timing_unit' in record:
                     # Opaque rewrites retain the same authenticated membership.
                     marker = _timing_unit(record)
@@ -93,7 +118,7 @@ def _protect_timing_markers(pending, uid: str) -> None:
                                 budget += size
                     continue
             if record.get('id') != segment.get('id'):
-                continue
+                raise ValueError('binding')
             compact = _timing_record(record)
             if compact is None or not isinstance(segment.get('id'), str):
                 continue
@@ -123,7 +148,9 @@ def _protect_timing_markers(pending, uid: str) -> None:
                 continue  # Drop the unit, including earlier members, on conflicting custody or overflow.
             marker['segments'][segment['id']] = {'id': provider['id'], 'provider': provider['provider']}
             budget += size
-        except Exception:
+        except Exception as error:
+            if probe:
+                raise ProbeFailure('timing') from error
             continue  # Transcript survives; unauthenticated provenance cannot choose a store.
     total = 0
     decoded_bytes = 0
@@ -136,6 +163,8 @@ def _protect_timing_markers(pending, uid: str) -> None:
             if size > MAX_BYTES or decoded_bytes + size > MAX_TIMING_TOTAL_BYTES:
                 continue
             encrypted: Any = encryption.encrypt(payload, uid)
+            if probe and (not isinstance(encrypted, str) or encrypted == payload):
+                raise ValueError('encryption')
             if (
                 isinstance(encrypted, str)
                 and encrypted != payload
@@ -145,7 +174,9 @@ def _protect_timing_markers(pending, uid: str) -> None:
                 segment[FIELD] = encrypted
                 total += len(encrypted)
                 decoded_bytes += size
-        except Exception:
+        except Exception as error:
+            if probe:
+                raise ProbeFailure('timing') from error
             continue
 
 
@@ -166,14 +197,15 @@ def _timing_unit(record: dict[str, Any]) -> dict[str, Any] | None:
     return marker
 
 
-def protect_segments(segments: list[Any], uid: str, *, probe: bool = False) -> None:
+def protect_segments(segments: list[Any], uid: str, *, probe: bool = False, now: float | None = None) -> None:
     """Remove plaintext first; any optional encryption failure drops the evidence.
 
     ``probe=True`` is for size probes that encode a copy and never store it: no fallback telemetry, and
-    any failure other than capacity raises instead of measuring a smaller evidence-dropped copy.
+    any failure other than capacity, in the sidecar or the timing fallback, raises ``ProbeFailure``
+    instead of measuring a smaller evidence-dropped copy. ``now`` fixes the shadow expiry.
     """
     pending: list[tuple[dict[str, Any], dict[str, Any] | None, Any]] = []
-    now = time.time()
+    now = time.time() if now is None else now
     for segment in segments:
         if not isinstance(segment, dict):
             continue
@@ -188,16 +220,16 @@ def protect_segments(segments: list[Any], uid: str, *, probe: bool = False) -> N
             pending.append((segment, None, existing))
     try:
         if len(pending) > MAX_SEGMENTS:
-            raise ValueError('capacity')
+            raise EvidenceCapacity('capacity')
         serialized = [
             (segment, json.dumps(record) if record else None, existing) for segment, record, existing in pending
         ]
         if sum(len((payload or '').encode()) for _, payload, _ in serialized) > MAX_BYTES:
-            raise ValueError('capacity')
+            raise EvidenceCapacity('capacity')
         for segment, payload, existing in serialized:
             if payload is None:
                 if not isinstance(existing, str) or len(existing) > MAX_ENCODED_BYTES:
-                    raise ValueError('capacity')
+                    raise EvidenceCapacity('capacity')
                 plaintext = encryption.decrypt(existing, uid)
                 if plaintext == existing or json.loads(plaintext).get('id') != segment.get('id'):
                     raise ValueError('authentication')
@@ -205,21 +237,20 @@ def protect_segments(segments: list[Any], uid: str, *, probe: bool = False) -> N
             (segment, encryption.encrypt(payload, uid) if payload else existing)
             for segment, payload, existing in serialized
         ]
-        if (
-            any(not isinstance(value, str) for _, value in encrypted)
-            or sum(len(value) for _, value in encrypted) > MAX_ENCODED_BYTES
-        ):
-            raise ValueError('capacity')
+        if any(not isinstance(value, str) for _, value in encrypted):
+            raise ValueError('encryption')
+        if sum(len(value) for _, value in encrypted) > MAX_ENCODED_BYTES:
+            raise EvidenceCapacity('capacity')
         if any(value == payload for (_, payload, _), (_, value) in zip(serialized, encrypted) if payload):
             raise ValueError('encryption')
         for segment, value in encrypted:
             segment[FIELD] = value
     except Exception as error:
-        if probe and error.args != ('capacity',):
-            raise
+        if probe and not isinstance(error, EvidenceCapacity):
+            raise ProbeFailure('sidecar') from error
         if not probe:
             _unavailable('evidence_dropped')
-        _protect_timing_markers(pending, uid)
+        _protect_timing_markers(pending, uid, probe=probe)
 
 
 def reveal_segments(segments: list[Any], uid: str, *, report_rejection: bool = True) -> bool:

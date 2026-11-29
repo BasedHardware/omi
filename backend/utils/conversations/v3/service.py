@@ -737,6 +737,37 @@ async def _after_projection(
                 await _maybe_publish_live_title(uid, key, token, row)
 
 
+# A row the real-size gate widened is written only below these (Firestore: 1,048,487-byte property,
+# 1 MiB document), leaving room for later custody appends and retained fields.
+GATE_FIELD_LIMIT = 768 * 1024
+GATE_DOCUMENT_LIMIT = 900 * 1024
+
+
+def _gate_overflow(uid, windows, recordings, existing):
+    """Stretch keys of gate-widened windows whose fresh or unlocked row would not store under the limits.
+
+    Sizes the row about to be written (after ownership routing) with the commit's own codec. Locked rows
+    keep main's behaviour. Any failure to build or size counts as an overflow: the estimate's cuts are
+    then written.
+    """
+    failed = set()
+    for window in windows:
+        keys = window.get(planner.SIZE_GATE_FIELD)
+        if not keys or keys <= failed:
+            continue
+        prior = existing.get(window.get('existing_id'))
+        if prior is not None and not planner.is_unlocked(prior):
+            continue
+        try:
+            row = planner.build(uid, window, recordings, prior, allocated={})
+            field, document = store.stored_size(uid, row, prior)
+        except Exception:
+            field = document = GATE_DOCUMENT_LIMIT + 1
+        if field > GATE_FIELD_LIMIT or document > GATE_DOCUMENT_LIMIT:
+            failed |= keys
+    return frozenset(failed)
+
+
 async def _plan_projection(
     uid,
     groups,
@@ -768,32 +799,45 @@ async def _plan_projection(
     # One ownership index per plan (adoption can add rows before a replan), shared by the
     # two-hour cap and both projections below.
     ownership = planner.Ownership(immutable, recordings)
-    proposed = planner.windows(
-        groups,
-        outlines,
-        cohesion=cohesion,
-        silence_gap=silence_gap,
-        defer_topic_lock=custom_timing,
-        ownership=ownership,
-    )
-    merge = refinement.candidate(proposed, immutable, recordings) if refine_locked else None
-    if merge and await run_blocking(db_executor, store.merge_donors_have_tasks, uid, merge[1]['_v3_absorbed']):
-        merge = None
-    reserved = set()
-    candidates = proposed
-    if merge is not None:
-        index, merged = merge
-        reserved = {merged['id'], *merged['_v3_absorbed']}
-        candidates = proposed[:index] + proposed[index + 1 :]
-    windows = planner.preserve_finished_windows(
-        candidates, immutable, recordings, protect_provisional=custom_timing, ownership=ownership
-    )
-    if reserved.intersection(window.get('existing_id') for window in windows):
-        merge = None
-        reserved.clear()
-        windows = planner.preserve_finished_windows(
-            proposed, immutable, recordings, protect_provisional=custom_timing, ownership=ownership
+    # The real-size gate's probes, shared by a re-plan. A stretch whose gate-widened row would not store
+    # is planned again with exactly the estimate's cuts before anything is built or written.
+    gate_memo, ungated = {}, frozenset()
+    while True:
+        proposed = await run_blocking(
+            db_executor,
+            planner.windows,
+            groups,
+            outlines,
+            cohesion=cohesion,
+            silence_gap=silence_gap,
+            defer_topic_lock=custom_timing,
+            ownership=ownership,
+            gate_memo=gate_memo,
+            ungated=ungated,
         )
+        merge = refinement.candidate(proposed, immutable, recordings) if refine_locked else None
+        if merge and await run_blocking(db_executor, store.merge_donors_have_tasks, uid, merge[1]['_v3_absorbed']):
+            merge = None
+        reserved = set()
+        candidates = proposed
+        if merge is not None:
+            index, merged = merge
+            reserved = {merged['id'], *merged['_v3_absorbed']}
+            candidates = proposed[:index] + proposed[index + 1 :]
+        windows = planner.preserve_finished_windows(
+            candidates, immutable, recordings, protect_provisional=custom_timing, ownership=ownership
+        )
+        if reserved.intersection(window.get('existing_id') for window in windows):
+            merge = None
+            reserved.clear()
+            windows = planner.preserve_finished_windows(
+                proposed, immutable, recordings, protect_provisional=custom_timing, ownership=ownership
+            )
+        overflow = await run_blocking(db_executor, _gate_overflow, uid, windows, recordings, immutable)
+        if not overflow - ungated:
+            break
+        logger.info('event=v3_transcript_size_gate_fallback stretches=%d', len(overflow - ungated))
+        ungated |= overflow
     # A retained finished conversation owns its id by claim evidence; a fresh window that sorts
     # before it (late speech overlapping its start) must not time-match the same id. Two planned
     # rows with one id each re-add the source's held claims, doubling them every pass until the
