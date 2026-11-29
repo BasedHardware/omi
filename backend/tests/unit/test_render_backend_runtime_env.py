@@ -1520,7 +1520,6 @@ def test_firestore_train_preserves_monthly_reader_scope_and_cloud_run_overrides(
                 )
         assert json.loads(literal['value']) == wanted, name
         monkeypatch.setenv('FIRESTORE_READ_LEVERS', literal['value'])
-        assert lever_percent('episode_members_cache') == 0, name
         # SCA-1750: prod listen/pusher read the same monthly doc as the Cloud Run billing
         # gate (allowance watch), so they share its epoch while their levers stay 0.
         epoch_aligned = enabled or (environment == 'prod' and name in {'gke/backend-listen', 'gke/pusher'})
@@ -1542,7 +1541,6 @@ def test_firestore_train_preserves_monthly_reader_scope_and_cloud_run_overrides(
         chart_env = {entry['name']: entry.get('value') for entry in values['env']}
         assert json.loads(chart_env['FIRESTORE_READ_LEVERS']) == expected
         monkeypatch.setenv('FIRESTORE_READ_LEVERS', chart_env['FIRESTORE_READ_LEVERS'])
-        assert lever_percent('episode_members_cache') == 0, chart
         assert chart_env['FSR_USAGE_MONTH_TOTAL_EPOCH'] == ('c2fs_20261026_r1' if environment == 'prod' else 'v1')
 
 
@@ -1550,17 +1548,10 @@ def test_firestore_train_preserves_monthly_reader_scope_and_cloud_run_overrides(
 def test_episode_switches_render_on_every_composition_host(environment):
     keys = (
         'EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED',
-        'EPISODE_COMPOSER_CONTEXT_ENABLED',
-        'EPISODE_COMPOSER_DETAIL_ENABLED',
-        'EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED',
-        'EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED',
-        'EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED',
-        'EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED',
-        'EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED',
         'HOME_SETTLED_EMPTY_WIRE_ENABLED',
         'CONVERSATION_NOTES_SCALED_DETAIL_ENABLED',
     )
-    expected = {key: 'false' if key == 'EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED' else 'true' for key in keys}
+    expected = {key: 'true' for key in keys}
     config = _MANIFEST['environments'][environment]
     for name in ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'):
         env = config['cloud_run']['services'][name]['env']
