@@ -1,18 +1,18 @@
-"""Late speech into a locked row: only when the grown row could not be stored at all does new speech move.
+"""Late speech into a locked row: only when the grown row could not be stored intact does new speech move.
 
 A locked row owns late lines through its claims, containment or an owner End's reach, and main appends them.
-That append is kept for every row Firestore can store. Only when the grown row, encoded with the commit codec
-and with the stamps the commit adds, would pass Firestore's hard limits (``size_check.HARD_FIELD_LIMIT``,
-``size_check.HARD_DOCUMENT_LIMIT``) does the locked row keep exactly what it published (its transcript and
-claims), and the genuinely new speech go to continuation rows. "New" is decided by the same append dedupe the
+That append is kept for every row that stores intact. Only when the grown row, as the commit writes it (codec
+and stamps, ``size_check.prepare``), would pass Firestore's hard limits or lose a speaker placement it carries
+(the storage's per-unit, total or unit-count caps) does the locked row keep exactly what it published (its
+transcript and claims), and the genuinely new speech go to continuation rows. A frozen prior (a published row
+whose rebuild would pass a hard limit) is left unwritten the same way. "New" is decided by the same append dedupe the
 row's own build uses (``planner.present_in``: ids, revised ids and overlapping equivalent text). Continuations
-are cut by main's estimate budget, so each one stores, and carry no title or sections of their own. A probe that
-fails leaves main's normal path.
+are cut by main's estimate budget and the evidence budget, so each one stores intact, and carry no title or
+sections of their own. A probe whose encode fails leaves main's normal path.
 """
 
 import logging
 
-from utils.conversations import speaker_grouping_storage
 from utils.conversations.v3 import planner, size_check
 
 logger = logging.getLogger(__name__)
@@ -37,23 +37,24 @@ def split(window, prior):
 
 
 def overflows(uid, row, prior):
-    """Whether the grown locked ``row`` would pass Firestore's hard limits as the commit writes it.
-
-    A failed probe is not an overflow: the row takes main's normal path.
-    """
-    try:
-        with speaker_grouping_storage.quiet():
-            _, field, document = size_check.sizes(uid, row, prior)
-    except Exception:
+    """Whether the grown locked ``row`` would pass Firestore's hard limits or lose speaker evidence as the commit
+    writes it (a degraded encode is retried once). A failed encode is not an overflow: main's normal path."""
+    encoded, field, document, kept = size_check.prepare(uid, row, prior, quiet=True)
+    if encoded is None or (kept and size_check.storable(field, document)):
         return False
-    if size_check.storable(field, document):
-        return False
-    logger.info('event=v3_locked_late_append outcome=continuation field_bytes=%d doc_bytes=%d', field, document)
+    logger.info(
+        'event=v3_locked_late_append outcome=continuation field_bytes=%d doc_bytes=%d evidence_kept=%s',
+        field,
+        document,
+        kept,
+    )
     return True
 
 
 def continuations(window, late):
-    """Finished windows of only the new lines, cut by main's estimate budget, with no title of their own."""
+    """Finished windows of only the new lines, cut by main's estimate and the evidence budget, untitled."""
+    if not late:
+        return []
     parts = planner._capped(  # pyright: ignore[reportPrivateUsage]
         late, size_cap=True, budget=planner.MAIN_TRANSCRIPT_BUDGET
     )

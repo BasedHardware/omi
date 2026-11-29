@@ -1,21 +1,33 @@
-"""Every planned v3 row is sized with the commit codec before it is written, and written as exactly those bytes.
+"""Every planned v3 row is validated as it will be stored before it is written, and written as exactly those bytes.
 
 The planner cuts on an estimate (``planner.TRANSCRIPT_BUDGET``) that over-counts ordinary speech several times,
-plus a speaker-evidence budget. Near-incompressible text can still store larger than the estimate implies, so
-``_plan_projection`` checks every row it built: a stretch with a planned (not locked) row over ``FIELD_LIMIT`` or
-``DOCUMENT_LIMIT``, or one that fails to encode, is planned again with ``planner.MAIN_TRANSCRIPT_BUDGET``. That
-fallback never shrinks a published row: a stored row spanning one of its cuts is planned as locked at its stored
-extent (``pinned``, main's locked-run rule), and the cut lands after it. Every row that fits Firestore's hard
-limits (``HARD_FIELD_LIMIT``, ``HARD_DOCUMENT_LIMIT``, with the stamp the commit adds) carries its final encoding
-(``CHECKED_ENCODING``), and ``commit_projection`` writes exactly those bytes on every attempt.
+plus a speaker-evidence budget. ``_plan_projection`` then validates every row it built on the exact bytes the
+commit would write (``prepare``): the commit codec, the settle stamp the commit adds, Firestore's hard limits
+(``HARD_FIELD_LIMIT``, ``HARD_DOCUMENT_LIMIT``) and every line's reader-visible speaker placement, decoded and
+revealed from those bytes. A degraded encoding (an unexpected sidecar failure) is retried once and never cached.
+
+- A planned (not locked) row past the soft limits (``FIELD_LIMIT``, ``DOCUMENT_LIMIT``), losing evidence, or
+  failing to encode: its stretch is planned again with ``planner.MAIN_TRANSCRIPT_BUDGET``. That fallback never
+  shrinks a published row: a stored row spanning one of its cuts is planned as locked at its stored extent
+  (``pinned``, main's locked-run rule).
+- A row with a stored prior still past a hard limit after that: the prior is frozen, kept exactly as stored with
+  its claims, and its new lines go to bounded successor rows (``frozen``, v3/locked_append).
+- Only a row whose bytes pass carries them (``CHECKED_ENCODING``); ``commit_projection`` writes exactly those
+  bytes, and refuses any staged write past the hard limits before it is sent (``guard_staged``).
 """
 
 import logging
-
+from copy import deepcopy
 from datetime import datetime, timezone
 
-from database.conversations_v3_row_codec import CHECKED_ENCODING, encode_row
-from utils.conversations import terminal_settled
+from database import conversations
+from database.conversations_v3_row_codec import (
+    CHECKED_ENCODING,
+    HARD_DOCUMENT_LIMIT,
+    HARD_FIELD_LIMIT,
+    encode_row,
+)
+from utils.conversations import speaker_grouping_storage, terminal_settled
 from utils.conversations.v3 import planner
 from utils.firestore_document_size import estimate_firestore_document_bytes
 
@@ -24,11 +36,9 @@ logger = logging.getLogger(__name__)
 # A planned row past these is planned again with main's budget (headroom for later late speech).
 FIELD_LIMIT = 768 * 1024
 DOCUMENT_LIMIT = 900 * 1024
-# Firestore's hard limits: a 1,048,487-byte property and a 1 MiB document.
-HARD_FIELD_LIMIT = 1_048_487
-HARD_DOCUMENT_LIMIT = 1024 * 1024
-# Planning passes per reconcile: published-row locks and fallback stretches only grow, so this bounds both.
-ATTEMPTS = 4
+__all__ = ['HARD_DOCUMENT_LIMIT', 'HARD_FIELD_LIMIT']
+# Planning passes per reconcile: published-row locks, fallback stretches and frozen rows only grow.
+ATTEMPTS = 5
 
 
 def sizes(uid, row, prior):
@@ -48,31 +58,81 @@ def storable(field, document):
     return 0 <= field <= HARD_FIELD_LIMIT and 0 <= document <= HARD_DOCUMENT_LIMIT
 
 
+def _placement(segment):
+    speaker = segment.get('provider_speaker') if isinstance(segment, dict) else None
+    if not isinstance(speaker, dict):
+        return None
+    return tuple(speaker.get(field) for field in ('provider', 'scope', 'id', 'timing_store'))
+
+
+def evidence_kept(uid, row, encoded):
+    """Whether the encoded bytes read back, line for line, every speaker placement the built row carries."""
+    expected = [_placement(segment) for segment in row.get('transcript_segments') or []]
+    if not any(expected):
+        return True
+    try:
+        stored = deepcopy(
+            conversations.decode_transcript_segments_blob(
+                uid, encoded.get('transcript_segments'), bool(encoded.get('transcript_segments_compressed'))
+            )
+        )
+        if not speaker_grouping_storage.reveal_segments(stored, uid, report_rejection=False):
+            return False
+    except Exception:
+        return False
+    return len(stored) == len(expected) and all(
+        want is None or want == _placement(got) for want, got in zip(expected, stored)
+    )
+
+
+def prepare(uid, row, prior, *, quiet=False):
+    """(encoded, field bytes, document bytes, evidence kept) of ``row``; a degraded encode is retried once.
+
+    ``encoded`` is None when the codec fails. The caller caches ``encoded`` only when it is storable and kept.
+    """
+    result = None, -1, -1, False
+    for _ in range(2):
+        try:
+            if quiet:
+                with speaker_grouping_storage.quiet():
+                    encoded, field, document = sizes(uid, row, prior)
+            else:
+                encoded, field, document = sizes(uid, row, prior)
+        except Exception:
+            return None, -1, -1, False
+        result = encoded, field, document, evidence_kept(uid, row, encoded)
+        if result[3]:
+            return result
+    return result
+
+
 def check(uid, rows, existing):
-    """Stretch keys to plan again with main's budget: those with a planned row (not a locked one, which keeps
-    main's append) past the soft limits or failing to encode. Every row within the hard limits gets its encoding."""
-    over = set()
+    """(stretch keys to plan again with main's budget, ids of stored priors whose rows still pass a hard limit).
+
+    Every row whose exact bytes are storable and keep every speaker placement carries them.
+    """
+    over, hard = set(), set()
     for row in rows:
         row.pop(CHECKED_ENCODING, None)
         if row.get('deleted'):
             continue
         prior = existing.get(row['id'])
-        try:
-            encoded, field, document = sizes(uid, row, prior)
-        except Exception:
-            encoded, field, document = None, -1, -1
-        if encoded is not None and storable(field, document):
+        encoded, field, document, kept = prepare(uid, row, prior)
+        if encoded is not None and kept and storable(field, document):
             row[CHECKED_ENCODING] = encoded
         locked = prior is not None and not planner.is_unlocked(prior)
-        if not locked and (encoded is None or not fits(field, document)):
+        if not locked and (encoded is None or not kept or not fits(field, document)):
             logger.info(
-                'event=v3_transcript_size_check outcome=fallback field_bytes=%d doc_bytes=%d',
+                'event=v3_transcript_size_check outcome=fallback field_bytes=%d doc_bytes=%d evidence_kept=%s',
                 max(field, 0),
                 max(document, 0),
+                kept,
             )
             if row.get(planner.STRETCH_FIELD) is not None:
                 over.add(row[planner.STRETCH_FIELD])
-    return over
+        if prior is not None and encoded is not None and not storable(field, document):
+            hard.add(prior['id'])
+    return over, hard
 
 
 def protected_cuts(groups, cuts, fallback):

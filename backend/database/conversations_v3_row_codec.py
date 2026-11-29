@@ -35,3 +35,26 @@ def encode_row(uid, row, prior=None, *, allow_offload=True):
                 )
             )
     return home_visibility_index.stamp(encoded)
+
+
+# Firestore's hard limits: a 1,048,487-byte property and a 1 MiB document.
+HARD_FIELD_LIMIT = 1_048_487
+HARD_DOCUMENT_LIMIT = 1024 * 1024
+
+
+def staged_sizes(data, path):
+    """(largest property bytes, document bytes) of a payload exactly as a transaction stages it."""
+    from utils.firestore_document_size import estimate_firestore_document_bytes as size
+
+    largest = max((size({key: value}, None) for key, value in data.items()), default=0)
+    return largest, size(data, path)
+
+
+def guard_staged(data, path):
+    """Refuse, before it is sent, a staged write Firestore would reject for size, the same way Firestore does."""
+    from google.api_core.exceptions import InvalidArgument
+
+    field, document = staged_sizes(data, path)
+    if field > HARD_FIELD_LIMIT or document > HARD_DOCUMENT_LIMIT:
+        # The message Firestore uses, so the caller parks exactly as on a real rejection (store.size_error).
+        raise InvalidArgument(f'Document {path} exceeds the maximum allowed size ({field} B field, {document} B)')

@@ -1211,7 +1211,7 @@ async def test_sibling_that_inherits_a_large_prior_stores(monkeypatch, caplog):
     large overview. The size check sees that final row and plans the stretch with main's budget."""
     monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
     size_check = scaled(monkeypatch)
-    source = recording(segments=dinner_segments(lines=105, minutes=60))
+    source = recording(segments=dinner_segments(lines=105, minutes=60), claims=[])
     groups = outline.stretches([source], NOW + timedelta(hours=2))
     lines = groups[0]['lines']
     topics = [[entry(), entry(31, resumes_previous=True), entry(61, title='Another subject')]]
@@ -1277,6 +1277,82 @@ async def test_recordings_that_reuse_segment_ids_never_share_a_row(monkeypatch):
         True
     }
     assert sum(value[1:3] == ('final:batch:unit-b', 2) for value in found.values()) == 32
+
+
+def entropy_text(rng, words):
+    return ' '.join(base64.b64encode(rng.randbytes(15)).decode() for _ in range(words))
+
+
+@pytest.mark.asyncio
+async def test_evidence_only_sidecars_keep_falls_back_to_main_cuts(monkeypatch, caplog):
+    """Round-8 review: two sources whose per-line evidence has no timing stamps (only per-segment sidecars keep it,
+    up to MAX_SEGMENTS per row). A longer row would lose it; validation on the final bytes falls back to main's cuts,
+    and every line keeps its placement (470/470 at full scale, 48/48 here)."""
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
+    scaled(monkeypatch)
+    rng = random.Random(470)
+
+    def source(cid, at, label):
+        segments = provenance_segments(24, 'unused', label)
+        for segment in segments:
+            segment['text'] = entropy_text(rng, 61)
+            segment['id'] = f'{cid}-{segment["id"]}'
+            segment['provider_speaker'] = {'provider': 'soniox', 'id': label}  # no unit, no timing store
+        return recording(cid, at=at, segments=segments)
+
+    first, second = source('a', NOW, 1), source('b', NOW + timedelta(seconds=490), 2)
+    groups = outline.stretches([first, second], NOW + timedelta(hours=2))
+    assert len(groups) == 1 and len(groups[0]['lines']) == 48
+    with caplog.at_level('INFO'):
+        rows = await plan_rows(monkeypatch, groups, {'a': first, 'b': second})
+    main = await main_rows(monkeypatch, groups, {'a': first, 'b': second})
+    assert 'evidence_kept=False' in caplog.text
+    assert row_ids(rows) == row_ids(main)
+    found = placements(rows)
+    assert len(found) == 48 and all(value[0] == 'soniox' for value in found.values())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('failures', [1, 99])
+async def test_sidecar_failure_during_the_check_is_never_cached(monkeypatch, failures):
+    """Round-8 review: a sidecar encryption failure confined to the check. Once: the retry's bytes are cached with
+    every placement. Every check: no degraded bytes are ever cached; the commit's own encode keeps every placement
+    (80/80 at full scale, 8/8 here)."""
+    from types import SimpleNamespace
+
+    from database.conversations_v3_row_codec import CHECKED_ENCODING
+    from utils.conversations import speaker_grouping_storage
+    from utils.conversations.v3 import size_check
+
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
+    scaled(monkeypatch)
+    real = speaker_grouping_storage.encryption
+    failing = [False]
+
+    def encrypt(payload, uid):
+        if failing[0]:
+            raise RuntimeError('transient')
+        return real.encrypt(payload, uid)
+
+    monkeypatch.setattr(speaker_grouping_storage, 'encryption', SimpleNamespace(encrypt=encrypt, decrypt=real.decrypt))
+    sizes = size_check.sizes
+    calls = []
+
+    def flaky(uid, row, prior):
+        calls.append(1)
+        failing[0] = len(calls) <= failures
+        try:
+            return sizes(uid, row, prior)
+        finally:
+            failing[0] = False
+
+    monkeypatch.setattr(size_check, 'sizes', flaky)
+    source = recording(segments=dinner_segments(lines=8, minutes=8), data_protection_level='enhanced')
+    groups = outline.stretches([source], NOW + timedelta(hours=2))
+    (row,) = await plan_rows(monkeypatch, groups, {'r': source})
+    assert (CHECKED_ENCODING in row) is (failures == 1)
+    found = placements([row])  # the carried bytes, or the commit's own encode when nothing was cached
+    assert len(found) == 8 and all(value[1] is not None for value in found.values())
 
 
 @pytest.mark.asyncio

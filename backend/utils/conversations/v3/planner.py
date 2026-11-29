@@ -367,6 +367,34 @@ def _join_sitdown(lines: list, entries: list[dict[str, Any]]) -> list[dict[str, 
     return result
 
 
+def _keep_published(lines, entries, ownership):
+    """Outline entries with no topic start inside a published live card longer than main's budget.
+
+    A later outline may name a new topic anywhere; one that starts inside a stored, open card holding more than
+    ``MAIN_TRANSCRIPT_BUDGET`` (a card only the larger budget creates) would move its published speech to another
+    card. Such a topic becomes a section of the topic before it, so the card keeps its extent and claims and only
+    grows. Topics that start after its lines still cut, and smaller live cards keep main's topic cuts.
+    """
+    if ownership is None or len(entries) < 2:
+        return entries
+    owners = [ownership.owner_of(line) for line in lines]
+    owned = {}
+    for line, owner in zip(lines, owners):
+        if owner is not None and is_unlocked(owner) and not owner.get('deleted'):
+            owned[owner['id']] = owned.get(owner['id'], 0) + _transcript_bytes(line)
+    protected = {rid for rid, size in owned.items() if size > MAIN_TRANSCRIPT_BUDGET}
+    result = []
+    for entry in entries:
+        index = entry['first_line'] - 1
+        if result and protected and 0 < index < len(lines):
+            before, at = owners[index - 1], owners[index]
+            if before is not None and before is at and before['id'] in protected:
+                result[-1] = _as_sections([result[-1], entry], primary=result[-1])[0]
+                continue
+        result.append(entry)
+    return result
+
+
 def _cohesive_manual_group(group):
     return group.get('after_manual_end') or group.get(
         'legacy_manual_end', group.get('manual_end') and not group.get('native_manual_end')
@@ -379,6 +407,7 @@ def _cohesive_groups(
     for group, entries in zip(groups, outlines):
         if not entries:
             continue
+        entries = _keep_published(group['lines'], entries, ownership)
         manual = _cohesive_manual_group(group)
         cut_points = [entry['first_line'] - 1 for entry in entries]
         cut_points.extend(
@@ -464,6 +493,7 @@ def windows(
         native_tail = (
             group['lines'][-1] if group.get('native_manual_end') and not group.get('legacy_manual_end') else None
         )
+        entries = _keep_published(group['lines'], entries, ownership)
         if len(entries) > 1 and _cohesive_manual_group(group):
             entries = _as_sections(entries)
         for index, entry in enumerate(entries):

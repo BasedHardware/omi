@@ -18,6 +18,7 @@ from google.api_core.exceptions import InvalidArgument
 import pytest
 
 from database import conversations_v3 as store
+from database.conversations import _prepare_conversation_for_write as REAL_PREPARE  # before any fixture stubs it
 from database.account_deletion_marker import ACCOUNT_DELETION_COLLECTION
 from utils.conversations.v3 import metrics, policy, service
 from utils.home_feed.projection import reveal_display
@@ -1060,8 +1061,12 @@ async def test_delayed_short_topics_across_recordings(strict, monkeypatch, deliv
 
 
 def scaled_budgets(monkeypatch, factor=10):
-    """Both estimate budgets and the commit-size limits / ``factor``: the same decisions on fewer lines."""
+    """Both estimate budgets and the commit-size limits / ``factor``: the same decisions on fewer lines. These
+    tests write through the real commit codec (the fixture's stand-in stores speaker evidence in plaintext, which
+    the reader strips, so evidence validation needs the real sidecar writer)."""
     from utils.conversations.v3 import size_check
+
+    monkeypatch.setattr(store.conversations, '_prepare_conversation_for_write', REAL_PREPARE)
 
     planner = service.planner
     monkeypatch.setattr(planner, 'TRANSCRIPT_BUDGET', planner.TRANSCRIPT_BUDGET // factor)
@@ -1073,8 +1078,47 @@ def scaled_budgets(monkeypatch, factor=10):
     return size_check
 
 
+def decoding_loader(strict):
+    """The default fixture read, decoded through the production ``decode_row`` (rows are stored encoded here)."""
+
+    def load(uid, **kwargs):
+        def read(cid, row):
+            if isinstance(row.get('transcript_segments'), list):
+                return {**deepcopy(row), '_v3_revision': 1}  # a test-authored source, plain as the fixture writes it
+            snapshot = SimpleNamespace(exists=True, id=cid, update_time=1, to_dict=lambda: deepcopy(row))
+            return {**store.decode_row(uid, snapshot), '_v3_revision': 1}
+
+        recordings = {
+            p[3]: read(p[3], r)
+            for p, r in strict.rows.items()
+            if len(p) == 4 and p[2] == 'conversations' and r.get('recording')
+        }
+        existing = {
+            p[3]: read(p[3], r)
+            for p, r in strict.rows.items()
+            if len(p) == 4 and p[2] == 'conversations' and r.get('v3_derived')
+        }
+        return recordings, existing, []
+
+    return load
+
+
+async def run(strict, monkeypatch, now, **kwargs):
+    return await reconcile_at(strict, monkeypatch, now, loader=decoding_loader(strict), **kwargs)
+
+
+def decoded(row):
+    """A stored row's transcript lines, decoded as the reader does."""
+    raw = row['transcript_segments']
+    if isinstance(raw, list):
+        return raw
+    return store.conversations.decode_transcript_segments_blob(
+        UID, raw, bool(row.get('transcript_segments_compressed'))
+    )
+
+
 def visible(strict):
-    return {row['id']: [s['id'] for s in row['transcript_segments']] for row in derived(strict)}
+    return {row['id']: [s['id'] for s in decoded(row)] for row in derived(strict)}
 
 
 def size_guard(monkeypatch, factor=1):
@@ -1134,7 +1178,7 @@ async def test_checked_bytes_are_written_on_every_attempt(strict, monkeypatch):
     segments = dinner_segments(lines=70)
     end = T0 + timedelta(seconds=segments[-1]['end'])
     put_recording(strict, segments, status='completed', landed=end)
-    assert await reconcile_at(strict, monkeypatch, end + timedelta(hours=1)) == 'committed'
+    assert await run(strict, monkeypatch, end + timedelta(hours=1)) == 'committed'
     (row,) = derived(strict)
     assert list(checked) == [row['id']] and row['id'] not in encoded
     assert len(written) == 2 and all(stored == checked[row['id']]['transcript_segments'] for stored in written)
@@ -1154,18 +1198,16 @@ async def test_dinner_density_speech_stays_one_card_through_live_passes_and_end(
     for count in (20, 40, 55, 70):
         landed = T0 + timedelta(seconds=segments[count - 1]['end'])
         put_recording(strict, segments[:count], status='in_progress', landed=landed)
-        assert await reconcile_at(strict, monkeypatch, landed + timedelta(seconds=30)) == 'committed'
+        assert await run(strict, monkeypatch, landed + timedelta(seconds=30)) == 'committed'
         (row,) = derived(strict)
-        assert row['status'] == 'in_progress' and [s['id'] for s in row['transcript_segments']] == [
-            s['id'] for s in segments[:count]
-        ]
+        assert row['status'] == 'in_progress' and [s['id'] for s in decoded(row)] == [s['id'] for s in segments[:count]]
         assert card is None or row['id'] == card
         card = row['id']
         assert {claim['conversation_id'] for claim in strict.rows[path('r')]['claims']} == {card}
     put_recording(strict, segments, status='completed', landed=landed)
-    assert await reconcile_at(strict, monkeypatch, landed + timedelta(minutes=10)) == 'committed'
+    assert await run(strict, monkeypatch, landed + timedelta(minutes=10)) == 'committed'
     (row,) = derived(strict)
-    assert row['id'] == card and len(row['transcript_segments']) == 70 and row['status'] != 'in_progress'
+    assert row['id'] == card and len(decoded(row)) == 70 and row['status'] != 'in_progress'
 
 
 @pytest.mark.asyncio
@@ -1191,9 +1233,7 @@ async def test_round5_live_counterexamples_never_reshuffle(strict, monkeypatch, 
                 segment['text'] = ' '.join([segment['text']] * 3)
         end = T0 + timedelta(seconds=put[-1]['end'])
         put_recording(strict, put, status='in_progress', landed=end)
-        assert (
-            await reconcile_at(strict, monkeypatch, end + timedelta(seconds=30), outline_entries=entries) == 'committed'
-        )
+        assert await run(strict, monkeypatch, end + timedelta(seconds=30), outline_entries=entries) == 'committed'
         return visible(strict)
 
     size = 45 if case == 'revised_text' else 70
@@ -1212,15 +1252,10 @@ async def test_round5_live_counterexamples_never_reshuffle(strict, monkeypatch, 
 async def test_near_incompressible_speech_commits_under_the_limits(strict, monkeypatch, caplog):
     """With the real commit codec: a row the doubled estimate allows but that would store past the limits is
     planned with main's budget, and the pass commits with every row under Firestore's limits (scaled)."""
-    from database import conversations as real
     from tests.unit.test_conversations_v3_engine import dinner_segments
 
-    monkeypatch.setattr(store.conversations, '_prepare_conversation_for_write', real._prepare_conversation_for_write)
-    # This fixture stubs transcript encryption (about half the stored bytes), so every bound is / 20 here.
-    size_check = scaled_budgets(monkeypatch)
-    monkeypatch.setattr(size_check, 'FIELD_LIMIT', size_check.FIELD_LIMIT // 2)
-    monkeypatch.setattr(size_check, 'DOCUMENT_LIMIT', size_check.DOCUMENT_LIMIT // 2)
-    written = size_guard(monkeypatch, factor=20)
+    scaled_budgets(monkeypatch)
+    written = size_guard(monkeypatch, factor=10)
     rng = random.Random(2918)
     segments = dinner_segments(lines=45, minutes=60)
     for segment in segments:
@@ -1229,10 +1264,10 @@ async def test_near_incompressible_speech_commits_under_the_limits(strict, monke
     put_recording(strict, segments, status='completed', landed=end)
     strict.rows[path('r')]['data_protection_level'] = 'enhanced'
     with caplog.at_level('INFO'):
-        assert await reconcile_at(strict, monkeypatch, end + timedelta(hours=1)) == 'committed'
+        assert await run(strict, monkeypatch, end + timedelta(hours=1)) == 'committed'
     assert 'event=v3_transcript_size_check outcome=replan' in caplog.text
     assert len(derived(strict)) > 3 and written
-    assert all(field <= 1048487 // 20 and document <= 1024 * 1024 // 20 for field, document in written)
+    assert all(field <= 1048487 // 10 and document <= 1024 * 1024 // 10 for field, document in written)
 
 
 def late_recording(rid, at, count, words, seed):
@@ -1241,8 +1276,8 @@ def late_recording(rid, at, count, words, seed):
         {
             'id': f'{rid}-{i}',
             'text': ' '.join(base64.b64encode(rng.randbytes(15)).decode() for _ in range(words)),
-            'start': 5.0 + 8 * i,
-            'end': 5.0 + 8 * i + 6,
+            'start': 2.0 + 4.5 * i,
+            'end': 2.0 + 4.5 * i + 4,
             'is_user': True,
         }
         for i in range(count)
@@ -1273,47 +1308,46 @@ async def test_late_speech_into_a_locked_card(strict, monkeypatch, case):
     - all_ids_revised / last_id_revised: the card's source is re-issued under new ids with the same words and
       timing; the append dedupe still holds those lines, so no line is duplicated and no turn reissued;
     - two_sources: two late recordings, each storable, together too large: continuations are partitioned."""
-    from database import conversations as real
     from tests.unit.test_conversations_v3_engine import dinner_segments
     from utils.conversations.v3 import locked_append
 
-    monkeypatch.setattr(store.conversations, '_prepare_conversation_for_write', real._prepare_conversation_for_write)
-    size_check = scaled_budgets(monkeypatch)
-    written = size_guard(monkeypatch, factor=10)
-    first = dinner_segments(lines=70, minutes=30)
+    factor = 20 if case == 'two_sources' else 10  # the heaviest case at a twentieth, for the per-test budget
+    size_check = scaled_budgets(monkeypatch, factor)
+    written = size_guard(monkeypatch, factor=factor)
+    first = dinner_segments(lines=700 // factor, minutes=30)
     last = T0 + timedelta(seconds=first[-1]['end'])
     put_recording(strict, first, status='completed', landed=last)
-    assert await reconcile_at(strict, monkeypatch, last + timedelta(minutes=10)) == 'committed'
+    assert await run(strict, monkeypatch, last + timedelta(minutes=10)) == 'committed'
     (card,) = derived(strict)
-    assert len(card['transcript_segments']) == 70  # main would have cut it near line 48
+    assert len(decoded(card)) == len(first)  # main would have cut it near 0.7 of that
     strict.rows[path(card['id'])].update({service.planner.CUT_FIELD: last + timedelta(seconds=280), 'manual_end': True})
     claims = deepcopy(strict.rows[path('r')]['claims'])
-    stored = deepcopy(strict.rows[path(card['id'])]['transcript_segments'])
+    stored = [(s['id'], s['text']) for s in decoded(strict.rows[path(card['id'])])]
     if case in ('all_ids_revised', 'last_id_revised'):
         source = strict.rows[path('r')]['transcript_segments']
         for segment in source if case == 'all_ids_revised' else source[-1:]:
             segment['id'] = f"revised-{segment['id']}"
         strict.rows[path('r')]['v3_pending'] = True
-    shape = {'small': (2, 4), 'storable': (17, 120), 'two_sources': (20, 120)}.get(case, (30, 120))
+    shape = {'small': (2, 4), 'storable': (38, 120), 'two_sources': (16, 120)}.get(case, (60, 120))
     late = []
     for index in range(2 if case == 'two_sources' else 1):
         lines, row = late_recording(f'late{index}', last + timedelta(seconds=1 + 2 * index), *shape, seed=index)
         strict.rows[path(row['id'])] = row
         late.extend(lines)
     written.clear()
-    assert await reconcile_at(strict, monkeypatch, last + timedelta(minutes=30)) == 'committed'
+    assert await run(strict, monkeypatch, last + timedelta(minutes=30)) == 'committed'
     rows = derived(strict)
     kept = next(row for row in rows if row['id'] == card['id'])
     others = [row for row in rows if row['id'] != card['id']]
     assert all(claim in strict.rows[path('r')]['claims'] for claim in claims)
     assert all(f <= size_check.HARD_FIELD_LIMIT and d <= size_check.HARD_DOCUMENT_LIMIT for f, d in written)
     if case in ('small', 'storable'):
-        assert not others and kept['transcript_segments'] != stored
+        assert not others and len(decoded(kept)) > len(stored)
         if case == 'storable':
             assert max(f for f, _ in written) > size_check.FIELD_LIMIT  # past the soft limit, main's append
         return
-    assert kept['transcript_segments'] == stored  # the locked card is unchanged
-    published = [s['id'] for row in others for s in row['transcript_segments']]
+    assert [(s['id'], s['text']) for s in decoded(kept)] == stored  # the locked card is unchanged
+    published = [s['id'] for row in others for s in decoded(row)]
     assert sorted(published) == sorted(s['id'] for s in late)  # only the new speech, each line once
     assert len(others) >= (2 if case == 'two_sources' else 1)
     late_claims = {
@@ -1328,5 +1362,165 @@ async def test_late_speech_into_a_locked_card(strict, monkeypatch, case):
             strict.rows[path(rid)].update(v3_pending=True, claims=[])
         for row in others:
             strict.rows.pop(path(row['id']))
+        # Without the routing (and without the freeze that would otherwise catch it) the grown card is past the
+        # hard limits; the commit refuses it before sending and the pass parks, as on main.
         monkeypatch.setattr(locked_append, 'overflows', lambda *args: False)
-        assert await reconcile_at(strict, monkeypatch, last + timedelta(minutes=40)) == 'blocked'
+        monkeypatch.setattr(service.size_check, 'check', lambda *args: (set(), set()))
+        assert await run(strict, monkeypatch, last + timedelta(minutes=40)) == 'blocked'
+
+
+def entropy_lines(prefix, count, words, seed, step=10.0):
+    rng = random.Random(seed)
+    return [
+        {
+            'id': f'{prefix}-{i}',
+            'text': ' '.join(base64.b64encode(rng.randbytes(15)).decode() for _ in range(words)),
+            'start': step * i,
+            'end': step * i + step - 1,
+            'is_user': True,
+        }
+        for i in range(count)
+    ]
+
+
+def put_source(strict, rid, at, segments, *, status, landed, level='enhanced'):
+    current = strict.rows.get(path(rid), {})
+    strict.rows[path(rid)] = {
+        **current,
+        'id': rid,
+        'recording': True,
+        'source': 'omi',
+        'status': status,
+        'started_at': at,
+        'finished_at': at + timedelta(seconds=segments[-1]['end']),
+        'data_protection_level': level,
+        'transcript_segments': segments,
+        'claims': current.get('claims', []),
+        'v3_pending': True,
+        'v3_pending_since': current.get('v3_pending_since') or landed,
+        'v3_speech_landed_at': landed,
+    }
+
+
+@pytest.mark.asyncio
+async def test_revised_sources_that_would_overflow_a_published_card_freeze_it(strict, monkeypatch, caplog):
+    """Round-8 review (two 250-line sources, revised from 28 to 61 high-entropy words per line, same ids and times),
+    at a tenth: the published open card would rebuild past the hard limits. It is kept exactly as stored with its
+    claims, and the pass commits with every write under the limits; main kept a prefix and committed too."""
+    size_check = scaled_budgets(monkeypatch)
+    written = size_guard(monkeypatch, factor=10)
+    a, b = entropy_lines('a', 25, 28, 1), entropy_lines('b', 25, 28, 2)
+    at_b = T0 + timedelta(seconds=a[-1]['end'] + 5)
+    landed = at_b + timedelta(seconds=b[-1]['end'])
+    put_source(strict, 'r', T0, a, status='in_progress', landed=landed)
+    put_source(strict, 'r2', at_b, b, status='in_progress', landed=landed)
+    assert await run(strict, monkeypatch, landed + timedelta(seconds=30)) == 'committed'
+    (card,) = derived(strict)
+    published = [(s['id'], s['text']) for s in decoded(card)]
+    claims = deepcopy(strict.rows[path('r')]['claims'])
+    assert len(published) == 50
+    for rid, prefix, seed in (('r', 'a', 3), ('r2', 'b', 4)):
+        put_source(
+            strict,
+            rid,
+            strict.rows[path(rid)]['started_at'],
+            entropy_lines(prefix, 25, 61, seed),
+            status='in_progress',
+            landed=landed + timedelta(minutes=1),
+        )
+    written.clear()
+    with caplog.at_level('INFO'):
+        assert await run(strict, monkeypatch, landed + timedelta(minutes=1, seconds=30)) == 'committed'
+    assert all(f <= size_check.HARD_FIELD_LIMIT and d <= size_check.HARD_DOCUMENT_LIMIT for f, d in written)
+    rows = derived(strict)
+    kept = next(row for row in rows if row['id'] == card['id'])
+    assert [(s['id'], s['text']) for s in decoded(kept)] == published
+    assert all(claim in strict.rows[path('r')]['claims'] for claim in claims)
+    assert 'outcome=freeze' in caplog.text
+
+
+def placements_of(rows):
+    from utils.conversations.speaker_grouping_storage import reveal_segments
+
+    found = []
+    for row in rows:
+        segments = deepcopy(decoded(row))
+        assert reveal_segments(segments, UID, report_rejection=False)
+        found.extend(isinstance(s.get('provider_speaker'), dict) for s in segments)
+    return found
+
+
+@pytest.mark.asyncio
+async def test_late_speech_of_the_same_unit_keeps_every_placement(strict, monkeypatch):
+    """Round-8 review (580 published lines, then 220 new lines of the same batch unit before the owner End), at a
+    tenth: appended, the unit would pass the storage's per-unit cap and lose every placement. The new lines go to a
+    continuation, the card stays exactly as published, and all 100 lines keep their placement (main: 800/800)."""
+    from tests.unit.test_conversations_v3_engine import dinner_segments
+    from utils.conversations import speaker_grouping_storage as storage
+
+    scaled_budgets(monkeypatch)
+    for name in (
+        'MAX_SEGMENTS',
+        'MAX_BYTES',
+        'MAX_ENCODED_BYTES',
+        'MAX_TIMING_TOTAL_BYTES',
+        'MAX_TIMING_TOTAL_ENCODED_BYTES',
+        'MAX_TIMING_UNITS',
+    ):
+        monkeypatch.setattr(storage, name, getattr(storage, name) // 10)
+    size_guard(monkeypatch, factor=10)
+    segments = dinner_segments(lines=100, minutes=40)
+    for segment in segments:
+        segment['provider_speaker']['scope'] = 'final:batch:one-unit'
+    first, rest = segments[:70], segments[70:]
+    last = T0 + timedelta(seconds=first[-1]['end'])
+    put_recording(strict, first, status='completed', landed=last)
+    assert await run(strict, monkeypatch, last + timedelta(minutes=10)) == 'committed'
+    (card,) = derived(strict)
+    published = [(s['id'], s['text']) for s in decoded(card)]
+    assert len(published) == 70 and all(placements_of([card]))
+    strict.rows[path(card['id'])].update({service.planner.CUT_FIELD: last + timedelta(seconds=280), 'manual_end': True})
+    origin = T0 + timedelta(seconds=rest[0]['start'])
+    late = [{**s, 'start': 2.0 + 9 * i, 'end': 2.0 + 9 * i + 8} for i, s in enumerate(rest)]
+    put_source(
+        strict,
+        'r2',
+        last + timedelta(seconds=1),
+        late,
+        status='completed',
+        landed=last + timedelta(minutes=20),
+        level='standard',
+    )
+    assert origin
+    assert await run(strict, monkeypatch, last + timedelta(minutes=30)) == 'committed'
+    rows = derived(strict)
+    kept = next(row for row in rows if row['id'] == card['id'])
+    assert [(s['id'], s['text']) for s in decoded(kept)] == published
+    found = placements_of(rows)
+    assert len(found) == 100 and all(found)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('cohesion', ['off', 'on'])
+async def test_reoutline_at_end_keeps_a_published_live_card(strict, monkeypatch, cohesion):
+    """Round-8 review (cohesion off, a 702-line live card, a new topic at line 351 once the stretch ends), at a
+    tenth: the card keeps every published line and its id; main kept 485 + 217 because its size cut had locked
+    the prefix. Production runs with cohesion on, so both are covered."""
+    from tests.unit.test_conversations_v3_engine import dinner_segments
+
+    scaled_budgets(monkeypatch)
+    monkeypatch.setenv('CONVERSATIONS_V3_STRETCH_COHESION', cohesion)
+    segments = dinner_segments(lines=70)
+    landed = T0 + timedelta(seconds=segments[-1]['end'])
+    put_recording(strict, segments, status='in_progress', landed=landed)
+    assert await run(strict, monkeypatch, landed + timedelta(seconds=30)) == 'committed'
+    ((card, lines),) = visible(strict).items()
+    assert len(lines) == 70
+    topic = {'kind': 'conversation', 'line': '', 'people': ['Ana'], 'sections': []}
+    split = [
+        {'first_line': 1, 'title': 'Talk', **topic},
+        {'first_line': 36, 'title': 'New', **{**topic, 'people': ['Bo']}},
+    ]
+    put_recording(strict, segments, status='completed', landed=landed)
+    assert await run(strict, monkeypatch, landed + timedelta(minutes=10), outline_entries=split) == 'committed'
+    assert visible(strict)[card] == lines

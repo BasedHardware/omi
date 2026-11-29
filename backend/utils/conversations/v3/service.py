@@ -800,7 +800,7 @@ async def _plan_projection(
             )
         return windows, merge, reserved
 
-    async def build(windows, merge, reserved, effects=None):
+    async def build(windows, merge, reserved, effects=None, frozen=frozenset()):
         async def effect(fn, *args):
             # A plan the size check may replace defers its side effects until its rows are the ones committed.
             if effects is None:
@@ -871,9 +871,15 @@ async def _plan_projection(
                 allocated=allocated,
                 manual_end_home_visible=manual_end_home_visible_enabled(),
             )
+            if prior and prior['id'] in frozen:
+                # A published row whose rebuild would pass a hard limit stays exactly as stored, with its claims;
+                # only its new speech moves, to bounded successors (v3/size_check, v3/locked_append).
+                windows.extend(locked_append.continuations(window, locked_append.split(window, prior)[1]))
+                continue
             if prior and not planner.is_unlocked(prior) and not prior.get('deleted') and not revoked_native:
-                # A locked row that late speech would grow past Firestore's hard limits keeps what it published;
-                # the new speech goes to continuation rows (v3/locked_append). Any storable row appends as main.
+                # A locked row that late speech would grow past Firestore's hard limits, or make lose speaker
+                # evidence, keeps what it published; the new speech goes to continuation rows (v3/locked_append).
+                # Any row that stores intact appends as main.
                 held, late = locked_append.split(window, prior)
                 if late and await run_blocking(db_executor, locked_append.overflows, uid, row, prior):
                     windows.extend(locked_append.continuations(window, late))
@@ -1081,7 +1087,7 @@ async def _plan_projection(
     # Every row is sized with the commit codec before it is written (v3/size_check). A stretch with a row that
     # would not store is planned with main's estimate budget; a published row that fallback would cut is locked
     # at its stored extent first.
-    fallback, effects, rows = {}, [], []
+    fallback, frozen, effects, rows = {}, set(), [], []
     for attempt in range(size_check.ATTEMPTS):
         last = attempt + 1 == size_check.ATTEMPTS
         cuts = set(), set()
@@ -1091,12 +1097,18 @@ async def _plan_projection(
             ownership.locked_ids |= pins
             continue
         effects = []
-        rows = await build(windows, merge, reserved, effects)
-        over = await run_blocking(db_executor, size_check.check, uid, rows, existing)
-        if last or over <= fallback.keys():
+        rows = await build(windows, merge, reserved, effects, frozen=frozenset(frozen))
+        over, hard = await run_blocking(db_executor, size_check.check, uid, rows, existing)
+        if last:
             break
-        logger.info('event=v3_transcript_size_check outcome=replan stretches=%d', len(over - fallback.keys()))
-        fallback.update(dict.fromkeys(over, planner.MAIN_TRANSCRIPT_BUDGET))
+        if not over <= fallback.keys():
+            logger.info('event=v3_transcript_size_check outcome=replan stretches=%d', len(over - fallback.keys()))
+            fallback.update(dict.fromkeys(over, planner.MAIN_TRANSCRIPT_BUDGET))
+        elif not hard <= frozen:
+            logger.info('event=v3_transcript_size_check outcome=freeze rows=%d', len(hard - frozen))
+            frozen |= hard
+        else:
+            break
     for effect in effects:
         await run_blocking(db_executor, effect)
     return rows

@@ -34,7 +34,7 @@ from database.transcript_pointer import (
     run_preloaded_transaction_with_contention_retry,
 )
 from database import conversations, conversations_v3_leases as leases
-from database.conversations_v3_row_codec import CHECKED_ENCODING, encode_row
+from database.conversations_v3_row_codec import CHECKED_ENCODING, encode_row, guard_staged
 from database import conversations_v3_commit_cost as commit_cost
 from database import conversations_v3_collisions as collisions
 from database.conversations_v3_finish_predecessors import attach as attach_finish_predecessors
@@ -1468,6 +1468,8 @@ def commit_projection(
             ):
                 skipped_ids.add(cid)
                 continue
+            # Every staged row, after its stamps and lineage, within Firestore's hard limits before it is sent.
+            guard_staged(row, f'users/{uid}/conversations/{cid}')
             tx.set(coll.document(cid), row)
             written.add(cid)
         for cid, survivor in absorbed.items():
@@ -1532,6 +1534,7 @@ def commit_projection(
                     or datetime.now(timezone.utc),
                 }
                 staged['recordings'][rid] = (observed[rid], update)
+                guard_staged({**observed[rid], **update}, f'users/{uid}/conversations/{rid}')
                 update_if_changed(coll.document(rid), observed[rid], update)
                 continue
             claims = [c for c in recording.get('claims') or [] if c['conversation_id'] not in replaced]
@@ -1578,6 +1581,7 @@ def commit_projection(
                 # claims: it never arms or cancels an audio purge, so undo can restore every row it touched.
                 update = {'claims': claims}
             staged['recordings'][rid] = (observed.get(rid) or {}, update)
+            guard_staged({**observed[rid], **update}, f'users/{uid}/conversations/{rid}')
             update_if_changed(coll.document(rid), observed[rid], update)
         lease_update = {
             **({'v3_blocked_count': 0, 'v3_backoff_until': None, 'v3_blocked_reason': None} if final else {}),
