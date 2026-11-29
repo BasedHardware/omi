@@ -605,12 +605,14 @@ class RecordingTransferCoordinator {
     final backlogWake = trigger == WakeTrigger.periodic ||
         trigger == WakeTrigger.deviceConnected ||
         trigger == WakeTrigger.ringChunkDurable ||
-        trigger == WakeTrigger.liveTailDurable ||
         trigger == WakeTrigger.manualRingUpload ||
         trigger == WakeTrigger.watchdog;
-    // A hold expires on a freshly indexed phone WAL. Keep that wake off the
-    // pendant discovery/download path while its capture may still be live.
-    bool canDrainBacklog() => trigger != WakeTrigger.mobileBatchReady && (_foreground || backlogWake);
+    // A newly ready phone WAL can wake us while the pendant is still
+    // capturing. Only drain phone audio on those wakes.
+    bool canDrainBacklog() =>
+        trigger != WakeTrigger.mobileBatchReady &&
+        trigger != WakeTrigger.liveTailDurable &&
+        (_foreground || backlogWake);
     try {
       if (trigger == WakeTrigger.connectivityRestored) {
         await _onConnectivityRestored?.call();
