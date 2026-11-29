@@ -105,6 +105,7 @@ class _AiConsentWidgetState extends State<AiConsentWidget> {
             label: context.l10n.useDifferentAccount,
             size: OmiButtonSize.compact,
             labelStyle: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
+            maxLines: null, // wraps at the largest text sizes instead of cutting off
             onPressed: _confirmUseDifferentAccount,
           ),
         ],
