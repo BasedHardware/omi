@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+import urllib.error
 from contextlib import redirect_stdout
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
@@ -523,6 +524,226 @@ class LivePreflightTest(unittest.TestCase):
         self.assertEqual(result[2]['requires'], registry[:7])
         self.serving = self.b
         self.assertTrue(self.check()[0])
+
+    def test_registry_request_advertises_oci_media_types(self):
+        seen = {}
+
+        def fetch(request, **kwargs):
+            seen['accept'] = request.get_header('Accept')
+            return {'ok': True}
+
+        prover = lp.Prover(self.repo, 'origin/main', 'project', 'region', 5, self.runner, fetch)
+        prover.access_token = 'fixture-token'
+        self.assertEqual(prover.request('https://gcr.io/v2/repo/manifests/sha256:0', registry=True), {'ok': True})
+        for media in (
+            'application/vnd.docker.distribution.manifest.v2+json',
+            'application/vnd.oci.image.manifest.v1+json',
+            'application/vnd.oci.image.index.v1+json',
+        ):
+            self.assertIn(media, seen['accept'])
+
+    def test_registry_refusal_keeps_its_http_status(self):
+        def refuse(request, **kwargs):
+            raise urllib.error.HTTPError(request.full_url, 404, 'Not Found', {}, None)
+
+        prover = lp.Prover(self.repo, 'origin/main', 'project', 'region', 5, self.runner, refuse)
+        prover.access_token = 'fixture-token'
+        with self.assertRaises(lp.Unread) as raised:
+            prover.request('https://gcr.io/v2/repo/manifests/sha256:0', registry=True)
+        self.assertEqual((raised.exception.what, raised.exception.reason), ('image', 'http_404'))
+
+    def test_timeout_is_named_not_command_failed(self):
+        def slow(argv, **kwargs):
+            raise subprocess.TimeoutExpired(argv, kwargs['timeout'])
+
+        prover = lp.Prover(self.repo, 'origin/main', 'project', 'region', 5, slow, self.fetch)
+        with self.assertRaises(lp.Unread) as raised:
+            prover.command(['git', 'log', '-1'])
+        self.assertEqual((raised.exception.what, raised.exception.reason), ('git', 'timeout'))
+        with self.assertRaises(lp.Unread) as raised:
+            prover.ancestor(self.a, self.b)
+        self.assertEqual((raised.exception.what, raised.exception.reason), ('git', 'timeout'))
+
+    def test_gke_release_env_binds_promoted_digest(self):
+        self.update(
+            'backend/runtime_images.json',
+            {'services': {'batch-pipeline-worker': {'platform': 'gke', 'current_image': 'batch-pipeline-worker'}}},
+        )
+        container = self.evidence['pods']['items'][0]['spec']['containers'][0]
+        container['image'] = 'gcr.io/based-hardware/batch-pipeline-worker@sha256:' + 'f' * 64
+        self.evidence['config']['config']['Labels'] = {}
+        self.assertEqual(self.check()[1], 'commit_unbound')
+        container['env'] = [{'name': 'OMI_BACKEND_RELEASE_SHA', 'value': self.b}]
+        self.assertTrue(self.check()[0])
+        container['env'] = [{'name': 'OMI_BACKEND_RELEASE_SHA', 'value': self.a}]
+        self.assertEqual(self.check()[1], 'not_live')
+
+    def test_promoted_digest_binds_through_build_provenance(self):
+        self.update(
+            'backend/runtime_images.json',
+            {'services': {'batch-pipeline-worker': {'platform': 'gke', 'current_image': 'batch-pipeline-worker'}}},
+        )
+        container = self.evidence['pods']['items'][0]['spec']['containers'][0]
+        platform = 'sha256:' + 'a' * 64
+        attestation = 'sha256:' + 'b' * 64
+        statement_digest = 'sha256:' + 'c' * 64
+        container['image'] = 'gcr.io/based-hardware/batch-pipeline-worker@sha256:' + 'f' * 64
+        container['env'] = []
+        self.evidence['config']['config']['Labels'] = {}
+        index = {
+            'manifests': [
+                {'digest': platform, 'platform': {'os': 'linux', 'architecture': 'amd64'}},
+                {
+                    'digest': attestation,
+                    'platform': {'os': 'unknown', 'architecture': 'unknown'},
+                    'annotations': {
+                        'vnd.docker.reference.type': 'attestation-manifest',
+                        'vnd.docker.reference.digest': platform,
+                    },
+                },
+            ]
+        }
+
+        original = self.fetch
+        provenance = {'revision': self.b}
+
+        def fetch(request, **kwargs):
+            url = request.full_url
+            if f'/manifests/{platform}' in url:
+                return self.evidence['manifest']
+            if f'/manifests/{attestation}' in url:
+                return {'layers': [{'mediaType': 'application/vnd.in-toto+json', 'digest': statement_digest}]}
+            if f'/blobs/{statement_digest}' in url:
+                return {
+                    'subject': [{'name': 'batch-pipeline-worker', 'digest': {'sha256': platform.split(':', 1)[1]}}],
+                    'predicate': {
+                        'runDetails': {
+                            'metadata': {
+                                'buildkit_metadata': {
+                                    'vcs': {
+                                        'source': 'https://github.com/BasedHardware/omi',
+                                        'revision': provenance['revision'],
+                                    }
+                                }
+                            }
+                        }
+                    },
+                }
+            if '/blobs/' in url:
+                return self.evidence['config']
+            if '/manifests/' in url:
+                return index
+            return original(request, **kwargs)
+
+        with patch.object(self, 'fetch', fetch):
+            self.assertTrue(self.check()[0])
+        provenance['revision'] = self.a
+        with patch.object(self, 'fetch', fetch):
+            self.assertEqual(self.check()[1], 'not_live')
+
+    def test_provenance_binds_the_selected_platform_attestation_only(self):
+        # A multi-arch index carries one attestation per platform. The sibling
+        # platform's statement is not evidence about the image this runtime
+        # serves, so its revision must never bind.
+        self.update(
+            'backend/runtime_images.json',
+            {'services': {'batch-pipeline-worker': {'platform': 'gke', 'current_image': 'batch-pipeline-worker'}}},
+        )
+        container = self.evidence['pods']['items'][0]['spec']['containers'][0]
+        amd64 = 'sha256:' + 'a' * 64
+        arm64 = 'sha256:' + 'd' * 64
+        amd_attestation = 'sha256:' + 'b' * 64
+        arm_attestation = 'sha256:' + 'e' * 64
+        amd_statement = 'sha256:' + 'c' * 64
+        arm_statement = 'sha256:' + '9' * 64
+        container['image'] = 'gcr.io/based-hardware/batch-pipeline-worker@sha256:' + 'f' * 64
+        container['env'] = []
+        self.evidence['config']['config']['Labels'] = {}
+        attestation_entry = lambda digest, described: {
+            'digest': digest,
+            'platform': {'os': 'unknown', 'architecture': 'unknown'},
+            'annotations': {
+                'vnd.docker.reference.type': 'attestation-manifest',
+                'vnd.docker.reference.digest': described,
+            },
+        }
+        state = {
+            'index': {
+                'manifests': [
+                    {'digest': amd64, 'platform': {'os': 'linux', 'architecture': 'amd64'}},
+                    {'digest': arm64, 'platform': {'os': 'linux', 'architecture': 'arm64'}},
+                    attestation_entry(amd_attestation, amd64),
+                    attestation_entry(arm_attestation, arm64),
+                ]
+            },
+            'statements': {
+                amd_statement: amd64,
+                arm_statement: arm64,
+            },
+            'revisions': {amd64: self.b, arm64: self.a},
+        }
+
+        def statement(subject, revision):
+            return {
+                'subject': [{'name': 'batch-pipeline-worker', 'digest': {'sha256': subject.split(':', 1)[1]}}],
+                'predicate': {'runDetails': {'metadata': {'buildkit_metadata': {'vcs': {'revision': revision}}}}},
+            }
+
+        original = self.fetch
+
+        def fetch(request, **kwargs):
+            url = request.full_url
+            if f'/manifests/{amd64}' in url:
+                return self.evidence['manifest']
+            if f'/manifests/{arm64}' in url:
+                return {'config': {'digest': 'sha256:' + '7' * 64}}
+            if f'/manifests/{amd_attestation}' in url:
+                return {'layers': [{'mediaType': 'application/vnd.in-toto+json', 'digest': amd_statement}]}
+            if f'/manifests/{arm_attestation}' in url:
+                return {'layers': [{'mediaType': 'application/vnd.in-toto+json', 'digest': arm_statement}]}
+            if f'/blobs/{amd_statement}' in url:
+                subject = state['statements'][amd_statement]
+                return statement(subject, state['revisions'][subject])
+            if f'/blobs/{arm_statement}' in url:
+                subject = state['statements'][arm_statement]
+                return statement(subject, state['revisions'][subject])
+            if '/blobs/' in url:
+                return self.evidence['config']
+            if '/manifests/' in url:
+                return state['index']
+            return original(request, **kwargs)
+
+        with patch.object(self, 'fetch', fetch):
+            self.assertTrue(self.check()[0])
+
+        # Only the sibling platform's provenance exists: refuse instead of binding it.
+        state['index']['manifests'] = [
+            entry for entry in state['index']['manifests'] if entry['digest'] != amd_attestation
+        ]
+        with patch.object(self, 'fetch', fetch):
+            self.assertEqual(self.check()[1], 'commit_unbound')
+
+        # The selected platform's own statement, but naming another digest: refuse.
+        state['index']['manifests'].append(attestation_entry(amd_attestation, amd64))
+        state['statements'][amd_statement] = arm64
+        with patch.object(self, 'fetch', fetch):
+            self.assertEqual(self.check()[1], 'commit_unbound')
+
+    def test_scrape_entry_matcher_is_queried_instead_of_its_name(self):
+        self.update(
+            'backend/charts/monitoring/expected-targets.prod.yaml',
+            {
+                'scrape_jobs': [
+                    {
+                        'name': 'cloud-run-application-metrics',
+                        'source': 'prometheus.googleapis.com/omi_',
+                        'job_matcher': 'job=~"omi-cloud-run-application-metrics"',
+                    }
+                ]
+            },
+        )
+        self.assertTrue(self.check()[0])
+        self.assertEqual(self.queries[0], 'min(up{job=~"omi-cloud-run-application-metrics"})')
 
     def test_runtime_roster_fixture(self):
         inventory = json.loads((FIXTURES / 'roster.json').read_text())
