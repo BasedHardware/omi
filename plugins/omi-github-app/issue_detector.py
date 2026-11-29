@@ -24,7 +24,7 @@ async def ai_select_labels(title: str, description: str, available_labels: List[
 
     try:
         response = await client.chat.completions.create(
-            model="gpt-4o",
+            model="gpt-6-luna",
             messages=[
                 {
                     "role": "system",
@@ -67,8 +67,8 @@ Issue Description: {description}
 Select the most appropriate labels (use EXACT names from above):"""
                 }
             ],
-            temperature=0.1,
-            max_tokens=50
+            reasoning_effort="none",
+            max_completion_tokens=50
         )
 
         result = response.choices[0].message.content.strip()

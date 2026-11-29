@@ -266,7 +266,7 @@ def filter_names_with_openai(names: List[str]) -> List[str]:
                     "Content-Type": "application/json"
                 },
                 json={
-                    "model": "gpt-4o-mini",
+                    "model": "gpt-6-luna",
                     "messages": [
                         {
                             "role": "system",
@@ -286,8 +286,8 @@ Return as a comma-separated list. If none are names, return 'NONE'."""
                             "content": f"Which of these are real human names? {names_str}"
                         }
                     ],
-                    "temperature": 0,
-                    "max_tokens": 500
+                    "reasoning_effort": "none",
+                    "max_completion_tokens": 500
                 },
                 timeout=30
             )
@@ -1055,7 +1055,7 @@ def calculate_iq_with_ai(people_dict: dict) -> dict:
                     "Content-Type": "application/json"
                 },
                 json={
-                    "model": "gpt-4o-mini",
+                    "model": "gpt-6-luna",
                     "messages": [
                         {
                             "role": "system",
@@ -1082,8 +1082,8 @@ Return JSON: [{"name": "Chris", "iq": 85, "is_name": true}, ...]"""
                             "content": f"Analyze these people and assign IQ scores (70-160) based on how they're described:\n\n{people_list}"
                         }
                     ],
-                    "temperature": 0.7,
-                    "max_tokens": 1000
+                    "reasoning_effort": "none",
+                    "max_completion_tokens": 1000
                 },
                 timeout=30
             )
