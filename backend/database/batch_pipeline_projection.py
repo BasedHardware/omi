@@ -4,21 +4,36 @@ No transcript bodies are copied into scheduler metadata. Durable completion is
 separate from the Redis client projection, and can repair a lost Redis reply.
 """
 
+from database.batch_coalescing_capabilities import advertise
+from database.batch_pipeline_upload_metrics import observe_completion
+
 from contextlib import nullcontext
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import logging
-import re
 from typing import Any
 
 from google.cloud import firestore
 
 from config.batch_pipeline import projection_followup_page_enabled, projection_source_deleted_enabled
+from config.firestore_read_levers import lever_enabled
 from config.record_latency import recent_native_record_notes, record_notes_eager_enabled
+from config.reliability_experiments import enabled as experiment
 from utils.enrichment import outbox as reprocess
 from database.outbox_firestore import FirestoreEnrichmentOutbox
 from config.sync_reprocess import settle_seconds
-from utils.batch_pipeline.held_terminal import OPERATOR_INTENTS, held_without_recovery
-from config.record_audio import require_record_audio_barrier
+from utils.batch_pipeline.held_terminal import assignment_held_without_recovery, held_without_recovery
+from config.record_audio import record_identity, require_record_audio_barrier
+from config.server_batch import manual_end_marker_enabled
+from utils.conversations.v3 import metrics as v3_metrics, triggers as v3_triggers
+from utils.conversations.v3.live import (
+    FINISH_FIELDS,
+    FINISH_RECORDING_FIELD,
+    FINISH_SOURCE_FIELDS,
+    FINISH_WINDOW_FIELD,
+    active,
+    has_finish_content,
+)
+from utils.batch_pipeline.empty_transcription import EMPTY_OUTCOMES
 from database.batch_pipeline_policy import load_stage_policy
 from database.batch_pipeline_delivered_share import delivery_stamp
 from database.batch_pipeline_shadow_hook import mirror_refresh
@@ -27,11 +42,14 @@ from database.fsr_read_cache import writing
 from database.monthly_usage_totals import queue_increment
 from database.batch_pipeline_store import FirestoreStore
 from database import batch_pipeline_coalescing_completion as coalescing_completion
+from database import sync_jobs
 from database.batch_pipeline_projection_finish import (
+    PROJECTION_FINISH_ASYNC_CLOCK,
     PROJECTION_FINISH_DUE_FIELD,
     PROJECTION_FINISH_STATES,
-    PROJECTION_FINISH_STEP_FIELD,
     projection_finish_state_fields,
+    count_hold_field_changes,
+    record_hold_field_changes,
 )
 from database.batch_pipeline_privacy import assert_batch_write_allowed, BatchPrivacyBlocked, BatchPrivacyReason
 from database.batch_pipeline_projection_privacy import HOLD_REASONS
@@ -48,38 +66,30 @@ from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.batch_pipeline.projection_hold_observability import log_projection_hold
 from utils.batch_pipeline.scheduler import owner_key
 from utils.sync.processing_hold import MAX_HOLD_SECONDS
-from utils.sync import processing_hold
+from utils.sync import capture_end, processing_hold
+from database import batch_pipeline_native_finish as native_finish
+from database.batch_pipeline_projection_usage import charge_chain, extend_chain, usage_stamp
 from database.batch_pipeline_projection_protocol import (
+    PROJECTION_HEAD_BLOCK_TYPE,
+    PROJECTION_HEAD_BLOCKED_SINCE,
     ProjectionBlocked as ProjectionBlocked,
     ProjectionReplay as ProjectionReplay,
+    binding_from_hint,
     normalized_binding,
 )
 from database.batch_pipeline_projection_session import ProjectionSession as ProjectionSession, SOURCE_DELETED_JOBS
 
 logger = logging.getLogger(__name__)
 
-_USAGE_PERIOD = re.compile(r'(\d{4})-(\d{2})')
-
-
-def usage_stamp(now: datetime, usage_period: Any) -> datetime:
-    """Hour stamp for projection usage: ``now``, backdated into ``usage_period`` only across a rollover.
-
-    A cap-hold unit admitted under the owner's funded choice in month M is billed to M even when
-    projection completes in M+1 (lane 6, Subscription ruling B(a)). The stamp moves only backwards, to
-    the period's last second, and the hourly doc id/year/month/day/hour all derive from it, so the
-    month query reads it as M (transcription has no day rollup). Missing or malformed periods keep now.
-    """
-    match = _USAGE_PERIOD.fullmatch(usage_period) if isinstance(usage_period, str) else None
-    if match is None or not 1 <= int(match.group(2)) <= 12:
-        return now
-    start = datetime(int(match.group(1)), int(match.group(2)), 1, tzinfo=timezone.utc)
-    end = (start + timedelta(days=32)).replace(day=1)
-    return end - timedelta(seconds=1) if now >= end else now
-
 
 class ProjectionStore:
     def __init__(self, store: FirestoreStore):
         self.store = store
+        try:
+            advertise(store)
+        except Exception:
+            # Missing capability advertisement keeps producers on legacy packing.
+            logger.warning('event=batch_coalescing outcome=capability_unavailable')
 
     @property
     def client(self):
@@ -124,6 +134,30 @@ class ProjectionStore:
             )
         except Exception:
             logger.warning('event=free_allowance_lease decision=settlement_unavailable')
+
+    @staticmethod
+    def _wake_receipt_waiters(binding: ProjectionBinding, members: list[tuple[str, str]]) -> None:
+        """Publish the completed upload's job id, and each coalesced member's own handle.
+
+        Best-effort: the ledger is authoritative and a waiter rechecks on expiry, so a
+        Redis fault must neither fail nor undo a completion that already committed.
+        """
+        for job_id in (binding.job_id, *(member for _, member in members)):
+            try:
+                sync_jobs.leave_receipt_note(binding.owner_id, job_id)
+                sync_jobs.r.publish(sync_jobs.receipt_channel(binding.owner_id), job_id)
+            except Exception as error:
+                logger.warning('sync receipt wake unavailable exception_type=%s', type(error).__name__)
+
+    @staticmethod
+    def _wake_notes(outbox: FirestoreEnrichmentOutbox, row_id: str, token: str) -> None:
+        """Post-commit notes wake. The due row is durable and the outbox sweep repairs a miss: never raise."""
+        try:
+            outbox.wake(row_id, token)
+        except Exception as error:
+            logger.warning(
+                'event=batch_projection action=notes_wake outcome=error exception_type=%s', type(error).__name__
+            )
 
     def _observe_transcription(self, binding: ProjectionBinding, now: float, accounting: dict, result: dict) -> None:
         """Fail-open C1 transcript-landed write: ``sealed -> transcribed``.
@@ -188,9 +222,7 @@ class ProjectionStore:
                     'policy_parts': {**(job.get('policy_parts') or {}), 'projection': ProjectionPolicy().to_dict()},
                 }
         entry = self.ref('results', segment_id).get().to_dict() or {}
-        if not entry or not job.get('projection_binding'):
-            raise ProjectionBlocked('committed result and durable intake binding required')
-        return job, entry, normalized_binding(job['projection_binding'])
+        return job, entry, binding_from_hint(job, entry)
 
     def projection_watermark(self, hashed_owner: str) -> str | None:
         # A fetch hint only; assignment rereads the watermark transactionally.
@@ -230,7 +262,9 @@ class ProjectionStore:
     def check(self, session):
         @firestore.transactional
         def read(transaction):
-            session.prepare(transaction)
+            session.prepare(
+                transaction, lazy_owner=lever_enabled('projection_check_lazy_owner', session.binding.owner_id)
+            )
 
         self.run(read, policy=session.policy)
 
@@ -294,42 +328,54 @@ class ProjectionStore:
         receipt.update(settled)
         self._mirror(binding)
 
-    def defer_finish(self, segment_id: str, state: str | None, now: float) -> bool:
-        """Bound when the finish page retries a row whose last walk changed nothing.
+    def retire_async_finish(self, segment_id: str) -> bool:
+        """Classify a legacy async receipt; never change its state or obligation.
 
-        The fence re-reads ``projection_state`` inside the transaction. A row
-        that moved on is left untouched: its own state write already stamped it
-        due now, so a stale write can never defer a row with new work. Repeats
-        escalate 60 s, 300 s, 900 s and stay capped; only the lever's sweep
-        calls this, and a lever-off caller writes nothing. ``state`` is ``None``
-        when the sweep could not read the row: the clock is then stamped only
-        while the row is still in a finish state, so a failed read cannot strand
-        it and cannot touch a completed or pending row.
+        The pinned job policy is authoritative. Re-read both documents before
+        writing so a concurrent completion or policy pin cannot retire sync work.
         """
-        from config.batch_pipeline import PROJECTION_FINISH_BACKOFF_SECONDS, projection_finish_backoff_delay
+
+        @firestore.transactional
+        def commit(transaction):
+            job = self.ref('jobs', segment_id).get(transaction=transaction).to_dict() or {}
+            ref = self.ref('results', segment_id)
+            row = ref.get(transaction=transaction).to_dict() or {}
+            raw = (job.get('policy_parts') or {}).get('projection')
+            if raw is None or not ProjectionPolicy.from_dict(raw).async_projection:
+                return False
+            if (
+                row.get('projection_state') not in PROJECTION_FINISH_STATES
+                or row.get(PROJECTION_FINISH_DUE_FIELD) == PROJECTION_FINISH_ASYNC_CLOCK
+            ):
+                return False
+            transaction.update(ref, {PROJECTION_FINISH_DUE_FIELD: PROJECTION_FINISH_ASYNC_CLOCK})
+            return True
+
+        return bool(self.run(commit))
+
+    def note_head_blocked(self, segment_id: str, now: float, block_type: str) -> bool:
+        """Stamp a bounded-retry chain head's first failure; one write per episode.
+
+        ``run`` requires a ``@firestore.transactional`` callable. The Projector
+        once passed a plain function here, so every read failed with
+        ``ValueError('Transaction not in progress')`` and the 24 h head bound
+        (``projection_blocked_since``) never started.
+        """
 
         @firestore.transactional
         def commit(transaction):
             ref = self.ref('results', segment_id)
             row = ref.get(transaction=transaction).to_dict() or {}
-            current = row.get('projection_state')
-            if state is not None and current != state:
+            if row.get(PROJECTION_HEAD_BLOCKED_SINCE) is not None or row.get('projection_state') not in (
+                'pending',
+                'persisted',
+                'ready',
+            ):
                 return False
-            if current not in PROJECTION_FINISH_STATES:
-                return False
-            previous = row.get(PROJECTION_FINISH_STEP_FIELD)
-            cap = len(PROJECTION_FINISH_BACKOFF_SECONDS) - 1
-            step = min(previous + 1, cap) if isinstance(previous, int) and previous >= 0 else 0
-            transaction.update(
-                ref,
-                {
-                    PROJECTION_FINISH_DUE_FIELD: now + projection_finish_backoff_delay(step),
-                    PROJECTION_FINISH_STEP_FIELD: step,
-                },
-            )
+            transaction.update(ref, {PROJECTION_HEAD_BLOCKED_SINCE: now, PROJECTION_HEAD_BLOCK_TYPE: block_type})
             return True
 
-        return bool(self.run(commit))
+        return self.run(commit)
 
     def acknowledge(self, segment_id: str, binding: ProjectionBinding, now: float, *, policy=None):
 
@@ -445,7 +491,8 @@ class ProjectionStore:
                 finished = len(remaining) <= 1
                 receipt.update(state='ready' if finished else 'persisted', record_notes_deferred=True)
                 return result, finished, session.write_receipt(transaction, receipt)
-            backfill = session.job.get('priority') != 0
+            # A merge-promoted row keeps its admission class for dispatch and fair-use.
+            backfill = session.job.get('admitted_priority', session.job.get('priority')) != 0
             # The enrichment obligation and its exactly-once projection
             # receipt commit together, fenced against account deletion.
             completed = receipt.get('size_rollover_enriched', [])
@@ -528,22 +575,27 @@ class ProjectionStore:
 
         policy = policy or self.policy(segment_id)
         group_ready = projection_followup_page_enabled()
+        outbox = FirestoreEnrichmentOutbox(self.client)
+        notes_wakes: list[tuple[str, str]] = []
 
         @firestore.transactional
         def commit(transaction):
+            notes_wakes.clear()
             session = self.session(segment_id, binding, now, policy=policy)
             session.prepare(transaction, replay=False)
             if session.receipt().get('state') != 'ready':
-                return False
+                return False, {}
             held = False
+            unsettled = False
             ready = []
             for sibling in binding.segment_ids:
                 job = self.ref('jobs', sibling).get(transaction=transaction).to_dict() or {}
                 result = self.ref('results', sibling).get(transaction=transaction).to_dict() or {}
+                quarantined = False
                 if (result.get('projection') or {}).get('state') == 'quarantined':
                     if not job.get('projection_binding') or normalized_binding(job['projection_binding']) != binding:
                         raise ProjectionBlocked('quarantined sibling binding mismatch')
-                    held = True
+                    held = quarantined = True
                 if job.get('state') == 'quarantined':
                     if (
                         not job.get('projection_binding')
@@ -551,7 +603,12 @@ class ProjectionStore:
                         or job.get('merge_pending') is not False
                     ):
                         raise ProjectionBlocked('quarantined sibling binding mismatch')
-                    held = True
+                    held = quarantined = True
+                unsettled = unsettled or not (
+                    quarantined
+                    or result.get('projection_state') == 'erased'
+                    or (result.get('projection') or {}).get('state') == 'ready'
+                )
                 if (
                     group_ready
                     and (result.get('projection') or {}).get('state') == 'ready'
@@ -565,21 +622,87 @@ class ProjectionStore:
                         or result.get('segment_id') != sibling
                     ):
                         raise ProjectionBlocked('ready sibling binding mismatch')
-                    ready.append(self.ref('results', sibling))
+                    ready.append(
+                        (
+                            self.ref('results', sibling),
+                            ProjectionPolicy.from_dict((job.get('policy_parts') or {}).get('projection') or {}),
+                            result,
+                        )
+                    )
+            writes = []
+            if (
+                held
+                and not unsettled
+                and capture_end.enabled()
+                and binding.record_origin
+                and not binding.partial_record
+                and binding.target_conversation_id
+            ):
+                # Every other unit of the record landed; the held ones wait for
+                # recovery (about an hour). The sealed record's first notes need
+                # not: stamp the seal they cover, then pull the obligation to now.
+                target = (
+                    self.client.collection('users')
+                    .document(binding.owner_id)
+                    .collection('conversations')
+                    .document(binding.target_conversation_id)
+                )
+                row = target.get(transaction=transaction).to_dict() or {}
+                if capture_end.seal_barrier(row) is None:
+                    row_id = reprocess.key(binding.owner_id, binding.target_conversation_id)
+                    tx = _ClientTransaction(self.client, transaction)
+                    token = outbox.expedite(row_id, now=now, tx=tx, pending_writes=writes)
+                    if token:
+                        notes_wakes.append((row_id, token))
+                    # Only a held row's callback asks for proof; one stamp per seal.
+                    if (
+                        isinstance(row.get(processing_hold.FIELD), dict)
+                        and row.get('record_sealed_at')
+                        and not capture_end.units_settled(row)
+                    ):
+                        field = f'{processing_hold.FIELD}.{capture_end.UNITS_SETTLED_FIELD}'
+                        transaction.update(target, {field: row['record_sealed_at']})
+            for ref, data in writes:
+                transaction.set(ref, data)
             if held:
                 # Ready receipts have completed their follow-ups even when a
                 # sibling is held. Settle their hints without inventing holds.
-                for ref in ready if group_ready else [session.result_ref]:
-                    transaction.update(
-                        ref, {'projection_state': 'ready', **projection_finish_state_fields('ready', now)}
-                    )
-            return held
+                field_diffs: dict[str, int] = {}
+                rows = ready if group_ready else [(session.result_ref, policy, session.entry)]
+                for ref, ready_policy, before in rows:
+                    fields = {
+                        'projection_state': 'ready',
+                        **projection_finish_state_fields('ready', now, async_projection=ready_policy.async_projection),
+                    }
+                    transaction.update(ref, fields)
+                    count_hold_field_changes(field_diffs, before, fields)
+                return held, field_diffs
+            return held, {}
 
-        held = self.run(commit, policy=policy)
+        held, field_diffs = self.run(commit, policy=policy)
+        record_hold_field_changes(field_diffs)
+        for row_id, token in notes_wakes:
+            self._wake_notes(outbox, row_id, token)
         self._mirror(binding)
         return held
 
-    def prepare_accounting(self, binding: ProjectionBinding, now: float, *, held: bool = False) -> dict | None:
+    def completion_entries(self, binding: ProjectionBinding) -> dict[str, dict]:
+        """Read accounting's result rows once to rule out a known-mixed fast attempt.
+
+        These are hints only: completion still verifies every sibling in its
+        authorizing transaction. Stop at the same unready row as accounting.
+        """
+        entries = {}
+        for sid in binding.segment_ids:
+            entry = self.ref('results', sid).get().to_dict() or {}
+            entries[sid] = entry
+            if entry.get('projection_state') != 'erased' and (entry.get('projection') or {}).get('state') != 'ready':
+                break
+        return entries
+
+    def prepare_accounting(
+        self, binding: ProjectionBinding, now: float, *, held: bool = False, result_entries: dict | None = None
+    ) -> dict | None:
         """Resolve usage attribution outside the retryable completion transaction.
 
         ``held`` accounts a partial: quarantined siblings without a receipt are
@@ -593,7 +716,9 @@ class ProjectionStore:
         source = 'sync_backfill'
         source_deleted = False
         for sid in binding.segment_ids:
-            entry = self.ref('results', sid).get().to_dict() or {}
+            entry = (
+                result_entries[sid] if result_entries is not None else self.ref('results', sid).get().to_dict() or {}
+            )
             if entry.get('projection_state') == 'erased':
                 continue
             parts = entry.get('projection_parts')
@@ -615,7 +740,7 @@ class ProjectionStore:
                 raise ProjectionBlocked('validated speech accounting receipt required')
             seconds += value
             job = self.ref('jobs', sid).get().to_dict() or {}
-            if job.get('priority') == 0:
+            if job.get('admitted_priority', job.get('priority')) == 0:
                 source = 'sync_fresh'
         ledger = sync_content_ledger_ref(self.client, binding.owner_id, binding.content_id).get().to_dict() or {}
         if held and not batch_projection_ledger_owner_matches(
@@ -687,33 +812,113 @@ class ProjectionStore:
         }
 
     def complete(
-        self, segment_id: str, binding: ProjectionBinding, now: float, accounting: dict, *, policy=None
+        self, segment_id: str, binding: ProjectionBinding, now: float, accounting: dict | None, *, policy=None
     ) -> dict | None:
         """Complete only after every bound sibling persisted and marked enrichment."""
         policy = policy or self.policy(segment_id)
+        completion_accounting = accounting if accounting is not None else {}
         coalescing_receipts: list[tuple[str, str]] = []
         notes_wakes = []
+        sealed_proofs: list[str] = []
+        native_manual_wakes: list[tuple[str, int]] = []
+        delivered_uploads = []
+        completion_upload = {}
+        finish_resolution: list[tuple[str, str]] = []
 
         @firestore.transactional
         def commit(transaction):
+            nonlocal completion_accounting
+            finish_resolution.clear()
             coalescing_receipts.clear()
+            zero_speech = accounting is None
             notes_wakes.clear()
+            sealed_proofs.clear()
+            native_manual_wakes.clear()
+            delivered_uploads.clear()
             session = self.session(segment_id, binding, now, policy=policy)
             session.prepare(transaction, replay=False)
+            completion_upload.clear()
+            completion_upload.update(session.ledger)
+            if zero_speech and (
+                binding.record_origin
+                or binding.native_record
+                or session.ledger.get('status') == BATCH_PARTIAL_STATUS
+                or session.ledger.get('usage_committed_seconds', 0) != 0
+            ):
+                return None, False, 0
+            # Use the transaction's billing generation for both the zero-usage
+            # stamp and post-commit observers, including settlement on replay.
+            completion_accounting = (
+                {
+                    'seconds': 0.0,
+                    'updates': {},
+                    'charged': 0.0,
+                    'billing_generation': (
+                        session.ledger.get('allowance_billing_started_at')
+                        if session.ledger.get('usage_committed_at') is not None
+                        else datetime.fromtimestamp(now, timezone.utc)
+                    ),
+                }
+                if accounting is None
+                else accounting
+            )
             members = coalescing_completion.prepare(
                 self.client, self.store.namespace, transaction, binding, session.ledger
             )
+            delivered_uploads.extend(member for _, _, member, _ in members)
             coalescing_receipts.extend(
                 ('intakes', member['job_id']) for member in (session.ledger.get('coalescing') or {}).get('members', [])
             )
             receipts = []
             live_siblings = []
+            sibling_policies = {}
             erased_count = 0
             captured_seconds = 0.0
             terminal_empty_count = 0
+            target = binding.target_conversation_id
+            upload_revision = native_finish.upload_revision(session.job)
+            sealed_at = session.job.get('record_sealed_at')
+            native_manual_candidate = bool(
+                target
+                and binding.native_record
+                and binding.record_origin
+                and not binding.partial_record
+                and upload_revision is not None
+                and sealed_at
+                and session.ledger.get('status') != BATCH_PARTIAL_STATUS
+            )
+            silent_count = 0
             for sibling in binding.segment_ids:
-                job = self.ref('jobs', sibling).get(transaction=transaction).to_dict() or {}
-                entry = self.ref('results', sibling).get(transaction=transaction).to_dict() or {}
+                if zero_speech and sibling == segment_id:
+                    job, entry = session.job, session.entry
+                else:
+                    job = self.ref('jobs', sibling).get(transaction=transaction).to_dict() or {}
+                    entry = self.ref('results', sibling).get(transaction=transaction).to_dict() or {}
+                if zero_speech and (
+                    job.get('shadow')
+                    or job.get('owner_id') != binding.owner_id
+                    or job.get('privacy_generation') != binding.privacy_generation
+                    or job.get('result') != entry.get('result')
+                    or entry.get('owner_key') != owner_key(binding.owner_id)
+                    or entry.get('segment_id') != sibling
+                    or entry.get('result', {}).get('outcome') != 'silence'
+                    or entry.get('projection_parts')
+                    or entry.get('projection_state') not in {'ready', 'completed'}
+                    or (entry.get('projection') or {}).get('state') != 'ready'
+                    or (entry.get('projection') or {}).get('speech_seconds') != 0
+                    or any(
+                        (entry.get('projection') or {}).get(field)
+                        for field in (
+                            'conversation_id',
+                            'disposition',
+                            'privacy_reason',
+                            'audio_required',
+                            'enrichment_required',
+                            'size_rollover_outputs',
+                        )
+                    )
+                ):
+                    return None, False, 0
                 from utils.batch_pipeline.input_retention import input_expiring
 
                 if artifact_missing(job) or input_expiring(job):
@@ -724,9 +929,18 @@ class ProjectionStore:
                     receipts.append({'state': 'ready', 'conversation_id': None, 'created': False})
                     erased_count += 1
                     continue
+                if native_manual_candidate:
+                    native_manual_candidate = native_finish.unit_matches(
+                        job, entry, binding, sibling, upload_revision, sealed_at
+                    )
+                if entry.get('result', {}).get('outcome') in EMPTY_OUTCOMES:
+                    silent_count += 1
                 if entry.get('result', {}).get('outcome') == 'no_recoverable_speech':
                     terminal_empty_count += 1
                 live_siblings.append(sibling)
+                sibling_policies[sibling] = ProjectionPolicy.from_dict(
+                    (job.get('policy_parts') or {}).get('projection') or {}
+                )
                 captured_seconds += job.get('duration_seconds', 0.0)
                 if not job.get('projection_binding') or normalized_binding(job['projection_binding']) != binding:
                     raise ProjectionBlocked('sibling binding mismatch')
@@ -738,12 +952,20 @@ class ProjectionStore:
             # This is a job-wide decision after collecting every sibling/part.
             # A no-text receipt must suppress IDs from parts assigned earlier.
             source_deleted = any(receipt.get('disposition') == 'source_deleted' for receipt in receipts)
+            native_manual_candidate = (
+                native_manual_candidate
+                and not (source_deleted or erased_count or terminal_empty_count)
+                and native_finish.receipts_match(target, receipts)
+            )
             conversation_rows = {}
-            new, updated = self._visible(transaction, binding, receipts, rows_out=conversation_rows)
+            new, updated = (
+                ([], []) if zero_speech else self._visible(transaction, binding, receipts, rows_out=conversation_rows)
+            )
             superseded_count = sum(receipt.get('disposition') == 'superseded' for receipt in receipts)
             deleted_output_count = sum(receipt.get('disposition') == 'output_deleted' for receipt in receipts)
             # Re-read canonical deletion fences before publishing any visible IDs.
-            session.guard(transaction, (*new, *updated))
+            if not zero_speech:
+                session.guard(transaction, (*new, *updated))
             result = {
                 'new_memories': new,
                 'updated_memories': updated,
@@ -806,14 +1028,45 @@ class ProjectionStore:
                 return old, False, 0
             # Part-level attribution need not sum to the worker's speech union
             # for older receipts. The immutable result summary owns metering.
-            seconds = sum(
-                (self.ref('results', sid).get(transaction=transaction).to_dict() or {})
-                .get('projection', {})
-                .get('speech_seconds', 0.0)
-                for sid in live_siblings
+            seconds = (
+                0.0
+                if zero_speech
+                else sum(
+                    (self.ref('results', sid).get(transaction=transaction).to_dict() or {})
+                    .get('projection', {})
+                    .get('speech_seconds', 0.0)
+                    for sid in live_siblings
+                )
             )
-            if seconds != accounting['seconds']:
+            if seconds != completion_accounting['seconds']:
                 raise ProjectionBlocked('speech accounting changed during completion')
+            cid = binding.target_conversation_id
+            silent = silent_count == len(binding.segment_ids) or result['outcome'] == 'expected_silence'
+            recording_ref = None
+            finish_update = {}
+            finish_outcome = 'whole_record_resolved_empty'
+            if (
+                cid
+                and binding.native_record
+                and not binding.partial_record
+                and not (result.get('reason_code') or erased_count or superseded_count or deleted_output_count)
+                and manual_end_marker_enabled()
+            ):
+                content, _ = record_identity(binding.owner_id, cid)
+                if binding.content_id == content and binding.job_id == 'bp_' + content:
+                    collection = self.client.collection('users').document(binding.owner_id).collection('conversations')
+                    recording_ref = collection.document(cid)
+                    row = conversation_rows.get(cid)
+                    if row is None:
+                        row = (
+                            recording_ref.get(transaction=transaction, field_paths=FINISH_SOURCE_FIELDS).to_dict() or {}
+                        )
+                    if silent or len(binding.segment_ids) > 1 or row.get(FINISH_RECORDING_FIELD):
+                        finish_update = self._v3_finish_update(transaction, collection, cid, row, silent, session, now)
+                    if finish_update.get('v3_manual_end'):
+                        finish_outcome = 'whole_record_consumed'
+                    elif row.get('sync_merged_into'):
+                        finish_outcome = 'whole_record_redirected'
             if (
                 record_notes_eager_enabled()
                 and not source_deleted
@@ -854,6 +1107,19 @@ class ProjectionStore:
                     due_at = now if eager else now + settle_seconds()
                     hold_owns_delay = producer_ready and processing_hold.FIELD in row
                     if hold_owns_delay:
+
+                        def sealed_record(row=row, canonical=canonical):
+                            # Every unit of this record is projected by now and this job
+                            # carries the row's current upload: the barrier is the proof.
+                            proven = bool(
+                                capture_end.enabled()
+                                and session.job.get('record_input_upload_revision') is not None
+                                and capture_end.seal_barrier(row) is None
+                            )
+                            if proven:
+                                sealed_proofs.append(canonical)
+                            return proven
+
                         # The transcript arrival already started this clock.
                         # Do not add another settle after its absolute deadline.
                         # Only clocks are needed here: raw Firestore transcript
@@ -870,6 +1136,7 @@ class ProjectionStore:
                                 },
                                 {'first_pending_at': now},
                                 now=now,
+                                end_proven=sealed_record,
                             )
                             if processing_hold.enabled_for(row)
                             else ('ready', None)
@@ -909,8 +1176,47 @@ class ProjectionStore:
                         session.ledger_ref, {'record_notes_prepared_outputs': sorted(prepared | set(outputs[:128]))}
                     )
                     return None, False, 0
+            elif capture_end.enabled() and binding.record_origin and not binding.partial_record and not source_deleted:
+                # Every unit of the record landed. A sealed live record without
+                # notes needs no first-summary deadline: its obligation is due
+                # now, and the wake follows the ledger's ``transcribed`` below.
+                outbox = FirestoreEnrichmentOutbox(self.client)
+                writes = []
+                for canonical in sorted(set(new + updated)):
+                    if capture_end.seal_barrier(conversation_rows.get(canonical) or {}) is None:
+                        row_id = reprocess.key(binding.owner_id, canonical)
+                        tx = _ClientTransaction(self.client, transaction)
+                        token = outbox.expedite(row_id, now=now, tx=tx, pending_writes=writes)
+                        if token:
+                            notes_wakes.append((outbox, row_id, token))
+                for ref, data in writes:
+                    transaction.set(ref, data)
+            if (
+                native_manual_candidate
+                and target
+                and upload_revision is not None
+                and set(new + updated) == {target}
+                and seconds > 0
+            ):
+                ready_patch = native_finish.ready_patch(
+                    conversation_rows.get(target) or {}, upload_revision, sealed_at, now
+                )
+                if ready_patch:
+                    ready_ref = (
+                        self.client.collection('users')
+                        .document(binding.owner_id)
+                        .collection('conversations')
+                        .document(target)
+                    )
+                    transaction.update(ready_ref, ready_patch)
+                    native_manual_wakes.append((target, upload_revision))
+            if finish_update and recording_ref is not None:
+                transaction.update(recording_ref, finish_update)
+                finish_resolution.append((recording_ref.id, finish_outcome))
             if not source_deleted:
-                self._commit_usage(transaction, session.ledger_ref, session.ledger, binding, accounting, seconds, now)
+                self._commit_usage(
+                    transaction, session.ledger_ref, session.ledger, binding, completion_accounting, seconds, now
+                )
             from database.sync_ledger import complete_batch_projection_in_transaction
 
             complete_batch_projection_in_transaction(
@@ -930,25 +1236,110 @@ class ProjectionStore:
                 # before client publication or completion retention.
                 transaction.update(
                     self.ref('results', sibling),
-                    {'projection_state': 'ready', **projection_finish_state_fields('ready', now)},
+                    {
+                        'projection_state': 'ready',
+                        **projection_finish_state_fields(
+                            'ready', now, async_projection=sibling_policies[sibling].async_projection
+                        ),
+                    },
                 )
                 transaction.update(self.ref('jobs', sibling), {'client_status': 'completed', 'client_result': result})
             return result, True, captured_seconds
 
-        with nullcontext() if accounting.get('source_deleted') else writing('usage_month_cache', binding.owner_id):
+        with (
+            nullcontext()
+            if accounting is None or accounting.get('source_deleted')
+            else writing('usage_month_cache', binding.owner_id)
+        ):
             result, changed, seconds = self.run(commit, policy=policy)
+        # Only a first durable publication owns the upload sample. Observe it
+        # before post-commit work that could fail and leave a replay to finish.
+        observe_completion(
+            completion_upload,
+            delivered_uploads,
+            merged=bool(coalescing_receipts),
+            changed=changed,
+            result=result,
+            now=now,
+        )
+        if changed and not binding.native_record and experiment('receipt_long_poll', binding.owner_id):
+            # Experiment receipt_long_poll: the upload's durable status just became completed.
+            # Wake its waiters now that the ledger is committed, as a finished legacy job does.
+            self._wake_receipt_waiters(binding, coalescing_receipts)
+        if finish_resolution:
+            recording_id, outcome = finish_resolution[0]
+            v3_metrics.FINISH_NO_POINTER.labels(outcome).inc()
+            if outcome == 'whole_record_consumed':
+                v3_triggers.enqueue_pending(binding.owner_id, manual_end_id=recording_id)
+        if changed:
+            # Before any notes wake: the woken callback's seal proof reads this stage.
+            self._observe_transcription(binding, now, completion_accounting, result)
+        if changed and native_manual_wakes:
+            from utils.conversations.v3.triggers import wake_native_manual_ready
+
+            for cid, revision in native_manual_wakes:
+                wake_native_manual_ready(binding.owner_id, cid, revision)
+        for _ in sealed_proofs:
+            capture_end.record_proof('sealed')  # Once per committed proof, never per retry.
         for outbox, row_id, token in notes_wakes:
-            outbox.wake(row_id, token)
+            self._wake_notes(outbox, row_id, token)
         self._mirror(binding, coalescing_receipts)
         if result is not None and result.get('reason_code') != 'source_deleted':
-            self._settle_allowance(binding, now, accounting, binding.segment_ids)
+            self._settle_allowance(binding, now, completion_accounting, binding.segment_ids)
         if changed:
-            self._observe_transcription(binding, now, accounting, result)
             if result.get('reason_code') == 'source_deleted':
                 SOURCE_DELETED_JOBS.inc()
                 logger.info('event=batch_projection action=completion outcome=source_deleted')
             record_correctness('projection_completed', seconds=seconds)
         return result
+
+    def _v3_finish_update(self, transaction, collection, cid, row, silent, session, now):
+        window_id = row.get(FINISH_WINDOW_FIELD)
+        upload_revision = session.job.get('record_input_upload_revision')
+        if (
+            (not silent and row.get(native_finish.NATIVE_MANUAL_STOP))
+            or not (window_id or row.get(FINISH_RECORDING_FIELD))
+            or not row.get('v3_manual_end_requested')
+            or row.get('v3_manual_end')
+            or any(row.get(k) for k in ('record_audio_partial', 'record_upload_failed', 'is_locked'))
+            or row.get('data_protection_level') == 'private'
+            or (upload_revision is not None and upload_revision != row.get('record_upload_revision'))
+        ):
+            return {}
+        if row.get('sync_merged_into'):
+            # A redirect proves custody, but the survivor may contain speech beyond this recording's cut.
+            return {'v3_manual_end_requested': False} if row.get(FINISH_RECORDING_FIELD) is True else {}
+        if (
+            row.get('deleted')
+            or not row.get('recording')
+            or row.get('status') != 'completed'
+            or not row.get('finished_at')
+        ):
+            return {}
+        clock = datetime.fromtimestamp(now, timezone.utc)
+        if silent and not window_id:
+            if row.get('discarded') or not has_finish_content(row, {}, cid):
+                return {'v3_manual_end_requested': False}
+        elif silent:
+            window = (
+                collection.document(window_id).get(transaction=transaction, field_paths=FINISH_FIELDS).to_dict() or {}
+            )
+            if (
+                row.get('discarded')
+                or not active([window], clock)
+                or window.get('is_locked')
+                or row['finished_at'] < (window.get('finished_at') or row['finished_at'])
+                or cid not in (window.get('v3_recording_ids') or ())
+                or not has_finish_content(row, window, cid)
+            ):
+                return {'v3_manual_end_requested': False}
+        elif row.get('discarded') or not row.get('record_projection_revision'):
+            return {}
+        return {
+            'v3_manual_end': True,
+            'v3_pending': True,
+            'v3_pending_since': row.get('v3_pending_since') or clock,
+        }
 
     def _visible(
         self, transaction, binding: ProjectionBinding, receipts, *, source_deleted=False, rows_out=None
@@ -981,11 +1372,12 @@ class ProjectionStore:
                 )
                 if not row or (row.get('deleted') and not row.get('sync_merged_into')):
                     raise ProjectionBlocked('projected conversation deleted')
-                if not row.get('sync_merged_into'):
-                    if rows_out is not None:
-                        rows_out[cid] = row
+                target = row.get('sync_merged_into')
+                if rows_out is not None and (not target or cid == binding.target_conversation_id):
+                    rows_out[cid] = row
+                if not target:
                     break
-                cid = row['sync_merged_into']
+                cid = target
             if cid:
                 mapped.append((cid, receipt['created'] and cid == original_id))
         new = sorted({cid for cid, created in mapped if created})
@@ -1165,46 +1557,6 @@ class ProjectionStore:
         if changed:
             logger.info('event=batch_held_partial outcome=completed held=%d', outcome[0]['held_segments'])
         return outcome
-
-
-def charge_chain(ledger: dict) -> tuple[list[float], list[float | None]]:
-    """A partial ledger's charge boundaries (from 0.0) and each step's commit time.
-
-    A step without a recorded time (an unknown age) is never re-issued: its
-    fair-use once-key may already have expired.
-    """
-    steps = ledger.get('usage_steps')
-    if not (isinstance(steps, list) and steps and steps[0] == 0.0):
-        committed = ledger.get('usage_committed_seconds', 0.0)
-        steps = [0.0, committed] if committed else [0.0]
-    times = ledger.get('usage_step_times')
-    if not (isinstance(times, list) and len(times) == len(steps) - 1):
-        times = [None] * (len(steps) - 1)
-    return list(steps), list(times)
-
-
-def extend_chain(steps, times, seconds: float, now: float) -> tuple[list[float], list[float | None]]:
-    if seconds > steps[-1]:
-        return [*steps, seconds], [*times, now]
-    return list(steps), list(times)
-
-
-def assignment_held_without_recovery(job: dict, entry: dict) -> bool:
-    """An assignment-quarantined unit that nothing automatic will change.
-
-    The quarantined receipt is replay-fenced and the job is recovery-held: no
-    sweep reassigns the row and no worker redrive is pending. Only a reviewed
-    operator redrive (for example after a discarded record is restored) can
-    move it; until then its committed result and encrypted audio stay put.
-    """
-    if (entry.get('projection') or {}).get('state') != 'quarantined':
-        return False
-    if job.get('recovery_state') != 'held':
-        return False
-    return not any(
-        isinstance(job.get(key), dict) and job[key].get('state') not in {'completed', 'failed_held'}
-        for key in OPERATOR_INTENTS
-    )
 
 
 class _ClientTransaction:

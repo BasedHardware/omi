@@ -1,5 +1,5 @@
 // Derived by python3 tool/perf_shell.py from main.dart. Do not hand edit.
-// Extracted shell SHA256 (imports, telemetry field, builder chain): 2439a00fb970e6596809afefb4c7821c9997b192c904fdc80c0b1e92c9f30056
+// Extracted shell SHA256 (imports, telemetry field, builder chain): 91966b39d55cd57ddb2231bf221cbc14b8a284e5a5e0fa283aa2ca0c4b9c2128
 // ignore_for_file: unused_import, unnecessary_import
 import 'package:omi/services/on_device/on_device_background.dart';
 import 'package:omi/services/onboarding_sync_runtime.dart';
@@ -22,6 +22,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
+import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/services/app_review_service.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 import 'package:omi/widgets/bluetooth_guidance_listener.dart';
@@ -54,6 +55,7 @@ import 'package:omi/startup/boot_crash_handlers.dart';
 import 'package:omi/startup/boot_journal.dart';
 import 'package:omi/startup/boot_recovery.dart';
 import 'package:omi/startup/boot_recovery_app.dart';
+import 'package:omi/startup/local_dev_reachability.dart';
 import 'package:omi/startup/startup_error_router.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/apps/providers/add_app_provider.dart';
@@ -72,7 +74,9 @@ import 'package:omi/services/capture/local_segment_store.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/conversation_task_presence_provider.dart';
+import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/episode_provider.dart';
+import 'package:omi/providers/home_feed_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/folder_provider.dart';
 import 'package:omi/providers/goals_provider.dart';
@@ -119,6 +123,7 @@ import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_service.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/notification_channel_strings.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/main.dart' show MyApp, CustomErrorWidget;
 
 /// The exact production builder chain, with an inert seeded page boundary.
@@ -191,8 +196,10 @@ class _PerfProductionShellState extends State<PerfProductionShell> {
                   child: KeyedSubtree(key: ValueKey(brightness), child: child!),
                 );
                 final guidedContent = BluetoothGuidanceListener(child: content);
-                return SessionReplayScope(
-                  child: widget.iosAnalytics ? RageClickContextTracker(child: guidedContent) : guidedContent,
+                return ExperimentalDesignScope(
+                  child: SessionReplayScope(
+                    child: widget.iosAnalytics ? RageClickContextTracker(child: guidedContent) : guidedContent,
+                  ),
                 );
               },
               home: TalkerWrapper(

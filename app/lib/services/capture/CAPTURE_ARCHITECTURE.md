@@ -97,12 +97,22 @@ with no live taker is dropped rather than stranded on idle.
 listener callback dispatch events; nothing else mutates ownership.
 
 User/API intents: `PhoneStartRequested`, `PhoneStopRequested`,
-`FinishRequested`, `PauseCaptureRequested`, `ResumeCaptureRequested`,
+`PhoneDiscardRequested`, `FinishRequested`, `PauseCaptureRequested`, `ResumeCaptureRequested`,
 `OfflineMuteToggled`, `DeviceStartRequested`, `DeviceStopRequested`,
 `DeviceUpdated`, `PhoneBatchStartRequested`, `DevicePauseRequested`,
 `DeviceResumeRequested`, `BatchModeSetRequested`,
 `TranscriptionSettingsChanged`, `RecordProfileChanged`,
 `OnboardingBatchChanged`.
+
+`PhoneDiscardRequested` is Undo on Home's recording bar. It moves ownership exactly as a user
+`PhoneStopRequested` does (pendant resume, policy restore, call conversion), with one difference:
+the live teardown is `DiscardPhoneLiveStage`, which keeps nothing. That stage does not flush, it
+drops the recording's WALs (`LocalWalSyncImpl.discardRecording`, CUSTODY invariant 2) and clears
+the transcript, and nothing is processed. After the socket closes, `discardPhoneRecording` deletes
+the server's copy by recording id. The delete is persisted before the first attempt and cleared
+only when the server accepts it, so a delete an offline or killed app could not finish runs again
+on the next launch (`capture_phone_discard.dart`). Batch phone sessions and captures the phone does
+not own are ignored.
 
 A Live Activity tap sends `PauseCaptureRequested`, `ResumeCaptureRequested` or
 `FinishRequested` with the card's `SystemSurfaceTarget` (recording id and
@@ -135,7 +145,7 @@ awaited, against `CaptureEffectPorts` — one method per primitive:
 |---|---|
 | `writePolicy(muted)` | `_setCaptureMuted` durable admission write; returns `PolicyWriteOutcome` and a superseded policy aborts the rest of the transition. |
 | `stopBleStream` / `startBleStream` | `_closeBleStream` / `_initiateDeviceAudioStreaming`. |
-| `openSocket(spec)` / `closeSocket(reason)` | `_initiateWebsocket` / `_socket?.stop`. |
+| `openSocket(spec)` / `closeSocket(reason, userStop)` | `_initiateWebsocket` / `_socket?.stop`; `userStop` sends `finalization_reason: user_stop` first. |
 | `startNativeMic(mode)` / `stopNativeMic()` | live → `_resumeMicRecording`; batch → `_startPhoneMicBatchBody`; stop → `_phoneMic.stop()`. |
 | `setNativeWriterGate(source, admitted)` | `CaptureNativeWriterGate` interface. **Interface only**: no native per-source gate exists, so production uses `NoopCaptureNativeWriterGate` and batch handoffs stay refused rather than silently unsafe. |
 | `finalizeWal` | `_wal.getSyncs().phone.finalizeCurrentSession()`. |
@@ -211,16 +221,13 @@ committed pendant/phone/call session the queued roll stays the only retirement �
 the revision fence alone blocks the stale continuation. Production never sets
 the depth, never probes, and never rolls synchronously: real keepalive ticks,
 transcription-settings reconnects, and call paths always require committed
-`pendantLive` plus a current generation; `onClosed` still mutates
-three flags at callback time — `_keepAliveEpoch++` invalidates any keepalive
-reconnect attempt in flight for the now-dead socket (a tick can fire between
-the close callback and the queued `SocketClosed`, so the epoch must move
-before dispatch), `_socketCloseQueued` lets `keepAliveScheduledForTesting`
-observe a queued close without pumping the event queue (existing
-reconnect-test contract), and `_transcriptServiceReady = false` drops
-readiness immediately because the keepalive tick and reconnect gates read it
-synchronously while the dead socket object may still be non-null. Everything
-else — status reset, wedge completion, interrupted-state publish, snackbar,
+`pendantLive` plus a current generation. `onClosed` sets `_socketCloseQueued`
+so `keepAliveScheduledForTesting` can observe a queued close without pumping the
+event queue, and sets `_transcriptServiceReady = false` immediately because
+reconnect gates read it synchronously while the dead socket object may still be
+non-null. An admitted reconnect remains single-flight until its dispatch
+finishes, even if the socket closes while it is running. Everything else —
+status reset, wedge completion, interrupted-state publish, snackbar,
 reconnect-pending mark, `_startKeepAliveServices` — runs inside
 `_socketClosedBody` under dispatch. `onConnected` is fully queued: the
 interrupted→record/deviceRecord restore and the mic restart live in
@@ -250,7 +257,7 @@ cannot execute reconnect effects.
 | `systemAudioRecord` keepalive lane | Read by `_shouldReconnectTranscriptionSocket`/reconnect bodies. | macOS system-audio lane shares the socket but is not coordinator-owned yet. |
 | `setBackgroundModeEnabled` | Writes native-streaming prefs directly. | Preference/config management; does not start or stop a capture owner. |
 | `recordingState` ownership reads | Reconnect gates (`_shouldReconnectTranscriptionSocket`, `_reconnectDeviceCaptureBody`) consult the legacy mirror alongside the staged phase. | Compatibility while the mirror still feeds UI; guarded by staged phase checks. |
-| `onClosed` sync flags | `_keepAliveEpoch++`, `_socketCloseQueued`, `_transcriptServiceReady = false`. | Documented above — the callback-time window a queued event cannot close. |
+| `onClosed` sync flags | `_socketCloseQueued`, `_transcriptServiceReady = false`. | Documented above — the callback-time window a queued event cannot close. |
 | Stage-internal socket/BLE/WAL | `_initiateWebsocket`, `_initiateDeviceAudioStreaming`, `finalizeCurrentSession`, `_rollCaptureSession` run inside `RunStage` bodies behind staged-ownership guards. | The defined `BleStreamStart`/`WalFinalize`/`WalSessionRoll` effects are not emitted yet; extraction continues in a later seam. |
 
 Still staged bodies (`RunStage`) in `CaptureController._runCaptureStage`:
@@ -482,7 +489,13 @@ dispatches simply sanitizes again next launch.
   `OfflineMuteToggled` with no connected device emits `PolicyWrite(false)` and nothing
   else — no `ResumeDeviceTailStage`, no socket, no BLE open. An offline
   unmute changes admission, never ownership. With a connected pendant, hardware
-  confirmation precedes the policy write but still starts no local capture.
+  confirmation precedes the policy write; the reducer still starts nothing, and
+  the controller (`_resumeStartingIdlePendant`) then starts the idle pendant.
+  `DeviceResumeRequested` (pendant double-press) shares this idle rule.
+- A pendant muted before the app process restarted resolves to a paused
+  session on its cold start: the start commits `RecordingState.pause` without
+  an audio subscription instead of failing closed to idle, so Resume stays
+  reachable (`_commitMutedStartAsPaused`).
 - Every fresh device session resolves the pendant mute before its transport
   stage. `DeviceMuteResolved` folds the effective policy into both the staged
   and committed pendant phase, preserving the active session and live/batch
@@ -539,3 +552,33 @@ and keepalive ticks.
 Remaining legacy: the staged bodies listed above, plus UI-adjacent controller
 concerns (location capture, metrics, optimistic processing) that never made
 ownership decisions.
+
+## Conversation windows on a continuing live socket (#20365)
+
+A source recording/socket can carry several server conversations. Its recording ID stays stable,
+while each completed conversation rotates a separate window revision with a factual phone-clock
+start. Reset and rearm publish together; stopping/error does not open another window.
+
+`capture_conversation_custody.dart` admits an immutable close before yielding: the WAL owner seals
+an exclusive audio cut, and the close retains its segment arrivals, socket mode, interruption state
+and account generation. Only stamping runs in the ordered tail. Each conversation has its own
+confirmation/fallback; coverage and recovery never run inside that tail. Duplicate processing IDs
+do not rotate the next window. Account clearing retires pending authority and timers, while
+already-admitted writes remain fenced by their original WAL generation.
+
+Process Now reserves the same cut before its disk/HTTP waits. A server close during its drain adopts
+that exact window. After the local window has rotated, an intervening server ID is ambiguous until
+the HTTP result supplies the exact ID: a matching ID confirms the original cut, a different ID owns
+its own cut, and an absent result leaves ambiguous audio unlinked for recovery. Intervening audio
+is never guessed into the earlier conversation. No upload preference or transcript-coverage rule
+changes; the WAL [custody contract](../wals/CUSTODY.md) remains authoritative.
+
+Implementation/verification checklist:
+
+- [x] Rearm sequential windows without reconnecting or inventing future clock timestamps.
+- [x] Seal/reserve exact WAL object identities at close admission, before queued I/O.
+- [x] Keep per-close evidence and handle reversed/duplicate events and Process Now overlap.
+- [x] Preserve partial, interrupted, uncertain and foreign-account audio and upload choices.
+- [x] Exercise real controller/ledger/disk/recovery with synthetic ingress and restart discovery
+  (`capture_next_conversation_window_test.dart`, `conversation_wal_snapshot_test.dart`); these replay
+  tests substitute socket/device boundaries and do not certify native BLE or a physical pendant.

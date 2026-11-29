@@ -560,11 +560,11 @@ class AppLocalizationsBs extends AppLocalizations {
   String get hardwareSection => 'Hardver';
 
   @override
-  String get v2Undetected => 'V2 nije detektovano';
+  String get v2Undetected => 'Offline sinhronizacija nije dostupna';
 
   @override
   String get v2UndetectedMessage =>
-      'Vidimo da imate V1 uređaj ili vaš uređaj nije povezan. Funkcionalnost SD kartice dostupna je samo za V2 uređaje.';
+      'Offline sinhronizacija zahtijeva povezani Omi uređaj sa SD karticom za pohranu. Vaš trenutni uređaj to ne podržava.';
 
   @override
   String get endConversation => 'Završi razgovor';
@@ -1121,6 +1121,11 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get nameUpdatedSuccessfully => 'Ime je uspešno ažurirano!';
+
+  @override
+  String calendarReadSelectionHelp(String calendar) {
+    return 'Čitaj odabrane kalendare. Novi događaji koriste $calendar.';
+  }
 
   @override
   String get calendarSettings => 'Postavke kalendara';
@@ -1987,6 +1992,15 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get memoryHistory => 'Historija';
+
+  @override
+  String get recordingWithYourPhone => 'Snima se telefonom';
+
+  @override
+  String get wrapUp => 'Završi';
+
+  @override
+  String get recordingDiscarded => 'Snimak odbačen';
 
   @override
   String get undo => 'Opozovi';
@@ -7047,6 +7061,10 @@ class AppLocalizationsBs extends AppLocalizations {
   String get authFailedToSignInWithApple => 'Greška pri prijavi sa Apple, molimo pokušajte ponovo.';
 
   @override
+  String get authAppleSignInFailedUseGoogle =>
+      'Prijava putem Applea nije uspjela. Pokušajte ponovo ili nastavite s Googleom.';
+
+  @override
   String get authFailedToRetrieveToken => 'Greška pri preuzimanju firebase token, molimo pokušajte ponovo.';
 
   @override
@@ -7054,6 +7072,26 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get authUnexpectedError => 'Neočekivana greška pri prijavi, molimo pokušajte ponovo';
+
+  @override
+  String get accountSignInMethods => 'Načini prijave';
+
+  @override
+  String get accountAddSignInMethod => 'Dodaj način prijave';
+
+  @override
+  String get accountAddSignInMethodDetails =>
+      'Dodajte način prijave na ovaj Omi račun. Vaš plan, snimci i integracije ostaju na ovom računu.';
+
+  @override
+  String get accountSignInConflictTitle => 'Ovaj način prijave povezan je s drugim računom';
+
+  @override
+  String get accountSignInConflictDetails =>
+      'Još ste prijavljeni na ovaj račun. Svaki Omi račun zadržava svoj plan, snimke i integracije.';
+
+  @override
+  String get accountSignInMethodAdded => 'Način prijave je dodan';
 
   @override
   String get authFailedToLinkGoogle => 'Greška pri povezivanju sa Google, molimo pokušajte ponovo.';
@@ -8115,40 +8153,10 @@ class AppLocalizationsBs extends AppLocalizations {
   String get deleteSynced => 'Obriši sinhronizovano';
 
   @override
-  String get deleteSyncedFiles => 'Obriši sinhronizovane snimke';
-
-  @override
-  String get deleteSyncedFilesMessage =>
-      'Ove snimke su već sinhronizovane sa tvojim telefonom. Ovo se ne može vratiti.';
-
-  @override
-  String get syncedFilesDeleted => 'Sinhronizovane snimke su obrisane';
-
-  @override
   String get deletePending => 'Obriši na čekanju';
 
   @override
-  String get deletePendingFiles => 'Obriši snimke na čekanju';
-
-  @override
-  String get deletePendingFilesWarning =>
-      'Ove snimke NISU sinhronizovane sa tvojim telefonom i biće zauvek izgubljene. Ovo se ne može vratiti.';
-
-  @override
-  String get pendingFilesDeleted => 'Snimke na čekanju su obrisane';
-
-  @override
-  String get deleteAllFiles => 'Obriši sve snimke';
-
-  @override
   String get deleteAll => 'Obriši sve';
-
-  @override
-  String get deleteAllFilesWarning =>
-      'Ovo će obrisati i sinhronizovane i snimke na čekanju. Snimke na čekanju NISU sinhronizovane i biće zauvek izgubljene. Ovo se ne može vratiti.';
-
-  @override
-  String get allFilesDeleted => 'Sve snimke su obrisane';
 
   @override
   String nFiles(int count) {
@@ -8157,15 +8165,6 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get manageStorage => 'Upravljaj memorijom';
-
-  @override
-  String get safelyBackedUp => 'Razgovori kreirani';
-
-  @override
-  String get notYetSynced => 'Nije još sinhronizovano sa tvojim telefonom';
-
-  @override
-  String get clearAll => 'Očisti sve';
 
   @override
   String get phoneKeypad => 'Tastatura';
@@ -9086,7 +9085,7 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get deleteWhileProcessingMessage =>
-      'Ovaj snimak je otpremljen, ali Omi još kreira razgovor. Ako ga sada izbrišete i obrada ne uspije, ne može se vratiti. Svejedno izbrisati?';
+      'Ovaj snimak je već otpremljen i Omi ga obrađuje. Brisanje ovdje uklanja kopiju s telefona. Ako obrada ne uspije, Omi neće moći ponovo pokušati s ovog telefona.';
 
   @override
   String get syncCardAllBackedUp => 'Sve snimke su sinkronizovane';
@@ -12241,7 +12240,7 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String diagnosticsSincePairingSummary(int drops, int failed) {
-    return 'Od uparivanja: prekida $drops, neuspjelih veza $failed.';
+    return 'Od uparivanja: $drops ponovnih povezivanja, $failed neuspjelih povezivanja.';
   }
 
   @override
@@ -13431,6 +13430,9 @@ class AppLocalizationsBs extends AppLocalizations {
   }
 
   @override
+  String get paywallTrialCodeHint => 'Imate Omi Pro kod? Unesite ga na sljedećem ekranu.';
+
+  @override
   String get paywallTrialCancelNote => 'Otkažite bilo kada. Bez naknada, bez kazni.';
 
   @override
@@ -13477,16 +13479,6 @@ class AppLocalizationsBs extends AppLocalizations {
   }
 
   @override
-  String syncCardTranscribingAmount(String amount) {
-    return 'Pretvaranje $amount u razgovore';
-  }
-
-  @override
-  String syncCardTranscribedOf(String done, String total) {
-    return 'Završeno $done od $total · možete napustiti ovaj ekran';
-  }
-
-  @override
   String syncCardReadyAmount(String amount) {
     return '$amount spremno za sinhronizaciju';
   }
@@ -13510,7 +13502,7 @@ class AppLocalizationsBs extends AppLocalizations {
   String get syncDetailsWaitingOnPhone => 'Čeka na ovom telefonu';
 
   @override
-  String get syncDetailsTranscribing => 'Transkripcija na Omi';
+  String get syncDetailsTranscribing => 'Otpremljeno, čeka server';
 
   @override
   String get syncDetailsAudioFiles => 'Audio datoteke';
@@ -13968,6 +13960,12 @@ class AppLocalizationsBs extends AppLocalizations {
   String get summaryBusyBody => 'Omi već radi na ovom razgovoru. Sažetak će se pojaviti ovdje kada bude gotov.';
 
   @override
+  String get summaryTranscriptionPendingTitle => 'Još nije transkribovano';
+
+  @override
+  String get summaryTranscriptionPendingBody => 'Sažetak će se pojaviti kada transkript bude spreman.';
+
+  @override
   String get summaryCheckAgain => 'Provjeri ponovo';
 
   @override
@@ -14371,6 +14369,9 @@ class AppLocalizationsBs extends AppLocalizations {
   String get processingProgress => 'Obrada vaših snimaka na čekanju…';
 
   @override
+  String get waitingForTranscriptionAllowance => 'Čeka se dostupna kvota za transkripciju';
+
+  @override
   String get processingDeferred => 'Čeka obradu';
 
   @override
@@ -14499,14 +14500,6 @@ class AppLocalizationsBs extends AppLocalizations {
   @override
   String deviceCatchingUpProgress(int done, int total) {
     return '$done od $total min';
-  }
-
-  @override
-  String get deviceRecently => 'Nedavno';
-
-  @override
-  String deviceDisconnectedFor(String duration) {
-    return 'Bez veze $duration';
   }
 
   @override
@@ -15333,9 +15326,6 @@ class AppLocalizationsBs extends AppLocalizations {
   String get stopThese => 'Zaustavi ovo';
 
   @override
-  String get meetingActionItemsTitle => 'Stavke za uraditi';
-
-  @override
   String get addToTasks => 'Dodaj u zadatke';
 
   @override
@@ -15447,6 +15437,11 @@ class AppLocalizationsBs extends AppLocalizations {
   }
 
   @override
+  String firmwareUpdateNotInstalledCv1Message(String version) {
+    return 'Ažuriranje se nije instaliralo. Vaš privjesak i dalje radi na trenutnom firmveru ($version). Kontaktirajte podršku umjesto ponovnog pokušaja ažuriranja.';
+  }
+
+  @override
   String get firmwareUpdateUnconfirmedMessage =>
       'Couldn\'t confirm the update. Your pendant hasn\'t reconnected yet. Keep it nearby and check its firmware version before trying again.';
 
@@ -15482,4 +15477,495 @@ class AppLocalizationsBs extends AppLocalizations {
   String monthlySwitchDoneBody(String price) {
     return 'Danas plaćeno $price. Obnavlja se mjesečno.';
   }
+
+  @override
+  String get processingDeleteScopeChanged => 'Lista obrade se promijenila. Pregledajte je i pokušajte ponovo.';
+
+  @override
+  String get syncTooOldExplanation =>
+      'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
+
+  @override
+  String freeCapTitle(int minutes) {
+    return 'Iskoristili ste $minutes minuta za ovaj mjesec';
+  }
+
+  @override
+  String get freeCapBody => 'Omi i dalje snima. Odaberite kako nastaviti s transkripcijom.';
+
+  @override
+  String get omiProPlanName => 'Omi Pro';
+
+  @override
+  String get freeCapProUnlimited => 'Neograničena transkripcija u oblaku';
+
+  @override
+  String get freeCapProAccuracy => 'Najbolja tačnost';
+
+  @override
+  String get freeCapProWaiting => 'Transkribuje vaše snimke na čekanju';
+
+  @override
+  String get freeCapPhoneSubtitle => 'Besplatno. Ostaje uključeno dok se ne vratite.';
+
+  @override
+  String get transcribingOnThisPhone => 'Transkripcija na ovom telefonu';
+
+  @override
+  String get getPro => 'Uzmite Pro';
+
+  @override
+  String get unlock => 'Otključaj';
+
+  @override
+  String get transcribeWith => 'Transkribuj pomoću';
+
+  @override
+  String get omiCloud => 'Omi oblak';
+
+  @override
+  String get thisPhone => 'Ovaj telefon';
+
+  @override
+  String get onDeviceReady => 'Spremno';
+
+  @override
+  String cloudMinutesLeft(int left, int limit, String date) {
+    return 'Preostalo $left od $limit min · obnavlja se $date';
+  }
+
+  @override
+  String cloudMinutesAvailable(int minutes) {
+    return 'Dostupno $minutes minuta u oblaku';
+  }
+
+  @override
+  String get switchBack => 'Vrati se';
+
+  @override
+  String get setUpThisPhone => 'Postavite ovaj telefon';
+
+  @override
+  String get speechRecognition => 'Prepoznavanje govora';
+
+  @override
+  String get audioStaysOnPhone => 'Zvuk ostaje na vašem telefonu';
+
+  @override
+  String onDeviceModelDownloadSize(int size) {
+    return 'Preuzimanje $size MB';
+  }
+
+  @override
+  String get downloadNow => 'Preuzmi sada';
+
+  @override
+  String get onWifiLater => 'Kasnije na Wi-Fi';
+
+  @override
+  String get conversationWritingSummary => 'Pišemo vaš sažetak…';
+
+  @override
+  String get onTheWayServerWork => 'Rad prijavljen sa servera';
+
+  @override
+  String get finishNothingToProcess => 'Još nema ništa za obradu.';
+
+  @override
+  String get finishStillProcessing => 'Još se obrađuje. Pojavit će se na početnoj.';
+
+  @override
+  String get finishBackToHome => 'Nazad na početnu';
+
+  @override
+  String get conversationSummaryWhenItEnds => 'Sažetak kada se ovaj razgovor završi';
+
+  @override
+  String get deviceUploadsWaitingOnServer => 'Otpremanja koja čekaju na serveru';
+
+  @override
+  String get deviceUploadsWaitingOnServerSubtitle => 'Vaš audio je siguran na vašem uređaju ili telefonu';
+
+  @override
+  String conversationSummaryThrough(String time) {
+    return 'Sažetak do $time';
+  }
+
+  @override
+  String get conversationRecentTranscript => 'Nedavni prepis';
+
+  @override
+  String get finishAlreadySaved => 'Već je sačuvano. Nalazi se na Početnoj.';
+
+  @override
+  String get finishAudioNotReceived => 'Audio je još na putu.';
+
+  @override
+  String get finishFailedOffline => 'Nije uspjelo. Vaš audio je siguran.';
+
+  @override
+  String get finishFailed => 'Nije uspjelo. Vaš audio je siguran.';
+
+  @override
+  String get micBlockedCannotRecord => 'Dozvolite mikrofon za snimanje.';
+
+  @override
+  String get couldNotStartRecording => 'Pokretanje snimanja nije uspjelo.';
+
+  @override
+  String get restorePurchasesFailed => 'Provjera vašeg plana nije uspjela.';
+
+  @override
+  String get firmwareCheckFailed => 'Provjera ažuriranja nije uspjela.';
+
+  @override
+  String get conversationStillPublic => 'Još uvijek je dijeljena putem linka.';
+
+  @override
+  String get goalSaveFailed => 'Cilj se nije mogao sačuvati.';
+
+  @override
+  String get goalDeleteFailed => 'Brisanje nije uspjelo. Cilj je vraćen.';
+
+  @override
+  String get goalsLoadFailed => 'Vaši ciljevi se nisu mogli učitati.';
+
+  @override
+  String get missingTargetEndedRecording => 'To snimanje je završeno.';
+
+  @override
+  String get missingTargetMemory => 'Ta uspomena više ne postoji.';
+
+  @override
+  String get missingTargetTask => 'Taj zadatak više ne postoji.';
+
+  @override
+  String get missingTargetConversation => 'Ovaj razgovor se nije mogao otvoriti.';
+
+  @override
+  String get couldNotRefreshConversations => 'Osvježavanje nije uspjelo.';
+
+  @override
+  String get connectDeviceForOfflineSync => 'Povežite svoj Omi za sinhronizaciju.';
+
+  @override
+  String get useDifferentAccountMessage => 'Bit ćete odjavljeni, a Omi postavke na ovom telefonu će biti resetovane.';
+
+  @override
+  String get rayBanMetaNotFoundAfterSetup => 'Naočale nisu pronađene. Jesu li uključene?';
+
+  @override
+  String get couldNotMoveTask => 'Zadatak se nije mogao premjestiti.';
+
+  @override
+  String lockedTasksKept(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Izbrisano. Zadržano je $count zaključanih zadataka.',
+      one: 'Izbrisano. 1 zaključani zadatak je zadržan.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get settingNotSaved => 'Promjena se nije mogla sačuvati.';
+
+  @override
+  String get couldNotLoadNotificationSettings => 'Vaše postavke se nisu mogle učitati.';
+
+  @override
+  String get waitForOmiToFinish => 'Sačekajte da Omi završi.';
+
+  @override
+  String get voiceNoteTooShort => 'Prekratko. Držite za snimanje.';
+
+  @override
+  String get submitAppMissingFields => 'Za slanje dodajte naziv, opis, sliku, kategoriju i mogućnost.';
+
+  @override
+  String get appSetupNotFinished => 'Podešavanje još nije završeno.';
+
+  @override
+  String get finishNothingKeptTitle => 'Nema šta sačuvati';
+
+  @override
+  String get submitAppFinishDetails => 'Za slanje popunite gore detalje o mogućnosti i cijenama.';
+
+  @override
+  String get finishNothingNew => 'Još nema ništa novo.';
+
+  @override
+  String get takingLongerThanUsual => 'Traje duže nego obično. Uskoro će biti na Početnoj.';
+
+  @override
+  String get couldNotCheckOnIt => 'Provjera nije uspjela. Pokušajte ponovo.';
+
+  @override
+  String get upgradeToOpenThisOne => 'Nadogradite da otvorite ovaj razgovor.';
+
+  @override
+  String get missingTargetConversationGone => 'Ovaj razgovor je izbrisan.';
+
+  @override
+  String get cantConnectRightNow => 'Trenutno se ne može povezati.';
+
+  @override
+  String get loadOlderFailed => 'Starije stavke se nisu mogle učitati. Dodirnite za ponovni pokušaj.';
+
+  @override
+  String listeningWithDuration(String duration) {
+    return 'Slušamo · $duration';
+  }
+
+  @override
+  String get conversationLiveNoEdits => 'Sačekajte da se završi da biste ga promijenili.';
+
+  @override
+  String get finishedSummaryReady => 'Sažetak je spreman';
+
+  @override
+  String get writingSummaryStatus => 'Pišemo sažetak…';
+
+  @override
+  String get stillWorkingOnIt => 'Još radimo na tome.';
+
+  @override
+  String get deviceReadyToUse => 'Spremno za korištenje';
+
+  @override
+  String get firmwareUpdateFirmwareTooOld =>
+      'Firmver vašeg uređaja je prestar za ovo ažuriranje. Obratite se podršci za pomoć pri ažuriranju uređaja.';
+
+  @override
+  String get firmwareUpdateAppRequired =>
+      'Ovo ažuriranje firmvera zahtijeva noviju verziju aplikacije Omi. Ažurirajte aplikaciju iz svoje prodavnice aplikacija, a zatim provjerite ponovo.';
+
+  @override
+  String get quietPayerTitle => 'Nema snimaka 5 dana';
+
+  @override
+  String get quietPayerMessage => 'Provjerite svoj Omi.';
+
+  @override
+  String get quietPayerCheck => 'Provjeri';
+
+  @override
+  String get playManageSubscription => 'Upravljaj pretplatom';
+
+  @override
+  String get playBilledByGoogle => 'Naplaćuje se putem Google Playa';
+
+  @override
+  String get playPurchasePending => 'Plaćanje je na čekanju. Omi Pro počinje kad ga Google Play potvrdi.';
+
+  @override
+  String get playPurchaseOtherAccount => 'Ova kupovina na Google Playu pripada drugom Omi računu.';
+
+  @override
+  String get playPurchaseNotConfirmed => 'Kupovinu još nismo mogli potvrditi. Pokušat ćemo ponovo automatski.';
+
+  @override
+  String get playRenewalTerms =>
+      'Automatski se obnavlja po prikazanoj cijeni dok ne otkažete. Upravljajte ili otkažite bilo kada na Google Playu.';
+
+  @override
+  String get playPaidAppUnavailable => 'Nije dostupno na Androidu';
+
+  @override
+  String get pageNotAvailableInApp => 'Ova stranica nije dostupna u aplikaciji.';
+
+  @override
+  String get shopOrderPlacedCheckEmail => 'Narudžba je poslana. Potvrdu potražite u e-pošti.';
+
+  @override
+  String get prepaidCodeEntry => 'Imate kod?';
+
+  @override
+  String get prepaidCodeTitle => 'Iskoristite kod';
+
+  @override
+  String get prepaidCodeFieldHint => 'Unesite svoj kod';
+
+  @override
+  String get prepaidCodeRedeem => 'Iskoristi';
+
+  @override
+  String get prepaidCodeRedeemed => 'Kod je iskorišten';
+
+  @override
+  String prepaidCodeResult(String reason) {
+    String _temp0 = intl.Intl.selectLogic(
+      reason,
+      {
+        'invalid': 'Ovaj kod nije važeći. Provjerite ga i pokušajte ponovo.',
+        'used': 'Ovaj kod je već iskorišten.',
+        'expired': 'Ovaj kod je istekao.',
+        'hasPlan': 'Već imate plan. Vaš kod nije iskorišten. Iskoristite ga kada vam plan istekne.',
+        'notPrepaid': 'Ovaj kod se ne može iskoristiti ovdje. Iskoristite ga kada odaberete plan.',
+        'notEligible': 'Ovaj kod se ne može koristiti na ovom računu.',
+        'rateLimited': 'Previše pokušaja. Pokušajte kasnije.',
+        'other': 'Nešto nije u redu. Pokušajte ponovo.',
+      },
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get playStripeBilledOnWeb => 'Naplaćuje se putem omi.me. Otkažite ovdje bilo kada.';
+
+  @override
+  String get playStripeBilledOnWebShort => 'Naplaćuje se putem omi.me.';
+
+  @override
+  String playStripePlanPaused(String plan) {
+    return 'Vaš $plan plan je pauziran.';
+  }
+
+  @override
+  String get firmwareNewestSupportedForDevice => 'Vaš uređaj već koristi najnoviju podržanu verziju firmvera';
+
+  @override
+  String get firmwareSyncRecordingsFirstTitle => 'Prvo sinhronizujte svoje snimke';
+
+  @override
+  String get firmwareSyncRecordingsFirstMessage =>
+      'Neki snimci su još uvijek na vašem uređaju. Sačekajte da se sinhronizuju s telefonom, a zatim pokrenite ažuriranje.';
+
+  @override
+  String get batteryRestartToRefresh => 'Ponovo pokrenite Omi radi osvježavanja';
+
+  @override
+  String onTheWayAllowanceHeldTitle(String date) {
+    return 'Obradit će se $date kada se obnove vaši minuti';
+  }
+
+  @override
+  String get onTheWayAllowanceHeldUpgrade => 'Ili ih obradite odmah nadogradnjom plana';
+
+  @override
+  String onTheWayDayProcessesOn(String date) {
+    return 'Obradit će se $date';
+  }
+
+  @override
+  String get transcriptHoldLineHint => 'Pritisnite i držite red da imenujete ko govori.';
+
+  @override
+  String get experimentalDesign => 'Eksperimentalni dizajn';
+
+  @override
+  String get experimentalDesignDescription => 'Isprobajte novi dizajn prije objave.';
+
+  @override
+  String get endConversationShort => 'Završi';
+
+  @override
+  String get storageUploadedTitle => 'Već otpremljeno';
+
+  @override
+  String get storageUploadedSubtitle => 'Prepisano je. Brisanjem kopije s telefona ne gubite ništa.';
+
+  @override
+  String get storageFreeUpSpace => 'Oslobodi prostor';
+
+  @override
+  String get storageNotUploadedTitle => 'Još nije otpremljeno';
+
+  @override
+  String get storageOnThisPhone => 'Na ovom telefonu';
+
+  @override
+  String get storageOnYourOmi => 'Na vašem Omi';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Na ovom telefonu $phone · Na vašem Omi $device';
+  }
+
+  @override
+  String get storageNotUploadedWarning => 'Brisanjem se ovaj audio gubi zauvijek.';
+
+  @override
+  String get storageDeleteEverything => 'Izbriši sve';
+
+  @override
+  String storageFreeUpTitle(String duration) {
+    return 'Osloboditi $duration?';
+  }
+
+  @override
+  String get storageFreeUpMessage => 'Uklanja kopiju već prepisanog audia s ovog telefona. Vaši razgovori ostaju.';
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Izbrisati $duration audia?';
+  }
+
+  @override
+  String get storageDeletePendingMessage =>
+      'Ovaj audio nije otpremljen, pa se ne može vratiti. Sinhronizacija se pauzira tokom brisanja.';
+
+  @override
+  String storageDeleteAllTitle(String duration) {
+    return 'Izbrisati svih $duration audia?';
+  }
+
+  @override
+  String storageDeleteAllMessage(String duration) {
+    return 'Uključuje $duration audia koje nije otpremljeno i ne može se vratiti. Sinhronizacija se pauzira tokom brisanja.';
+  }
+
+  @override
+  String get storageDeleteAllUploadedMessage => 'Uklanja sve snimke sačuvane na ovom telefonu. Vaši razgovori ostaju.';
+
+  @override
+  String get storageClearStopping => 'Zaustavljanje sinhronizacije…';
+
+  @override
+  String storageClearDeleting(String progress) {
+    return 'Brisanje… $progress';
+  }
+
+  @override
+  String get storageClearVerifying => 'Provjera šta je ostalo…';
+
+  @override
+  String storageClearDone(String duration) {
+    return 'Izbrisano $duration';
+  }
+
+  @override
+  String storageClearPartial(String deleted, String remaining) {
+    return 'Izbrisano $deleted. $remaining se nije moglo izbrisati.';
+  }
+
+  @override
+  String storageClearOmiUnreachable(String duration) {
+    return '$duration je još uvijek na vašem Omi. Povežite ga i pokušajte ponovo.';
+  }
+
+  @override
+  String get storageClearFailed => 'Brisanje nije uspjelo. Pokušajte ponovo.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Iz snimljenih razgovora, u provjeri';
+
+  @override
+  String get deviceCheckingCopies => 'Provjera';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'snimljeni razgovori';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration u provjeri';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'U provjeri';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Kopije razgovora koje već imate. Ostaju na ovom telefonu dok server ne potvrdi da ništa ne nedostaje, a zatim se same očiste.';
 }

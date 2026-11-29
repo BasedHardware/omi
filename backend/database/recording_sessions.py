@@ -14,6 +14,7 @@ from typing import Any, Literal, Mapping, TypedDict
 
 from google.cloud import firestore
 from config.server_batch import owned as server_batch_owned
+from config import listen_reconnect
 
 from database import conversations as conversations_db, transcript_pointer
 from database.quiet_check_retirement import stop_quiet_check_for_conversation
@@ -54,6 +55,16 @@ class RecordingSessionEvent(TypedDict):
     lifecycle_sequence: int
     accepted: bool
     discard_reason: str | None
+
+
+def _preserve_registered_audio(conversation: Mapping[str, Any]) -> bool:
+    """An empty-row cleanup never authorizes deleting a registered recording."""
+    return bool(
+        conversation.get('audio_files')
+        or conversation.get('server_batch_audio_received') is True
+        or conversation.get('server_batch_audio_start') is not None
+        or conversation.get('server_batch_audio_end') is not None
+    )
 
 
 def _now() -> datetime:
@@ -132,6 +143,7 @@ def _create_or_get_recording_session_txn(
         if (
             current.get('conversation_id') == proposed_conversation_id
             and str(current.get('lifecycle_phase') or 'in_progress') == 'in_progress'
+            and not listen_reconnect.producer(conversation or {})
         ):
             transaction.update(
                 session_ref,
@@ -140,7 +152,7 @@ def _create_or_get_recording_session_txn(
     else:
         transaction.create(session_ref, current)
 
-    if conversation is not None:
+    if conversation is not None and not listen_reconnect.producer(conversation):
         external_data = conversation.get('external_data')
         marker = dict(external_data) if isinstance(external_data, Mapping) else {}
         if marker.get('recording_session_id') != recording_session_id:
@@ -197,6 +209,7 @@ def _renew_recording_session_lease_txn(
         or current.get('recording_session_id') != recording_session_id
         or current.get('conversation_id') != conversation_id
         or str(current.get('lifecycle_phase') or 'in_progress') != 'in_progress'
+        or current.get('listen_producer_token')
     ):
         return False
     transaction.update(
@@ -305,6 +318,7 @@ def tombstone_and_delete_empty_conversation(
             or conversation.get('is_locked')
             or conversation.get('sync_content_revision')
             or (server_batch_owned(conversation) and not closed_empty_batch)
+            or _preserve_registered_audio(conversation)
             or conversations_db.raw_conversation_has_content(uid, conversation)
         ):
             return False

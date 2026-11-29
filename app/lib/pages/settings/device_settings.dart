@@ -9,11 +9,9 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
-import 'package:omi/pages/conversations/auto_sync_page.dart';
 import 'package:omi/pages/conversations/on_the_way_page.dart';
 import 'package:omi/pages/settings/device/device_catching_up_card.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
-import 'package:omi/pages/conversations/sync_page.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart';
 import 'package:omi/pages/home/firmware_update.dart';
 import 'package:omi/pages/home/omiglass_ota_update.dart';
@@ -34,6 +32,7 @@ import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/devices.dart';
+import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/rayban_meta_connection.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/sync_health_watchdog.dart';
@@ -310,14 +309,6 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     routeToPage(context, FirmwareUpdate(device: provider.pairedDevice, isRollback: true));
   }
 
-  void _openOfflineSync(DeviceProvider provider) {
-    if (!provider.isDeviceStorageSupport) {
-      showOmiAlert(context, title: context.l10n.v2Undetected, message: context.l10n.v2UndetectedMessage);
-      return;
-    }
-    routeToPage(context, provider.supportsMultiFileSync ? const AutoSyncPage() : const SyncPage());
-  }
-
   Future<void> _openChargingHelp(DeviceProvider provider) async {
     final deviceName = provider.pairedDevice?.name ?? 'DevKit1';
     if (PlatformService.isIntercomSupported) {
@@ -340,9 +331,14 @@ class _DeviceSettingsState extends State<DeviceSettings> {
 
   // Forget and unpair. Neither can be undone, so both confirm every time (ux-contract §4).
 
-  Future<void> _clearStoredDevice() async {
-    await SharedPreferencesUtil().btDeviceSet(BtDevice(id: '', name: '', type: DeviceType.omi, rssi: 0));
-    SharedPreferencesUtil().deviceName = '';
+  /// Forgets the active device and [deviceId] (the connected one, should it differ), in the saved
+  /// list as well: the pairing screen builds its rows from that list.
+  Future<void> _clearStoredDevice(String? deviceId) async {
+    final preferences = SharedPreferencesUtil();
+    for (final id in {preferences.btDevice.id, deviceId ?? ''}) {
+      await preferences.btDeviceForget(id);
+    }
+    preferences.deviceName = '';
   }
 
   void _leavePage() {
@@ -363,7 +359,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     // Read the id before the stored device is cleared.
     final deviceId = provider.connectedDevice?.id ?? SharedPreferencesUtil().btDevice.id;
     if (deviceId.isNotEmpty) provider.markDisconnectIntentional(deviceId);
-    await _clearStoredDevice();
+    await _clearStoredDevice(deviceId);
     // Fully tear down the connection, transport and native service.
     if (deviceId.isNotEmpty) {
       await ServiceManager.instance().device.forgetDevice(deviceId);
@@ -391,8 +387,8 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     );
     if (!confirmed) return;
 
-    await _clearStoredDevice();
     final device = provider.connectedDevice;
+    await _clearStoredDevice(device?.id);
     if (device != null) {
       provider.markDisconnectIntentional(device.id);
       final connection = await ServiceManager.instance().device.ensureConnection(device.id);
@@ -533,7 +529,7 @@ class _DeviceSettingsState extends State<DeviceSettings> {
           title: l10n.offlineSync,
           trailing: pendingSeconds > 0 ? _PendingSyncChip(seconds: pendingSeconds) : null,
           showChevron: true,
-          onTap: () => _openOfflineSync(provider),
+          onTap: () => openDeviceOfflineSync(context, provider),
         ),
         // Language is chosen in one place; the device page links to it.
         OmiSettingsRow(
@@ -625,6 +621,9 @@ class _DeviceSettingsState extends State<DeviceSettings> {
     );
     final paired = provider.pairedDevice;
     final connected = provider.connectedDevice;
+    final showUnknownBattery = provider.isConnected &&
+        connected != null &&
+        DeviceConnectionFactory.resolveDeviceType(paired?.id == connected.id ? paired! : connected) == DeviceType.omi;
     const gap = SizedBox(height: OmiSpacing.xxl);
 
     final deviceStreaming = capture != null && deviceSource != null && deviceSource != 'phone';
@@ -644,10 +643,15 @@ class _DeviceSettingsState extends State<DeviceSettings> {
           const SizedBox(height: OmiSpacing.xl),
           _liveSections(
             connected: connected != null,
-            batteryLevel: connected == null ? 0 : provider.batteryLevel,
+            batteryLevel: connected == null
+                ? -1
+                : showUnknownBattery
+                    ? provider.settingsBatteryLevel
+                    : provider.displayBatteryLevel,
             isCharging: connected != null && provider.isCharging,
+            showUnknownBattery: showUnknownBattery,
+            batteryStuck: connected != null && provider.batteryReadingStuck,
           ),
-          DeviceRecentlyGroup(load: provider.disconnectHistory),
           if (deviceStreaming && canPause) ...[
             DeviceControlsGroup(paused: devicePaused, onToggle: () => _togglePause(capture)),
             gap,
@@ -687,7 +691,13 @@ class _DeviceSettingsState extends State<DeviceSettings> {
 }
 
 extension _DeviceLiveSections on _DeviceSettingsState {
-  Widget _liveSections({required bool connected, required int batteryLevel, required bool isCharging}) {
+  Widget _liveSections({
+    required bool connected,
+    required int batteryLevel,
+    required bool isCharging,
+    required bool showUnknownBattery,
+    bool batteryStuck = false,
+  }) {
     const gap = SizedBox(height: OmiSpacing.xxl);
     return Builder(builder: (context) {
       // One WAL pass per sync notification, shared by the stat row's tiles.
@@ -697,7 +707,8 @@ extension _DeviceLiveSections on _DeviceSettingsState {
       // flag and status line select on their own.
       final l10n = context.l10n;
       final local = context.select<SyncProvider?, DeviceCatchUpLocal>(
-          (s) => deviceCatchUpLocal(s?.pendingWorkWals ?? const [], alreadyCollapsed: true));
+        (s) => deviceCatchUpLocal(s?.derivedWals.pendingWork ?? const [], alreadyCollapsed: true),
+      );
       final serverProcessing = context.select<SyncProvider?, bool>((s) => s?.syncState.isProcessing ?? false);
       // The status line reads sync state only; whether server jobs exist comes
       // from the memoized snapshot, so a progress tick never rescans the inventory.
@@ -720,17 +731,22 @@ extension _DeviceLiveSections on _DeviceSettingsState {
             builder: (context, _) {
               final catchUp =
                   _catchUp(context, local: local, serverProcessing: serverProcessing, syncStatus: syncStatus);
-              if (!connected && catchUp == null) return const SizedBox.shrink();
+              if (!connected && catchUp == null) {
+                return const SizedBox.shrink();
+              }
               final online = context.select<ConnectivityProvider?, bool>((c) => c?.isConnected ?? true);
               return Column(children: [
                 Builder(
                     builder: (context) => DeviceStatsRow(
-                          batteryLevel: connected ? batteryLevel : 0,
+                          batteryLevel: batteryLevel,
                           isCharging: isCharging,
+                          showUnknownBattery: showUnknownBattery,
+                          batteryStuck: batteryStuck,
                           heardTodaySeconds: _heardTodaySeconds(context),
                           onDeviceSeconds: local.onDeviceSeconds,
                           phoneQueueSeconds: local.onPhoneSeconds,
                           catchUpSeconds: catchUp?.seconds,
+                          checkingSeconds: catchUp?.checkingSeconds ?? 0,
                           // Uploads need only a connection; that is the one thing it can wait on.
                           catchUpCaption: online ? l10n.deviceCatchUpOnItsWay : l10n.deviceCatchUpWhenOnline,
                           onOpenCatchUp: () => routeToPage(context, OnTheWayPage(pendingWork: _pendingWork)),

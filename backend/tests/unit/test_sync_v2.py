@@ -8,6 +8,13 @@ polls GET /v2/sync-local-files/{job_id} until the job reaches a terminal status.
 v1 remains completely unchanged.
 """
 
+from types import SimpleNamespace
+
+from routers import (
+    enrichment as real_enrichment_adapter,
+)  # noqa: F401 - retain the canonical adapter across package stubs
+from utils.batch_pipeline import upload_entitlement as real_upload_entitlement  # noqa: F401 - CPU boundary dependency
+
 from utils.sync import size_telemetry  # noqa: F401 - retain real scoped telemetry across legacy package stubs
 from utils.sync import repeat_work_metrics  # noqa: F401 - retain real telemetry across legacy package stubs
 from utils.other import owned_paths  # noqa: F401 - retain real scratch guard across legacy package stubs
@@ -17,7 +24,6 @@ from utils import dream_vocabulary  # noqa: F401 - retain shared keyterms across
 from utils import firestore_document_size  # noqa: F401 - retain pure size estimate across legacy package stubs
 from utils.enrichment import admission  # noqa: F401 - retain shared custody types across package stubs
 from utils.conversations import size_limit as actual_size_limit
-from utils.conversations import episode_attach_key  # noqa: F401 - retain pure identity across legacy package stubs
 from utils import manual_speaker_assignments  # noqa: F401 - retain pure policy across legacy package stubs
 from utils.stt import speaker_identity  # noqa: F401 - retain allocator across legacy package stubs
 from utils.stt import sync_speaker_evidence  # noqa: F401 - retain pure evidence policy across legacy package stubs
@@ -1293,14 +1299,6 @@ def _install_sync_observability_stubs(saved_modules):
     )
     sys.modules['utils.metrics'] = MagicMock(OMI_SYNC_DISPATCH_ATTEMPTS_TOTAL=MagicMock())
 
-    # The pipeline schedules the episodes finalize hook at module scope; the
-    # fire-and-forget hook itself is no sync-coordinator concern, so the whole
-    # package stubs like observability above (MagicMock('utils') is not a package).
-    saved_modules.setdefault('utils.episodes', sys.modules.get('utils.episodes'))
-    episodes_pkg = types.ModuleType('utils.episodes')
-    episodes_pkg.__path__ = []  # type: ignore[attr-defined]
-    sys.modules['utils.episodes'] = episodes_pkg
-    install_package_submodule_stubs('utils.episodes', saved_modules)
     return fallback_mod
 
 
@@ -1676,6 +1674,7 @@ class TestAsyncCoordinatorBehavioral:
         module = importlib.util.module_from_spec(spec)
 
         spec.loader.exec_module(module)
+        module.upload_entitlement = SimpleNamespace(classify=lambda _uid: 'unknown')
 
         pipeline_mod = sys.modules['utils.sync.pipeline']
 
@@ -4163,6 +4162,8 @@ class TestV2EndpointExecution:
             )
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
+            module.upload_entitlement = SimpleNamespace(classify=lambda _uid: 'unknown')
+            module.retained_source_offsets = MagicMock(return_value={})  # Fake staged paths have no source bytes.
             gc.collect()
             yield saved, jobs, module
         finally:
@@ -4229,9 +4230,7 @@ class TestConversationFinalizerExecutor:
 
     def test_process_conversation_uses_postprocess_bulkhead(self):
         source = self._read_finalizer_source()
-        assert re.search(
-            r'run_blocking\(\s+lifecycle_executor\(uid\),\s+process_with_episode_budget,\s+process_conversation', source
-        )
+        assert re.search(r'run_blocking\(\s+lifecycle_executor\(uid\),\s+process_conversation,', source)
         # The selector preserves the original bulkhead outside the serve cohort.
         from utils.executors import lifecycle_executor, postprocess_executor
 

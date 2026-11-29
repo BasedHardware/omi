@@ -10,19 +10,27 @@ from __future__ import annotations
 from contextlib import contextmanager
 from enum import StrEnum
 import time
-from typing import Any
+from typing import Any, cast
 
 from prometheus_client import Counter
 
 import database.jobstore.codec as codec
 from database.jobstore.postgres_store import PostgresStore, PostgresTransaction
+from database.jobstore.connection import sql
 from database import rpc_deadline
 from database.batch_pipeline_projection_finish_backfill import BACKFILL_KEY, backfill_marker_complete
+from database.batch_pipeline_projection_followup_backfill import (
+    BACKFILL_KEY as FOLLOWUP_BACKFILL_KEY,
+    backfill_marker_complete as followup_backfill_marker_complete,
+)
+from database.batch_pipeline_projection_outbox import DueObligation
 from utils.observability.reasons import ReasonFamily, reason_label
+from database.jobstore.cohort import production_policy_applies
 
 STORE_QUERIES = frozenset(
     {
         'due',
+        'protected_retries',
         'oldest',
         'oldest_retry',
         'oldest_admissible_ready',
@@ -31,6 +39,7 @@ STORE_QUERIES = frozenset(
         'control_candidates',
         'fresh_pending',
         'longest_ready_pending',
+        'packing_candidates',
         'ready_pending',
         'held_merge_owners',
         'ready_owners',
@@ -38,18 +47,24 @@ STORE_QUERIES = frozenset(
         'allowance_page',
         'projection_pending',
         'projection_page',
+        'projection_page_with_outbox',
+        'projection_outbox_page',
         'projection_successor',
         'projection_finish_backfill_complete',
+        'projection_followup_backfill_complete',
     }
 )
 TRANSACTION_QUERIES = frozenset(
     {
         'get',
+        'get_existing',
         'first_pending',
+        'pending_page',
         'first_ready_pending',
         'fresh_first_pending',
         'fresh_first_ready_pending',
         'ready_predecessor',
+        'protected_ready',
         'service_frontier',
     }
 )
@@ -90,7 +105,9 @@ class _ParityPostgresStore(PostgresStore):
                 budget = min(budget, remaining) if remaining is not None else budget
                 if budget <= 0:
                     raise TimeoutError('serving observation deadline exceeded')
-                conn.execute(f'SET LOCAL statement_timeout = {max(1, int(budget * 1000))}')
+                conn.execute(
+                    sql().SQL('SET LOCAL statement_timeout = {}').format(sql().Literal(max(1, int(budget * 1000))))
+                )
                 yield conn
 
     read_connection = _read_conn
@@ -101,12 +118,16 @@ class _ParityPostgresStore(PostgresStore):
         with self.read_connection() as conn:
             return backfill_marker_complete(self.read_doc(conn, 'control', BACKFILL_KEY))
 
+    def projection_followup_backfill_complete(self) -> bool:
+        with self.read_connection() as conn:
+            return followup_backfill_marker_complete(self.read_doc(conn, 'control', FOLLOWUP_BACKFILL_KEY))
+
 
 def query_value(store, query: str, args: tuple, kwargs: dict, *, transaction: bool, budget_s: float):
     allowed = TRANSACTION_QUERIES if transaction else STORE_QUERIES
     if query not in allowed:
         raise ValueError('only enumerated serving reads may be compared')
-    if query == 'get':
+    if query in {'get', 'get_existing'}:
         from database.jobstore.dual_store import MIRRORED_TABLES
 
         if (args[0] if args else kwargs.get('table')) not in MIRRORED_TABLES:
@@ -143,11 +164,24 @@ def compare_serving_query(
         raise ValueError('only enumerated serving reads may be compared')
     if primary.namespace != shadow.namespace:
         raise ValueError('serving parity requires one namespace')
+    if production_policy_applies(primary.namespace):
+        from database.jobstore.cohort_due_parity import compare_sampled_due
+
+        state = args[0] if args else kwargs.get('state')
+        query_label = f'due_{state}' if query == 'due' and state in {'leased', 'retry', 'result_ready'} else query
+        try:
+            outcome = compare_sampled_due(primary, shadow, args, kwargs, budget_s) if query == 'due' else 'unknown'
+        except Exception:
+            outcome = 'error'
+        SERVING_PARITY_TOTAL.labels(
+            query=query_label, outcome=reason_label(ReasonFamily.PARITY, outcome, ServingParityOutcome)
+        ).inc()
+        return outcome
     try:
 
         def read(store):
             value = query_value(store, query, args, kwargs, transaction=transaction, budget_s=budget_s)
-            if query == 'get' and store is primary and isinstance(value, dict):
+            if query in {'get', 'get_existing'} and store is primary and isinstance(value, dict):
                 # Only the table's own exception (a GPU reservation's segment id) is taken off, and only from
                 # the primary side: a copy that still holds it must read as a mismatch. The fields the mirror
                 # omits for every table (repair_lineage) stay in: that omission is a serving mismatch and an
@@ -156,6 +190,12 @@ def compare_serving_query(
 
                 dropped = UNMIRRORED_TABLE_FIELDS.get(args[0] if args else kwargs.get('table') or '', frozenset())
                 value = {name: field for name, field in value.items() if name not in dropped}
+            elif query == 'projection_page_with_outbox':
+                rows, cursor, covered = value
+                value = (rows, cursor, sorted(covered))
+            elif query == 'projection_outbox_page':
+                obligations = cast(list[DueObligation], value)
+                value = [(entry.key.segment_id, entry.key.revision, float(entry.due_at)) for entry in obligations]
             return codec.canonical(value)
 
         deadline = time.monotonic() + budget_s

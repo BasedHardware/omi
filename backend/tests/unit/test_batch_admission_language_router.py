@@ -42,11 +42,13 @@ def defaults(monkeypatch):
     )
 
 
-def setup(monkeypatch, language, *, owner=None, single=False, user_language='en'):
+def setup(monkeypatch, language, *, owner=None, single=False, user_language='en', profile=None):
     row = {'status': 'completed', 'language': language, '_test_revision': 1}
     if owner:
         row['record_lane_owner'] = owner
     user = {'language': user_language, 'transcription_preferences': {'single_language_mode': single}}
+    if profile is not None:
+        user['live_stt_language_sessions'] = profile
     client = StrictFirestore({USER: user, CONVERSATION: row})
     store = MemoryStore()
     store.client, store.namespace = client, 'batch_pipeline_dev'
@@ -78,47 +80,55 @@ async def route(world, mode):
     )
 
 
-@pytest.mark.parametrize('mode', [LegacySyncMode.ON])
-@pytest.mark.parametrize('language', ['auto', 'ja'])
-async def test_actual_sync_router_excludes_before_claim_and_batch_intake(monkeypatch, mode, language):
-    world = setup(monkeypatch, language)
-    module, saved, jobs, BytesIO, _, _ = _load_sync_router_for_fast_path()
-    before = deepcopy(world.client.rows)
+@pytest.fixture
+def sync_router(defaults):
+    # Imports/stub installation are harness setup; keep each real endpoint call
+    # under the unchanged CPU guard and restore modules after every test.
+    module, saved, _, BytesIO, _, _ = _load_sync_router_for_fast_path()
     try:
-        monkeypatch.setattr(legacy_dark, 'current_mode', lambda uid=None: mode)
-        monkeypatch.setattr(legacy_dark, 'read_ledger_row', lambda *a: None)
-        module.resolve_batch_policy = lambda uid: world.policy
-        module.ramp_admission_policy = lambda uid, policy, **kwargs: policy
-        module.compute_sync_content_id = lambda *a: 'new'
-        module.registered_record_response = live_upload.registered_record_response
-        module.accept_batch_upload = intake.accept_upload
-        module.archive_mobile_batch_raw_files = lambda *a: []
-
-        def authorize(store, work, snapshots):
-            snapshots['user'] = deepcopy(world.client.rows[USER])
-            snapshots['conversations'] = {CID: deepcopy(world.client.rows[CONVERSATION])}
-            return ProtectionContext('standard', 0)
-
-        monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
-        staging = Mock(side_effect=AssertionError('unsafe bound upload entered batch staging'))
-        monkeypatch.setattr(intake, 'artifacts_for', staging)
-        response = await module.sync_local_files_v2(
-            files=[UploadFile(filename='omi_1792152000.bin', file=BytesIO(b'\x00' * 10))],
-            uid=UID,
-            conversation_id=CID,
-        )
-        assert not world.store.rows  # No batch ledger, jobs, intakes or queue writes.
-        staging.assert_not_called()
-        if mode is LegacySyncMode.ON:
-            assert response.status_code == 202
-            assert world.claims == ['legacy_final_pass_v1']
-            module.create_sync_job.assert_called_once()
-        else:
-            assert response.status_code == 409 and b'sync_content_retry_later' in response.body
-            assert not world.claims and world.client.rows == before
-            module.create_sync_job.assert_not_called()
+        yield module, BytesIO
     finally:
         _restore(saved)
+
+
+@pytest.mark.parametrize('mode', [LegacySyncMode.ON])
+@pytest.mark.parametrize('language', ['auto', 'ja'])
+async def test_actual_sync_router_excludes_before_claim_and_batch_intake(monkeypatch, mode, language, sync_router):
+    world = setup(monkeypatch, language)
+    module, BytesIO = sync_router
+    before = deepcopy(world.client.rows)
+    monkeypatch.setattr(legacy_dark, 'current_mode', lambda uid=None: mode)
+    monkeypatch.setattr(legacy_dark, 'read_ledger_row', lambda *a: None)
+    module.resolve_batch_policy = lambda uid: world.policy
+    module.ramp_admission_policy = lambda uid, policy, **kwargs: policy
+    module.compute_sync_content_id = lambda *a: 'new'
+    module.registered_record_response = live_upload.registered_record_response
+    module.accept_batch_upload = intake.accept_upload
+    module.archive_mobile_batch_raw_files = lambda *a: []
+
+    def authorize(store, work, snapshots):
+        snapshots['user'] = deepcopy(world.client.rows[USER])
+        snapshots['conversations'] = {CID: deepcopy(world.client.rows[CONVERSATION])}
+        return ProtectionContext('standard', 0)
+
+    monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
+    staging = Mock(side_effect=AssertionError('unsafe bound upload entered batch staging'))
+    monkeypatch.setattr(intake, 'artifacts_for', staging)
+    response = await module.sync_local_files_v2(
+        files=[UploadFile(filename=f'omi_{int(module.time.time())}.bin', file=BytesIO(b'\x00' * 10))],
+        uid=UID,
+        conversation_id=CID,
+    )
+    assert not world.store.rows  # No batch ledger, jobs, intakes or queue writes.
+    staging.assert_not_called()
+    if mode is LegacySyncMode.ON:
+        assert response.status_code == 202
+        assert world.claims == ['legacy_final_pass_v1']
+        module.create_sync_job.assert_called_once()
+    else:
+        assert response.status_code == 409 and b'sync_content_retry_later' in response.body
+        assert not world.claims and world.client.rows == before
+        module.create_sync_job.assert_not_called()
 
 
 @pytest.mark.parametrize('mode', list(LegacySyncMode))
@@ -127,6 +137,32 @@ async def test_supported_context_or_single_preference_can_still_claim_batch(monk
     world = setup(monkeypatch, language, single=single)
     assert await route(world, mode) is RecordUploadRoute.BATCH
     assert world.claims == ['batch_sync_v1']
+
+
+# A multi-language owner whose live speech is mostly Mandarin (live STT labels it 'ja').
+MANDARIN_PROFILE = [{'en': 4, 'ja': 21}, {'ja': 33}, {'en': 17, 'ja': 30}]
+
+
+@pytest.mark.parametrize(
+    'mode, switch, expected',
+    [
+        # Legacy on: the record lane has no sampler, so a profiled 'en' pin goes to legacy multilingual STT.
+        (LegacySyncMode.ON, None, 'legacy_final_pass_v1'),
+        (LegacySyncMode.ON, 'false', 'batch_sync_v1'),  # kill switch: the pin is trusted again
+        # Draining/dark never read the preference: the new owner is batch, as for any exclusion.
+        (LegacySyncMode.DRAINING, None, 'batch_sync_v1'),
+        (LegacySyncMode.DARK, None, 'batch_sync_v1'),
+    ],
+)
+async def test_multilingual_profile_new_owner(monkeypatch, mode, switch, expected):
+    if switch is not None:
+        monkeypatch.setenv('BATCH_MULTILINGUAL_PROFILE_ROUTING_ENABLED', switch)
+    else:
+        monkeypatch.delenv('BATCH_MULTILINGUAL_PROFILE_ROUTING_ENABLED', raising=False)
+    world = setup(monkeypatch, 'en', profile=MANDARIN_PROFILE)
+    routed = await route(world, mode)
+    assert world.claims == [expected]
+    assert routed is (RecordUploadRoute.LEGACY if expected == 'legacy_final_pass_v1' else RecordUploadRoute.BATCH)
 
 
 @pytest.mark.parametrize('mode', list(LegacySyncMode))
@@ -182,9 +218,11 @@ async def test_existing_batch_owner_and_kill_switch_never_read_new_preferences(m
     assert world.claims == (['batch_sync_v1'] if disabled else [])
 
 
-async def test_negative_control_router_without_preclaim_gate_exposes_the_reviewed_bypass(monkeypatch):
+async def test_negative_control_router_without_preclaim_gate_exposes_the_reviewed_bypass(monkeypatch, sync_router):
     # Disable only the early gate, leaving the intake exclusion ON. The real
     # router reserves batch_sync_v1 first, and the regression catches staging.
     monkeypatch.setattr(live_upload, 'admission_language_exclusion_enabled', lambda: False)
     with pytest.raises(AssertionError, match='not have been called'):
-        await test_actual_sync_router_excludes_before_claim_and_batch_intake(monkeypatch, LegacySyncMode.ON, 'auto')
+        await test_actual_sync_router_excludes_before_claim_and_batch_intake(
+            monkeypatch, LegacySyncMode.ON, 'auto', sync_router
+        )

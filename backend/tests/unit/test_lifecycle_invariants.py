@@ -24,8 +24,15 @@ from tests.support.lifecycle_state_table import (
     STATES,
     ordering_holds,
 )
-from tests.support.lifecycle_ast import EntryPath, definition_fingerprint, entry_deadline_sites, function_node
-from utils.conversations.phase import ConversationPhase, EpisodePhase
+from tests.support.lifecycle_ast import (
+    EntryPath,
+    constant_names,
+    definition_fingerprint,
+    entry_deadline_sites,
+    function_node,
+    parsed,
+)
+from utils.conversations.phase import ConversationPhase
 
 BACKEND = Path(__file__).resolve().parents[2]
 METRIC_MODULES = (
@@ -142,7 +149,22 @@ def module_source(module):
     if not path.is_file():
         return '', ast.Module(body=[], type_ignores=[])
     source = path.read_text()
-    return source, ast.parse(source)
+    return source, parsed(source)
+
+
+@pytest.mark.parametrize(
+    'body',
+    [
+        'if condition:\n    FIELD = "state"\nelse:\n    FIELD = "status"',
+        'def outer():\n    FIELD = "state"\n    def inner():\n        FIELD = "status"',
+        'class Owner:\n    FIELD: str = "state"\n    def method(self):\n        FIELD = "status"',
+        'try:\n    FIELD = "state"\nexcept Exception:\n    FIELD = "status"',
+        'match value:\n    case 1:\n        FIELD = "state"\n    case _:\n        FIELD = "status"',
+    ],
+)
+def test_constant_inventory_retains_all_statement_scopes(body):
+    source = body + '\nPHASE = "queued" if condition else ConversationStatus.completed.value\n'
+    assert constant_names(parsed(source)) == {'FIELD': {'state', 'status'}, 'PHASE': {'queued', 'completed'}}
 
 
 def scope_definitions(nodes):
@@ -179,6 +201,21 @@ def test_function_source_finds_loop_nested_transaction_without_crossing_scopes(m
     assert 'return item' in read('synthetic.py:outer.commit')
     assert read('synthetic.py:outer.hidden') == ''
     assert read('synthetic.py:commit') == ''
+
+
+@pytest.mark.parametrize('outer_deadline', [False, True])
+def test_deadline_probe_never_borrows_or_erases_a_deadline_from_a_nested_scope(outer_deadline):
+    deadline = ", 'lease_until': 123" if outer_deadline else ''
+    nested = "row.pop('lease_until')" if outer_deadline else "row['lease_until'] = 123"
+    source = (
+        "def commit(tx, ref):\n"
+        f"    row = {{'state': 'leased'{deadline}}}\n"
+        "    def unrelated():\n"
+        f"        {nested}\n"
+        "    tx.set(ref, row)\n"
+    )
+    path = EntryPath('synthetic.py', 'commit', 'state', 'leased')
+    assert [stamped for _line, stamped in entry_deadline_sites(source, path, 'lease_until')] == [outer_deadline]
 
 
 def assigned_fields(source):
@@ -262,7 +299,16 @@ def assert_patch_contract(entry, deadline):
 
 def assert_clause(row, clause):
     if row.derived:
-        if row.machine == 'record_token':
+        if row.machine == 'finalization_receipt':
+            assert row.terminal and row.fields == ('status',) and row.exit.kind == 'return'
+            assert len(row.entered_by) == 1
+            (writer,) = row.entered_by
+            assert row.owner == writer.module
+            assert row.exit.cite == f'{writer.module}:{writer.function}'
+            assert function_source(row.exit.cite)
+            assert not row.deadline_field and not row.deadline_entries and not row.deadline_stamped_at_entry
+            assert not row.dwell_metric and not row.alert_required and row.alert.uid is None
+        elif row.machine == 'record_token':
             # Per-token views derive from nested clocks, not a persisted phase.
             # Their process-local stock and custody-invariant page do not claim
             # an independent persisted-state deadline or backlog dwell alarm.
@@ -452,34 +498,6 @@ KNOWN_GAPS = {
     ('conversation:processing', 'entry_deadline'): 'conversation:processing: missing deadline stamped at entry; '
     'phase contract follow-up; no fix PR yet; ANX '
     'lcinv-lifecycle-invariants',
-    ('episode:closed', 'automatic_exit'): 'episode:closed: missing independent automatic exit; phase contract '
-    'follow-up; no fix PR yet; ANX lcinv-lifecycle-invariants',
-    ('episode:closed', 'dwell_alert'): 'episode:closed: missing committed dwell/stock alert; phase contract '
-    'follow-up; no fix PR yet; ANX lcinv-lifecycle-invariants',
-    ('episode:closed', 'dwell_metric'): 'episode:closed: missing authoritative dwell/stock gauge; phase contract '
-    'follow-up; no fix PR yet; ANX lcinv-lifecycle-invariants',
-    ('episode:closed', 'entry_deadline'): 'episode:closed: missing deadline stamped at entry; phase contract '
-    'follow-up; no fix PR yet; ANX lcinv-lifecycle-invariants',
-    ('episode:closing', 'automatic_exit'): 'episode:closing: missing independent automatic exit; phase contract '
-    'follow-up; no fix PR yet; ANX lcinv-lifecycle-invariants',
-    ('episode:closing', 'dwell_alert'): 'episode:closing: missing committed dwell/stock alert; phase contract '
-    'follow-up; no fix PR yet; ANX lcinv-lifecycle-invariants',
-    ('episode:closing', 'dwell_metric'): 'episode:closing: missing authoritative dwell/stock gauge; phase contract '
-    'follow-up; no fix PR yet; ANX lcinv-lifecycle-invariants',
-    ('episode:closing', 'entry_deadline'): 'episode:closing: missing deadline stamped at entry; phase contract '
-    'follow-up; no fix PR yet; ANX lcinv-lifecycle-invariants',
-    ('episode:composed', 'dwell_metric'): 'episode:composed: missing authoritative dwell/stock gauge; phase contract '
-    'follow-up; no fix PR yet; ANX lcinv-lifecycle-invariants',
-    ('episode:live', 'automatic_exit'): 'episode:live: missing independent automatic exit; phase contract follow-up; '
-    'no fix PR yet; ANX lcinv-lifecycle-invariants',
-    ('episode:live', 'dwell_alert'): 'episode:live: missing committed dwell/stock alert; phase contract follow-up; '
-    'no fix PR yet; ANX lcinv-lifecycle-invariants',
-    ('episode:live', 'dwell_metric'): 'episode:live: missing authoritative dwell/stock gauge; phase contract '
-    'follow-up; no fix PR yet; ANX lcinv-lifecycle-invariants',
-    ('episode:live', 'entry_deadline'): 'episode:live: missing deadline stamped at entry; phase contract follow-up; '
-    'no fix PR yet; ANX lcinv-lifecycle-invariants',
-    ('episode:redirected', 'dwell_metric'): 'episode:redirected: missing authoritative dwell/stock gauge; phase '
-    'contract follow-up; no fix PR yet; ANX lcinv-lifecycle-invariants',
     ('fair_use:restrict', 'dwell_alert'): 'fair_use:restrict: missing committed dwell/stock alert; phase contract '
     'follow-up; no fix PR yet; ANX lcinv-lifecycle-invariants',
     ('fair_use:throttle', 'dwell_alert'): 'fair_use:throttle: missing committed dwell/stock alert; phase contract '
@@ -600,7 +618,6 @@ def test_declared_phase_vocabulary_matches_compatibility_reader():
     assert {row.state for row in STATES if row.machine == 'conversation_phase'} == {
         phase.value for phase in ConversationPhase
     }
-    assert {row.state for row in STATES if row.machine == 'episode'} == {phase.value for phase in EpisodePhase}
 
 
 def test_complete_and_unique_four_clause_matrix():

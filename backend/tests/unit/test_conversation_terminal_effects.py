@@ -86,6 +86,31 @@ def test_observer_failure_does_not_retry_committed_state(monkeypatch):
     index.assert_called_once_with('u', 'c')
 
 
+def test_title_drop_effects_publish_only_from_the_committed_transaction_attempt():
+    published = []
+
+    with effects.terminal_title_drop_after_commit(published.extend):
+        effects.begin_terminal_transaction_attempt()
+        effects.stage_terminal_title_drop('dead_letter', 'retried')
+        effects.begin_terminal_transaction_attempt()
+        effects.stage_terminal_title_drop('dead_letter', 'committed')
+        assert published == []
+
+    assert published == [{'path': 'dead_letter', 'conversation_id': 'committed'}]
+
+
+def test_title_drop_effects_are_discarded_when_the_transaction_fails():
+    published = []
+
+    with pytest.raises(RuntimeError, match='commit failed'):
+        with effects.terminal_title_drop_after_commit(published.extend):
+            effects.begin_terminal_transaction_attempt()
+            effects.stage_terminal_title_drop('dead_letter', 'aborted')
+            raise RuntimeError('commit failed')
+
+    assert published == []
+
+
 @pytest.mark.parametrize('text,discarded', [('Huh?', True), ('Remind me to call mom', False)])
 def test_real_rule_calculation_stages_visibility_observers(monkeypatch, text, discarded):
     from types import SimpleNamespace

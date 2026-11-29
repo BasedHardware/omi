@@ -76,6 +76,14 @@ _driver(
     serving=False,
 )
 
+_driver(
+    'utils.enrichment.unpark.discover',
+    domains={'after': [None, {'deferred_since': T0.timestamp(), 'path': f'sync_reprocess_outbox/{"a" * 64}'}]},
+    neutrals={'limit': (128, 'bounds the operator discovery page only')},
+    profile='operational-enrichment-age-gate-unpark',
+    serving=False,
+)
+
 
 _driver(
     'utils.batch_pipeline.no_speech.discover',
@@ -523,15 +531,6 @@ _driver(
 )
 
 
-_driver(
-    'utils.episodes.home_read.list_episode_window',
-    base={'uid': UID, 'start': T0},
-    domains={'end': (T0, T1)},
-    neutrals={'limit': LIMIT, 'cursor': (None, 'snapshot continuation changes the position only')},
-    profile='request-episode-home',
-)
-
-
 def _enrichment_redrive_rows(client, combo, trial):
     cid = 'redrive-conversation'
     key = sha256(f'{UID}\0{cid}'.encode()).hexdigest()
@@ -585,4 +584,12 @@ _driver(
     base={'space_id': UID, 'entity_id': 'conversation-1'},
     profile='maintenance-lake-conversation-erasure',
     serving=False,
+)
+
+_driver(
+    'utils.memory.recap_review._source_successor',
+    base={'uid': UID},
+    domains={'memory_id': ['retired-memory', 'another-retired-memory']},
+    neutrals={'deadline': (None, 'RPC wall-time bound only; no query-shape change')},
+    profile='recap-learning-source-successor',
 )

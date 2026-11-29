@@ -562,11 +562,11 @@ class AppLocalizationsUk extends AppLocalizations {
   String get hardwareSection => 'Апаратне забезпечення';
 
   @override
-  String get v2Undetected => 'V2 не виявлено';
+  String get v2Undetected => 'Офлайн-синхронізація недоступна';
 
   @override
   String get v2UndetectedMessage =>
-      'Ми бачимо, що у вас або пристрій V1, або ваш пристрій не підключений. Функціонал SD-карти доступний лише для пристроїв V2.';
+      'Для офлайн-синхронізації потрібен підключений пристрій Omi з картою пам’яті SD. Ваш поточний пристрій це не підтримує.';
 
   @override
   String get endConversation => 'Завершити розмову';
@@ -1125,6 +1125,11 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get nameUpdatedSuccessfully => 'Ім\'я успішно оновлено!';
+
+  @override
+  String calendarReadSelectionHelp(String calendar) {
+    return 'Читати вибрані календарі. Нові події використовують $calendar.';
+  }
 
   @override
   String get calendarSettings => 'Налаштування календаря';
@@ -1992,6 +1997,15 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get memoryHistory => 'Історія';
+
+  @override
+  String get recordingWithYourPhone => 'Запис на телефон';
+
+  @override
+  String get wrapUp => 'Завершити';
+
+  @override
+  String get recordingDiscarded => 'Запис скасовано';
 
   @override
   String get undo => 'Скасувати';
@@ -7043,6 +7057,10 @@ class AppLocalizationsUk extends AppLocalizations {
   String get authFailedToSignInWithApple => 'Не вдалося увійти через Apple, спробуйте ще раз.';
 
   @override
+  String get authAppleSignInFailedUseGoogle =>
+      'Не вдалося увійти через Apple. Спробуйте ще раз або продовжте з Google.';
+
+  @override
   String get authFailedToRetrieveToken => 'Не вдалося отримати токен Firebase, спробуйте ще раз.';
 
   @override
@@ -7050,6 +7068,26 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get authUnexpectedError => 'Неочікувана помилка під час входу, спробуйте ще раз';
+
+  @override
+  String get accountSignInMethods => 'Способи входу';
+
+  @override
+  String get accountAddSignInMethod => 'Додати спосіб входу';
+
+  @override
+  String get accountAddSignInMethodDetails =>
+      'Додайте спосіб входу до цього облікового запису Omi. Ваш тариф, записи й інтеграції залишаться в цьому обліковому записі.';
+
+  @override
+  String get accountSignInConflictTitle => 'Цей спосіб входу прив’язано до іншого облікового запису';
+
+  @override
+  String get accountSignInConflictDetails =>
+      'Ви досі в цьому обліковому записі. У кожному обліковому записі Omi залишаються його тариф, записи й інтеграції.';
+
+  @override
+  String get accountSignInMethodAdded => 'Спосіб входу додано';
 
   @override
   String get authFailedToLinkGoogle => 'Не вдалося зв\'язати з Google, спробуйте ще раз.';
@@ -8111,39 +8149,10 @@ class AppLocalizationsUk extends AppLocalizations {
   String get deleteSynced => 'Видалити синхронізовані';
 
   @override
-  String get deleteSyncedFiles => 'Видалити синхронізовані записи';
-
-  @override
-  String get deleteSyncedFilesMessage => 'Ці записи вже синхронізовані з вашим телефоном. Це не можна скасувати.';
-
-  @override
-  String get syncedFilesDeleted => 'Синхронізовані записи видалено';
-
-  @override
   String get deletePending => 'Видалити очікувані';
 
   @override
-  String get deletePendingFiles => 'Видалити очікувані записи';
-
-  @override
-  String get deletePendingFilesWarning =>
-      'Ці записи НЕ синхронізовані з вашим телефоном і будуть безповоротно втрачені. Це не можна скасувати.';
-
-  @override
-  String get pendingFilesDeleted => 'Очікувані записи видалено';
-
-  @override
-  String get deleteAllFiles => 'Видалити всі записи';
-
-  @override
   String get deleteAll => 'Видалити все';
-
-  @override
-  String get deleteAllFilesWarning =>
-      'Це видалить синхронізовані та очікувані записи. Очікувані записи НЕ синхронізовані і будуть безповоротно втрачені.';
-
-  @override
-  String get allFilesDeleted => 'Всі записи видалено';
 
   @override
   String nFiles(int count) {
@@ -8152,15 +8161,6 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get manageStorage => 'Керування сховищем';
-
-  @override
-  String get safelyBackedUp => 'Створені бесіди';
-
-  @override
-  String get notYetSynced => 'Ще не синхронізовано з вашим телефоном';
-
-  @override
-  String get clearAll => 'Очистити все';
 
   @override
   String get phoneKeypad => 'Клавіатура';
@@ -9081,7 +9081,7 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String get deleteWhileProcessingMessage =>
-      'Цей запис завантажено, але Omi ще створює розмову. Якщо видалити його зараз і обробка не вдасться, відновити буде неможливо. Усе одно видалити?';
+      'Цей запис уже завантажено, і Omi його обробляє. Видалення тут прибирає копію на телефоні. Якщо обробка не вдасться, Omi не зможе повторити спробу з цього телефона.';
 
   @override
   String get syncCardAllBackedUp => 'Усі записи синхронізовано';
@@ -12240,7 +12240,7 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String diagnosticsSincePairingSummary(int drops, int failed) {
-    return 'З моменту спарування: обривів — $drops, невдалих підключень — $failed.';
+    return 'Від сполучення: $drops повторних підключень, $failed невдалих підключень.';
   }
 
   @override
@@ -13433,6 +13433,9 @@ class AppLocalizationsUk extends AppLocalizations {
   }
 
   @override
+  String get paywallTrialCodeHint => 'Маєте код Omi Pro? Введіть його на наступному екрані.';
+
+  @override
   String get paywallTrialCancelNote => 'Скасувати будь-коли. Без комісій, без штрафів.';
 
   @override
@@ -13479,16 +13482,6 @@ class AppLocalizationsUk extends AppLocalizations {
   }
 
   @override
-  String syncCardTranscribingAmount(String amount) {
-    return 'Перетворення $amount на розмови';
-  }
-
-  @override
-  String syncCardTranscribedOf(String done, String total) {
-    return 'Готово $done із $total · можна залишити цей екран';
-  }
-
-  @override
   String syncCardReadyAmount(String amount) {
     return '$amount готово до синхронізації';
   }
@@ -13512,7 +13505,7 @@ class AppLocalizationsUk extends AppLocalizations {
   String get syncDetailsWaitingOnPhone => 'Очікує на цьому телефоні';
 
   @override
-  String get syncDetailsTranscribing => 'Розшифровується в Omi';
+  String get syncDetailsTranscribing => 'Завантажено, очікування сервера';
 
   @override
   String get syncDetailsAudioFiles => 'Аудіофайли';
@@ -13971,6 +13964,12 @@ class AppLocalizationsUk extends AppLocalizations {
   String get summaryBusyBody => 'Omi вже працює над цією розмовою. Підсумок з\'явиться тут, щойно буде готовий.';
 
   @override
+  String get summaryTranscriptionPendingTitle => 'Ще не транскрибовано';
+
+  @override
+  String get summaryTranscriptionPendingBody => 'Підсумок з\'явиться, щойно буде готова транскрипція.';
+
+  @override
   String get summaryCheckAgain => 'Перевірити знову';
 
   @override
@@ -14373,6 +14372,9 @@ class AppLocalizationsUk extends AppLocalizations {
   String get processingProgress => 'Обробка записів в очікуванні…';
 
   @override
+  String get waitingForTranscriptionAllowance => 'Очікуємо на доступну квоту транскрибування';
+
+  @override
   String get processingDeferred => 'Очікує на обробку';
 
   @override
@@ -14501,14 +14503,6 @@ class AppLocalizationsUk extends AppLocalizations {
   @override
   String deviceCatchingUpProgress(int done, int total) {
     return '$done з $total хв';
-  }
-
-  @override
-  String get deviceRecently => 'Нещодавно';
-
-  @override
-  String deviceDisconnectedFor(String duration) {
-    return 'Відключено на $duration';
   }
 
   @override
@@ -15338,9 +15332,6 @@ class AppLocalizationsUk extends AppLocalizations {
   String get stopThese => 'Вимкнути такі';
 
   @override
-  String get meetingActionItemsTitle => 'Пункти дій';
-
-  @override
   String get addToTasks => 'Додати до Завдань';
 
   @override
@@ -15452,6 +15443,11 @@ class AppLocalizationsUk extends AppLocalizations {
   }
 
   @override
+  String firmwareUpdateNotInstalledCv1Message(String version) {
+    return 'Оновлення не встановилося. Ваш кулон і далі працює на поточній прошивці ($version). Будь ласка, зверніться до підтримки, а не повторюйте оновлення.';
+  }
+
+  @override
   String get firmwareUpdateUnconfirmedMessage =>
       'Couldn\'t confirm the update. Your pendant hasn\'t reconnected yet. Keep it nearby and check its firmware version before trying again.';
 
@@ -15487,4 +15483,497 @@ class AppLocalizationsUk extends AppLocalizations {
   String monthlySwitchDoneBody(String price) {
     return 'Сьогодні сплачено $price. Подовжується щомісяця.';
   }
+
+  @override
+  String get processingDeleteScopeChanged => 'Список обробки змінився. Перевірте його та спробуйте знову.';
+
+  @override
+  String get syncTooOldExplanation =>
+      'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
+
+  @override
+  String freeCapTitle(int minutes) {
+    return 'Ви використали $minutes хвилин цього місяця';
+  }
+
+  @override
+  String get freeCapBody => 'Omi продовжує запис. Виберіть, як продовжити транскрибування.';
+
+  @override
+  String get omiProPlanName => 'Omi Pro';
+
+  @override
+  String get freeCapProUnlimited => 'Необмежене хмарне транскрибування';
+
+  @override
+  String get freeCapProAccuracy => 'Найкраща точність';
+
+  @override
+  String get freeCapProWaiting => 'Транскрибує ваші записи в очікуванні';
+
+  @override
+  String get freeCapPhoneSubtitle => 'Безкоштовно. Залишається ввімкненим, доки не переключитеся назад.';
+
+  @override
+  String get transcribingOnThisPhone => 'Транскрибування на цьому телефоні';
+
+  @override
+  String get getPro => 'Отримати Pro';
+
+  @override
+  String get unlock => 'Розблокувати';
+
+  @override
+  String get transcribeWith => 'Транскрибувати через';
+
+  @override
+  String get omiCloud => 'Хмара Omi';
+
+  @override
+  String get thisPhone => 'Цей телефон';
+
+  @override
+  String get onDeviceReady => 'Готово';
+
+  @override
+  String cloudMinutesLeft(int left, int limit, String date) {
+    return 'Залишилося $left з $limit хв · оновлення $date';
+  }
+
+  @override
+  String cloudMinutesAvailable(int minutes) {
+    return 'Доступно $minutes хв у хмарі';
+  }
+
+  @override
+  String get switchBack => 'Повернутися';
+
+  @override
+  String get setUpThisPhone => 'Налаштувати цей телефон';
+
+  @override
+  String get speechRecognition => 'Розпізнавання мовлення';
+
+  @override
+  String get audioStaysOnPhone => 'Аудіо залишається на телефоні';
+
+  @override
+  String onDeviceModelDownloadSize(int size) {
+    return 'Завантаження $size МБ';
+  }
+
+  @override
+  String get downloadNow => 'Завантажити зараз';
+
+  @override
+  String get onWifiLater => 'Пізніше через Wi-Fi';
+
+  @override
+  String get conversationWritingSummary => 'Пишемо ваш підсумок…';
+
+  @override
+  String get onTheWayServerWork => 'Робота за даними сервера';
+
+  @override
+  String get finishNothingToProcess => 'Поки що нічого обробляти.';
+
+  @override
+  String get finishStillProcessing => 'Ще обробляється. З\'явиться на головній.';
+
+  @override
+  String get finishBackToHome => 'На головну';
+
+  @override
+  String get conversationSummaryWhenItEnds => 'Підсумок, коли ця розмова завершиться';
+
+  @override
+  String get deviceUploadsWaitingOnServer => 'Завантаження, що очікують на сервері';
+
+  @override
+  String get deviceUploadsWaitingOnServerSubtitle => 'Ваше аудіо у безпеці на вашому пристрої або телефоні';
+
+  @override
+  String conversationSummaryThrough(String time) {
+    return 'Підсумок станом на $time';
+  }
+
+  @override
+  String get conversationRecentTranscript => 'Останній транскрипт';
+
+  @override
+  String get finishAlreadySaved => 'Вже збережено. На головній.';
+
+  @override
+  String get finishAudioNotReceived => 'Аудіо ще в дорозі.';
+
+  @override
+  String get finishFailedOffline => 'Не вдалося надіслати. Ваше аудіо в безпеці.';
+
+  @override
+  String get finishFailed => 'Не вдалося надіслати. Ваше аудіо в безпеці.';
+
+  @override
+  String get micBlockedCannotRecord => 'Дозвольте мікрофону записувати.';
+
+  @override
+  String get couldNotStartRecording => 'Не вдалося почати запис.';
+
+  @override
+  String get restorePurchasesFailed => 'Не вдалося перевірити ваш план.';
+
+  @override
+  String get firmwareCheckFailed => 'Не вдалося перевірити оновлення.';
+
+  @override
+  String get conversationStillPublic => 'Досі доступно за посиланням.';
+
+  @override
+  String get goalSaveFailed => 'Не вдалося зберегти вашу ціль.';
+
+  @override
+  String get goalDeleteFailed => 'Не вдалося видалити. Ціль відновлено.';
+
+  @override
+  String get goalsLoadFailed => 'Не вдалося завантажити ваші цілі.';
+
+  @override
+  String get missingTargetEndedRecording => 'Цей запис уже завершено.';
+
+  @override
+  String get missingTargetMemory => 'Того спогаду більше немає.';
+
+  @override
+  String get missingTargetTask => 'Того завдання більше немає.';
+
+  @override
+  String get missingTargetConversation => 'Не вдалося відкрити цю розмову.';
+
+  @override
+  String get couldNotRefreshConversations => 'Не вдалося оновити.';
+
+  @override
+  String get connectDeviceForOfflineSync => 'Підключіть свій Omi, щоб синхронізувати.';
+
+  @override
+  String get useDifferentAccountMessage => 'Ви вийдете з акаунта, а налаштування Omi на цьому телефоні буде скинуто.';
+
+  @override
+  String get rayBanMetaNotFoundAfterSetup => 'Окуляри не знайдено. Вони увімкнені?';
+
+  @override
+  String get couldNotMoveTask => 'Не вдалося перемістити завдання.';
+
+  @override
+  String lockedTasksKept(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Видалено. $count заблокованих завдань залишилося.',
+      one: 'Видалено. 1 заблоковане завдання залишилося.',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get settingNotSaved => 'Не вдалося зберегти цю зміну.';
+
+  @override
+  String get couldNotLoadNotificationSettings => 'Не вдалося завантажити ваші налаштування.';
+
+  @override
+  String get waitForOmiToFinish => 'Зачекайте, доки Omi завершить.';
+
+  @override
+  String get voiceNoteTooShort => 'Занадто коротко. Утримуйте кнопку, щоб записати.';
+
+  @override
+  String get submitAppMissingFields => 'Щоб надіслати, додайте назву, опис, зображення, категорію та здібність.';
+
+  @override
+  String get appSetupNotFinished => 'Налаштування ще не завершено.';
+
+  @override
+  String get finishNothingKeptTitle => 'Немає чого зберігати';
+
+  @override
+  String get submitAppFinishDetails => 'Щоб надіслати, дозаповніть відомості про здібність і ціни вище.';
+
+  @override
+  String get finishNothingNew => 'Поки що нічого нового.';
+
+  @override
+  String get takingLongerThanUsual => 'Триває довше, ніж зазвичай. Незабаром з\'явиться на головній.';
+
+  @override
+  String get couldNotCheckOnIt => 'Не вдалося перевірити. Спробуйте ще раз.';
+
+  @override
+  String get upgradeToOpenThisOne => 'Оновіть план, щоб відкрити її.';
+
+  @override
+  String get missingTargetConversationGone => 'Ту розмову видалено.';
+
+  @override
+  String get cantConnectRightNow => 'Зараз не вдається з\'єднатися.';
+
+  @override
+  String get loadOlderFailed => 'Не вдалося завантажити старіші. Торкніться, щоб спробувати знову.';
+
+  @override
+  String listeningWithDuration(String duration) {
+    return 'Слухає · $duration';
+  }
+
+  @override
+  String get conversationLiveNoEdits => 'Зачекайте на завершення, щоб змінити її.';
+
+  @override
+  String get finishedSummaryReady => 'Підсумок готовий';
+
+  @override
+  String get writingSummaryStatus => 'Пишемо підсумок…';
+
+  @override
+  String get stillWorkingOnIt => 'Ще працюємо над цим.';
+
+  @override
+  String get deviceReadyToUse => 'Готово до використання';
+
+  @override
+  String get firmwareUpdateFirmwareTooOld =>
+      'Прошивка вашого пристрою застаріла для цього оновлення. Зверніться до служби підтримки по допомогу з оновленням пристрою.';
+
+  @override
+  String get firmwareUpdateAppRequired =>
+      'Для цього оновлення прошивки потрібна новіша версія застосунку Omi. Оновіть застосунок у магазині застосунків, а потім перевірте ще раз.';
+
+  @override
+  String get quietPayerTitle => 'Немає записів 5 днів';
+
+  @override
+  String get quietPayerMessage => 'Перевірте свій Omi.';
+
+  @override
+  String get quietPayerCheck => 'Перевірити';
+
+  @override
+  String get playManageSubscription => 'Керувати підпискою';
+
+  @override
+  String get playBilledByGoogle => 'Оплата через Google Play';
+
+  @override
+  String get playPurchasePending => 'Платіж очікує. Omi Pro почнеться, щойно Google Play його підтвердить.';
+
+  @override
+  String get playPurchaseOtherAccount => 'Ця покупка в Google Play належить іншому акаунту Omi.';
+
+  @override
+  String get playPurchaseNotConfirmed => 'Поки не вдалося підтвердити покупку. Ми спробуємо знову автоматично.';
+
+  @override
+  String get playRenewalTerms =>
+      'Автоматично поновлюється за вказаною ціною, доки ви не скасуєте. Керуйте або скасовуйте будь-коли в Google Play.';
+
+  @override
+  String get playPaidAppUnavailable => 'Недоступно на Android';
+
+  @override
+  String get pageNotAvailableInApp => 'Ця сторінка недоступна в застосунку.';
+
+  @override
+  String get shopOrderPlacedCheckEmail => 'Замовлення оформлено. Підтвердження надійде на вашу пошту.';
+
+  @override
+  String get prepaidCodeEntry => 'Маєте код?';
+
+  @override
+  String get prepaidCodeTitle => 'Активувати код';
+
+  @override
+  String get prepaidCodeFieldHint => 'Введіть ваш код';
+
+  @override
+  String get prepaidCodeRedeem => 'Активувати';
+
+  @override
+  String get prepaidCodeRedeemed => 'Код активовано';
+
+  @override
+  String prepaidCodeResult(String reason) {
+    String _temp0 = intl.Intl.selectLogic(
+      reason,
+      {
+        'invalid': 'Цей код недійсний. Перевірте його та спробуйте ще раз.',
+        'used': 'Цей код уже використано.',
+        'expired': 'Термін дії цього коду минув.',
+        'hasPlan': 'У вас уже є план. Ваш код не використано. Активуйте його після завершення плану.',
+        'notPrepaid': 'Цей код не можна активувати тут. Використайте його під час вибору плану.',
+        'notEligible': 'Цей код не можна використати в цьому акаунті.',
+        'rateLimited': 'Забагато спроб. Спробуйте пізніше.',
+        'other': 'Щось пішло не так. Спробуйте ще раз.',
+      },
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get playStripeBilledOnWeb => 'Оплата через omi.me. Скасовуйте тут будь-коли.';
+
+  @override
+  String get playStripeBilledOnWebShort => 'Оплата через omi.me.';
+
+  @override
+  String playStripePlanPaused(String plan) {
+    return 'Ваш план $plan призупинено.';
+  }
+
+  @override
+  String get firmwareNewestSupportedForDevice => 'Ваш пристрій уже працює на найновішій підтримуваній версії прошивки';
+
+  @override
+  String get firmwareSyncRecordingsFirstTitle => 'Спочатку синхронізуйте свої записи';
+
+  @override
+  String get firmwareSyncRecordingsFirstMessage =>
+      'Деякі записи ще зберігаються на вашому пристрої. Дочекайтеся завершення синхронізації з телефоном, а потім почніть оновлення.';
+
+  @override
+  String get batteryRestartToRefresh => 'Перезавантажте Omi, щоб оновити';
+
+  @override
+  String onTheWayAllowanceHeldTitle(String date) {
+    return 'Буде оброблено $date, коли відновляться ваші хвилини';
+  }
+
+  @override
+  String get onTheWayAllowanceHeldUpgrade => 'Або обробіть їх одразу, покращивши план';
+
+  @override
+  String onTheWayDayProcessesOn(String date) {
+    return 'Буде оброблено $date';
+  }
+
+  @override
+  String get transcriptHoldLineHint => 'Натисніть і утримуйте рядок, щоб указати, хто говорить.';
+
+  @override
+  String get experimentalDesign => 'Експериментальний дизайн';
+
+  @override
+  String get experimentalDesignDescription => 'Спробуйте новий дизайн до випуску.';
+
+  @override
+  String get endConversationShort => 'Завершити';
+
+  @override
+  String get storageUploadedTitle => 'Уже завантажено';
+
+  @override
+  String get storageUploadedSubtitle => 'Розшифровано. Видаливши копію з телефону, ви нічого не втратите.';
+
+  @override
+  String get storageFreeUpSpace => 'Звільнити місце';
+
+  @override
+  String get storageNotUploadedTitle => 'Ще не завантажено';
+
+  @override
+  String get storageOnThisPhone => 'На цьому телефоні';
+
+  @override
+  String get storageOnYourOmi => 'На вашому Omi';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'На цьому телефоні $phone · На вашому Omi $device';
+  }
+
+  @override
+  String get storageNotUploadedWarning => 'Видалення призведе до безповоротної втрати цього аудіо.';
+
+  @override
+  String get storageDeleteEverything => 'Видалити все';
+
+  @override
+  String storageFreeUpTitle(String duration) {
+    return 'Звільнити $duration?';
+  }
+
+  @override
+  String get storageFreeUpMessage =>
+      'Видаляє копію вже розшифрованого аудіо з цього телефона. Ваші розмови залишаться.';
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Видалити $duration аудіо?';
+  }
+
+  @override
+  String get storageDeletePendingMessage =>
+      'Це аудіо не завантажено, тому його неможливо відновити. Під час видалення синхронізація призупиняється.';
+
+  @override
+  String storageDeleteAllTitle(String duration) {
+    return 'Видалити всі $duration аудіо?';
+  }
+
+  @override
+  String storageDeleteAllMessage(String duration) {
+    return 'Зокрема $duration, що не завантажено та неможливо відновити. Під час видалення синхронізація призупиняється.';
+  }
+
+  @override
+  String get storageDeleteAllUploadedMessage =>
+      'Видаляє всі записи, збережені на цьому телефоні. Ваші розмови залишаться.';
+
+  @override
+  String get storageClearStopping => 'Зупинка синхронізації…';
+
+  @override
+  String storageClearDeleting(String progress) {
+    return 'Видалення… $progress';
+  }
+
+  @override
+  String get storageClearVerifying => 'Перевірка того, що залишилося…';
+
+  @override
+  String storageClearDone(String duration) {
+    return 'Видалено $duration';
+  }
+
+  @override
+  String storageClearPartial(String deleted, String remaining) {
+    return 'Видалено $deleted. $remaining не вдалося видалити.';
+  }
+
+  @override
+  String storageClearOmiUnreachable(String duration) {
+    return '$duration досі на вашому Omi. Підключіть його та спробуйте ще раз.';
+  }
+
+  @override
+  String get storageClearFailed => 'Не вдалося видалити. Спробуйте ще раз.';
+
+  @override
+  String get syncDetailsBeingChecked => 'З записаних розмов, перевіряється';
+
+  @override
+  String get deviceCheckingCopies => 'Перевірка';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'записаних розмов';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration перевіряється';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Перевіряється';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Копії розмов, які у вас уже є. Вони залишаться на цьому телефоні, доки сервер не підтвердить, що нічого не бракує, а потім очистяться самостійно.';
 }

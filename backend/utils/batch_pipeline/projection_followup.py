@@ -9,27 +9,39 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
+from contextlib import nullcontext
+from dataclasses import dataclass, field
 import hashlib
 import logging
 import os
 import socket
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from prometheus_client import Counter
+from prometheus_client import Counter, Histogram
 
-from database.batch_pipeline_privacy import BatchPrivacyBlocked
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, matches_live_privacy_version
 from database.batch_privacy_attempt import with_batch_privacy_attempt
 from config.batch_pipeline import (
     projection_followup_backoff_seconds,
+    projection_followup_discovery_interval_seconds,
+    projection_followup_claimed_sibling_skip_enabled,
+    projection_followup_early_coalesce_enabled,
     projection_followup_page_enabled,
     projection_followup_slots,
     projection_pagination_enabled,
 )
+from config.firestore_read_levers import lever_enabled, lever_percent
 from config.policy import ProjectionPolicy
 from database.batch_pipeline_projection import ProjectionBlocked, ProjectionReplay
-from database.batch_pipeline_store import PROJECTION_FINISH_STATES
+from database.batch_pipeline_projection_protocol import binding_from_hint
+from database.batch_pipeline_store import FirestoreStore, PROJECTION_FINISH_STATES
 from database.batch_pipeline_projection_claim import projection_claim
+from database.batch_pipeline_projection_session import (
+    ProjectionSession,
+    FollowupPrivacyProof,
+    ready_followup_privacy_ids,
+)
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
 from utils.batch_pipeline.projection import (
     error_site_field,
@@ -41,6 +53,8 @@ from utils.batch_pipeline.projection import (
 from utils.batch_pipeline.scheduler import owner_key
 from utils.executors import db_executor, postprocess_executor, run_blocking, start_background_task
 from utils.batch_pipeline.projection_discovery import ProjectionDiscovery
+from utils.batch_pipeline.projection_followup_clock import FollowupClock
+from utils.batch_pipeline.projection_overlap import observer_for_store
 
 if TYPE_CHECKING:
     from utils.batch_pipeline.projection import Projector
@@ -73,11 +87,69 @@ OUTCOMES = Counter(
     'Async projection follow-up attempts and discovery skips by outcome',
     ['outcome'],
 )
+OUTCOMES_BY_SOURCE = Counter(
+    'omi_batch_pipeline_projection_followup_outcomes_by_source_total',
+    'Async projection follow-up attempts by outcome and scheduling source',
+    ['outcome', 'source'],
+)
+TARGETED_START_SECONDS = Histogram(
+    'omi_batch_pipeline_projection_followup_targeted_start_seconds',
+    'Targeted follow-up wake to actual attempt start (including slot wait), per serving process',
+    buckets=(0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60, 120, 300, 600, 1800),
+)
+MAX_WAKE_MARKS = 20_000
 # Walk-owed rows held between discovery passes. Dropped rows stay durable and
 # are rediscovered; the bound only caps memory.
 MAX_OWED = 256
 FOLLOWUP_TIMEOUT_SECONDS = 120.0
 CLAIM_RELEASE_TIMEOUT_SECONDS = 2.0
+
+
+# How long a ready sibling waits for its same-page claimant's live privacy proof.
+CLAIM_PROOF_WAIT_SECONDS = 5.0
+
+
+@dataclass
+class SiblingClaim:
+    """The first ready sibling for a (page, binding) and the siblings skipped behind it.
+
+    ``proof`` is the claimant's live privacy proof from its own session check,
+    published before its completion attempt. A sibling may coalesce on it only
+    through the existing C1 verification (covered ids, expiry, live token).
+    """
+
+    ready: asyncio.Event = field(default_factory=asyncio.Event)
+    proof: FollowupPrivacyProof | None = None
+    waiting: list = field(default_factory=list)
+    # True once this claimant itself registered the completion attempt; only then
+    # may its release leave skipped siblings coalesced.
+    attempted: bool = False
+
+
+@dataclass(frozen=True)
+class PersistedFollowup:
+    job: dict
+    entry: dict
+    binding: ProjectionBinding
+    proof: FollowupPrivacyProof | None = None
+    coalesced: bool = False
+    policy: ProjectionPolicy | None = None
+
+
+@dataclass(frozen=True)
+class DiscoveryHint:
+    job: dict
+    entry: dict
+    policy: ProjectionPolicy | None = None
+
+
+def pinned_projection_policy(raw_job: dict) -> ProjectionPolicy | None:
+    """Reuse only a policy pinned in a raw job, never a read's synthesized default."""
+    if '_projection_privacy_deleted' in raw_job or '_projection_privacy_refusal' in raw_job:
+        return None
+    parts = raw_job.get('policy_parts')
+    raw = parts.get('projection') if isinstance(parts, dict) else None
+    return ProjectionPolicy.from_dict(raw) if isinstance(raw, dict) else None
 
 
 class ProjectionFollowups:
@@ -86,6 +158,7 @@ class ProjectionFollowups:
         self.tasks: dict[str, asyncio.Task] = {}
         self.after: str | None = None
         self.pending: deque[str] = deque()
+        self.pending_sources: dict[str, str] = {}
         # Recovery requests may wake one owner's persisted receipts while a
         # periodic discovery page is already queued. Keep those wakeups apart
         # so a request cannot spend a slot on another owner's pending work.
@@ -93,10 +166,27 @@ class ProjectionFollowups:
         self.prioritized: set[str] = set()
         self.owed: dict[str, None] = {}
         self.closed = False
-        self.discovery = ProjectionDiscovery(projector.store.store)
+        store = projector.store.store
+        # Only existing periodic Firestore discovery pages, before local backoff.
+        # Targeted/owed repairs and simulated/Postgres stores are outside this measurement.
+        self.discovery = ProjectionDiscovery(
+            store, on_page=observer_for_store(store), outbox_coverage=getattr(projector, 'has_outbox_coverage', None)
+        )
+        self.due_clock = FollowupClock(projector)
+        self.due_pass_before: float | None = None
         self.page = 0
         self.pages: dict[str, int] = {}
+        self.hints: dict[str, DiscoveryHint] = {}
         self.completion_attempts: set[tuple[int, ProjectionBinding]] = set()
+        # (page, binding) -> ready siblings that skipped behind the first claimant (SCA-3508).
+        self.sibling_claims: dict[tuple[int, ProjectionBinding], SiblingClaim] = {}
+        # Skipped siblings still finishing when their claimant gave up: re-queue on finish.
+        self.sibling_requeue: set[str] = set()
+        self.completed_probes: dict[int, dict[ProjectionBinding, FollowupPrivacyProof]] = {}
+        # Targeted wake time per segment, for wake-to-attempt-start latency (SCA-3120).
+        self.wake_marks: dict[str, float] = {}
+        # Monotonic time of this process's last periodic discovery read (pacing only).
+        self.last_discovery: float | None = None
         self.backoff_ceiling = projection_followup_backoff_seconds()
         # Desync needs the keyset cursor: with pagination off every page is the
         # head, so offset, backoff and pass bounds stay off (the legacy path).
@@ -160,19 +250,32 @@ class ProjectionFollowups:
             while len(self.backoff) > MAX_BACKOFF_ROWS:
                 self.backoff.pop(next(iter(self.backoff)))
 
-    def discovered(self):
+    def discovered(self, *, snapshots: dict[str, Any] | None = None):
+        due = self.due_clock.before(self.desync and projection_followup_page_enabled())
+        if due is not None:
+            # Durable due selection replaces local sleeping. A row due elsewhere
+            # (or reset by a state move) must not wait on this process's old cache.
+            # Freeze eligibility for this pass. A stream of new due rows must
+            # not extend the tail forever and starve rows behind the cursor.
+            if self.discovery.clock_mode != 'followup' or self.due_pass_before is None:
+                self.due_pass_before = due
+            page = self.discovery.next(limit=100, followup_due_before=self.due_pass_before, snapshots=snapshots)
+            if self.discovery.after is None:
+                self.due_pass_before = None
+            return page
+        self.due_pass_before = None
         page = None
         if not self.seeded:
             held = self.discovery.after
             self.seed_offset()  # a seeded pass starts mid-backlog with its mark set
             if self.discovery.after is not None and held is None:
-                page = self.discovery.next(limit=100)
+                page = self.discovery.next(limit=100, snapshots=snapshots)
                 if not page:
                     # A seed past the newest row (clock skew): wrap to the head now, not a tick later.
                     page = None
         if page is None:
             self.begin_pass()
-            page = self.discovery.next(limit=100)
+            page = self.discovery.next(limit=100, snapshots=snapshots)
         self.end_pass_past_mark()
         return [sid for sid in page if not self.backed_off(sid)]
 
@@ -203,7 +306,14 @@ class ProjectionFollowups:
             # The bound must not depend on the projector clock staying healthy.
             return _wall()
 
-    def candidates(self):
+    def candidates(self, hints: dict[str, DiscoveryHint] | None = None) -> list[str]:
+        snapshots = (
+            {}
+            if hints is not None
+            and isinstance(self.discovery.store, FirestoreStore)
+            and lever_percent('projection_attempt_hint_reuse') > 0
+            else None
+        )
         if projection_followup_page_enabled():
             # The query is already the durable receipt hint. Do not refetch
             # each result twice just to choose work. Filter pinned sync policy
@@ -212,7 +322,7 @@ class ProjectionFollowups:
             # unblock them without changing this result's version.
             self.discovery.states = PROJECTION_FINISH_STATES
             candidates = []
-            for sid in self.discovered():
+            for sid in self.discovered(snapshots=snapshots):
                 job = self.projector.store.ref('jobs', sid).get().to_dict() or {}
                 raw = (job.get('policy_parts') or {}).get('projection')
                 if raw is None:
@@ -221,18 +331,36 @@ class ProjectionFollowups:
                     raw = self.projector.store.read(sid)[0]['policy_parts']['projection']
                 if ProjectionPolicy.from_dict(raw).async_projection:
                     candidates.append(sid)
+                    if (
+                        hints is not None
+                        and snapshots is not None
+                        and sid in snapshots
+                        and lever_enabled('projection_attempt_hint_reuse', job.get('owner_id'))
+                    ):
+                        policy = pinned_projection_policy(job)
+                        if policy is not None:
+                            hints[sid] = DiscoveryHint(job, snapshots[sid].to_dict() or {}, policy)
             return candidates
         self.discovery.states = None
         store = self.projector.store
         # Assignment failures/partial multipart output must not consume the
         # follow-up slots ahead of rows that have actually persisted.
         candidates = []
-        for sid in self.discovered():
+        for sid in self.discovered(snapshots=snapshots):
             if not (store.ref('results', sid).get().to_dict() or {}).get('projection'):
                 continue
-            policy = ProjectionPolicy.from_dict(store.read(sid)[0]['policy_parts']['projection'])
+            job, _, _ = store.read(sid)
+            policy = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
             if policy.async_projection:
                 candidates.append(sid)
+                if (
+                    hints is not None
+                    and snapshots is not None
+                    and sid in snapshots
+                    and lever_enabled('projection_attempt_hint_reuse', job.get('owner_id'))
+                ):
+                    # Legacy discovery's read may synthesize policy. Retain only its binding hint.
+                    hints[sid] = DiscoveryHint(job, snapshots[sid].to_dict() or {})
         return candidates
 
     async def schedule(self, priority=(), *, tail=(), discover=True):
@@ -241,6 +369,8 @@ class ProjectionFollowups:
         # so they never jump discovered work and never keep discovery from running.
         for segment in tail:
             self.forget_page(segment)  # Owed recovery work always probes completion.
+            if segment in self.pending:
+                self.pending_sources[segment] = 'owed'
             if segment in self.owed:
                 continue
             if len(self.owed) < MAX_OWED:
@@ -254,10 +384,12 @@ class ProjectionFollowups:
             if first:
                 for segment in first:
                     self.forget_page(segment)  # Targeted recovery wakes always probe completion.
+                    self.pending_sources.pop(segment, None)
                 selected = set(first)
                 self.pending = deque(segment for segment in self.pending if segment not in selected)
                 queued = set(self.targeted_pending)
                 self.targeted_pending.extend(segment for segment in first if segment not in queued)
+                self.mark_wakes(first)
             self.launch_targeted()
             return
         if priority:
@@ -267,8 +399,10 @@ class ProjectionFollowups:
             first = [segment for segment in dict.fromkeys(priority) if segment not in self.tasks]
             for segment in first:
                 self.forget_page(segment)  # Targeted recovery wakes always probe completion.
+                self.pending_sources[segment] = 'targeted'
             self.prioritized.update(first)
             self.pending = deque(first + [segment for segment in self.pending if segment not in first])
+            self.mark_wakes(first)
             self.launch()
             if not discover or self.pending or not self.owed:
                 return
@@ -281,8 +415,17 @@ class ProjectionFollowups:
                 return
         if not discover:
             return
+        # Pace only the periodic sweep (SCA-3120). Targeted wakes and queued rows
+        # were handled above; owed rows wait for the next paced discovery.
+        interval = projection_followup_discovery_interval_seconds()
+        now = _monotonic()
+        if interval > 0 and self.last_discovery is not None and now - self.last_discovery < interval:
+            OUTCOMES.labels('discovery_paced').inc()
+            return
+        self.last_discovery = now
         # No await of slow follow-ups. Durable rows are rediscovered after restart.
-        segments = await run_blocking(db_executor, self.candidates)
+        hints = {}
+        segments = await run_blocking(db_executor, self.candidates, hints)
         if self.after in segments:
             offset = segments.index(self.after) + 1
             segments = segments[offset:] + segments[:offset]
@@ -296,6 +439,10 @@ class ProjectionFollowups:
         for segment in discovered:
             if segment not in self.owed:
                 self.pages[segment] = self.page
+                if segment in hints and segment not in self.targeted_pending:
+                    self.hints[segment] = hints[segment]
+            else:
+                self.pending_sources[segment] = 'owed'
         owed = [
             segment
             for segment in self.owed
@@ -304,14 +451,33 @@ class ProjectionFollowups:
         self.owed.clear()
         # Owed rows are out of discovery order: they must not move the rotation.
         self.prioritized.update(owed)
+        self.pending_sources.update(dict.fromkeys(owed, 'owed'))
         self.pending = deque(queued + discovered + owed)
         self.launch()
+
+    def mark_wakes(self, segments):
+        now = _monotonic()
+        for segment in segments:
+            self.wake_marks.setdefault(segment, now)
+        while len(self.wake_marks) > MAX_WAKE_MARKS:
+            self.wake_marks.pop(next(iter(self.wake_marks)))
+
+    def observe_wake(self, segment):
+        marked = self.wake_marks.pop(segment, None)
+        if marked is not None:
+            TARGETED_START_SECONDS.observe(max(0.0, _monotonic() - marked))
 
     def launch(self):
         self.launch_targeted()
         while self.pending and len(self.tasks) < projection_followup_slots(MAX_FOLLOWUPS) and not self.closed:
             segment = self.pending.popleft()
-            task = start_background_task(self.run(segment), name='batch_projection_followup')
+            source = self.pending_sources.pop(segment, 'discovered')
+            if segment in self.tasks:
+                # One task owns a segment's custody accounting; never overwrite it.
+                self.prioritized.discard(segment)
+                continue
+            attempt = self.run(segment) if source == 'discovered' else self.run(segment, source=source)
+            task = start_background_task(attempt, name='batch_projection_followup')
             self.tasks[segment] = task
             if segment in self.prioritized:
                 # Out-of-order wake rows must not move the discovery rotation.
@@ -325,56 +491,184 @@ class ProjectionFollowups:
             segment = self.targeted_pending.popleft()
             if segment in self.tasks:
                 continue
-            task = start_background_task(self.run(segment), name='batch_projection_followup')
+            task = start_background_task(self.run(segment, source='targeted'), name='batch_projection_followup')
             self.tasks[segment] = task
             task.add_done_callback(lambda done, sid=segment: self.finished(sid, done, targeted=True))
 
     def forget_page(self, segment):
+        self.hints.pop(segment, None)
         page = self.pages.pop(segment, None)
         if page is not None and page not in self.pages.values():
             self.completion_attempts = {key for key in self.completion_attempts if key[0] != page}
+            self.completed_probes.pop(page, None)
 
     def finished(self, segment, task, *, targeted=False):
         self.tasks.pop(segment, None)
+        self.wake_marks.pop(segment, None)  # a task cancelled before entry leaves no stale mark
         self.forget_page(segment)
+        if segment in self.sibling_requeue and not task.cancelled():
+            self.sibling_requeue.discard(segment)
+            self.requeue_sibling(segment)
         if task.cancelled():
             # Global background-task shutdown must not replenish a cancelled
             # worker with another task after the shutdown snapshot was taken.
             self.closed = True
             self.pending.clear()
+            self.pending_sources.clear()
             self.targeted_pending.clear()
             self.owed.clear()
             self.pages.clear()
+            self.hints.clear()
             self.completion_attempts.clear()
+            self.completed_probes.clear()
+            self.sibling_claims.clear()
+            self.sibling_requeue.clear()
         if targeted:
             self.launch_targeted()
         else:
             self.launch()  # Refill immediately, without another 20s serving sleep.
 
-    def read_persisted(self, segment):
+    @staticmethod
+    def privacy_ids(segment, binding, job, entry):
+        return ready_followup_privacy_ids(segment, binding, job, entry)
+
+    @staticmethod
+    def ready_sibling_key(page, hints):
+        """The coalesce key for a hint that the existing path would coalesce, else None.
+
+        Mirrors the legacy test exactly: async projection, the projection and every
+        part ``ready``. Malformed hints return None and take the authoritative path.
+        """
+        try:
+            job, entry, binding = hints
+            if entry['projection']['state'] != 'ready' or not all(
+                part.get('state') == 'ready' for part in (entry.get('projection_parts') or {}).values()
+            ):
+                return None
+            if not ProjectionPolicy.from_dict(job['policy_parts']['projection']).async_projection:
+                return None
+            hash(binding)
+            return (page, binding)
+        except (TypeError, ValueError, KeyError, AttributeError):
+            return None
+
+    def release_sibling_claim(self, key):
+        """End a claim. Siblings that skipped behind a claimant that never reached the
+        completion attempt run again on the ordinary path, so none loses its probe."""
+        claim = self.sibling_claims.pop(key, None)
+        if claim is None:
+            return
+        claim.ready.set()
+        waiting = claim.waiting
+        if not waiting or (claim.attempted and key in self.completion_attempts) or self.closed:
+            return
+        for sibling in waiting:
+            if sibling in self.tasks:
+                # Its skip is still unwinding; finished() re-queues it.
+                self.sibling_requeue.add(sibling)
+            else:
+                self.requeue_sibling(sibling)
+
+    def requeue_sibling(self, sibling):
+        # Already queued (ordinary or targeted recovery) or running: that copy owns
+        # the segment's probe. A second queue entry would launch a duplicate task.
+        if self.closed or sibling in self.pending or sibling in self.targeted_pending or sibling in self.tasks:
+            return
+        self.forget_page(sibling)
+        self.pending.appendleft(sibling)
+        self.prioritized.add(sibling)
+        self.pending_sources[sibling] = 'requeued'
+        OUTCOMES.labels('claimed_sibling_requeued').inc()
+
+    def read_persisted(self, segment, *, prior=None, hints=None, discovery_hint=None):
         store = self.projector.store
-        _, _, binding = store.read(segment)
-        session = store.session(segment, binding, self.projector.clock())
+        if discovery_hint is not None and not lever_enabled(
+            'projection_attempt_hint_reuse', discovery_hint.job.get('owner_id')
+        ):
+            discovery_hint = None
+        use_discovery_hint = False
+        if hints is None and discovery_hint is not None and not projection_followup_claimed_sibling_skip_enabled():
+            binding = binding_from_hint(discovery_hint.job, discovery_hint.entry)
+            # A discovery hint must never authorize early coalescing.
+            if prior is None or binding not in prior:
+                hints = (discovery_hint.job, discovery_hint.entry, binding)
+                use_discovery_hint = True
+        job, entry, binding = hints if hints is not None else store.read(segment)
+        ids = self.privacy_ids(segment, binding, job, entry) if prior is not None and not use_discovery_hint else None
+        if prior is not None and ids is not None:
+            proof = prior.get(binding)
+            if (
+                proof is not None
+                and proof.client is store.client
+                and ids <= proof.ids
+                and time.monotonic() < proof.expires_at
+                and matches_live_privacy_version(
+                    store.client, binding.owner_id, binding.privacy_generation, proof.version
+                )
+            ):
+                return PersistedFollowup(job, entry, binding, proof, coalesced=True)
+        policy_options = {}
+        if discovery_hint is not None and discovery_hint.policy is not None:
+            if use_discovery_hint or pinned_projection_policy(job) is not None:
+                policy_options['policy'] = discovery_hint.policy
+        session = store.session(segment, binding, self.projector.clock(), **policy_options)
+        reuse = isinstance(session, ProjectionSession) and lever_enabled(
+            'projection_attempt_hint_reuse', binding.owner_id
+        )
+        if reuse:
+            session.capture_followup_privacy_from_snapshot = prior is not None
+        else:
+            session.capture_followup_privacy = ids is not None
         try:
             store.check(session)
         except ProjectionReplay:
             # Use the validated transaction snapshot, never the initial fetch hint.
             if session.entry.get('projection'):
-                return session.job, session.entry, binding
+                proof = getattr(session, 'followup_privacy_proof', None)
+                if proof is not None:
+                    verified = self.privacy_ids(segment, binding, session.job, session.entry)
+                    if verified is None or not verified <= proof.ids:
+                        proof = None
+                policy = pinned_projection_policy(session.job) if reuse else None
+                return PersistedFollowup(session.job, session.entry, binding, proof, policy=policy)
         raise ProjectionBlocked('complete ordered assignment required before follow-up')
 
     @with_batch_privacy_attempt
-    async def run(self, segment):
+    async def run(self, segment, *, track_backoff=True, source=None):
+        slots = getattr(self.projector, 'outbox_followup_slots', None)
+        # During mixed discovery both queues share one process-wide effect
+        # budget. Queueing for it does not spend the follow-up attempt clock.
+        async with slots if isinstance(slots, asyncio.Semaphore) else nullcontext():
+            # Attempt entry, after the shared slot: the targeted wake-to-start sample.
+            self.observe_wake(segment)
+            return await self.run_attempt(segment, track_backoff=track_backoff, source=source)
+
+    async def run_attempt(self, segment, *, track_backoff, source=None):
         try:
             # Cancel this coordinator, not the drain. The persisted/ready outbox
             # row remains eligible for a later sweep, including a lost reply
             # after a side effect committed. Receipt transactions fence retries.
             async with asyncio.timeout(FOLLOWUP_TIMEOUT_SECONDS):
                 outcome = await self._run(segment)
+                # Hint persistence shares the attempt's original deadline. A
+                # slow DB must not pin a follow-up slot after useful work ended.
+                if track_backoff and outcome == 'incomplete' and segment in self.due_clock.entries:
+                    deferred = await run_blocking(
+                        db_executor, self.due_clock.settle, segment, outcome, projection_followup_backoff_seconds()
+                    )
+                    if deferred:
+                        OUTCOMES.labels('durable_deferred').inc()
         except TimeoutError:
             logger.warning('event=batch_projection_followup outcome=timeout unit=%s', self.unit_key(segment))
             outcome = 'timeout'
-        self.note(segment, outcome)
+        finally:
+            self.due_clock.entries.pop(segment, None)
+        if track_backoff:
+            self.note(segment, outcome)
+        else:
+            OUTCOMES.labels(outcome).inc()
+        OUTCOMES_BY_SOURCE.labels(outcome, source or ('discovered' if track_backoff else 'targeted')).inc()
+        return outcome
 
     @staticmethod
     def unit_key(segment: str) -> str:
@@ -389,36 +683,129 @@ class ProjectionFollowups:
             db_executor, projection_claim, store.store.namespace + ':followup', owner_key(segment)
         )
         entered = False
+        completed_probe: tuple[int, ProjectionBinding, FollowupPrivacyProof] | None = None
+        sibling_key: tuple[int, ProjectionBinding] | None = None
         try:
             acquired = await run_blocking(db_executor, claim.__enter__)
             entered = True
             if not acquired:
                 return 'claim_busy'
-            job, entry, binding = await run_blocking(db_executor, self.read_persisted, segment)
+            page = self.pages.get(segment)
+            discovery_hint = self.hints.get(segment) if page is not None else None
+            early = (
+                page is not None and projection_followup_page_enabled() and projection_followup_early_coalesce_enabled()
+            )
+            hints = None
+            persisted = None
+            if early and page and projection_followup_claimed_sibling_skip_enabled():
+                # The same hint read read_persisted would issue; reused below.
+                hints = await run_blocking(db_executor, store.read, segment)
+                key = self.ready_sibling_key(page, hints)
+                if key is not None and self.pages.get(segment) == page:
+                    sibling_claim = self.sibling_claims.get(key)
+                    if sibling_claim is None:
+                        self.sibling_claims[key] = SiblingClaim()
+                        sibling_key = key
+                    else:
+                        # Wait (bounded) for the claimant's live privacy proof, then
+                        # verify it exactly as C1 does: this sibling's own privacy ids
+                        # must be covered, unexpired, with the live token unchanged.
+                        # Any miss returns this run's own full-path result instead.
+                        try:
+                            await asyncio.wait_for(sibling_claim.ready.wait(), CLAIM_PROOF_WAIT_SECONDS)
+                        except TimeoutError:
+                            pass
+                        proof = sibling_claim.proof
+                        if proof is not None and self.pages.get(segment) == page:
+                            options = {'discovery_hint': discovery_hint} if discovery_hint is not None else {}
+                            persisted = await run_blocking(
+                                db_executor, self.read_persisted, segment, prior={key[1]: proof}, hints=hints, **options
+                            )
+                            if persisted.coalesced:
+                                live = self.sibling_claims.get(key) is sibling_claim
+                                if (
+                                    persisted.proof is proof
+                                    and (live or key in self.completion_attempts)
+                                    and self.pages.get(segment) == page
+                                    and time.monotonic() < proof.expires_at
+                                    and not self.closed
+                                ):
+                                    if live:
+                                        sibling_claim.waiting.append(segment)
+                                    OUTCOMES.labels('claimed_sibling_skipped').inc()
+                                    return 'coalesced'
+                                persisted = None  # Claim ended without an attempt: take the full path.
+            if persisted is None:
+                options: dict[str, Any] = {}
+                if page is not None:
+                    probes = self.completed_probes.get(page, {})
+                    if early:
+                        options['prior'] = probes.copy()
+                    if discovery_hint is not None and self.pages.get(segment) == page and (early or not probes):
+                        options['discovery_hint'] = discovery_hint
+                persisted = await run_blocking(db_executor, self.read_persisted, segment, hints=hints, **options)
+            if sibling_key is not None:
+                # Publish this claimant's live proof before its completion attempt.
+                own = self.sibling_claims.get(sibling_key)
+                if own is not None:
+                    if not persisted.coalesced and persisted.proof is not None:
+                        own.proof = persisted.proof
+                    own.ready.set()
+            job, entry, binding = persisted.job, persisted.entry, persisted.binding
+            if persisted.coalesced:
+                # A recovery wake, page cleanup or shutdown may have invalidated
+                # the process-local witness while the token read was in flight.
+                if (
+                    page is not None
+                    and self.pages.get(segment) == page
+                    and persisted.proof is not None
+                    and self.completed_probes.get(page, {}).get(binding) is persisted.proof
+                    and time.monotonic() < persisted.proof.expires_at
+                    and not self.closed
+                    and projection_followup_page_enabled()
+                    and projection_followup_early_coalesce_enabled()
+                ):
+                    OUTCOMES.labels('early_check_skipped').inc()
+                    return 'coalesced'
+                persisted = await run_blocking(db_executor, self.read_persisted, segment, hints=(job, entry, binding))
+                job, entry, binding = persisted.job, persisted.entry, persisted.binding
             if projection_followup_page_enabled():
                 policy = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
                 if not policy.async_projection:
                     return 'sync_owned'  # The synchronous sweep owns these receipts.
+            self.due_clock.observe(segment, entry)
             was_ready = entry['projection']['state'] == 'ready' and all(
                 part.get('state') == 'ready' for part in (entry.get('projection_parts') or {}).values()
             )
             item = WorkItem(**{key: job[key] for key in WorkItem.__dataclass_fields__ if key in job})
+            policy_options = {'policy': persisted.policy} if persisted.policy is not None else {}
             parts = entry.get('projection_parts')
             for index, receipt in (
                 sorted(parts.items(), key=lambda pair: int(pair[0])) if parts else [(None, entry['projection'])]
             ):
-                await self.finish_part(item, binding, receipt, int(index) if index is not None else None)
+                await self.finish_part(
+                    item, binding, receipt, int(index) if index is not None else None, **policy_options
+                )
             # Usage is resolved only when every sibling has ready receipts;
             # complete() atomically fences ledger/usage/client status as before.
-            page = self.pages.get(segment, 0)
-            key = (page, binding)
-            coalesce = projection_followup_page_enabled() and was_ready and page != 0
+            current_page = self.pages.get(segment, 0)
+            key = (current_page, binding)
+            coalesce = projection_followup_page_enabled() and was_ready and current_page != 0
             if coalesce:
                 if key in self.completion_attempts:
                     return 'coalesced'
                 self.completion_attempts.add(key)
+                if sibling_key == key and (own := self.sibling_claims.get(key)) is not None:
+                    own.attempted = True
             try:
-                result = await run_blocking(postprocess_executor, self.projector.complete_content, segment, binding)
+                result = await run_blocking(
+                    postprocess_executor,
+                    self.projector.complete_content,
+                    segment,
+                    binding,
+                    silence=entry.get('result', {}).get('outcome') == 'silence',
+                    **policy_options,
+                )
             except BaseException:
                 # Failure/cancellation is not a readiness result. Another
                 # sibling in this page may immediately retry the probe.
@@ -429,6 +816,17 @@ class ProjectionFollowups:
             # a partial holds). The sibling's own follow-up probes completion.
             if result is not None and result.get('reason_code') == 'source_deleted':
                 return 'source_deleted'
+            if (
+                early
+                and page is not None
+                and coalesce
+                and result is not None
+                and result.get('reason_code') is None
+                and persisted.proof is not None
+                and page == self.pages.get(segment)
+                and not self.closed
+            ):
+                completed_probe = (page, binding, persisted.proof)
             return 'completed' if result is not None else 'incomplete'
         except (ProjectionBlocked, BatchPrivacyBlocked) as error:
             logger.info(
@@ -448,6 +846,9 @@ class ProjectionFollowups:
             )
             return 'retry'
         finally:
+            if sibling_key is not None:
+                # Before the claim exit, so a release failure cannot strand skipped siblings.
+                self.release_sibling_claim(sibling_key)
             if entered:
                 # Cleanup must not hold a follow-up slot if Redis/the DB pool
                 # stalls. The advisory claim also has its own bounded TTL.
@@ -458,15 +859,21 @@ class ProjectionFollowups:
                     logger.warning(
                         'event=batch_projection_followup action=release outcome=timeout unit=%s', self.unit_key(segment)
                     )
+                else:
+                    if completed_probe is not None:
+                        probe_page, binding, proof = completed_probe
+                        if probe_page == self.pages.get(segment) and not self.closed:
+                            self.completed_probes.setdefault(probe_page, {})[binding] = proof
 
-    async def step(self, policy, phase, executor, function, *args, **kwargs):
-        with projection_phase(phase, policy):
+    async def step(self, segment_id, phase_policy, phase, executor, function, *args, **kwargs):
+        with projection_phase(phase, phase_policy, unit_key=segment_id):
             return await run_blocking(executor, function, *args, **kwargs)
 
-    async def finish_part(self, item, binding, receipt, index):
-        policy = await run_blocking(db_executor, self.projector.store.policy, item.segment_id)
+    async def finish_part(self, item, binding, receipt, index, *, policy=None):
         if receipt['state'] in {'ready', 'quarantined'}:
             return
+        policy_options = {'policy': policy} if policy is not None else {}
+        policy = policy or await run_blocking(db_executor, self.projector.store.policy, item.segment_id)
         if receipt.get('conversation_id'):
             from utils.sync.bridge import finish_sync_bridges
 
@@ -476,21 +883,30 @@ class ProjectionFollowups:
                 canonical = output['conversation_id']
                 if not binding.record_origin:
                     canonical = await self.step(
+                        item.segment_id,
                         policy,
                         'bridge',
                         postprocess_executor,
                         finish_sync_bridges,
                         binding.owner_id,
                         canonical,
+                        require_python_owner=True,
                         **({'silent': True} if receipt.get('silent_redrive') else {}),
                     )
                 if receipt.get('audio_required') and not binding.native_record:
                     if self.projector.playback is not None:
                         await self.step(
-                            policy, 'playback', postprocess_executor, self.projector.playback, item, canonical
+                            item.segment_id,
+                            policy,
+                            'playback',
+                            postprocess_executor,
+                            self.projector.playback,
+                            item,
+                            canonical,
                         )
                     else:
                         await self.step(
+                            item.segment_id,
                             policy,
                             'playback',
                             postprocess_executor,
@@ -505,6 +921,7 @@ class ProjectionFollowups:
                         # being stored. Follow its redirect and recopy late donor
                         # audio even if an earlier bridge already checkpointed it.
                         canonical = await self.step(
+                            item.segment_id,
                             policy,
                             'bridge',
                             postprocess_executor,
@@ -512,12 +929,14 @@ class ProjectionFollowups:
                             binding.owner_id,
                             canonical,
                             audio_source_id=canonical,
+                            require_python_owner=True,
                             **({'silent': True} if receipt.get('silent_redrive') else {}),
                         )
                 canonicals.append(canonical)
             canonical = canonicals[0]
             if receipt['enrichment_required']:
                 await self.step(
+                    item.segment_id,
                     policy,
                     'enrichment',
                     db_executor,
@@ -528,8 +947,15 @@ class ProjectionFollowups:
                     canonical,
                     receipt['language'],
                     part_index=index,
+                    **policy_options,
                 )
                 return
         await run_blocking(
-            db_executor, self.projector.store.ready, item.segment_id, binding, self.projector.clock(), part_index=index
+            db_executor,
+            self.projector.store.ready,
+            item.segment_id,
+            binding,
+            self.projector.clock(),
+            part_index=index,
+            **policy_options,
         )

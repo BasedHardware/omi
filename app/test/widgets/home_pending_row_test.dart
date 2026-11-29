@@ -1,3 +1,4 @@
+import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/services/wals/wal_derived_sync_views.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -87,7 +88,7 @@ class _FakeSync extends ChangeNotifier with WalDerivedSyncViews implements SyncP
   @override
   bool get isLoadingWals => false;
   @override
-  int get clearableWalsCount => 0;
+  StorageAmounts get storageAmounts => StorageAmounts.of(const []);
   @override
   int get missingWalsInSeconds => wals.isEmpty ? 0 : wals.map((w) => w.seconds).reduce((a, b) => a + b);
   @override
@@ -138,6 +139,7 @@ Wal _wal(String id, int minutes, WalStatus status) => Wal(
       codec: BleAudioCodec.opus,
       seconds: minutes * 60,
       status: status,
+      uploadedAt: status == WalStatus.uploaded ? DateTime.now().millisecondsSinceEpoch ~/ 1000 : 0,
       storage: WalStorage.disk,
       device: 'pendant',
     );
@@ -214,8 +216,8 @@ void main() {
       await pumpWithServerWork(tester, _FakeSync(), store);
 
       expect(find.text('All recordings are synced'), findsNothing);
-      expect(find.text('Transcribing…'), findsNWidgets(2),
-          reason: 'the summarizing conversation' 's day and the sync job');
+      expect(find.text('Processing'), findsOneWidget);
+      expect(find.text('Transcribing…'), findsOneWidget, reason: 'only the server sync job is transcribing');
       expect(find.text('No date'), findsOneWidget, reason: 'the sync job has no start of its own');
     });
 
@@ -225,7 +227,7 @@ void main() {
       ]);
       await pumpWithServerWork(tester, _FakeSync(wals: [_wal('phone', 4, WalStatus.uploaded)]), store);
 
-      expect(find.text('Transcribing…'), findsOneWidget, reason: 'the recording only, not the job again');
+      expect(find.text('Uploaded, awaiting server'), findsOneWidget, reason: 'the recording only, not the job again');
     });
 
     testWidgets('a refused recording does not hide a server sync job', (tester) async {
@@ -253,7 +255,7 @@ void main() {
       await _pumpPage(tester, _FakeSync(wals: [phone, deviceTwin]));
 
       expect(find.text('On your device'), findsNothing);
-      expect(find.text('Transcribing…'), findsOneWidget);
+      expect(find.text('Uploaded, awaiting server'), findsOneWidget);
     });
 
     testWidgets('a fully synced twin hides its lagging device source completely', (tester) async {
@@ -415,7 +417,7 @@ void main() {
         extras: [ChangeNotifierProvider<ConversationProvider>.value(value: conversations)],
       );
       expect(find.textContaining('1 recording'), findsOneWidget);
-      expect(find.text('Transcribing…'), findsOneWidget);
+      expect(find.text('Uploaded, awaiting server'), findsOneWidget);
     });
 
     testWidgets('a live capture still processing is not repeated as its not-yet-uploaded audio', (tester) async {
@@ -439,7 +441,42 @@ void main() {
         extras: [ChangeNotifierProvider<ConversationProvider>.value(value: conversations)],
       );
       expect(find.textContaining('1 recording'), findsOneWidget);
-      expect(find.text('Next'), findsNothing, reason: 'its audio is not waiting as a second recording');
+      // The copy of a conversation the server already created is listed, but as being checked:
+      // still visible (server work cannot hide it), never queued as Next.
+      expect(find.text('Being checked'), findsOneWidget,
+          reason: 'the WAL still waits locally; server work cannot hide it');
+      expect(find.text('Next'), findsNothing);
+    });
+
+    testWidgets('copies of saved conversations fold into Being checked and never take Next', (tester) async {
+      Wal at(int offset, int minutes) => Wal(
+            timerStart: _baseSeconds + offset,
+            codec: BleAudioCodec.opus,
+            seconds: minutes * 60,
+            status: WalStatus.miss,
+            storage: WalStorage.disk,
+            device: 'pendant',
+          );
+      // Hours apart, so they are two recordings, not one block.
+      final waiting = at(0, 5);
+      final copy = at(3 * 3600, 30)..conversationId = 'conv-1';
+      await _pumpPage(tester, _FakeSync(wals: [waiting, copy]));
+      final summary = find.byKey(const Key('on_the_way_checking_summary'));
+      expect(summary, findsOneWidget);
+      expect(find.descendant(of: summary, matching: find.textContaining('1 recording')), findsOneWidget);
+      expect(find.text('Next'), findsOneWidget, reason: 'the real waiting recording is still Next');
+      expect(find.byKey(const Key('on_the_way_checking_footnote')), findsOneWidget);
+      expect(
+          find.byWidgetPredicate(
+              (w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('on_the_way_checking_day_')),
+          findsNothing,
+          reason: 'collapsed until tapped');
+      await tester.tap(summary);
+      await tester.pumpAndSettle();
+      expect(
+          find.byWidgetPredicate(
+              (w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('on_the_way_checking_day_')),
+          findsOneWidget);
     });
 
     testWidgets('one recording straddling an upload batch is listed once, by its least advanced part', (tester) async {
@@ -448,6 +485,7 @@ void main() {
         codec: BleAudioCodec.opus,
         seconds: 300,
         status: WalStatus.uploaded,
+        uploadedAt: DateTime.now().millisecondsSinceEpoch ~/ 1000,
         device: 'pendant',
       );
       final next = Wal(

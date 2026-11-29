@@ -80,14 +80,20 @@ def test_only_user_actions_skip_assessment():
     # retained recording. CAPTURE_GROUP regenerates a primary whose transcript
     # is unchanged — only confirmed same-event meeting context is new — so
     # grouping must never re-judge (and possibly hide) the rendered row.
+    # HISTORICAL_OPEN is the owner opening a historical-tier row for its summary.
+    # FIRST_WEEK_FORCED_CLOSE is the bounded first-week spend override on a row
+    # the system already refused: its one forced attempt must not re-judge (and
+    # possibly hide) the row the payer is owed a summary for.
     assert keep == {
         ProcessingTrigger.FIRST_OPEN,
+        ProcessingTrigger.HISTORICAL_OPEN,
         ProcessingTrigger.USER_REPROCESS,
         ProcessingTrigger.MERGE,
         ProcessingTrigger.SMART_MERGE,
         ProcessingTrigger.CAPTURE_GROUP,
         ProcessingTrigger.SERVER_RECOVERY,
         ProcessingTrigger.BACKLOG_CHOICE,
+        ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE,
         ProcessingTrigger.SILENT_BACKFILL,
         ProcessingTrigger.SCREEN_EVIDENCE,
     }

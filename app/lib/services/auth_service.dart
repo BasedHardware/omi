@@ -21,6 +21,7 @@ import 'package:omi/env/environment_profile.dart';
 import 'package:omi/flavors.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/siri_integration.dart';
+import 'package:omi/utils/auth/sign_in_failure.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
@@ -59,16 +60,43 @@ final class AnonymousSourceMigration {
 
 /// The outcome of linking an external provider.
 ///
-/// A credential collision signs in to the already-linked destination account
-/// inside [AuthService]. The caller must use [anonymousSourceMigration], rather
-/// than inspecting FirebaseAuth.currentUser after that switch, to migrate the
-/// anonymous source data.
+/// An anonymous credential collision can establish the destination account.
+/// Its source proof is captured before the switch and returned in [anonymousSourceMigration].
 final class ProviderLinkResult {
   const ProviderLinkResult({required this.destinationUid, this.destinationSession, this.anonymousSourceMigration});
 
   final String? destinationUid;
   final AuthSessionSnapshot? destinationSession;
   final AnonymousSourceMigration? anonymousSourceMigration;
+}
+
+/// The selected provider identity already belongs to a separate account.
+final class ProviderLinkConflict implements Exception {
+  const ProviderLinkConflict();
+}
+
+/// A pending provider authorization can be retired until Firebase receives the link.
+final class ProviderLinkAuthorization extends ChangeNotifier {
+  final _cancelled = Completer<void>();
+  bool _dispatched = false;
+
+  bool get _isCancelled => _cancelled.isCompleted;
+  bool get canCancel => !_dispatched && !_isCancelled;
+
+  void cancel() {
+    if (!canCancel) return;
+    _cancelled.complete();
+    notifyListeners();
+  }
+
+  Future<T?> _untilCancelled<T>(Future<T?> pending) => Future.any([pending, _cancelled.future.then<T?>((_) => null)]);
+
+  bool _dispatch() {
+    if (!canCancel) return false;
+    _dispatched = true;
+    notifyListeners();
+    return true;
+  }
 }
 
 /// Captures an anonymous source proof before [establishDestination] can replace
@@ -87,6 +115,15 @@ Future<ProviderLinkResult> resolveProviderCredentialCollision({
   return ProviderLinkResult(destinationUid: destinationUid, anonymousSourceMigration: anonymousSourceMigration);
 }
 
+/// A session minted by the local-dev harness: the principal and its fresh, unforced ID token.
+typedef LocalDevMintedToken = ({String uid, String token, DateTime? expirationTime});
+
+/// Fetches a harness custom token for a uid (local_dev only).
+typedef LocalDevCustomTokenFetcher = Future<String> Function(String uid);
+
+/// Signs in with a harness custom token and reads the resulting ID token.
+typedef LocalDevTokenSignIn = Future<LocalDevMintedToken?> Function(String customToken);
+
 class AuthService {
   static final AuthService _instance = AuthService._internal();
   static AuthService get instance => _instance;
@@ -100,7 +137,11 @@ class AuthService {
         _prepareSiriSignOut = SiriIntegration.current.prepareForSignOut,
         _siriPreparationTimeout = const Duration(seconds: 2),
         _firebaseAuthOverride = null,
-        _authorizeProviderLinkOverride = null;
+        _authorizeProviderLinkOverride = null,
+        _localDevProfileBuild = kLocalDevProfileBuild,
+        _localDevCustomTokenOverride = null,
+        _localDevTokenSignInOverride = null,
+        _clock = DateTime.now;
 
   @visibleForTesting
   AuthService.forTesting({
@@ -113,6 +154,10 @@ class AuthService {
     Duration siriPreparationTimeout = const Duration(seconds: 2),
     FirebaseAuth? firebaseAuth,
     Future<AuthCredential> Function(String provider)? authorizeProviderLink,
+    bool localDevProfileBuild = false,
+    LocalDevCustomTokenFetcher? localDevCustomToken,
+    LocalDevTokenSignIn? localDevTokenSignIn,
+    DateTime Function()? clock,
   })  : _tokenGateway = tokenGateway,
         _refreshAttemptTimeout = refreshAttemptTimeout ?? _defaultRefreshAttemptTimeout,
         _refreshDelay = refreshDelay ?? _defaultRefreshDelay,
@@ -121,7 +166,11 @@ class AuthService {
         _prepareSiriSignOut = prepareSiriSignOut ?? (() async {}),
         _siriPreparationTimeout = siriPreparationTimeout,
         _firebaseAuthOverride = firebaseAuth,
-        _authorizeProviderLinkOverride = authorizeProviderLink;
+        _authorizeProviderLinkOverride = authorizeProviderLink,
+        _localDevProfileBuild = localDevProfileBuild,
+        _localDevCustomTokenOverride = localDevCustomToken,
+        _localDevTokenSignInOverride = localDevTokenSignIn,
+        _clock = clock ?? DateTime.now;
 
   /// Replaces the production Firebase token gateway on the **singleton** for
   /// the local hermetic journey lane (SCA-488).
@@ -173,6 +222,15 @@ class AuthService {
   final Duration _siriPreparationTimeout;
   final FirebaseAuth? _firebaseAuthOverride;
   final Future<AuthCredential> Function(String provider)? _authorizeProviderLinkOverride;
+
+  /// A `--dart-define=OMI_APP_PROFILE=local_dev` build ([kLocalDevProfileBuild]).
+  final bool _localDevProfileBuild;
+
+  /// Test stand-ins for the two I/O steps of [_recoverLocalDevSession]: the harness HTTP round trip
+  /// and the Firebase custom-token sign-in.
+  final LocalDevCustomTokenFetcher? _localDevCustomTokenOverride;
+  final LocalDevTokenSignIn? _localDevTokenSignInOverride;
+  final DateTime Function() _clock;
   FirebaseAuth get _firebaseAuth => _firebaseAuthOverride ?? FirebaseAuth.instance;
 
   Future<void> _prepareSiriBestEffort() async {
@@ -243,24 +301,17 @@ class AuthService {
     return _firebaseAuth.currentUser;
   }
 
-  /// Google Sign In using the standard google_sign_in package (iOS, Android)
+  Future<AuthCredential?> _requestGoogleMobileCredential() async {
+    final googleUser = await GoogleSignIn(scopes: ['profile', 'email']).signIn();
+    final googleAuth = await googleUser?.authentication;
+    if (googleAuth == null || (googleAuth.accessToken == null && googleAuth.idToken == null)) return null;
+    return GoogleAuthProvider.credential(accessToken: googleAuth.accessToken, idToken: googleAuth.idToken);
+  }
+
+  /// Google Sign In using the standard google_sign_in package (iOS, Android).
   Future<UserCredential?> signInWithGoogleMobile() async {
-    // Trigger the authentication flow
-    final GoogleSignInAccount? googleUser = await GoogleSignIn(scopes: ['profile', 'email']).signIn();
-
-    // Obtain the auth details from the request
-    final GoogleSignInAuthentication? googleAuth = await googleUser?.authentication;
-    if (googleAuth == null) {
-      return null;
-    }
-
-    // Create a new credential
-    if (googleAuth.accessToken == null && googleAuth.idToken == null) {
-      return null;
-    }
-    final credential = GoogleAuthProvider.credential(accessToken: googleAuth.accessToken, idToken: googleAuth.idToken);
-
-    // Once signed in, return the UserCredential
+    final credential = await _requestGoogleMobileCredential();
+    if (credential == null) return null;
     final result = await runAccountMutation(() => _firebaseAuth.signInWithCredential(credential));
     await _updateUserPreferences(result, 'google');
     return result;
@@ -281,72 +332,63 @@ class AuthService {
     return digest.toString();
   }
 
-  Future<UserCredential?> signInWithAppleMobile() async {
-    try {
-      // Sign out the current user first
-      Logger.debug('Signing out current user...');
-      await signOutForAccountSwitch();
-      Logger.debug('User signed out successfully.');
+  Future<({AuthCredential credential, AuthorizationCredentialAppleID apple})> _requestAppleMobileCredential() async {
+    final rawNonce = generateNonce();
+    final nonce = sha256ofString(rawNonce);
 
-      final rawNonce = generateNonce();
-      final nonce = sha256ofString(rawNonce);
+    Logger.debug('Requesting Apple credential...');
+    final appleCredential = await SignInWithApple.getAppleIDCredential(
+      scopes: [AppleIDAuthorizationScopes.email, AppleIDAuthorizationScopes.fullName],
+      nonce: nonce,
+    );
 
-      Logger.debug('Requesting Apple credential...');
-      final appleCredential = await SignInWithApple.getAppleIDCredential(
-        scopes: [AppleIDAuthorizationScopes.email, AppleIDAuthorizationScopes.fullName],
-        nonce: nonce,
-      );
-
-      if (appleCredential.identityToken == null) {
-        throw Exception('Apple Sign In failed - no identity token received.');
-      }
-
-      // Create an `OAuthCredential` from the credential returned by Apple.
-      final oauthCredential = OAuthProvider("apple.com").credential(
-        idToken: appleCredential.identityToken,
-        rawNonce: rawNonce,
-        accessToken: appleCredential.authorizationCode,
-      );
-
-      // Sign in the user with Firebase.
-      Logger.debug('Attempting to sign in with Firebase...');
-      UserCredential userCred = await runAccountMutation(() => _firebaseAuth.signInWithCredential(oauthCredential));
-      Logger.debug('Firebase sign-in successful.');
-
-      // Extract name from Apple credential (only available on first sign-in)
-      if (appleCredential.givenName != null && appleCredential.givenName!.isNotEmpty) {
-        Logger.debug('Apple provided name: ${appleCredential.givenName} ${appleCredential.familyName ?? ""}');
-        SharedPreferencesUtil().givenName = appleCredential.givenName!;
-        if (appleCredential.familyName != null && appleCredential.familyName!.isNotEmpty) {
-          SharedPreferencesUtil().familyName = appleCredential.familyName!;
-        }
-
-        // Update Firebase profile with the name
-        final fullName = appleCredential.familyName != null && appleCredential.familyName!.isNotEmpty
-            ? '${appleCredential.givenName} ${appleCredential.familyName}'
-            : appleCredential.givenName!;
-        try {
-          await userCred.user?.updateProfile(displayName: fullName);
-          await userCred.user?.reload();
-        } catch (e) {
-          Logger.debug('Failed to update Firebase profile with Apple name: $e');
-        }
-      }
-
-      await _updateUserPreferences(userCred, 'apple');
-
-      return userCred;
-    } on FirebaseAuthException catch (e) {
-      Logger.debug('FirebaseAuthException: ${e.code} - ${e.message}');
-      if (e.code == 'invalid-credential') {
-        Logger.debug('Please check Firebase console configuration for Apple Sign In.');
-      }
-      return null;
-    } catch (e) {
-      Logger.debug('Error during Apple Sign In: $e');
-      Logger.handle(e, null, message: 'An error occurred while signing in. Please try again later.');
-      return null;
+    if (appleCredential.identityToken == null) {
+      throw const AppleIdentityTokenMissing();
     }
+
+    final credential = OAuthProvider("apple.com").credential(
+      idToken: appleCredential.identityToken,
+      rawNonce: rawNonce,
+      accessToken: appleCredential.authorizationCode,
+    );
+    return (credential: credential, apple: appleCredential);
+  }
+
+  /// Throws the Apple or Firebase error unchanged so the caller can tell a
+  /// cancel from a real failure and report its code.
+  Future<UserCredential> signInWithAppleMobile() async {
+    // Sign out the current user first.
+    await signOutForAccountSwitch();
+    final (credential: credential, apple: appleCredential) = await _requestAppleMobileCredential();
+
+    // Sign in the user with Firebase.
+    Logger.debug('Attempting to sign in with Firebase...');
+    UserCredential userCred = await runAccountMutation(() => _firebaseAuth.signInWithCredential(credential));
+    Logger.debug('Firebase sign-in successful.');
+
+    // Extract name from Apple credential (only available on first sign-in)
+    if (appleCredential.givenName != null && appleCredential.givenName!.isNotEmpty) {
+      Logger.debug('Apple provided name: ${appleCredential.givenName} ${appleCredential.familyName ?? ""}');
+      SharedPreferencesUtil().givenName = appleCredential.givenName!;
+      if (appleCredential.familyName != null && appleCredential.familyName!.isNotEmpty) {
+        SharedPreferencesUtil().familyName = appleCredential.familyName!;
+      }
+
+      // Update Firebase profile with the name
+      final fullName = appleCredential.familyName != null && appleCredential.familyName!.isNotEmpty
+          ? '${appleCredential.givenName} ${appleCredential.familyName}'
+          : appleCredential.givenName!;
+      try {
+        await userCred.user?.updateProfile(displayName: fullName);
+        await userCred.user?.reload();
+      } catch (e) {
+        Logger.debug('Failed to update Firebase profile with Apple name: $e');
+      }
+    }
+
+    await _updateUserPreferences(userCred, 'apple');
+
+    return userCred;
   }
 
   Future<void> _accountMutationTail = Future<void>.value();
@@ -453,30 +495,73 @@ class AuthService {
   void _scheduleLocalDevRecovery() {
     if (Env.profile != AppEnvironmentProfile.localDev) return;
     if (_localDevRecoveryInFlight) return;
+    final notBefore = _localDevRecoveryNotBefore;
+    // A stack that is down fails every request; one attempt per interval, not one per failure.
+    if (notBefore != null && _clock().isBefore(notBefore)) return;
+    // Re-mint the principal that is signed in now, and only while it still is: a sign-out or an
+    // account switch that lands during the HTTP round trip must win.
+    final uid = _tokenGateway.currentUser?.uid;
+    if (uid == null || uid.isEmpty) return;
+    final generation = _sessionGeneration;
     _localDevRecoveryInFlight = true;
 
     unawaited(
       Future<void>.delayed(Duration.zero, () async {
         try {
           Logger.debug('local-dev: refresh failed, re-minting a session out of band');
-          final credential = await signInWithLocalDevToken();
-          final user = credential?.user;
-          if (user == null) return;
-          // Unforced: sign-in just populated a fresh token, so read the cached one
-          // rather than re-entering the forced-refresh path that just failed.
-          final token = await user.getIdToken();
-          if (token == null || token.isEmpty) return;
-          SharedPreferencesUtil().authToken = token;
-          _sessionExpired = false;
-          markAuthenticatedUser(user.uid);
-          Logger.debug('local-dev: session re-minted; the next request will use it');
+          if (await _recoverLocalDevSession(uid, generation)) {
+            Logger.debug('local-dev: session re-minted; the next request will use it');
+          }
         } catch (e) {
           Logger.debug('local-dev: re-mint failed: $e');
         } finally {
           _localDevRecoveryInFlight = false;
+          _localDevRecoveryNotBefore = _clock().add(localDevRecoveryInterval);
         }
       }),
     );
+  }
+
+  /// Minimum gap between two local-dev re-mint attempts.
+  @visibleForTesting
+  static const Duration localDevRecoveryInterval = Duration(seconds: 10);
+  DateTime? _localDevRecoveryNotBefore;
+
+  /// True when [uid] was re-minted. False when the session moved on first (sign-out, another
+  /// account, an expired session) or the sign-in produced another principal.
+  Future<bool> _recoverLocalDevSession(String uid, int generation) async {
+    bool stillCurrent() =>
+        !_sessionExpired && _tokenGateway.currentUser?.uid == uid && _sessionGeneration == generation;
+
+    final customToken = await (_localDevCustomTokenOverride ?? _fetchLocalDevCustomToken)(uid);
+    if (!stillCurrent()) return false;
+    final minted = await runAccountMutation(() async {
+      // Checked again inside the mutation queue, right before the side effect: a sign-out queued
+      // ahead of this has completed by now, and must not be undone.
+      if (!stillCurrent()) return null;
+      return (_localDevTokenSignInOverride ?? _signInWithLocalDevCustomToken)(customToken);
+    });
+    if (minted == null || minted.uid != uid || _tokenGateway.currentUser?.uid != uid) return false;
+    if (minted.token.isEmpty) return false;
+    SharedPreferencesUtil().authToken = minted.token;
+    // Without the expiry, the cached token reads as expired and the next check refreshes (and
+    // fails, and re-mints) again.
+    SharedPreferencesUtil().tokenExpirationTime = minted.expirationTime?.millisecondsSinceEpoch ?? 0;
+    _sessionExpired = false;
+    markAuthenticatedUser(uid);
+    return true;
+  }
+
+  /// The Firebase side of a re-mint. Reads the token sign-in just populated, unforced, rather than
+  /// re-entering the forced-refresh path that just failed.
+  Future<LocalDevMintedToken?> _signInWithLocalDevCustomToken(String customToken) async {
+    final credential = await _firebaseAuth.signInWithCustomToken(customToken);
+    final user = credential.user;
+    if (user == null) return null;
+    final result = await user.getIdTokenResult();
+    final token = result.token;
+    if (token == null || token.isEmpty) return null;
+    return (uid: user.uid, token: token, expirationTime: result.expirationTime);
   }
 
   Future<AuthTokenResult> refreshIdToken() {
@@ -532,6 +617,11 @@ class AuthService {
     }
     if (lastRetryableFailure is AuthTokenTransientFailure) {
       _recordRefreshFailure(failureClass: lastRetryableFailure.failureClass, code: lastRetryableFailure.code);
+      // local_dev build only: authenticated requests refresh through here, not through
+      // [getIdToken], so without this the only re-mint attempt is the one startup makes. If that
+      // one ran while iOS was still blocking the local network, every later request (and every
+      // Try Again) kept failing on the same dead refresh.
+      if (_localDevProfileBuild) _scheduleLocalDevRecovery();
     } else if (lastRetryableFailure is AuthTokenMissingToken) {
       _recordRefreshFailure(failureClass: 'missing_token');
     }
@@ -647,109 +737,90 @@ class AuthService {
 
   Future<UserCredential?> authenticateWithProvider(String provider) async {
     try {
-      final state = _generateState();
-      final codeVerifier = _generateCodeVerifier();
-      final codeChallenge = _codeChallengeForVerifier(codeVerifier);
-      final redirectUri = Env.authRedirectUri;
-      final callbackScheme = Env.authCallbackScheme;
-
-      Logger.debug('Starting OAuth flow for provider: $provider');
-
-      final authUrl = Uri.parse('${Env.authApiBaseUrl}v1/auth/authorize').replace(
-        queryParameters: {
-          'provider': provider,
-          'redirect_uri': redirectUri,
-          'state': state,
-          'code_challenge': codeChallenge,
-          'code_challenge_method': 'S256',
-        },
-      ).toString();
-
-      Logger.debug('Authorization URL: $authUrl');
-
-      // Set up listeners before launching URL
-      final appLinks = AppLinks();
-      late StreamSubscription linkSubscription;
-      final completer = Completer<String>();
-
-      // Listen via app_links
-      linkSubscription = appLinks.uriLinkStream.listen(
-        (Uri uri) {
-          Logger.debug('Received callback URI via app_links: $uri');
-          if (uri.scheme == callbackScheme && uri.host == 'auth' && uri.path == '/callback') {
-            if (!completer.isCompleted) {
-              linkSubscription.cancel();
-              completer.complete(uri.toString());
-            }
-          }
-        },
-        onError: (error) {
-          Logger.debug('App link error: $error');
-          if (!completer.isCompleted) {
-            linkSubscription.cancel();
-            completer.completeError(error);
-          }
-        },
-      );
-
-      // Now launch the URL
-      final launched = await launchUrl(Uri.parse(authUrl), mode: LaunchMode.inAppBrowserView);
-
-      if (!launched) {
-        linkSubscription.cancel();
-        throw Exception('Failed to launch authentication URL');
-      }
-
-      final result = await completer.future.timeout(
-        const Duration(minutes: 5),
-        onTimeout: () {
-          linkSubscription.cancel();
-          throw Exception('Authentication timeout');
-        },
-      );
-
-      final uri = Uri.parse(result);
-      final code = uri.queryParameters['code'];
-      final returnedState = uri.queryParameters['state'];
-
-      if (code == null) {
-        throw Exception('No authorization code received');
-      }
-
-      if (returnedState != state) {
-        throw Exception('Invalid state parameter');
-      }
-
-      // Exchange the code for OAuth credentials
-      final oauthCredentials = await _exchangeCodeForOAuthCredentials(code, redirectUri, codeVerifier);
-
-      if (oauthCredentials == null) {
-        throw Exception('Failed to exchange code for OAuth credentials');
-      }
-
-      // Sign in to Firebase with the OAuth credentials
+      final oauthCredentials = await _requestOAuthCredentials(provider, useCustomToken: Env.useAuthCustomToken);
+      if (oauthCredentials == null) return null;
       final credential = await _signInWithOAuthCredentials(oauthCredentials);
-
-      // Update user profile and local storage after successful sign-in
       await _updateUserPreferences(credential, provider);
-
       Logger.debug('Firebase authentication successful');
       return credential;
-    } catch (e) {
-      Logger.debug('OAuth authentication error: $e');
-      Logger.handle(e, StackTrace.current, message: 'Authentication failed');
+    } catch (e, stackTrace) {
+      Logger.handle(e, stackTrace, message: 'Authentication failed');
       return null;
+    }
+  }
+
+  Future<Map<String, dynamic>?> _requestOAuthCredentials(
+    String provider, {
+    required bool useCustomToken,
+    bool selectAccount = false,
+    ProviderLinkAuthorization? authorization,
+  }) async {
+    final state = _generateState();
+    final codeVerifier = _generateCodeVerifier();
+    final redirectUri = Env.authRedirectUri;
+    final callbackScheme = Env.authCallbackScheme;
+    final authUrl = Uri.parse('${Env.authApiBaseUrl}v1/auth/authorize').replace(queryParameters: {
+      'provider': provider,
+      'redirect_uri': redirectUri,
+      'state': state,
+      'code_challenge': _codeChallengeForVerifier(codeVerifier),
+      'code_challenge_method': 'S256',
+      if (selectAccount) 'select_account': 'true',
+    });
+
+    final callback = Completer<Uri>();
+    // A platform stream error can arrive while the browser is still launching.
+    callback.future.ignore();
+    final subscription = AppLinks().uriLinkStream.listen(
+      (uri) {
+        if (!callback.isCompleted &&
+            uri.scheme == callbackScheme &&
+            uri.host == 'auth' &&
+            uri.path == '/callback' &&
+            uri.queryParameters['state'] == state) {
+          callback.complete(uri);
+        }
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        if (!callback.isCompleted) callback.completeError(error, stackTrace);
+      },
+    );
+
+    try {
+      if (authorization?._isCancelled == true) return null;
+      final launch = launchUrl(authUrl, mode: LaunchMode.inAppBrowserView);
+      final launched = await (authorization?._untilCancelled(launch) ?? launch);
+      if (launched == null) return null;
+      if (!launched) throw StateError('Failed to launch authentication URL');
+      final pendingCallback = authorization?._untilCancelled(callback.future) ?? callback.future;
+      final uri = await pendingCallback.timeout(const Duration(minutes: 5));
+      if (uri == null || authorization?._isCancelled == true) return null;
+      final code = uri.queryParameters['code'];
+      if (code == null) throw StateError('No authorization code received');
+      final exchange = _exchangeCodeForOAuthCredentials(
+        code,
+        redirectUri,
+        codeVerifier,
+        useCustomToken: useCustomToken,
+      );
+      final credentials = await (authorization?._untilCancelled(exchange) ?? exchange);
+      if (authorization?._isCancelled == true) return null;
+      if (credentials == null || credentials['provider'] != provider) {
+        throw StateError('Failed to exchange provider authorization code');
+      }
+      return credentials;
+    } finally {
+      await subscription.cancel();
     }
   }
 
   Future<Map<String, dynamic>?> _exchangeCodeForOAuthCredentials(
     String code,
     String redirectUri,
-    String codeVerifier,
-  ) async {
+    String codeVerifier, {
+    required bool useCustomToken,
+  }) async {
     try {
-      final useCustomToken = Env.useAuthCustomToken;
-
       final response = await http.post(
         Uri.parse('${Env.authApiBaseUrl}v1/auth/token'),
         headers: {'Content-Type': 'application/x-www-form-urlencoded'},
@@ -768,7 +839,7 @@ class AuthService {
         Logger.debug('Token exchange succeeded');
         return json.decode(response.body);
       } else {
-        Logger.debug('Token exchange failed: ${response.body}');
+        Logger.debug('Token exchange failed: HTTP ${response.statusCode}');
         return null;
       }
     } catch (e) {
@@ -793,6 +864,16 @@ class AuthService {
       throw StateError('Local development sign-in is only available in the local_dev profile.');
     }
 
+    final customToken = await _fetchLocalDevCustomToken(uid);
+    final credential = await runAccountMutation(() => _firebaseAuth.signInWithCustomToken(customToken));
+    await _updateUserPreferences(credential, 'local_dev');
+    Logger.debug('Local development sign-in successful');
+    return credential;
+  }
+
+  /// The harness half of a local-dev sign-in: a custom token for [uid], fetched only once the Auth
+  /// emulator is reachable too.
+  Future<String> _fetchLocalDevCustomToken(String uid) async {
     final response = await http.post(
       Uri.parse('${Env.authApiBaseUrl}v1/auth/local-dev/custom-token'),
       headers: {'Content-Type': 'application/x-www-form-urlencoded'},
@@ -832,11 +913,7 @@ class AuthService {
         'Cannot reach the local Firebase Auth emulator. Connect the iPhone to the same Wi-Fi as the Mac and build with OMI_DEV_HOST set to the Mac address.',
       );
     }
-
-    final credential = await runAccountMutation(() => _firebaseAuth.signInWithCustomToken(customToken));
-    await _updateUserPreferences(credential, 'local_dev');
-    Logger.debug('Local development sign-in successful');
-    return credential;
+    return customToken;
   }
 
   Future<UserCredential> _signInWithOAuthCredentials(Map<String, dynamic> oauthCredentials) async {
@@ -1060,7 +1137,10 @@ class AuthService {
     return base64Url.encode(digest.bytes).replaceAll('=', '');
   }
 
-  AuthSessionSnapshot _captureLinkOwner(User user) {
+  AuthSessionSnapshot _captureLinkOwner(User user, String? expectedOwnerUid) {
+    if (expectedOwnerUid != null && expectedOwnerUid != user.uid) {
+      throw StateError('Account changed before provider linking');
+    }
     handleAuthUserChanged(user.uid);
     final owner = AuthSessionSnapshot(ownerUid: user.uid, generation: _sessionGeneration);
     _requireLinkOwner(owner);
@@ -1073,101 +1153,56 @@ class AuthService {
     }
   }
 
-  Future<ProviderLinkResult?> linkWithProvider(String provider) async {
+  Future<ProviderLinkResult?> linkWithProvider(
+    String provider, {
+    String? expectedOwnerUid,
+    ProviderLinkAuthorization? authorization,
+  }) async {
     final user = _firebaseAuth.currentUser;
     if (user == null) throw StateError('No user is currently signed in');
-    final owner = _captureLinkOwner(user);
-    final credential = await _authorizeProviderLink(provider);
-    return _linkOwnedProvider(owner, user, provider, () => user.linkWithCredential(credential));
+    final owner = _captureLinkOwner(user, expectedOwnerUid);
+    if (authorization != null && !authorization.canCancel) return null;
+    final credential = await _authorizeProviderLink(provider, authorization);
+    if (credential == null) return null;
+    return _linkOwnedProvider(owner, user, provider, credential, authorization: authorization);
   }
 
-  Future<AuthCredential> _authorizeProviderLink(String provider) async {
+  Future<AuthCredential?> _authorizeProviderLink(String provider, ProviderLinkAuthorization? authorization) async {
     final authorize = _authorizeProviderLinkOverride;
-    if (authorize != null) return authorize(provider);
-    final state = _generateState();
-    final codeVerifier = _generateCodeVerifier();
-    final codeChallenge = _codeChallengeForVerifier(codeVerifier);
-    final redirectUri = Env.authRedirectUri;
-    final callbackScheme = Env.authCallbackScheme;
-
-    Logger.debug('Starting OAuth linking flow for provider: $provider');
-
-    final authUrl = Uri.parse('${Env.authApiBaseUrl}v1/auth/authorize').replace(
-      queryParameters: {
-        'provider': provider,
-        'redirect_uri': redirectUri,
-        'state': state,
-        'code_challenge': codeChallenge,
-        'code_challenge_method': 'S256',
-      },
-    ).toString();
-
-    Logger.debug('Authorization URL: $authUrl');
-
-    final launched = await launchUrl(Uri.parse(authUrl), mode: LaunchMode.inAppBrowserView);
-
-    if (!launched) {
-      throw Exception('Failed to launch authentication URL');
+    if (authorize != null) {
+      final pending = authorize(provider);
+      return authorization?._untilCancelled(pending) ?? pending;
     }
-
-    // Listen for the callback URL using app_links
-    final appLinks = AppLinks();
-    late StreamSubscription linkSubscription;
-    final completer = Completer<String>();
-
-    linkSubscription = appLinks.uriLinkStream.listen(
-      (Uri uri) {
-        Logger.debug('Received callback URI: $uri');
-        if (uri.scheme == callbackScheme && uri.host == 'auth' && uri.path == '/callback') {
-          linkSubscription.cancel();
-          completer.complete(uri.toString());
-        }
-      },
-      onError: (error) {
-        Logger.debug('App link error: $error');
-        linkSubscription.cancel();
-        completer.completeError(error);
-      },
+    if (provider == 'google' &&
+        !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.iOS || defaultTargetPlatform == TargetPlatform.android) &&
+        !Env.useWebAuth) {
+      final pending = _requestGoogleMobileCredential();
+      return authorization?._untilCancelled(pending) ?? pending;
+    }
+    if (provider == 'apple' && !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS && !Env.useWebAuth) {
+      final pending = _requestAppleMobileCredential().then((result) => result.credential);
+      return authorization?._untilCancelled(pending) ?? pending;
+    }
+    // Minting a custom Firebase token signs in on the server. Linking only needs the provider credential.
+    final oauthCredentials = await _requestOAuthCredentials(
+      provider,
+      useCustomToken: false,
+      selectAccount: provider == 'google',
+      authorization: authorization,
     );
-
-    final result = await completer.future.timeout(
-      const Duration(minutes: 5),
-      onTimeout: () {
-        linkSubscription.cancel();
-        throw Exception('Authentication timeout');
-      },
-    );
-
-    final uri = Uri.parse(result);
-    final code = uri.queryParameters['code'];
-    final returnedState = uri.queryParameters['state'];
-
-    if (code == null) {
-      throw Exception('No authorization code received');
-    }
-
-    if (returnedState != state) {
-      throw Exception('Invalid state parameter');
-    }
-
-    // Exchange the code for OAuth credentials
-    final oauthCredentials = await _exchangeCodeForOAuthCredentials(code, redirectUri, codeVerifier);
-
-    if (oauthCredentials == null) {
-      throw Exception('Failed to exchange code for OAuth credentials');
-    }
-
-    // Create Firebase credential
-    return _createFirebaseCredential(oauthCredentials);
+    return oauthCredentials == null ? null : _createFirebaseCredential(oauthCredentials);
   }
 
-  Future<ProviderLinkResult> _linkOwnedProvider(
+  Future<ProviderLinkResult?> _linkOwnedProvider(
     AuthSessionSnapshot owner,
     User sourceUser,
     String provider,
-    Future<UserCredential> Function() link,
-  ) async {
+    AuthCredential providerCredential, {
+    ProviderLinkAuthorization? authorization,
+  }) async {
     final outcome = await runAccountMutation(() async {
+      if (authorization?._isCancelled == true) return null;
       _requireLinkOwner(owner);
       // Capture proof before the native link can fail or replace currentUser.
       final sourceIsAnonymous = sourceUser.isAnonymous;
@@ -1177,13 +1212,23 @@ class AuthService {
       ProviderLinkResult result;
       var collision = false;
       try {
-        credential = await link();
+        if (authorization != null && !authorization._dispatch()) return null;
+        credential = await sourceUser.linkWithCredential(providerCredential);
         _requireLinkOwner(owner);
         if (credential.user?.uid != owner.ownerUid) throw StateError('Unexpected linked account');
         result = ProviderLinkResult(destinationUid: credential.user?.uid);
       } on FirebaseAuthException catch (error) {
-        if (error.code != 'credential-already-in-use' || error.credential == null) rethrow;
         _requireLinkOwner(owner);
+        if (!sourceIsAnonymous &&
+            const {
+              'credential-already-in-use',
+              'account-exists-with-different-credential',
+              'email-already-in-use',
+            }.contains(error.code)) {
+          throw const ProviderLinkConflict();
+        }
+        final destinationCredential = error.credential;
+        if (error.code != 'credential-already-in-use' || destinationCredential == null) rethrow;
         collision = true;
         result = await resolveProviderCredentialCollision(
           sourceUid: owner.ownerUid,
@@ -1196,7 +1241,7 @@ class AuthService {
             // Already holding the mutation slot: do not call queued wrappers.
             handleAuthUserChanged(null);
             await _tokenGateway.signOut();
-            credential = await _firebaseAuth.signInWithCredential(error.credential!);
+            credential = await _firebaseAuth.signInWithCredential(destinationCredential);
             return credential.user?.uid;
           },
         );
@@ -1205,14 +1250,18 @@ class AuthService {
       if (destination == null || _tokenGateway.currentUser?.uid != destination.uid) {
         throw StateError('Linked account is no longer current');
       }
-      markAuthenticatedUser(destination.uid);
+      // Adding a sign-in method to an established account keeps the live
+      // session and its owner generation, even if the provider issues new tokens.
+      if (sourceIsAnonymous) markAuthenticatedUser(destination.uid);
       return (
         credential: credential,
         result: result,
         collision: collision,
+        sourceWasAnonymous: sourceIsAnonymous,
         owner: AuthSessionSnapshot(ownerUid: destination.uid, generation: _sessionGeneration)
       );
     });
+    if (outcome == null) return null;
     _requireLinkOwner(outcome.owner);
     if (outcome.collision) {
       await getIdToken();
@@ -1222,7 +1271,7 @@ class AuthService {
       SharedPreferencesUtil().uid = user.uid;
       SharedPreferencesUtil().email = user.email ?? '';
       SharedPreferencesUtil().givenName = user.displayName?.split(' ')[0] ?? '';
-    } else {
+    } else if (outcome.sourceWasAnonymous) {
       await _updateUserPreferences(outcome.credential, provider, expectedOwner: outcome.owner);
     }
     _requireLinkOwner(outcome.owner);
@@ -1247,14 +1296,17 @@ class AuthService {
     }
   }
 
-  Future<ProviderLinkResult?> linkWithGoogle() async {
-    return await linkWithProvider('google');
+  Future<ProviderLinkResult?> linkWithGoogle({
+    String? expectedOwnerUid,
+    ProviderLinkAuthorization? authorization,
+  }) {
+    return linkWithProvider('google', expectedOwnerUid: expectedOwnerUid, authorization: authorization);
   }
 
-  Future<ProviderLinkResult?> linkWithApple() async {
-    final user = _firebaseAuth.currentUser;
-    if (user == null) throw StateError('No user is currently signed in');
-    final owner = _captureLinkOwner(user);
-    return _linkOwnedProvider(owner, user, 'apple', () => user.linkWithProvider(AppleAuthProvider()));
+  Future<ProviderLinkResult?> linkWithApple({
+    String? expectedOwnerUid,
+    ProviderLinkAuthorization? authorization,
+  }) {
+    return linkWithProvider('apple', expectedOwnerUid: expectedOwnerUid, authorization: authorization);
   }
 }

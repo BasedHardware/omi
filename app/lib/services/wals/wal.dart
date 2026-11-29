@@ -7,6 +7,9 @@
 // decodes as the wrong codec (still HTTP 200), so naming schemes here must
 // stay in sync with backend/utils/sync (CUSTODY.md).
 import 'dart:math';
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 
 import 'package:path_provider/path_provider.dart';
 
@@ -197,6 +200,9 @@ const int liveCaptureMaxAgeSeconds = 6 * 60 * 60;
 /// Build/patch rollback for clock-priority scheduling; never changes stored time.
 const walClockPriorityOff = bool.fromEnvironment('OMI_WAL_CLOCK_PRIORITY_OFF');
 
+/// Restores legacy display totals without changing recording custody.
+const catchUpStaleHandleOff = bool.fromEnvironment('OMI_CATCH_UP_STALE_HANDLE_OFF');
+
 /// Roll back indefinite clock-refusal probes to the ordinary seven-day policy.
 const invalidCaptureTimeRecoveryOff = bool.fromEnvironment('OMI_INVALID_CAPTURE_TIME_RECOVERY_OFF');
 
@@ -291,6 +297,7 @@ class Wal {
   set timerStart(int value) {
     if (_timerStart == value) return;
     _timerStart = value;
+    _id = null;
     _changed();
   }
 
@@ -331,6 +338,7 @@ class Wal {
   set device(String value) {
     if (_device == value) return;
     _device = value;
+    _id = null;
     _changed();
   }
 
@@ -368,6 +376,12 @@ class Wal {
   }
 
   /// Explicit Transcribe Later consent: only a manual upload may release this hold.
+  // New orphan rows need a file-specific playback/upload identity: producer
+  // collision and fractional suffixes can share the legacy device/second id.
+  // Existing and released rows keep their original id.
+  final bool recoveredOrphan;
+  String? _orphanIdentityPath, _orphanIdentity;
+
   bool _holdForUser;
   bool get holdForUser => _holdForUser;
   set holdForUser(bool value) {
@@ -622,6 +636,90 @@ class Wal {
 
   int? liveConnectionEpoch;
 
+  // Persisted batch coordinates. Ordinary live epochs remain process-local.
+  String? _batchLiveSession;
+  String? get batchLiveSession => _batchLiveSession;
+  set batchLiveSession(String? value) {
+    if (_batchLiveSession == value) return;
+    _batchLiveSession = value;
+    _changed();
+  }
+
+  String? _liveDeviceId;
+  String? get liveDeviceId => _liveDeviceId;
+  set liveDeviceId(String? value) {
+    if (_liveDeviceId == value) return;
+    _liveDeviceId = value;
+    _changed();
+  }
+
+  /// A replayed journal is recoverable audio, not yet a persisted index row.
+  bool recoveredBatchJournal = false;
+
+  /// A prior process durably held this file. Upload telemetry only.
+  bool recoveredMobileBatchHold = false;
+
+  // Ring download coordinates commit atomically with the WAL index. They are
+  // independent of transient BLE epochs and survive a crash before custody save.
+  int? _downloadRingId;
+  int? get downloadRingId => _downloadRingId;
+  set downloadRingId(int? value) {
+    if (_downloadRingId == value) return;
+    _downloadRingId = value;
+    _changed();
+  }
+
+  int? _downloadSeqStart;
+  int? get downloadSeqStart => _downloadSeqStart;
+  set downloadSeqStart(int? value) {
+    if (_downloadSeqStart == value) return;
+    _downloadSeqStart = value;
+    _changed();
+  }
+
+  int? _downloadSeqEnd;
+  int? get downloadSeqEnd => _downloadSeqEnd;
+  set downloadSeqEnd(int? value) {
+    if (_downloadSeqEnd == value) return;
+    _downloadSeqEnd = value;
+    _changed();
+  }
+
+  String? _liveFileWriteId;
+  String? get liveFileWriteId => _liveFileWriteId;
+  set liveFileWriteId(String? value) {
+    if (_liveFileWriteId == value) return;
+    _liveFileWriteId = value;
+    _changed();
+  }
+
+  /// SHA-256 of the immutable fsynced file, using the upload manifest digest.
+  /// Absent on legacy indexes: they cannot supply pendant reclaim authority.
+  String? _fileSha256;
+  String? get fileSha256 => _fileSha256;
+  set fileSha256(String? value) {
+    if (_fileSha256 == value) return;
+    _fileSha256 = value;
+    _changed();
+  }
+
+  // Measurement only. A recovered WAL remains immediately eligible to upload.
+  ({int sealedAtMs, String state})? _mobileBatchHold;
+  ({int sealedAtMs, String state})? get mobileBatchHold => _mobileBatchHold;
+  set mobileBatchHold(({int sealedAtMs, String state})? value) {
+    if (_mobileBatchHold == value) return;
+    _mobileBatchHold = value;
+    _changed();
+  }
+
+  int? _downloadFileBytes;
+  int? get downloadFileBytes => _downloadFileBytes;
+  set downloadFileBytes(int? value) {
+    if (_downloadFileBytes == value) return;
+    _downloadFileBytes = value;
+    _changed();
+  }
+
   /// Canonical start-time location snapshot for delayed/offline finalization.
   Geolocation? _geolocation;
   Geolocation? get geolocation => _geolocation;
@@ -674,6 +772,17 @@ class Wal {
   set jobPendingConfirmedAt(int value) {
     if (_jobPendingConfirmedAt == value) return;
     _jobPendingConfirmedAt = value;
+    _changed();
+  }
+
+  /// Unix seconds by which the server will process this uploaded recording at the latest: its job
+  /// is parked behind the monthly transcription allowance (status reason `allowance_held`). 0 when
+  /// not held. Display only; custody and retries never read it.
+  int _allowanceHeldUntil;
+  int get allowanceHeldUntil => _allowanceHeldUntil;
+  set allowanceHeldUntil(int value) {
+    if (_allowanceHeldUntil == value) return;
+    _allowanceHeldUntil = value;
     _changed();
   }
 
@@ -775,7 +884,37 @@ class Wal {
   bool refusalReported(int nowSeconds) =>
       status == WalStatus.uploadRejected && uploadRejectedAt > 0 && nowSeconds >= uploadRejectedAt + 7 * 86400;
 
-  String get id => '${device}_$timerStart';
+  /// Display-only expiry: an old uploaded handle needs a recent server wait.
+  /// Never retires the WAL or authorizes deleting any audio.
+  int? get pendingWorkExpiresAt => status == WalStatus.uploaded && !catchUpStaleHandleOff
+      ? max(uploadedAt + 86401, jobPendingConfirmedAt + 301)
+      : null;
+
+  bool countsAsPendingWork({int? nowSeconds}) {
+    if (status == WalStatus.uploaded) {
+      final expires = pendingWorkExpiresAt;
+      return expires == null || (nowSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000) < expires;
+    }
+    return status == WalStatus.miss &&
+        !onDeviceOnly &&
+        (syncDisplayState == WalSyncDisplayState.waiting ||
+            syncDisplayState == WalSyncDisplayState.retrying ||
+            syncDisplayState == WalSyncDisplayState.syncing);
+  }
+
+  // Cache the regular identity used when scanning large histories. The device
+  // and timerStart setters invalidate it.
+  String? _id;
+
+  String get id {
+    final file = filePath;
+    if (!recoveredOrphan || file == null || file.isEmpty) return _id ??= '${_device}_$_timerStart';
+    if (_orphanIdentityPath != file) {
+      _orphanIdentityPath = file;
+      _orphanIdentity = 'orphan_${sha256.convert(utf8.encode(file))}';
+    }
+    return _orphanIdentity!;
+  }
 
   /// Single source of truth for how this recording's sync state is shown to the
   /// user. The sync page renders an explicit label + icon for every value so a
@@ -876,6 +1015,7 @@ class Wal {
     WalStorage storage = WalStorage.mem,
     bool onDeviceOnly = false,
     bool holdForUser = false,
+    this.recoveredOrphan = false,
     DeviceType? deviceType,
     Map<String, dynamic>? onDeviceConversation,
     Map<String, dynamic>? onDevicePreparedUpload,
@@ -900,12 +1040,22 @@ class Wal {
     int? liveRingId,
     int? liveOrdinalStart,
     int? liveOrdinalEnd,
+    String? batchLiveSession,
+    String? liveDeviceId,
+    int? downloadRingId,
+    int? downloadSeqStart,
+    int? downloadSeqEnd,
+    int? downloadFileBytes,
+    String? fileSha256,
+    ({int sealedAtMs, String state})? mobileBatchHold,
+    String? liveFileWriteId,
     Geolocation? geolocation,
     int retryCount = 0,
     int lastRetryAt = 0,
     String? jobId,
     int uploadedAt = 0,
     int jobPendingConfirmedAt = 0,
+    int allowanceHeldUntil = 0,
     int syncedAt = 0,
     bool keptForTranscriptRecovery = false,
     String? clockRun,
@@ -946,12 +1096,22 @@ class Wal {
         _liveRingId = liveRingId,
         _liveOrdinalStart = liveOrdinalStart,
         _liveOrdinalEnd = liveOrdinalEnd,
+        _batchLiveSession = batchLiveSession,
+        _liveDeviceId = liveDeviceId,
+        _downloadRingId = downloadRingId,
+        _downloadSeqStart = downloadSeqStart,
+        _downloadSeqEnd = downloadSeqEnd,
+        _downloadFileBytes = downloadFileBytes,
+        _fileSha256 = fileSha256,
+        _mobileBatchHold = mobileBatchHold,
+        _liveFileWriteId = liveFileWriteId,
         _geolocation = geolocation,
         _retryCount = retryCount,
         _lastRetryAt = lastRetryAt,
         _jobId = jobId,
         _uploadedAt = uploadedAt,
         _jobPendingConfirmedAt = jobPendingConfirmedAt,
+        _allowanceHeldUntil = allowanceHeldUntil,
         _syncedAt = syncedAt,
         _keptForTranscriptRecovery = keptForTranscriptRecovery,
         _clockRun = clockRun,
@@ -974,6 +1134,7 @@ class Wal {
       storage: WalStorage.values.asNameMap()[json['storage']] ?? WalStorage.mem,
       onDeviceOnly: json['on_device_only'] == true,
       holdForUser: json['hold_for_user'] == true,
+      recoveredOrphan: json['recovered_orphan'] == true,
       deviceType: DeviceType.values.asNameMap()[json['device_type']],
       onDeviceConversation:
           json['on_device_conversation'] is Map ? Map<String, dynamic>.from(json['on_device_conversation']) : null,
@@ -1002,6 +1163,18 @@ class Wal {
       liveRingId: json['live_ring_id'],
       liveOrdinalStart: json['live_ordinal_start'],
       liveOrdinalEnd: json['live_ordinal_end'],
+      batchLiveSession: json['batch_live_session'],
+      liveDeviceId: json['live_device_id'],
+      downloadRingId: json['download_ring_id'],
+      downloadSeqStart: json['download_seq_start'],
+      downloadSeqEnd: json['download_seq_end'],
+      downloadFileBytes: json['download_file_bytes'],
+      fileSha256: json['file_sha256'],
+      mobileBatchHold: switch ((json['mobile_batch_hold_sealed_at_ms'], json['mobile_batch_hold_state'])) {
+        (final int sealedAtMs, final String state) => (sealedAtMs: sealedAtMs, state: state),
+        _ => null,
+      },
+      liveFileWriteId: json['live_file_write_id'],
       geolocation: json['geolocation'] is Map<String, dynamic>
           ? Geolocation.fromJson(json['geolocation'] as Map<String, dynamic>)
           : null,
@@ -1010,6 +1183,7 @@ class Wal {
       jobId: json['job_id'],
       uploadedAt: json['uploaded_at'] ?? 0,
       jobPendingConfirmedAt: json['job_pending_confirmed_at'] ?? 0,
+      allowanceHeldUntil: json['allowance_held_until'] is int ? json['allowance_held_until'] as int : 0,
       syncedAt: json['synced_at'] ?? 0,
       keptForTranscriptRecovery: json['kept_for_transcript_recovery'] == true,
       clockRun: json['clock_run'] as String?,
@@ -1035,6 +1209,7 @@ class Wal {
       'storage': storage.name,
       'on_device_only': onDeviceOnly,
       'hold_for_user': holdForUser,
+      if (recoveredOrphan) 'recovered_orphan': true,
       if (deviceType != null) 'device_type': deviceType!.name,
       'on_device_conversation': onDeviceConversation,
       if (onDevicePreparedUpload != null) 'on_device_prepared_upload': onDevicePreparedUpload,
@@ -1060,12 +1235,25 @@ class Wal {
       if (liveRingId != null) 'live_ring_id': liveRingId,
       if (liveOrdinalStart != null) 'live_ordinal_start': liveOrdinalStart,
       if (liveOrdinalEnd != null) 'live_ordinal_end': liveOrdinalEnd,
+      if (batchLiveSession != null) 'batch_live_session': batchLiveSession,
+      if (liveDeviceId != null) 'live_device_id': liveDeviceId,
+      if (downloadRingId != null) 'download_ring_id': downloadRingId,
+      if (downloadSeqStart != null) 'download_seq_start': downloadSeqStart,
+      if (downloadSeqEnd != null) 'download_seq_end': downloadSeqEnd,
+      if (downloadFileBytes != null) 'download_file_bytes': downloadFileBytes,
+      if (fileSha256 != null) 'file_sha256': fileSha256,
+      if (mobileBatchHold case final hold?) ...{
+        'mobile_batch_hold_sealed_at_ms': hold.sealedAtMs,
+        'mobile_batch_hold_state': hold.state,
+      },
+      if (liveFileWriteId != null) 'live_file_write_id': liveFileWriteId,
       'geolocation': geolocation?.toJson(),
       'retry_count': retryCount,
       'last_retry_at': lastRetryAt,
       'job_id': jobId,
       'uploaded_at': uploadedAt,
       'job_pending_confirmed_at': jobPendingConfirmedAt,
+      if (allowanceHeldUntil > 0) 'allowance_held_until': allowanceHeldUntil,
       'synced_at': syncedAt,
       if (keptForTranscriptRecovery) 'kept_for_transcript_recovery': true,
       if (clockRun != null) 'clock_run': clockRun,
@@ -1096,6 +1284,7 @@ class Wal {
     h = _mixFingerprint(h, storage.index);
     h = _mixFingerprint(h, onDeviceOnly ? 1 : 0);
     h = _mixFingerprint(h, holdForUser ? 1 : 0);
+    h = _mixFingerprint(h, recoveredOrphan ? 1 : 0);
     h = _mixFingerprint(h, deviceType?.index ?? -1);
     h = _mixFingerprint(h, identityHashCode(onDeviceConversation));
     h = _mixFingerprint(h, identityHashCode(onDevicePreparedUpload));
@@ -1121,6 +1310,15 @@ class Wal {
     h = _mixFingerprint(h, liveRingId ?? -1);
     h = _mixFingerprint(h, liveOrdinalStart ?? -1);
     h = _mixFingerprint(h, liveOrdinalEnd ?? -1);
+    h = _mixFingerprint(h, batchLiveSession?.hashCode ?? 0);
+    h = _mixFingerprint(h, liveDeviceId?.hashCode ?? 0);
+    h = _mixFingerprint(h, downloadRingId ?? 0);
+    h = _mixFingerprint(h, downloadSeqStart ?? -1);
+    h = _mixFingerprint(h, downloadSeqEnd ?? -1);
+    h = _mixFingerprint(h, downloadFileBytes ?? -1);
+    h = _mixFingerprint(h, fileSha256?.hashCode ?? 0);
+    if (mobileBatchHold case final hold?) h = _mixFingerprint(h, hold.hashCode);
+    h = _mixFingerprint(h, liveFileWriteId?.hashCode ?? 0);
     h = _mixFingerprint(h, identityHashCode(geolocation));
     h = _mixFingerprint(h, retryCount);
     h = _mixFingerprint(h, lastRetryAt);
@@ -1128,6 +1326,7 @@ class Wal {
     h = _mixFingerprint(h, uploadedAt);
     h = _mixFingerprint(h, jobPendingConfirmedAt);
     h = _mixFingerprint(h, syncedAt);
+    h = _mixFingerprint(h, allowanceHeldUntil);
     h = _mixFingerprint(h, keptForTranscriptRecovery ? 1 : 0);
     h = _mixFingerprint(h, clockRun?.hashCode ?? 0);
     h = _mixFingerprint(h, uploadRejectionReason?.hashCode ?? 0);

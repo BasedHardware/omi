@@ -20,7 +20,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from typing import Any, Callable, Literal, Mapping
+from typing import TYPE_CHECKING, Any, Callable, Literal, Mapping
 
 import dataclasses
 import functools
@@ -28,7 +28,13 @@ import logging
 
 from database.outbox import Claim, EnqueueResult, Outbox, OutboxKind, Outcome, SweepCounts
 from config.record_latency import record_notes_eager_enabled
+from config.summary_guarantee import first_week_enabled
 from database import record_notes_hold
+from database import users as users_db
+from utils.observability.fallback import record_fallback
+
+if TYPE_CHECKING:
+    from database.outbox_provider_stt import FirestoreProviderSttOutbox
 
 logger = logging.getLogger(__name__)
 
@@ -51,8 +57,41 @@ _PAYLOAD_FIELDS = (
     'summary_seen',
     'summary_repair',
     'summary_expected_revision',
+    'v3_custody_defers',
     'first_summary_policy',  # E1 snapshot; the consumer decides first summary from it
+    'first_week_summary',  # SCA-4790 stored paid-start window; deadline/lane/age-gate readers
 )
+
+
+def _first_week_for_enqueue(client: Any, owner_id: str, conversation_id: str, tx: Any = None) -> dict | None:
+    """Resolve a new producer row's window from the conversation's durable metadata."""
+    transaction = getattr(tx, 'transaction', tx)
+    reference = client.collection('users').document(owner_id).collection('conversations').document(conversation_id)
+    try:
+        snapshot = reference.get(
+            field_paths=['created_at', 'started_at', 'first_week_summary', 'processing_tier'],
+            **({'transaction': transaction} if transaction is not None else {}),
+        )
+    except Exception as error:
+        record_fallback(
+            component='other',
+            from_mode='first_week_metadata',
+            to_mode='retry',
+            reason='unavailable',
+            outcome='exhausted',
+            log=logger,
+        )
+        raise RuntimeError('first-week producer metadata read failed; retry the outbox enqueue') from error
+    metadata = snapshot.to_dict() or {} if snapshot.exists else {}
+    if metadata.get('processing_tier') == 'historical':
+        return None
+    stored = metadata.get('first_week_summary')
+    if isinstance(stored, dict):
+        return dict(stored)
+    created_at = metadata.get('created_at') or metadata.get('started_at')
+    if created_at is None:
+        return None
+    return users_db.first_week_stamp_for(owner_id, created_at)
 
 
 def _outbox():
@@ -173,9 +212,10 @@ class FirestoreEnrichmentOutbox:
 
             return discard_blocked(row_id)
         probe = self._privacy_blocked
+        outbox = _outbox()
 
         def discard(old):
-            if not old or old.get('dormant') or not old.get('uid'):
+            if not old or (old.get('dormant') and not outbox.ownership_parked(old)) or not old.get('uid'):
                 return old, False
             if not probe(old['uid'], {'conversation_id': old.get('conversation_id')}):
                 return old, False
@@ -212,6 +252,15 @@ class FirestoreEnrichmentOutbox:
         stamps: list[tuple[str, str]] = []
 
         def update(old):
+            first_week = payload.get('first_week_summary')
+            if old is None and snapshot_summary and not effects_only and first_week is None and first_week_enabled():
+                read_client = getattr(tx, 'client', None) or self._client()
+                # A transaction cannot read a conversation create staged by this
+                # producer. If no stamp arrived in the payload and the durable row
+                # has no creation time yet, leave it unstamped rather than inventing
+                # an epoch; production GPU workloads keep this flag off until their
+                # producer can supply the stamp before its write.
+                first_week = _first_week_for_enqueue(read_client, owner_id, conversation_id, tx=tx)
             # Reuse the outbox CAS read: an earlier producer's processing hold
             # cannot be shortened by a complete recording's eager wake.
             held = (
@@ -236,17 +285,19 @@ class FirestoreEnrichmentOutbox:
                 policy_id=policy_id,
                 new_dispatch=new_dispatch,
                 snapshot_summary=snapshot_summary,
+                first_week=first_week if isinstance(first_week, dict) else None,
                 stamps=stamps,
             )(old)
             producer = payload.get('record_notes_producer') if record_notes_eager_enabled() else None
             if producer:
                 # Sidecar metadata stays on the durable row, outside the <=4 KiB claim payload.
-                producers = {} if old and old.get('dormant') else dict(new.get('record_notes_producers') or {})
+                reopening = old and old.get('dormant') and not outbox.ownership_parked(old)
+                producers = {} if reopening else dict(new.get('record_notes_producers') or {})
                 producers = record_notes_hold.merge_producers(
                     producers, {producer['conversation_id']: producer.get('revision')}
                 )
                 new['record_notes_producers'] = producers
-            elif old and old.get('dormant'):
+            elif old and old.get('dormant') and not outbox.ownership_parked(old):
                 new.pop('record_notes_producers', None)
             provenance = payload.get('record_notes_processing_hold') if record_notes_eager_enabled() else None
             if isinstance(provenance, dict):
@@ -287,6 +338,17 @@ class FirestoreEnrichmentOutbox:
                 # Firestore's read-before-write rule for split output sets.
                 pending_writes.append((ref, new))
         return result
+
+    def expedite(self, row_id: str, *, now: float, tx: Any, pending_writes: list | None = None) -> str | None:
+        """Make an open obligation due now inside the caller's transaction; the new wake token, if any.
+
+        For a recording whose transcript became complete: the obligation already
+        exists and would otherwise wait for its first-summary deadline. Never
+        creates, reopens or interrupts one (``outbox.expedite_update``). The
+        caller passes the token to ``wake`` after its commit.
+        """
+        row = self._mutate_in(tx, row_id, _outbox().expedite_update(now), pending_writes=pending_writes)
+        return row['task_token'] if row and self._can_wake(row) else None
 
     def wake(self, row_id: str, wake_token: str) -> None:
         """Create the named task for ``wake_token`` if the row still wants it; repeat calls are harmless."""
@@ -396,6 +458,10 @@ class FirestoreEnrichmentOutbox:
         """Settle a processed lease with today's ``run`` completion rules (``finish``)."""
         outbox = _outbox()
         version = claim.payload.get('version')
+        custody_conflict = reason == outbox.V3_CUSTODY_DEFER_REASON
+        # A terminal hold keeps the obligation and its counted reason instead of retiring it:
+        # an unreadable transcript is not evidence that the summary was delivered (SCA-4178).
+        retained_hold = custody_conflict or outbox.terminal_hold(reason)
         observed: dict[str, int] = {}
 
         def finish(old):
@@ -403,12 +469,33 @@ class FirestoreEnrichmentOutbox:
             if not _holds(old, claim):
                 return old, (False, None)
             old = {key: value for key, value in old.items() if key != 'deferred_since'}  # A completed callback ends it.
+            if not custody_conflict:
+                old.pop('v3_custody_defers', None)
+                if old.get('deferred_reason') == outbox.V3_CUSTODY_DEFER_REASON:
+                    old.pop('deferred_reason')
             if reason == 'superseded':
                 _bump_streak(old, observed)
             else:
                 old.pop(SUPERSEDE_STREAK_FIELD, None)
             summary_seen = old.get('summary_seen_by') == claim.lease_token
+            if summary_seen and isinstance(old.get('first_week_summary'), dict):
+                attempts = old.get('first_week_attempts')
+                attempts = attempts if type(attempts) is int and attempts > 0 else 0
+                old.update(first_week_attempts=attempts + 1, first_week_last_class='summarized')
             if old['version'] == version:
+                if retained_hold:
+                    # Retain the obligation and its reason without waking it again.
+                    old.pop('summary_seen_by', None)
+                    old.update(
+                        dormant=True,
+                        due_at=None,
+                        task_due_at=None,
+                        lease_until=0,
+                        owner=None,
+                        held_reason=reason,
+                        held_at=now,
+                    )
+                    return old, (True, None)
                 if summary_seen:
                     settled = dict(old)
                     settled.update(
@@ -446,6 +533,8 @@ class FirestoreEnrichmentOutbox:
         _observe_streak(observed, settled)
         if pending is not None:
             self._rearmed(pending)
+        elif settled and retained_hold:
+            logger.info('event=enrichment_outbox outcome=held reason=%s', reason)
         return settled
 
     def defer(self, claim: Claim, available_at: float, reason: str, *, now: float) -> str | None:
@@ -460,8 +549,15 @@ class FirestoreEnrichmentOutbox:
         def rearm(old):
             if not _holds(old, claim):
                 return old, None
+            if reason == outbox.FINALIZATION_OWNER_REFUSAL:
+                parked = outbox.park_for_ownership(old, now)
+                return parked, parked
             pending = dict(old)
             pending.pop('summary_seen_by', None)
+            if reason == outbox.V3_CUSTODY_DEFER_REASON:
+                pending['v3_custody_defers'] = min(
+                    outbox.V3_CUSTODY_MAX_DEFERS, (old.get('v3_custody_defers') or 0) + 1
+                )
             since = outbox.custody_deferred_since(old, reason, now)
             due = outbox.custody_defer_until({'defer_reason': reason, 'defer_until': available_at}, since, now)
             pending.update(
@@ -479,7 +575,10 @@ class FirestoreEnrichmentOutbox:
         pending = self._mutate(claim.row_id, rearm)
         if pending is None:
             return None
-        self._rearmed(pending)
+        if reason == outbox.V3_CUSTODY_DEFER_REASON:
+            logger.info('event=enrichment_outbox outcome=deferred reason=%s', reason)
+        if not outbox.ownership_parked(pending):
+            self._rearmed(pending)
         return pending['task_token']
 
     def repair(self, claim: Claim, retry_revision: int, *, now: float) -> str | None:
@@ -601,7 +700,7 @@ def FirestoreOutbox(  # noqa: N802 (the conformance suite's factory name, contra
 
 
 @functools.cache
-def _provider_stt_outbox() -> Outbox:
+def provider_stt_outbox() -> FirestoreProviderSttOutbox:
     # Lazy so the selector stays import-light; cached so every caller shares one instance, like enrichment.
     from database.outbox_provider_stt import FirestoreProviderSttOutbox
 
@@ -613,5 +712,5 @@ def firestore_outbox(kind: OutboxKind) -> Outbox:
     if OutboxKind(kind) is OutboxKind.ENRICHMENT:
         return ENRICHMENT_OUTBOX
     if OutboxKind(kind) is OutboxKind.PROVIDER_STT:  # lane 8 (lead ruling 10-19)
-        return _provider_stt_outbox()
+        return provider_stt_outbox()
     raise NotImplementedError(f'no Firestore outbox for {OutboxKind(kind).value} in this window')

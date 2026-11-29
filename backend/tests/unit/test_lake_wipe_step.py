@@ -13,6 +13,7 @@ import pytest
 from config import object_lake as config
 from database import transcript_pointer as pointer
 from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
+from tests.support.account_deletion_import_stubs import account_deletion_holds_stub, account_deletion_policy_stub
 from tests.unit.fixtures.lake_firestore import LakeFirestore as StrictFirestore
 from utils.other import lake_wipe, object_lake as lake, space_keys
 from utils.other.local_storage import LocalStorageClient, LocalBlob
@@ -135,6 +136,7 @@ def test_lake_dark_still_tombstones_existing_or_absent_keys(world, monkeypatch, 
 
 @pytest.fixture
 def ceremony(monkeypatch, world):
+    monkeypatch.setenv('GO_QUEUE_ERASE_REQUIRED', 'false')
     monkeypatch.setenv('DIRECTORY_ROUTING_MODE', 'new_owners')
     monkeypatch.setenv('DIRECTORY_PG_DSN', 'synthetic-configured-directory')
     # Fake-before-import, as in test_delete_account_purge_storage. The ceremony
@@ -149,6 +151,8 @@ def ceremony(monkeypatch, world):
         utils.retrieval utils.retrieval.frame_request_storage utils.twilio_service utils.integration_telemetry
         utils.sync utils.sync.cap_hold services.users.agent_vm_account_cleanup'''.split()
     fakes = {name: AutoMockModule(name) for name in names}
+    fakes['database.account_deletion_policy'] = account_deletion_policy_stub()
+    fakes['database.account_deletion_operational_holds'] = account_deletion_holds_stub()
     for module in fakes.values():
         module.__path__ = []
     lake_steps = ModuleType('utils.other.lake_wipe')
@@ -169,7 +173,8 @@ def ceremony(monkeypatch, world):
         def write(uid):
             events.append(value)
             marker(store, value)
-            return True
+            # The running transition returns whether the generation was already armed.
+            return value != 'running'
 
         return write
 
@@ -184,6 +189,11 @@ def ceremony(monkeypatch, world):
         '_delete_memory_maintenance_registry': 'memory_registry',
     }.items():
         monkeypatch.setattr(service, name, step(event))
+
+    def unexpected_go_erase(*args):
+        pytest.fail('an unarmed flag-off wipe must not call the Go queue barrier')
+
+    monkeypatch.setattr(service, 'require_committed_erase', unexpected_go_erase)
     monkeypatch.setattr(service.auth, 'delete_account', step('firebase_auth'))
     monkeypatch.setattr(
         service, 'MessagingStore', lambda: type('Messaging', (), {'delete_account': staticmethod(step('messaging'))})()
@@ -404,6 +414,7 @@ def test_conversation_retry_uses_raw_inventory_after_blob_already_purged(world, 
         evidence.frame_requests_db, 'persist_conversation_frame_deletion_outbox', lambda *args: events.append('outbox')
     )
     monkeypatch.setattr(evidence.frame_requests_db, 'delete_frame_requests_for_conversation', lambda *args: None)
+    monkeypatch.setattr(merge, '_purge_rederive_priors', lambda *args: None)
     monkeypatch.setattr(merge.conversation_tombstones, 'record_deletion', lambda *args: None)
     monkeypatch.setattr(merge, 'record_survivor_deleted', lambda *args: None)
 

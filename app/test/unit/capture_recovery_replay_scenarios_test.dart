@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -130,7 +131,7 @@ void main() {
     expect(world.uploads.attempts.length, greaterThan(0),
         reason: 'only already-checkpointed safety copies drain while the live tail stays in memory');
 
-    // Restored connectivity kicks one immediate reconnect; the 15s keepalive
+    // Restored connectivity kicks one immediate reconnect; the 20s keepalive
     // remains the bounded fallback cadence.
     // Frames keep flowing throughout — a real mic does not pause for recovery.
     final createsAfterRestore = world.socketCreates;
@@ -139,7 +140,7 @@ void main() {
       await world.elapse(const Duration(seconds: 1));
     }
     expect(world.socketCreates - createsAfterRestore, lessThanOrEqualTo(2),
-        reason: 'reconnect attempts are rate-limited to the 15s keepalive cadence');
+        reason: 'reconnect attempts are rate-limited to the 20s cadence');
     await world.controller.pendingSourceSwitch; // WAL recovery finishes before native reports the fresh session.
     world.emitNativeState(PhoneMicCaptureState.running); // native engine is up on the fresh session
     await world.settle();
@@ -153,9 +154,9 @@ void main() {
     await captureSeconds(5, sessionId: session2, frameCursor: 4100);
     final reconnectedSocket = world.socket!;
     expect(reconnectedSocket, isNot(same(onlineSocket)));
-    expect(reconnectedSocket.sentBinary.length, 2000,
-        reason: 'connectivity restore reconnects within a second, not at the next 15s keepalive tick: '
-            'the last 15 restore-window seconds plus the recovered 5s stream on the new socket');
+    expect(reconnectedSocket.sentBinary.length, 1500,
+        reason: 'the reconnect waits for the 20s minimum since the failed attempt, then streams '
+            'the remaining restore window and the recovered 5s stream on the new socket');
 
     // Session ends: the whole capture (online + offline + recovered windows) lands on disk.
     await world.stopLiveCapture();
@@ -166,7 +167,11 @@ void main() {
     final allWals = await world.wal.syncs.phone.getAllWals();
     expect(allWals.length, greaterThan(1), reason: 'live safety copies are checkpointed in bounded chunks');
     final storedFrames = await readStoredFramesFromWals(allWals);
-    expect(storedFrames, unorderedEquals(expectedFrames(0, 4600)),
+    // Lossless canonical strings keep exact bytes and multiplicity, while
+    // sorting avoids the unordered matcher's pairwise frame comparisons.
+    final actualMultiset = storedFrames.map(base64Encode).toList()..sort();
+    final expectedMultiset = expectedFrames(0, 4600).map(base64Encode).toList()..sort();
+    expect(actualMultiset, expectedMultiset,
         reason: 'recoverable audio identity: WAL chunks must contain every injected frame exactly once');
 
     final missing = await world.wal.syncs.phone.getMissingWals();

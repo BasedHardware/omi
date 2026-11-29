@@ -5,6 +5,24 @@ from config.policy import RecoveryPolicy
 # A reviewed operator intent that is not settled can still change its unit.
 OPERATOR_INTENTS = ('speech_redrive', 'terminal_disposition', 'silence_disposition')
 
+# Refusal reason shared by the hold writer and the automatic-redrive guards.
+RETAINED_DIGEST_CHANGED = 'retained_digest_changed'
+
+
+def retained_digest_changed_held(job: dict) -> bool:
+    """The unit's input settled after a repeatable pinned-source digest disagreement.
+
+    Its source cannot be re-read into the original manifest, so automatic
+    maintenance must not requeue it; a reviewed operator redrive still can.
+    """
+    if job.get('recovery_state') != 'failed_held':
+        return False
+    recovery = job.get('recovery')
+    if not isinstance(recovery, dict):
+        return False
+    refusal = recovery.get('refusal')
+    return isinstance(refusal, dict) and refusal.get('reason') == RETAINED_DIGEST_CHANGED
+
 
 def held_without_recovery(job: dict) -> bool:
     """A quarantined unit that nothing automatic will change.
@@ -30,4 +48,22 @@ def held_without_recovery(job: dict) -> bool:
         and not job.get('recovery')
         and isinstance(raw, dict)
         and not RecoveryPolicy.from_dict(raw).recovery_enabled
+    )
+
+
+def assignment_held_without_recovery(job: dict, entry: dict) -> bool:
+    """An assignment-quarantined unit that nothing automatic will change.
+
+    The quarantined receipt is replay-fenced and the job is recovery-held: no
+    sweep reassigns the row and no worker redrive is pending. Only a reviewed
+    operator redrive (for example after a discarded record is restored) can
+    move it; until then its committed result and encrypted audio stay put.
+    """
+    if (entry.get('projection') or {}).get('state') != 'quarantined':
+        return False
+    if job.get('recovery_state') != 'held':
+        return False
+    return not any(
+        isinstance(job.get(key), dict) and job[key].get('state') not in {'completed', 'failed_held'}
+        for key in OPERATOR_INTENTS
     )

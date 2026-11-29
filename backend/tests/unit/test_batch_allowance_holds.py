@@ -8,7 +8,7 @@ from unittest.mock import Mock
 import pytest
 
 from utils.batch_pipeline.allowance_hold import generation
-from database.batch_pipeline_allowance_hold import enabled
+from database.batch_pipeline_allowance_hold import IntakeRefusal, enabled
 from utils.batch_pipeline import allowance_hold
 from utils import backfill_hours_cap, stt_cap_dispatch
 
@@ -17,12 +17,24 @@ from utils import backfill_hours_cap, stt_cap_dispatch
 from utils import subscription as _subscription  # noqa: F401
 from utils.batch_pipeline.scheduler import Scheduler
 from utils.referral_campaign import CAMPAIGN_ID, GRANT_FIELD, effective_subscription_payload
+from config.support_credit import FIELD as SUPPORT_CREDIT_FIELD
 from utils.transcription_allowance import TranscriptionAllowance
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, item
 
 
 def stamp(value):
     return datetime.fromisoformat(value).replace(tzinfo=timezone.utc).timestamp()
+
+
+def test_intake_refusal_cannot_cross_a_period_or_an_owner_release_claim():
+    now = stamp('2026-11-30T23:59:58')
+    owner = {'generation': 'november', 'cutoff': now - 300}
+    refusal = IntakeRefusal(now, ('november', now - 300))
+    assert refusal.current(owner, now + 1)
+    assert not refusal.current(owner, now + 2)
+    assert not refusal.current({**owner, 'token': 'claim'}, now + 1)
+    assert not refusal.current({**owner, 'cutoff': now}, now + 1)
+    assert not refusal.current({**owner, 'draining': True}, now + 1)
 
 
 def test_usage_counter_changes_do_not_reoffer_a_generation_but_plan_and_month_do():
@@ -40,12 +52,13 @@ def test_subscription_expiry_changes_generation_without_a_writer():
     assert generation(user, now) != generation(user, now + 61)
 
 
-def test_enabled_backfill_daily_cap_has_a_daily_generation(monkeypatch):
+def test_enabled_backfill_daily_cap_keeps_a_monthly_generation(monkeypatch):
+    # The day cap is enforced at sync upload and never parks a batch unit.
     monkeypatch.setattr(backfill_hours_cap, 'cap_enabled', lambda: True)
     user = {'subscription': {'plan': 'unlimited_v2', 'status': 'active'}}
     start = stamp('2026-11-14')
-    assert generation(user, start) == generation(user, start + 86399)
-    assert generation(user, start) != generation(user, start + 86400)
+    assert generation(user, start) == generation(user, start + 86400)
+    assert generation(user, start) != generation(user, stamp('2026-12-01'))
 
 
 @pytest.fixture
@@ -65,12 +78,14 @@ def discovery(monkeypatch):
     client.collection.return_value.document.return_value = document
     monkeypatch.setattr(allowance_hold, 'get_data_plane_firestore_client', lambda: client)
 
-    def funding(uid, *, lane):
+    def funding(uid, *, lane, support_credit=None):
         assert lane == 'batch'
+        # The controller passes the credit it read with the generation, never a second read.
+        assert support_credit == user.get(SUPPORT_CREDIT_FIELD)
         effective = effective_subscription_payload(
             user['subscription'], user.get(GRANT_FIELD), now=datetime.fromtimestamp(clock[0], timezone.utc)
         )
-        managed = effective['plan'] == 'unlimited_v2'
+        managed = effective['plan'] == 'unlimited_v2' or bool(support_credit)
         return TranscriptionAllowance('managed' if managed else 'on_device', None if managed else 0, 'resolved')
 
     funded = Mock(side_effect=funding)
@@ -102,25 +117,6 @@ def test_untrusted_usage_does_not_acknowledge_generation(discovery, reason):
     assert store.rows['jobs', 'held']['state'] == 'ready'
 
 
-def test_reparked_daily_cap_refusal_releases_after_utc_reset(discovery, monkeypatch):
-    monkeypatch.setattr(backfill_hours_cap, 'cap_enabled', lambda: True)
-    discovery.funded.side_effect = lambda *args, **kwargs: TranscriptionAllowance('managed', None, 'resolved')
-    store = MemoryStore()
-    queue = Scheduler(store)
-    queue.enqueue(item('held', owner='synthetic-owner'), 0)
-    lease = queue.pull(1)[0]
-    assert queue.defer('held', lease.token, 2, held_reason='allowance_exhausted')
-    controller = allowance_hold.AllowanceHolds(store, allowance_hold.entitlement)
-    assert controller.tick(discovery.now) == 1
-    # Ordinary backfill admission can still reject the same day's reoffer.
-    lease = queue.pull(discovery.now + 1)[0]
-    assert queue.defer('held', lease.token, discovery.now + 2, held_reason='allowance_exhausted')
-    assert controller.tick(discovery.now + 301) == 0
-    assert store.rows['jobs', 'held']['state'] == 'allowance_held'
-    assert controller.tick(discovery.now + 86400) == 1
-    assert store.rows['jobs', 'held']['state'] == 'ready'
-
-
 def grant(start, end, **fields):
     return {'campaign_id': CAMPAIGN_ID, 'status': 'active', 'starts_at': int(start), 'ends_at': int(end), **fields}
 
@@ -138,7 +134,44 @@ def test_actual_discovery_resolver_releases_acknowledged_owner_after_referral_cl
     assert controller.tick(discovery.clock[0]) == 1
     assert store.rows['jobs', 'held']['state'] == 'ready'
     assert discovery.funded.call_count == 2
-    assert discovery.document.get.call_args.kwargs['field_paths'] == ['subscription', GRANT_FIELD]
+    assert discovery.document.get.call_args.kwargs['field_paths'] == ['subscription', GRANT_FIELD, SUPPORT_CREDIT_FIELD]
+
+
+def support_grant(now, seconds=108_000):
+    return {
+        'synthetic-action': {
+            'seconds': seconds,
+            'granted_at': int(now),
+            'expires_at': int(now) + 30 * 86400,
+            'baseline_seconds': 18_000,
+            'allowance_seconds': 18_000,
+        }
+    }
+
+
+def test_support_credit_grant_changes_generation_and_releases_held_work(discovery):
+    store = MemoryStore()
+    queue = Scheduler(store)
+    queue.enqueue(item('held', owner='synthetic-owner'), 0)
+    lease = queue.pull(1)[0]
+    assert queue.defer('held', lease.token, 2, held_reason='allowance_exhausted')
+    controller = allowance_hold.AllowanceHolds(store, allowance_hold.entitlement)
+    assert controller.tick(discovery.now) == 0
+    discovery.user[SUPPORT_CREDIT_FIELD] = support_grant(discovery.now)
+    discovery.clock[0] = discovery.now + 301
+    assert controller.tick(discovery.clock[0]) == 1
+    assert store.rows['jobs', 'held']['state'] == 'ready'
+
+
+def test_support_credit_is_part_of_the_generation_but_its_absence_changes_nothing():
+    now = stamp('2026-11-28')
+    user = {'subscription': {'plan': 'basic', 'status': 'active'}}
+    base = generation(user, now)
+    assert generation({**user, SUPPORT_CREDIT_FIELD: {}}, now) == base
+    assert generation({**user, SUPPORT_CREDIT_FIELD: None}, now) == base
+    credited = generation({**user, SUPPORT_CREDIT_FIELD: support_grant(now)}, now)
+    assert credited != base
+    assert generation({**user, SUPPORT_CREDIT_FIELD: support_grant(now, seconds=1)}, now) != credited
 
 
 def test_referral_extension_is_acknowledged_once_without_commercial_or_usage_changes(discovery):
@@ -191,3 +224,41 @@ def test_switch_is_on_unless_explicitly_off(monkeypatch, value, expected):
     else:
         monkeypatch.setenv('BATCH_ALLOWANCE_PARK_ENABLED', value)
     assert enabled() is expected
+
+
+def test_turning_the_credit_switch_back_on_changes_the_generation(monkeypatch):
+    now = stamp('2026-11-28')
+    user = {'subscription': {'plan': 'basic', 'status': 'active'}, SUPPORT_CREDIT_FIELD: support_grant(now)}
+    on = generation(user, now)
+    monkeypatch.setenv('SUPPORT_TRANSCRIPTION_CREDIT_ENABLED', 'false')
+    off = generation(user, now)
+    assert off == generation({'subscription': user['subscription']}, now)
+    monkeypatch.delenv('SUPPORT_TRANSCRIPTION_CREDIT_ENABLED')
+    # Off -> on re-offers parked work credited while the switch was off.
+    assert generation(user, now) == on != off
+
+
+def test_an_owner_without_credit_keeps_the_generation_it_had_before_the_credit_existed(monkeypatch):
+    # The pre-credit formula, byte for byte: a deploy must not re-offer every parked owner.
+    # Promotions off and the credit switch on, pinned so the expected list never depends on the env.
+    monkeypatch.delenv('OMI_REFERRAL_CAMPAIGN_ENABLED', raising=False)
+    monkeypatch.delenv('SUPPORT_TRANSCRIPTION_CREDIT_ENABLED', raising=False)
+    import hashlib
+    import json
+
+    from utils.referral_campaign import effective_subscription_payload
+
+    now = stamp('2026-11-28')
+    subscription = {'plan': 'basic', 'status': 'active'}
+    clock = datetime.fromtimestamp(now, timezone.utc)
+    legacy = [
+        subscription,
+        False,
+        False,
+        None,
+        effective_subscription_payload(subscription, None, now=clock),
+        clock.strftime('%Y-%m'),
+    ]
+    expected = hashlib.sha256(json.dumps(legacy, sort_keys=True, default=str).encode()).hexdigest()
+    assert generation({'subscription': subscription}, now) == expected
+    assert generation({'subscription': subscription, SUPPORT_CREDIT_FIELD: {}}, now) == expected

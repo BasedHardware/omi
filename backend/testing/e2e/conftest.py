@@ -381,8 +381,18 @@ def _install_hermetic_privacy_projection_fakes() -> None:
         del db_client
         return bool(uid and memory_id)
 
+    def purge_user_atom_keyword_index(
+        uid: str, *, db_client=None, force: bool = False, raise_on_failure: bool = False
+    ) -> int:
+        # Account deletion force-purges the user's keyword documents with
+        # raise_on_failure=True. The hermetic stack runs no Typesense server,
+        # so there is no index to purge and absence is already confirmed.
+        del uid, db_client, force, raise_on_failure
+        return 0
+
     vector_db.delete_canonical_memory_vectors = delete_canonical_memory_vectors
     atom_keyword_index.delete_atom_keyword_doc = delete_atom_keyword_doc
+    atom_keyword_index.purge_user_atom_keyword_index = purge_user_atom_keyword_index
 
 
 def _create_backend_app(fake_firestore_instance, fake_redis_instance, fake_storage_instance):
