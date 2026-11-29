@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import asdict, dataclass
 from datetime import datetime
+from functools import lru_cache
 import json
 import math
 from pathlib import Path
@@ -144,52 +145,70 @@ def difference_bounds(
     return low, high
 
 
-def binomial_upper_tail(bad: int, total: int, rate: float) -> float:
-    """Return P(X >= bad) under a fixed incumbent-window failure rate."""
-    if not bad or rate == 1:
+def _log_choose(total: int, selected: int) -> float:
+    if selected < 0 or selected > total:
+        return -math.inf
+    return math.lgamma(total + 1) - math.lgamma(selected + 1) - math.lgamma(total - selected + 1)
+
+
+def two_arm_upper_tail(candidate: Population, incumbent: Population) -> float:
+    """One-sided Fisher exact p-value for a higher candidate failure rate."""
+    if not candidate.total or not incumbent.total:
         return 1.0
-    if not rate:
-        return 0.0
-    log_rate = math.log(rate)
-    log_success = math.log1p(-rate)
-    log_factorial = math.lgamma(total + 1)
+    failures = candidate.bad + incumbent.bad
+    successes = candidate.total + incumbent.total - failures
+    lowest = max(0, candidate.total - successes)
+    highest = min(failures, candidate.total)
+    if candidate.bad <= lowest:
+        return 1.0
+    denominator = _log_choose(candidate.total + incumbent.total, candidate.total)
     return min(
         1.0,
         math.fsum(
             math.exp(
-                log_factorial
-                - math.lgamma(k + 1)
-                - math.lgamma(total - k + 1)
-                + k * log_rate
-                + (total - k) * log_success
+                _log_choose(failures, candidate_bad)
+                + _log_choose(successes, candidate.total - candidate_bad)
+                - denominator
             )
-            for k in range(bad, total + 1)
+            for candidate_bad in range(candidate.bad, highest + 1)
         ),
     )
 
 
-def stt_sample_floor(incumbent_rate: float) -> int | None:
-    """Smallest arm size whose all-failure tail is at most 1%."""
+@lru_cache(maxsize=512)
+def stt_sample_floor(incumbent_rate: float, candidate_share: int) -> int | None:
+    """Smallest smaller-arm sample where total candidate loss trips at the routed ratio."""
     if incumbent_rate == 1:
         return None
-    if incumbent_rate == 0:
-        return 1
-    required = math.log(STT_ALPHA) / math.log(incumbent_rate)
-    nearest = round(required)
-    # The exact power can equal alpha even when the logarithms land a few ulps
-    # above an integer (for example, two failures at an incumbent rate of 0.1).
-    if nearest > 0 and math.isclose(required, nearest, rel_tol=0, abs_tol=1e-12):
-        return nearest
-    return math.ceil(required)
+    divisor = math.gcd(candidate_share, 100 - candidate_share)
+    candidate_units = candidate_share // divisor
+    incumbent_units = (100 - candidate_share) // divisor
+    smaller_arm_units = min(candidate_units, incumbent_units)
+    candidate_units //= smaller_arm_units
+    incumbent_units //= smaller_arm_units
+
+    smaller_arm_total = 1
+    while True:
+        candidate_total = smaller_arm_total * candidate_units
+        incumbent_total = smaller_arm_total * incumbent_units
+        incumbent_bad = round(incumbent_rate * incumbent_total)
+        observed_incumbent_rate = incumbent_bad / incumbent_total
+        gap = min(STT_MAX_GAP, (1 - observed_incumbent_rate) / 2)
+        if 1 - observed_incumbent_rate >= gap:
+            candidate = Population(candidate_total, candidate_total)
+            incumbent = Population(incumbent_bad, incumbent_total)
+            if two_arm_upper_tail(candidate, incumbent) <= STT_ALPHA:
+                return smaller_arm_total
+        smaller_arm_total += 1
 
 
-def stt_report(candidate: Population, incumbent: Population) -> dict | None:
+def stt_report(candidate: Population, incumbent: Population, stage: Stage) -> dict | None:
     if not candidate.total or not incumbent.total:
         return None
     low, high = difference_bounds(candidate.rate, candidate.total, incumbent.rate, incumbent.total)
     gap = min(STT_MAX_GAP, (1 - incumbent.rate) / 2)
     delta = candidate.rate - incumbent.rate
-    tail = binomial_upper_tail(candidate.bad, candidate.total, incumbent.rate)
+    tail = two_arm_upper_tail(candidate, incumbent)
     if math.isclose(tail, STT_ALPHA, rel_tol=1e-12):
         tail = STT_ALPHA
     return {
@@ -197,11 +216,11 @@ def stt_report(candidate: Population, incumbent: Population) -> dict | None:
         'incumbent': {**asdict(incumbent), 'rate': incumbent.rate},
         'lower_99': low,
         'upper_99': high,
-        'candidate_upper_tail': tail,
+        'two_arm_upper_tail': tail,
         'trip_alpha': STT_ALPHA,
         'stage_gap': gap,
         'gap_met': delta > 0 and (delta >= gap or math.isclose(delta, gap, rel_tol=0, abs_tol=1e-15)),
-        'minimum_per_arm': stt_sample_floor(incumbent.rate),
+        'minimum_per_arm': stt_sample_floor(incumbent.rate, stage.share),
     }
 
 
@@ -222,7 +241,7 @@ def evaluate(evidence: Evidence) -> Verdict:
     stage = evidence.stage
     candidate = evidence.candidate
     incumbent = evidence.incumbent
-    stt = stt_report(candidate.stt, incumbent.stt)
+    stt = stt_report(candidate.stt, incumbent.stt, stage)
     closes = close_report(candidate.closes, incumbent.closes)
 
     if not evidence.capacity_healthy:
@@ -234,7 +253,7 @@ def evaluate(evidence: Evidence) -> Verdict:
     close_ready = (
         closes is not None and min(candidate.closes.unplanned_closes, incumbent.closes.unplanned_closes) >= MIN_CLOSES
     )
-    if stt is not None and stt_ready and stt['gap_met'] and stt['candidate_upper_tail'] <= STT_ALPHA:
+    if stt is not None and stt_ready and stt['gap_met'] and stt['two_arm_upper_tail'] <= STT_ALPHA:
         return Verdict('TRIP', 'gross STT regression', stt, closes)
     if close_ready and candidate.closes.per_socket_hour > CLOSE_RATE_MULTIPLIER * incumbent.closes.per_socket_hour:
         return Verdict('TRIP', 'socket-close ceiling exceeded', stt, closes)

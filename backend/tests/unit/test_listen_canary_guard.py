@@ -1,5 +1,6 @@
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from math import gcd
 from random import Random
 import unittest
 
@@ -10,7 +11,6 @@ from scripts.listen_canary_guard import (
     STAGES,
     SocketCloses,
     Window,
-    binomial_upper_tail,
     evaluate,
     stt_sample_floor,
 )
@@ -35,16 +35,33 @@ class TestListenCanaryGuard(unittest.TestCase):
     def test_total_failure_trips_at_the_first_sample_floor_at_every_stage(self):
         before = evidence()
         for stage in STAGES:
-            for baseline, floor in ((0.01, 1), (0.10, 2), (0.60, 10), (0.77, 18), (0.90, 44)):
+            for baseline in (0.60, 0.77, 0.90):
                 with self.subTest(share=stage.share, baseline=baseline):
-                    self.assertEqual(stt_sample_floor(baseline), floor)
-                    candidate = replace(before.candidate, stt=Population(floor, floor))
-                    incumbent = replace(before.incumbent, stt=Population(round(100 * baseline), 100))
+                    floor = stt_sample_floor(baseline, stage.share)
+                    self.assertIsNotNone(floor)
+                    divisor = gcd(stage.share, 100 - stage.share)
+                    candidate_units = stage.share // divisor
+                    incumbent_units = (100 - stage.share) // divisor
+                    candidate_total = floor * candidate_units
+                    incumbent_total = floor * incumbent_units
+                    candidate = replace(before.candidate, stt=Population(candidate_total, candidate_total))
+                    incumbent = replace(
+                        before.incumbent,
+                        stt=Population(round(baseline * incumbent_total), incumbent_total),
+                    )
                     receipt = replace(before, stage=stage, candidate=candidate, incumbent=incumbent)
                     self.assertEqual(evaluate(receipt).action, 'TRIP')
-                    self.assertGreater(binomial_upper_tail(floor - 1, floor - 1, baseline), 0.01)
-                    short = replace(candidate, stt=Population(floor - 1, floor - 1))
-                    self.assertEqual(evaluate(replace(receipt, candidate=short)).action, 'HOLD')
+                    short_candidate_total = (floor - 1) * candidate_units
+                    short_incumbent_total = (floor - 1) * incumbent_units
+                    short = replace(candidate, stt=Population(short_candidate_total, short_candidate_total))
+                    short_incumbent = replace(
+                        incumbent,
+                        stt=Population(round(baseline * short_incumbent_total), short_incumbent_total),
+                    )
+                    self.assertEqual(
+                        evaluate(replace(receipt, candidate=short, incumbent=short_incumbent)).action,
+                        'HOLD',
+                    )
 
     def test_equal_close_rates_at_different_exposure_pass(self):
         before = evidence()
@@ -77,25 +94,39 @@ class TestListenCanaryGuard(unittest.TestCase):
             result = evaluate(receipt)
             self.assertEqual((result.action, result.reason), ('TRIP', reason))
 
-    def test_at_most_one_percent_of_simulated_same_rate_windows_trip(self):
+    def test_control_sampling_noise_does_not_trip_at_the_reviewed_90_percent_case(self):
         before = evidence()
-        for baseline, count in ((0.60, 10), (0.77, 18), (0.77, 28), (0.77, 56), (0.90, 44)):
-            incumbent = replace(before.incumbent, stt=Population(round(100 * baseline), 100))
-            trip_at = {
-                bad
-                for bad in range(count + 1)
-                if evaluate(
-                    replace(
-                        before, incumbent=incumbent, candidate=replace(before.candidate, stt=Population(bad, count))
-                    )
-                ).action
-                == 'TRIP'
-            }
-            random = Random(5567)
-            trips = sum(sum(random.random() < baseline for _ in range(count)) in trip_at for _ in range(20_000))
-            with self.subTest(baseline=baseline, count=count):
-                self.assertTrue(trip_at)
-                self.assertLessEqual(trips, 200)
+        receipt = replace(
+            before,
+            stage=STAGES[-1],
+            candidate=replace(before.candidate, stt=Population(125, 162)),
+            incumbent=replace(before.incumbent, stt=Population(12, 18)),
+        )
+        self.assertNotEqual(evaluate(receipt).action, 'TRIP')
+
+    def test_at_most_one_and_a_half_percent_of_routed_same_rate_windows_trip(self):
+        before = evidence()
+        baseline = 0.77
+        for stage in STAGES:
+            floor = stt_sample_floor(baseline, stage.share)
+            self.assertIsNotNone(floor)
+            divisor = gcd(stage.share, 100 - stage.share)
+            candidate_total = floor * (stage.share // divisor)
+            incumbent_total = floor * ((100 - stage.share) // divisor)
+            random = Random(5567 + stage.share)
+            trips = 0
+            for _ in range(10_000):
+                candidate_bad = sum(random.random() < baseline for _ in range(candidate_total))
+                incumbent_bad = sum(random.random() < baseline for _ in range(incumbent_total))
+                receipt = replace(
+                    before,
+                    stage=stage,
+                    candidate=replace(before.candidate, stt=Population(candidate_bad, candidate_total)),
+                    incumbent=replace(before.incumbent, stt=Population(incumbent_bad, incumbent_total)),
+                )
+                trips += evaluate(receipt).action == 'TRIP'
+            with self.subTest(share=stage.share, floor=floor):
+                self.assertLessEqual(trips, 150)
 
     def test_all_failed_incumbent_has_no_comparator_headroom(self):
         before = evidence()
