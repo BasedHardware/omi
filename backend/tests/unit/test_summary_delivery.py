@@ -187,9 +187,17 @@ def test_empty_model_output_retains_debt_and_prior_good_output(enabled):
     assert empty_write['summary_due_at'] is None
 
 
-def test_empty_output_on_a_finalization_owned_row_keeps_the_job_retryable(enabled):
+@pytest.mark.parametrize(
+    'ownership',
+    [
+        {'finalization_job_id': 'job-1'},
+        {'finalization_engine': 'go', 'finalization_owner_epoch': 1},
+        {'finalization_owner_epoch': 1},
+    ],
+)
+def test_empty_output_on_a_finalization_owned_row_keeps_the_job_retryable(enabled, ownership):
     """The repair pass refuses a generation-owned row, so the raise must survive."""
-    row = {**debt(), 'finalization_job_id': 'job-1'}
+    row = {**debt(), **ownership}
     assert delivery.refusal(row) == 'generation_owned'
     with pytest.raises(delivery.SummaryOutputUnavailable):
         delivery.merge_result(row, minimum(), 'u', now=300)
@@ -644,10 +652,10 @@ def test_emitted_continuation_cursor_keeps_rollback_shapes(rotating_repair, monk
 def _stored_after_merge(existing, write):
     """Apply the processing write's leaf mask the way Firestore stores it."""
     from google.cloud.firestore import DELETE_FIELD
-    from database.conversations import _processing_result_update_fields
+    from database.conversation_processing_result import update_fields
 
     stored = deepcopy(existing)
-    for path, value in _processing_result_update_fields(write).items():
+    for path, value in update_fields(write).items():
         *parents, leaf = path.split('.')
         node = stored
         for name in parents:

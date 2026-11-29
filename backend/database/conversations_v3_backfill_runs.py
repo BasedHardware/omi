@@ -24,7 +24,8 @@ COLLECTION = 'conversations_v3_backfill_runs'
 # The run mode whose ledger keeps undo priors (utils.conversations.v3.backfill.LIVE_MODE).
 LIVE_MODE = 'rederive-live'
 # Terminal run states; the task route refuses work for a run in one of these or undoing.
-FINISHED = frozenset({'committed', 'blocked', 'undone'})
+# undone_partial: undo finished but kept groups the owner deleted a copy in, or saw a delete race it.
+FINISHED = frozenset({'committed', 'blocked', 'undone', 'undone_partial'})
 STOPPED = FINISHED | {'undoing'}
 
 
@@ -62,11 +63,15 @@ def list_runs(uid, *, firestore_client=None):
     ]
 
 
-def update_run(uid, run_id, *, status=None, partition=None, patch=None, expect=None, firestore_client=None):
+def update_run(
+    uid, run_id, *, status=None, partition=None, patch=None, expect=None, expected_drain_seq=None, firestore_client=None
+):
     """Record one step. `partition` is (index, fields) merged into that partition's counts.
 
     `expect` refuses the write unless the run is in one of those states, so a stopped run (undoing,
     undone, blocked) cannot be advanced by a late task.
+    `expected_drain_seq` also requires the partition to still be in notes at the observed sequence.
+    Use it for every notes continuation and commit, even when the scan cursor did not move.
     """
     client = firestore_client or get_firestore_client()
     ref = run_ref(client, uid, run_id)
@@ -85,7 +90,12 @@ def update_run(uid, run_id, *, status=None, partition=None, patch=None, expect=N
         if partition is not None:
             index, fields = partition
             partitions = [dict(p) for p in run.get('partitions') or []]
-            partitions[index] = {**partitions[index], **fields}
+            current = partitions[index]
+            if expected_drain_seq is not None and (
+                current.get('status') != 'notes' or int(current.get('drain_seq') or 0) != expected_drain_seq
+            ):
+                return None
+            partitions[index] = {**current, **fields}
             changes['partitions'] = partitions
         tx.update(ref, changes)
         return {**run, **changes}
@@ -151,7 +161,7 @@ def save_priors(uid, run_id, entries, *, firestore_client=None):
         # Fenced like the commit: no copy of a row is written once the owner's account deletion began.
         deletion = account_deletion_document(uid, firestore_client=client).get(transaction=tx)
         if account_deletion_marker_blocks_access(
-            marker_exists=deletion.exists, raw_status=(deletion.to_dict() or {}).get('status')
+            marker_exists=deletion.exists, raw_status=(deletion.to_dict() or {}).get('wipe_status')
         ):
             raise Conflict('account_deletion')
         # A conversation the owner deleted since the load is never copied (the commit refuses it too).

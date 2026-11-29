@@ -279,21 +279,27 @@ def test_environment_values_render_worker_identity_and_gpu_pool(
             if worker['name'] != 'worker':
                 continue
             worker_env = {item['name']: item.get('value') for item in worker['env']}
-            # SCA-1993/SCA-2024: default-off backoff must stay absent from every worker sibling.
+            # SCA-3503: neither retired batch flag belongs on a worker.
+            assert 'BATCH_HELD_POLL_SKIP_ENABLED' not in worker_env
             assert 'BATCH_PROJECTION_FINISH_BACKOFF_ENABLED' not in worker_env
             assert 'BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED' not in worker_env
             if environment == 'prod':
-                assert worker_env['BATCH_HELD_POLL_SKIP_ENABLED'] == 'true'
+                assert 'BATCH_PROJECTION_OUTBOX' not in worker_env
+                assert worker_env['RECORD_SEAL_REPAIR_FRESH_ENABLED'] == 'true'
+                assert 'RECORD_FRESH_MERGE_ENABLED' not in worker_env
+                assert 'BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST' not in worker_env
+                assert 'BATCH_PIPELINE_PACKING_SAMPLE_RATE' not in worker_env
+                assert worker_env['BATCH_PIPELINE_SHADOW_LANGUAGE_ONLY'] == 'false'
+                assert worker_env['BUCKET_AUDIO_DERIVED'] is None
                 assert json.loads(worker_env['FIRESTORE_READ_LEVERS']) == dict(
                     integration_levers,
                     usage_month_cache=0,
                     usage_month_total=0,
-                    bpp_decision_cache=100,
-                    privacy_checks_shadow=10,
+                    bpp_decision_cache=0,
+                    privacy_checks_shadow=0,
                     bpp_owner_memo_enforce=0,
                 )
             else:
-                assert 'BATCH_HELD_POLL_SKIP_ENABLED' not in worker_env
                 assert worker_env['FIRESTORE_READ_LEVERS'] == '{}'
     assert project_env['OMI_FIRESTORE_DATA_PLANE_PROJECT']['value'] == project
     assert project_env['OMI_ENV_STAGE']['value'] == stage
@@ -483,6 +489,36 @@ def test_production_cutover_preserves_live_single_od_hpa_min6_max16():
         assert env['BATCH_PIPELINE_WORKER_PROCESSES'] == processes
         # Four pump lanes per process on L4; the slower T4 sibling keeps two.
         assert env['BATCH_PIPELINE_WORKER_PIPELINE_DEPTH'] == ('4' if processes == '2' else '2')
+
+
+def worker_envs(result):
+    """Env of every GPU pump deployment (primary, T4 fallback, borrower); the record-seal worker is another program."""
+    docs = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
+    envs = {}
+    for name, doc in by_name(docs, 'Deployment').items():
+        container = doc['spec']['template']['spec']['containers'][0]
+        if container['name'] == 'worker':
+            envs[name] = {v['name']: v.get('value') for v in container['env']}
+    assert envs
+    return envs
+
+
+def test_production_workers_read_the_flag_store_the_serving_roles_read():
+    # commit_wake is decided per owner on the worker and on the serving backend: both must read one store.
+    result = render_prod()
+    assert result.returncode == 0, result.stderr
+    overlay = yaml.safe_load((CHART.parents[1] / 'deploy/runtime_env/prod.overlay.yaml').read_text())['overlay']
+    serving = overlay['cloud_run']['services']['backend-integration']['env']
+    for name, env in worker_envs(result).items():
+        assert env['OMI_FLAGS_FIRESTORE_PROJECT'] == serving['OMI_FLAGS_FIRESTORE_PROJECT']['value'], name
+        assert env['OMI_FLAGS_FIRESTORE_DATABASE'] == serving['OMI_FLAGS_FIRESTORE_DATABASE']['value'], name
+
+
+def test_worker_without_a_flag_store_renders_no_flag_store_binding():
+    result = render(*enabled_arguments())
+    assert result.returncode == 0, result.stderr
+    for name, env in worker_envs(result).items():
+        assert not [key for key in env if key.startswith('OMI_FLAGS_')], name
 
 
 PROD_BORROWED = ['parakeet-pool', 'parakeet-pool-b', 'parakeet-pool-v2']
@@ -801,7 +837,7 @@ def test_worker_dispatch_rollout_defaults_are_dark_and_live_only(environment):
     env = {row['name']: row.get('value') for row in deployment['spec']['template']['spec']['containers'][0]['env']}
     assert env['STT_CAP_DISPATCH_ENFORCEMENT'] == 'false'
     assert 'LADDER_V1_BUDGET_ENFORCEMENT_ENABLED' not in env
-    assert env['STT_CAP_DISPATCH_COHORT'] == ''
+    assert env['STT_CAP_DISPATCH_COHORT'] == (None if environment == 'prod' else '')
     assert env['STT_CAP_DISPATCH_LANES'] == 'live'
 
 
@@ -1034,7 +1070,7 @@ def test_worker_default_inheritance_is_reviewed_and_unresolved(environment):
     assert surface['effective']['batch_timeliness_leader'] == 100
 
 
-def test_prod_worker_levers_match_backend_integration():
+def test_prod_worker_levers_match_backend_integration_with_worker_overrides():
     manifest = json.loads((CHART.parents[1] / 'deploy/firestore_read_levers_manifest.json').read_text())
     worker = manifest['surfaces']['chart/prod/batch-pipeline-worker']
     integration = manifest['surfaces']['runtime/prod/cloud_run/services/backend-integration']
@@ -1042,19 +1078,18 @@ def test_prod_worker_levers_match_backend_integration():
         integration['explicit'],
         usage_month_cache=0,
         usage_month_total=0,
-        bpp_decision_cache=100,
-        privacy_checks_shadow=10,
+        bpp_decision_cache=0,
+        privacy_checks_shadow=0,
         bpp_owner_memo_enforce=0,
     )
     assert worker['effective'] == dict(
         integration['effective'],
         usage_month_cache=0,
         usage_month_total=0,
-        bpp_decision_cache=100,
-        privacy_checks_shadow=10,
+        bpp_decision_cache=0,
+        privacy_checks_shadow=0,
         bpp_owner_memo_enforce=0,
     )
-    assert worker['explicit']['bpp_decision_cache'] == 100
     assert 'inheritance' not in worker
 
 

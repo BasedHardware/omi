@@ -389,9 +389,9 @@ async def test_private_playback_follows_concurrent_bridge_before_enrichment(foll
         None,
     )
     assert calls == [
-        ('bridge', 'head', {}),
+        ('bridge', 'head', {'require_python_owner': True}),
         ('playback', 'head'),
-        ('bridge', 'head', {'audio_source_id': 'head'}),
+        ('bridge', 'head', {'audio_source_id': 'head', 'require_python_owner': True}),
         ('enrichment', 'survivor'),
     ]
 
@@ -522,7 +522,9 @@ async def test_ready_probe_failure_does_not_suppress_next_queued_sibling(followu
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('next_page', [[], ['head']])
-async def test_next_discovery_keeps_running_pages_probe_and_starts_a_fresh_one(followup, next_page):
+async def test_next_discovery_keeps_running_pages_probe_and_starts_a_fresh_one(followup, monkeypatch, next_page):
+    # Pins the full path's same-page interleaving; the claimed-sibling skip has its own tests.
+    monkeypatch.setenv('BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED', 'false')
     f = followup
     for receipt in f.receipts.values():
         receipt['state'] = 'ready'
@@ -574,7 +576,9 @@ async def test_owed_row_also_discovered_still_probes_completion(followup, monkey
 
 
 @pytest.mark.asyncio
-async def test_owed_running_row_bypasses_its_existing_pages_probe(followup):
+async def test_owed_running_row_bypasses_its_existing_pages_probe(followup, monkeypatch):
+    # Pins the full path's same-page interleaving; the claimed-sibling skip has its own tests.
+    monkeypatch.setenv('BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED', 'false')
     f = followup
     for receipt in f.receipts.values():
         receipt['state'] = 'ready'
@@ -974,6 +978,9 @@ def ready_followup(followup, monkeypatch):
     monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_generation_memo":100}')
     monkeypatch.setattr(batch_pipeline_privacy, 'ttl_disabled', lambda: False)
     monkeypatch.delenv('BATCH_PIPELINE_FOLLOWUP_EARLY_COALESCE_ENABLED', raising=False)
+    # These cases pin C1's same-page proof path; the claimed-sibling skip (SCA-3508)
+    # runs ahead of it and has its own tests below.
+    monkeypatch.setenv('BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED', 'false')
     client = StrictFirestore()
     store = ProjectionStore(SimpleNamespace(client=client, namespace='synthetic'))
     f.projector.store = store
@@ -1026,6 +1033,241 @@ def ready_followup(followup, monkeypatch):
     f.runner.pages.update({'head': 1, 'later': 1})
     f.run = with_batch_privacy_attempt(f.runner._run)
     return f, authority
+
+
+def test_stale_persisted_hint_captures_same_privacy_proof_as_fresh_ready_read(ready_followup, monkeypatch):
+    from database.batch_privacy_attempt import batch_privacy_attempt
+
+    f, _ = ready_followup
+    store = f.projector.store
+    job, ready, _ = store.read('head')
+    stale = {**ready, 'projection_state': 'persisted', 'projection': {'state': 'persisted'}}
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_generation_memo":100,"projection_attempt_hint_reuse":0}')
+    with batch_privacy_attempt():
+        fresh = f.runner.read_persisted('head', prior={})
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_generation_memo":100,"projection_attempt_hint_reuse":100}')
+    store.read = Mock(side_effect=AssertionError('discovery hint caused a redundant read'))
+    store.policy.reset_mock()
+    hint = projection_followup.DiscoveryHint(job, stale, ProjectionPolicy.from_dict(job['policy_parts']['projection']))
+    with batch_privacy_attempt():
+        reused = f.runner.read_persisted('head', prior={}, discovery_hint=hint)
+    assert reused.entry == fresh.entry == ready
+    assert fresh.proof is not None and reused.proof is not None
+    assert (reused.proof.ids, reused.proof.version) == (fresh.proof.ids, fresh.proof.version)
+    store.read.assert_not_called()
+    store.policy.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('reason,marker', [('conversation_deleted', 'deleted'), ('account_deleted', 'refusal')])
+async def test_synthetic_privacy_policy_still_runs_store_policy_and_blocks(ready_followup, monkeypatch, reason, marker):
+    from database import batch_pipeline_projection
+    from database.batch_pipeline_privacy import BatchPrivacyBlocked
+
+    f, _ = ready_followup
+    store = f.projector.store
+    store.client.rows[store.ref('jobs', 'head').path].pop('policy_parts')
+    load = Mock(side_effect=BatchPrivacyBlocked(reason))
+    monkeypatch.setattr(batch_pipeline_projection, 'load_stage_policy', load)
+    synthetic, _, _ = store.read('head')
+    assert synthetic[f'_projection_privacy_{marker}']
+    assert projection_followup.pinned_projection_policy(synthetic) is None
+    load.reset_mock()
+    store.policy = Mock(wraps=ProjectionStore.policy.__get__(store))
+    assert await f.run('head') == 'blocked'
+    store.policy.assert_called_once_with('head')
+    assert load.call_count == 2  # The hint read and the authoritative policy lookup.
+    store.check.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_discovery_hint_with_missing_binding_is_blocked(ready_followup):
+    f, _ = ready_followup
+    store = f.projector.store
+    job, entry, _ = store.read('head')
+    del job['projection_binding']
+    f.runner.hints['head'] = projection_followup.DiscoveryHint(job, entry)
+    store.read = Mock(side_effect=AssertionError('unexpected fresh hint read'))
+    assert await f.run('head') == 'blocked'
+    store.check.assert_not_called()
+    f.runner.forget_page('head')
+    assert 'head' not in f.runner.hints
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('enabled', [False, True])
+@pytest.mark.parametrize('enrich', [False, True])
+async def test_attempt_hint_lever_restores_fresh_read_and_each_policy_lookup(
+    ready_followup, monkeypatch, enabled, enrich
+):
+    import json
+
+    f, _ = ready_followup
+    store = f.projector.store
+    job, entry, _ = store.read('head')
+    entry.update(projection_state='persisted', projection={'state': 'persisted'})
+    if enrich:
+        entry['projection'].update(conversation_id='synthetic', enrichment_required=True, language='en')
+    store.client.rows[store.ref('results', 'head').path] = entry
+    pinned = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
+    f.runner.hints['head'] = projection_followup.DiscoveryHint(job, entry, pinned)
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', json.dumps({'projection_attempt_hint_reuse': 100 if enabled else 0}))
+    events = []
+    read, check = store.read, store.check
+    store.read = Mock(side_effect=lambda sid: events.append('read') or read(sid))
+    store.check = Mock(side_effect=lambda session: events.append('check') or check(session))
+    store.policy = Mock(side_effect=lambda sid: events.append('policy') or pinned)
+
+    def step(segment, *args, policy=None, **kwargs):
+        assert (policy is not None) == enabled
+        assert (policy or store.policy(segment)) == pinned
+        return {'outcome': 'success'}
+
+    store.ready = Mock(side_effect=step)
+    store.mark_enrichment = Mock(side_effect=step)
+    f.projector.complete_content.side_effect = step
+    assert await f.run('head') == 'completed'
+    assert events == (['check'] if enabled else ['read', 'policy', 'check', 'policy', 'policy', 'policy'])
+    (store.mark_enrichment if enrich else store.ready).assert_called_once()
+
+
+@pytest.mark.parametrize('reason', ['proof', 'claimed_sibling'])
+def test_discovery_hint_does_not_replace_read_on_coalescing_paths(ready_followup, monkeypatch, reason):
+    f, _ = ready_followup
+    store = f.projector.store
+    job, entry, _ = store.read('head')
+    store.read = Mock(wraps=store.read)
+    if reason == 'claimed_sibling':
+        monkeypatch.setenv('BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED', 'true')
+    prior = {f.binding: None} if reason == 'proof' else {}
+    pinned = ProjectionPolicy.from_dict(job['policy_parts']['projection'])
+    assert (
+        f.runner.read_persisted(
+            'head', prior=prior, discovery_hint=projection_followup.DiscoveryHint(job, entry, pinned)
+        ).entry
+        == entry
+    )
+    store.read.assert_called_once_with('head')
+    store.policy.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_followup_outcome_by_source_preserves_existing_counter(followup):
+    runner = followup.runner
+    runner.candidates = Mock(return_value=['discovery'])
+    runner._run = AsyncMock(return_value='completed')
+    sources = ('discovered', 'owed', 'targeted', 'requeued')
+    counters = [projection_followup.OUTCOMES_BY_SOURCE.labels('completed', source)._value for source in sources]
+    before = [counter.get() for counter in counters]
+    existing = projection_followup.OUTCOMES.labels('completed')._value
+    existing_before = existing.get()
+    await runner.schedule(tail=['owed'])
+    await runner.schedule(priority=['targeted'], discover=False)
+    runner.requeue_sibling('requeued')
+    runner.launch()
+    while runner.tasks:
+        await asyncio.gather(*list(runner.tasks.values()))
+        await asyncio.sleep(0)
+    assert [counter.get() for counter in counters] == [value + 1 for value in before]
+    assert existing.get() == existing_before + len(sources)
+
+
+@pytest.mark.parametrize('enabled', [False, True])
+def test_read_only_check_owner_lever_restores_original_read_order(ready_followup, monkeypatch, enabled):
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreDocument
+
+    f, _ = ready_followup
+    store = f.projector.store
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', f'{{"projection_check_lazy_owner":{100 if enabled else 0}}}')
+    reads = []
+    get = StrictFirestoreDocument.get
+
+    def read(ref, transaction=None, **kwargs):
+        if transaction is not None:
+            reads.append(ref.path)
+        return get(ref, transaction=transaction, **kwargs)
+
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', read)
+    session = store.session('head', f.binding, 1000)
+    with pytest.raises(ProjectionReplay):
+        store.check(session)
+    expected = [session.job_ref.path, session.result_ref.path]
+    if not enabled:
+        expected.append(session.owner_ref.path)
+    expected.append(session.ledger_ref.path)
+    assert reads[: len(expected)] == expected
+    assert reads.count(session.owner_ref.path) == (0 if enabled else 1)
+
+
+@pytest.mark.parametrize('path', ['assignment', 'persist_empty', 'project_alias'])
+def test_replay_capable_write_paths_keep_owner_in_transaction(ready_followup, monkeypatch, path):
+    from database import batch_pipeline_source_projection
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreDocument
+
+    f, _ = ready_followup
+    store = f.projector.store
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"projection_check_lazy_owner":100}')
+    session = store.session('head', f.binding, 1000)
+    reads = []
+    get = StrictFirestoreDocument.get
+
+    def read(ref, transaction=None, **kwargs):
+        if transaction is not None and ref.path == session.owner_ref.path:
+            reads.append(transaction)
+        return get(ref, transaction=transaction, **kwargs)
+
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', read)
+    job = f.jobs['head']
+    item = WorkItem(**{key: job[key] for key in WorkItem.__dataclass_fields__ if key in job})
+    if path == 'assignment':
+
+        def assign(*args, before_assign, **kwargs):
+            before_assign(store.client.transaction())
+
+        monkeypatch.setattr(projection.conversations_db, 'assign_sync_conversation', assign)
+        with pytest.raises(ProjectionReplay):
+            f.projector.assign_record_silence(item, f.binding, session)
+    elif path == 'persist_empty':
+        with pytest.raises(ProjectionReplay):
+            session.persist_empty()
+    else:
+        from dataclasses import replace
+
+        monkeypatch.setattr(batch_pipeline_source_projection, 'current', lambda *args, **kwargs: None)
+        item = replace(item, source_reuse_key='a' * 64)
+        assert batch_pipeline_source_projection.project_alias(store, item, f.binding, 1000, policy=session.policy)
+    assert reads == [store.client.transactions[-1]]
+
+
+def test_quarantine_hold_counts_only_committed_field_changes(ready_followup, monkeypatch):
+    from copy import deepcopy
+
+    from database.batch_pipeline_projection_finish import HOLD_FIELD_CHANGES
+
+    f, _ = ready_followup
+    store = f.projector.store
+    head = store.client.rows[store.ref('results', 'head').path]
+    head['projection_state'] = 'persisted'
+    head['projection_finish_due_at'] = -1.0
+    head['projection_finish_backoff_step'] = 2
+    store.client.rows[store.ref('results', 'later').path]['projection']['state'] = 'quarantined'
+    changed = ('projection_state', 'projection_finish_backoff_step', 'projection_followup_due_at')
+    fields = (*changed, 'projection_finish_due_at')
+    before = {field: HOLD_FIELD_CHANGES.labels(field)._value.get() for field in fields}
+    run = store.run
+
+    def retry(commit, **kwargs):
+        # The strict fixture applies writes immediately. Isolate the discarded attempt's rows.
+        with monkeypatch.context() as discarded:
+            discarded.setattr(store.client, 'rows', deepcopy(store.client.rows))
+            commit.to_wrap(store.client.transaction())
+        assert all(HOLD_FIELD_CHANGES.labels(field)._value.get() == before[field] for field in fields)
+        return run(commit, **kwargs)
+
+    monkeypatch.setattr(store, 'run', retry)
+    assert store.hold_for_quarantine('head', f.binding, 1001)
+    for field in fields:
+        assert HOLD_FIELD_CHANGES.labels(field)._value.get() == before[field] + (field in changed)
 
 
 @pytest.mark.asyncio
@@ -1149,3 +1391,327 @@ async def test_failed_first_claim_release_does_not_publish_proof(ready_followup,
     monkeypatch.setattr(projection_followup, 'projection_claim', previous_claim)
     assert await f.run('later') == 'coalesced'
     assert f.projector.store.check.call_count == 2
+
+
+# --- claimed-sibling skip (SCA-3508) -------------------------------------------------------------
+# A ready sibling may coalesce behind its same-page claimant only on the claimant's
+# live privacy proof, verified exactly as C1 verifies a completed proof.
+
+SKIP = 'BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED'
+
+
+def _skips():
+    return projection_followup.OUTCOMES.labels('claimed_sibling_skipped')._value.get()
+
+
+def _requeues():
+    return projection_followup.OUTCOMES.labels('claimed_sibling_requeued')._value.get()
+
+
+async def _claimant_holding_completion(f, *, fail=False):
+    """Start head and hold it inside complete_content once its proof is published."""
+    import threading
+
+    release = threading.Event()
+
+    def complete(*_args, **_kwargs):
+        assert release.wait(10)
+        if fail:
+            raise RuntimeError('synthetic completion failure')
+        return {'outcome': 'success'}
+
+    f.projector.complete_content.side_effect = complete
+    head = asyncio.create_task(f.run('head'))
+    for _ in range(500):
+        claim = f.runner.sibling_claims.get((1, f.binding))
+        if claim is not None and claim.ready.is_set():
+            break
+        await asyncio.sleep(0.01)
+    else:
+        raise AssertionError('claimant never published its proof')
+    return head, release
+
+
+@pytest.mark.asyncio
+async def test_ready_sibling_coalesces_on_the_claimants_live_privacy_proof(ready_followup, monkeypatch):
+    f, _authority = ready_followup
+    monkeypatch.setenv(SKIP, 'true')
+    store = f.projector.store
+    before = _skips()
+    head, release = await _claimant_holding_completion(f)
+    assert f.runner.sibling_claims[(1, f.binding)].proof is not None
+
+    assert await f.run('later') == 'coalesced'
+    assert store.check.call_count == 1  # only the claimant paid the session check
+    assert _skips() == before + 1
+
+    release.set()
+    assert await head == 'completed'
+    assert not f.runner.sibling_claims
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'case', ['uncovered_input', 'uncovered_output', 'privacy_changed', 'switch_off', 'page_cleared']
+)
+async def test_sibling_takes_its_own_privacy_check_unless_the_proof_covers_it(ready_followup, monkeypatch, case):
+    """Panel F1: a sibling-only privacy change must never be skipped."""
+    f, authority = ready_followup
+    monkeypatch.setenv(SKIP, 'false' if case == 'switch_off' else 'true')
+    store = f.projector.store
+    before = _skips()
+    if case == 'switch_off':
+        # Concurrent siblings with the switch off: C1 refuses an in-flight probe,
+        # so the sibling pays its own check (today's behaviour).
+        import threading
+
+        release = threading.Event()
+        f.projector.complete_content.side_effect = lambda *_a, **_k: release.wait(10) and {'outcome': 'success'}
+        head = asyncio.create_task(f.run('head'))
+        for _ in range(500):
+            if (1, f.binding) in f.runner.completion_attempts:
+                break
+            await asyncio.sleep(0.01)
+        await f.run('later')
+        release.set()
+        await head
+        assert store.check.call_count == 2
+        assert _skips() == before and not f.runner.sibling_claims
+        return
+    head, release = await _claimant_holding_completion(f)
+    if case == 'uncovered_input':
+        store.client.rows[store.ref('jobs', 'later').path]['capture_at'] = 1001
+        store.client.rows[store.ref('results', 'later').path]['capture_at'] = 1001
+    elif case == 'uncovered_output':
+        store.client.rows[store.ref('jobs', 'later').path]['conversation_ids'] = ['unverified-output']
+        store.client.rows[store.ref('results', 'later').path]['projection']['conversation_id'] = 'unverified-output'
+    elif case == 'privacy_changed':
+        store.client.rows[authority.path]['memo_token'] = '2' * 32
+        store.client.collection('account_deletions').document(f.binding.owner_id).create({'wipe_status': 'pending'})
+    elif case == 'page_cleared':
+        f.runner.forget_page('later')
+        release.set()  # this run reaches its own completion attempt; don't make it wait
+
+    result = await f.run('later')
+    release.set()
+    await head
+    assert _skips() == before
+    assert store.check.call_count == 2  # the sibling paid its own session and privacy check
+    if case == 'privacy_changed':
+        assert result == 'blocked'
+
+
+@pytest.mark.asyncio
+async def test_sibling_skipped_behind_a_failed_claimant_is_requeued(ready_followup, monkeypatch):
+    f, _authority = ready_followup
+    monkeypatch.setenv(SKIP, 'true')
+    before = _requeues()
+    head, release = await _claimant_holding_completion(f, fail=True)
+    assert await f.run('later') == 'coalesced'
+    release.set()
+    assert await head == 'retry'
+    # The claimant's attempt failed (key discarded): the skipped sibling runs again.
+    assert f.runner.pending[0] == 'later'
+    assert 'later' in f.runner.prioritized
+    assert _requeues() == before + 1
+    assert not f.runner.sibling_claims
+
+
+@pytest.mark.asyncio
+async def test_still_running_skipped_sibling_is_requeued_when_it_finishes(followup):
+    f = followup
+    claim = projection_followup.SiblingClaim(waiting=['synthetic-sibling'])
+    f.runner.tasks['synthetic-sibling'] = object()
+    f.runner.sibling_claims[(1, f.binding)] = claim
+    before = _requeues()
+
+    f.runner.release_sibling_claim((1, f.binding))
+    assert claim.ready.is_set()
+    assert 'synthetic-sibling' not in f.runner.pending
+    assert _requeues() == before
+
+    f.runner.launch = lambda: None
+    f.runner.finished('synthetic-sibling', SimpleNamespace(cancelled=lambda: False))
+    assert f.runner.pending[0] == 'synthetic-sibling'
+    assert _requeues() == before + 1
+
+
+def test_released_claim_after_a_completion_attempt_requeues_nothing(followup):
+    f = followup
+    f.runner.completion_attempts.add((1, f.binding))
+    f.runner.sibling_claims[(1, f.binding)] = projection_followup.SiblingClaim(waiting=['x'], attempted=True)
+    before = _requeues()
+    f.runner.release_sibling_claim((1, f.binding))
+    assert not f.runner.pending and _requeues() == before
+
+
+@pytest.mark.parametrize(
+    'hints',
+    [
+        None,
+        ({'policy_parts': {}}, {'projection': {'state': 'ready'}}, 'binding'),
+        (
+            {'policy_parts': {'projection': ProjectionPolicy(async_projection=False).to_dict()}},
+            {'projection': {'state': 'ready'}},
+            'b',
+        ),
+        (
+            {'policy_parts': {'projection': ProjectionPolicy(async_projection=True).to_dict()}},
+            {'projection': {'state': 'ready'}, 'projection_parts': {'0': {'state': 'persisted'}}},
+            'b',
+        ),
+        (
+            {'policy_parts': {'projection': ProjectionPolicy(async_projection=True).to_dict()}},
+            {'projection': {'state': 'ready'}},
+            ['unhashable'],
+        ),
+    ],
+)
+def test_ready_sibling_key_refuses_anything_the_legacy_path_would_not_coalesce(hints):
+    assert projection_followup.ProjectionFollowups.ready_sibling_key(3, hints) is None
+
+
+def test_ready_sibling_key_matches_the_legacy_coalesce_key():
+    hints = (
+        {'policy_parts': {'projection': ProjectionPolicy(async_projection=True).to_dict()}},
+        {'projection': {'state': 'ready'}, 'projection_parts': {'0': {'state': 'ready'}}},
+        'b',
+    )
+    assert projection_followup.ProjectionFollowups.ready_sibling_key(3, hints) == (3, 'b')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', ['claimant_refused_before_proof', 'proof_wait_timeout'])
+async def test_sibling_without_a_published_proof_pays_its_own_privacy_check(ready_followup, monkeypatch, case):
+    """Confirmation panel F1: the no-proof and timeout branches never coalesce unverified."""
+    f, _authority = ready_followup
+    monkeypatch.setenv(SKIP, 'true')
+    store = f.projector.store
+    claim = projection_followup.SiblingClaim()
+    if case == 'claimant_refused_before_proof':
+        claim.ready.set()  # claimant ended without publishing a proof
+    else:
+        monkeypatch.setattr(projection_followup, 'CLAIM_PROOF_WAIT_SECONDS', 0.05)
+    f.runner.sibling_claims[(1, f.binding)] = claim
+    store.client.collection('account_deletions').document(f.binding.owner_id).create({'wipe_status': 'pending'})
+    before = _skips()
+
+    assert await f.run('later') == 'blocked'
+    assert store.check.call_count == 1  # the sibling's own session and privacy check
+    assert _skips() == before
+    assert not claim.waiting
+
+
+def test_release_requeues_unless_the_claimant_itself_attempted_completion(followup):
+    """Confirmation panel F2: a foreign in-flight attempt must not suppress the re-queue."""
+    f = followup
+    f.runner.completion_attempts.add((1, f.binding))
+    claim = projection_followup.SiblingClaim(waiting=['x'])
+    f.runner.sibling_claims[(1, f.binding)] = claim
+    before = _requeues()
+    f.runner.release_sibling_claim((1, f.binding))
+    assert f.runner.pending[0] == 'x' and _requeues() == before + 1
+
+
+@pytest.mark.asyncio
+async def test_failed_claimant_does_not_duplicate_a_queued_targeted_recovery(followup, monkeypatch):
+    """lead2 custody review: a re-queue must not race a targeted wake into two tasks."""
+    f = followup
+    runner = f.runner
+    monkeypatch.setattr(projection_followup, 'MAX_FOLLOWUPS', 1)
+    started = []
+
+    class Task:
+        def __init__(self, segment):
+            self.segment, self.callbacks = segment, []
+
+        def add_done_callback(self, cb):
+            self.callbacks.append(cb)
+
+    def start(coro, name=None):
+        coro.close()
+        task = Task(started[-1] if started else None)
+        return task
+
+    def run(segment, *, source):
+        assert source == 'targeted'
+        started.append(segment)
+
+        async def noop():
+            return None
+
+        return noop()
+
+    monkeypatch.setattr(projection_followup, 'start_background_task', start)
+    monkeypatch.setattr(runner, 'run', run)
+    runner.tasks['busy'] = object()  # the only slot is taken
+    await runner.schedule(['later'], discover=False)
+    assert list(runner.targeted_pending) == ['later'] and not started
+
+    # The claimant fails before its completion attempt; the sibling already skipped.
+    runner.sibling_claims[(1, f.binding)] = projection_followup.SiblingClaim(waiting=['later'])
+    runner.release_sibling_claim((1, f.binding))
+    assert 'later' not in runner.pending
+
+    runner.tasks.pop('busy')
+    monkeypatch.setattr(projection_followup, 'MAX_FOLLOWUPS', 4)
+    runner.launch()
+    assert started == ['later']
+    assert list(runner.tasks) == ['later'] and not runner.pending and not runner.targeted_pending
+
+
+def test_ordinary_launch_never_overwrites_a_running_segment(followup, monkeypatch):
+    f = followup
+    runner = f.runner
+    monkeypatch.setattr(projection_followup, 'MAX_FOLLOWUPS', 4)
+    owner = object()
+    runner.tasks['later'] = owner
+    runner.pending.append('later')
+    runner.prioritized.add('later')
+    monkeypatch.setattr(projection_followup, 'start_background_task', lambda *a, **k: pytest.fail('duplicate launch'))
+    runner.launch()
+    assert runner.tasks['later'] is owner and not runner.pending and 'later' not in runner.prioritized
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', ['released_after_attempt', 'released_without_attempt', 'page_cleared_during_check'])
+async def test_claim_state_changes_during_the_proof_check(ready_followup, monkeypatch, case):
+    """Exact-head panel F1: pin the non-live coalesce branch and the post-await page re-checks."""
+    f, _authority = ready_followup
+    monkeypatch.setenv(SKIP, 'true')
+    key = (1, f.binding)
+    head, release = await _claimant_holding_completion(f)
+    original = f.runner.read_persisted
+
+    def read_persisted(segment, *, prior=None, hints=None):
+        result = original(segment, prior=prior, hints=hints)
+        if segment == 'later' and prior:
+            if case == 'released_after_attempt':
+                f.runner.sibling_claims.pop(key)  # claimant released; its attempt stays registered
+            elif case == 'released_without_attempt':
+                f.runner.sibling_claims.pop(key)
+                f.runner.completion_attempts.discard(key)
+            else:
+                f.runner.pages.pop('later')
+            if case != 'released_after_attempt':
+                release.set()  # this sibling reaches its own completion; don't make it wait
+        return result
+
+    monkeypatch.setattr(f.runner, 'read_persisted', read_persisted)
+    before = _skips()
+    result = await f.run('later')
+    release.set()
+    await head
+    if case == 'released_after_attempt':
+        assert result == 'coalesced' and _skips() == before + 1
+    else:
+        assert _skips() == before
+
+
+def test_cancelled_task_does_not_count_a_dropped_requeue(followup):
+    """Exact-head panel F2: shutdown drops the queue, so it must not count a requeue."""
+    f = followup
+    f.runner.sibling_requeue.add('x')
+    before = _requeues()
+    f.runner.finished('x', SimpleNamespace(cancelled=lambda: True))
+    assert _requeues() == before and not f.runner.pending and f.runner.closed

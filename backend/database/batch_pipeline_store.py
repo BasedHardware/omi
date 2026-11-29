@@ -14,7 +14,7 @@ import time
 from typing import Any, Callable, Protocol, TypeVar
 
 from google.cloud import firestore
-from google.api_core.exceptions import AlreadyExists, FailedPrecondition, Aborted, InvalidArgument
+from google.api_core.exceptions import AlreadyExists, FailedPrecondition, Aborted
 
 from config.firestore_read_levers import lever_enabled
 from config import batch_pipeline_packing as batch_packing
@@ -27,8 +27,6 @@ from config.batch_pipeline_protected_share import (
 from config.batch_pipeline import (
     contention_retry_enabled,
     control_candidate_fanout,
-    held_poll_skip_enabled,
-    MERGE_POLL_TERMINAL_STATES,
 )
 from database.batch_pipeline_projection_finish import (
     PROJECTION_FINISH_DUE_FIELD,
@@ -42,10 +40,15 @@ from database.firestore_read_origin import read_origin
 from database._client import get_data_plane_firestore_client
 from database import record_recovery_gate
 from database.batch_pipeline_privacy import assert_batch_write_allowed
+from database import batch_privacy_write_audit as write_audit
+from database.batch_privacy_write_authority import authorize_buffered_writes, check_cached_write
 from database.batch_pipeline_transaction_attempt import note_direct_reads as _note_direct_reads, prepare_transaction
-from config.firestore_read_levers import lever_enabled
 from database.batch_pipeline_recovery import defer_privacy_blocked_record, quarantine_fenced
-from database.firestore_transaction_retry import FirestoreContentionExhausted, run_with_transaction_contention_retry
+from database.firestore_transaction_retry import (
+    FirestoreContentionExhausted,
+    run_with_transaction_contention_retry,
+    transaction_with_safe_rollback,
+)
 from database.batch_pipeline_transaction_labels import (
     current_operation,
     pull_operation as pull_operation,
@@ -141,6 +144,7 @@ class FirestoreTransaction:
         # Reads that go through the raw transaction instead of the cache (queries, privacy state):
         # their kind only, so contention logs can name them.
         self.direct_reads: set[str] = set()
+        self.tokenless_hits: list[write_audit.Hit] = []
         # (control key, priority) activated from a non-transactional frontier hint; the store
         # re-seeds each one after this transaction commits (reseed_hinted_activation).
         self.hinted_activations: set[tuple[str, int]] = set()
@@ -172,7 +176,8 @@ class FirestoreTransaction:
         if address not in self.cache:
             options = {}
             if self.read_budget is not None:
-                options = dict(timeout=self.read_budget.timeout(10), retry=None)
+                deadline = getattr(self.read_budget, 'point', self.read_budget.timeout)
+                options = dict(timeout=deadline(10), retry=None)
             snapshot = self._ref(table, key).get(transaction=self.transaction, **options)
             self.exists[address] = snapshot.exists
             self.cache[address] = (snapshot.to_dict() or {}) if snapshot.exists else {}
@@ -248,17 +253,49 @@ class FirestoreTransaction:
         return service_frontier(self.client, self.namespace, priority, transaction=self.transaction)
 
     def check_privacy(self, uid: str, conversation_ids=(), expected_generation: int | None = None) -> int:
-        options = {}
-        if self.read_budget is not None:
-            options['read_budget'] = self.read_budget
+        return self._check_privacy(uid, conversation_ids, expected_generation)
+
+    def _probe_write_privacy(self, uid: str, conversation_ids=(), expected_generation: int | None = None) -> int:
+        self.direct_reads.add('privacy')
+        return self._check_privacy(uid, conversation_ids, expected_generation, site='probe')
+
+    def _check_privacy(self, uid, conversation_ids, expected_generation, *, site=None):
+        ids = tuple(conversation_ids)
+        generation = check_cached_write(
+            self.client,
+            self.transaction,
+            uid,
+            conversation_ids=ids,
+            expected_generation=expected_generation,
+            read_budget=self.read_budget,
+            site=site,
+            on_hit=self._note_tokenless_hit,
+        )
+        if generation is not None:
+            return generation
+        return self._check_certified_privacy(uid, ids, expected_generation)
+
+    def _check_certified_privacy(self, uid, ids, expected_generation):
         return assert_batch_write_allowed(
             self.client,
             self.transaction,
             uid,
-            conversation_ids=conversation_ids,
+            conversation_ids=ids,
             expected_generation=expected_generation,
-            **options,
+            shared_owner_cache=True,
+            **({'read_budget': self.read_budget} if self.read_budget is not None else {}),
         )
+
+    def _note_tokenless_hit(self, uid, ids, site, decision):
+        self.tokenless_hits.append(write_audit.Hit(uid, ids, site, decision))
+
+    def _recertify_expired_leases(self):
+        # A previous hit may expire while a later job's authority is being read.
+        # Recheck before enlisting writes; each expired lease falls back once.
+        while expired := [hit for hit in self.tokenless_hits if hit.site == 'lease' and not hit.decision.fresh()]:
+            for hit in expired:
+                self._check_certified_privacy(hit.uid, hit.ids, hit.decision.generation)
+                self.tokenless_hits.remove(hit)
 
     def flush(self):
         # Conversation patches set record_lane_owner, a batch-privacy authority
@@ -266,29 +303,8 @@ class FirestoreTransaction:
         fence_tokens = len({key.split('/', 1)[0] for table, key in self.patches if table == 'conversations'})
         if len(self.writes) + len(self.patches) + len(self.external) + fence_tokens > 450:
             raise RuntimeError('batch transaction write budget exceeded')
-        guarded = set()
-        for (table, key), value in self.writes.items():
-            if table not in {'jobs', 'results', 'coalesce_groups', 'coalesce_sources', 'coalesce_heads'}:
-                continue
-            job = self.get('jobs', key) if table == 'results' else value
-            identity = (
-                job['owner_id'],
-                job.get('conversation_id'),
-                job.get('capture_source_conversation_id'),
-                job.get('privacy_generation'),
-            )
-            if identity in guarded:
-                continue
-            guarded.add(identity)
-            generation = self.check_privacy(
-                job['owner_id'],
-                conversation_ids=tuple(
-                    value for value in (job.get('conversation_id'), job.get('capture_source_conversation_id')) if value
-                ),
-                expected_generation=job.get('privacy_generation'),
-            )
-            if table == 'jobs' and value.get('privacy_generation') is None:
-                value['privacy_generation'] = generation
+        authorize_buffered_writes(self)
+        self._recertify_expired_leases()
         for (table, key), value in self.writes.items():
             self.transaction.set(self._ref(table, key), value)
         for (table, key), fields in self.patches.items():
@@ -376,6 +392,8 @@ class FirestoreStore:
             result = self._run_committed(client, commit, last_view)
         else:
             result = self._run_committed(client, commit, last_view, before_attempt=before_attempt)
+        for hit in last_view[0].tokenless_hits if last_view else ():
+            write_audit.submit(client, hit)
         for key, priority in sorted(last_view[0].hinted_activations) if last_view else ():
             try:
                 reseed_hinted_activation(client, self.namespace, key, priority)
@@ -388,15 +406,21 @@ class FirestoreStore:
         return result
 
     def _run_committed(self, client, commit, last_view, *, before_attempt=None):
+        from database.firestore_document_probe import observe_transaction_attempt
+
+        def _observed_commit(transaction):
+            with observe_transaction_attempt():
+                return commit(transaction)
+
         if not contention_retry_enabled():
-            return commit(prepare_transaction(client, before_attempt))
+            return _observed_commit(transaction_with_safe_rollback(prepare_transaction(client, before_attempt)))
         # The outer budget owns fresh transaction IDs and all retries. The
         # SDK's same-ID commit loop would multiply the contention window.
         operation = current_operation()
         try:
             return run_with_transaction_contention_retry(
                 lambda: prepare_transaction(client, before_attempt, max_attempts=1),
-                commit,
+                _observed_commit,
                 operation_name=operation,
             )
         except FirestoreContentionExhausted as error:
@@ -533,8 +557,8 @@ class FirestoreStore:
     def projection_followup_backfill_complete(self) -> bool:
         return followup_backfill_complete(self.client, self.namespace)
 
-    def projection_pending(self, limit: int = 100) -> list[str]:
-        return projection_pending(self.client, self.namespace, limit)
+    def projection_pending(self, limit: int = 100, *, snapshots: dict | None = None) -> list[str]:
+        return projection_pending(self.client, self.namespace, limit, snapshots=snapshots)
 
     def projection_page(
         self,
@@ -545,6 +569,7 @@ class FirestoreStore:
         due_before: float | None = None,
         exclude_async: bool = False,
         followup_due_before: float | None = None,
+        snapshots: dict | None = None,
     ) -> tuple[list[str], Any]:
         page = projection_page(
             self.client,
@@ -555,6 +580,7 @@ class FirestoreStore:
             due_before=due_before,
             exclude_async=exclude_async,
             followup_due_before=followup_due_before,
+            snapshots=snapshots,
         )
         return page[0], page[1]
 
@@ -568,8 +594,8 @@ class FirestoreStore:
         return projection_successor(self.client, self.namespace, owner_key, previous)
 
 
-def projection_pending(client: Any, namespace: str, limit: int = 100) -> list[str]:
-    return projection_page(client, namespace, limit)[0]
+def projection_pending(client: Any, namespace: str, limit: int = 100, *, snapshots: dict | None = None) -> list[str]:
+    return projection_page(client, namespace, limit, snapshots=snapshots)[0]
 
 
 def projection_page(
@@ -583,11 +609,13 @@ def projection_page(
     exclude_async: bool = False,
     followup_due_before: float | None = None,
     include_outbox: bool = False,
+    snapshots: dict | None = None,
 ):
     """Stable keyset page; the cursor survives removal of its source row.
 
     __name__ breaks committed_at ties (including siblings committed together).
     Cursor values are discovery hints, never authorization or ordering fences.
+    When supplied, ``snapshots`` receives the result documents already read for this page.
     ``states`` narrows the same ``in`` filter to a subset of the drain states.
     A seed cursor ``(committed_at, '')`` starts at that time, before every key
     (the follow-up desync offset); keys are never empty.
@@ -596,7 +624,7 @@ def projection_page(
     after that clock's separately admitted writer/backfill rollout. It cannot
     be combined with ``due_before`` on a shared cursor.
 
-    ``due_before`` adds the dark finish-backoff range filter: only rows whose
+    ``due_before`` adds a finish-clock range filter: only rows whose
     ``projection_finish_due_at`` has passed. That field leads the ordering
     because Firestore serves a range filter on the first ordered field only, so
     the cursor becomes ``(due_at, committed_at, key)`` and a seed
@@ -652,6 +680,8 @@ def projection_page(
     else:
         cursor = None
     ids = [doc.id for doc in docs]
+    if snapshots is not None:
+        snapshots.update((doc.id, doc) for doc in docs)
     if include_outbox:
         # Keep the raw page and cursor for telemetry, pagination and budgets.
         return ids, cursor, {doc.id for doc in docs if outbox.covered(doc.id, doc.to_dict())}
@@ -689,31 +719,18 @@ def projection_successor(client: Any, namespace: str, owner_key: str, previous: 
     return docs[0].id if len(docs) == 1 else None
 
 
-def first_pending(
-    client: Any, namespace: str, owner_key: str, *, transaction: Any = None, skip_terminal: bool = True
-) -> dict | None:
-    docs = pending_page(client, namespace, owner_key, 1, transaction=transaction, skip_terminal=skip_terminal)
+def first_pending(client: Any, namespace: str, owner_key: str, *, transaction: Any = None) -> dict | None:
+    docs = pending_page(client, namespace, owner_key, 1, transaction=transaction)
     return docs[0] if docs else None
 
 
-def pending_page(
-    client: Any, namespace: str, owner_key: str, limit: int, *, transaction: Any = None, skip_terminal: bool = True
-) -> list[dict]:
+def pending_page(client: Any, namespace: str, owner_key: str, limit: int, *, transaction: Any = None) -> list[dict]:
     """The owner's earliest-captured pending rows, at most ``limit`` (capped at 160)."""
     limit = max(1, min(limit, 160))
     query = (
         client.collection(f'{namespace}_jobs').where('owner_key', '==', owner_key).where('merge_pending', '==', True)
     )
-    base = query
-    skip = skip_terminal and held_poll_skip_enabled()
-    if skip:
-        query = query.where('state', 'not-in', list(MERGE_POLL_TERMINAL_STATES))
-    try:
-        docs = list(query.order_by('capture_at').order_by('segment_id').limit(limit).stream(transaction=transaction))
-    except (FailedPrecondition, InvalidArgument):
-        if not skip:
-            raise
-        docs = list(base.order_by('capture_at').order_by('segment_id').limit(limit).stream(transaction=transaction))
+    docs = query.order_by('capture_at').order_by('segment_id').limit(limit).stream(transaction=transaction)
     return [doc.to_dict() for doc in docs]
 
 
@@ -810,7 +827,7 @@ def held_merge_owners(
     marks = query.limit(max(1, min(limit, 100))).stream()
     owners = []
     for mark in marks:
-        job = first_pending(client, namespace, mark.id, skip_terminal=False)
+        job = first_pending(client, namespace, mark.id)
         owners.append((mark.id, job.get('owner_id') if job else None))
     return owners
 
@@ -844,22 +861,10 @@ def fresh_pending(client: Any, namespace: str, owner_key: str, limit: int) -> li
         .where('merge_pending', '==', True)
         .where('fresh_capture', '==', True)
     )
-    base = query
-    skip = held_poll_skip_enabled()
-    if skip:
-        query = query.where('state', 'not-in', list(MERGE_POLL_TERMINAL_STATES))
-    try:
-        return [
-            doc.to_dict()
-            for doc in query.order_by('capture_at').order_by('segment_id').limit(max(1, min(limit, 32))).stream()
-        ]
-    except (FailedPrecondition, InvalidArgument):
-        if not skip:
-            raise
-        return [
-            doc.to_dict()
-            for doc in base.order_by('capture_at').order_by('segment_id').limit(max(1, min(limit, 32))).stream()
-        ]
+    return [
+        doc.to_dict()
+        for doc in query.order_by('capture_at').order_by('segment_id').limit(max(1, min(limit, 32))).stream()
+    ]
 
 
 # A single indexed capture_at range plus LIMIT bounds discovery independently

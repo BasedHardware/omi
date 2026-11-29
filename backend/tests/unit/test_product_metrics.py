@@ -351,3 +351,22 @@ def test_zero_init_covers_event_by_client_kind_not_app_build():
         for threshold in metrics.USER_DAILY_THRESHOLDS
     }
     assert expected_over <= over_children
+
+
+def test_release_build_band_floors_cap_and_unknowns(monkeypatch):
+    """SCA-4753: exact recent builds by floor, capped per process; never a stale allowlist."""
+    monkeypatch.setattr(metrics, '_release_builds', set())
+    floors = {'ios': 1620, 'android': 1500}
+
+    def band(headers, platform='ios'):
+        return metrics.release_build_band(headers, platform, floors=floors, max_exact=2)
+
+    assert band({'x-app-build': '1637'}) == '1637'
+    assert band({'x-app-version': '1.0.573+1500'}, 'android') == '1500'
+    assert band({'x-app-build': '1650'}) == 'other'
+    assert band({'x-app-build': '1637'}) == '1637'
+    assert band({'x-app-build': '1597'}) == 'older'
+    assert band({'x-app-version': '1.0.573'}, 'android') == 'unknown'
+    assert band({'x-app-build': '1637'}, 'macos') == 'unknown'
+    assert band({'x-app-build': 'x' * 500}) == 'unknown'
+    assert band(None) == 'unknown'

@@ -57,11 +57,8 @@ def harness(monkeypatch):
     row = {'id': 'n', 'status': 'completed', 'source': 'omi', 'discarded': False, **_BOUND}
     monkeypatch.setenv('BATCH_PIPELINE_LIVE_ADMISSION_ENABLED', 'false')
     # The live-episode hook runs after fanout completion; its own tests cover it.
-    monkeypatch.setenv('EPISODES_ENABLED', 'off')
     monkeypatch.setenv('CALLS_RECAP_MODE', 'off')
     # This row has no live episode; retain the enabled notes-scheduling prelude.
-    monkeypatch.delenv('HOME_LIVE_MEMBER_NOTES_DEFERRED_ENABLED', raising=False)
-    monkeypatch.setattr(finalizer.member_notes, 'waits', lambda *args: False)
 
     async def fake_run_blocking(_executor, function, *args, **kwargs):
         if function is finalizer.conversations_db.get_conversation:
@@ -71,8 +68,6 @@ def harness(monkeypatch):
             # Exercise the real default-off gate; it must not claim a route or touch Firestore.
             return function(*args, **kwargs)
         if function is finalizer.apply_call_metadata:
-            return function(*args, **kwargs)
-        if function is finalizer.member_notes.waits:
             return function(*args, **kwargs)
         calls.append(function)
         if function is finalizer.finalization_jobs_db.get_finalization_job:
@@ -194,7 +189,7 @@ async def test_completed_minimum_reaches_processing_under_its_existing_job(harne
     processed = []
 
     async def run(executor, function, *args, **kwargs):
-        if function is finalizer.process_with_episode_budget:
+        if function is finalizer.process_conversation:
             processed.append(args)
             # A failed summary must fail this delivery before terminal fanout,
             # retaining the existing durable job's retry rather than skipping it.
@@ -205,7 +200,6 @@ async def test_completed_minimum_reaches_processing_under_its_existing_job(harne
     with pytest.raises(finalizer.ConversationFinalizationError):
         await _finalize()
     assert len(processed) == 1
-    assert processed[0][0] is finalizer.process_conversation
     assert finalizer.lifecycle_service.complete_finalization_fanout not in calls
 
 
@@ -412,72 +406,27 @@ def test_resumed_ok_line_carries_the_job_hash_only(monkeypatch, caplog):
 
 
 @pytest.mark.asyncio
-async def test_donor_live_notes_wait_reaches_finalizer_without_retry_budget(harness, monkeypatch):
+async def test_donor_foreign_survivor_defers_without_retry_budget(harness, resumes, monkeypatch):
     from unittest.mock import Mock
-    from utils.episodes import member_notes
+
+    from utils.sync import processing_hold
 
     calls, row = harness
     row.update(_DONOR)
-    wait = member_notes.LiveMemberNotesDeferred('live_episode_notes', 123)
-    monkeypatch.setattr(smart_merge.conversations_db, 'get_conversation', lambda *a, **kw: row)
-    monkeypatch.setattr(smart_merge, '_cleanup_donor', Mock())
-    monkeypatch.setattr(smart_merge, '_cleanup_flattened_ancestors', Mock())
-    monkeypatch.setattr(smart_merge, 'refresh_survivor', Mock(side_effect=wait))
-
-    async def merge(*a, **kw):
-        smart_merge.finish_absorb('u', 'n', owner='job', resumed=True)
-
-    monkeypatch.setattr(finalizer, 'smart_merge_step', merge)
-    retry = Mock()
+    resumes['error'] = processing_hold.finalization_owner_deferral(target_id='p')
+    retry = Mock(return_value=True)
     monkeypatch.setattr(finalizer.finalization_jobs_db, 'mark_finalization_retryable', retry)
-    yielded = []
-
-    async def yield_wait(*args):
-        yielded.append(args)
-        return finalizer.ConversationFinalizationDisposition.completed
-
-    monkeypatch.setattr(finalizer, '_yield_live_member_notes', yield_wait)
-    await _finalize()
-    assert yielded == [('job', 1, 1)]
-    retry.assert_not_called()
-    assert finalizer.lifecycle_service.claim_finalization_fanout not in calls
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('late', [False, True])
-@pytest.mark.parametrize('registered', [False, True])
-async def test_preview_batch_registration_precedes_every_live_notes_wait(harness, monkeypatch, late, registered):
-    from unittest.mock import Mock
-    from utils.episodes import member_notes
-
-    calls, row = harness
-    row.update(record_lane_owner='batch_live_v1', transcript_segments=[{'text': 'Preview'}])
-    monkeypatch.setattr(finalizer.member_notes, 'waits', lambda *a: not late)
-    events = []
     original = finalizer.run_blocking
 
     async def run(executor, function, *args, **kwargs):
-        if late and function is finalizer.process_with_episode_budget:
-            raise member_notes.LiveMemberNotesDeferred('live_episode_notes', 123)
-        if function is finalizer.register_recording:
-            events.append('register')
-            return registered
+        if function is retry:
+            return function(*args, **kwargs)
         return await original(executor, function, *args, **kwargs)
 
-    async def yield_wait(*a):
-        events.append('yield')
-        return finalizer.ConversationFinalizationDisposition.deferred
-
     monkeypatch.setattr(finalizer, 'run_blocking', run)
-    monkeypatch.setattr(finalizer, 'finalization_pending', lambda *a: late)
-    monkeypatch.setattr(finalizer, '_yield_live_member_notes', yield_wait)
-    notes = Mock()
-    monkeypatch.setattr(finalizer, 'process_conversation', notes)
-    if registered:
-        assert await _finalize() is finalizer.ConversationFinalizationDisposition.deferred
-        assert events == ['register', 'yield']
-    else:
-        with pytest.raises(finalizer.ConversationFinalizationError, match='record_registration_refused'):
-            await _finalize()
-        assert events == ['register']
-    notes.assert_not_called()
+
+    assert await _finalize() is finalizer.ConversationFinalizationDisposition.deferred
+    retry.assert_called_once_with(
+        'job', 1, 1, 'finalization_owned_elsewhere', count_attempt=False, ownership_target_id='p'
+    )
+    assert finalizer.lifecycle_service.claim_finalization_fanout not in calls

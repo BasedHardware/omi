@@ -1389,6 +1389,14 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
 
     for name in ('privacy_negative_lookup_total', 'omi_batch_projection_native_audio_prefetch_total'):
         assert kept(name), name
+    for name in (
+        'omi_record_wal_handoff_sample_attempts_total',
+        'omi_record_wal_handoff_sample_io_total',
+        'omi_pipeline_record_wait_answers_total',
+        'omi_pipeline_record_wait_memo_hits_total',
+    ):
+        assert kept(name), name
+    assert not kept('omi_pipeline_record_wait_unreviewed_total')
     assert not kept('omi_batch_projection_native_audio_prefetch_unreviewed_total')
     # Pre-unit holds and strict election must survive every later drop rule.
     for name in (
@@ -1467,6 +1475,7 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
         'omi_summary_debt_oldest_age_seconds',
         'omi_summary_debt_sample_timestamp_seconds',
         'omi_live_session_transcript_outcome_total',
+        'omi_sync_future_capture_recovery_total',
         'omi_firestore_documents_per_operation_bucket',
         # Cost lever G1: Parakeet pool request time by caller.
         'omi_parakeet_request_seconds_bucket',
@@ -1480,6 +1489,7 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
         # Firestore writes: billed writes by collection, caller and origin (write probe).
         'omi_firestore_billed_writes_total',
         'omi_firestore_billed_writes_by_caller_total',
+        'omi_firestore_billed_writes_by_origin_total',
         'omi_firestore_write_caller_label_overflow_total',
         'omi_firestore_ambiguous_commit_writes_total',
         'omi_firestore_noop_writes_by_caller_total',
@@ -1509,8 +1519,8 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
         'conversation_llm_input_dedupe_misses_total',
         'conversation_llm_input_dedupe_checkpoint_errors_total',
         # Enrichment LLM cost/usage (SCA-2067, 2026-11-13): the SCA-1960 guardrail
-        # regression readout — attributable calls, shaped input tokens, notes-agent
-        # cost and episode-moment cost. Estimates, not billed dollars.
+        # regression readout — attributable calls, shaped input tokens and notes-agent
+        # cost. Estimates, not billed dollars.
         'omi_conversation_llm_calls_total',
         'omi_shaped_agent_input_tokens_total',
         'omi_notes_agent_runs_total',
@@ -1519,9 +1529,6 @@ def test_sync_scrape_retains_exporter_and_direct_sentinel_consumers():
         'omi_notes_agent_estimated_cost_usd_sum',
         'omi_notes_agent_tokens_total',
         'omi_notes_agent_transport_skips_total',
-        'omi_episode_moment_cost_usd_total',
-        'omi_episode_moment_tokens_total',
-        'omi_episode_moment_updates_total',
     ):
         assert kept(name), name
     for component in ('sync', 'summary_delivery', 'storage'):

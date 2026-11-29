@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Offline fixtures for the backend unit suite's pull-request scope decision."""
+
+import importlib.util
+import os
+import re
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from subprocess import CompletedProcess
+
+HERE = Path(__file__).resolve().parent
+WORKFLOW = HERE.parents[1] / "workflows" / "backend-unit-tests.yml"
+SPEC = importlib.util.spec_from_file_location("backend_unit_scope", HERE / "backend_unit_scope.py")
+scope = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(scope)
+TEXT = WORKFLOW.read_text(encoding="utf-8")
+
+
+def gh(files, code=0):
+    return lambda argv, **kwargs: CompletedProcess(argv, code, "\n".join(files) + ("\n" if files else ""), "boom")
+
+
+class Scope(unittest.TestCase):
+    def decide(self, files, event="pull_request", text=TEXT, pr="7", code=0):
+        return scope.decide(event, text, "BasedHardware/omi", pr, gh(files, code))
+
+    def test_reads_the_workflows_own_push_paths(self):
+        paths = scope.push_paths(TEXT)
+        self.assertIn("backend/**", paths)
+        self.assertIn(".github/workflows/**", paths)
+        self.assertGreater(len(paths), 30)
+        self.assertNotIn("main", paths)                      # the branches list is not a path
+        self.assertTrue(all(not path.startswith(("'", '"')) for path in paths))
+
+    def test_backend_and_workflow_changes_apply(self):
+        for name in ("backend/routers/sync.py", "backend/tests/unit/test_x.py", "package.json", "firestore.indexes.json",
+                     ".github/workflows/gcp_backend_pusher.yml", ".github/workflows/anything/new.yml",
+                     ".github/actions/ci-tier/resolve.sh", "scripts/pre-push", ".gitignore"):
+            applies, reason = self.decide(["README.md", name])
+            self.assertTrue(applies, name)
+            self.assertIn(name, reason)
+
+    def test_changes_the_suite_does_not_cover_do_not_apply(self):
+        applies, reason = self.decide(["app/lib/pages/home/page.dart", "desktop/macos/Desktop/Sources/A.swift",
+                                       "web/app/src/x.tsx", "docs/readme.md", ".github/scripts/ui-author-approval.cjs",
+                                       "backendish/file.py", "scripts/pre-push.bak", "x/package.json"])
+        self.assertFalse(applies)
+        self.assertIn("none of 8", reason)
+
+    def test_a_rename_out_of_the_suite_still_applies(self):
+        # The files query prints previous_filename too, so the old path arrives as its own line.
+        self.assertTrue(self.decide(["archive/old.py", "backend/utils/old.py"])[0])
+
+    def test_every_other_event_applies(self):
+        for event in ("push", "workflow_dispatch", "workflow_call", "merge_group", ""):
+            self.assertTrue(self.decide(["README.md"], event=event)[0], event)
+
+    def test_any_doubt_applies(self):
+        self.assertTrue(self.decide(["README.md"], code=1)[0])                      # gh failed
+        self.assertTrue(self.decide([])[0])                                         # empty listing
+        self.assertTrue(self.decide(["README.md"] * scope.FILE_LIMIT)[0])           # at the API limit
+        self.assertTrue(self.decide(["README.md"], pr="")[0])                       # no PR number
+        self.assertTrue(self.decide(["README.md"], text="")[0])                     # workflow unreadable
+        self.assertTrue(self.decide(["README.md"], text="on:\n  pull_request:\n")[0])  # no push paths
+
+        def boom(*args, **kwargs):
+            raise OSError("no gh")
+        self.assertTrue(scope.decide("pull_request", TEXT, "o/r", "7", boom)[0])
+
+    def test_glob_translation_matches_github_path_filters(self):
+        match = lambda pattern, name: scope.glob_regex(pattern).fullmatch(name) is not None  # noqa: E731
+        self.assertTrue(match("backend/**", "backend/a/b/c.py"))
+        self.assertFalse(match("backend/**", "backend"))
+        self.assertTrue(match(".github/workflows/gcp_backend*.yml", ".github/workflows/gcp_backend_pusher.yml"))
+        self.assertFalse(match(".github/workflows/gcp_backend*.yml", ".github/workflows/x/gcp_backend_a.yml"))
+        self.assertFalse(match("package.json", "packageXjson"))
+
+    def test_main_writes_the_output_and_never_fails(self):
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "out"
+            env = dict(os.environ, GITHUB_OUTPUT=str(output), EVENT_NAME="push", PATH=os.environ["PATH"])
+            done = subprocess.run(["python3", str(HERE / "backend_unit_scope.py"), "--workflow", str(WORKFLOW)],
+                                  env=env, capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("applies=true\n", output.read_text())
+            output.unlink()
+            env.update(EVENT_NAME="pull_request", REPO="o/r", PR_NUMBER="1", PATH=temp)   # no gh on PATH
+            done = subprocess.run([os.sys.executable, str(HERE / "backend_unit_scope.py"), "--workflow", "/nonexistent"],
+                                  env=env, capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("applies=true\n", output.read_text())
+
+
+class Workflow(unittest.TestCase):
+    """The workflow wiring that makes the check always report and never skip in doubt."""
+
+    def test_every_pull_request_starts_the_workflow(self):
+        block = TEXT[TEXT.index("\n  pull_request:"):TEXT.index("\n  workflow_dispatch:")]
+        self.assertNotIn("paths", block.replace("push paths", ""))
+
+    def test_the_scope_step_may_read_pull_request_files(self):
+        permissions = TEXT[TEXT.index("\npermissions:"):TEXT.index("\nconcurrency:")]
+        self.assertIn("  pull-requests: read\n", permissions)
+
+    def test_scope_output_defaults_to_applies_and_nightly_always_applies(self):
+        self.assertIn("applies: ${{ inputs.nightly_main_sha != '' && 'true' || (steps.scope.outputs.applies || 'true') }}",
+                      TEXT)
+
+    def test_heavy_jobs_run_only_in_scope_and_the_gate_still_requires_them(self):
+        self.assertEqual(len(re.findall(r"^    if: needs\.ci-tier\.outputs\.applies == 'true'", TEXT, re.M)), 2)
+        gate = TEXT[TEXT.index("  backend-unit-suite:"):]
+        self.assertIn("if: ${{ always() && !cancelled() }}", gate)
+        self.assertIn('[ "$TIER_RESULT" = "success" ] && [ "$APPLIES" = "false" ]', gate)
+        self.assertIn('[ "$SHARD_RESULT" != "skipped" ] || [ "$GUARDRAILS_RESULT" != "skipped" ]', gate)
+        # The in-scope path is unchanged: shards must succeed.
+        self.assertIn('if [ "$SHARD_RESULT" != "success" ]; then', gate)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -38,6 +38,7 @@ Native recordings, by marker (the marker is parsed in exactly one place, `BatchR
 | `omibatchlimitless` | Limitless flash drained in batch mode | auto (it may be the only copy) |
 | `omibatchwatch` | Apple Watch recovery copy, one per minute | dropped when the live safety copy already covers it; otherwise auto |
 | `omibatchoverflow` | on-device overflow | admitted by `services/on_device/on_device_overflow_intake.dart` as `onDeviceOnly` custody |
+| pendant ring drain (on-device STT) | drained device audio while the user chose on-device transcription | `persistDeviceChunk(phoneOnly: true)` from `ring_storage_sync.dart`; stamps `onDeviceOnly` and `capturedOnDeviceOnly` |
 
 Overflow discovery runs before native migration retires the legacy owners file, and also in
 `OnDeviceRunner` (foreground and background). This replaces the old dependency on the Home
@@ -55,18 +56,22 @@ provider's scan: keeping that dependency would strand overflow once Home becomes
    delete: `LocalWalSyncImpl.discardRecording` (`wal_discard.dart`) drops the live tail and the
    WALs of that one recording session, never another recording's. A WAL of it that is uploading
    is not interrupted; it is never picked for upload again and is deleted once that upload settles.
-   With PostHog `custody_capture_committed_release` explicitly true, exact server `capture_committed`
-   source-frame receipts replace the live transcript heuristic for Omi audio sessions. Live Custom STT
-   uses HTTP transcript submission instead of frame receipts: only a confirmation carrying the
-   captured session mode may use saved transcript coverage for its stamped phone safety copies.
-   Current preferences never supply this authority. Partial/interrupted, held, on-device and
-   unlinked copies remain recoverable, and the transfer coordinator still honors the upload choice.
-   Unknown/false keeps the heuristic.
-   Receipt ranges are journaled durably per owner even in shadow; comparisons emit
-   `event=refactor_shadow lane=L5 check=custody_release outcome=agree|disagree`. The union must cover
-   the entire WAL in its capture root, mono channel, clock epoch and (when supplied) recording session.
-   Gaps, foreign owners, missing ordinals and in-flight/manual/on-device WALs never release.
-   A release marks server-confirmed synced retention; only the existing retention policy deletes bytes.
+   With PostHog `custody_durable_audio_release` explicitly true, the phone releases an Omi
+   safety WAL into synced retention after writer-proved original and manifest receipts cover
+   every source ordinal and the independent per-frame digest audit matches the local bytes.
+   `audio_custody` supplies independent proof. A `capture_committed` range contributes only
+   where explicitly bound to committed original-audio evidence. Legacy transcript-only
+   receipts remain readable. The socket owner, device capture root, mono channel, clock epoch
+   and supplied recording session must match. A server recording rollover can retain the
+   phone session only through an explicit client-session binding on the writer receipt.
+   Custom STT sockets do not negotiate receipt release. Gaps, conflicts and unknown mappings keep
+   the repair path open. Receipt ranges are journaled durably per owner in shadow and serve.
+   In-flight, manual and on-device WALs are excluded. The WAL index must persist synced
+   retention successfully. Only the existing retention policy deletes bytes. The existing
+   saved-transcript confirmation for a captured Live Custom STT session continues to honor
+   the user's upload choice. Unknown/false keeps the existing confirmation behavior.
+   `WAL Custody Audit` records aggregate per-frame audit agreement, disagreement, unknown
+   proof and persisted receipt releases by build.
 3. **Owner before anything.** A WAL's `ownerUid` is set before it is listed, played, uploaded or
    deleted. Watch copies take the owner from their iPhone receipt. Other native files take the
    signed-in uid at intake, the same as every other producer. Once registered, the ledger
@@ -114,6 +119,21 @@ that immutable input instead of running speech recognition again and changing an
 The outbox remains on failure and clears only with the durable conversation result. Flag:
 `clients_from_segments_chunks`; guard: `unit/on_device_runner_test.dart` restart test.
 
+## Exclusive live conversation cuts
+
+A conversation close uses `finalizeAndSnapshotSession` followed by `stampConversationSnapshot`,
+not a later time-range scan. Admission synchronously seals the current frame buffer and reserves
+eligible WAL object identities before queued disk I/O. Reserved memory rows cannot extend with
+subsequent ingress, and unresolved earlier cuts cannot be claimed by a later conversation. Tokens
+are bound to one ledger, owner and account generation; reconstructed rows or another ledger do
+not inherit their authority. Generic lifecycle/checkpoint finalization remains separate.
+
+A stamp establishes lineage, not transcript coverage. Existing coverage/receipt confirmation and
+retention rules still decide whether a copy leaves Pending. Uncertain Process Now results remain
+unlinked and recoverable. `unit/conversation_wal_snapshot_test.dart` covers queue barriers,
+post-cut ingress, same-second cuts, owner changes and durable source coordinates; the capture
+architecture documents the per-conversation close lifecycle.
+
 ## Server contract used
 
 `POST /v2/sync-local-files` with the existing parameters (`conversation_id`,
@@ -121,10 +141,9 @@ The outbox remains on failure and clears only with the durable conversation resu
 headers). The server binds by `recording_session_id`, otherwise to the conversation closest in
 time, otherwise it creates one. No backend change is needed.
 
-`capture_committed` listen events are consumed by `capture_committed_custody.dart`;
-`CaptureCommittedJournal` records each receipt before applying it. `confirmSessionTranscription`
-compares exact receipts with the old coverage decision in shadow. The opt-in is identity-fenced and
-off unless explicitly true. S1 source frame ordinals already in the ledger are sent by
+The authenticated mono Listen socket opts in to `audio_custody`. Both receipt types enter
+`CaptureCommittedJournal` through the WAL buffer queue. The phone audits each proposed release
+against the local length-prefixed frames before applying synced retention. S1 source frame ordinals already in the ledger are sent by
 `captureEvidenceUploadHeader` on both batch and single safety-WAL uploads; legacy/unpositioned
 WALs omit claims rather than deriving them from wall clock. Batch must apply L1 coverage before
 the legacy coverage trim is deleted (plan C, C11).
@@ -144,8 +163,9 @@ the legacy coverage trim is deleted (plan C, C11).
 
 HTTP 503 `record_capture_pending` asks the app to retain the submitted WALs.
 The upload gate applies the response body's `retry_after_seconds` to that recording,
-using the WAL upload group (conversation, session, batch family, location)
-and bounded backoff with jitter on repeated refusals. WALs without a session
+using the WAL upload group (conversation, session, batch family, location).
+The body can defer that recording for up to 30 minutes. Local backoff and the
+legacy Retry-After header fallback stay bounded to five minutes. WALs without a session
 ID are paced by the submitted file names. The wait survives an app restart for
 the signed-in account. Automatic and single-file
 uploads both respect it. Subsequent sync passes can send the WAL when the
@@ -291,7 +311,10 @@ exception applies only to complete-census, entirely unreferenced audio with both
 clocks older than 67 days (`orphanReclaimAgeSeconds`), under David’s explicit ruling.
 
 The ledger's explicit foreground resume/15-minute recovery pass runs only after
-startup admission finishes; headless workers skip it. The shared read-only
+startup admission finishes; headless workers skip it. While live audio is arriving
+(a frame in the last minute) the pass runs at most every two hours instead, because
+its census walks every Documents file on the UI isolate (`orphanRecoveryDue`); it
+still runs, and the delay only defers adoption, never audio retention. The shared read-only
 inventory census runs outside the capture queue and includes active, retired,
 foreign, main, backup, temporary and quarantined rows, batch journals, native
 owner receipts, legacy jobs/preferences, ring checkpoint/download refs and
@@ -480,3 +503,44 @@ reclaim; deleted bytes cannot be restored. This PR does not create or enable the
 pass result; no filenames, paths, owners or tombstones. Missing events are unknown,
 not zero deletions. Device timing, actual reclaimed space and ramp outcomes require
 physical-device acceptance. Guard: `test/unit/wal_orphan_reclaim_test.dart`.
+
+
+## Drained pendant audio under on-device transcription (SCA-5264)
+
+Ruling David 2026-11-27 (anx `ev-87eac038a79c0e03e470`). With on-device STT selected
+(`SharedPreferencesUtil().onDeviceSttSelected`: custom provider `onDeviceWhisper` only), the ring
+drain runs as it does in cloud mode, and each chunk is persisted phone-only at persist time
+(`onDeviceOnly` plus `capturedOnDeviceOnly`, so `repairLegacyImportedCustody` keeps it), decided by
+`DrainedAudioCustody.phoneOnlyAtPersist`. Automatic upload stays off for every custom provider. A
+later mode switch never rewrites custody.
+
+- The on-device runner transcribes these chunks newest first, while the app is open (above the
+  battery floor) or on a charger. Choosing on-device STT is the consent; the overflow setting and
+  `shouldKeepAudioLocal` are unchanged. Contiguous 60 s chunks from one device (gaps up to 2 min,
+  spans up to 1 h, `groupOnDeviceWork`) are one conversation and one `from-segments` upload. A 429
+  pauses the runner until Retry-After (1 min to 1 h); the audio stays put.
+- Rule 2 (release only on confirmation): after `from-segments` succeeds and the conversation reads
+  back by id, `persistOnDeviceConversation(serverConfirmed: true)` writes the conversation and moves
+  every chunk of the group to `synced` with `syncedAt` in one save, so a crash never strands audio
+  outside retention or splits a group. Only the existing synced-copy retention deletes the bytes.
+  Keep-everything-on-device never posts, so it never releases.
+- A manual Sync the user confirmed (after the custom-STT and SD-card warnings) calls
+  `SyncProvider.syncWalsAfterConfirmation`. Whatever mode is selected now, it returns drained device
+  audio that is still waiting (no on-device conversation, no prepared upload, not claimed by the
+  runner) to the ordinary upload path, and for 15 minutes chunks drained by that Sync are persisted
+  uploadable. A cancelled warning releases nothing. Phone-captured on-device audio is never
+  released there.
+- The runner claims the WALs it is transcribing (`claimForOnDevice`), and re-checks custody before
+  posting, so a manual Sync and the runner never both process the same audio.
+- Drained chunks keep their drain-time consent: after a switch back to cloud STT the runner still
+  transcribes them on the phone (a confirmed manual Sync sends them to the cloud instead). Phone
+  overflow audio still needs the overflow setting.
+- A group whose own audio cannot be transcribed (no speech, unreadable or missing bytes) waits
+  30 min, doubling to a day, and never blocks other groups; its audio stays untouched. A chunk with
+  an unknown device clock (`timerStart` 0) is always its own conversation.
+- The runner kill switch (`mobile-on-device-runner-disabled`) is checked on every run, in the app
+  and in the Android background worker. Killed, nothing is transcribed, the controller and native
+  overflow configuration turn off, and custody is unchanged.
+- Scope: the drain runs on ring-buffer firmware (3.0.20+). Multi-file firmware keeps today's
+  behaviour under any custom STT.
+- Other custom providers keep today's behaviour: no automatic drain or upload.

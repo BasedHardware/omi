@@ -1,4 +1,5 @@
-{{- if .Values.autoscaling.enabled }}
+{{- /* Maintenance omits the HPA: on 2026-11-28 a kept HPA rescaled the explicit zero back up (SCA-5530). */}}
+{{- if and .Values.autoscaling.enabled (not .Values.maintenanceMode) }}
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:

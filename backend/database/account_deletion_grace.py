@@ -13,7 +13,7 @@ from database.account_deletion_marker import (
     account_deletion_firestore_client,
 )
 from database.batch_account_authority import write_account_authority
-from database.account_deletion_policy import ACCOUNT_DELETION_GRACE_STATUS
+from database.account_deletion_policy import ACCOUNT_DELETION_GRACE_STATUS, ACCOUNT_DELETION_HOLD_BLOCKED_STATUS
 from database.fsr_read_cache import cache_writer
 
 
@@ -25,6 +25,15 @@ class DeletionGraceIntent(TypedDict):
     mode: Literal['created', 'joined', 'legacy']
     wipe_status: str
     wipe_due_at: datetime | None
+
+
+# A new deletion intent or a restore starts the failed-admission record from zero: the marker is merged,
+# so counters from an earlier deletion would otherwise carry into the next one.
+GRACE_FAILURE_RESET = {
+    'grace_actions_failed_attempts': 0,
+    'grace_actions_last_failed_at': None,
+    'grace_actions_overdue': False,
+}
 
 
 def aware_utc_datetime(value: Any) -> datetime | None:
@@ -49,7 +58,16 @@ def _mark_user_deletion_grace_intent_txn(transaction, doc_ref, wipe_job_id: str,
             'wipe_due_at': data.get('wipe_due_at'),
         }
 
-    if status in {'deleting_auth', 'pending', 'retrying', 'running', 'failed', 'billing_failed', 'completed'}:
+    if status in {
+        'deleting_auth',
+        'pending',
+        'retrying',
+        'running',
+        'failed',
+        'billing_failed',
+        'completed',
+        ACCOUNT_DELETION_HOLD_BLOCKED_STATUS,
+    }:
         return {
             'wipe_job_id': existing_job_id if isinstance(existing_job_id, str) else '',
             'dispatch_claimed': False,
@@ -71,6 +89,7 @@ def _mark_user_deletion_grace_intent_txn(transaction, doc_ref, wipe_job_id: str,
             'wipe_due_at': wipe_due_at,
             'grace_actions_complete': False,
             'wipe_requested_erase_now': False,
+            **GRACE_FAILURE_RESET,
         },
         merge=True,
         preimage=snapshot,
@@ -158,6 +177,19 @@ def mark_user_deletion_grace_actions_complete(uid: str, wipe_job_id: str) -> boo
     return _mark_user_deletion_grace_actions_complete_txn(client.transaction(), doc_ref, wipe_job_id)
 
 
+@cache_writer('deletion_marker_cache')
+def record_grace_actions_failure(uid: str, attempts: int, overdue: bool) -> None:
+    """Keep a failing grace admission visible on the marker: attempt count, last failure, past its due date."""
+    client = account_deletion_firestore_client()
+    account_deletion_document(uid, firestore_client=client).update(
+        {
+            'grace_actions_failed_attempts': attempts,
+            'grace_actions_last_failed_at': datetime.now(timezone.utc),
+            'grace_actions_overdue': overdue,
+        }
+    )
+
+
 @transactional
 def _restore_user_deletion_txn(transaction, doc_ref, *, operation_id: str) -> str:
     snapshot = doc_ref.get(transaction=transaction)
@@ -175,7 +207,7 @@ def _restore_user_deletion_txn(transaction, doc_ref, *, operation_id: str) -> st
     write_account_authority(
         transaction,
         doc_ref,
-        {'wipe_status': 'cancelled', 'wipe_cancelled_at': now, 'wipe_restored_at': now},
+        {'wipe_status': 'cancelled', 'wipe_cancelled_at': now, 'wipe_restored_at': now, **GRACE_FAILURE_RESET},
         preimage=snapshot,
         operation_id=operation_id,
     )

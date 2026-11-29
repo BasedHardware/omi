@@ -26,6 +26,7 @@ func TestHealthRoutesAndReadinessFollowQueueSchemaAndShutdown(t *testing.T) {
 	assertStatus(t, health, http.MethodGet, "/ready", http.StatusServiceUnavailable)
 	assertStatus(t, health, http.MethodGet, "/metrics", http.StatusNotFound)
 	assertStatus(t, health, http.MethodPost, "/jobs", http.StatusNotFound)
+	assertStatus(t, health, http.MethodPost, "/internal/finalization/episode-intake", http.StatusNotFound)
 	assertStatus(t, health, http.MethodPost, "/ready", http.StatusMethodNotAllowed)
 
 	if migrationErr := store.Migrate(ctx); migrationErr != nil {

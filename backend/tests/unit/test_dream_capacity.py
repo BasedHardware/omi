@@ -311,3 +311,16 @@ async def test_capacity_wait_stays_fail_closed_and_is_cancellable(monkeypatch):
     monkeypatch.setattr(dream_capacity.asyncio, 'sleep', cancelled)
     with pytest.raises(asyncio.CancelledError):
         await dream_capacity.wait_for_capacity(1000, 20, clock=lambda: 0)
+
+
+@pytest.mark.asyncio
+async def test_cancelled_claim_releases_local_slot(monkeypatch):
+    redis = SimpleNamespace(set=AsyncMock(side_effect=asyncio.CancelledError))
+    monkeypatch.setattr(dream_capacity, 'available_model', AsyncMock(return_value=NEW))
+    monkeypatch.setattr(dream_capacity, 'reservation_state', SimpleNamespace(client=lambda: redis, key=lambda: 'test'))
+
+    with pytest.raises(asyncio.CancelledError):
+        await dream_capacity.claim(1)
+
+    redis.set.assert_awaited_once()
+    assert not dream_capacity._local().slots

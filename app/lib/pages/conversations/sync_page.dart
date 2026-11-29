@@ -11,6 +11,7 @@ import 'package:omi/pages/conversations/sync_cooldown_copy.dart';
 import 'package:omi/pages/on_device/on_device_queue_banner.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart' show walAttentionLabel;
 import 'package:omi/providers/connectivity_provider.dart';
+import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/user_provider.dart';
 import 'package:omi/services/services.dart';
@@ -29,6 +30,7 @@ import 'wal_item_detail/wal_item_detail_page.dart';
 import 'widgets/too_old_recording_help.dart';
 import 'package:omi/pages/conversations/widgets/status_action_pill.dart';
 import 'package:omi/pages/conversations/wal_delete_confirmation.dart';
+import 'package:omi/pages/conversations/widgets/storage_clear_flow.dart';
 
 Widget _buildFaIcon(FaIconData icon, {double size = 18, Color color = const Color(0xFF8E8E93)}) {
   return Padding(
@@ -404,62 +406,27 @@ class _SyncPageState extends State<SyncPage> {
   }
 
   void _showManageStorageSheet(BuildContext context, SyncProvider provider) {
-    showOmiSheet<void>(
+    final amounts = provider.storageAmounts;
+    final deviceProvider = context.read<DeviceProvider>();
+    Future<void> clear(BuildContext sheetContext, StorageClearScope scope) async {
+      // The flow confirms, then reports its own verified result.
+      Navigator.of(sheetContext).pop(); // omi-ux-allow: pop-before-await -- closes the chooser
+      await runStorageClear(
+        context: context,
+        provider: provider,
+        scope: scope,
+        amounts: amounts,
+        firmwareVersion: deviceProvider.currentFirmwareVersion,
+      );
+    }
+
+    showOfflineSyncStorageSheet(
       context: context,
-      title: context.l10n.manageStorage,
-      padding: const EdgeInsets.fromLTRB(OmiSpacing.xl, OmiSpacing.xs, OmiSpacing.xl, OmiSpacing.xl),
       builder: (sheetContext) => OfflineSyncStorageSheet(
-        syncedCount: provider.syncedWals.length,
-        pendingCount: provider.pendingDeletableWals.length,
-        totalCount: provider.clearableWalsCount,
-        onClearSynced: () async {
-          Navigator.of(sheetContext).pop();
-          final confirmed = await showOmiConfirm(
-            context,
-            title: context.l10n.deleteSyncedFiles,
-            message: context.l10n.deleteSyncedFilesMessage,
-            confirmLabel: context.l10n.clear,
-            destructive: true,
-          );
-          if (confirmed && context.mounted) {
-            await provider.deleteAllSyncedWals();
-            if (context.mounted) {
-              OmiFeedback.confirm(context, context.l10n.syncedFilesDeleted);
-            }
-          }
-        },
-        onClearPending: () async {
-          Navigator.of(sheetContext).pop();
-          final confirmed = await showOmiConfirm(
-            context,
-            title: context.l10n.deletePendingFiles,
-            message: context.l10n.deletePendingFilesWarning,
-            confirmLabel: context.l10n.clear,
-            destructive: true,
-          );
-          if (confirmed && context.mounted) {
-            await provider.deleteAllPendingWals();
-            if (context.mounted) {
-              OmiFeedback.confirm(context, context.l10n.pendingFilesDeleted);
-            }
-          }
-        },
-        onClearAll: () async {
-          Navigator.of(sheetContext).pop();
-          final confirmed = await showOmiConfirm(
-            context,
-            title: context.l10n.deleteAllFiles,
-            message: context.l10n.deleteAllFilesWarning,
-            confirmLabel: context.l10n.clearAll,
-            destructive: true,
-          );
-          if (confirmed && context.mounted) {
-            await provider.deleteAllClearableWals();
-            if (context.mounted) {
-              OmiFeedback.confirm(context, context.l10n.allFilesDeleted);
-            }
-          }
-        },
+        amounts: amounts,
+        onFreeUpSpace: () => clear(sheetContext, StorageClearScope.uploaded),
+        onDeletePending: () => clear(sheetContext, StorageClearScope.notUploaded),
+        onDeleteAll: () => clear(sheetContext, StorageClearScope.all),
       ),
     );
   }
@@ -475,7 +442,7 @@ class _SyncPageState extends State<SyncPage> {
     if (sdCardWals.isNotEmpty) {
       _showSdCardWarningDialog(context, syncProvider, sdCardWals.length);
     } else {
-      syncProvider.syncWals();
+      syncProvider.syncWalsAfterConfirmation();
     }
   }
 
@@ -501,7 +468,7 @@ class _SyncPageState extends State<SyncPage> {
       message: context.l10n.sdCardProcessingMessage(sdCardCount),
       confirmLabel: context.l10n.process,
     );
-    if (process) syncProvider.syncWals();
+    if (process) syncProvider.syncWalsAfterConfirmation();
   }
 
   Widget _buildProcessCard(SyncProvider syncProvider) {
@@ -570,8 +537,15 @@ class _SyncPageState extends State<SyncPage> {
     } else if (syncProvider.needsAttentionWalsCount > 0) {
       title = l.syncCardNeedsAttention(syncProvider.needsAttentionWalsCount);
       titleColor = Colors.orangeAccent;
+    } else if (readyToSync > 0 &&
+        pending.where((w) => w.status == WalStatus.miss).every(walIsConversationCopy) &&
+        walSeconds(pending.where(walIsConversationCopy)) > 0) {
+      // Only copies of conversations the server already created: being checked, not ready to sync.
+      title = '${l.onTheWayCheckingTitle} · ${dur(walSeconds(pending.where(walIsConversationCopy)))}';
+      subtitle = l.onTheWayCheckingFootnote;
+      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : Colors.grey.shade400;
     } else if (readyToSync > 0) {
-      final seconds = walSeconds(pending.where((w) => w.status == WalStatus.miss));
+      final seconds = walSeconds(pending.where((w) => w.status == WalStatus.miss && !walIsConversationCopy(w)));
       title = seconds > 0 ? l.syncCardReadyAmount(dur(seconds)) : l.syncCardReadyCount(readyToSync);
       action = statusActionPill(l.sync, OmiColors.accent, () {
         if (context.read<ConnectivityProvider>().isConnected) {

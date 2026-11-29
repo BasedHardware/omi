@@ -12,9 +12,10 @@ emitted when `FIRESTORE_READ_LEDGER=1`. The service label is
 use `DD_SERVICE` (`backend-listen` and `pusher`). The ledger reuses the probe's billed
 `amount` and `kind`, scoped to clients in `based-hardware`; unknown client
 projects are counted and mark the day incomplete. It is sampled at p=1, so
-sampling error is zero. `backend` and `backend-listen` must show a snapshot
-in the last 15 minutes of the UTC day; other required services must appear
-at least once. `pusher` stays in the shipped set and its rows still count,
+sampling error is zero. `backend`, `backend-listen` and `backend-projection-pump` must show a
+snapshot in the last 15 minutes of the UTC day; other required services must appear
+at least once. `backend-projection-pump` is required only from 2026-11-22, its first full ledger
+day (`REQUIRED_FROM`); deleting the pump service needs that requirement reverted first. `pusher` stays in the shipped set and its rows still count,
 but prod pusher is still the pre-ledger image, so a missing pusher snapshot
 is a recorded exclusion and does not make the day incomplete. Clear
 `COMPLETENESS_EXCLUDED` in `backend/scripts/firestore_read_reconcile.py`
@@ -200,7 +201,7 @@ new packing series until they are replaced.
 means batch reads no longer follow completed work: the rolling hourly ratio exceeds
 60,000 reads/audio-hour for 2h, versus a 45,000 budget, with at least 50 audio-hours
 completed in that hour. First query: compare
-`sum by (caller) (increase(omi_firestore_billed_reads_by_caller_total{caller=~"(database|utils)\\\\.batch.*"}[1h]))`
+`sum by (caller) (increase(omi_firestore_billed_reads_by_caller_total{caller=~"(database|utils)\\\\.batch.*|database\\\\.record_partial:(commit|read)|database\\\\.record_wal_duplicate:(_read|_file_receipts|_completed_status|read)|routers\\\\.batch_pipeline:read_recovery_job|utils\\\\.conversations\\\\.lifecycle:register|utils\\\\.sync\\\\.cap_hold_reservations:read"}[1h]))`
 with the same expression using `[1h] offset 1d`, then inspect
 `sum(increase(omi_batch_pipeline_completed_audio_seconds_total[1h])) / 3600`.
 Owner: Firestore cost owner, SCA-2173. A firing ticket on introduction is expected;
@@ -294,6 +295,21 @@ default and is listed in `PRODUCTION_ONLY_IMPORT_UIDS` because the
 `gmp-cloud-run` datasource exists only in production. Neither switch changes
 runtime read behaviour.
 
+### Absolute read gap
+
+`omi-firestore-unattributed-absolute` uses the same 30-minute inputs and
+fires when billed minus instrumented reads stays above 579 reads/s for two
+hours, about 50 million reads/day at that rate. A gap below 3% can still
+cross this threshold. The absolute rule requires fresh LOOKUP, QUERY and
+NOT_FOUND billed series. When billed coverage is incomplete, check
+`omi-firestore-unattributed-reads-blind`.
+
+Margin owns the cost and unattributed-read rules through SCA-3891. Their
+agent-tier Telegram delivery is muted by `omi-tier-silent`. The hourly
+Margin reconciler evaluates the read gap independently and reports to
+SCA-3891. For a sustained gap, compare scheduled operator reads with the
+native and attributed rates. Revert the source PR to roll back the rule.
+
 ## Acceptance
 
 For dashboard investigation only, after deploy each of the three type ratios
@@ -324,6 +340,7 @@ entrypoints do that before they read:
 |---|---|---|
 | backend, backend-listen, backend-sync, backend-sync-backfill | `backend/main.py` | imports `routers`, which import `database` |
 | backend-integration | `backend/main.py` | imports the same database-backed router process and is included in the required ledger service set |
+| backend-projection-pump | `backend/main.py` | `OMI_PROCESS_ROLE=projection_pump` limits startup to the pump; `FIRESTORE_READ_LEDGER_SERVICE=backend-projection-pump`; required and hot-tail from 2026-11-22 |
 | llm_gateway | `backend/llm_gateway/main.py` | Gateway still records provider accounting through its retained accounting boundary |
 | desktop-backend | `backend/desktop_backend.py` | imports `routers` |
 | pusher | `backend/pusher/main.py` | imports `routers.pusher`, which imports `database.users` |

@@ -202,7 +202,7 @@ class ResultLog:
 
         class Session:
             policy = SimpleNamespace(projection_contention=False, projection_timing=False)
-            # Mirrors ProjectionSession.now for the finish-backoff fields.
+            # Mirrors ProjectionSession.now for the shared finish clock.
             session_now = now
 
             def prepare(self, transaction, **_):
@@ -264,19 +264,6 @@ class ResultLog:
             self.results[sid]['projection_finish_due_at'] = -1.0
             return True
         return False
-
-    def defer_finish(self, sid, state, now):
-        """Mirrors ProjectionStore.defer_finish: fence on the row's own state."""
-        from config.batch_pipeline import projection_finish_backoff_delay
-
-        row = self.results[sid]
-        if row.get('projection_state') != state:
-            return False
-        step = row.get('projection_finish_backoff_step')
-        step = min(step + 1, 2) if isinstance(step, int) and step >= 0 else 0
-        row.update(projection_finish_due_at=now + projection_finish_backoff_delay(step))
-        row['projection_finish_backoff_step'] = step
-        return True
 
     def check(self, session):
         row = self.results[session.segment_id]
@@ -799,7 +786,7 @@ async def test_priority_followups_jump_discovered_queue_within_slot_bound(monkey
     runner = projection_followup.ProjectionFollowups(Mock())
     started = []
 
-    async def run(segment):
+    async def run(segment, *, source='discovered'):
         started.append(segment)
         await release.wait()
 
@@ -823,14 +810,14 @@ async def test_suspended_discovery_read_keeps_wake_rows_queued_behind_full_slots
     release, reading, resume = asyncio.Event(), threading.Event(), threading.Event()
     runner = projection_followup.ProjectionFollowups(Mock())
 
-    def candidates():
+    def candidates(hints=None):
         reading.set()
         assert resume.wait(5)
         return ['busy-0', 'page-a', 'page-b']
 
     runner.candidates = candidates
 
-    async def run(segment):
+    async def run(segment, *, source='discovered'):
         await release.wait()
 
     runner.run = run
@@ -903,7 +890,7 @@ async def passes_until_recovered_followup(monkeypatch, *, owner_chain, sweep_cha
     service = Serving(MemoryStore(), projector=projector)
     started, gates, stopping = [], [], []
 
-    async def run(self, segment):
+    async def run(self, segment, *, source='discovered'):
         if stopping:
             return
         started.append(segment)

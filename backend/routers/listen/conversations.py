@@ -33,7 +33,7 @@ from models.structured import Structured  # type: ignore[reportAttributeAccessIs
 from routers.listen.policy import persist_conversation_policy
 from routers.listen.contracts import ConversationCaptureOrigin, persisted_started_seconds
 from utils.byok import get_byok_keys
-from utils.executors import db_executor, run_blocking, start_background_task
+from utils.executors import start_background_task
 from utils.cloud_tasks import is_listen_finalization_dispatch_enabled
 from utils.observability.fallback import record_fallback
 from utils.observability.transcription import record_listen_audio_outcome
@@ -59,18 +59,14 @@ from utils.transcribe_decisions import (
     should_attach_to_existing_in_progress,
 )
 from utils.transcribe_store import calendar_db, conversations_db, redis_db
-from config.occasion_conversations import OCCASION_MAX_SPAN_SECONDS
-from utils.conversations.recorded_time import conversation_span
 from utils.conversations.lifecycle_clocks import speech_clock, utc
 from utils.stt.speech_clock import quiet_since, rotation_due
 from database.server_batch_audio import close_server_batch_audio
 from utils.observability.recording_rotation import record_rotation
 from utils.conversations.v3 import policy as v3_policy
 from config.conversations_v3 import recording_rotation_enabled, rotation_seconds
-from utils.episodes import boundaries, boundary_runtime
-from utils.episodes.batch_close import attach_admitted_batch_capture
-from routers.listen.occasion import occasion_attach_target
-from routers.listen.boundary_poll import poll_calendar, ingest_calendar, conversation_action, merge_permitted
+from utils.boundary_evidence.boundaries import ingest_context
+from routers.listen.boundary_poll import poll_calendar, ingest_calendar
 
 logger = logging.getLogger(__name__)
 
@@ -152,8 +148,6 @@ class LiveConversationController:
         )
         if not existing_protocol and not eligible:
             return True
-        if not await merge_permitted(self, row):
-            return False
         if conversation_id not in self._batch_producer_tokens and len(self._batch_producer_tokens) >= 64:
             raise WebSocketException(code=1013, reason='Recording session rotation limit; reconnect')
         token = self._batch_producer_tokens.get(conversation_id) or uuid.uuid4().hex
@@ -697,11 +691,6 @@ class LiveConversationController:
             source = ConversationSource.omi
         use_client_conversation_id = bool(self.host.client_conversation_id) and not rollover
         proposed_id = self.host.client_conversation_id if use_client_conversation_id else str(uuid.uuid4())
-        if use_client_conversation_id:
-            # Occasion conversations: a new recording id (a pendant reconnect, a new session) inside
-            # the occasion window continues the open conversation instead of starting another. An
-            # already-bound id ignores this proposal, so a true reconnect resumes as before.
-            proposed_id = await self._occasion_attach_target() or proposed_id
         proposed_id_is_server_generated = not use_client_conversation_id
         binding = await self.host.persistence.call(
             lifecycle_service.open_live_recording_session,
@@ -880,6 +869,8 @@ class LiveConversationController:
             request.uid,
             payload,
             idempotent=idempotent_create,
+            # Only a v3 rotation (of a ``recording`` row) supersedes: its successor continues that capture.
+            **({'v3_continuation': True} if supersede else {}),
             **(
                 {
                     'server_batch_requested': True,
@@ -973,23 +964,6 @@ class LiveConversationController:
             note_carry = getattr(self.host.speakers, 'note_rollover_carry', None)
             if note_carry is not None:
                 note_carry(carried_ids)
-        if server_batch_owned(self.host.batch_record_capture or {}):
-            # Give the capture its episode now, not at audio close: Home paints a
-            # member from its first appearance instead of a standalone row that
-            # folds in minutes later. Metadata only, fail-open, off this path.
-            # Scheduled after rollover so a deleted loser is never attached.
-            start_background_task(
-                run_blocking(
-                    db_executor,
-                    attach_admitted_batch_capture,
-                    request.uid,
-                    conversation_id,
-                    # The snapshot is eligibility only; the payload carries the
-                    # clocks the admission attach needs to place the member.
-                    {**payload, **(self.host.batch_record_capture or {})},
-                ),
-                name='listen_batch_admission_attach',
-            )
         await self._refresh_speakers(
             conversation_id,
             owner_carry_scope=carry_from[1] if automatic_donor and carry_from else None,
@@ -1230,17 +1204,6 @@ class LiveConversationController:
                 continue
             await self._finalize_isolated(self.process_conversation, conversation['id'], stage='stale_in_progress')
 
-    def _occasion_span_exceeded(self, conversation: dict[str, Any]) -> bool:
-        if not getattr(self.host, 'occasion_mode', False):
-            return False
-        span = conversation_span(conversation)
-        return (
-            span is not None and (span.recorded_end - span.recorded_start).total_seconds() >= OCCASION_MAX_SPAN_SECONDS
-        )
-
-    async def _occasion_attach_target(self) -> Optional[str]:
-        return await occasion_attach_target(self)
-
     def _skipped_for_producer(self, conversation: dict[str, Any]) -> bool:
         if not listen_reconnect.producer(conversation):
             return False
@@ -1473,36 +1436,16 @@ class LiveConversationController:
                 seconds_since_last_update=(self.clock() - finished_at).total_seconds(),
                 conversation_creation_timeout=continuation_timeout(timed_row, self.host.conversation_creation_timeout),
             )
-            boundary_action = await conversation_action(self, conversation)
-            if boundary_action == 'hold':
-                action = ConversationLifecycleAction.continue_current
-            elif boundary_action == 'close':
-                await self.host.persistence.call(
-                    boundary_runtime.apply_signal_edges,
-                    self.host.request.uid,
-                    arrival_at=self.clock(),
-                    quiet=(self.clock() - finished_at).total_seconds() >= boundaries.QUIET_SECONDS,
-                )
-                action = ConversationLifecycleAction.process_and_create_new
-            if (
-                boundary_action != 'hold'
-                and action == ConversationLifecycleAction.continue_current
-                and self._occasion_span_exceeded(conversation)
-            ):
-                # One occasion is capped like a smart-merged chain: all-day capture still rolls over.
-                logger.info('event=occasion_span_rollover conversation=%s', conversation_id)
-                action = ConversationLifecycleAction.process_and_create_new
+            external_data = conversation.get('external_data')
+            if isinstance(external_data, dict) and (context := external_data.get('calendar_meeting_context')):
+                await self.host.persistence.call(ingest_context, self.host.request.uid, context)
             if (
                 producer
                 and (edge := listen_reconnect.utc(producer.get('boundary_at'))) is not None
                 and self.clock() >= edge
             ):
                 action = ConversationLifecycleAction.process_and_create_new
-            if (
-                boundary_action != 'hold'
-                and action == ConversationLifecycleAction.continue_current
-                and self._v3_rotation_due(conversation)
-            ):
+            if action == ConversationLifecycleAction.continue_current and self._v3_rotation_due(conversation):
                 logger.info('event=v3_recording_rotation conversation=%s', conversation_id)
                 await self._rotate_v3_recording(conversation_id)
                 continue

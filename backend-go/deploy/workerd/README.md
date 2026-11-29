@@ -1,4 +1,6 @@
-# Dev workerd deployment
+# Workerd deployment
+
+## Development
 
 The chart follows the backend GKE Helm pattern with a digest-pinned image, pod probes
 and Managed Prometheus `PodMonitoring`. It creates the Deployment only in
@@ -51,3 +53,105 @@ selected dev GKE context.
 5. Port-forward the dev Deployment's health and metrics ports to localhost. Verify
    `/health` and `/ready` on 8080, and `/metrics` on 9090. Check that both stranded gauges
    are scraped. With an empty smoke database, both are zero.
+
+## Production release
+
+Release owns the install and activation. First run the dev procedure above with this chart and
+record the image digest, rollout status, `/ready` response and both Managed Prometheus stranded
+gauges. Leave optional maintenance and serving settings unset. Python owns ordinary finalization.
+
+### Publish and prepare
+
+- After the lead authorizes the workflow change at the reviewed PR head and it merges,
+  dispatch `.github/workflows/gcp_backend.yml` from main with
+  `mode=workerd-image-only`, `environment=prod`, `requested_by`, and the exact eligible
+  main `release_sha`. Keep the other inputs at their defaults. The normal admission and
+  protected prod Environment apply. Record the source and `gcr.io/based-hardware/workerd@sha256:…`
+  from the Actions summary. Use its digest as `WORKERD_DIGEST`.
+- The job keys the image by the git tree of `backend-go/` (SCA-3883). The build context, this
+  chart and `values-prod.yaml` all live in that tree. A later admitted SHA with the same tree reuses
+  the published digest (`reused` in the summary) instead of rebuilding.
+- Confirm the production GKE context and `prod-omi-backend` namespace. On the existing
+  `prod-jobs` Postgres 16 instance, David provisions a dedicated queue database and
+  migrator and runtime roles with the privileges described above. From GKE, the database
+  must be reachable over its private IP using TLS. David supplies `prod-omi-workerd-migrator`
+  with `DATABASE_URL`, and `prod-omi-workerd-runtime` with the runtime role's `DATABASE_URL` and
+  `ENCRYPTION_SECRET`. The production overlay selects the prod registry and
+  `FIRESTORE_PROJECT=based-hardware`.
+
+### Release identity and carry-forward
+
+A workerd go-ahead names the object printed by:
+
+```sh
+backend-go/deploy/workerd/release-identity.sh --digest "$WORKERD_DIGEST" --ref <admitted SHA> \
+  --verify-image gcr.io/based-hardware/workerd --check-worktree [-f <Release values file> ...]
+```
+
+The object is `{backend_go_tree, digest, helm_version, rendered_sha256}`. Pass exactly the `-f` files
+that the matching `helm upgrade --install` passes after `values-prod.yaml`. That means none for
+the baseline install below and any Release values file. Each install
+then has its own identity. `--verify-image` refuses a digest whose `omi.workerd.backend-go-tree`
+label is not `backend_go_tree`. An image published before tree labels passes only when its revision
+label is the exact `--ref` commit. `--check-worktree` refuses unless this checkout's `backend-go/`
+equals the `--ref` tree, because the install commands below use the working-copy chart. Run the
+install from a clean checkout of the admitted SHA.
+
+The go-ahead stays valid while main moves, as long as rerunning the script at install time
+prints the same object. `--ref` is the SHA being installed, and the run uses the same helm
+version and values files. A merge that doesn't touch `backend-go/` keeps the tree, so the
+go-ahead still holds. A change to the tree, the digest, the values or the helm version needs a
+new go-ahead. The script exits nonzero if it can't resolve the ref, read a values file or the
+image label, or render the chart. Treat that as a refusal, never as a match.
+`test-render.sh` covers these cases, and the `workerd-chart-release-identity` check runs it.
+
+### Migrate, install and verify
+
+Run from the repository root with `PROD_GKE_CONTEXT` set to the verified prod context.
+Render and run only the migration Job before installing or updating the Deployment.
+
+```sh
+set -eu
+chart=backend-go/deploy/workerd
+release=prod-omi-workerd
+namespace=prod-omi-backend
+helm template "$release" "$chart" -f "$chart/values-prod.yaml" \
+  --namespace "$namespace" --set-string image.digest="$WORKERD_DIGEST" \
+  --set migration.enabled=true --show-only templates/migration.yaml |
+  kubectl --context "$PROD_GKE_CONTEXT" -n "$namespace" create -f -
+kubectl --context "$PROD_GKE_CONTEXT" -n "$namespace" wait \
+  --for=condition=complete "job/$release-migrate" --timeout=2m
+helm upgrade --install "$release" "$chart" -f "$chart/values-prod.yaml" \
+  --kube-context "$PROD_GKE_CONTEXT" --namespace "$namespace" \
+  --set-string image.digest="$WORKERD_DIGEST" --atomic --timeout 5m
+kubectl --context "$PROD_GKE_CONTEXT" -n "$namespace" rollout status \
+  "deployment/$release" --timeout=3m
+```
+
+On migration failure, inspect the Job logs and reconcile migration state before retrying.
+Kubernetes garbage-collects the Job after its 600-second TTL. Delete a completed Job
+before rerunning the migration if the TTL has yet to expire. Verify both replicas run
+the pinned digest. Port-forward the Deployment on 8080 and 9090 and check `/health`, `/ready`
+and `/metrics`. Verify that the `PodMonitoring` targets are healthy and both
+`omi_queue_stranded_jobs` and `omi_queue_stranded_oldest_due_seconds` are scraped.
+
+### Firestore workload identity
+
+If workerd needs Firestore, set `firestoreServiceAccount` to its provisioned Google service account. Move the existing identity from `intake.firestoreServiceAccount` to this value when upgrading from the private intake chart.
+
+### First ordinary finalization cohort
+
+Parallel full finalization can duplicate document writes, integrations and paid calls.
+Go queue guards and keyed model operations deduplicate Go retries. Python has its own
+finalization path. This release keeps Python as sole finalization owner.
+
+A future first cohort is one explicitly allowlisted owner on the eligible ordinary sync
+producer. It requires all serving ports, a shared per-conversation ownership fence across
+producers and consumers, and a bounded drain plus fenced handback. To revert that cohort,
+close Go admission, drain or reconcile in-flight work and paid effects, then atomically
+return outstanding conversations to Python under the same fence. Python resumes those
+conversations only after handback. Keep the remainder of traffic on Python throughout.
+
+## Chart render tests
+
+With Helm on PATH, run `bash backend-go/deploy/workerd/test-render.sh` from the repository root.

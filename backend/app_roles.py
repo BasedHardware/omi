@@ -51,7 +51,6 @@ from routers import (
     speaker_tag_prompts,
     speaker_labels,
     people,
-    agents,
     users,
     support,
     trends,
@@ -66,6 +65,7 @@ from routers import (
     retention_offer,
     yearly_switch,
     monthly_switch,
+    play_billing,
     redeem_code,
     storefront,
     integration,
@@ -223,7 +223,6 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(people),
     Mount(notifications),
     Mount(integration),
-    Mount(agents),
     Mount(users, roles=API_WORKERS),  # Cloud Tasks: account-deletion wipes + conversation batch purges
     Mount(support),
     Mount(referrals),
@@ -257,6 +256,7 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(retention_offer),
     Mount(yearly_switch),
     Mount(monthly_switch),
+    Mount(play_billing, roles=API_WORKERS),  # Pub/Sub RTDN push and Scheduler reconcile
     Mount(redeem_code),
     Mount(storefront),
     Mount(api_key_management, attr='mcp_router'),

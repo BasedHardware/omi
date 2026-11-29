@@ -4,7 +4,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from config.episodes import home_step_projection_enabled
+from config.home import home_step_projection_enabled
 from config.summary_guarantee import deadline_seconds
 from models.conversation_emoji import DEFAULT_EMOJI, NEUTRAL_EMOJI
 from utils.conversations import home_step, summary_delivery, transcribing_hold

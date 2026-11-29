@@ -528,9 +528,11 @@ def test_backend_integration_deploy_pins_mcp_serving_capacity():
     assert '--cpu=2' in sync_flags
     # Backend's own prod shape (dev branch empty: dev keeps inheriting).
     assert (
-        "${{ inputs.runtime_env == 'prod' && '--cpu=2 --memory=4Gi --concurrency=20"
+        "${{ inputs.runtime_env == 'prod' && '--cpu=2 --concurrency=20"
         " --min-instances=3 --max-instances=100' || '' }}"
     ) in backend_flags
+    assert "format('--memory={0}', steps.ops-memory.outputs.backend)" in backend_flags
+    assert 'steps.ops-memory.outputs.backend_sync || inputs.backend_sync_memory' in sync_flags
 
 
 VERTEX_PT_CONTRACT = 'Company-paid Gemini text and vision generation may use only the active model'
@@ -654,6 +656,20 @@ def test_desktop_manifest_env_matches_what_the_workflow_deploys(env_name):
     state = _MODULE['_render_desktop_backend_state'](env_config)
     workflow = _DESKTOP_WORKFLOWS[env_name].read_text(encoding='utf-8')
 
+    workflow_config = yaml.safe_load(workflow)
+    deploy_env = next(
+        step['with']['env_vars']
+        for job in workflow_config['jobs'].values()
+        for step in job['steps']
+        if step.get('uses', '').startswith('google-github-actions/deploy-cloudrun@')
+    )
+    assert deploy_env.splitlines().count('${{ steps.desktop-expected-env.outputs.conversations_v3_env_vars }}') == 1
+    for key in _MODULE['DESKTOP_CONVERSATIONS_V3_ENV_NAMES']:
+        assert not any(line.startswith(f'{key}=') for line in deploy_env.splitlines())
+        assert env_config['desktop_backend']['env'].get(key) == env_config['cloud_run']['services']['backend'][
+            'env'
+        ].get(key)
+
     literal_project = {'dev': 'based-hardware-dev', 'prod': 'based-hardware'}[env_name]
     for entry in state['services']['desktop-backend']['env']:
         name, value = entry['name'], entry['value']
@@ -663,6 +679,8 @@ def test_desktop_manifest_env_matches_what_the_workflow_deploys(env_name):
             continue
         if name in _MODULE['FIRESTORE_READ_RUNTIME_ENV_NAMES']:
             assert '${{ steps.desktop-expected-env.outputs.firestore_read_env_vars }}' in workflow
+            continue
+        if name in _MODULE['DESKTOP_CONVERSATIONS_V3_ENV_NAMES']:
             continue
         if value == literal_project:
             # Supplied to the workflow as ${{ vars.GCP_PROJECT_ID }}.
@@ -674,6 +692,8 @@ def test_desktop_manifest_env_matches_what_the_workflow_deploys(env_name):
 def test_desktop_lever_output_tracks_manifest_value_and_escapes_deploy_delimiters(monkeypatch, tmp_path, capsys):
     env_config = deepcopy(_MANIFEST['environments']['dev'])
     env_config['desktop_backend']['env']['FIRESTORE_READ_LEVERS']['value'] = '{"queue_age":true,"subscription":true}'
+    env_config['desktop_backend']['env']['CONVERSATIONS_V3_STAGE']['value'] = 'beta'
+    env_config['desktop_backend']['env']['CONVERSATIONS_V3_FIRST_APP_BUILD']['value'] = '123'
     monkeypatch.setitem(_MODULE['main'].__globals__, '_load_yaml', lambda _path: {'environments': {'dev': env_config}})
     state = tmp_path / 'state.json'
     monkeypatch.setattr('sys.argv', [str(_SCRIPT), '--env', 'dev', '--desktop-state-output', str(state)])
@@ -682,7 +702,9 @@ def test_desktop_lever_output_tracks_manifest_value_and_escapes_deploy_delimiter
 
     output = _read_workflow_outputs()
     assert 'FIRESTORE_READ_LEVERS={"queue_age":true\\,"subscription":true}\n' in output
-    assert output.endswith('__BACKEND_RUNTIME_ENV_firestore_read_env_vars__\n')
+    assert '\n__BACKEND_RUNTIME_ENV_firestore_read_env_vars__\n' in output
+    assert 'CONVERSATIONS_V3_STAGE=beta\n' in output
+    assert 'CONVERSATIONS_V3_FIRST_APP_BUILD=123\n' in output
 
 
 def test_staged_desktop_production_controls_render_without_runtime_checkout(tmp_path):
@@ -733,7 +755,15 @@ def test_staged_desktop_production_controls_render_without_runtime_checkout(tmp_
         'firestore_read_env_vars<<__BACKEND_RUNTIME_ENV_firestore_read_env_vars__\nFIRESTORE_READ_LEVERS={"action_items_page":100\\,"action_items_ttl120":100\\,"backfill_task_reads":100\\,"bpp_decision_cache":0\\,"bpp_generation_memo":100\\,"candidates_page":100\\,"canonical_statuses_dedupe":100\\,"conversation_list_cursor":100\\,"deletion_marker_cache":100\\,"finjob_candidate_queries":100\\,"historical_scan_memo":100\\,"ledger_purge_coalesce":100\\,"lifecycle_record_pending_head":5\\,"mcp_conversation_cards_cache":100\\,"memory_list_index_window":100\\,"people_scan_dedupe":100\\,"privacy_checks_shadow":0\\,"privacy_ttl60":0\\,"queue_age_sample_budget":100\\,"request_read_dedupe":100\\,"serving_config_cache":100\\,"singleton_loops":100\\,"subscription_cache":100\\,"sync_snapshot_resolve_cache":100\\,"usage_month_cache":0\\,"usage_month_total":0}\n'
         in workflow_outputs
     )
-    assert workflow_outputs.endswith('__BACKEND_RUNTIME_ENV_firestore_read_env_vars__\n')
+    prod_env = _MANIFEST['environments']['prod']['cloud_run']['services']['backend']['env']
+    expected_v3 = ''.join(
+        f"{name}={prod_env[name]['value']}\n" for name in _MODULE['DESKTOP_CONVERSATIONS_V3_ENV_NAMES']
+    )
+    assert (
+        'conversations_v3_env_vars<<__BACKEND_RUNTIME_ENV_conversations_v3_env_vars__\n'
+        + expected_v3
+        + '__BACKEND_RUNTIME_ENV_conversations_v3_env_vars__\n'
+    ) in workflow_outputs
     entries = json.loads(state.read_text())['services']['desktop-backend']['env']
     assert {'name': 'CLIENT_SUMMARIES_AT_CAP_ENABLED', 'value': 'true'} in entries
 
@@ -852,6 +882,8 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
             # Keiki iMessage/WhatsApp signing secrets (David, 2026-10-30: build the Keiki integration).
             'KEIKI_IMESSAGE_SIGNING_SECRET',
             'KEIKI_WHATSAPP_SIGNING_SECRET',
+            # Google Play Billing account-id HMAC key (purchase binding; backend serves the Play routes).
+            'PLAY_ACCOUNT_ID_HMAC_KEY',
         },
         'backend-sync': common
         | {'GOOGLE_MAPS_API_KEY', 'DREAM_AGENT_FEEDBACK_SALT', 'TYPESENSE_HOST', 'TYPESENSE_API_KEY'},
@@ -1404,36 +1436,14 @@ def test_firestore_cut_switches_preserve_operator_next_roll_policy(environment):
     services = _MANIFEST['environments'][environment]['cloud_run']['services']
     for name, service in services.items():
         env = service['env']
-        # SCA-2173 / SCA-2283 (2026-11-14): finish backoff is declared off for prod backend-integration,
-        # which runs the finish sweep, and for prod backend-sync, which can reach the same sweep through
-        # its reconcile and batch metrics routes (review SCA-2270). It was turned off in production at
-        # 19:41Z and stays off by ruling. No other service or environment declares it (SCA-1993).
-        # SCA-3120: the prod projection pump derives integration's env, so it carries the same values.
-        if environment == 'prod' and name in ('backend-integration', 'backend-sync', 'backend-projection-pump'):
-            assert env['BATCH_PROJECTION_FINISH_BACKOFF_ENABLED'] == {'value': 'false', 'category': 'rollout'}
+        retired = {'BATCH_PROJECTION_FINISH_BACKOFF_ENABLED', 'BATCH_HELD_POLL_SKIP_ENABLED'}
+        assert not retired.intersection(env)
+        assert not retired.intersection(service.get('secrets', {}))
+        assert retired.intersection(service.get('forbidden_env', [])) == (retired if environment == 'prod' else set())
+        if environment == 'prod' and name in ('backend-sync', 'backend-integration', 'backend-projection-pump'):
+            assert env['BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED'] == {'value': 'true', 'category': 'ops_kill'}
         else:
-            assert 'BATCH_PROJECTION_FINISH_BACKOFF_ENABLED' not in env
-        # A hand-set true was left on prod backend and backend-sync-backfill. Deploy merges env, so
-        # leaving the key out would keep it; the removal list is what turns it off there (SCA-2283).
-        removed = 'BATCH_PROJECTION_FINISH_BACKOFF_ENABLED' in service.get('forbidden_env', [])
-        assert removed == (environment == 'prod' and name in ('backend', 'backend-sync-backfill'))
-        expected = {}
-        if environment == 'prod':
-            # 2026-11-18: turned off on all four prod workloads. The registry's enable
-            # gates (replay, integration-first ramp, terminal-loss/SLA/read and D+2
-            # settled-SKU evidence) were never recorded, so the owner kept the
-            # documented default-off rollback. See config/feature-flags.yaml.
-            expected['BATCH_HELD_POLL_SKIP_ENABLED'] = 'false'
-            if name in ('backend-sync', 'backend-integration', 'backend-projection-pump'):
-                expected['BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED'] = 'true'
-        switches = {
-            key: env[key]
-            for key in ('BATCH_HELD_POLL_SKIP_ENABLED', 'BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED')
-            if key in env
-        }
-        assert switches == {key: {'value': value, 'category': 'ops_kill'} for key, value in expected.items()}
-        rendered = {entry['name']: entry['value'] for entry in _MODULE['_render_env_entries'](switches)}
-        assert rendered == expected
+            assert 'BATCH_PIPELINE_UPLOAD_COALESCING_ENABLED' not in env
 
 
 @pytest.mark.parametrize('environment', ['dev', 'prod'])
@@ -1510,7 +1520,6 @@ def test_firestore_train_preserves_monthly_reader_scope_and_cloud_run_overrides(
                 )
         assert json.loads(literal['value']) == wanted, name
         monkeypatch.setenv('FIRESTORE_READ_LEVERS', literal['value'])
-        assert lever_percent('episode_members_cache') == 0, name
         # SCA-1750: prod listen/pusher read the same monthly doc as the Cloud Run billing
         # gate (allowance watch), so they share its epoch while their levers stay 0.
         epoch_aligned = enabled or (environment == 'prod' and name in {'gke/backend-listen', 'gke/pusher'})
@@ -1532,7 +1541,6 @@ def test_firestore_train_preserves_monthly_reader_scope_and_cloud_run_overrides(
         chart_env = {entry['name']: entry.get('value') for entry in values['env']}
         assert json.loads(chart_env['FIRESTORE_READ_LEVERS']) == expected
         monkeypatch.setenv('FIRESTORE_READ_LEVERS', chart_env['FIRESTORE_READ_LEVERS'])
-        assert lever_percent('episode_members_cache') == 0, chart
         assert chart_env['FSR_USAGE_MONTH_TOTAL_EPOCH'] == ('c2fs_20261026_r1' if environment == 'prod' else 'v1')
 
 
@@ -1540,17 +1548,10 @@ def test_firestore_train_preserves_monthly_reader_scope_and_cloud_run_overrides(
 def test_episode_switches_render_on_every_composition_host(environment):
     keys = (
         'EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED',
-        'EPISODE_COMPOSER_CONTEXT_ENABLED',
-        'EPISODE_COMPOSER_DETAIL_ENABLED',
-        'EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED',
-        'EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED',
-        'EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED',
-        'EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED',
-        'EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED',
         'HOME_SETTLED_EMPTY_WIRE_ENABLED',
         'CONVERSATION_NOTES_SCALED_DETAIL_ENABLED',
     )
-    expected = {key: 'false' if key == 'EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED' else 'true' for key in keys}
+    expected = {key: 'true' for key in keys}
     config = _MANIFEST['environments'][environment]
     for name in ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'):
         env = config['cloud_run']['services'][name]['env']
@@ -1652,6 +1653,10 @@ def test_post_seal_switches_reach_rendered_pods_and_can_be_disabled(environment,
         containers = deployment['spec']['template']['spec']['containers']
         env = {e['name']: e.get('value') for c in containers for e in c.get('env', [])}
         if chart == 'batch-pipeline-worker':
+            if environment == 'prod' and mode == 'staged':
+                # Preserve the live omission and let the runtime default stay off.
+                assert not (set(flags) & env.keys())
+                continue
             assert set(flags) & env.keys() == {'RECORD_FRESH_MERGE_ENABLED'}
             assert env['RECORD_FRESH_MERGE_ENABLED'] == ('true' if mode == 'qualified' else 'false')
             continue
@@ -1732,12 +1737,72 @@ def test_record_close_notify_renders_on_every_cloud_run_listener(environment, se
         assert [(name, value) for name, value in rendered if name == key] == [(key, expected)]
 
 
-def test_prod_silence_read_skip_is_held_off_on_projection_hosts():
+def test_prod_silence_read_skip_respects_backend_backfill_pump_and_listen_pins():
     key = 'BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED'
     prod = _MANIFEST['environments']['prod']
-    for name in ('backend', 'backend-sync', 'backend-sync-backfill', 'backend-integration'):
-        assert prod['cloud_run']['services'][name]['env'][key] == {'value': 'false', 'category': 'ops_kill'}
+    for name in ('backend-sync', 'backend-integration'):
+        assert prod['cloud_run']['services'][name]['env'][key] == {'value': 'true', 'category': 'ops_kill'}
+    assert prod['cloud_run']['services']['backend-sync-backfill']['env'][key] == {
+        'value': 'false',
+        'category': 'ops_kill',
+    }
+    # SCA-3555: keep live backend behavior until the SCA-1824 guard covers first traffic.
+    assert prod['cloud_run']['services']['backend']['env'][key] == {'value': 'false', 'category': 'ops_kill'}
+    # SCA-3318: the pump's one-key activation keeps its dark successor's false; widening it is a later change.
+    assert prod['cloud_run']['services']['backend-projection-pump']['env'][key] == {
+        'value': 'false',
+        'category': 'ops_kill',
+    }
+    # SCA-3516: the listen roll preserves live listen behaviour; listen activation is its own one-key step.
     assert prod['gke']['backend-listen']['env'][key] == {'value': 'false', 'category': 'ops_kill'}
     chart = Path(__file__).resolve().parents[2] / 'charts/backend-listen/prod_omi_backend_listen_values.yaml'
     values = yaml.safe_load(chart.read_text())
     assert [entry['value'] for entry in values['env'] if entry['name'] == key] == ['false']
+
+
+def test_prod_backend_renders_sibling_skip_preservation_pin(monkeypatch):
+    prod = _MANIFEST['environments']['prod']
+    _set_workflow_bound_env(monkeypatch, prod)
+    backend = prod['cloud_run']['services']['backend']
+    rendered = dict(_MODULE['_parse_deploy_cloud_run_env_vars'](_MODULE['_render_env_vars'](backend['env'])))
+
+    assert rendered['BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED'] == 'false'
+
+
+def test_prod_logging_reductions_render_only_on_backend_integration(monkeypatch):
+    prod = _MANIFEST['environments']['prod']
+    _set_workflow_bound_env(monkeypatch, prod)
+    expected = {
+        'BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_ENABLED': 'true',
+        'BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_PERCENT': '1',
+        'BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED': 'true',
+    }
+
+    for name, service in prod['cloud_run']['services'].items():
+        rendered = dict(_MODULE['_parse_deploy_cloud_run_env_vars'](_MODULE['_render_env_vars'](service['env'])))
+        actual = {key: rendered[key] for key in expected if key in rendered}
+        assert actual == (expected if name == 'backend-integration' else {}), name
+    pump = prod['cloud_run']['services']['backend-projection-pump']
+    assert set(expected) <= set(pump['forbidden_env'])
+
+
+def test_prod_backfill_renders_sibling_skip_preservation_pin(monkeypatch):
+    prod = _MANIFEST['environments']['prod']
+    _set_workflow_bound_env(monkeypatch, prod)
+    backfill = prod['cloud_run']['services']['backend-sync-backfill']
+    rendered = _MODULE['_parse_deploy_cloud_run_env_vars'](_MODULE['_render_env_vars'](backfill['env']))
+
+    for key, expected in {
+        'BATCH_PIPELINE_FOLLOWUP_CLAIMED_SIBLING_SKIP_ENABLED': 'false',
+    }.items():
+        assert [(name, value) for name, value in rendered if name == key] == [(key, expected)]
+
+
+@pytest.mark.parametrize('environment', ['dev', 'prod'])
+def test_retired_job_status_poll_settings_are_absent(monkeypatch, environment):
+    config = _MANIFEST['environments'][environment]
+    _set_workflow_bound_env(monkeypatch, config)
+    retired = {'SYNC_POLL_BACKOFF_ENABLED', 'SYNC_POLL_BACKOFF_PERCENT'}
+    for service in config['cloud_run']['services'].values():
+        rendered = _MODULE['_render_env_vars'](service['env'])
+        assert retired.isdisjoint(dict(_MODULE['_parse_deploy_cloud_run_env_vars'](rendered)))

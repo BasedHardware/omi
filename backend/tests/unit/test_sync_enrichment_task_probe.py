@@ -26,11 +26,11 @@ def test_verified_wake_requires_an_undispatched_future_task(monkeypatch, duplica
         client.create_task.side_effect = AlreadyExists('synthetic')
 
     def enqueue():
-        cloud_tasks.enqueue_named_task(
+        return cloud_tasks.enqueue_named_task(
             'q', 'https://example.test/reconcile', 'wake', {}, schedule_at=120, require_future=True
         )
 
-    enqueue()
+    assert enqueue() is not duplicate
     assert client.create_task.call_args.kwargs['timeout'] == 3
     if not duplicate:
         client.get_task.assert_not_called()

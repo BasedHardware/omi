@@ -54,10 +54,6 @@ HELPER_KILL_SWITCHES = {
     'BATCH_ORIGINAL_IDENTITY_EVIDENCE_ENABLED',
     'BATCH_PIPELINE_PROTECTED_SHARE_ENABLED',
     'HOME_SETTLED_EMPTY_WIRE_ENABLED',
-    'EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED',
-    'EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED',
-    'EPISODE_LIVE_MEMBER_CLOSE_ENABLED',
-    'EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED',
     'PUSHER_RECORD_CLOSE_NOTIFY_ENABLED',
     'PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT',
     'PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S',
@@ -68,6 +64,7 @@ HELPER_KILL_SWITCHES = {
     'RECORD_FOLLOWUP_WAKE_ENABLED',
     'RECORD_SEAL_WAKE_PRESERVED_ENABLED',
     'BATCH_PIPELINE_FRESH_GUARD_ENABLED',
+    'ENRICHMENT_AGE_GATE_UNPARK_ENABLED',
     'BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED',
     'BATCH_PIPELINE_DELIVERED_SHARE_ENABLED',
     'BATCH_PROJECTION_OUTBOX',
@@ -79,14 +76,8 @@ HELPER_KILL_SWITCHES = {
     'BATCH_PIPELINE_RETAINED_DIGEST_HOLD_ENABLED',
     'CONVERSATION_OCCASION_RELEVANCE_ENABLED',
     'LATE_AUDIO_SYNC_INTAKE_ENABLED',
-    'EPISODE_RECORDED_TIME_ENABLED',
-    'EPISODE_LIVE_TIMER_START_ENABLED',
     'CONVERSATION_MERGE_BEFORE_PROCESSING',
-    'EPISODE_CARRY_ON_SESSION_END',
-    'EPISODE_HARD_CAP_ACROSS_CONVERSATIONS',
-    'EPISODE_MOMENT_OUTPUT_VALIDATOR',
     'HOME_HIDE_BELOW_FLOOR_ROWS',
-    'EPISODE_COMPOSER_THRIFT',
     'SUMMARY_PROJECTION_DEBT_ENABLED',
     'EPISODE_COMPOSER_REUSE',
     'HOME_EMPTY_OUTPUT_NOISE',
@@ -225,13 +216,12 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
     # outside the pipeline scanner's scope. Keep helper kill switches separate.
     rollout_name = 'SERVER_BATCH_ONLY_WEB_PERCENT'
     assert helper_names == HELPER_KILL_SWITCHES | {
-        'HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED',
         'STT_FREE_ALLOWANCE_WATCH_ENABLED',
         'PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED',
         'CONVERSATION_TERMINAL_FAMILY_MODE',
         'BATCH_ALLOWANCE_INTAKE_PARK_ENABLED',
         'BATCH_HELD_DEAD_LETTER_ENABLED',
-        'BATCH_HELD_POLL_SKIP_ENABLED',
+        'BATCH_PARKED_JOB_SWEEPER_ENABLED',
         'SERVER_BATCH_UNSUPPORTED_LANGUAGES',
         rollout_name,
         'BATCH_PIPELINE_SERVING_PROJECTION_SWEEP',
@@ -243,6 +233,7 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
         'BATCH_PIPELINE_PROVIDER_BACKLOG_RELEASE_ENABLED',
         'BATCH_PIPELINE_MERGE_TX_FRESH_GATE_ENABLED',
         'BATCH_PIPELINE_MERGE_STALE_HEAD_PROMOTE_ENABLED',
+        'BATCH_PIPELINE_MERGE_AGED_GPU_RELEASE_ENABLED',
         'BATCH_PIPELINE_READY_DISCOVERY_CURSOR_ENABLED',
         'BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED',
         'BATCH_SOURCE_REUSE_ENABLED',
@@ -254,6 +245,11 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
         FEATURE_FLAGS_PATH.read_text(encoding='utf-8'), Loader=getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
     )
     flags = {flag['key']: flag for flag in registry['flags']}
+    first_week = flags['FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED']
+    assert first_week['kind'] == 'env'
+    assert first_week['lifecycle'] == 'ops_kill'
+    assert first_week['fail'] == 'open'
+    assert first_week['summary'].startswith('Code default on')
     # Registry lanes are assigned independently of the budget exception owners.
     # The ad1268 sweep replaces account ownership; don't freeze the former account
     # or require a test edit whenever a lane takes ownership of a registry row.
@@ -264,8 +260,9 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
     assert names[pump_name]['owner'] == 'omi-pipeline / lead2'
     assert names[pump_name]['review_by'] == '2026-12-05'
     assert flags[pump_name]['kind'] == 'env'
-    assert flags[pump_name]['lifecycle'] == 'rollout'
-    assert flags[pump_name]['review_by'] == '2026-11-22'
+    assert flags[pump_name]['lifecycle'] == 'config_switch'
+    assert flags[pump_name]['decision'] == 'keep'
+    assert 'review_by' not in flags[pump_name]
     assert flags[pump_name]['fail'] == 'closed'
     sweep_name = 'BATCH_PIPELINE_SERVING_PROJECTION_SWEEP'
     assert names[sweep_name]['owner'] == 'omi-pipeline / lead2'
@@ -277,8 +274,9 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
     unsupported = names['SERVER_BATCH_UNSUPPORTED_LANGUAGES']
     assert unsupported['owner'] == 'planscost'
     assert unsupported['review_by'] == '2026-11-30'
-    assert flags['SERVER_BATCH_UNSUPPORTED_LANGUAGES']['lifecycle'] == 'rollout'
-    assert flags['SERVER_BATCH_UNSUPPORTED_LANGUAGES']['review_by'] == '2026-11-22'
+    assert flags['SERVER_BATCH_UNSUPPORTED_LANGUAGES']['lifecycle'] == 'config_switch'
+    assert flags['SERVER_BATCH_UNSUPPORTED_LANGUAGES']['decision'] == 'keep'
+    assert 'review_by' not in flags['SERVER_BATCH_UNSUPPORTED_LANGUAGES']
     assert 'SERVER_BATCH_UNSUPPORTED_LANGUAGES' in set(env_reads((BACKEND_DIR / 'config/server_batch.py').read_text()))
     rollout = flags[rollout_name]
     assert names[rollout_name]['owner'] == rollout['owner'] == 'planscost'
@@ -296,7 +294,7 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
         assert entry['registry'] == 'config/feature-flags.yaml'
         if name == 'BATCH_PIPELINE_PROTECTED_SHARE_ENABLED':
             assert entry['owner'] == flag['owner'] == 'Pipeline / SCA-1894'
-            assert entry['review_by'] == '2026-11-23'
+            assert entry['review_by'] == '2026-11-30'
         elif name == 'BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED':
             assert entry['owner'] == flag['owner'] == 'batch-custody / lead2'
             assert entry['review_by'] == '2026-12-16'
@@ -337,24 +335,18 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
             assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
             assert entry['review_by'] == '2026-12-19'
         elif name in {
-            'EPISODE_COMPOSER_THRIFT',
             'SUMMARY_PROJECTION_DEBT_ENABLED',
             'HOME_EMPTY_OUTPUT_NOISE',
             'EPISODE_COMPOSER_REUSE',
+            'ENRICHMENT_AGE_GATE_UNPARK_ENABLED',
         }:
             assert entry['owner'] == 'refactor-lead'
             assert entry['review_by'] == '2026-12-10'
         elif name in {
-            'EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED',
-            'EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED',
-            'EPISODE_LIVE_MEMBER_CLOSE_ENABLED',
-            'EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED',
             'HOME_SETTLED_EMPTY_WIRE_ENABLED',
         }:
             assert entry['owner'] == flag['owner'] == 'quality-lead'
-            assert entry['review_by'] == (
-                '2026-11-22' if name == 'EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED' else '2026-12-15'
-            )
+            assert entry['review_by'] == '2026-12-15'
         elif name == 'MCP_CONVERSATION_FETCH_DEFAULT_MAX_SEGMENTS':
             assert entry['owner'] == flag['owner'] == 'quality-lead / q12-mcp-paging'
             assert entry['review_by'] == '2026-12-15'
@@ -364,14 +356,14 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
         else:
             striped = name == 'BATCH_PIPELINE_PROJECTION_STRIPING_ENABLED'
             assert entry['owner'] == ('omi-pipeline' if striped else 'rollout-meetings / occasion architecture')
-            assert entry['review_by'] == ('2026-12-06' if striped else '2026-11-28')
+            assert entry['review_by'] == ('2026-12-06' if striped else '2026-12-05')
         assert flag['kind'] == 'env'
         assert 'backend' in flag['surfaces']
         if name == 'BATCH_PIPELINE_PROTECTED_SHARE_ENABLED':
             assert flag['lifecycle'] == 'rollout'
             assert flag['fail'] == 'closed'
             assert flag['summary'].startswith('Default off')
-            assert flag['review_by'] == entry['review_by']
+            assert flag['extension']['until'] == entry['review_by']
             assert 'separate lead' in flag['ramp']['expander']
             assert 'READY indexes' in flag['ramp']['cohorts'][1]
             assert 'FRESH' in flag['ramp']['clean_metric']
@@ -384,12 +376,6 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
             assert flag['lifecycle'] == 'config_switch'
             assert flag['fail'] == 'open'
             assert '500' in flag['summary'] and '120' in flag['summary']
-        elif name == 'EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED':
-            assert flag['lifecycle'] == 'config_switch'
-            assert flag['fail'] == 'closed'
-            assert flag['summary'].startswith('Default off')
-            assert 'read tolerance' in flag['notes']
-            assert '48 hours' in flag['notes']
         elif name.startswith('PUSHER_RECORD_CLOSE_NOTIFY_ENABLED'):
             default = (
                 'Default 100'
@@ -530,7 +516,8 @@ def test_reconnect_dark_rollout_has_a_dated_release_ramp():
     assert flag['lifecycle'] == 'rollout'
     assert flag['fail'] == 'closed'
     assert flag['review_by'] == '2026-11-20'
-    # The registry extends by an extension block, never by moving review_by; the budget follows it.
-    assert budget['names'][flag['key']]['review_by'] == flag['extension']['until'] == '2026-11-23'
+    assert flag['extension']['until'] == '2026-11-23'
+    # Release targets gate removal by November 30 following the November 27 decision.
+    assert budget['names'][flag['key']]['review_by'] == '2026-11-30'
     assert flag['ramp']['done_by'] == '2026-11-20'
     assert 'Release' in flag['ramp']['expander'] and 'Quality' in flag['ramp']['expander']
