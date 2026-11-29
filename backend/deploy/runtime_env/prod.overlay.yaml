@@ -770,7 +770,7 @@ overlay:
           PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
           # SCA-3504: client job-status GETs are served by backend. Rollback sets enabled to false.
           # SCA-4102 David-only QA, David 2026-11-29: hybrid Home read for his account only; percent stays 0.
-          # Rollback: drop this key (his indexed continuations restart at page one). Kill switch: OMI_HOME_VISIBILITY_INDEX_ENABLED=false.
+          # Rollback: drop this key and roll backend (his indexed continuations restart at page one).
           OMI_HOME_VISIBILITY_INDEX_OWNERS:
             value: vi7SA9ckQCe4ccobWNxlbdcNdC23
             category: rollout
