@@ -5412,7 +5412,7 @@
             },
             "image_reference": {
               "default": "",
-              "description": "Immutable Listen image to deploy, gcr.io/<project>/backend@sha256:<digest>, built from a commit the checked-out source contains. Never together with image_tag (blank keeps the image_tag and running-image behavior)",
+              "description": "Prod only: immutable Listen image to deploy, gcr.io/<project>/backend@sha256:<digest>, built from a commit the checked-out source contains. Never together with image_tag (blank keeps the image_tag and running-image behavior)",
               "required": "false",
               "type": "string"
             },

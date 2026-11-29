@@ -2440,6 +2440,41 @@ def test_listen_image_reference_admits_only_a_contained_listen_digest(tmp_path):
     assert 'image.tag=${' not in deploy['run']
 
 
+@pytest.mark.parametrize(
+    'resolved,pin',
+    [
+        ({'BACKEND_LISTEN_IMAGE_DIGEST': 'sha256:' + 'a' * 64}, 'image.digest=sha256:' + 'a' * 64),
+        ({'BACKEND_LISTEN_IMAGE_TAG': 'abc1234'}, 'image.tag=abc1234'),
+    ],
+)
+def test_listen_dry_run_builds_the_helm_argv_from_one_full_reference(tmp_path, resolved, pin):
+    """The dry-run step composes repository plus pin, and the real argv builder turns it into the Helm pin."""
+    run = _workflow_run_step('gcp_backend_listen_helm.yml', 'Helm diff (dry run)')['run']
+    bin_dir = tmp_path / 'bin'
+    bin_dir.mkdir()
+    calls = tmp_path / 'helm-calls'
+    (bin_dir / 'helm').write_text(f'#!/bin/bash\nprintf \'%s\\n\' "$*" >> "{calls}"\n', encoding='utf-8')
+    (bin_dir / 'python3').write_text(f'#!/bin/bash\nexec "{sys.executable}" "$@"\n', encoding='utf-8')
+    for stub in bin_dir.iterdir():
+        stub.chmod(0o755)
+    overrides = tmp_path / 'overrides.argv'
+    overrides.write_text('', encoding='utf-8')
+    rendered = _render_run(
+        run, {'vars.ENV': 'prod', 'vars.GCP_PROJECT_ID': 'infra-control', 'vars.RUNTIME_GCP_PROJECT_ID': 'runtime-data'}
+    )
+    env = {k: v for k, v in os.environ.items() if not k.startswith('BACKEND_LISTEN_')}
+    env |= {'PATH': f"{bin_dir}{os.pathsep}{os.environ['PATH']}", 'RUNNER_TEMP': str(tmp_path)}
+    env |= {'LISTEN_HELM_ENV_OVERRIDES_ARGV': str(overrides)} | resolved
+    proc = subprocess.run(['bash', '-c', rendered], cwd=BACKEND_DIR.parent, env=env, capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    argv = (tmp_path / 'listen-deploy.argv').read_text(encoding='utf-8').splitlines()
+    assert argv[-2:] == ['--set-string', pin]
+    assert argv[argv.index('--set') + 1] == 'image.repository=gcr.io/infra-control/backend'
+    assert sum(arg.startswith(('image.tag=', 'image.digest=')) for arg in argv) == 1
+    # The same argv, plus the client dry run, is what Helm was asked to render.
+    assert calls.read_text(encoding='utf-8').splitlines()[-1] == ' '.join([*argv[1:], '--dry-run=client'])
+
+
 def _listen_env(tmp_path: Path, tags: dict, *, image='', ancestors=None):
     tmp_path.mkdir(parents=True, exist_ok=True)
     (tmp_path / 'tags.json').write_text(json.dumps(tags), encoding='utf-8')

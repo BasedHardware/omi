@@ -124,7 +124,7 @@ Run service, traffic, runtime env, GKE workload, or the `:latest` tag. If the
 re-push it. The run summary prints the follow-up
 `gcp_backend_listen_helm.yml ... image_tag=<sha7>` dispatch.
 
-The same workflow also takes `image_reference` in place of `image_tag`: one
+In prod, the same workflow also takes `image_reference` in place of `image_tag`: one
 `gcr.io/<project>/backend@sha256:<digest>` reference, such as the digest the
 `build-only` summary records. It deploys that exact image instead of whatever
 the `<sha7>` tag points at. The digest must be labelled with a commit the

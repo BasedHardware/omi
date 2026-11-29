@@ -302,10 +302,25 @@ OTHER_REFERENCE = 'gcr.io/based-hardware/backend@sha256:' + 'b' * 64
     ],
 )
 def test_image_reference_is_validated_before_checkout(tmp_path, mode, updates, accepted):
+    _assert_image_reference_dispatch(tmp_path, mode, 'prod', updates, accepted)
+
+
+@pytest.mark.parametrize('mode', ['deploy', 'rollback'])
+def test_development_refuses_image_reference_and_keeps_its_other_dispatches(tmp_path, mode):
+    # Only prod keeps a serving digest on a later chart-only run.
+    _assert_image_reference_dispatch(tmp_path / 'plain', mode, 'development', {}, True)
+    _assert_image_reference_dispatch(tmp_path / 'tag', mode, 'development', {'image_tag': 'abc1234'}, True)
+    _assert_image_reference_dispatch(
+        tmp_path / 'digest', mode, 'development', {'image_reference': IMAGE_REFERENCE}, False
+    )
+
+
+def _assert_image_reference_dispatch(tmp_path, mode, environment, updates, accepted):
+    tmp_path.mkdir(parents=True, exist_ok=True)
     workflow = yaml.safe_load((ROOT / '.github/workflows/gcp_backend_listen_helm.yml').read_text())
     first = workflow['jobs']['helm-upgrade']['steps'][0]
     assert first['env']['DISPATCH_IMAGE_REFERENCE'] == '${{ inputs.image_reference }}'
-    inputs = dict(mode=mode, environment='prod', image_tag='', image_reference='', evidence_request='')
+    inputs = dict(mode=mode, environment=environment, image_tag='', image_reference='', evidence_request='')
     inputs.update(updates)
     event = tmp_path / 'event.json'
     event.write_text(json.dumps({'inputs': inputs}))
@@ -316,7 +331,7 @@ def test_image_reference_is_validated_before_checkout(tmp_path, mode, updates, a
         env={
             **os.environ,
             'DISPATCH_MODE': mode,
-            'DISPATCH_ENVIRONMENT': 'prod',
+            'DISPATCH_ENVIRONMENT': environment,
             'DISPATCH_IMAGE_REFERENCE': inputs['image_reference'],
             'GITHUB_EVENT_PATH': str(event),
             'GITHUB_REF': 'refs/heads/main',

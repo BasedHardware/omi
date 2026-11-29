@@ -57,7 +57,7 @@ on:
         required: false
         default: ''
       image_reference:
-        description: 'Immutable Listen image to deploy, gcr.io/<project>/backend@sha256:<digest>, built from a commit the checked-out source contains. Never together with image_tag (blank keeps the image_tag and running-image behavior)'
+        description: 'Prod only: immutable Listen image to deploy, gcr.io/<project>/backend@sha256:<digest>, built from a commit the checked-out source contains. Never together with image_tag (blank keeps the image_tag and running-image behavior)'
         required: false
         default: ''
         type: string
@@ -176,12 +176,15 @@ jobs:
               and (.evidence_request | fromjson | type == "object" and
                 (if has("image_only") then .overlay_state == "references" else true end))' "$GITHUB_EVENT_PATH" >/dev/null 2>&1
           fi
-          # image_reference names one immutable Listen image and never rides with image_tag. A deploy
-          # admits its source after checkout; evidence and image-only take only the image their request
-          # already binds; rollback and private-env-migrate take none.
+          # image_reference names one immutable Listen image and never rides with image_tag, so a
+          # tag-bound evidence request leaves it blank. A deploy admits its source after checkout;
+          # evidence and image-only take only the image their request already binds; rollback and
+          # private-env-migrate take none. Prod only: a later chart-only run keeps a serving digest
+          # in prod alone, so a development digest would block those runs.
           IMAGE_REFERENCE="${DISPATCH_IMAGE_REFERENCE:-}"
           jq -e --arg ref "$IMAGE_REFERENCE" '.inputs | (.image_reference // "") == $ref' "$GITHUB_EVENT_PATH" >/dev/null 2>&1
           if [[ -n "$IMAGE_REFERENCE" ]]; then
+            [[ "$DISPATCH_ENVIRONMENT" == prod ]] || exit 1
             [[ "$IMAGE_REFERENCE" =~ ^gcr\.io/[a-z][a-z0-9-]+/backend@sha256:[0-9a-f]{64}$ ]] || exit 1
             jq -e '.inputs | (.image_tag // "") == ""' "$GITHUB_EVENT_PATH" >/dev/null 2>&1
             case "$DISPATCH_MODE" in
