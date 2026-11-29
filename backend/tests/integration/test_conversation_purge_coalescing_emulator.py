@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from database import batch_pipeline_conversation_purge as purge
 from database import batch_pipeline_conversation_purge_scans as scans
 from database import conversation_batch_purge_jobs as jobs
-from database import conversation_purge_budget as purge_budget
+from utils.conversations import deletion_batch_purge_budget as purge_budget
 from database import legal_holds
 from tests.integration.test_conversation_batch_purge_emulator import plane  # noqa: F401
 
@@ -136,7 +136,7 @@ def test_real_route_six_members_one_traversal_both_namespaces(monkeypatch, world
 
     def no_configured_shadow(namespace, _uid, _after):
         shadows.append(namespace)
-        return False, None
+        return False, None, 0
 
     monkeypatch.setattr(purge, 'purge_owner_page', no_configured_shadow)
     monkeypatch.setattr(purge, 'conversation_objects', lambda uid, cid, **k: originals.append(cid) or [])

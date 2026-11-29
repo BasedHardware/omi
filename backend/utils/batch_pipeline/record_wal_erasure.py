@@ -4,7 +4,8 @@ from google.cloud.exceptions import NotFound
 from google.api_core.retry import Retry
 
 from config.record_wal_storage import private_archive_bucket
-from database import conversation_purge_budget as purge_budget, rpc_deadline
+from database import rpc_deadline
+from utils.conversations import deletion_batch_purge_budget as purge_budget
 from utils.other.local_storage import create_storage_client
 
 

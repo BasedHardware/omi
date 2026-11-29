@@ -53,7 +53,8 @@ from typing import Any, Callable, TypeVar
 from prometheus_client import Counter, Histogram
 
 import database.jobstore.codec as codec
-from database import conversation_purge_budget as purge_budget, rpc_deadline
+from database import rpc_deadline
+from utils.conversations import deletion_batch_purge_budget as purge_budget
 from database.jobstore.connection import sql
 from utils.observability.reasons import ReasonFamily, reason_label
 from utils.staging_fence import jobstore_mirror_factory_admits
@@ -577,8 +578,8 @@ class DualStore:
     def _purge_barrier(self) -> str:
         return f'{self.shadow.namespace}/__purge_barrier__'
 
-    def reconcile_owner_page(self, owner_id: str, after: list[str] | None) -> list[str] | None:
-        """Reconcile up to 32 addresses, advancing across at most 128 raw keys."""
+    def reconcile_owner_page(self, owner_id: str, after: list[str] | None) -> tuple[list[str] | None, int]:
+        """Return the next keyset and count of reconciled addresses, capped at 32 per page."""
         from config.batch_pipeline import scheduler_control_key
         from database.batch_pipeline_privacy import privacy_owner_key
 
@@ -643,7 +644,7 @@ class DualStore:
 
         if not raw:
             lane_index = lanes.index(lane) + 1
-            return [lanes[lane_index], '', ''] if lane_index < len(lanes) else None
+            return ([lanes[lane_index], '', ''] if lane_index < len(lanes) else None), 0
 
         keys = []
         for table, key, selected in raw:
@@ -661,7 +662,7 @@ class DualStore:
                     conn.execute(_statement_timeout(limit_seconds()))
 
         limit_seconds()
-        return [lane, table, key]
+        return [lane, table, key], len(keys)
 
     def owner_rows(self, conn: Any, owner_id: str) -> list[tuple[str, str]]:
         """Every mirrored Postgres row that belongs to ``owner_id``, plus its scheduler shard (sorted)."""
@@ -1069,11 +1070,12 @@ def purge_owner(namespace: str, owner_id: str) -> int:
     return store.purge_owner_now(owner_id) if store is not None else 0
 
 
-def purge_owner_page(namespace: str, owner_id: str, after: list[str] | None) -> tuple[bool, list[str] | None]:
+def purge_owner_page(namespace: str, owner_id: str, after: list[str] | None) -> tuple[bool, list[str] | None, int]:
     store = _owner_copy_store(namespace)
     if store is None:
-        return False, None
-    return True, store.reconcile_owner_page(owner_id, after)
+        return False, None, 0
+    next_keyset, reconciled = store.reconcile_owner_page(owner_id, after)
+    return True, next_keyset, reconciled
 
 
 def mirror_refresh(namespace: str, keys) -> None:

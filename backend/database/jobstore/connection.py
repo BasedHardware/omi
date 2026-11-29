@@ -13,7 +13,8 @@ import threading
 from contextlib import contextmanager
 from typing import Any, Callable, Iterator
 
-from database import conversation_purge_budget as purge_budget, rpc_deadline
+from database import rpc_deadline
+from utils.conversations import deletion_batch_purge_budget as purge_budget
 
 MAX_POOL_SIZE = 4
 

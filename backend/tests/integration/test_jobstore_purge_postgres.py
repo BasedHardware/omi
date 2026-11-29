@@ -304,7 +304,9 @@ def test_bounded_shadow_pages_resume_and_preserve_unrelated_rows(stores, resume_
 
     def page(after):
         with rpc_deadline.rpc_deadline(rpc_deadline.now() + 4):
-            return dual.reconcile_owner_page(gone, after)
+            next_keyset, reconciled = dual.reconcile_owner_page(gone, after)
+        assert 0 <= reconciled <= 32
+        return next_keyset
 
     after = None
     passes_to_model = 1 if resume_previous_reader else 2

@@ -1032,50 +1032,6 @@ def retrieve_memory_context_params(
         return []
 
 
-def obtain_emotional_message(
-    uid: str, transcript_segments: List[TranscriptSegment], person_ids: List[str], context: str, emotion: str
-) -> str:
-    user_name, memories_str = get_prompt_memories(uid)
-
-    people = []
-    if person_ids:
-        people_data = users_db.get_people_by_ids(uid, list(set(person_ids)))
-        people = [Person(**p) for p in people_data]
-
-    transcript = TranscriptSegment.segments_as_string(
-        transcript_segments, include_timestamps=False, user_name=user_name, people=people
-    )
-    prompt = f"""
-    You are a thoughtful and encouraging Friend.
-    Your best friend is {user_name}, {memories_str}
-
-    {user_name} just finished a conversation where {user_name} experienced {emotion}.
-
-    You will be given the conversation transcript, and context from previous related conversations of {user_name}.
-
-    Remember, {user_name} is feeling {emotion}.
-    Use what you know about {user_name}, the transcript, and the related context, to help {user_name} overcome this feeling \
-    (if bad), or celebrate (if good), by giving advice, encouragement, support, or suggesting the best action to take.
-
-    Make sure the message is nice and short, no more than 20 words.
-
-    Conversation Transcript:
-    {transcript}
-
-    Context:
-    ```
-    {context}
-    ```
-    """.replace('    ', '').strip()
-    with track_usage(uid, Features.CHAT):
-        return _content_str(get_llm('chat_extraction').invoke(prompt))
-
-
-# **********************************************
-# ************* CHAT V2 LANGGRAPH **************
-# **********************************************
-
-
 class ExtractedInformation(BaseModel):
     people: List[str] = Field(
         default=[],

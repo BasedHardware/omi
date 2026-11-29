@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Callable, Iterator
 
-from database import conversation_purge_budget as purge_budget
+from utils.conversations import deletion_batch_purge_budget as purge_budget
 
 _DEADLINE: ContextVar[float | None] = ContextVar('rpc_deadline', default=None)
 _MARK = '_omi_rpc_deadline_bound'

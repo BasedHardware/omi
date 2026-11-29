@@ -102,7 +102,7 @@ def shadow_from_env(primary):
         return primary
 
 
-def purge_owner_page(namespace: str, uid: str, after: list[str] | None) -> tuple[bool, list[str] | None]:
+def purge_owner_page(namespace: str, uid: str, after: list[str] | None) -> tuple[bool, list[str] | None, int]:
     """Resume a bounded erasure copy page, including a cold configured mirror."""
     from database.jobstore.dual_store import purge_owner_page as reconcile
 

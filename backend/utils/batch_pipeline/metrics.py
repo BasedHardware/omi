@@ -226,6 +226,20 @@ class QueueMetrics:
             'Committed record barrier aged dead letters; custody retained',
             registry=registry,
         )
+        # Cause counters (RECORD_BARRIER_CAUSE_METRICS). Attempts repeat per
+        # row; aged counts committed record_barrier_aged transitions once.
+        self.record_barrier_refusals = Counter(
+            'omi_batch_record_barrier_refusals_total',
+            'Record admission barrier refusal attempts by first failing clause',
+            ['blocker', 'token_kind'],
+            registry=registry,
+        )
+        self.record_barrier_aged = Counter(
+            'omi_batch_record_barrier_aged_total',
+            'Committed record_barrier_aged transitions by first failing clause',
+            ['blocker', 'token_kind'],
+            registry=registry,
+        )
         self.record_dead_letter_stock = Gauge(
             'omi_batch_record_dead_letter_units',
             'Retained record_barrier_aged job stock',
@@ -469,6 +483,26 @@ class QueueMetrics:
             'Capture-order head ready age at scheduler visit',
             ['priority', 'worker_release', 'namespace'],
             buckets=(1, 10, 30, 60, 120, 300, 600, 900, 3600, 86400),
+            registry=registry,
+        )
+        self.gpu_depth_held_age = Histogram(
+            'omi_batch_pipeline_gpu_depth_held_age_seconds',
+            'Age source of GPU rows refused by the projection depth gate at a merge attempt',
+            ['worker_release', 'namespace', 'age_source'],
+            buckets=(60, 600, 3600, 10800, 21600, 43200, 86400, 259200),
+            registry=registry,
+        )
+        self.gpu_aged_releases = Counter(
+            'omi_batch_pipeline_gpu_aged_releases_total',
+            'Aged GPU catch-up rows released through the projection depth gate',
+            ['worker_release', 'namespace'],
+            registry=registry,
+        )
+        self.gpu_aged_release_age = Histogram(
+            'omi_batch_pipeline_gpu_aged_release_age_seconds',
+            'Age of GPU catch-up rows when released through the projection depth gate',
+            ['worker_release', 'namespace', 'age_source'],
+            buckets=(3600, 21600, 43200, 86400, 259200, 604800),
             registry=registry,
         )
         self.head_parked = Counter(

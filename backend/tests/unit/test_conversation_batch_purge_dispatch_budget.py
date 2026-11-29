@@ -9,7 +9,8 @@ from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 from google.cloud.firestore_v1.types import Document, RunQueryResponse
 
-from database import conversation_purge_budget as budget, rpc_deadline
+from database import rpc_deadline
+from utils.conversations import deletion_batch_purge_budget as budget
 from routers import users
 
 

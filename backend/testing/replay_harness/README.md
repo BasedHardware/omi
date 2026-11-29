@@ -4,7 +4,7 @@ Replays real or synthetic pipeline inputs through the actual product code, local
 each item stops at and why. A fix ships only after its failing cases replay to the expected outcome.
 
 Stages, in order (`manifest.STAGES`): `capture_upload`, `admission`, `worker`, `projection`, `final_pass`, `titling`,
-`episodes`, `privacy_cache`. Implemented boundaries are `capture_upload`, `admission`, `titling` and
+`privacy_cache`. Implemented boundaries are `capture_upload`, `admission`, `titling` and
 `privacy_cache`. The others report `not_implemented`, which can never
 satisfy an expectation, and a manifest may not expect a stop at an unimplemented stage.
 

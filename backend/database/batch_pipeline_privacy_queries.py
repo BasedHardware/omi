@@ -3,7 +3,7 @@
 from typing import Any
 from google.cloud.firestore_v1 import FieldFilter
 
-from database.conversation_purge_budget import stream_options
+from utils.conversations.deletion_batch_purge_budget import stream_options
 
 
 def owner_documents(client: Any, namespace: str, table: str, key: str, *, after: Any = None) -> list:
