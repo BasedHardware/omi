@@ -4763,7 +4763,7 @@
     "onTheWayDayProcessesOn": "Ще се обработят на {date}",
     "transcriptHoldLineHint": "Натиснете и задръжте ред, за да посочите кой говори.",
     "experimentalDesign": "Експериментален дизайн",
-    "experimentalDesignDescription": "Изпробвайте новия вид на началния екран и разговорите преди пускането му.",
+    "experimentalDesignDescription": "Изпробвайте новия дизайн преди пускането му.",
     "endConversationShort": "Край",
     "storageUploadedTitle": "Вече качено",
     "storageUploadedSubtitle": "Вече транскрибирано. Нищо не се губи при изтриването на копието от телефона.",
@@ -4787,5 +4787,11 @@
     "storageClearDone": "Изтрито {duration}",
     "storageClearPartial": "Изтрито {deleted}. {remaining} не можа да бъде изтрито.",
     "storageClearOmiUnreachable": "{duration} все още е на вашия Omi. Свържете го и опитайте отново.",
-    "storageClearFailed": "Изтриването не успя. Опитайте отново."
+    "storageClearFailed": "Изтриването не успя. Опитайте отново.",
+    "syncDetailsBeingChecked": "От записани разговори, се проверяват",
+    "deviceCheckingCopies": "Проверка",
+    "deviceCheckingCopiesCaption": "записани разговори",
+    "deviceCatchUpAlsoChecking": "+ {duration} се проверяват",
+    "onTheWayCheckingTitle": "Проверяват се",
+    "onTheWayCheckingFootnote": "Копия на разговори, които вече имате. Остават на този телефон, докато сървърът потвърди, че нищо не липсва, след което се изчистват сами."
 }

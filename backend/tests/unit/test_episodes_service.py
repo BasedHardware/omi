@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from config import episodes as config
+from config import output_language as output_language_config
 from database import episode_receipts
 from database import conversations as conversations_db
 from database import episodes as episodes_db
@@ -31,7 +32,7 @@ def _enabled(monkeypatch):
     monkeypatch.delenv(config.EPISODE_HARD_CAP_ACROSS_CONVERSATIONS_ENV, raising=False)
     monkeypatch.delenv(config.EPISODE_CARRY_ON_SESSION_END_ENV, raising=False)
     monkeypatch.delenv(config.EPISODE_MOMENT_OUTPUT_VALIDATOR_ENV, raising=False)
-    monkeypatch.setenv(config.EPISODE_OUTPUT_LANGUAGE_PIN_ENV, 'on')
+    monkeypatch.setenv(output_language_config.EPISODE_OUTPUT_LANGUAGE_PIN_ENV, 'on')
     monkeypatch.setenv('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
     # These tests exercise a user whose app shows episodes (test_episodes_client_gate covers the marker).
     monkeypatch.setattr(service.client_gate, 'client_seen', lambda uid: True)
@@ -2300,7 +2301,7 @@ def test_a_legacy_unstamped_vietnamese_state_is_detected_and_repaired(monkeypatc
 def test_the_language_pin_kill_switch_restores_the_legacy_prompt(monkeypatch):
     store = StrictFirestore()
     model = FakeModel({'bullets': ['A']})
-    monkeypatch.setenv(config.EPISODE_OUTPUT_LANGUAGE_PIN_ENV, 'off')
+    monkeypatch.setenv(output_language_config.EPISODE_OUTPUT_LANGUAGE_PIN_ENV, 'off')
     assert (
         service.record_moment(UID, _moment(), _collaborators(model, now=T0 + timedelta(minutes=1), store=store))
         == 'applied'
@@ -2353,33 +2354,6 @@ def test_idle_closing_read_schedules_compose_immediately(monkeypatch, read):
         service.episode_for_conversation(UID, 'c1', collaborators=reader)
     closed = episodes_db.get_episode(UID, first['id'], firestore_client=store)
     assert closed['status'] == 'closed'
-    assert scheduled == [(UID, first['id'])]
-
-
-def test_idle_closing_list_read_schedules_compose_in_the_same_call(monkeypatch):
-    from utils.episodes import home_read
-
-    # This fixture's capture is old enough to be "late"; keep today's close-time compose.
-    monkeypatch.setenv(config.EPISODE_COMPOSER_THRIFT_ENV, 'off')
-    store = StrictFirestore()
-    _attach(store, 'c1', minutes=0)
-    first = episodes_db.get_current_episode(UID, firestore_client=store)
-    scheduled = []
-    monkeypatch.setattr(service.composer, 'schedule', lambda uid, eid, **kw: scheduled.append((uid, eid)))
-    monkeypatch.setattr(
-        home_read,
-        '_read_members',
-        lambda *a, **kw: {
-            'c1': {
-                'status': 'completed',
-                'started_at': T0,
-                'finished_at': T0 + timedelta(minutes=1),
-                'structured': {'title': 'A meeting', 'overview': 'Notes'},
-            }
-        },
-    )
-    wires = home_read.project_episodes(UID, [first], firestore_client=store)
-    assert wires[0]['status'] == 'closed'
     assert scheduled == [(UID, first['id'])]
 
 

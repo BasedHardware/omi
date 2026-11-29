@@ -15892,8 +15892,7 @@ class AppLocalizationsMk extends AppLocalizations {
   String get experimentalDesign => 'Експериментален дизајн';
 
   @override
-  String get experimentalDesignDescription =>
-      'Испробајте го новиот изглед на почетниот екран и разговорите пред објавување.';
+  String get experimentalDesignDescription => 'Испробајте го новиот дизајн пред објавување.';
 
   @override
   String get endConversationShort => 'Заврши';
@@ -15987,4 +15986,25 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Не можеше да се избрише. Обидете се повторно.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Од снимени разговори, се проверува';
+
+  @override
+  String get deviceCheckingCopies => 'Проверка';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'снимени разговори';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration се проверува';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Се проверува';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Копии од разговорите што веќе ги имате. Тие остануваат на овој телефон додека серверот не потврди дека ништо не недостасува, а потоа се бришаат сами.';
 }

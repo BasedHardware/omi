@@ -4798,7 +4798,7 @@
     "onTheWayDayProcessesOn": "Processa em {date}",
     "transcriptHoldLineHint": "Toque e segure uma linha para dar nome a quem fala.",
     "experimentalDesign": "Design experimental",
-    "experimentalDesignDescription": "Experimente o novo visual do Início e das conversas antes do lançamento.",
+    "experimentalDesignDescription": "Experimente o novo design antes do lançamento.",
     "endConversationShort": "Encerrar",
     "storageUploadedTitle": "Já enviado",
     "storageUploadedSubtitle": "Transcrito. Ao remover a cópia do celular, você não perde nada.",
@@ -4822,5 +4822,11 @@
     "storageClearDone": "Excluídos {duration}",
     "storageClearPartial": "Excluídos {deleted}. {remaining} não puderam ser excluídos.",
     "storageClearOmiUnreachable": "{duration} ainda está no seu Omi. Conecte o dispositivo e tente novamente.",
-    "storageClearFailed": "Não foi possível excluir. Tente novamente."
+    "storageClearFailed": "Não foi possível excluir. Tente novamente.",
+    "syncDetailsBeingChecked": "De conversas gravadas, em verificação",
+    "deviceCheckingCopies": "Verificando",
+    "deviceCheckingCopiesCaption": "conversas gravadas",
+    "deviceCatchUpAlsoChecking": "+ {duration} em verificação",
+    "onTheWayCheckingTitle": "Em verificação",
+    "onTheWayCheckingFootnote": "Cópias de conversas que você já tem. Elas ficam neste telefone até o servidor confirmar que nada está faltando e, então, são limpas automaticamente."
 }

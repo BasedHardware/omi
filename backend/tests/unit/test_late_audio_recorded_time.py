@@ -2,7 +2,6 @@
 
 from datetime import datetime, timedelta, timezone
 import pytest
-from utils.episodes import finalize as episode_finalize
 from config import episodes as config
 from config import recorded_time as flags
 from database import episode_timeline, episodes
@@ -60,10 +59,9 @@ def test_old_chunks_ignore_different_current_live_stamps_and_merge(monkeypatch):
 
 def test_late_listen_batches_use_real_temporal_assignment_and_retry_enrichment(monkeypatch):
     store = StrictFirestore()
-    marks, attachments = [], []
+    marks = []
     monkeypatch.setattr(late_audio.lifecycle, 'ingest_sync_conversation', lambda uid, incoming: intake(store, incoming))
     monkeypatch.setattr(late_audio.outbox, 'mark', lambda *a, **k: marks.append((a, k)))
-    monkeypatch.setattr(episode_finalize, 'schedule_synced_intake_attach', lambda *a: attachments.append(a))
     row = {
         'id': 'live-generation',
         'source': 'omi',
@@ -95,7 +93,7 @@ def test_late_listen_batches_use_real_temporal_assignment_and_retry_enrichment(m
     assert first['id'] == second['id'] == retry['id']
     assert second['finished_at'] == T0 + timedelta(seconds=40)
     assert len(second['transcript_segments']) == len(retry['transcript_segments']) == 2
-    assert len(marks) == len(attachments) == 3
+    assert len(marks) == 3
     assert not second['sync_live_target']
 
 
@@ -198,141 +196,6 @@ def test_live_timer_wire_is_current_episode_start_and_has_rollback(monkeypatch):
     assert service.to_wire(episode)['timer_started_at'] is None
 
 
-@pytest.mark.parametrize('arrival_order', ['forward', 'reverse', 'interleaved'])
-def test_morning_shape_34_fragments_replayed_through_sync_intake(monkeypatch, timeline_store, arrival_order):
-    """22m recorded speech arrives 2–4h late, with a new live stamp on every fragment.
-
-    Synthetic speech replaces private content; 29 ambiguous continuations would
-    independently fail the synthetic discard scorer. A six-minute early
-    silence makes two conversations; the 30m episode gap makes one occasion.
-    """
-    store = timeline_store
-    monkeypatch.setattr(service.client_gate, 'client_seen', lambda uid: True)
-    monkeypatch.setattr(late_audio.lifecycle, 'ingest_sync_conversation', lambda uid, incoming: intake(store, incoming))
-    monkeypatch.setattr(late_audio.outbox, 'mark', lambda *a, **kw: None)
-    c = service.Collaborators(firestore_client=store, now=lambda: NOW)
-    # No provider calls: recovery content stays in the real member conversations.
-    # Exercise production repointing, including closed episodes, on each append.
-    monkeypatch.setattr(service, '_record_recovered', lambda *a, **kw: 'skipped_applied')
-    monkeypatch.setattr(
-        episode_finalize,
-        'schedule_synced_intake_attach',
-        lambda uid, cid, row: service._attach_synced(uid, cid, row, c),
-    )
-    store.rows[('users', 'u', 'episode_links', 'current')] = {'episode_id': 'current-live'}
-    store.rows[('users', 'u', 'episodes', 'current-live')] = episodes.seal(
-        'u', _episode('current-live', NOW, NOW, 'live')
-    )
-    offsets = [0, 20] + [400 + i * 29 for i in range(32)]
-    order = list(range(34))
-    if arrival_order == 'reverse':
-        order.reverse()
-    if arrival_order == 'interleaved':
-        order = order[::2] + order[1::2]
-    from utils.conversations.relevance import decide_relevance
-    from utils.conversations.processing_trigger import ProcessingTrigger
-
-    def fragment_text(i):
-        return (
-            f'For checklist item {i}, the team agreed to review the release plan on Friday.'
-            if i < 5
-            else 'Coming over there in a second, and then we can carry on with that.'
-        )
-
-    calls = {'isolated': 0, 'occasion': 0}
-
-    def relevance(texts, *, protected, slot, discard=True):
-        def model(*_):
-            calls[slot] += 1
-            return discard
-
-        return decide_relevance(
-            trigger=ProcessingTrigger.SYNC_UPDATE,
-            texts=texts,
-            speech_seconds=18,
-            has_photos=False,
-            user_kept=False,
-            exempt=False,
-            trusted_wake_word=False,
-            model_discards=model,
-            calendar_retains=lambda: False,
-            occasion_retains=lambda: protected or None,
-        )
-
-    # Identical synthetic scorer, 34 isolated assessments: 29 discards and 5 keeps.
-    baseline = [relevance([fragment_text(i)], protected=False, slot='isolated', discard=i >= 5) for i in range(34)]
-    assert sum(d.discard for d in baseline) == 29
-    assert calls['isolated'] == 34
-    for arrival, i in enumerate(order):
-        captured = T0 + timedelta(seconds=offsets[i])
-        uploaded = T0 + timedelta(hours=2, seconds=arrival * 220)
-        row = {
-            'id': f'live-stamp-{i}',
-            'source': 'omi',
-            'client_device_id': 'pendant',
-            'started_at': captured,
-            'created_at': uploaded,
-            'finished_at': uploaded,
-            'data_protection_level': 'standard',
-        }
-        segments = [
-            {
-                'id': f'fragment-{i}',
-                'start': 0.0,
-                'end': 18.0,
-                'speaker_id': 0,
-                'text': fragment_text(i),
-            }
-        ]
-        assert is_late(recorded_span(captured, segments), uploaded)
-        late_audio.ingest_late_transcript('u', row, segments)
-    kept = [
-        row for key, row in store.rows.items() if len(key) == 4 and key[2] == 'conversations' and not row.get('deleted')
-    ]
-    assert len(kept) == 2
-    assert sum(len(row['transcript_segments']) for row in kept) == 34
-    assert all(not row['discarded'] for row in kept)
-    # Finalization assesses the canonical spans, not their 34 arrival fragments.
-    # Episode ownership supplies context before either paid discard tier.
-    from types import SimpleNamespace
-    from utils.conversations.relevance_io import occasion_retention
-
-    monkeypatch.setattr(episodes, 'get_firestore_client', lambda: store)
-    monkeypatch.setattr(episode_timeline, 'get_firestore_client', lambda: store)
-    monkeypatch.setattr(service.conversations_db, 'get_firestore_client', lambda: store)
-    for row in kept:
-        reason = occasion_retention('u', SimpleNamespace(**row))
-        assert reason == 'occasion_member'
-        assert not relevance([s['text'] for s in row['transcript_segments']], protected=reason, slot='occasion').discard
-    assert calls == {'isolated': 34, 'occasion': 0}  # 34 fewer discard LLM calls.
-    assert sorted(s['text'] for row in kept for s in row['transcript_segments']) == sorted(
-        fragment_text(i) for i in range(34)
-    )
-    for row in kept:
-        assert row['finished_at'] == row['started_at'] + timedelta(
-            seconds=max(s['end'] for s in row['transcript_segments'])
-        )
-        assert (row['finished_at'] - row['started_at']).total_seconds() < 22 * 60
-    old = [
-        row
-        for key, row in store.rows.items()
-        if len(key) == 4 and key[2] == 'episodes' and key[-1] != 'current-live' and not row.get('recorded_merged_into')
-    ]
-    assert len(old) == 1
-    assert set(old[0]['conversation_ids']) == {row['id'] for row in kept}
-    assert (
-        sum(
-            len(store.rows[('users', 'u', 'conversations', cid)]['transcript_segments'])
-            for cid in old[0]['conversation_ids']
-        )
-        == 34
-    )
-    assert old[0]['status'] == 'closed' and old[0]['started_at'] == T0
-    assert old[0]['last_activity_at'] == old[0]['closed_at'] == T0 + timedelta(seconds=offsets[-1] + 18)
-    assert store.rows[('users', 'u', 'episode_links', 'current')] == {'episode_id': 'current-live'}
-    assert episodes.get_episode('u', 'current-live', firestore_client=store)['last_activity_at'] == NOW
-
-
 @pytest.fixture(scope='module')
 def transcript_module():
     from routers.listen import transcripts
@@ -357,7 +220,6 @@ def test_listen_persistence_uses_late_intake_before_live_writes(monkeypatch, tra
     )
     monkeypatch.setattr(late_audio.lifecycle, 'ingest_sync_conversation', lambda uid, incoming: intake(store, incoming))
     monkeypatch.setattr(late_audio.outbox, 'mark', lambda *a, **kw: None)
-    monkeypatch.setattr(episode_finalize, 'schedule_synced_intake_attach', lambda *a: None)
     processor = TranscriptProcessor.__new__(TranscriptProcessor)
 
     async def call(fn, *a, **kw):
@@ -394,24 +256,6 @@ def test_listen_persistence_uses_late_intake_before_live_writes(monkeypatch, tra
     processor._deliver_segments.assert_not_called()
 
 
-def test_live_route_returns_authoritative_timer_without_capture_fallback(monkeypatch):
-    from fastapi import FastAPI
-    from fastapi.testclient import TestClient
-    from routers import episodes as router
-    from utils.other import endpoints as auth
-
-    monkeypatch.setattr(router, '_admitted', lambda *a, **kw: True)
-    monkeypatch.setattr(router.service, 'live_episode', lambda uid: _episode('current', T0, T0, 'live'))
-    monkeypatch.setattr(router.service, 'last_closed_episode', lambda *a, **kw: None)
-    app = FastAPI()
-    app.include_router(router.router)
-    app.dependency_overrides[auth.get_current_user_uid] = lambda: 'synthetic'
-    response = TestClient(app).get('/v1/episodes/live')
-    assert response.status_code == 200
-    data = response.json()
-    assert data['episode']['timer_started_at'] == data['episode']['started_at'] == T0.isoformat().replace('+00:00', 'Z')
-
-
 def test_recorded_quiet_close_stays_thirty_minutes_even_when_finalize_runs_late(timeline_store):
     store = timeline_store
     row = _episode('live', T0, T0, 'live')
@@ -429,35 +273,6 @@ def test_recorded_quiet_close_stays_thirty_minutes_even_when_finalize_runs_late(
 def test_live_ownership_rotates_at_exactly_four_hours():
     live = _episode('live', T0, T0 + timedelta(hours=3, minutes=59), 'live')
     assert timeline.choose_recorded_episode([live], T0 + timedelta(hours=4), T0 + timedelta(hours=4)) is None
-
-
-def test_realtime_transport_does_not_open_arrival_time_episode_for_late_speech(monkeypatch):
-    import asyncio
-    import threading
-    from utils.episodes import live
-
-    monkeypatch.setattr(live.client_gate, 'client_seen_cached', lambda uid: True)
-    monkeypatch.setattr(
-        live.conversations_db, 'get_conversation_raw_snapshot', lambda *a, **kw: {'started_at': T0, 'source': 'omi'}
-    )
-    calls = []
-    event_loop_thread = threading.get_ident()
-
-    def schedule(*args):
-        assert threading.get_ident() != event_loop_thread
-        calls.append(args)
-
-    monkeypatch.setattr(episode_finalize, 'schedule_synced_intake_attach', schedule)
-
-    def reject(*a, **kw):
-        raise AssertionError('historical speech reached live tracker')
-
-    monkeypatch.setattr(live.tracker, 'observe', reject)
-    asyncio.run(
-        live.on_realtime_segments('u', [{'start': 10, 'end': 20, 'text': 'Synthetic recorded speech.'}], 'c', 'omi')
-    )
-    assert len(calls) == 1
-    assert calls[0][2]['finished_at'] == T0 + timedelta(seconds=20)
 
 
 def test_recorded_origin_reads_are_bounded_and_refresh_after_one_minute(monkeypatch):
@@ -687,7 +502,6 @@ def test_late_words_become_one_line_across_batches_and_a_retry_adds_nothing(monk
     store = StrictFirestore()
     monkeypatch.setattr(late_audio.lifecycle, 'ingest_sync_conversation', lambda uid, incoming: intake(store, incoming))
     monkeypatch.setattr(late_audio.outbox, 'mark', lambda *a, **k: None)
-    monkeypatch.setattr(episode_finalize, 'schedule_synced_intake_attach', lambda *a: None)
     row = {
         'id': 'live',
         'source': 'omi',

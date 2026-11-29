@@ -11,7 +11,7 @@ from prometheus_client import Counter
 
 from config.monthly_usage import FIELDS as USAGE_FIELDS, usage_month_epoch
 from utils import executors
-from utils.episodes.metrics import reuse_or_create
+from utils.metric_collectors import reuse_or_create
 from utils.observability.reasons import MonthlyUsageShadowOutcome, ReasonFamily, reason_label
 
 SHADOW = reuse_or_create(

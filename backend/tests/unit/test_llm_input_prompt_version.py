@@ -79,7 +79,11 @@ PINNED: dict[str, dict[str, str]] = {
         'notes-10': 'f30e589568d4f2050e800e032e2edff2d9c9117d48a2138db22bd48721d37450',
         # The async notes runner changes scheduling while keeping the same prompt inputs and output schema.
         # SCA-4146 refreshes the digest for deadline classification only. Keep completed checkpoints reusable.
-        'notes-11': '88fbaf7d9ae28853f51a704135e4323af32384a175aa2e32d142b357eb6bb544',
+        # SCA-5535 refreshes it again for an import-path move in utils/llm/output_language.py (the pin moved
+        # from config.episodes to config.output_language); prompt text and output are unchanged.
+        # SCA-5535 PR4a drops an unused TYPE_CHECKING import of the deleted episode_evidence module from
+        # utils/llm/conversation_processing.py; prompt text and output are unchanged.
+        'notes-11': 'a002f96b48ef0e0e789cd960c13b64933cd3d758a34aa9db2a49e4c575a003d8',
     },
     'l1': {'l1-1': '0ad51076315481003b05af2a90ce18797539846e35f4970680dff906c00b7d70'},
 }

@@ -17,13 +17,5 @@ def ownership_enabled(uid: str | None = None) -> bool:
     return os.getenv('HOME_PROCESSING_OWNERSHIP_ENABLED', 'true').strip().lower() == 'true' and in_cohort(uid)
 
 
-def live_member_notes_enabled(uid: str | None = None) -> bool:
-    return os.getenv('HOME_LIVE_MEMBER_NOTES_DEFERRED_ENABLED', 'true').strip().lower() == 'true' and in_cohort(uid)
-
-
 def bounded_member_notes_enabled() -> bool:
     return default_on('HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED')
-
-
-def owner_cache_enabled() -> bool:
-    return os.getenv('HOME_LIVE_OWNER_CACHE_ENABLED', 'true').strip().lower() == 'true'

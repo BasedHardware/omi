@@ -537,8 +537,15 @@ class _SyncPageState extends State<SyncPage> {
     } else if (syncProvider.needsAttentionWalsCount > 0) {
       title = l.syncCardNeedsAttention(syncProvider.needsAttentionWalsCount);
       titleColor = Colors.orangeAccent;
+    } else if (readyToSync > 0 &&
+        pending.where((w) => w.status == WalStatus.miss).every(walIsConversationCopy) &&
+        walSeconds(pending.where(walIsConversationCopy)) > 0) {
+      // Only copies of conversations the server already created: being checked, not ready to sync.
+      title = '${l.onTheWayCheckingTitle} · ${dur(walSeconds(pending.where(walIsConversationCopy)))}';
+      subtitle = l.onTheWayCheckingFootnote;
+      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : Colors.grey.shade400;
     } else if (readyToSync > 0) {
-      final seconds = walSeconds(pending.where((w) => w.status == WalStatus.miss));
+      final seconds = walSeconds(pending.where((w) => w.status == WalStatus.miss && !walIsConversationCopy(w)));
       title = seconds > 0 ? l.syncCardReadyAmount(dur(seconds)) : l.syncCardReadyCount(readyToSync);
       action = statusActionPill(l.sync, OmiColors.accent, () {
         if (context.read<ConnectivityProvider>().isConnected) {

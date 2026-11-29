@@ -11,7 +11,7 @@ from database import _client, conversations, processing_attention
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.batch_pipeline import live
 from utils.conversations import fragment_visibility, phase_shadow, summary_delivery
-from utils.episodes import composer, home_read
+from utils.episodes import composer
 
 T0 = datetime(2026, 11, 3, tzinfo=timezone.utc)
 ROWS = [
@@ -95,25 +95,6 @@ def test_predicates_match_without_shadow_with_shadow_and_with_derivation_failure
             assert fn(row, **kwargs) == expected
         assert counter(reader) == errors + 1
         assert row == before
-
-
-@pytest.mark.parametrize('list_row', [False, True])
-def test_episode_member_projection_is_identical(monkeypatch, no_firestore, list_row):
-    rows = {
-        str(i): {'id': str(i), 'started_at': T0, 'finished_at': T0 + timedelta(seconds=30), **row}
-        for i, row in enumerate(ROWS)
-    }
-    episode = {'id': 'ep', 'status': 'closed', 'started_at': T0, 'conversation_ids': list(rows)}
-    before = deepcopy((episode, rows))
-    monkeypatch.setenv('PHASE_SHADOW_ENABLED', 'false')
-    expected = home_read.project_episode('u', episode, members=rows, list_row=list_row)
-    monkeypatch.setenv('PHASE_SHADOW_ENABLED', 'true')
-    assert home_read.project_episode('u', episode, members=rows, list_row=list_row) == expected
-    errors = counter('episode_member')
-    monkeypatch.setattr(phase_shadow, 'derive_conversation_phase', fail)
-    assert home_read.project_episode('u', episode, members=rows, list_row=list_row) == expected
-    assert counter('episode_member') == errors + len(rows)
-    assert (episode, rows) == before
 
 
 def test_attention_projection_is_identical_and_reuses_the_same_query_footprint(monkeypatch):

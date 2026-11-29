@@ -4798,7 +4798,7 @@
     "onTheWayDayProcessesOn": "Zostaną przetworzone {date}",
     "transcriptHoldLineHint": "Przytrzymaj wiersz, aby nazwać osobę, która mówi.",
     "experimentalDesign": "Eksperymentalny wygląd",
-    "experimentalDesignDescription": "Wypróbuj nowy wygląd ekranu głównego i rozmów przed wydaniem.",
+    "experimentalDesignDescription": "Wypróbuj nowy wygląd przed wydaniem.",
     "endConversationShort": "Zakończ",
     "storageUploadedTitle": "Już przesłane",
     "storageUploadedSubtitle": "Transkrypcja gotowa. Po usunięciu kopii z telefonu niczego nie stracisz.",
@@ -4822,5 +4822,11 @@
     "storageClearDone": "Usunięto {duration}",
     "storageClearPartial": "Usunięto {deleted}. {remaining} nie udało się usunąć.",
     "storageClearOmiUnreachable": "{duration} wciąż znajduje się na Twoim Omi. Podłącz urządzenie i spróbuj ponownie.",
-    "storageClearFailed": "Nie udało się usunąć. Spróbuj ponownie."
+    "storageClearFailed": "Nie udało się usunąć. Spróbuj ponownie.",
+    "syncDetailsBeingChecked": "Z nagranych rozmów, sprawdzane",
+    "deviceCheckingCopies": "Sprawdzanie",
+    "deviceCheckingCopiesCaption": "nagrane rozmowy",
+    "deviceCatchUpAlsoChecking": "+ {duration} sprawdzane",
+    "onTheWayCheckingTitle": "Sprawdzanie",
+    "onTheWayCheckingFootnote": "Kopie rozmów, które już masz. Pozostają na tym telefonie, dopóki serwer nie potwierdzi, że nic nie brakuje, a potem znikają same."
 }

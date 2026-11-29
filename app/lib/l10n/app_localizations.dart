@@ -27768,7 +27768,7 @@ abstract class AppLocalizations {
   /// Subtitle for the Experimental Design toggle in Developer Settings
   ///
   /// In en, this message translates to:
-  /// **'Try the new look for Home and conversations before it is released.'**
+  /// **'Try the new design before it\'s released.'**
   String get experimentalDesignDescription;
 
   /// Short label of the button that ends the conversation in progress, in a bar beside Pause and Ask Omi; keep it to one short word
@@ -27914,6 +27914,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Couldn\'t delete. Try again.'**
   String get storageClearFailed;
+
+  /// Sync details row label. Audio copies on the phone that belong to conversations the server already created; they stay until the server confirms nothing is missing. Shown next to a duration such as '15h'.
+  ///
+  /// In en, this message translates to:
+  /// **'From recorded conversations, being checked'**
+  String get syncDetailsBeingChecked;
+
+  /// Short label on the device page stat line, followed by a duration such as '15h'. Copies of recorded conversations the server is confirming. Keep it to one short word.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking'**
+  String get deviceCheckingCopies;
+
+  /// Caption after 'Checking 15h' on the device page stat line: what is being checked. Lowercase fragment.
+  ///
+  /// In en, this message translates to:
+  /// **'recorded conversations'**
+  String get deviceCheckingCopiesCaption;
+
+  /// Second caption on the device page 'Catching up' stat line: how much more audio is copies of recorded conversations being confirmed. {duration} is like '15h'.
+  ///
+  /// In en, this message translates to:
+  /// **'+ {duration} being checked'**
+  String deviceCatchUpAlsoChecking(String duration);
+
+  /// Section header and row title on the On the Way page for copies of conversations the server already created, kept until it confirms nothing is missing.
+  ///
+  /// In en, this message translates to:
+  /// **'Being checked'**
+  String get onTheWayCheckingTitle;
+
+  /// Explanation under the 'Being checked' section on the On the Way page. Reassuring, plain language.
+  ///
+  /// In en, this message translates to:
+  /// **'Copies of conversations you already have. They stay on this phone until the server confirms nothing is missing, then clear on their own.'**
+  String get onTheWayCheckingFootnote;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

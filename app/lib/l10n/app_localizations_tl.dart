@@ -15956,7 +15956,7 @@ class AppLocalizationsTl extends AppLocalizations {
   String get experimentalDesign => 'Eksperimental na disenyo';
 
   @override
-  String get experimentalDesignDescription => 'Subukan ang bagong itsura ng Home at mga pag-uusap bago ito ilabas.';
+  String get experimentalDesignDescription => 'Subukan ang bagong disenyo bago ito ilabas.';
 
   @override
   String get endConversationShort => 'Tapusin';
@@ -16050,4 +16050,25 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Hindi natanggal. Subukan ulit.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Mula sa mga nakarekord na pag-uusap, sinusuri';
+
+  @override
+  String get deviceCheckingCopies => 'Sinusuri';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'mga nakarekord na pag-uusap';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration ang sinusuri';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Sinusuri';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Mga kopya ng mga pag-uusap na mayroon ka na. Mananatili ang mga ito sa teleponong ito hanggang kumpirmahin ng server na walang kulang, pagkatapos ay magbubura mag-isa.';
 }

@@ -69,9 +69,9 @@ from config.episodes import (
     MOMENT_MIN_WORDS,
     F_JOIN_VARIANT,
     episode_hard_cap_across_conversations_enabled,
-    episode_output_language_pinned,
     episodes_enabled_for,
 )
+from config.output_language import episode_output_language_pinned
 from database import action_items as action_items_db
 from database import conversations as conversations_db
 from database import episode_receipts

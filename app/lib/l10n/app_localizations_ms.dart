@@ -15866,7 +15866,7 @@ class AppLocalizationsMs extends AppLocalizations {
   String get experimentalDesign => 'Reka bentuk percubaan';
 
   @override
-  String get experimentalDesignDescription => 'Cuba rupa baharu Laman Utama dan perbualan sebelum ia dikeluarkan.';
+  String get experimentalDesignDescription => 'Cuba reka bentuk baharu sebelum ia dikeluarkan.';
 
   @override
   String get endConversationShort => 'Tamat';
@@ -15960,4 +15960,25 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Tidak dapat memadam. Cuba lagi.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Dari perbualan yang dirakam, sedang disemak';
+
+  @override
+  String get deviceCheckingCopies => 'Menyemak';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'perbualan yang dirakam';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration sedang disemak';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Sedang disemak';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Salinan perbualan yang anda sudah ada. Ia kekal pada telefon ini sehingga pelayan mengesahkan tiada apa-apa yang hilang, kemudian dikosongkan secara automatik.';
 }

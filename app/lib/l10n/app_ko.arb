@@ -4763,7 +4763,7 @@
     "onTheWayDayProcessesOn": "{date}에 처리",
     "transcriptHoldLineHint": "줄을 길게 누르면 말하는 사람의 이름을 지정할 수 있습니다.",
     "experimentalDesign": "실험적 디자인",
-    "experimentalDesignDescription": "홈과 대화의 새로운 디자인을 출시 전에 사용해 보세요.",
+    "experimentalDesignDescription": "새로운 디자인을 출시 전에 사용해 보세요.",
     "endConversationShort": "종료",
     "storageUploadedTitle": "업로드됨",
     "storageUploadedSubtitle": "텍스트로 변환되었습니다. 휴대전화 사본을 삭제해도 잃는 것은 없습니다.",
@@ -4787,5 +4787,11 @@
     "storageClearDone": "{duration} 삭제됨",
     "storageClearPartial": "{deleted} 삭제됨. {remaining} 삭제에 실패했습니다.",
     "storageClearOmiUnreachable": "{duration}이(가) 아직 Omi에 있습니다. 연결한 후 다시 시도해 주세요.",
-    "storageClearFailed": "삭제하지 못했습니다. 다시 시도해 주세요."
+    "storageClearFailed": "삭제하지 못했습니다. 다시 시도해 주세요.",
+    "syncDetailsBeingChecked": "녹음된 대화에서, 확인 중",
+    "deviceCheckingCopies": "확인 중",
+    "deviceCheckingCopiesCaption": "녹음된 대화",
+    "deviceCatchUpAlsoChecking": "+ {duration} 확인 중",
+    "onTheWayCheckingTitle": "확인 중",
+    "onTheWayCheckingFootnote": "이미 있는 대화의 복사본입니다. 서버가 누락된 항목이 없는지 확인할 때까지 이 휴대폰에 남아 있다가 자동으로 지워집니다."
 }

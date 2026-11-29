@@ -4763,7 +4763,7 @@
     "onTheWayDayProcessesOn": "Apstrādās {date}",
     "transcriptHoldLineHint": "Nospiediet un turiet rindu, lai nosauktu runātāju.",
     "experimentalDesign": "Eksperimentālais dizains",
-    "experimentalDesignDescription": "Izmēģiniet sākuma ekrāna un sarunu jauno izskatu pirms tā izlaišanas.",
+    "experimentalDesignDescription": "Izmēģiniet jauno dizainu pirms tā izlaišanas.",
     "endConversationShort": "Beigt",
     "storageUploadedTitle": "Jau augšupielādēts",
     "storageUploadedSubtitle": "Transkribēts. Dzēšot tālruņa kopiju, nekas nepazudīs.",
@@ -4787,5 +4787,11 @@
     "storageClearDone": "Izdzēsts {duration}",
     "storageClearPartial": "Izdzēsts {deleted}. {remaining} nevarēja izdzēst.",
     "storageClearOmiUnreachable": "{duration} joprojām ir jūsu Omi ierīcē. Savienojiet to un mēģiniet vēlreiz.",
-    "storageClearFailed": "Nevarēja izdzēst. Mēģiniet vēlreiz."
+    "storageClearFailed": "Nevarēja izdzēst. Mēģiniet vēlreiz.",
+    "syncDetailsBeingChecked": "No ierakstītajām sarunām, notiek pārbaude",
+    "deviceCheckingCopies": "Pārbauda",
+    "deviceCheckingCopiesCaption": "ierakstītas sarunas",
+    "deviceCatchUpAlsoChecking": "+ {duration} tiek pārbaudītas",
+    "onTheWayCheckingTitle": "Notiek pārbaude",
+    "onTheWayCheckingFootnote": "Sarunu kopijas, kas jums jau ir. Tās paliek šajā telefonā, līdz serveris apstiprina, ka nekas nepietrūkst, pēc tam notīrās pašas."
 }

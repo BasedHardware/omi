@@ -12284,7 +12284,7 @@
     "onTheWayDayProcessesOn": "{date}న ప్రాసెస్ అవుతుంది",
     "transcriptHoldLineHint": "ఎవరు మాట్లాడుతున్నారో పేరు పెట్టడానికి ఒక పంక్తిని నొక్కి పట్టుకోండి.",
     "experimentalDesign": "ప్రయోగాత్మక డిజైన్",
-    "experimentalDesignDescription": "విడుదలకు ముందే హోమ్ మరియు సంభాషణల కొత్త రూపాన్ని ప్రయత్నించండి.",
+    "experimentalDesignDescription": "విడుదలకు ముందే కొత్త డిజైన్‌ను ప్రయత్నించండి.",
     "endConversationShort": "ముగించు",
     "storageUploadedTitle": "ఇప్పటికే అప్‌లోడ్ చేయబడింది",
     "storageUploadedSubtitle": "ట్రాన్‌స్క్రిప్ట్ చేయబడింది. ఫోన్‌లోని కాపీని తొలగించినా ఏమీ పోదు.",
@@ -12308,5 +12308,11 @@
     "storageClearDone": "{duration} తొలగించబడింది",
     "storageClearPartial": "{deleted} తొలగించబడింది. {remaining} తొలగించడం సాధ్యం కాలేదు.",
     "storageClearOmiUnreachable": "{duration} ఇంకా మీ Omiలోనే ఉంది. దీన్ని కనెక్ట్ చేసి మళ్లీ ప్రయత్నించండి.",
-    "storageClearFailed": "తొలగించడం సాధ్యం కాలేదు. మళ్లీ ప్రయత్నించండి."
+    "storageClearFailed": "తొలగించడం సాధ్యం కాలేదు. మళ్లీ ప్రయత్నించండి.",
+    "syncDetailsBeingChecked": "రికార్డ్ చేసిన సంభాషణల నుండి, తనిఖీ అవుతోంది",
+    "deviceCheckingCopies": "తనిఖీ",
+    "deviceCheckingCopiesCaption": "రికార్డ్ చేసిన సంభాషణలు",
+    "deviceCatchUpAlsoChecking": "+ {duration} తనిఖీ అవుతోంది",
+    "onTheWayCheckingTitle": "తనిఖీ అవుతోంది",
+    "onTheWayCheckingFootnote": "మీకు ఇప్పటికే ఉన్న సంభాషణల కాపీలు. ఏమీ లేకపోవడం లేదని సర్వర్ నిర్ధారించే వరకు అవి ఈ ఫోన్‌లో ఉంటాయి, తర్వాత స్వయంగా తొలగిపోతాయి."
 }

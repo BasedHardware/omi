@@ -12284,7 +12284,7 @@
     "onTheWayDayProcessesOn": "{date} کو پروسیس ہوں گے",
     "transcriptHoldLineHint": "بولنے والے کا نام رکھنے کے لیے کسی سطر کو دبا کر رکھیں۔",
     "experimentalDesign": "تجرباتی ڈیزائن",
-    "experimentalDesignDescription": "ریلیز سے پہلے ہوم اور گفتگو کی نئی شکل آزمائیں۔",
+    "experimentalDesignDescription": "ریلیز سے پہلے نیا ڈیزائن آزمائیں۔",
     "endConversationShort": "ختم",
     "storageUploadedTitle": "پہلے ہی اپ لوڈ ہو چکا ہے",
     "storageUploadedSubtitle": "ٹرانسکرپٹ ہو چکا ہے۔ فون سے کاپی ہٹانے پر کچھ بھی ضائع نہیں ہوگا۔",
@@ -12308,5 +12308,11 @@
     "storageClearDone": "{duration} حذف ہو گیا",
     "storageClearPartial": "{deleted} حذف ہو گیا۔ {remaining} حذف نہیں ہو سکا۔",
     "storageClearOmiUnreachable": "{duration} ابھی بھی آپ کے Omi پر ہے۔ اسے کنیکٹ کریں اور دوبارہ کوشش کریں۔",
-    "storageClearFailed": "حذف نہیں ہو سکا۔ دوبارہ کوشش کریں۔"
+    "storageClearFailed": "حذف نہیں ہو سکا۔ دوبارہ کوشش کریں۔",
+    "syncDetailsBeingChecked": "ریکارڈ شدہ بات چیتوں سے، چیک ہو رہا ہے",
+    "deviceCheckingCopies": "چیک ہو رہا ہے",
+    "deviceCheckingCopiesCaption": "ریکارڈ شدہ بات چیت",
+    "deviceCatchUpAlsoChecking": "+ {duration} چیک ہو رہا ہے",
+    "onTheWayCheckingTitle": "چیک ہو رہا ہے",
+    "onTheWayCheckingFootnote": "بات چیتوں کی کاپیاں جو آپ کے پاس پہلے سے موجود ہیں۔ یہ اس فون پر اس وقت تک رہیں گی جب تک سرور تصدیق نہ کر لے کہ کچھ بھی غائب نہیں، پھر خود بخود صاف ہو جائیں گی۔"
 }

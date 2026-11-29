@@ -12284,7 +12284,7 @@
     "onTheWayDayProcessesOn": "در {date} پردازش می‌شود",
     "transcriptHoldLineHint": "برای نام‌گذاری گوینده، روی یک خط فشار دهید و نگه دارید.",
     "experimentalDesign": "طراحی آزمایشی",
-    "experimentalDesignDescription": "ظاهر جدید صفحه اصلی و گفتگوها را پیش از انتشار امتحان کنید.",
+    "experimentalDesignDescription": "طراحی جدید را پیش از انتشار امتحان کنید.",
     "endConversationShort": "پایان",
     "storageUploadedTitle": "قبلاً آپلود شده",
     "storageUploadedSubtitle": "رونویسی شده. با حذف نسخهٔ گوشی چیزی از دست نمی‌رود.",
@@ -12308,5 +12308,11 @@
     "storageClearDone": "{duration} حذف شد",
     "storageClearPartial": "{deleted} حذف شد. {remaining} قابل حذف نبود.",
     "storageClearOmiUnreachable": "{duration} هنوز روی Omi شما است. آن را متصل کنید و دوباره تلاش کنید.",
-    "storageClearFailed": "حذف انجام نشد. دوباره تلاش کنید."
+    "storageClearFailed": "حذف انجام نشد. دوباره تلاش کنید.",
+    "syncDetailsBeingChecked": "از گفتگوهای ضبط‌شده، در حال بررسی",
+    "deviceCheckingCopies": "در حال بررسی",
+    "deviceCheckingCopiesCaption": "گفتگوهای ضبط‌شده",
+    "deviceCatchUpAlsoChecking": "+ {duration} در حال بررسی",
+    "onTheWayCheckingTitle": "در حال بررسی",
+    "onTheWayCheckingFootnote": "نسخه‌هایی از گفتگوهایی که از قبل دارید. این نسخه‌ها روی این گوشی می‌مانند تا سرور تأیید کند هیچ چیزی کم نیست، سپس خودبه‌خود پاک می‌شوند."
 }

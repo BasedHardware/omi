@@ -1871,6 +1871,23 @@ final class ConversationAction extends RegisteredEvent {
   Map<String, Object> get properties => {"action": action.wireName, "surface": surface.wireName};
 }
 
+enum ConversationAskOpenedConversationState {
+  live("live"),
+  finishing("finishing"),
+  finished("finished");
+  const ConversationAskOpenedConversationState(this.wireName);
+  final String wireName;
+}
+
+final class ConversationAskOpened extends RegisteredEvent {
+  const ConversationAskOpened({required this.conversationState});
+  final ConversationAskOpenedConversationState conversationState;
+  @override
+  String get wireName => "Conversation Ask Opened";
+  @override
+  Map<String, Object> get properties => {"conversation_state": conversationState.wireName};
+}
+
 final class SpeakerTagPromptsViewed extends RegisteredEvent {
   const SpeakerTagPromptsViewed({required this.promptCount, required this.firstTime});
   final int promptCount;
