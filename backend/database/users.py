@@ -74,6 +74,7 @@ from database.redis_db import (
     try_acquire_user_platform_write_lock,
 )
 from utils.other.request_deadline import request_deadline_remaining_seconds
+from utils.other.list_budget import budgeted_document_get
 from models.users import (
     LOCATION_CONTEXT_DISCLOSED_PROVIDERS,
     LOCATION_CONTEXT_PURPOSE,
@@ -1156,22 +1157,24 @@ def create_person(uid: str, data: dict):
     return data
 
 
-def get_person(uid: str, person_id: str, *, include_dismissed: bool = False):
+def get_person(uid: str, person_id: str, *, include_dismissed: bool = False, budget=None):
     """Return one owner-scoped person, hiding soft-dismissed records by default.
 
     ``include_dismissed`` is reserved for complete-account export paths. Normal
     product reads must not make dismissed people or their voice data visible.
+    Budgeted identity reads use the stored person without reconciling the
+    separate voice-learning ledger.
     """
 
     person_ref = db.collection('users').document(uid).collection('people').document(person_id)
-    person_doc = person_ref.get()
+    person_doc = budgeted_document_get(person_ref, budget)
     if not person_doc.exists:
         return None
     person_data = person_doc.to_dict()
     if not include_dismissed and person_data.get('is_dismissed') is True:
         return None
     person_data.setdefault('id', person_doc.id)
-    return project_person_learning(uid, person_data, firestore_client=db)
+    return person_data if budget is not None else project_person_learning(uid, person_data, firestore_client=db)
 
 
 def get_people(uid: str, *, include_dismissed: bool = False, memoize: bool = False):
