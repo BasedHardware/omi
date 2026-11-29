@@ -76,6 +76,8 @@ export class ApiHttpError extends Error {
     public readonly status: number,
     message: string,
     public readonly state?: string,
+    /** The server's own `detail` sentence, when it sent one. */
+    public readonly detail?: string,
   ) {
     super(message);
     this.name = 'ApiHttpError';
@@ -141,10 +143,12 @@ async function fetchWithAuthResponse<T>(
         throw new ApiHttpError(401, 'Unauthorized - please sign in again');
       }
       let state: string | undefined;
+      let detail: string | undefined;
       try {
         const body = JSON.parse(errorText);
         const value = body?.state ?? body?.detail?.state;
         if (typeof value === 'string') state = value;
+        if (typeof body?.detail === 'string') detail = body.detail;
       } catch {
         /* Non-JSON errors retain their HTTP status. */
       }
@@ -152,6 +156,7 @@ async function fetchWithAuthResponse<T>(
         response.status,
         `API error: ${response.status} ${response.statusText}`,
         state,
+        detail,
       );
     }
 
@@ -2094,6 +2099,10 @@ export async function cancelSubscription(): Promise<CancelSubscriptionResponse |
     return response;
   } catch (error) {
     console.error('cancelSubscription error:', error);
+    // The server explains refusals (Play-managed, prepaid, no subscription); show its words.
+    if (error instanceof ApiHttpError && error.detail) {
+      return { status: 'error', message: error.detail };
+    }
     return null;
   }
 }
