@@ -226,6 +226,13 @@ def _evaluate_quiet_check(
     # that committed is counted, after the transaction returns.
     terminal: list[tuple[str, str | None]] = []
 
+    def decide(uid: str, row: dict[str, Any], refusal: str | None) -> None:
+        # A bound finalization job means an admission already ended this check
+        # (counted in quiet_finalization.run when it was the quiet admission);
+        # this wake only replays a retirement that failed after that commit.
+        if not row.get('finalization_job_id'):
+            terminal.append((uid, refusal))
+
     @firestore.transactional
     def evaluate(transaction: Any) -> dict[str, Any]:
         terminal.clear()
@@ -294,7 +301,7 @@ def _evaluate_quiet_check(
             transaction.update(
                 job_ref, {'status': 'quiet_done', 'reconcile_after_at': firestore.DELETE_FIELD, 'updated_at': _now()}
             )
-            terminal.append((job['uid'], refusal))
+            decide(job['uid'], row, refusal)
             return {'status': 'done', 'reason': refusal}
         if (
             enabled_empty_exit
@@ -317,14 +324,14 @@ def _evaluate_quiet_check(
                     'last_failure_code': reason,
                 },
             )
-            terminal.append((job['uid'], refusal))
+            decide(job['uid'], row, refusal)
             return {'status': 'done', 'reason': reason, 'exit': 'record_orphan_repair'}
         empty = empty or empty_exit
         if deadline is None:
             transaction.update(
                 job_ref, {'status': 'quiet_done', 'reconcile_after_at': firestore.DELETE_FIELD, 'updated_at': _now()}
             )
-            terminal.append((job['uid'], refusal))
+            decide(job['uid'], row, refusal)
             return {'status': 'done'}
         # Short, bounded retry for a lost admission; live sessions get a minute
         # probe so an expired lease becomes due without waiting for a reconnect.

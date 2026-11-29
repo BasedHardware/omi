@@ -241,6 +241,14 @@ def test_committed_content_admission_counts_once(quiet_store, monkeypatch, outco
     # A Cloud Tasks redelivery of the same generation is stale and adds nothing.
     assert quiet_tests.quiet.run(JOB_ID, 1, firestore_client=quiet_store) == 'stale'
     assert outcomes() == {(_arm(), 'content', 'backend-sync'): 1.0}
+    # This fixture skips the post-commit retirement, as a failed
+    # stop_quiet_check_for_conversation would: the successor still waits. It
+    # retires on the processing row's refusal and must not count it again.
+    successor = quiet_tests._job(quiet_store)['dispatch_generation']
+    assert quiet_tests._job(quiet_store)['status'] == 'waiting_quiet'
+    assert quiet_tests.quiet.run(JOB_ID, successor, firestore_client=quiet_store) == 'done'
+    assert quiet_tests._job(quiet_store)['status'] == 'quiet_done'
+    assert outcomes() == {(_arm(), 'content', 'backend-sync'): 1.0}
 
 
 def test_refused_admission_is_not_terminal(quiet_store, monkeypatch, outcomes):

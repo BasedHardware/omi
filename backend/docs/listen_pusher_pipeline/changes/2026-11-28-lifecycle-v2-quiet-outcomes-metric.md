@@ -22,15 +22,18 @@ vs content quiet-check outcomes, split by cohort arm, that it can read from Mana
 No uid, digest or bucket ever reaches a label. One reader per process, so at most four series per instance.
 
 **What counts as one terminal decision:**
-- In `evaluate_quiet_check`: the `quiet_done` retirements on an admission refusal or a missing deadline, and the
-  empty park exit (`record_orphan_repair` / `operator_review`).
+- In `evaluate_quiet_check`: every `quiet_done` retirement on a recovery-admission refusal (`no_content` is
+  `empty`; `status`, `has_job`, `tombstoned`, `locked` and the rest are `content`) or on a missing deadline, and the
+  empty park exit (`record_orphan_repair` / `operator_review`). A row that already carries a `finalization_job_id` is
+  not counted here: an admission already ended that check, and this wake replays a retirement that failed after the
+  admission committed.
 - In `quiet_finalization.run`: a committed SERVER_RECOVERY admission (`content`; its intent commit retires the
   check, so the reserved successor wake is stale), a committed empty deletion (`empty`), and the empty repair
   handoff after its retirement (`empty`). Without these two, the series would be biased. Cohort-arm empty rows keep
   their obligation and end in the deletion. Control-arm empty rows retire inside `evaluate`. Content admissions
   retire through the intent commit.
-- Not counted: `stale`, deferred or re-armed wakes, refused admissions, ownership refusals, missing conversations,
-  account fences, and document-size holds.
+- Not counted: `stale`, deferred or re-armed wakes, a `request_finalization` that returns `route: noop` in
+  `run()` (the check stays armed), ownership refusals, missing conversations, account fences, and document-size holds.
 
 **One increment per committed decision:** `evaluate` runs inside a Firestore transaction that the SDK reruns after
 a contended commit. The callable only records its `(uid, refusal)` decision, reset on every attempt. The counter
@@ -38,8 +41,8 @@ moves after `evaluate(client.transaction())` returns, so only the committed atte
 that never commits counts nothing. A Cloud Tasks redelivery of the same generation is `stale`. Telemetry failures
 are swallowed (`except Exception: pass`), like `listen_quiet_check_empty_exit_total`.
 
-**Known edge:** if the post-admission quiet-check retirement fails (it is logged as a deferred-retirement
-fallback), the successor wake later retires the check with a refusal and counts `content` a second time.
+If the post-admission retirement fails (logged as a deferred-retirement fallback), the successor wake sees the
+bound `finalization_job_id` and retires without counting again.
 
 **Scrape:** `backend/deploy/cloud_run_gmp_sidecar.yaml` keeps `omi_.*`. The enumerated `omi_(…)` group in
 `backend/deploy/cloud_run_gmp_sync.yaml` (backend-sync, where the finalization route evaluates quiet checks) now
