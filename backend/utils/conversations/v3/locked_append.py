@@ -1,9 +1,9 @@
-"""Late speech into a locked or frozen row: only speech the row does not hold, and only when it must, moves.
+"""Late speech into a locked row: only when the grown row could not be stored intact does new speech move.
 
 A locked row appends late speech as on main whenever the grown row stores intact (``size_check.prepare``). Past a
-hard limit, or losing a speaker placement to the storage's caps, the row keeps exactly its stored version and only
-speech it does not hold goes to continuations, cut by main's budget and the evidence budget, untitled. A frozen
-row is always handled that way. A probe whose codec keeps failing leaves main's normal path.
+hard limit, or losing a speaker placement to the storage's caps, the row keeps exactly what it published and only
+the speech main's own append dedupe calls new goes to continuations, cut by main's budget and the evidence budget,
+untitled. A probe whose codec keeps failing leaves main's normal path.
 """
 
 import logging
@@ -16,28 +16,19 @@ logger = logging.getLogger(__name__)
 CONTINUATION_FIELD = '_v3_late_continuation'
 
 
-def split(window, prior, recordings):
-    """(lines ``prior`` already holds, genuinely new lines) of a window planned onto locked ``prior``.
-
-    Held: its audio overlaps, by any amount, a span ``prior`` claims on its recording (``planner.claimed_overlap``,
-    the frozen-ownership rule; a revised or re-issued turn, whatever its id, text or bounds now), or the row's own
-    append dedupe recognises it. Only the rest is new speech.
-    """
+def split(window, prior):
+    """(lines ``prior`` already holds, genuinely new lines) by the row's own append dedupe (``planner.present_in``:
+    ids, revised ids and overlapping equivalent text)."""
     present = planner.present_in(prior.get('transcript_segments') or [])
     origin = prior['started_at']
-    claimed = {
-        rid: [(c['start'], c['end']) for c in recording.get('claims') or [] if c.get('conversation_id') == prior['id']]
-        for rid, recording in recordings.items()
-    }
     held, late = [], []
     for line in window['lines']:
-        covered = planner.claimed_overlap(claimed.get(line['conversation_id'], ()), line)
         segment = {
             **line['segment'],
             'start': (line['start'] - origin).total_seconds(),
             'end': (line['end'] - origin).total_seconds(),
         }
-        (held if covered or present(segment) else late).append(line)
+        (held if present(segment) else late).append(line)
     return held, late
 
 

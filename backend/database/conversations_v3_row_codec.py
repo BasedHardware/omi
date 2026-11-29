@@ -71,6 +71,10 @@ def guard_staged(data, path):
 
     field, document = staged_sizes(data, path)
     if field > HARD_FIELD_LIMIT or document > HARD_DOCUMENT_LIMIT:
-        error = InvalidArgument(f'Document {path} exceeds the maximum allowed size ({field} B field, {document} B)')
+        name = f'projects/-/databases/(default)/documents/{path}'  # Firestore's own message, which callers parse
+        error = InvalidArgument(
+            f"Document '{name}' cannot be written because its size ({document} bytes, largest field {field} bytes) "
+            'exceeds the maximum allowed size'
+        )
         error.conversation_id = path.rsplit('/', 1)[-1]  # pyright: ignore[reportAttributeAccessIssue]
         raise error

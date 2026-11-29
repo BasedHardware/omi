@@ -32,8 +32,6 @@ EVIDENCE_SHARE = 0.95
 # Persisted: a card whose published lines once exceeded MAIN_TRANSCRIPT_BUDGET under the size cap (one only the larger
 # budget creates). Kept across live rewrites; a re-outline never cuts through such a card while it is open.
 SIZE_EXTENDED_FIELD = 'v3_size_extended'
-# Transient (``_v3_``): a window built as exactly its locked prior's stored transcript (v3/locked_append).
-FROZEN_FIELD = '_v3_frozen'
 # Transient (``_v3_``): the stretch a window (and the row built from it) was planned in.
 STRETCH_FIELD = '_v3_stretch'
 logger = logging.getLogger(__name__)
@@ -372,11 +370,6 @@ def _join_sitdown(lines: list, entries: list[dict[str, Any]]) -> list[dict[str, 
     return result
 
 
-def claimed_overlap(spans, line):
-    """Whether a line's audio overlaps any claimed span, by any amount: a frozen card holds such a turn."""
-    return any(a < line['end'] and line['start'] < b or a <= line['start'] == line['end'] < b for a, b in spans)
-
-
 def _keep_published(group, entries, ownership, size_cap, held=None):
     """Outline entries with no topic start inside a protected card's claimed audio interval.
 
@@ -641,8 +634,7 @@ def ending_cut(finished_at, cuts, silence_gap):
 def build(uid, window, recordings, existing=None, *, allocated=None, manual_end_home_visible=True):
     lines = window['lines']
     start, end = lines[0]['start'], max(line['end'] for line in lines)
-    frozen = bool(existing and window.get(FROZEN_FIELD))  # exactly its stored version (v3/locked_append)
-    if existing and (not is_unlocked(existing) or window.get('_held_provisional') or frozen):
+    if existing and (not is_unlocked(existing) or window.get('_held_provisional')):
         held_end = end
         start, end = existing['started_at'], existing['finished_at']
         if isinstance(existing.get(CUT_FIELD), datetime) and existing.get('manual_end'):
@@ -658,7 +650,7 @@ def build(uid, window, recordings, existing=None, *, allocated=None, manual_end_
         segments.append(segment)
     pieces, files, claims = [], [], {}
     published = window.get('_published', {})
-    retained = existing and (not is_unlocked(existing) or frozen)
+    retained = existing and not is_unlocked(existing)
     for rid in dict.fromkeys(line['conversation_id'] for line in lines):
         recording = recordings[rid]
         owned = [line for line in lines if line['conversation_id'] == rid]
@@ -698,8 +690,6 @@ def build(uid, window, recordings, existing=None, *, allocated=None, manual_end_
         # Finished copies own user edits and mixed-source merge speech. Append
         # new recorded lines rather than rebuilding away those edits/windows.
         old_segments = deepcopy(existing.get('transcript_segments') or [])
-        if frozen:
-            segments = []  # nothing appended: every field derived below is the stored version's own
         already_present = present_in(old_segments)
         segments = old_segments + [s for s in segments if not already_present(s)]
         segments.sort(key=lambda s: s['start'])
@@ -982,7 +972,6 @@ class Ownership:
         self.rows = [r for r in rows if not is_unlocked(r)] + [r for r in rows if is_unlocked(r)]
         self.tombstone_ids = {r['id'] for r in self.rows if r.get('deleted')}
         self.locked_ids = {r['id'] for r in self.rows if not is_unlocked(r)} - self.tombstone_ids
-        self.frozen_ids = set()
         self._keys = {r['id']: _segment_keys(r) for r in self.rows}
         self._claims: dict[str, Any] = {}
         for rid, recording in (recordings or {}).items():
@@ -1007,12 +996,6 @@ class Ownership:
             later = next((s for s in starts if s > row['started_at'] and s >= row['finished_at']), None)
             self._reach[row['id']] = cut if later is None else min(cut, later)
 
-    def freeze(self, ids):
-        """Rows kept exactly as stored own, as locked runs, every line overlapping their claims (``claimed_overlap``)."""
-        self.frozen_ids |= set(ids)
-        self.locked_ids |= set(ids)
-        self._seen.clear()
-
     def owner_of(self, line):
         cached = self._seen.get(id(line))
         if cached is None or cached[0] is not line:
@@ -1021,14 +1004,6 @@ class Ownership:
 
     def _owner(self, line):
         rid = line['conversation_id']
-        claims = self._claims.get(rid)
-        if self.frozen_ids and claims:
-            frozen = next(
-                (r for r in self.rows if r['id'] in self.frozen_ids and claimed_overlap(claims.get(r['id'], ()), line)),
-                None,
-            )
-            if frozen is not None:
-                return frozen
         exact = [row for row in self.rows if _holds_line(row, line, self._keys[row['id']])]
         sourced = next((row for row in exact if rid in (row.get('v3_recording_ids') or ())), None)
         if sourced is not None:
@@ -1036,6 +1011,7 @@ class Ownership:
         legacy = next((row for row in exact if not row.get('v3_recording_ids')), None)
         if legacy is not None:
             return legacy
+        claims = self._claims.get(rid)
         owner = next(
             (r for r in self.rows if _contains_line(r, line, None if claims is None else claims.get(r['id'], ()))),
             None,

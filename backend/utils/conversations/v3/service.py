@@ -804,7 +804,7 @@ async def _plan_projection(
             )
         return windows, merge, reserved
 
-    async def build(windows, merge, reserved, effects=None, frozen=frozenset()):
+    async def build(windows, merge, reserved, effects=None):
         async def effect(fn, *args):
             # A plan the size check may replace defers its side effects until its rows are the ones committed.
             if effects is None:
@@ -867,16 +867,6 @@ async def _plan_projection(
             revoked_native = bool(prior and prior['id'] in revoked_native_ids)
             # A manual window that never produced notes may still be open by the natural clock.
             current_window = {**prior, 'status': 'in_progress'} if prior and revoked_native else prior
-            if prior and prior['id'] in frozen:
-                # A published row whose rebuild would pass a hard limit keeps its stored transcript and claims: it is
-                # built as a locked row over the lines it holds, so End and processing still run on it, and only its
-                # new speech moves, to bounded successors (v3/size_check, v3/locked_append).
-                held, late = locked_append.split(window, prior, recordings)
-                windows.extend(locked_append.continuations(window, late))
-                if not held:
-                    continue
-                window = {**window, 'lines': held}
-                window[planner.FROZEN_FIELD] = True
             row = planner.build(
                 uid,
                 window,
@@ -889,13 +879,12 @@ async def _plan_projection(
                 # A locked row that late speech would grow past Firestore's hard limits, or make lose speaker
                 # evidence, keeps what it published; the new speech goes to continuation rows (v3/locked_append).
                 # Any row that stores intact appends as main.
-                held, late = locked_append.split(window, prior, recordings)
+                held, late = locked_append.split(window, prior)
                 if late and await run_blocking(db_executor, locked_append.overflows, uid, row, prior):
                     windows.extend(locked_append.continuations(window, late))
                     if not held:
                         continue  # unwritten, the stored row and its claims stay exactly as they are
                     window = {**window, 'lines': held}
-                    window[planner.FROZEN_FIELD] = True
                     row = planner.build(
                         uid,
                         window,
@@ -1097,7 +1086,7 @@ async def _plan_projection(
     # Every row is sized with the commit codec before it is written (v3/size_check). A stretch with a row that
     # would not store is planned with main's estimate budget; a published row that fallback would cut is locked
     # at its stored extent first.
-    fallback, frozen, effects, rows = {}, set(), [], []
+    fallback, effects, rows = {}, [], []
     for attempt in range(size_check.ATTEMPTS):
         last = attempt + 1 == size_check.ATTEMPTS
         cuts = set(), set(), set()
@@ -1107,19 +1096,12 @@ async def _plan_projection(
             ownership.locked_ids |= pins
             continue
         effects = []
-        rows = await build(windows, merge, reserved, effects, frozen=frozenset(frozen))
-        over, hard = await run_blocking(db_executor, size_check.check, uid, rows, existing)
-        if last:
+        rows = await build(windows, merge, reserved, effects)
+        over = await run_blocking(db_executor, size_check.check, uid, rows, existing)
+        if last or over <= fallback.keys():
             break
-        if not over <= fallback.keys():
-            logger.info('event=v3_transcript_size_check outcome=replan stretches=%d', len(over - fallback.keys()))
-            fallback.update(dict.fromkeys(over, planner.MAIN_TRANSCRIPT_BUDGET))
-        elif not hard <= frozen:
-            logger.info('event=v3_transcript_size_check outcome=freeze rows=%d', len(hard - frozen))
-            frozen |= hard
-            ownership.freeze(hard)
-        else:
-            break
+        logger.info('event=v3_transcript_size_check outcome=replan stretches=%d', len(over - fallback.keys()))
+        fallback.update(dict.fromkeys(over, planner.MAIN_TRANSCRIPT_BUDGET))
     for effect in effects:
         await run_blocking(db_executor, effect)
     return rows

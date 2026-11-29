@@ -3,8 +3,9 @@
 ``prepare`` encodes a row as the commit stages it (codec, settle stamp, Firestore's storage-size rules) and reads
 back every line's speaker placement; a codec fault is retried once and never cached. A planned row past the soft
 limits or losing evidence plans its stretch with ``planner.MAIN_TRANSCRIPT_BUDGET``, never shrinking a published
-row (``pinned``); a stored row still past a hard limit is frozen, exactly as stored (v3/locked_append). Only bytes
-that pass are carried (``CHECKED_ENCODING``); ``guard_staged`` refuses any staged write past the hard limits.
+row (``pinned``). Only bytes that pass are carried (``CHECKED_ENCODING``). A published row whose rebuild still
+passes a hard limit is not carried: ``guard_staged`` refuses it before it is sent and the pass parks with main's
+one-seed size quarantine (rebuilding the same audio to more than about twice its stored size is required for that).
 """
 
 import logging
@@ -29,7 +30,7 @@ logger = logging.getLogger(__name__)
 FIELD_LIMIT = 768 * 1024
 DOCUMENT_LIMIT = 900 * 1024
 __all__ = ['HARD_DOCUMENT_LIMIT', 'HARD_FIELD_LIMIT']
-# Planning passes per reconcile: published-row locks, fallback stretches and frozen rows only grow.
+# Planning passes per reconcile: published-row locks and fallback stretches only grow.
 ATTEMPTS = 5
 
 
@@ -104,11 +105,9 @@ def prepare(uid, row, prior):
 
 
 def check(uid, rows, existing):
-    """(stretch keys to plan again with main's budget, ids of stored priors whose rows still pass a hard limit).
-
-    Every row whose exact bytes are storable and keep every speaker placement carries them.
-    """
-    over, hard = set(), set()
+    """Stretch keys to plan again with main's budget. Every row whose exact bytes are storable and keep every speaker
+    placement carries them."""
+    over = set()
     for row in rows:
         row.pop(CHECKED_ENCODING, None)
         if row.get('deleted'):
@@ -132,9 +131,7 @@ def check(uid, rows, existing):
             )
             if row.get(planner.STRETCH_FIELD) is not None:
                 over.add(row[planner.STRETCH_FIELD])
-        if prior is not None and encoded is not None and not storable(field, document):
-            hard.add(prior['id'])
-    return over, hard
+    return over
 
 
 def protected_cuts(groups, cuts, fallback):

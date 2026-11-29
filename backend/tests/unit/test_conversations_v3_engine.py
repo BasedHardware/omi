@@ -1119,6 +1119,18 @@ async def test_real_shaped_dinner_is_one_row_with_main_placements(monkeypatch):
         assert len(planner.windows(groups, [[entry()]])) == 2  # round 7's margin split it
 
 
+def test_a_130_minute_dinner_cuts_once_at_the_two_hour_cap(monkeypatch):
+    """Review replays (130 minutes: main 485 + 217, this budget 648 + 54), at a tenth: one cut, by the two-hour cap,
+    every part within two hours and no more parts than main."""
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
+    scaled(monkeypatch)
+    groups = outline.stretches([recording(segments=dinner_segments(lines=72, minutes=130))], NOW + timedelta(hours=4))
+    cuts = set(), set()
+    parts = planner.windows(groups, [[entry()]], cuts=cuts)
+    assert len(parts) == 2 == len(main_capped(groups[0]['lines'])) and cuts == (set(), set())
+    assert all(max(l['end'] for l in w['lines']) - w['lines'][0]['start'] <= planner.CAP for w in parts)
+
+
 def test_two_hour_cap_still_applies(monkeypatch):
     monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
     lines = [{'id': str(i), 'text': 'short words', 'start': 60 * i, 'end': 60 * i + 50} for i in range(180)]
