@@ -3,7 +3,7 @@
 from config.conversations_v3 import transcript_size_cap_enabled
 from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
-from utils.conversations.v3 import policy, visibility
+from utils.conversations.v3 import policy, sync_repeats, visibility
 from utils.conversations.v3.outline import SILENCE, playback_origin, sitdown as is_sitdown
 from utils.conversations.v3.word_floor import text_word_count
 
@@ -456,9 +456,15 @@ def build(uid, window, recordings, existing=None, *, allocated=None, manual_end_
         whole_lines = unsplit_lines(old_segments)
         keys.update((line['id'], line['start'], line['end']) for line in whole_lines)
         comparable = old_segments + whole_lines
+        # A device-sync line never changes once transcribed, but sync_repeats may show it whole or trimmed
+        # (its stored id with other text and span), and the kill switch can flip between the two. A finished
+        # copy keeps the variant it stored; appending the other would show the copy twice.
+        stored_sync_ids = {s.get('id') for s in old_segments if s.get('id') and sync_repeats.is_sync(s)}
 
         def already_present(segment):
             if (segment.get('id'), segment.get('start'), segment.get('end')) in keys:
+                return True
+            if segment.get('id') in stored_sync_ids and sync_repeats.is_sync(segment):
                 return True
             text = ' '.join(segment.get('text', '').casefold().split())
             # Same words are a duplicate only when they overlap the stored line in time; a speaker

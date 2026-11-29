@@ -1,0 +1,271 @@
+"""The v3 projection hides a device-sync line's repeat of live speech (``utils/conversations/v3/sync_repeats``).
+
+Every case runs the real ``outline.stretches`` on synthetic recordings: a live row (no ``sync:`` scope) and a
+sync row whose lines carry the ``sync:`` scope the sync pipeline stamps.
+"""
+
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from utils.conversations.v3 import outline, planner, sync_repeats
+
+T0 = datetime(2026, 3, 14, 9, 0, tzinfo=timezone.utc)
+NOW = T0 + timedelta(hours=2)
+LIVE_LINE = 'We should move the planning meeting to Thursday because the venue is booked on Wednesday.'
+
+
+@pytest.fixture(autouse=True)
+def flag_default(monkeypatch):
+    monkeypatch.delenv(sync_repeats.SYNC_REPEAT_DEDUPE_ENV, raising=False)
+
+
+def seg(start, end, text, scope, index=0):
+    return {
+        'id': f'{scope}-{index}',
+        'start': start,
+        'end': end,
+        'text': text,
+        'speaker': 'SPEAKER_00',
+        'is_user': True,
+        'speaker_id_scope': scope,
+    }
+
+
+def rec(rid, *segments, started=T0, **extra):
+    return {'id': rid, 'started_at': started, 'finished_at': started + timedelta(minutes=5), **extra,
+            'transcript_segments': [dict(s, id=f'{rid}-{i}') for i, s in enumerate(segments)]}  # fmt: skip
+
+
+def live(*lines, **extra):
+    return rec('live', *(seg(a, b, text, 'socket:0') for a, b, text in lines), **extra)
+
+
+def copy(*lines, scope='sync:wal-1', **extra):
+    return rec('copy', *(seg(a, b, text, scope) for a, b, text in lines), **extra)
+
+
+def shown(*rows):
+    return [(line['conversation_id'], line['text']) for group in outline.stretches(list(rows), NOW) for line in group['lines']]  # fmt: skip
+
+
+def projected_lines(*rows):
+    return [line for group in outline.stretches(list(rows), NOW) for line in group['lines']]
+
+
+def test_fully_covered_copy_line_is_dropped():
+    # Reworded line breaks: the copy's line is the second half of the live line, with a cut-off word.
+    rows = live((0.0, 6.0, LIVE_LINE)), copy((2.4, 6.3, 'to Thursday because the venue is booked on Wednesday. And'))
+    assert shown(*rows) == [('live', LIVE_LINE)]
+
+
+def test_partly_covered_copy_line_keeps_only_the_words_live_missed():
+    rows = (
+        live((0.0, 6.0, LIVE_LINE)),
+        copy((0.5, 10.5, 'the venue is booked on Wednesday. Can you call the caterer before lunch?')),
+    )
+    assert shown(*rows) == [('live', LIVE_LINE), ('copy', 'Can you call the caterer before lunch?')]
+    trimmed = projected_lines(*rows)[1]
+    # Its span shrinks in proportion to the words it keeps (6 of 13), so playback seeks near them.
+    assert trimmed['start'] == T0 + timedelta(seconds=0.5 + 10 * 6 / 13)
+    assert trimmed['end'] == T0 + timedelta(seconds=10.5)
+    assert trimmed['segment']['text'] == 'Can you call the caterer before lunch?'
+    assert trimmed['segment']['start'] == pytest.approx(0.5 + 10 * 6 / 13)
+    assert trimmed['segment']['id'] == 'copy-0'
+
+
+def test_new_words_between_two_repeats_are_kept():
+    rows = (
+        live((0.0, 6.0, LIVE_LINE), (14.0, 18.0, 'Then we can send the invitations out on Friday morning.')),
+        copy(
+            (
+                1.0,
+                18.0,
+                'because the venue is booked on Wednesday. I will tell the team tonight. '
+                'we can send the invitations out on Friday morning.',
+            )
+        ),
+    )
+    assert [text for rid, text in shown(*rows) if rid == 'copy'] == ['I will tell the team tonight.']
+
+
+def test_copy_without_a_live_counterpart_is_untouched():
+    # The live stream had dropped: the copy is the only capture of this speech.
+    rows = live((0.0, 6.0, LIVE_LINE)), copy(
+        (40.0, 46.0, 'The caterer said the menu is ready and the price did not change.')
+    )
+    assert shown(*rows) == [
+        ('live', LIVE_LINE),
+        ('copy', 'The caterer said the menu is ready and the price did not change.'),
+    ]
+
+
+def test_a_shared_phrase_shorter_than_six_words_is_not_a_repeat():
+    rows = live((0.0, 6.0, LIVE_LINE)), copy((7.0, 12.0, 'I heard the venue is booked again for a wedding.'))
+    assert shown(*rows)[-1] == ('copy', 'I heard the venue is booked again for a wedding.')
+
+
+def test_a_cut_off_word_or_two_beside_a_repeat_is_dropped_three_words_are_kept():
+    two = live((0.0, 6.0, LIVE_LINE)), copy((0.4, 6.2, 'the planning meeting to Thursday because the ve'))
+    assert shown(*two) == [('live', LIVE_LINE)]
+    three = live((0.0, 6.0, LIVE_LINE)), copy((0.4, 6.2, 'move the planning meeting to Thursday ask Sam first'))
+    assert shown(*three)[-1] == ('copy', 'ask Sam first')
+
+
+def test_genuine_repeat_after_the_live_stream_dropped_is_kept():
+    """Live heard the sentence once and dropped; the speaker said it again. The copy holds both: only the
+    first is live's, so only the first hides (each live phrase accounts for one repeat)."""
+    rows = (
+        live((0.0, 6.0, LIVE_LINE)),
+        copy(
+            (1.5, 6.3, 'meeting to Thursday because the venue is booked on Wednesday. Right'), (12.0, 18.0, LIVE_LINE)
+        ),
+    )
+    assert shown(*rows) == [('live', LIVE_LINE), ('copy', LIVE_LINE)]
+    assert projected_lines(*rows)[1]['start'] == T0 + timedelta(seconds=12.0)
+
+
+def test_known_limit_a_repeat_inside_the_window_loses_the_words_the_copy_missed():
+    """The accepted risk, pinned: the copy starts mid-sentence (it never held "We should move the planning"),
+    and the speaker says the sentence again within ``WINDOW``. Those unspent live words then hide the head of
+    the genuine repeat; the rest of it stays. Whole lines are never lost this way."""
+    rows = (
+        live((0.0, 6.0, LIVE_LINE)),
+        copy((1.5, 6.3, 'meeting to Thursday because the venue is booked on Wednesday. Right'), (9.0, 15.0, LIVE_LINE)),
+    )
+    assert shown(*rows) == [('live', LIVE_LINE), ('copy', 'Thursday because the venue is booked on Wednesday.')]
+
+
+def test_genuine_repeat_inside_one_copy_line_is_kept():
+    said_twice = 'the venue is booked on Wednesday. Yes really, the venue is booked on Wednesday.'
+    rows = live((0.0, 6.0, LIVE_LINE)), copy((2.5, 12.0, said_twice))
+    assert shown(*rows)[-1] == ('copy', 'Yes really, the venue is booked on Wednesday.')
+
+
+@pytest.mark.parametrize('offset, hidden', [(0.0, True), (9.8, True), (10.2, False), (25.0, False)])
+def test_window_boundary(offset, hidden):
+    """A phrase counts against the same phrase at most ``WINDOW`` (10 s) away in recorded time, either way."""
+    assert sync_repeats.WINDOW == timedelta(seconds=10)
+    # Too unlike the live line for the projection's whole-line duplicate rule: only sync_repeats can hide it.
+    reworded = 'to Thursday because the venue is booked on Wednesday. And'
+    after = live((0.0, 6.0, LIVE_LINE)), copy((2.4 + offset, 6.4 + offset, reworded))
+    before = live((40.0 + offset, 46.0 + offset, LIVE_LINE)), copy((42.4, 46.4, reworded))
+    for rows in (after, before):
+        assert (len(shown(*rows)) == 1) is hidden, rows
+
+
+def test_kill_switch_off_shows_every_line(monkeypatch):
+    rows = live((0.0, 6.0, LIVE_LINE)), copy((2.4, 6.3, 'to Thursday because the venue is booked on Wednesday. And'))
+    assert len(shown(*rows)) == 1
+    for value in ('off', 'false', '0'):
+        monkeypatch.setenv(sync_repeats.SYNC_REPEAT_DEDUPE_ENV, value)
+        assert len(shown(*rows)) == 2
+
+
+def test_bound_copy_in_the_live_row_is_hidden_too():
+    """The safety WAL appended into the live recording itself (one row, two scopes)."""
+    row = rec(
+        'live',
+        seg(0.0, 6.0, LIVE_LINE, 'socket:0'),
+        seg(0.4, 6.2, 'the planning meeting to Thursday because the venue is booked on Wednesday.', 'sync:wal-1'),
+    )
+    assert shown(row) == [('live', LIVE_LINE)]
+
+
+def test_only_live_speech_covers_another_copy_or_legacy_text_does_not():
+    other_copy = copy((0.0, 6.0, LIVE_LINE), scope='sync:wal-0')
+    later_copy = rec('copy2', seg(2.4, 6.3, 'to Thursday because the venue is booked on Wednesday. And', 'sync:wal-1'))
+    assert len(shown(other_copy, later_copy)) == 2
+    legacy = rec('legacy', seg(0.0, 6.0, LIVE_LINE, 'legacy-conversation:abc'))
+    assert len(shown(legacy, later_copy)) == 2
+
+
+def test_a_deleted_live_line_keeps_its_copy_hidden():
+    deleted = live(
+        (0.0, 6.0, LIVE_LINE),
+        deleted_spans=[{'start': T0.isoformat(), 'end': (T0 + timedelta(seconds=6)).isoformat()}],
+    )
+    assert shown(deleted, copy((2.4, 6.3, 'to Thursday because the venue is booked on Wednesday. And'))) == []
+
+
+def test_stored_segments_are_not_changed():
+    rows = [
+        live((0.0, 6.0, LIVE_LINE)),
+        copy((0.5, 10.5, 'the venue is booked on Wednesday. Can you call the caterer before lunch?')),
+    ]
+    before = deepcopy(rows)
+    outline.stretches(rows, NOW)
+    assert rows == before
+
+
+def test_hide_reports_what_it_hid():
+    report = {}
+    lines = [
+        {
+            'start': T0 + timedelta(seconds=a),
+            'end': T0 + timedelta(seconds=b),
+            'text': text,
+            'conversation_id': 'copy',
+            'segment': seg(a, b, text, 'sync:wal-1'),
+        }
+        for a, b, text in ((0.3, 6.3, LIVE_LINE), (6.5, 9.0, 'Please bring the signed contract along. See you there.'))
+    ]
+    covering = [
+        sync_repeats.Cover(T0, T0 + timedelta(seconds=8), LIVE_LINE + ' Please bring the signed contract along.')
+    ]
+    kept = sync_repeats.hide(lines, covering, report=report)
+    assert [line['text'] for line in kept] == ['See you there.']
+    assert report == {'dropped': 1, 'trimmed': 1}
+
+
+def test_an_exact_copy_hidden_as_a_duplicate_still_spends_its_live_words():
+    """The cross-recording duplicate rule hides an exact copy first; the repeat said after it must stay."""
+    # The copy row starts a second after live, so the rule reads live first and hides the copy's exact line.
+    rows = live((0.0, 6.0, LIVE_LINE)), copy(
+        (-0.7, 5.3, LIVE_LINE), (8.0, 14.0, LIVE_LINE), started=T0 + timedelta(seconds=1)
+    )
+    assert shown(*rows) == [('live', LIVE_LINE), ('copy', LIVE_LINE)]
+    assert projected_lines(*rows)[1]['start'] == T0 + timedelta(seconds=9.0)
+
+
+def test_a_live_line_dropped_as_the_copys_duplicate_never_hides_the_copy():
+    """A sync row that starts first keeps its line and the duplicate rule drops live's; the speech stays once."""
+    early_copy = copy((0.0, 6.0, LIVE_LINE), started=T0 - timedelta(seconds=1))
+    late_live = live((1.0, 7.0, LIVE_LINE))
+    assert shown(early_copy, late_live) == [('copy', LIVE_LINE)]
+
+
+def test_two_people_starting_with_the_same_words_keep_both_lines():
+    """A common opening said by someone else while the live stream was down is not a repeat."""
+    rows = live((0.0, 6.0, "I don't know what to do about it.")), copy(
+        (7.0, 11.0, "I don't know what happened after that.")
+    )
+    assert shown(*rows)[-1] == ('copy', "I don't know what happened after that.")
+
+
+def window_of(*rows):
+    group = outline.stretches(list(rows), NOW)[0]
+    entry = {'first_line': 1, 'title': 'A plan', 'line': 'A plan.', 'kind': 'conversation', 'emoji': '🛠',
+             'people': [], 'sections': []}  # fmt: skip
+    return planner.windows([group], [[entry]])[0]
+
+
+@pytest.mark.parametrize('first, then', [('off', 'on'), ('on', 'off')])
+def test_a_finished_conversation_never_shows_one_copy_line_twice(monkeypatch, first, then):
+    """A finished conversation only gains lines. When the copy line it stored whole is later shown trimmed (or
+    the reverse, the kill switch flipped), the planner keeps the stored variant instead of adding the other."""
+    rows = (
+        live((0.0, 6.0, LIVE_LINE)),
+        copy(
+            (0.5, 14.0, 'to Thursday because the venue is booked on Wednesday. Can you call the caterer before lunch?')
+        ),
+    )
+    recordings = {row['id']: row for row in rows}
+    monkeypatch.setenv(sync_repeats.SYNC_REPEAT_DEDUPE_ENV, first)
+    stored = dict(planner.build('synthetic', window_of(*rows), recordings), status='completed')
+    copies = [s for s in stored['transcript_segments'] if sync_repeats.is_sync(s)]
+    assert len(copies) == 1
+    monkeypatch.setenv(sync_repeats.SYNC_REPEAT_DEDUPE_ENV, then)
+    rebuilt = planner.build('synthetic', window_of(*rows), recordings, stored)
+    assert [s for s in rebuilt['transcript_segments'] if sync_repeats.is_sync(s)] == copies

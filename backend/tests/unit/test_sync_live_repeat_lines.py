@@ -3,8 +3,8 @@
 Timing and line breaks mirror a local-stack pendant capture (2026-11-28); the text is synthetic with the
 same word overlap. Live STT and sync STT segment the same 33 s differently, so the sync lines straddle,
 cut short or extend the live lines. The first tests drive the production assignment transaction and
-record what reaches the stored transcript (every sync line); the projection tests record that the v3
-conversation (``outline.stretches``) shows every one of them beside the live lines.
+record what reaches the stored transcript (every sync line, by design of intake); the projection tests
+show what the v3 conversation holds once ``outline.stretches`` hides the repeat (``sync_repeats``).
 """
 
 from copy import deepcopy
@@ -138,26 +138,39 @@ def projected(rows):
         ('synthetic-account', 'true'),  # production cohort member without capture proof
     ],
 )
-def test_reworded_safety_wal_repeat_is_stored_and_shown_beside_live(monkeypatch, cohort_from_env, allowlist, fleet):
+def test_reworded_safety_wal_repeat_is_stored_and_hidden_by_the_projection(
+    monkeypatch, cohort_from_env, allowlist, fleet
+):
     monkeypatch.setenv('SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST', allowlist)
     monkeypatch.setenv('SYNC_SAFETY_WAL_DEDUPE_ENABLED', fleet)
+    monkeypatch.delenv('CONVERSATIONS_V3_SYNC_REPEAT_DEDUPE', raising=False)
     from config.sync_live_dedupe import sync_live_dedupe_active_for
 
     assert sync_live_dedupe_active_for('synthetic-account') == (allowlist in ('', 'synthetic-account'))
     merged, kept = append_safety_wal()
     stored = [segment['text'] for segment in merged['transcript_segments']]
-    # Intake keeps every sync line, so the 33 s capture is stored twice.
+    # Intake keeps every sync line, so the 33 s capture is stored twice (stored data stays as it is).
     assert len(kept) == len(SYNC)
     assert len(stored) == len(LIVE) + len(SYNC)
     assert LIVE[1][2] in stored and SYNC[2][2] in stored
-    # The v3 conversation shows it twice: every sync line beside the live line it repeats.
+    # The v3 conversation shows it once: the live lines and the words only the copy holds.
+    assert projected([merged]) == [text for _, _, text in LIVE] + [ONLY_IN_COPY]
+
+
+def test_kill_switch_off_shows_the_bound_copy_again(monkeypatch, cohort_from_env):
+    monkeypatch.setenv('SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST', 'another-account')
+    monkeypatch.setenv('CONVERSATIONS_V3_SYNC_REPEAT_DEDUPE', 'off')
+    merged, _ = append_safety_wal()
     assert len(projected([merged])) == len(LIVE) + len(SYNC)
 
 
-def test_unbound_safety_copy_row_is_shown_beside_live():
+def test_unbound_safety_copy_row_is_hidden_the_same_way(monkeypatch):
     """Whole-batch targeting found no live target: the copy is its own sync recording beside live."""
+    monkeypatch.delenv('CONVERSATIONS_V3_SYNC_REPEAT_DEDUPE', raising=False)
     live = dict(row('live', lines(LIVE, 'socket:0')), status='completed')
     copy = dict(row('copy', lines(SYNC, 'sync:wal')), status='completed')
+    assert projected([live, copy]) == [text for _, _, text in LIVE] + [ONLY_IN_COPY]
+    monkeypatch.setenv('CONVERSATIONS_V3_SYNC_REPEAT_DEDUPE', 'off')
     assert len(projected([live, copy])) == len(LIVE) + len(SYNC)
 
 
@@ -185,3 +198,12 @@ def test_fuller_sync_line_never_replaces_a_truncated_live_line():
         [fuller], [truncated], live_origin=T, live_pinned=False, verified_capture_indices=frozenset({0})
     )
     assert kept == [fuller] and report['dropped_segments'] == 0
+
+
+def test_projection_keeps_the_words_a_truncated_live_line_missed(monkeypatch):
+    """The projection side of the same case: the cut-off live line's words hide, the rest of the copy stays."""
+    monkeypatch.delenv('CONVERSATIONS_V3_SYNC_REPEAT_DEDUPE', raising=False)
+    truncated = dict(lines(LIVE, 'socket:0')[2], end=28.9, text=LIVE[2][2].replace(' corner patch.', ''))
+    live = row('live', [truncated])
+    copy = row('copy', lines(SYNC[3:], 'sync:wal'))
+    assert projected([live, copy]) == [truncated['text'], 'corner patch. Along the edge of the brick path']

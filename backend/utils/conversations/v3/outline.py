@@ -8,7 +8,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 
-from utils.conversations.v3 import policy
+from utils.conversations.v3 import policy, sync_repeats
 from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH, FINISH_STAMP_FIELD
 from utils.speakers.display import outline_speaker_labels
 
@@ -270,6 +270,8 @@ def stretches(
     """
     lines = []
     seen = []
+    covering, spent = [], []  # sync_repeats: lines that may hold a sync line's words; sync lines hidden here
+    dedupe_sync_repeats = sync_repeats.enabled()
     for row in sorted(
         members, key=lambda r: (utc(r.get('started_at')) or utc(r.get('recorded_start')) or now, r['id'])
     ):
@@ -299,9 +301,17 @@ def stretches(
                 for old, o_start, o_end, rid in seen
                 if abs((start - o_start).total_seconds()) <= 20
             ):
+                if dedupe_sync_repeats and sync_repeats.is_sync(segment):
+                    spent.append({'start': start, 'end': end, 'text': text, 'segment': segment})
                 continue
             seen.append((normalized, start, end, row['id']))
+            # Only a line this rule kept covers: a live line dropped as another recording's duplicate must
+            # not also hide the sync line that kept its speech. A deleted live line still covers its copy.
+            if dedupe_sync_repeats and sync_repeats.covers(segment):
+                covering.append(sync_repeats.Cover(start, end, text))
             if any(start < utc(span['end']) and end > utc(span['start']) for span in row.get('deleted_spans') or []):
+                if dedupe_sync_repeats and sync_repeats.is_sync(segment):
+                    spent.append({'start': start, 'end': end, 'text': text, 'segment': segment})
                 continue
             speaker = (
                 'ME'
@@ -318,6 +328,9 @@ def stretches(
                     'segment': dict(segment),
                 }
             )
+    if dedupe_sync_repeats:
+        # A device-sync copy re-transcribed with other line breaks: its repeat of these lines is hidden.
+        lines = sync_repeats.hide(lines, covering, spent=spent)
     lines.sort(key=lambda line: (line['start'], line['conversation_id']))
     groups = []
     native_cuts = {

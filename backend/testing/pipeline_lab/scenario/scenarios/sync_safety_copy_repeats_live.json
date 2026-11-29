@@ -1,6 +1,6 @@
 {
   "name": "sync_safety_copy_repeats_live",
-  "description": "A live session drops mid-conversation and the pendant's safety copy of the same audio syncs in a minute later. Cloud audio is off, so recording A is the live lane: a minute of talk, then three live lines over 60-90 s, then the stream ends. Sync fragment F is the device's copy of 60-93.5 s, transcribed again with different line breaks (the shape of a 2026-11-28 local capture, in placeholder words): its first line stops on a misheard word, its second straddles two live lines and ends on a misheard word, its third is the tail of a live line, and its fourth repeats the last live line and then carries 3 s of speech live never heard. Home must show the speech once: A's lines, plus the seven words only the copy holds. Today all four copy lines show beside A's.",
+  "description": "A live session drops mid-conversation and the pendant's safety copy of the same audio syncs in a minute later. Cloud audio is off, so recording A is the live lane: a minute of talk, then three live lines over 60-90 s, then the stream ends. Sync fragment F is the device's copy of 60-93.5 s, transcribed again with different line breaks (the shape of a 2026-11-28 local capture, in placeholder words): its first line stops on a misheard word, its second straddles two live lines and ends on a misheard word, its third is the tail of a live line, and its fourth repeats the last live line and then carries 3 s of speech live never heard. Home must show the speech once: A's lines, plus the seven words only the copy holds. Before CONVERSATIONS_V3_SYNC_REPEAT_DEDUPE all four copy lines showed beside A's; with it off they still do.",
   "account": {
     "private_cloud_sync_enabled": false
   },
@@ -127,12 +127,5 @@
       "lines": 18,
       "max_words": 202
     }
-  ],
-  "expected_failure": {
-    "reason": "The v3 projection keeps every line of a sync copy whose line breaks differ from live: it drops another recording's line only when it is 0.92 similar as a whole (utils/conversations/v3/outline.py stretches), so all four reworded lines show beside A's (21 lines, 258 words, against 18 lines and 202 words).",
-    "checks": [
-      "safety_copy_not_repeated"
-    ],
-    "strict": true
-  }
+  ]
 }
