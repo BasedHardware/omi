@@ -56,6 +56,7 @@ import utils.llm.conversation_processing as processing  # noqa: E402
 import utils.llm.model_config as model_config  # noqa: E402
 from utils.llm.conversation_prompt_context import build_conversation_prompt_prefix
 from utils.llm.gateway_resilience import DEFAULT_GATEWAY_FIRST_BYTE_TIMEOUT_SECONDS  # noqa: E402
+from utils.other.request_deadline import reset_request_deadline, set_request_deadline  # noqa: E402
 
 # What the provider actually needs to answer a whole-transcript structuring prompt. Longer than the
 # background first-byte deadline, comfortably inside the route's 120s TimeoutMiddleware budget.
@@ -193,6 +194,25 @@ def test_background_deadline_is_what_lost_the_conversation(call, expect, slow_pr
 
     with pytest.raises(openai.APITimeoutError):
         call()
+
+
+@pytest.mark.parametrize(
+    'call',
+    [
+        pytest.param(_app_result_with_notes_prefix, id='notes-prefix'),
+        pytest.param(_app_result_legacy_prompt, id='legacy-prompt'),
+    ],
+)
+def test_app_result_timeout_uses_finite_cached_client_buckets(call, slow_provider):
+    """Distinct remaining-time floats must not create a client cache entry per request."""
+    for remaining in (59.8, 59.2, 58.9, 58.2):
+        token = set_request_deadline(remaining)
+        try:
+            assert call().strip()
+        finally:
+            reset_request_deadline(token)
+
+    assert slow_provider == [60, 60, 59, 59]
 
 
 def test_foreground_deadline_exceeds_the_background_one():

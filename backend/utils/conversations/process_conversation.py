@@ -1098,8 +1098,13 @@ def trigger_conversation_apps(
         try:
             future.result()
         except Exception as e:
+            # The app provider uses the remaining request budget as its timeout.
+            # If that timeout was spent, preserve the retryable deadline all the
+            # way to run_external instead of turning it into an explicit-app 500.
+            require_request_budget()
             succeeded = False
             logger.error(f"Error executing app: {e}")
+        require_request_budget()
 
     if app_id:
         # Explicit selection is fail-closed: the client asked for THIS app's summary, so a

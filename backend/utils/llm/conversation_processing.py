@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import asyncio
 import json
 import logging
+import math
 import os
 from datetime import datetime, timezone
 from importlib import import_module
@@ -771,6 +772,12 @@ def get_app_result(
     '''
     prompt = f'{app_framing}{app_conversation_block}'
 
+    def app_result_request_timeout() -> int:
+        # Provider clients are cached by request_timeout. Keep request-budget
+        # caps in a finite set of whole-second configurations instead of
+        # retaining one client per remaining-time float in the process cache.
+        return math.ceil(capped_deadline_seconds(CONVERSATION_STRUCTURE_TIMEOUT_SECONDS))
+
     # Both branches run a user-authored prompt over a whole conversation while the user waits, so
     # they need the foreground deadline get_llm gives the conv_app_result feature (see model_config);
     # on the background one they returned `openai.APITimeoutError` and the reprocess lost its summary.
@@ -787,7 +794,7 @@ Task: {app.memory_prompt}'''
             prompt_cache_options=GPT56_EXPLICIT_CACHE_OPTIONS if explicit_cache_enabled else None,
             # Bound the app call by the caller's request budget so a slow template cannot
             # push the answer past the client's own deadline.
-            request_timeout=capped_deadline_seconds(CONVERSATION_STRUCTURE_TIMEOUT_SECONDS),
+            request_timeout=app_result_request_timeout(),
         )
         response = model.invoke(
             [
@@ -822,7 +829,7 @@ Task: {app.memory_prompt}'''
         cache_key=cache_key,
         prompt_cache_options=cache_options,
         # Same request-budget cap as the explicit-prefix branch above.
-        request_timeout=capped_deadline_seconds(CONVERSATION_STRUCTURE_TIMEOUT_SECONDS),
+        request_timeout=app_result_request_timeout(),
     )
     response = app_result_llm.invoke(marked_messages or prompt)
     content = strip_speaker_placeholders(_content_str(response).replace('```json', '').replace('```', ''))
