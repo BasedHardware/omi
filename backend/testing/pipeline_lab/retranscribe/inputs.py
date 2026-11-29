@@ -43,10 +43,17 @@ def audio_refusal(row: dict[str, Any]) -> Optional[str]:
     """Why a recording's audio must not be sent to an engine (None: it may)."""
     if row.get('deleted') or row.get('sync_merged_into'):
         return 'deleted'
-    if row.get('data_protection_level') not in (None, 'standard', 'enhanced'):
+    # The operator tool's source refusals: an unknown (missing) level is refused, never defaulted.
+    if row.get('data_protection_level') not in ('standard', 'enhanced'):
         return 'protection_level'
     if row.get('uses_custom_stt') or row.get('listen_finalization_requires_byok'):
         return 'custom_stt'
+    if row.get('excluded_speakers'):
+        return 'excluded_speakers'
+    if row.get('deleted_spans'):
+        return 'deleted_spans'
+    if row.get('is_locked'):
+        return 'locked'
     return None
 
 

@@ -21,7 +21,8 @@ window is loaded with the live re-derive loader (`load_live_rederive`) and its p
   deleted spans, custom STT/BYOK, a protection level other than standard or enhanced (a
   missing level is refused, never defaulted), excluded speakers, a lock, a native record-lane
   recording whose batch projection has not landed or whose transcription window
-  (`home_transcription_deadline_at`) is still open, no claims, or more than two hours are left alone.
+  (`home_transcription_deadline_at`, else the pending stamp plus the deadline length) is open or
+  unproven, no claims, or more than two hours are left alone.
 - A **row** is rebuilt only when every recording it names is re-transcribed. Rows the re-derive
   protects stay, except `edited` and `action_items`, which apply clears. Rows with transcript
   corrections, stars, folders, photos, kept relevance, claim transfers, excluded speakers or task or
@@ -56,7 +57,9 @@ PYTHONPATH=backend backend/.venv/bin/python backend/scripts/conversations_v3_bac
   kept rows and recordings by reason, and `plan_sha256` over the window, model and every row and
   recording update time. Any change to those documents changes the digest.
 - **candidate** re-checks the plan digest, the account-deletion marker and batch privacy authority,
-  then reads each recording's audio with the batch record walker (`retained_record_units`) and the
+  then, before every unit, re-reads the recording (its planned update time and this tool's source
+  refusals must still hold), checks provider admission and the key before anything is reserved
+  (`provider_not_admitted` otherwise), and reads each recording's audio with the batch record walker (`retained_record_units`) and the
   generation-pinned `read_reference`, exactly as batch admission does, with each object's PCM digest
   checked. Each unit (the walker cuts at gaps and at one hour) is one Soniox call, so speaker labels
   stay consistent across it: on a one-hour family dinner whole units gave 4 speakers where 300 s slices
@@ -106,9 +109,11 @@ CONVERSATION_RETRANSCRIBE_APPLY=conversation-retranscribe-v1 \
 backend/.venv/bin/python $S $A undo --ledger $LEDGER --apply
 ```
 
-Undo restores newest first. A recording is restored only while its transcript still equals what apply
-wrote (`undo_source_changed` otherwise). A row is restored only while it is still empty with its edits
-cleared, that is, after the re-derive undo (`undo_row_changed` otherwise). An intent whose commit line
+Undo restores newest first, and refuses during account deletion, without batch privacy authority, or
+when a document's protection level changed since apply (`undo_protection_changed`). A recording is restored only while its transcript still equals what apply
+wrote (`undo_source_changed` otherwise). A row is restored only while it still holds exactly what apply wrote: an empty transcript, the
+cleared edits absent, no task or event edit revision, and the same structure (so tasks added after
+apply are never overwritten). That is, after the re-derive undo (`undo_row_changed` otherwise). An intent whose commit line
 is missing (a lost receipt) is restored if the document holds apply's output, else counted as
 `never_applied`. Restored documents get their original transcript re-encoded at their current
 protection level and the saved fields back exactly. Not undone: Soniox spend, the outline cache, and

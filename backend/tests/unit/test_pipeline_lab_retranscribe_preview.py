@@ -64,6 +64,7 @@ def _row(rid, start, segments, discarded=False):
         'id': rid,
         'recorded_start': start,
         'discarded': discarded,
+        'data_protection_level': 'standard',
         'transcript_segments': segments,
     }
 
@@ -246,6 +247,10 @@ def test_five_failures_in_a_row_stop_with_transport_exit_3(tmp_path):
         ({'listen_finalization_requires_byok': True}, 'custom_stt'),
         ({'deleted': True}, 'deleted'),
         ({'sync_merged_into': 'other'}, 'deleted'),
+        ({'data_protection_level': None}, 'protection_level'),
+        ({'excluded_speakers': ['SPEAKER_01']}, 'excluded_speakers'),
+        ({'deleted_spans': [{'start': 1.0, 'end': 2.0}]}, 'deleted_spans'),
+        ({'is_locked': True}, 'locked'),
     ],
 )
 def test_audio_that_must_not_reach_a_vendor_is_never_selected(extra, reason):

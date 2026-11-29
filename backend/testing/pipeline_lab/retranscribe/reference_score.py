@@ -141,11 +141,10 @@ def wrong_script_chars(hyp: Timed) -> int:
 # ------------------------------------------------------------------------------------------ clock alignment
 
 
-def _agreement(device: Timed, anchor: Timed, window: Window) -> Optional[float]:
-    d, a = buckets(device, window), buckets(anchor, window)
+def _agreement(device: Mapping[int, Counter], anchor: Mapping[int, Counter]) -> Optional[float]:
     hit = total = 0
-    for m, counts in d.items():
-        here = a.get(m, {})
+    for m, counts in device.items():
+        here = anchor.get(m, {})
         for tok, n in counts.items():
             total += n
             hit += min(n, here.get(tok, 0))
@@ -164,16 +163,23 @@ def offsets(
 ) -> list[tuple[float, int]]:
     """(block centre, best offset in seconds) where the device agrees with the anchor at all."""
     search = list(search)
+    # Tokenize once; each offset only re-buckets (time, tokens) pairs.
+    device_tokens = [(t, tokens(text)) for t, text in device]
     points = []
     t = window.start
     while t < window.end:
         part = Window(t, t + block)
         anchor_part = [x for x in anchor if t <= x[0] < t + block]
         if len(anchor_part) >= 20:
+            anchor_b = buckets(anchor_part, part)
             best = None
             for o in search:
-                shifted = [(s + o, x) for s, x in device if t <= s + o < t + block]
-                g = _agreement(shifted, anchor_part, part)
+                shifted: dict[int, Counter] = {}
+                for s, toks in device_tokens:
+                    m = part.minute(s + o)
+                    if m is not None:
+                        shifted.setdefault(m, Counter()).update(toks)
+                g = _agreement(shifted, anchor_b)
                 if g is not None and (best is None or g > best[0]):
                     best = (g, o)
             if best and best[0] > floor:

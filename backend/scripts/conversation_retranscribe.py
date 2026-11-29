@@ -24,6 +24,7 @@ Runbook: backend/docs/runbooks/conversation-retranscribe.md.
 from __future__ import annotations
 
 import argparse
+from copy import deepcopy
 from collections import Counter
 from contextlib import ExitStack
 import base64
@@ -187,14 +188,25 @@ def source_block(recording):
     if recording.get('record_lane_owner'):
         if not recording.get('record_projection_revision'):
             return 'record_lane_unprojected'
-        closes = utc(recording.get('home_transcription_deadline_at'))
-        if recording.get('home_transcription_pending_at') and (not closes or closes > datetime.now(timezone.utc)):
+        if not record_lane_window_closed(recording):
             return 'record_lane_pending'
     if not utc(recording.get('started_at')) or not utc(recording.get('finished_at')):
         return 'clock_unproven'
     if (utc(recording['finished_at']) - utc(recording['started_at'])).total_seconds() > MAX_RECORDING_SECONDS:
         return 'too_long'
     return None
+
+
+def record_lane_window_closed(recording, now=None):
+    """The lane's transcription window provably closed: its deadline (or, for rows that kept only the
+    pending stamp, stamp plus the deadline length) has passed. No evidence is never closed."""
+    from config.home import home_transcription_deadline_seconds
+
+    closes = utc(recording.get('home_transcription_deadline_at'))
+    pending = utc(recording.get('home_transcription_pending_at'))
+    if closes is None and pending is not None:
+        closes = pending + timedelta(seconds=home_transcription_deadline_seconds())
+    return closes is not None and closes <= (now or datetime.now(timezone.utc))
 
 
 def select(recordings, existing):
@@ -517,7 +529,15 @@ def transcribe_unit(pcm, seconds):
     return words, language
 
 
-def unit_words(ledger, pcm, duration, budget, call=transcribe_unit):
+def admit_unit(seconds):
+    """The provider admission and key checks transcribe_unit runs first, before anything is spent."""
+    from config.batch_language_recovery import MAX_AUDIO_SECONDS
+    from utils.stt import soniox_batch
+
+    soniox_batch.authorization(seconds, takeover_max_seconds=MAX_UNIT_SECONDS if seconds > MAX_AUDIO_SECONDS else None)
+
+
+def unit_words(ledger, pcm, duration, budget, call=transcribe_unit, admit=None):
     """Soniox words for one whole unit, paid once: the unit is claimed durably before dispatch and its
     result cached under sha256(unit pcm)+model. A claim without a result is never paid again.
     Returns (words on the unit clock, 1 if paid now else 0)."""
@@ -528,6 +548,11 @@ def unit_words(ledger, pcm, duration, budget, call=transcribe_unit):
     words = ledger.result(key)
     if words is not None:
         return words, 0
+    try:
+        (admit or admit_unit)(seconds)
+    except Exception:
+        # Refused admission or a missing key: nothing was reserved, claimed or sent.
+        raise Refused('provider_not_admitted') from None
     usd = USD_PER_AUDIO_HOUR * seconds / 3600
     ledger.reserve(usd, budget)
     ledger.claim(key)
@@ -595,8 +620,6 @@ def segments_for(rid, recording, units):
             segment.speaker_identity_status = 'no_match'
             segment.speaker_match_source = 'batch_vendor'
             segments.append(segment.model_dump(mode='json'))
-    if not segments and not kept:
-        return [], dropped, 0
     merged = sorted(segments + kept, key=lambda seg: (seg['start'], seg['end'], seg['id']))
     return canonicalize_transcript_segments_for_storage(merged), dropped, len(kept)
 
@@ -652,6 +675,7 @@ def replace_source(client, uid, rid, revision, segments, generation, ledger):
             'kind': 'recording',
             'segments': stored_segments(uid, raw),
             'raw': {f: raw[f] for f in SAVED_SOURCE_FIELDS if f in raw},
+            'level': persisted_level(raw),
             'wrote_sha256': digest(segments),
         }
     )
@@ -689,8 +713,11 @@ def clear_row(client, uid, cid, revision, generation, ledger, *, since, until):
     snapshot = ref.get()
     require(snapshot.exists and snapshot.update_time == revision, 'row_changed')
     raw = snapshot.to_dict() or {}
-    decoded = store.decode_row(uid, snapshot) or {}
-    structured = dict(decoded.get('structured') or {})
+    # The stored structure, not the read projection (which may neutralize a title for Home).
+    structured = deepcopy(raw.get('structured') or {})
+    cleared = {**structured, 'action_items': []}
+    if summary_edited(raw):
+        cleared['overview'] = ''
     ledger.intent(
         {
             'id': cid,
@@ -698,11 +725,10 @@ def clear_row(client, uid, cid, revision, generation, ledger, *, since, until):
             'segments': stored_segments(uid, raw),
             'structured': structured,
             'raw': {f: raw[f] for f in SAVED_ROW_FIELDS if f in raw},
+            'level': persisted_level(raw),
+            'wrote_structured_sha256': digest(cleared),
         }
     )
-    cleared = {**structured, 'action_items': []}
-    if summary_edited(raw):
-        cleared['overview'] = ''
 
     def write(tx):
         current = ref.get(transaction=tx)
@@ -728,10 +754,15 @@ def clear_row(client, uid, cid, revision, generation, ledger, *, since, until):
 
 
 def restore(client, uid, entry):
-    """Undo one document apply changed, only while it still holds exactly what apply wrote."""
+    """Undo one document apply changed, only while it still holds exactly what apply wrote, at the
+    protection level apply saw, and while batch privacy authority allows writing it."""
     from google.cloud import firestore
     from database import conversations, conversations_v3 as store
+    from database.conversations import ACTION_ITEMS_EDIT_REVISION, EVENTS_EDIT_REVISION
+    from database.conversations_v3 import account_deletion_blocks_user_work
     from database.transcript_pointer import run_preloaded_transaction_with_contention_retry
+
+    require(not account_deletion_blocks_user_work(uid, firestore_client=client), 'account_deletion')
 
     ref = store.user_conversations(client, uid).document(entry['id'])
     saved = entry['kind'] == 'recording' and SAVED_SOURCE_FIELDS or SAVED_ROW_FIELDS
@@ -741,12 +772,22 @@ def restore(client, uid, entry):
         require(current.exists, 'undo_document_missing')
         stored = current.to_dict() or {}
         require(not stored.get('deleted') and not stored.get('sync_merged_into'), 'undo_document_deleted')
+        # Saved fields are copied back as stored; a level change since apply would leave them unprotected.
+        require(stored.get('data_protection_level') == entry.get('level'), 'undo_protection_changed')
+        authority(client, uid, (entry['id'],), tx)
         segments = stored_segments(uid, stored)
         if entry['kind'] == 'recording':
             require(digest(segments) == entry['wrote_sha256'], 'undo_source_changed')
         else:
-            # The re-derive run must be undone first: the row is back to what apply left.
-            require(segments == [] and not any(stored.get(f) for f in CLEARED_ROW_FIELDS), 'undo_row_changed')
+            # The re-derive run must be undone first: the row is back to exactly what apply left.
+            require(
+                segments == []
+                and not any(stored.get(f) for f in CLEARED_ROW_FIELDS)
+                and not stored.get(ACTION_ITEMS_EDIT_REVISION)
+                and not stored.get(EVENTS_EDIT_REVISION)
+                and digest(stored.get('structured') or {}) == entry.get('wrote_structured_sha256'),
+                'undo_row_changed',
+            )
         data = {'transcript_segments': entry['segments']}
         if entry['kind'] == 'row':
             data['structured'] = entry['structured']
@@ -807,7 +848,9 @@ def checked_plan(args, uid, client):
 
 
 def cmd_candidate(args, uid, client):
+    from database import conversations_v3 as store
     from database.conversations_v3 import account_deletion_blocks_user_work
+    from database.conversations_v3_rederive import live_source_block
     from utils.encryption import derive_key
     from utils.other.local_storage import create_storage_client
 
@@ -822,7 +865,12 @@ def cmd_candidate(args, uid, client):
         recording = sources[rid]
         units = []
         for start, duration, pcm in recording_units(uid, rid, storage, key):
-            authority(client, uid, (rid,), expected=generation)  # fresh, before any paid dispatch
+            # Fresh before every paid dispatch: the planned revision, the source refusals, authority.
+            current = store.user_conversations(client, uid).document(rid).get()
+            require(current.exists and current.update_time == recording['_v3_revision'], 'source_changed')
+            raw = current.to_dict() or {}
+            require(live_source_block(raw) is None and source_block(raw) is None, 'source_blocked')
+            authority(client, uid, (rid,), expected=generation)
             words, paid = unit_words(ledger, pcm, duration, args.budget_usd)
             counts['units_paid'] += paid
             counts['audio_seconds'] += duration
@@ -953,8 +1001,7 @@ def parser():
             s.add_argument('--budget-usd', type=float, required=True)
         if name == 'apply':
             s.add_argument('--approve-candidate-sha256', required=True)
-    for name in ('apply',):
-        sub.choices[name].add_argument('--consent-ref', required=True, help='owner request or support ticket ref')
+    sub.choices['apply'].add_argument('--consent-ref', required=True, help='owner request or support ticket ref')
     u = sub.add_parser('undo')
     u.add_argument('--ledger', required=True)
     u.add_argument('--apply', action='store_true')

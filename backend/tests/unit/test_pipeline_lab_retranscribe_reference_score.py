@@ -14,7 +14,7 @@ from testing.pipeline_lab import cli
 from testing.pipeline_lab.retranscribe import reference_score as rs
 
 T0 = 1_800_000_000.0
-WINDOW = rs.Window(T0, T0 + 3600)
+WINDOW = rs.Window(T0, T0 + 1200)  # 20 minutes keeps the alignment search inside the fast-test budget
 SENTENCES = [
     '我们今天 discuss the roadmap for launch',
     '晚饭吃火锅 with mom and dad tonight',
@@ -25,7 +25,7 @@ SENTENCES = [
 ]
 
 
-def speech(shift=0.0, every=20.0, minutes=60, garble=False):
+def speech(shift=0.0, every=20.0, minutes=20, garble=False):
     out = []
     for i in range(int(minutes * 60 / every)):
         text = SENTENCES[i % len(SENTENCES)]
@@ -98,7 +98,7 @@ def test_score_cli_writes_private_scores(tmp_path, capsys):
     arm.write_text('\n'.join(json.dumps([t, x]) for t, x in speech()))
     out = tmp_path / 'scores'
     start = datetime.fromtimestamp(T0, timezone.utc).isoformat()
-    end = datetime.fromtimestamp(T0 + 3600, timezone.utc).isoformat()
+    end = datetime.fromtimestamp(T0 + 1200, timezone.utc).isoformat()
     code = cli.main(
         [
             'retranscribe',

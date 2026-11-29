@@ -30,6 +30,12 @@ def codec(monkeypatch):
     encryption.clear_derived_key_cache()
 
 
+@pytest.fixture(autouse=True)
+def admitted(monkeypatch):
+    # Provider admission and key checks are exercised in test_unadmitted_unit_spends_nothing.
+    monkeypatch.setattr(rt, 'admit_unit', lambda seconds: None)
+
+
 @pytest.fixture
 def ledger_dir(tmp_path):
     path = tmp_path / 'ledger'
@@ -118,10 +124,19 @@ def test_owner_choices_are_never_cleared(field):
             {
                 'record_lane_owner': 'batch_live_v1',
                 'record_projection_revision': 2,
-                'home_transcription_pending_at': T0,
+                'home_transcription_pending_at': datetime.now(timezone.utc),
             },
             'record_lane_pending',
         ),
+        (
+            {
+                'record_lane_owner': 'batch_live_v1',
+                'record_projection_revision': 2,
+                'home_transcription_deadline_at': datetime.now(timezone.utc) + timedelta(minutes=5),
+            },
+            'record_lane_pending',
+        ),
+        ({'record_lane_owner': 'batch_live_v1', 'record_projection_revision': 2}, 'record_lane_pending'),
         ({'finished_at': T0 + timedelta(hours=3)}, 'too_long'),
     ],
 )
@@ -188,6 +203,20 @@ def test_unit_words_refuse_non_monotonic_words(codec, ledger_dir):
     )
     with pytest.raises(rt.Refused, match='words_not_monotonic'):
         rt.unit_words(ledger, bytes(16000 * 2 * 10), 10.0, 1.0, call=back)
+
+
+def test_unadmitted_unit_spends_nothing(codec, ledger_dir):
+    ledger = rt.Ledger(ledger_dir, OWNER)
+
+    def missing_key(seconds):
+        raise RuntimeError('SONIOX_API_KEY missing')
+
+    pcm = bytes(16000 * 2 * 10)
+    with pytest.raises(rt.Refused, match='provider_not_admitted'):
+        rt.unit_words(ledger, pcm, 10.0, 1.0, call=lambda *a: pytest.fail('dispatched'), admit=missing_key)
+    assert ledger.spent_usd() == pytest.approx(0.0, abs=1e-9)
+    ok = lambda pcm, s: ([{'text': 'x', 'timestamp': [1.0, 1.5], 'speaker': 'SPEAKER_00'}], 'en')  # noqa: E731
+    assert rt.unit_words(ledger, pcm, 10.0, 1.0, call=ok)[1] == 1  # no stuck claim
 
 
 def test_claim_without_result_is_never_paid_again(codec, ledger_dir):
@@ -389,6 +418,7 @@ class Store:
 def store(codec, monkeypatch):
     db = Store()
     monkeypatch.setattr(rt, 'authority', lambda *a, **k: 7)
+    monkeypatch.setattr('database.conversations_v3.account_deletion_blocks_user_work', lambda uid, **k: False)
     monkeypatch.setattr(
         'database.transcript_pointer.run_preloaded_transaction_with_contention_retry',
         lambda client, operation: operation(SimpleNamespace(update=db.update)),
@@ -492,6 +522,60 @@ def test_undo_refuses_a_row_the_rederive_still_owns(store, ledger_dir, monkeypat
     rt.clear_row(store, OWNER, 'a', store.revisions['a'], 7, ledger, since=T0, until=T0)
     store.put('a', stored(None, [segment('rebuilt', 'new')], v3_derived=True))  # re-derive not undone yet
     with pytest.raises(rt.Refused, match='undo_row_changed'):
+        rt.restore(store, OWNER, ledger.wal()[0]['a'])
+
+
+def _cleared_row(store, ledger_dir, monkeypatch):
+    monkeypatch.setattr('database.conversations_v3_rederive.live_row_protection', lambda raw, **k: None)
+    raw = stored(
+        None,
+        [segment('s', 'x')],
+        v3_derived=True,
+        structured={'title': 'Stored title', 'overview': 'O', 'action_items': [{'description': 'old'}]},
+    )
+    raw.pop('recording')
+    store.put('a', raw)
+    ledger = rt.Ledger(ledger_dir, OWNER)
+    rt.clear_row(store, OWNER, 'a', store.revisions['a'], 7, ledger, since=T0, until=T0)
+    return ledger
+
+
+def test_clear_row_saves_the_stored_structure_not_the_read_projection(store, ledger_dir, monkeypatch):
+    monkeypatch.setattr('database.conversations_v3.decode_row', lambda *a, **k: pytest.fail('projected read'))
+    ledger = _cleared_row(store, ledger_dir, monkeypatch)
+    entry = ledger.wal()[0]['a']
+    assert entry['structured']['title'] == 'Stored title' and entry['level'] == 'standard'
+    assert store.docs['a']['structured']['action_items'] == []
+
+
+def test_undo_refuses_tasks_added_after_apply(store, ledger_dir, monkeypatch):
+    from database.conversations import ACTION_ITEMS_EDIT_REVISION
+
+    ledger = _cleared_row(store, ledger_dir, monkeypatch)
+    data = dict(store.docs['a'])
+    data['structured'] = {**data['structured'], 'action_items': [{'description': 'added later'}]}
+    store.put('a', data)
+    with pytest.raises(rt.Refused, match='undo_row_changed'):
+        rt.restore(store, OWNER, ledger.wal()[0]['a'])
+    store.put('a', {**data, 'structured': {**data['structured'], 'action_items': []}, ACTION_ITEMS_EDIT_REVISION: 1})
+    with pytest.raises(rt.Refused, match='undo_row_changed'):
+        rt.restore(store, OWNER, ledger.wal()[0]['a'])
+
+
+def test_undo_refuses_a_protection_level_change(store, ledger_dir, monkeypatch):
+    monkeypatch.setattr('database.conversations_v3_rederive.live_source_block', lambda raw: None)
+    store.put('r1', stored(None, [segment('old', 'x')], manual_speaker_assignments='plain'))
+    ledger = rt.Ledger(ledger_dir, OWNER)
+    rt.replace_source(store, OWNER, 'r1', store.revisions['r1'], [segment('new', 'y')], 7, ledger)
+    store.put('r1', {**store.docs['r1'], 'data_protection_level': 'enhanced'})
+    with pytest.raises(rt.Refused, match='undo_protection_changed'):
+        rt.restore(store, OWNER, ledger.wal()[0]['r1'])
+
+
+def test_undo_refuses_during_account_deletion(store, ledger_dir, monkeypatch):
+    ledger = _cleared_row(store, ledger_dir, monkeypatch)
+    monkeypatch.setattr('database.conversations_v3.account_deletion_blocks_user_work', lambda uid, **k: True)
+    with pytest.raises(rt.Refused, match='account_deletion'):
         rt.restore(store, OWNER, ledger.wal()[0]['a'])
 
 
@@ -664,6 +748,45 @@ def test_apply_refuses_a_changed_candidate(apply_env):
 
 
 def test_a_projected_record_lane_recording_is_redone():
-    rec = recording('r1', ['a'], record_lane_owner='batch_live_v1', record_projection_revision=3)
+    rec = recording(
+        'r1',
+        ['a'],
+        record_lane_owner='batch_live_v1',
+        record_projection_revision=3,
+        home_transcription_pending_at=T0,  # its two-hour window closed long ago
+    )
     _rows, sources, _counts = rt.select({'r1': rec}, {'a': row('a', ['r1'])})
     assert set(sources) == {'r1'}
+
+
+def test_candidate_rechecks_the_source_before_every_paid_unit(store, ledger_dir, monkeypatch):
+    """A source the owner changes (here: excludes a speaker) between units is never sent again."""
+    monkeypatch.setattr('database.conversations_v3_rederive.live_source_block', lambda raw: None)
+    monkeypatch.setattr('database.conversations_v3.user_conversations', lambda client, uid: store)
+    store.put('r1', stored(None, [segment('old', 'x')]))
+    source = {**recording('r1', ['a']), '_v3_revision': store.revisions['r1']}
+    monkeypatch.setattr(
+        rt, 'checked_plan', lambda *a: (T0, T0 + timedelta(hours=1), {'a': row('a', ['r1'])}, {'r1': source})
+    )
+    monkeypatch.setattr('database.conversations_v3.account_deletion_blocks_user_work', lambda uid, **k: False)
+    monkeypatch.setattr('utils.encryption.derive_key', lambda uid: b'k' * 32)
+    monkeypatch.setattr('utils.other.local_storage.create_storage_client', lambda: None)
+    sent = []
+
+    def units(uid, rid, storage, key):
+        yield T0.timestamp(), 10.0, bytes(16000 * 2 * 10)
+        store.put('r1', {**store.docs['r1'], 'excluded_speakers': ['SPEAKER_01']})  # the owner acts mid-run
+        yield T0.timestamp() + 20, 10.0, bytes(16000 * 2 * 10) + b'\x01\x00'
+
+    monkeypatch.setattr(rt, 'recording_units', units)
+
+    def call(pcm, seconds):
+        sent.append(seconds)
+        return [], 'en'
+
+    monkeypatch.setattr(rt, 'transcribe_unit', call)
+    monkeypatch.setattr(rt.unit_words, '__defaults__', (call, None))
+    args = SimpleNamespace(approve_plan_sha256='plan', ledger=ledger_dir, budget_usd=1.0)
+    with pytest.raises(rt.Refused, match='source_changed'):
+        rt.cmd_candidate(args, OWNER, store)
+    assert len(sent) == 1
