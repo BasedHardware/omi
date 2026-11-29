@@ -957,9 +957,97 @@ def test_a_recording_rotation_did_not_seal_keeps_the_five_minute_rule(monkeypatc
     _assert_successor(monkeypatch, _rotation_rows(successor, rotated=False), 200, False)
 
 
-def _assert_successor(monkeypatch, rows, now_after, continues):
+PHONE = 'ios_0a1b2c3d'
+
+
+def _reconnect_rows(successor, last_line=148):
+    """A socket reconnect sealed ``a`` at 150 s, ``last_line`` seconds in; ``b`` opened at once on the same phone."""
+    return {
+        '/users/u/conversations/a': source(
+            'a',
+            started_at=AT,
+            finished_at=AT + timedelta(seconds=150),
+            v3_pending=False,
+            v3_pending_since=None,
+            client_device_id=PHONE,
+            transcript_segments=[{'text': 'speech for a synthetic plan', 'start': 0, 'end': last_line}],
+        ),
+        '/users/u/conversations/x': {'id': 'x', 'v3_derived': True, 'started_at': AT + timedelta(seconds=1)},
+        '/users/u/conversations/b': {
+            'id': 'b',
+            'recording': True,
+            'status': 'in_progress',
+            'v3_pending': False,
+            'record_lane_owner': 'batch_live_v1',
+            'client_device_id': PHONE,
+            'started_at': AT + timedelta(seconds=150),
+            'created_at': AT + timedelta(seconds=150),
+            **successor,
+        },
+    }
+
+
+SEALED = {'status': 'completed', 'finalization_status': 'completed', 'finished_at': AT + timedelta(seconds=700)}
+
+
+@pytest.mark.parametrize(
+    ('successor', 'now_after', 'continues'),
+    [
+        ({}, 200, True),  # still capturing
+        ({}, 150 + 899, True),  # capturing for almost the whole bound
+        ({}, 150 + 901, False),  # never sealed: the hold ends TRANSCRIPT_WAIT after it opened
+        (SEALED, 800, True),  # capture closed, batch transcript still to land
+        ({**SEALED, 'record_projection_revision': 1}, 800, False),  # landed with no lines: real silence
+        (SEALED, 700 + 901, False),  # never landed: the hold ends TRANSCRIPT_WAIT after the seal
+        ({**SEALED, 'record_upload_failed': True}, 800, False),  # a failure receipt ends the wait
+        ({'client_device_id': 'android_99999999'}, 200, False),  # another device's capture
+        ({'client_device_id': None}, 200, False),
+        ({'record_lane_owner': None}, 200, False),  # live lane: its speech lands as it is spoken
+        ({'started_at': AT + timedelta(seconds=238)}, 300, False),  # opens LIVE_SEAL_GAP after the last line
+        ({'started_at': AT + timedelta(seconds=451)}, 500, False),  # starts after the silence gap
+    ],
+)
+def test_capture_after_a_seal_that_cut_live_speech_keeps_the_stretch_open(monkeypatch, successor, now_after, continues):
+    _assert_successor(monkeypatch, _reconnect_rows(successor), now_after, continues)
+
+
+def test_capture_after_a_quiet_seal_keeps_the_five_minute_rule_without_a_read(monkeypatch):
+    # Listen seals for quiet two minutes after the last speech and opens the next recording at once: no wait.
+    calls = []
+    recordings = _mark_successor(monkeypatch, _reconnect_rows({}, last_line=150 - 121), 200, calls)
+    assert not recordings['a'].get('_v3_page_continues') and calls == []
+    _mark_successor(monkeypatch, _reconnect_rows({}), 200, calls)
+    assert len(calls) == 1  # a seal that cut live speech reads its successor once
+
+
+@pytest.mark.parametrize('bounded_pending', ['on', 'off'])
+def test_a_discarded_capture_never_holds(monkeypatch, bounded_pending):
+    monkeypatch.setenv('CONVERSATIONS_V3_BOUNDED_PENDING', bounded_pending)
+    _assert_successor(monkeypatch, _reconnect_rows({'discarded': True}), 200, False)
+
+
+def test_capture_continuity_off_keeps_the_five_minute_rule(monkeypatch):
+    monkeypatch.setenv('CONVERSATIONS_V3_CAPTURE_CONTINUITY', 'off')
+    _assert_successor(monkeypatch, _reconnect_rows({}), 200, False)
+
+
+@pytest.mark.parametrize('end', ['finish', 'owner_end'])
+def test_an_end_still_ends_the_stretch_its_next_capture_holds(monkeypatch, end):
     from utils.conversations.v3 import outline
 
+    rows = _reconnect_rows({})
+    if end == 'finish':
+        rows['/users/u/conversations/a']['v3_manual_end'] = True
+    recordings = _mark_successor(monkeypatch, rows, 160)
+    assert recordings['a']['_v3_page_continues']
+    cuts = [AT + timedelta(seconds=152)] if end == 'owner_end' else ()
+    (group,) = outline.stretches(
+        list(recordings.values()), AT + timedelta(seconds=160), manual_cuts=cuts, continuity=True
+    )
+    assert group['manual_end'] and group['locked'] and group['finished']
+
+
+def _mark_successor(monkeypatch, rows, now_after, calls=None):
     now = AT + timedelta(seconds=now_after)
     monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *a: False)
     monkeypatch.setattr(
@@ -968,8 +1056,15 @@ def _assert_successor(monkeypatch, rows, now_after, continues):
     monkeypatch.setattr(store, 'datetime', type('Clock', (datetime,), {'now': staticmethod(lambda tz=None: now)}))
     recordings = {'a': store.recording_input('u', MemoryQuery(rows).document('users/u/conversations/a').get())}
     store._mark_successor_pending(
-        MemoryQuery(rows).collection('users').document('u').collection('conversations'), recordings
+        MemoryQuery(rows, calls=calls).collection('users').document('u').collection('conversations'), recordings
     )
+    return recordings
+
+
+def _assert_successor(monkeypatch, rows, now_after, continues):
+    from utils.conversations.v3 import outline
+
+    recordings = _mark_successor(monkeypatch, rows, now_after)
     assert bool(recordings['a'].get('_v3_page_continues')) is continues
     groups = outline.stretches(list(recordings.values()), AT + timedelta(minutes=30))
     assert groups[0]['finished'] is not continues

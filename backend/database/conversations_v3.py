@@ -56,6 +56,7 @@ from config.record_wal_duplicate import (
 from config.conversations_v3 import (
     bounded_pending_enabled,
     boundary_seconds,
+    capture_continuity_enabled,
     commit_lease_renewal_enabled,
     size_quarantine_filters,
     skip_unchanged_writes_enabled,
@@ -1027,10 +1028,13 @@ def load(
 
 
 def _mark_successor_pending(coll, recordings):
-    """Keep the latest stretch open while the recording after a rotation is captured or transcribed.
+    """Keep the latest stretch open while the recording after it is captured or transcribed.
 
-    Batch recordings get no transcript until they seal. Only a recording that listen rotation
-    sealed carries the cap stamp; every other stretch keeps the plain five-minute rule.
+    Batch recordings get no transcript until they seal. Two seals cut speech that can go on in the next
+    recording: listen rotation (the sealed recording carries the cap stamp) and, under capture continuity,
+    a seal while the speech was live, such as a socket reconnect (the seal and the next batch capture from
+    the same device both come within policy.LIVE_SEAL_GAP of the last line, sooner than a quiet seal can).
+    Every other stretch keeps the plain five-minute rule. Both waits are bounded (policy.awaiting_transcript).
     """
     # Only decoded speech counts: a terminal row loaded undecoded may still hold an offloaded transcript pointer.
     spoken = [
@@ -1045,7 +1049,10 @@ def _mark_successor_pending(coll, recordings):
         return
     latest = max(spoken, key=speech_end)
     cap = latest.get(policy.ROTATION_CAP_FIELD)
-    if latest.get('_v3_page_continues') or type(cap) not in (int, float) or not 0 < cap <= 3600:
+    rotated = type(cap) in (int, float) and 0 < cap <= 3600
+    device = latest.get('client_device_id')
+    cut = _live_cut(latest) if capture_continuity_enabled() and isinstance(device, str) and device else None
+    if latest.get('_v3_page_continues') or not (rotated or cut):
         return
     silence_gap = timedelta(seconds=boundary_seconds(cohesion=stretch_cohesion_enabled())[0])
     end, now = speech_end(latest), datetime.now(timezone.utc)
@@ -1066,10 +1073,35 @@ def _mark_successor_pending(coll, recordings):
             and not (bounded_pending_enabled() and raw.get('discarded'))
             and not raw.get('sync_merged_into')
             and raw.get('data_protection_level') != 'private'
-            and policy.awaiting_transcript(raw, now, cap)
+            and (
+                (rotated and policy.awaiting_transcript(raw, now, timedelta(seconds=cap + 15)))
+                or (
+                    cut is not None
+                    and start - cut < policy.LIVE_SEAL_GAP
+                    and policy.batch_capture_pending(raw, device, now)
+                )
+            )
         ):
             latest['_v3_page_continues'] = True
             return
+
+
+def _live_cut(row):
+    """Where a sealed recording's last line ends, when the seal came within policy.LIVE_SEAL_GAP of it.
+
+    A seal for quiet comes later, so this one cut live speech. Otherwise None (no successor read).
+    """
+    if row.get('status') == 'in_progress' or not row.get('finished_at'):
+        return None
+    ends = []
+    for segment in row.get('transcript_segments') or []:
+        try:
+            if str(segment.get('text') or '').strip():
+                ends.append(row['started_at'] + timedelta(seconds=float(segment.get('end') or 0)))
+        except (TypeError, ValueError):
+            continue
+    last = max(ends, default=None)
+    return last if last is not None and row['finished_at'] - last < policy.LIVE_SEAL_GAP else None
 
 
 SUCCESSOR_FIELDS = [
@@ -1082,6 +1114,11 @@ SUCCESSOR_FIELDS = [
     'discarded',
     'sync_merged_into',
     'data_protection_level',
+    'client_device_id',
+    'record_lane_owner',
+    'record_projection_revision',
+    'record_upload_failed',
+    'finalization_status',
 ]
 
 

@@ -23,6 +23,7 @@ from utils.conversations.v3 import metrics, policy, service
 from utils.home_feed.projection import reveal_display
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreTransaction
 from tests.unit.test_conversations_v3_claim_growth import strict, owners_import, path, UID  # noqa: F401
+from tests.unit.test_conversations_v3_review import MemoryQuery
 
 T0 = datetime(2026, 11, 18, 10, 0, tzinfo=timezone.utc)
 LOCK_ENV = ('CONVERSATIONS_V3_SILENCE_GAP_SECONDS', 'CONVERSATIONS_V3_LOCK_SECONDS')
@@ -1057,3 +1058,86 @@ async def test_delayed_short_topics_across_recordings(strict, monkeypatch, deliv
             ('media', 1),
         ]
         assert rows[0]['home_hidden'] is False
+
+
+DEVICE = 'ios_0a1b2c3d'
+
+
+def batch_recording(cid, start, **fields):
+    return {
+        'id': cid,
+        'recording': True,
+        'source': 'omi',
+        'started_at': start,
+        'created_at': start,
+        'data_protection_level': 'standard',
+        'record_lane_owner': 'batch_live_v1',
+        'client_device_id': DEVICE,
+        'claims': [],
+        **fields,
+    }
+
+
+def land(strict, cid, segments, at):
+    """The batch projection: transcript, receipt, landing stamp and wake, as one write."""
+    row = strict.rows[path(cid)]
+    row.update(
+        status='completed',
+        transcript_segments=segments,
+        finished_at=row['started_at'] + timedelta(seconds=segments[-1]['end'] + 2),
+        record_projection_revision=1,
+        v3_pending=True,
+        v3_pending_since=at,
+        v3_speech_landed_at=at,
+    )
+
+
+def real_loader(strict, monkeypatch):
+    """The product loader on a query-capable copy of the strict rows (the strict fixture runs no queries)."""
+    monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *a, **kw: False)
+    monkeypatch.setattr(store, 'decrypt', lambda value, uid: value)
+
+    def load(uid, **kwargs):
+        rows = {'/' + '/'.join(p): deepcopy(r) for p, r in strict.rows.items()}
+        return store.load(uid, firestore_client=MemoryQuery(rows), **kwargs)
+
+    return load
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('continuity', ['on', 'off'])
+async def test_speech_after_a_reconnect_joins_the_card_when_it_lands_eleven_minutes_later(
+    strict, monkeypatch, continuity
+):
+    # One call. The socket reconnects mid-speech: recording A seals at 2:58 and B opens at once on the
+    # same phone. A lands at once; B records ten more minutes and lands 11 minutes after A ended.
+    monkeypatch.setenv('CONVERSATIONS_V3_CAPTURE_CONTINUITY', continuity)
+    a_end = T0 + timedelta(seconds=178)
+    strict.rows[path('a')] = batch_recording('a', T0, status='in_progress', transcript_segments=[])
+    land(strict, 'a', speech(6), a_end + timedelta(seconds=30))
+    strict.rows[path('b')] = batch_recording(
+        'b',
+        a_end,
+        status='in_progress',
+        finished_at=a_end,
+        transcript_segments=[],
+        v3_pending=False,
+        v3_speech_landed_at=a_end,  # stamped at creation (triggers.mark_new)
+    )
+    loader = real_loader(strict, monkeypatch)
+    for minutes in (0.5, 6, 9):  # A lands; past the five-minute lock; B still recording
+        await reconcile_at(strict, monkeypatch, a_end + timedelta(minutes=minutes), loader=loader)
+        if continuity == 'on':
+            (card,) = derived(strict)
+            assert card['status'] == 'in_progress' and not card.get('v3_process_pending')
+    strict.rows[path('b')].update(status='completed', finalization_status='completed')  # sealed, not transcribed
+    await reconcile_at(strict, monkeypatch, a_end + timedelta(minutes=10, seconds=30), loader=loader)
+    if continuity == 'on':
+        (card,) = derived(strict)
+        assert card['status'] == 'in_progress' and not card.get('v3_process_pending')
+    land(strict, 'b', speech(20), a_end + timedelta(minutes=11))
+    await reconcile_at(strict, monkeypatch, a_end + timedelta(minutes=11), loader=loader)
+    await reconcile_at(strict, monkeypatch, a_end + timedelta(minutes=17), loader=loader)
+    cards = [(card['v3_recording_ids'], bool(card.get('v3_process_pending'))) for card in derived(strict)]
+    # Off is the incident: the first card locked at the five-minute rule, and B's speech became a second card.
+    assert cards == ([(['a', 'b'], True)] if continuity == 'on' else [(['a'], True), (['b'], True)])

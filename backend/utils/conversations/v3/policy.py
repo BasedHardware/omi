@@ -4,6 +4,7 @@ from collections.abc import Mapping
 import math
 from datetime import datetime, timedelta
 
+from config.recorded_time_tolerances import CONTINUE_GAP_SECONDS
 from utils.conversations.fragment_visibility import BATCH_RECORD_OWNERS
 from utils.conversations.processing_trigger import ProcessingTrigger
 
@@ -42,6 +43,10 @@ NATIVE_MANUAL_SOURCE_FIELDS = (
 )
 # How long a sealed recording's pending transcript keeps the previous stretch open.
 TRANSCRIPT_WAIT = timedelta(minutes=15)
+# Listen seals a recording for quiet no sooner than CONTINUE_GAP_SECONDS (the shortest conversation timeout)
+# after its last speech. A next recording from the same device that starts sooner after the last line followed
+# a seal that cut live speech, such as a socket reconnect. 30 s of margin for the speech and transcript clocks.
+LIVE_SEAL_GAP = timedelta(seconds=CONTINUE_GAP_SECONDS - 30)
 # How long a manual-end cut waits for the batch transcript of its own or a preceding sealed recording.
 # Equal to the default lock delay: a Finish never settles later than the same speech would without one.
 FINISH_WAIT = timedelta(minutes=5)
@@ -276,20 +281,31 @@ def awaiting_batch_transcript(row):
     )
 
 
-def awaiting_transcript(row, now, cap_seconds):
+def awaiting_transcript(row, now, live_wait):
     """A recording whose transcript has not landed yet: missing transcript is not silence.
 
-    Bounded, so a stuck row cannot hold the previous stretch open: a live row that is past the
-    rotation cap has heard no speech (it would have sealed), and a sealed row waits TRANSCRIPT_WAIT.
+    Bounded, so a stuck row cannot hold the previous stretch open: a live row holds for ``live_wait`` after
+    it opened (a rotated row past its cap has heard no speech: it would have sealed), and a sealed row waits
+    TRANSCRIPT_WAIT, also after its batch capture closed with the transcript still to land.
     """
     status = field(row, 'status')
-    if status == 'processing':
+    if status == 'processing' or (status == 'completed' and awaiting_batch_transcript(row)):
         since = field(row, 'finished_at') or field(row, 'started_at')
         return since is not None and now - since < TRANSCRIPT_WAIT
     if status == 'in_progress':
         created = field(row, 'created_at') or field(row, 'started_at')
-        return created is not None and now - created < timedelta(seconds=cap_seconds + 15)
+        return created is not None and now - created < live_wait
     return False
+
+
+def batch_capture_pending(row, device, now):
+    """A batch capture from ``device`` whose speech has not landed: it may carry the rest of a cut stretch."""
+    return bool(
+        field(row, 'client_device_id') == device
+        and field(row, 'record_lane_owner') in BATCH_RECORD_OWNERS
+        and not field(row, 'discarded')
+        and awaiting_transcript(row, now, TRANSCRIPT_WAIT)
+    )
 
 
 def processing_due(row, now):
