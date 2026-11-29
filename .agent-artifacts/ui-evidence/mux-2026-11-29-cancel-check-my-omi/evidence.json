@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-cancel-feedback-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Cancel feedback step, reason Not using it enough, light. Left main, right this branch with Check My Omi under the field.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "002-mobile-ios-cancel-feedback-dark-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Same step in dark mode, main vs this branch.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "003-mobile-ios-cancel-feedback-xxxl-before-after.png",
+      "platform": "mobile-ios",
+      "description": "Largest text size: main cuts Skip for Now to Skip for N...; this branch wraps it. Continue and Skip stay pinned.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "004-mobile-ios-cancel-feedback-xxxl-scrolled.png",
+      "platform": "mobile-ios",
+      "description": "Largest text size on this branch, top and scrolled: Check My Omi is reachable by scrolling, actions stay pinned.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-ios-check-my-omi-path.png",
+      "platform": "mobile-ios",
+      "description": "Typed feedback, Check My Omi opens Device Settings, Back keeps the text, Continue reaches the confirm step.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    },
+    {
+      "file": "006-mobile-ios-check-my-omi-locales.png",
+      "platform": "mobile-ios",
+      "description": "The link in German, Japanese and Arabic.",
+      "captured_by": "agent",
+      "source": "screencapture"
+    }
+  ]
+}
