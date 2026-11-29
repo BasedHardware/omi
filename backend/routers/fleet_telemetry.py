@@ -66,12 +66,12 @@ async def read_summary(request):
         deny('invalid_schema')
 
 
-def validate_and_record(payload):
+def validate_and_record(payload, headers=None):
     try:
         summary, clamped = validate_summary(payload)
     except (FleetValidationError, ValueError, OverflowError) as error:
         deny(error.reason if isinstance(error, FleetValidationError) else 'invalid_schema')
-    record_summary(summary)
+    record_summary(summary, headers)
     return {'schema_version': 1, 'accepted': True, 'clamped': clamped}
 
 
@@ -79,4 +79,4 @@ def validate_and_record(payload):
 async def fleet_summary(request: Request, uid: str = Depends(get_current_user_uid)):
     await run_blocking(critical_executor, enforce_limit, uid)
     payload = await read_summary(request)
-    return await run_blocking(db_executor, validate_and_record, payload)
+    return await run_blocking(db_executor, validate_and_record, payload, request.headers)

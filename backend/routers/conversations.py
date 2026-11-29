@@ -1383,25 +1383,30 @@ def get_conversations(
     read_mode = 'legacy'
     requested_mode = request.headers.get(list_page_headers.HOME_MODE_HEADER) if request is not None else None
 
+    home_cutoff_at = None
+    audit_cutoff_at = None
+
     def read_page():
-        nonlocal read_mode
+        nonlocal read_mode, home_cutoff_at, audit_cutoff_at
         v3_home = default_home and conversations_v3_enabled(uid) and not v3_intake_held_out(uid)
         show_held = default_home and not v3_home
-        indexed_home = (
-            v3_home
-            and (requested_mode == 'indexed' or (requested_mode == 'auto' and offset == 0 and not cursor))
-            and home_visibility_index.enabled(uid)
-        )
-        read_mode = 'indexed' if indexed_home else 'legacy'
-        # An indexed continuation cannot use the legacy offset after the gate is removed.
-        page_offset, page_cursor = (0, None) if requested_mode == 'indexed' and not indexed_home else (offset, cursor)
+        continuation = bool(offset) or cursor is not None
+        page_offset, page_cursor = offset, cursor
+        negotiated = v3_home and requested_mode in {'auto', 'indexed'}
+        if negotiated and (continuation and (requested_mode == 'auto' or cursor is None)):
+            # An offset or cursor is only meaningful against the candidate set that issued it. An
+            # `auto` continuation or a cursorless `indexed` one cannot say which, so restart at
+            # page one and answer legacy, exactly as when the index is rolled back.
+            page_offset, page_cursor = 0, None
+        elif negotiated and home_visibility_index.enabled(uid):
+            home_cutoff_at = home_visibility_index.cutoff(uid)
+            if home_cutoff_at is None and requested_mode == 'indexed':
+                page_offset, page_cursor = 0, None
+        elif negotiated and requested_mode == 'indexed':
+            # The index was rolled back for this owner: its continuation restarts at page one.
+            page_offset, page_cursor = 0, None
         read_options = {'metadata_only': True, 'on_prepared': record_prepared} if wall_budget else {}
-        raw = conversations_db.get_conversations_without_photos(
-            uid,
-            limit,
-            page_offset,
-            cursor=page_cursor,
-            cursor_page=page,
+        options = dict(
             include_discarded=include_discarded,
             statuses=status_filter,
             sources=source_list,
@@ -1417,7 +1422,34 @@ def get_conversations(
             # A date range alone is Home's own drill-in.
             hide_home=not reveal,
             show_held=show_held,
-            indexed_home=indexed_home,
+        )
+        if home_cutoff_at is not None:
+            read_mode = 'indexed'
+            try:
+                raw = conversations_db.get_home_hybrid_conversations(
+                    uid,
+                    limit=limit,
+                    cutoff_at=home_cutoff_at,
+                    cursor=page_cursor,
+                    cursor_page=page,
+                    **options,
+                    **read_options,
+                )
+                return raw, page.copy(), show_held
+            except conversations_db.HomeCursorInvalid:
+                # Expired, tampered, or issued under another cutoff: restart at page one.
+                home_cutoff_at = None
+                page_offset, page_cursor = 0, None
+        read_mode = 'legacy'
+        if v3_home and home_visibility_index.audit_enabled(uid):
+            audit_cutoff_at = home_visibility_index.cutoff(uid)
+        raw = conversations_db.get_conversations_without_photos(
+            uid,
+            limit,
+            page_offset,
+            cursor=page_cursor,
+            cursor_page=page,
+            **options,
             **read_options,
         )
         return raw, page.copy(), show_held
@@ -1454,6 +1486,14 @@ def get_conversations(
         show_held = default_home and read_mode == 'legacy'
 
     read_done = time.monotonic()
+    if home_cutoff_at is not None:
+        home_visibility_index.record_page(
+            'indexed', page_result.get('home_branch') or 'recent', page_result.get('storage_rows')
+        )
+    elif default_home and requested_mode in {'auto', 'indexed', 'legacy'}:
+        home_visibility_index.record_page('legacy', 'legacy', page_result.get('storage_rows'))
+    if audit_cutoff_at is not None:
+        home_visibility_index.audit(rows, audit_cutoff_at)
     checkpoints = {id(row): checkpoint for row, checkpoint in scanned if row is not None}
     finished = []
 
@@ -1515,10 +1555,11 @@ def get_conversations(
     budget.observe('truncated' if budget.truncated else 'complete')
     # Read meter: what one list page cost. Counts and timings only, never the owner or the query.
     logger.info(
-        'conversation_list_read home=%s indexed_home=%s paged=%s limit=%d docs=%s storage_rows=%s hidden=%s rows=%d '
-        'truncated=%s read_ms=%d total_ms=%d',
+        'conversation_list_read home=%s indexed_home=%s home_branch=%s paged=%s limit=%d docs=%s storage_rows=%s '
+        'hidden=%s rows=%d truncated=%s read_ms=%d total_ms=%d',
         default_home,
         read_mode == 'indexed',
+        page_result.get('home_branch') or '-',
         'cursor' if cursor else ('offset' if offset else 'first'),
         limit,
         getattr(budget, 'docs_scanned', None),

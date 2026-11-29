@@ -589,9 +589,11 @@ class AnalyticsManager {
   }
 
   /// Off-path refresh updates the account's Omi flag snapshot.
-  Future<bool> refreshBooleanFeatureFlag(String key) async =>
+  /// Set [requireSuccessfulReload] when a cached answer cannot authorize the operation.
+  Future<bool> refreshBooleanFeatureFlag(String key, {bool requireSuccessfulReload = false}) async =>
       await _readFlag((a) async {
-        await a.reloadFeatureFlags();
+        final reloaded = await a.reloadFeatureFlags();
+        if (requireSuccessfulReload && !reloaded) return false;
         return a is AnalyticsBooleanFlagAdapter &&
             (a as AnalyticsBooleanFlagAdapter).isBooleanFeatureEnabledCached(key);
       }, timeout: const Duration(seconds: 6)) ??

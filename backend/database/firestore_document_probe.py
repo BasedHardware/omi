@@ -400,6 +400,8 @@ _KNOWN_PATTERNS = frozenset(
         # Historical list projection collections can still be touched by account erasure.
         'users/list_serving_versions',
         'users/conversation_list_rows',
+        # Per-owner Home index cutoff (database/home_visibility_index.py).
+        'users/home_list_index',
         'users/action_item_list_rows',
         'users/memories',
         'users/candidates',
@@ -1210,12 +1212,17 @@ def install_document_read_probe() -> None:
         from google.cloud.firestore_v1.collection import CollectionReference
         from google.cloud.firestore_v1.document import DocumentReference
         from google.cloud.firestore_v1.query import CollectionGroup, Query
-        from google.cloud.firestore_v1.transaction import _Transactional  # pyright: ignore[reportPrivateUsage]
         from google.cloud.firestore_v1.vector_query import VectorQuery
     except ImportError:
         return
 
-    _patch(_Transactional, '_pre_commit', _wrap_transaction_pre_commit)
+    try:
+        # Private SDK class: losing it must cost only the replay count, never read attribution.
+        from google.cloud.firestore_v1.transaction import _Transactional  # pyright: ignore[reportPrivateUsage]
+    except ImportError:
+        logger.warning('event=firestore_transaction_replay_hook_unavailable')
+    else:
+        _patch(_Transactional, '_pre_commit', _wrap_transaction_pre_commit)
     _patch(DocumentReference, 'get', _wrap_lookup_get)
     _patch(Client, 'get_all', _wrap_get_all)
     _patch(Query, 'stream', _wrap_query_stream)

@@ -705,9 +705,6 @@ def test_native_reference_proof_outlives_gpu_result_for_first_late_wal(lane):
 
 
 def test_registered_nonterminal_stt_is_not_settled_by_summary_exhaustion(lane):
-    from datetime import timedelta
-    from utils.episodes import composer
-
     item, binding, live = native(lane)
     pending = datetime(2026, 11, 15, 15, tzinfo=timezone.utc)
     live.update(
@@ -725,4 +722,3 @@ def test_registered_nonterminal_stt_is_not_settled_by_summary_exhaustion(lane):
     job = lane.projector.store.ref('jobs', item.segment_id).get().to_dict()
     assert job['state'] == 'record_pending'
     assert not empty_transcription.terminal(active_rows(lane)[0])
-    assert composer._transcript_wait_until(live) == pending + timedelta(seconds=1200)

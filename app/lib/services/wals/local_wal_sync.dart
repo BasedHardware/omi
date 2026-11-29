@@ -400,6 +400,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   /// Future that resolves when WALs are loaded and ready to query.
   Future<void> get walReady => _walReady.future;
 
+  bool get fleetInventoryReady => _walReady.isCompleted && !_initialIndexAdmissionPending;
+
   /// Accumulated conversation IDs from completed batches during an ongoing sync.
   /// Accessible so that cancel can retrieve partial results.
   SyncLocalFilesResponse? _accumulatedResponse;
