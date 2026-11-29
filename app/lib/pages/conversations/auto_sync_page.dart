@@ -270,12 +270,13 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       subtitle = l.syncProcessingBackgroundHint;
       barStep = SyncStep.transcribe;
       barFraction = job.tracked && job.doneSeconds > 0 ? job.doneSeconds / job.totalSeconds : null;
-      if (isActive)
+      if (isActive) {
         action = statusActionPill(
           l.cancel,
           Colors.redAccent,
           () => _confirmCancel(context, p),
         );
+      }
     } else if (attentionWals.isNotEmpty) {
       title = l.syncCardNeedsAttention(
         groupRecordingBlocks(attentionWals).length,

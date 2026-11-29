@@ -960,10 +960,11 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
     int admittedGeneration,
   ) async {
     final localSync = _localSync;
-    if (localSync == null)
+    if (localSync == null) {
       throw StateError(
         'LocalWalSync unavailable; batch cannot be proven durable',
       );
+    }
     // A Limitless drift correction is still device-derived time. Guard the
     // final persisted batch, using decoded audio duration if it is impossible.
     final captureClock = deviceFileCaptureClock(

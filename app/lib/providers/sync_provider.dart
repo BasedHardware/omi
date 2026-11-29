@@ -944,7 +944,9 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     for (final wal in targets) {
       if (retained.any(
         (candidate) => _sameDeleteInventoryIdentity(wal, candidate),
-      )) continue;
+      )) {
+        continue;
+      }
       retained.add(wal);
       changed = true;
     }

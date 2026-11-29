@@ -165,11 +165,12 @@ class WalListItem extends StatelessWidget {
               );
             } catch (error) {
               Logger.debug('Sync delete failed: ${error.runtimeType}');
-              if (context.mounted)
+              if (context.mounted) {
                 OmiFeedback.error(
                   context,
                   context.l10n.failedToDeleteSomeItems,
                 );
+              }
               return;
             }
             if (context.mounted && _walStillListed(syncProvider, wal)) {
@@ -235,19 +236,21 @@ class WalListItem extends StatelessWidget {
                 );
               } catch (error) {
                 Logger.debug('Sync delete failed: ${error.runtimeType}');
-                if (context.mounted)
+                if (context.mounted) {
                   OmiFeedback.error(
                     context,
                     context.l10n.failedToDeleteSomeItems,
                   );
+                }
                 return false;
               }
               if (!context.mounted) return false;
-              if (_walStillListed(syncProvider, wal))
+              if (_walStillListed(syncProvider, wal)) {
                 OmiFeedback.error(
                   context,
                   context.l10n.failedToDeleteSomeItems,
                 );
+              }
               // The provider refresh removes a confirmed delete. Returning false
               // keeps failed device deletes from leaving a dismissed row in place.
               return false;
@@ -315,11 +318,12 @@ class WalListItem extends StatelessWidget {
                             Logger.error(
                               'Sync: failed to share too-old recording audio: $e',
                             );
-                            if (context.mounted)
+                            if (context.mounted) {
                               OmiFeedback.error(
                                 context,
                                 context.l10n.audioPlaybackFailed,
                               );
+                            }
                           }
                         },
                         onDelete: () async {
@@ -343,11 +347,12 @@ class WalListItem extends StatelessWidget {
                               Logger.debug(
                                 'Sync delete failed: ${error.runtimeType}',
                               );
-                              if (context.mounted)
+                              if (context.mounted) {
                                 OmiFeedback.error(
                                   context,
                                   context.l10n.failedToDeleteSomeItems,
                                 );
+                              }
                               return;
                             }
                             if (context.mounted && _walStillListed(syncProvider, wal)) {
@@ -951,13 +956,14 @@ class _SyncPageState extends State<SyncPage> {
       }
     }
 
-    if (phoneWals.isNotEmpty)
+    if (phoneWals.isNotEmpty) {
       addSection(
         context.l10n.phone,
         FontAwesomeIcons.mobileScreen,
         Colors.grey,
         phoneWals,
       );
+    }
     if (sdCardWals.isNotEmpty) {
       addSection(
         context.l10n.sdCard,
