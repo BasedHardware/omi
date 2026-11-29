@@ -74,8 +74,9 @@ PYTHONPATH=backend backend/.venv/bin/python backend/scripts/conversations_v3_bac
   checked again before each unit's dispatch. Words are placed on the recording clock (unit capture
   time minus the recording's `started_at`). Words more than 30 s outside the recording's own span are
   left out and counted (`words_outside_recording`); a unit that starts more than 30 s before the
-  recording refuses (`clock_unproven`). Stored segments whose midpoint no retained unit covers are kept
-  as they are and counted (`stored_segments_kept_without_audio`): there is no audio to redo them from.
+  recording refuses (`clock_unproven`). The tool tracks retained audio intervals inside each unit;
+  stored segments are replaced only when retained audio covers their full span. Segments that cross
+  short gaps or extend outside retained audio are kept and counted (`stored_segments_kept_without_audio`).
   Segments are grouped by the prerecorded grouper with new
   ids, `stt_provider: soniox`, and no speaker identity. The candidate is written encrypted to the
   ledger with `candidate_sha256`.
@@ -86,11 +87,14 @@ PYTHONPATH=backend backend/.venv/bin/python backend/scripts/conversations_v3_bac
   document it first writes the stored original to the ledger (encrypted, fsynced), then in one
   transaction rechecks the planned update time, the source or row protections and privacy authority:
   - **recordings** get the candidate transcript through the stored-transcript codec at their
-    persisted protection level, lose manual speaker assignments, `speaker_resolution` and
-    `speaker_match_scores`, and have `sync_content_revision` incremented;
+    persisted protection level, lose `speaker_resolution` and `speaker_match_scores`, and have
+    `sync_content_revision` incremented. A recording with a manual speaker assignment receipt is
+    refused, along with its claiming rows;
   - **rows** get an empty transcript (so the re-derive's speech-coverage guard lets them be rebuilt),
     no card task list, an empty overview if the summary counts as edited, `title_locked: false`, and
     lose the cleared edit fields.
+  - Manual speaker assignment receipts are never cleared. A row or recording with one is refused, and
+    claim closure keeps its connected rows and recordings unchanged.
 
   It then releases the leases and plans a `rederive-live` run over the same window. The run carries
   exactly the digest-approved recording and conversation IDs in `rederive_live_scope`; its estimates
@@ -99,6 +103,11 @@ PYTHONPATH=backend backend/.venv/bin/python backend/scripts/conversations_v3_bac
   split from approved sources are in scope. The sweep starts the run within about five minutes. The
   rebuilt rows are stamped `backfilled`, so no memories, tasks, apps, vectors, notifications or
   created webhooks fire. Until the run commits, the cleared rows show no transcript.
+
+  If apply refuses after one or more document writes, it prints
+  `refused reason=<x> written=N of M; run undo --apply`. Do not start a re-derive run from that
+  partial apply. Run this tool's `undo --apply` directly; its write-ahead ledger restores documents
+  whose contents still match apply's output and safely refuses changed documents.
 
 ## Undo
 
@@ -134,7 +143,8 @@ them, with a view restricted to minutes the pendant has audio for.
 
 - Memories and tasks are not regenerated from the new transcript, and old ones stay (re-derived rows
   take no derived effects). Old transcript-chunk vectors stay until a later edit or backfill.
-- Rows with transcript corrections or owner choices listed above, and their recordings.
+- Rows with transcript corrections, manual speaker assignment receipts or owner choices listed above,
+  and their recordings.
 - Speaker identity: new segments are anonymous (`no_match`), so Home's wearer-recognition hiding can
   change for rebuilt background windows. Compare `visible_before`/`visible_after` in the run status.
 - Rows that name a merged or deleted recording (`sources_blocked_deleted`), or a recording the live

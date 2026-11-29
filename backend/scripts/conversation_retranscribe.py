@@ -58,25 +58,22 @@ CLEARABLE_PROTECTIONS = frozenset({'edited', 'action_items'})
 REFUSED_ROW_FIELDS = (
     'has_transcript_corrections',
     'transcript_correction_overlay',
+    'manual_speaker_assignments',
+    'manual_speaker_assignments_compressed',
     'starred',
     'folder_user_set',
     'photos',
     'has_photos',
     'sync_relevance_user_kept',
     'v3_claims_transferred_to',
-    'excluded_speakers',
 )
 CLEARED_ROW_FIELDS = (
     'user_title',
     'user_overview',
     'user_corrections',
     'user_corrections_compressed',
-    'manual_speaker_assignments',
-    'manual_speaker_assignments_compressed',
 )
 CLEARED_SOURCE_FIELDS = (
-    'manual_speaker_assignments',
-    'manual_speaker_assignments_compressed',
     'speaker_resolution',
     'speaker_match_scores',
 )
@@ -178,8 +175,8 @@ def source_block(recording):
     # A missing level is unknown: the codec would store it as standard, below an enhanced owner's setting.
     if recording.get('data_protection_level') not in ('standard', 'enhanced'):
         return 'protection_level'
-    if recording.get('excluded_speakers'):
-        return 'excluded_speakers'
+    if recording.get('manual_speaker_assignments') or recording.get('manual_speaker_assignments_compressed'):
+        return 'manual_speaker_assignments'
     if recording.get('is_locked'):
         return 'locked'
     # A native record-lane recording is replaceable only after its batch projection landed and its
@@ -516,7 +513,8 @@ def recording_units(uid, rid, client, key):
     try:
         for start, duration, refs in walker:
             require(0 < duration <= MAX_UNIT_SECONDS, 'too_long')
-            yield start, duration, unit_pcm(uid, rid, refs, duration, client, key, by_path)
+            coverage = [(ref['start_frame'] / 16000.0, (ref['start_frame'] + ref['frames']) / 16000.0) for ref in refs]
+            yield start, duration, unit_pcm(uid, rid, refs, duration, client, key, by_path), coverage
     finally:
         walker.close()
 
@@ -581,14 +579,30 @@ def unit_words(ledger, pcm, duration, budget, call=transcribe_unit, admit=None):
     return words, 1
 
 
+def _fully_covered(start, end, spans):
+    """Whether retained-audio spans cover a whole stored segment, including across adjacent refs."""
+    if end < start:
+        return False
+    cursor = start
+    for lo, hi in sorted(spans):
+        if hi <= cursor:
+            continue
+        if lo > cursor:
+            return False
+        cursor = max(cursor, hi)
+        if cursor >= end:
+            return True
+    return cursor >= end
+
+
 def segments_for(rid, recording, units):
     """Recording-clock segments (seconds from the recording's started_at) from unit-clock words.
 
-    ``units`` is [(absolute start, duration, words)]. Retained audio can run past the recording's
-    finished_at (the product ends a recording at its last recognized speech); words outside
+    ``units`` is [(absolute start, duration, words, retained intervals within the unit)]. Retained audio can run past
+    the recording's finished_at (the product ends a recording at its last recognized speech); words outside
     [started_at, finished_at] widened by CLOCK_SLACK_SECONDS are left out, so a rebuilt row never grows
-    past its window. Stored segments whose midpoint no retained unit covers are kept as they are: there is
-    no audio to redo them from, and dropping them would lose speech.
+    past its window. Stored segments are replaced only when retained audio covers their entire span; a
+    segment that overlaps a short gap is kept because Soniox received silence there and cannot replace it.
     Returns (segments, words left out, stored segments kept).
     """
     from utils.conversations.transcript_hash import canonicalize_transcript_segments_for_storage
@@ -597,9 +611,9 @@ def segments_for(rid, recording, units):
     origin = utc(recording['started_at']).timestamp()
     length = (utc(recording['finished_at']) - utc(recording['started_at'])).total_seconds()
     words, dropped, spans = [], 0, []
-    for start, duration, unit in units:
+    for start, duration, unit, coverage in units:
         require(start - origin >= -CLOCK_SLACK_SECONDS, 'clock_unproven')
-        spans.append((start - origin, start - origin + duration))
+        spans.extend((start - origin + lo, start - origin + hi) for lo, hi in coverage)
         for word in unit:
             a, b = (start + t - origin for t in word['timestamp'])
             if a < -CLOCK_SLACK_SECONDS or b > length + CLOCK_SLACK_SECONDS:
@@ -609,7 +623,7 @@ def segments_for(rid, recording, units):
     kept = [
         dict(segment)
         for segment in recording.get('transcript_segments') or []
-        if not any(lo <= (segment['start'] + segment['end']) / 2 < hi for lo, hi in spans)
+        if not _fully_covered(segment['start'], segment['end'], spans)
     ]
     segments = []
     if words:
@@ -872,7 +886,7 @@ def cmd_candidate(args, uid, client):
     for rid in sorted(sources):
         recording = sources[rid]
         units = []
-        for start, duration, pcm in recording_units(uid, rid, storage, key):
+        for start, duration, pcm, coverage in recording_units(uid, rid, storage, key):
             # Fresh before every paid dispatch: the planned revision, the source refusals, authority.
             current = store.user_conversations(client, uid).document(rid).get()
             require(current.exists and current.update_time == recording['_v3_revision'], 'source_changed')
@@ -882,7 +896,7 @@ def cmd_candidate(args, uid, client):
             words, paid = unit_words(ledger, pcm, duration, args.budget_usd)
             counts['units_paid'] += paid
             counts['audio_seconds'] += duration
-            units.append((start, duration, words))
+            units.append((start, duration, words, coverage))
             del pcm
         segments, dropped, kept = segments_for(rid, recording, units)
         counts['words_outside_recording'] += dropped
@@ -930,20 +944,29 @@ def cmd_apply(args, uid, client):
             stack.callback(leases.release, uid, name, token, firestore_client=client)
             stack.enter_context(leases.keepalive(uid, name, token, firestore_client=client, max_seconds=None))
         require(not any(leases.held(uid, 'summary-' + cid, firestore_client=client) for cid in rows), 'notes_in_flight')
-        for rid in sorted(sources):
-            replace_source(
-                client,
-                uid,
-                rid,
-                sources[rid]['_v3_revision'],
-                entries[rid]['segments'],
-                generation,
-                ledger,
-            )
-        for cid in sorted(rows):
-            clear_row(
-                client, uid, cid, original(rows[cid])['_v3_revision'], generation, ledger, since=since, until=until
-            )
+        total_writes = len(sources) + len(rows)
+        written = 0
+        try:
+            for rid in sorted(sources):
+                replace_source(
+                    client,
+                    uid,
+                    rid,
+                    sources[rid]['_v3_revision'],
+                    entries[rid]['segments'],
+                    generation,
+                    ledger,
+                )
+                written += 1
+            for cid in sorted(rows):
+                clear_row(
+                    client, uid, cid, original(rows[cid])['_v3_revision'], generation, ledger, since=since, until=until
+                )
+                written += 1
+        except Refused as refused:
+            if written:
+                raise Refused(f'{refused} written={written} of {total_writes}; run undo --apply') from None
+            raise
     counts, partitions, estimate = backfill_cli.plan_owner(
         uid, 'owner[1]', since, until, backfill.LIVE_MODE, live_scope=live_scope
     )

@@ -94,7 +94,15 @@ def test_select_closes_over_shared_recordings():
 
 
 @pytest.mark.parametrize(
-    'field', ['starred', 'has_transcript_corrections', 'photos', 'folder_user_set', 'excluded_speakers']
+    'field',
+    [
+        'starred',
+        'has_transcript_corrections',
+        'photos',
+        'folder_user_set',
+        'manual_speaker_assignments',
+        'manual_speaker_assignments_compressed',
+    ],
 )
 def test_owner_choices_are_never_cleared(field):
     rows, sources, counts = rt.select(
@@ -109,6 +117,8 @@ def test_owner_choices_are_never_cleared(field):
     [
         ({'deleted_spans': [{'start': T0, 'end': T0}]}, 'deleted_spans'),
         ({'uses_custom_stt': True}, 'custom_stt'),
+        ({'manual_speaker_assignments': {'speakers': [{'speaker': 'SPEAKER_00'}]}}, 'manual_speaker_assignments'),
+        ({'manual_speaker_assignments_compressed': 'receipt'}, 'manual_speaker_assignments'),
         ({'data_protection_level': 'e2ee'}, 'protection_level'),
         ({'is_locked': True}, 'locked'),
         ({'record_lane_owner': 'batch_live_v1'}, 'record_lane_unprojected'),
@@ -142,8 +152,8 @@ def test_owner_choices_are_never_cleared(field):
     ],
 )
 def test_source_refusals(extra, reason):  # noqa: D103
-    _rows, sources, counts = rt.select({'r1': recording('r1', ['a'], **extra)}, {'a': row('a', ['r1'])})
-    assert not sources and counts['recordings_kept_' + reason] == 1
+    rows, sources, counts = rt.select({'r1': recording('r1', ['a'], **extra)}, {'a': row('a', ['r1'])})
+    assert not rows and not sources and counts['recordings_kept_' + reason] == 1
 
 
 def test_edit_counts_name_what_apply_clears():
@@ -273,17 +283,17 @@ def test_segments_land_on_the_recording_clock_and_trim_past_finish():
         {'text': 'hello', 'timestamp': [6.0, 6.4], 'speaker': 'SPEAKER_00'},
         {'text': 'noise', 'timestamp': [200.0, 200.5], 'speaker': 'SPEAKER_01'},
     ]
-    segments, dropped, kept = rt.segments_for('r1', rec, [(origin + 10.0, 150.0, unit)])
+    segments, dropped, kept = rt.segments_for('r1', rec, [(origin + 10.0, 150.0, unit, [(0.0, 150.0)])])
     assert dropped == 1 and kept == 0
     assert segments[0]['start'] == pytest.approx(15.0) and segments[-1]['end'] == pytest.approx(16.4)
     assert all(s['stt_provider'] == 'soniox' and s['is_user'] is False and s['person_id'] is None for s in segments)
-    again, _, _ = rt.segments_for('r1', rec, [(origin + 10.0, 150.0, unit)])
+    again, _, _ = rt.segments_for('r1', rec, [(origin + 10.0, 150.0, unit, [(0.0, 150.0)])])
     assert [s['id'] for s in again] == [s['id'] for s in segments]
 
 
 def test_unit_before_the_recording_start_is_unproven():
     with pytest.raises(rt.Refused, match='clock_unproven'):
-        rt.segments_for('r1', recording('r1', ['a']), [(T0.timestamp() - 60, 30.0, [])])
+        rt.segments_for('r1', recording('r1', ['a']), [(T0.timestamp() - 60, 30.0, [], [(0.0, 30.0)])])
 
 
 def test_stored_speech_without_retained_audio_is_kept():
@@ -293,13 +303,30 @@ def test_stored_speech_without_retained_audio_is_kept():
     ]
     rec = recording('r1', ['a'], transcript_segments=stored)
     unit = [{'text': 'hello', 'timestamp': [1.0, 1.5], 'speaker': 'SPEAKER_00'}]
-    segments, dropped, kept = rt.segments_for('r1', rec, [(T0.timestamp() + 10.0, 40.0, unit)])
+    segments, dropped, kept = rt.segments_for('r1', rec, [(T0.timestamp() + 10.0, 40.0, unit, [(0.0, 40.0)])])
     assert kept == 1 and dropped == 0
     assert [s['text'] for s in segments] == ['Hello', 'no audio here']
     assert segments[1]['id'] == 'old-gap' and segments[0]['stt_provider'] == 'soniox'
     # No retained audio at all keeps the stored transcript as it is.
     only, _, kept_all = rt.segments_for('r1', rec, [])
     assert kept_all == 2 and [s['id'] for s in only] == ['old-covered', 'old-gap']
+
+
+def test_stored_segment_spanning_a_short_retained_audio_gap_is_kept():
+    rec = recording(
+        'r1',
+        ['a'],
+        transcript_segments=[
+            {'id': 'old-gap-edge', 'text': 'speech across gap', 'start': 11.5, 'end': 12.5, 'speaker': 'SPEAKER_00'}
+        ],
+    )
+    unit = [{'text': 'new speech', 'timestamp': [2.3, 2.5], 'speaker': 'SPEAKER_00'}]
+    units = [(T0.timestamp() + 10.0, 10.0, unit, [(0.0, 1.8), (2.2, 10.0)])]
+
+    segments, dropped, kept = rt.segments_for('r1', rec, units)
+
+    assert dropped == 0 and kept == 1
+    assert 'old-gap-edge' in {segment['id'] for segment in segments}
 
 
 # ------------------------------------------------------------------------------------------- ledger and gates
@@ -445,12 +472,23 @@ def test_replace_source_then_undo_round_trips(store, ledger_dir, level, monkeypa
     monkeypatch.setattr('database.conversations_v3_rederive.live_source_block', lambda raw: None)
     old = [segment('old', 'english sounding nonsense')]
     new = [segment('new', '我们 tomorrow 去')]
-    store.put('r1', stored(None, old, level, manual_speaker_assignments='x', sync_content_revision=3))
+    store.put(
+        'r1',
+        stored(
+            None,
+            old,
+            level,
+            speaker_resolution={'speakers': []},
+            speaker_match_scores=[{'score': 0.9}],
+            sync_content_revision=3,
+        ),
+    )
     ledger = rt.Ledger(ledger_dir, OWNER)
     rt.replace_source(store, OWNER, 'r1', store.revisions['r1'], new, 7, ledger)
     after = store.docs['r1']
     assert rt.stored_segments(OWNER, after)[0]['text'] == '我们 tomorrow 去'
-    assert 'manual_speaker_assignments' not in after and after['sync_content_revision'] == 4
+    assert 'speaker_resolution' not in after and 'speaker_match_scores' not in after
+    assert after['sync_content_revision'] == 4
     if level == 'enhanced':
         assert '我们' not in json.dumps(after, default=str)
     intents, committed, _ = ledger.wal()
@@ -458,7 +496,8 @@ def test_replace_source_then_undo_round_trips(store, ledger_dir, level, monkeypa
     rt.restore(store, OWNER, intents['r1'])
     back = store.docs['r1']
     assert rt.stored_segments(OWNER, back)[0]['text'] == 'english sounding nonsense'
-    assert back['manual_speaker_assignments'] == 'x' and back['sync_content_revision'] == 3
+    assert back['speaker_resolution'] == {'speakers': []}
+    assert back['speaker_match_scores'] == [{'score': 0.9}] and back['sync_content_revision'] == 3
 
 
 def test_replace_source_refuses_a_moved_revision(store, ledger_dir):
@@ -557,7 +596,7 @@ def test_undo_refuses_tasks_added_after_apply(store, ledger_dir, monkeypatch):
 
 def test_undo_refuses_a_protection_level_change(store, ledger_dir, monkeypatch):
     monkeypatch.setattr('database.conversations_v3_rederive.live_source_block', lambda raw: None)
-    store.put('r1', stored(None, [segment('old', 'x')], manual_speaker_assignments='plain'))
+    store.put('r1', stored(None, [segment('old', 'x')]))
     ledger = rt.Ledger(ledger_dir, OWNER)
     rt.replace_source(store, OWNER, 'r1', store.revisions['r1'], [segment('new', 'y')], 7, ledger)
     store.put('r1', {**store.docs['r1'], 'data_protection_level': 'enhanced'})
@@ -750,6 +789,18 @@ def test_apply_refuses_a_changed_candidate(apply_env):
         rt.cmd_apply(apply_env.args, OWNER, None)
 
 
+def test_partial_apply_reports_ledger_undo_command(apply_env, monkeypatch):
+    def refuse_row(client, uid, cid, *args, **kwargs):
+        apply_env.events.append(('row', cid))
+        raise rt.Refused('row_changed')
+
+    monkeypatch.setattr(rt, 'clear_row', refuse_row)
+    with pytest.raises(rt.Refused, match=r'row_changed written=1 of 2; run undo --apply'):
+        rt.cmd_apply(apply_env.args, OWNER, None)
+    assert ('source', 'r1') in apply_env.events
+    assert not any(event[0] in ('plan_run', 'create_run') for event in apply_env.events)
+
+
 def test_apply_refuses_an_unenforceable_scope_before_any_write(apply_env, monkeypatch):
     from utils.conversations.v3 import Conflict
 
@@ -791,9 +842,9 @@ def test_candidate_rechecks_the_source_before_every_paid_unit(store, ledger_dir,
     sent = []
 
     def units(uid, rid, storage, key):
-        yield T0.timestamp(), 10.0, bytes(16000 * 2 * 10)
-        store.put('r1', {**store.docs['r1'], 'excluded_speakers': ['SPEAKER_01']})  # the owner acts mid-run
-        yield T0.timestamp() + 20, 10.0, bytes(16000 * 2 * 10) + b'\x01\x00'
+        yield T0.timestamp(), 10.0, bytes(16000 * 2 * 10), [(0.0, 10.0)]
+        store.put('r1', {**store.docs['r1'], 'manual_speaker_assignments': {'speakers': []}})
+        yield T0.timestamp() + 20, 10.0, bytes(16000 * 2 * 10) + b'\x01\x00', [(0.0, 10.0)]
 
     monkeypatch.setattr(rt, 'recording_units', units)
 
