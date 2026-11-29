@@ -201,7 +201,7 @@ new packing series until they are replaced.
 means batch reads no longer follow completed work: the rolling hourly ratio exceeds
 60,000 reads/audio-hour for 2h, versus a 45,000 budget, with at least 50 audio-hours
 completed in that hour. First query: compare
-`sum by (caller) (increase(omi_firestore_billed_reads_by_caller_total{caller=~"(database|utils)\\\\.batch.*"}[1h]))`
+`sum by (caller) (increase(omi_firestore_billed_reads_by_caller_total{caller=~"(database|utils)\\\\.batch.*|database\\\\.record_partial:(commit|read)|database\\\\.record_wal_duplicate:(_read|_file_receipts|_completed_status|read)|routers\\\\.batch_pipeline:read_recovery_job|utils\\\\.conversations\\\\.lifecycle:register|utils\\\\.sync\\\\.cap_hold_reservations:read"}[1h]))`
 with the same expression using `[1h] offset 1d`, then inspect
 `sum(increase(omi_batch_pipeline_completed_audio_seconds_total[1h])) / 3600`.
 Owner: Firestore cost owner, SCA-2173. A firing ticket on introduction is expected;
@@ -294,6 +294,21 @@ exact paused parity. The alert-rule selector is membership of the UID in
 default and is listed in `PRODUCTION_ONLY_IMPORT_UIDS` because the
 `gmp-cloud-run` datasource exists only in production. Neither switch changes
 runtime read behaviour.
+
+### Absolute read gap
+
+`omi-firestore-unattributed-absolute` uses the same 30-minute inputs and
+fires when billed minus instrumented reads stays above 579 reads/s for two
+hours, about 50 million reads/day at that rate. A gap below 3% can still
+cross this threshold. The absolute rule requires fresh LOOKUP, QUERY and
+NOT_FOUND billed series. When billed coverage is incomplete, check
+`omi-firestore-unattributed-reads-blind`.
+
+Margin owns the cost and unattributed-read rules through SCA-3891. Their
+agent-tier Telegram delivery is muted by `omi-tier-silent`. The hourly
+Margin reconciler evaluates the read gap independently and reports to
+SCA-3891. For a sustained gap, compare scheduled operator reads with the
+native and attributed rates. Revert the source PR to roll back the rule.
 
 ## Acceptance
 

@@ -20,9 +20,12 @@ import 'package:omi/pages/onboarding/permissions/onboarding_permission_decision.
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/bluetooth_readiness.dart';
+import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/pairing_failure.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/utils/analytics/registry/typed_events.dart';
+import 'package:omi/services/devices/discovery/native_bluetooth_discoverer.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/utils/audio/foreground.dart';
 import 'package:omi/utils/logger.dart';
@@ -92,11 +95,12 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
     unawaited(_ensureOsFacts());
   }
 
+  /// Only devices advertising in the current scan; saved ones sort first.
   List<BtDevice> get visibleDeviceList {
     final visibleDevices = <BtDevice>[];
     for (final savedDevice in savedDeviceList) {
       final onlineDevice = foundDevicesMap[savedDevice.id];
-      visibleDevices.add(onlineDevice ?? savedDevice);
+      if (onlineDevice != null) visibleDevices.add(onlineDevice);
     }
     for (final device in deviceList) {
       if (!visibleDevices.any((visibleDevice) => visibleDevice.id == device.id)) {
@@ -372,6 +376,7 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
 
   // Method to handle taps on devices
   Future<void> handleTap({required BtDevice device, required bool isFromOnboarding, VoidCallback? goNext}) async {
+    VoidCallback? finishFirstChargePreparation;
     try {
       if (isClicked) return;
       pairingFailureReason = null;
@@ -393,6 +398,10 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
         }
       }
 
+      final resolvedDeviceType = DeviceConnectionFactory.resolveDeviceType(device);
+      final firstOmiPairing = resolvedDeviceType == DeviceType.omi &&
+          !SharedPreferencesUtil().btDevices.any((saved) => saved.id.toUpperCase() == device.id.toUpperCase());
+      if (firstOmiPairing) finishFirstChargePreparation = deviceProvider?.prepareFirstChargeCheck(device.id);
       final connection = await ServiceManager.instance().device.ensureConnection(device.id, force: true);
       if (connection == null || connection.status != DeviceConnectionState.connected) {
         throw StateError('Device initialization did not complete');
@@ -405,11 +414,13 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       deviceType = device.type;
       var cDevice = await _getConnectedDevice(deviceId);
       if (cDevice != null) {
-        deviceProvider!.setConnectedDevice(cDevice);
+        unawaited(deviceProvider!.setConnectedDevice(cDevice));
         SharedPreferencesUtil().deviceName = cDevice.name;
         deviceProvider!.setIsConnected(true);
       }
       await deviceProvider?.scanAndConnectToDevice();
+      finishFirstChargePreparation?.call();
+      finishFirstChargePreparation = null;
       var connectedDevice = deviceProvider!.connectedDevice;
       batteryPercentage = deviceProvider!.batteryLevel;
       isConnected = true;
@@ -446,6 +457,8 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       PlatformManager.instance.analytics.deviceConnectFailed(classifyDeviceConnectError(e));
       notifyError('DEVICE_CONNECT_FAILED');
       notifyListeners();
+    } finally {
+      finishFirstChargePreparation?.call();
     }
 
     notifyListeners();
@@ -541,10 +554,14 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
   /// actually ran reports Device Scan Empty (a blocked one already reported Device Pairing Blocked).
   void _armInstructionsTimer(int epoch, {required bool scanStarted}) {
     _didNotMakeItTimer?.cancel();
+    final scanWindow = NativeBluetoothDiscoverer.markScanWindow();
     _didNotMakeItTimer = Timer(const Duration(seconds: deviceScanEmptyAfterSeconds), () {
       if (_isDisposed || epoch != _scanEpoch) return;
       if (scanStarted && shouldReportEmptyDeviceScan(deviceCount: deviceList.length)) {
         PlatformManager.instance.analytics.deviceScanEmpty(afterSeconds: deviceScanEmptyAfterSeconds);
+        final scan = NativeBluetoothDiscoverer.scanSince(scanWindow);
+        const TypedEvents()
+            .emit(DeviceScanEmptyDiagnosis(scanOutcome: scan.outcome, peripheralsSeen: scan.peripheralsSeen));
       }
       enableInstructions = true;
       notifyListeners();
@@ -672,9 +689,10 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       if (pairingFailureReason == DeviceConnectFailureShownFailureReason.notFoundOrDropped) {
         pairingFailureReason = null;
       }
-      notifyListeners();
       _didNotMakeItTimer?.cancel();
     }
+    // Also when the list empties, so a device that stopped advertising leaves the screen.
+    notifyListeners();
   }
 
   @override

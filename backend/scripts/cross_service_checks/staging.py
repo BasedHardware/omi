@@ -3,8 +3,9 @@
 Staging is composed from the prod overlay plus ``backend/deploy/runtime_env/staging.overlay.yaml``
 (``compose_runtime_env.compose_staging``). This check composes both and fails on any Cloud Run
 service, env var, secret binding or flag that differs outside ``STAGING_DIFF_ALLOWLIST``
-or the exact retained staging privacy values. Every other read-lever field remains equal. Messages
-name variables, never values. Registered by lane 1 in ``scripts/cross_service_contract.INVARIANTS``.
+or the exact retained staging privacy values and Integration tick. Every other read-lever field
+remains equal. Messages name variables, never values.
+Registered in ``scripts/cross_service_contract.INVARIANTS``.
 """
 
 from __future__ import annotations
@@ -37,6 +38,8 @@ STAGING_DIFF_ALLOWLIST: tuple[str, ...] = (
     'FIREBASE_SIGNER_SERVICE_ACCOUNT',
     '*_SERVICE_ACCOUNT',
     '*_INVOKER_SA',
+    # Google Play Billing push identity: prod-only, empty (routes closed) in staging.
+    'PLAY_RTDN_PUSH_SA',
     'OMI_DEPLOYMENT',
     '*_CEILING_USD',
     '*_DAILY_USD',
@@ -45,7 +48,8 @@ STAGING_DIFF_ALLOWLIST: tuple[str, ...] = (
     'MCP_OAUTH_CLAUDE_CLIENT_*',
     'LADDER_V1_*_PRICE_ID',
     'SYNC_LEDGER_FENCE_MODE',
-    # Staging has no projection pump, so integration keeps the serving sweep that prod hands to the pump.
+    # Prod pins this key explicitly on integration ('true') and on the dark pump; staging has no pump and
+    # keeps the default. Both environments run the sweep on integration (SCA-3318, 2026-11-22).
     'BATCH_PIPELINE_SERVING_PROJECTION_SWEEP',
     # Independent staging rollout inputs; prod supplies these at deploy time.
     'RECORD_TOKEN_LEASE_MODE',
@@ -174,6 +178,13 @@ def staging_diff(root: Path) -> list[tuple[str, str, str]]:
                     problems.append((service, name, 'staging privacy retention or other lever parity differs'))
                 continue
             if name in p_env and name in s_env and p_env[name] == s_env[name]:
+                continue
+            # SCA-4928: staging Integration retains its 10-second tick.
+            if (
+                service == 'backend-integration'
+                and name == 'BATCH_PIPELINE_SERVING_TICK_SECONDS'
+                and (p_env.get(name), s_env.get(name)) == ('20', '10')
+            ):
                 continue
             if _allowed(name, STAGING_DIFF_ALLOWLIST):
                 continue

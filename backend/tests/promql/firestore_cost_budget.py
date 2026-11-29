@@ -10,6 +10,8 @@ import tempfile
 import yaml
 
 MONITORING = Path(__file__).resolve().parents[2] / "charts/monitoring"
+POLICY_CALLER = 'database.batch_pipeline_policy:commit'
+PARTIAL_CALLER = 'database.record_partial:commit'
 
 
 def expression(rule):
@@ -23,8 +25,8 @@ def expression(rule):
             expanded[node["refId"]] = re.sub(r"\$([A-Z])", lambda match: "(" + expanded[match[1]] + ")", math)
         else:
             threshold = model["conditions"][0]["evaluator"]
-            assert threshold["type"] == "gt"
-            expanded[node["refId"]] = f'({expanded[model["expression"]]}) > {threshold["params"][0]}'
+            operator = {"gt": ">", "lt": "<"}[threshold["type"]]
+            expanded[node["refId"]] = f'({expanded[model["expression"]]}) {operator} {threshold["params"][0]}'
     return expanded[rule["condition"]]
 
 
@@ -34,8 +36,8 @@ def counter(name, per_minute):
 
 def batch_case(name, reads, hours, expected, *, missing_output=False):
     rows = [
-        counter('omi_firestore_billed_reads_by_caller_total{caller="database.batch_pipeline_store:get"}', reads / 120),
-        counter('omi_firestore_billed_reads_by_caller_total{caller="utils.batch_pipeline_privacy:read"}', reads / 120),
+        counter(f'omi_firestore_billed_reads_by_caller_total{{caller="{POLICY_CALLER}"}}', reads / 120),
+        counter(f'omi_firestore_billed_reads_by_caller_total{{caller="{PARTIAL_CALLER}"}}', reads / 120),
         counter('omi_firestore_billed_reads_by_caller_total{caller="database.users:get"}', 1e9),
     ]
     if not missing_output:
@@ -71,6 +73,28 @@ def step_case(name, elevated, expected):
     }
 
 
+def unattributed_case(name, ratio, blind, absolute, excess, *, native_query="1800000x300", expect_blind=False):
+    # 30,000 billed reads/s makes even a 600 reads/s gap only 2%.
+    attributed = (30_000 - excess) * 60
+    fires = excess > 579 and not expect_blind
+    return {
+        "name": name,
+        "interval": "1m",
+        "input_series": [
+            counter("omi_firestore_billed_reads_by_caller_total", attributed),
+            {"series": 'firestore_googleapis_com:document_read_count{type="LOOKUP"}', "values": "0x300"},
+            {"series": 'firestore_googleapis_com:document_read_count{type="NOT_FOUND"}', "values": "0x300"},
+            {"series": 'firestore_googleapis_com:document_read_count{type="QUERY"}', "values": native_query},
+        ],
+        "alert_rule_test": [
+            {"eval_time": "115m", "alertname": absolute["title"], "exp_alerts": []},
+            {"eval_time": "190m", "alertname": absolute["title"], "exp_alerts": [{}] if fires else []},
+            {"eval_time": "190m", "alertname": ratio["title"], "exp_alerts": []},
+            {"eval_time": "190m", "alertname": blind["title"], "exp_alerts": [{}] if expect_blind else []},
+        ],
+    }
+
+
 def recording_case(name, *, hours=50, reads=50_000, breakouts=False, reset=False):
     ratio = "omi_batch_firestore_reads_per_completed_audio_hour"
     status = "omi_batch_firestore_cost_status"
@@ -84,11 +108,12 @@ def recording_case(name, *, hours=50, reads=50_000, breakouts=False, reset=False
                 counter(f'omi_batch_pipeline_completed_audio_seconds_total{{{scope},outcome="{outcome}"}}', hours * 30)
             )
     if reads is not None:
-        rows.append(
+        rows.extend(
             counter(
-                f'omi_firestore_billed_reads_by_caller_total{{{scope},caller="database.batch_pipeline_store:get"}}',
-                reads,
+                f'omi_firestore_billed_reads_by_caller_total{{{scope},caller="{caller}"}}',
+                reads / 2,
             )
+            for caller in (POLICY_CALLER, PARTIAL_CALLER)
         )
     if hours is not None and hours >= 50 and reads is not None:
         groups = {"batch": reads, "total": reads}
@@ -161,7 +186,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--promtool", required=True, type=Path)
     args = parser.parse_args()
-    rules = json.loads((MONITORING / "alerts/firestore.json").read_text())[-3:]
+    rules_by_uid = {rule["uid"]: rule for rule in json.loads((MONITORING / "alerts/firestore.json").read_text())}
+    step = rules_by_uid["omi-firestore-billed-reads-step"]
+    ratio = rules_by_uid["omi-firestore-unattributed-reads"]
+    blind = rules_by_uid["omi-firestore-unattributed-reads-blind"]
+    absolute = rules_by_uid["omi-firestore-unattributed-absolute"]
+    rules = [
+        rules_by_uid["omi-firestore-batch-reads-audio-hour"],
+        rules_by_uid["omi-firestore-batch-reads-no-output"],
+        step,
+        ratio,
+        blind,
+        absolute,
+    ]
     tests = [
         batch_case("high ratio", 7800000, 100, {"FirestoreBatchReadsPerAudioHourHigh"}),
         batch_case("exact ratio boundary", 6000000, 100, set()),
@@ -172,6 +209,27 @@ def main():
         batch_case("exact read boundary", 10000000, 0, set()),
         step_case("diurnal same hour stays quiet", False, False),
         step_case("full hour step sustained", True, True),
+        unattributed_case("absolute fires at a 2% gap after two hours", ratio, blind, absolute, 600),
+        unattributed_case("absolute stays quiet at 579 reads/s", ratio, blind, absolute, 579),
+        unattributed_case("absolute stays quiet below threshold", ratio, blind, absolute, 578),
+        unattributed_case(
+            "missing native QUERY leaves coverage to blind",
+            ratio,
+            blind,
+            absolute,
+            600,
+            native_query="_x300",
+            expect_blind=True,
+        ),
+        unattributed_case(
+            "stale native QUERY leaves coverage to blind",
+            ratio,
+            blind,
+            absolute,
+            600,
+            native_query="1800000x15 _x285",
+            expect_blind=True,
+        ),
         recording_case("recorded ratio and disjoint groups", breakouts=True),
         recording_case("raw counter resets preserve the recorded ratio", reset=True),
         recording_case("recorded ratio retains an observed true zero", reads=0),
@@ -186,8 +244,8 @@ def main():
         ),
         coverage_case("native coverage rejects a second series with 57 samples", "100x55 _ _ _ _ 100", []),
     ]
-    median = rules[-1]["data"][1]["model"]["expr"]
-    hourly = rules[-1]["data"][0]["model"]["expr"]
+    median = step["data"][1]["model"]["expr"]
+    hourly = step["data"][0]["model"]["expr"]
     # GMP rejected offsets on the raw selectors inside these hourly subqueries.
     # Execute the committed outer-offset form and all seven daily offsets here;
     # production compatibility still requires the exact-head GMP readback.

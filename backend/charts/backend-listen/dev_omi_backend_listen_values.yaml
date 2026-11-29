@@ -117,20 +117,6 @@ env:
     value: "true"
   - name: EPISODE_COMPOSER_DEFAULT_CONTEXT_ENABLED
     value: "true"
-  - name: EPISODE_COMPOSER_CONTEXT_ENABLED
-    value: "true"
-  - name: EPISODE_COMPOSER_DETAIL_ENABLED
-    value: "true"
-  - name: EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED
-    value: "true"
-  - name: EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED
-    value: "true"
-  - name: EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED
-    value: "true"
-  - name: EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED
-    value: "true"
-  - name: EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED
-    value: "false"
   - name: HOME_SETTLED_EMPTY_WIRE_ENABLED
     value: "true"
   - name: CONVERSATION_NOTES_SCALED_DETAIL_ENABLED
@@ -183,8 +169,6 @@ env:
     value: 'false'
   - name: HOME_TRANSCRIPTION_MAX_AGE_SECONDS
     value: "86400"
-  - name: HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED
-    value: "true"
   - name: HOME_PROCESSING_MAX_AGE_SECONDS
     value: "21600"
   - name: LISTEN_PREVIEW_BATCH_CUSTODY_ENABLED
@@ -224,6 +208,8 @@ env:
   - name: BATCH_INPUT_EXPIRING_ENABLED
     value: "true"
   - name: BATCH_HELD_DEAD_LETTER_ENABLED
+    value: "true"
+  - name: BATCH_PARKED_JOB_SWEEPER_ENABLED
     value: "true"
   - name: RECORD_INTAKE_AGE_PRIORITY_ENABLED
     value: "true"
@@ -267,8 +253,6 @@ env:
     value: "180"
   - name: CONVERSATIONS_V3_ROTATION_MAX_SECONDS
     value: "300"
-  - name: SYNC_POLL_BACKOFF_ENABLED
-    value: "false"
   - name: BATCH_PIPELINE_AUTHORITATIVE_LABELS_ENABLED
     value: "false"
   - name: BATCH_PIPELINE_LIVE_ADMISSION_ENABLED
@@ -311,8 +295,6 @@ env:
     value: "false"
   - name: AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED
     value: "false"
-  - name: AUDIO_ARCHIVE_SEPARATE_MERGE_ENABLED
-    value: "false"
   - name: AUDIO_ARCHIVE_PERCENT
     value: "0"
   - name: AUDIO_ARCHIVE_STOP_PCM_PERCENT
@@ -320,8 +302,6 @@ env:
   - name: AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT
     value: "0"
   - name: BUCKET_AUDIO_DERIVED
-    value: ""
-  - name: AUDIO_MERGE_WORKER_URL
     value: ""
   # Public client token for v2 cohort reads only; shared backend PostHog stays disabled.
   - name: PROACTIVITY_V2_POSTHOG_TOKEN
@@ -363,7 +343,11 @@ env:
   - name: SYNC_BRIDGE_CONTAINED_DONOR_MERGE_ENABLED
     value: "off"
   - name: CAPTURE_GROUP_CONTAINMENT_MODE
-    value: "shadow"
+    value: "off"
+  - name: NOTES_PACKET_V2_MODE
+    value: "off"
+  - name: CALLS_RECAP_MODE
+    value: "off"
   # Keep these aligned with the development GitHub environment variables used
   # by the Cloud Run backend; api.omiapi.com is served by backend-listen.
   - name: PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_AUDIENCE
@@ -577,8 +561,6 @@ env:
     value: "parakeet,modulate-velma-2"
   - name: PRERECORDED_SONIOX_FAILOVER_ENABLED
     value: "true"
-  - name: STT_RESILIENT_RECONNECT
-    value: "false"
   - name: STT_LIVE_DEMAND_ENABLED
     value: "false"
   - name: STT_LIVE_DEMAND_PERCENT
@@ -615,8 +597,6 @@ env:
     value: "1"
   - name: PARAKEET_WINDOW_POST_TIMEOUT_SECONDS
     value: "8"
-  - name: PARAKEET_WINDOW_DIARIZATION
-    value: "false"
   - name: PARAKEET_WINDOW_DEADLINE_CUT_POST_LATENCY_SECONDS
     value: "1.2"
   - name: PARAKEET_WINDOW_PACE_SECONDS
@@ -762,15 +742,11 @@ env:
   # existing v1 sessions and resumed v1 conversations are unaffected.
   - name: AUDIO_TIMELINE_V2
     value: "true"
-  - name: LIVE_CAPTURE_WINDOW_MERGE_PRESERVATION
-    value: 'false'
   - name: LIVE_CAPTURE_WINDOW_MERGE_UNION
     value: 'false'
   - name: LIVE_CAPTURE_WINDOW_TRANSLATOR_SENDS
     value: "false"
   - name: SONIOX_WIRE_LEDGER
-    value: "false"
-  - name: SONIOX_ORDERED_FINALIZE
     value: "false"
   - name: SONIOX_CAPTURE_AXIS_DIAGNOSTICS
     value: "false"

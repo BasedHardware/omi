@@ -20,7 +20,7 @@ from utils.observability.delivery import record_delivery
 from prometheus_client import Counter, Gauge, Histogram
 from models.finalization_owner import python_owns_finalization
 from config.refactor_modes import default_on
-from config.summary_guarantee import deadline_seconds
+from config.summary_guarantee import deadline_seconds, first_week_open
 from config.policy import FirstSummaryPolicy
 from utils.conversations.minimum_derived import intentional_short_clip_minimum, waive_short_clip_summary_debt
 from utils.summary_quality import valid_title
@@ -46,6 +46,17 @@ CLOSED_LATENCY = Histogram(
     'First durable summary after both server acceptance and last speech',
     ['lane'],
     buckets=(30, 60, 120, 180, 300, 600, 1800, 3600, 14400),
+)
+PROCESSED_LATENCY = Histogram(
+    'omi_conversation_processed_seconds',
+    'First usable summary durable, once per conversation, from last speech or from the later of last speech and sync',
+    ['lane', 'basis'],
+    buckets=(30, 60, 120, 300, 600, 1800, 3600, 14400, 43200, 86400),
+)
+SETTLED_UNSUMMARIZED = Counter(
+    'omi_conversation_settled_unsummarized_total',
+    'Conversations that settled without a summary; with the processed histogram count, the denominator',
+    ['lane', 'reason'],
 )
 DEBT = Gauge('omi_summary_debt_overdue', 'Overdue summary debt in the bounded repair window')
 OLDEST = Gauge('omi_summary_debt_oldest_age_seconds', 'Oldest overdue summary debt observed by repair')
@@ -142,13 +153,19 @@ def rearm_on_revision_change(existing: Row, write: Row, *, now: float | None = N
     )
 
 
-def prepare(data: Row, uid: str, *, now: float | None = None) -> None:
-    """Called on plaintext inside the existing write codec: zero reads."""
+def prepare(data: Row, uid: str, *, now: float | None = None, first_week: Mapping[str, Any] | None = None) -> None:
+    """Called on plaintext inside the existing write codec: zero reads.
+
+    ``first_week`` is the already-resolved paid-start window from the caller; the
+    codec never reads Firestore. It is stamped once and never moved, so a later
+    renewal or config change cannot reopen or extend an existing window.
+    """
     if 'structured' not in data:
         return
     current = time.time() if now is None else now
     structured = data['structured']
     data['summary_output_present'] = present(structured)
+    _stamp_first_week(data, first_week)
     if field(structured, 'title_provenance') == 'server_minimum' and not present(structured):
         data['summary_title_provenance'] = 'server_minimum'
         if data.get('processing_tier') == 'historical':
@@ -175,6 +192,45 @@ def prepare(data: Row, uid: str, *, now: float | None = None) -> None:
         data.setdefault('summary_first_pending_at', current)
         data.setdefault('summary_due_at', data['summary_first_pending_at'] + deadline_seconds())
         data.setdefault('summary_lane', lane(data))
+
+
+FIRST_WEEK_OUTCOME_FIELD = 'first_week_outcome'
+FIRST_WEEK_FIELD = 'first_week_summary'
+FIRST_WEEK_ATTEMPTS_FIELD = 'first_week_attempts'
+FIRST_WEEK_LAST_CLASS_FIELD = 'first_week_last_class'
+FIRST_WEEK_RECEIPT_FIELDS = (
+    FIRST_WEEK_FIELD,
+    FIRST_WEEK_OUTCOME_FIELD,
+    'first_week_outcome_at',
+    FIRST_WEEK_ATTEMPTS_FIELD,
+    FIRST_WEEK_LAST_CLASS_FIELD,
+)
+
+
+def summary_deadline_seconds(row: Row) -> float:
+    """Keep the existing dispatch and repair deadline, independent of first-week eligibility."""
+    policy = row.get('first_summary_policy')
+    if policy is not None:
+        return FirstSummaryPolicy.from_dict(policy).first_summary_deadline_seconds
+    return deadline_seconds()
+
+
+def _stamp_first_week(data: Row, first_week: Mapping[str, Any] | None) -> None:
+    """Record the paid-start window once; a later write never clears the outcome.
+
+    The outcome field is the close-out counting key, so a subsequent processing
+    write must not reset it to null after the window was counted.
+    """
+    if not first_week:
+        return
+    existing = data.get(FIRST_WEEK_FIELD)
+    if isinstance(existing, Mapping):
+        if not isinstance(existing, dict):
+            data[FIRST_WEEK_FIELD] = dict(first_week)
+        return
+    data[FIRST_WEEK_FIELD] = dict(first_week)
+    if FIRST_WEEK_OUTCOME_FIELD not in data:
+        data[FIRST_WEEK_OUTCOME_FIELD] = None
 
 
 def projection_debt_enabled(*, environ: Mapping[str, str] | None = None) -> bool:
@@ -291,7 +347,11 @@ def stamp_projection_debt(write: Row, *, now: float | None = None, allow_existin
     if _refusal(candidate) is not None:
         return False
     write['summary_title_provenance'] = 'server_minimum'
-    if _past_age_gate(write.get('created_at'), now=current):
+    # A stamped first-week window is the age gate's explicit exemption: the
+    # projection is late, but the obligation is not historical while the payer's
+    # window is open (SCA-4790, correction 3).
+    first_week = first_week_open(write, now=current)
+    if not first_week and _past_age_gate(write.get('created_at'), now=current):
         return False
     accepted = write.get('summary_first_pending_at')
     if (
@@ -302,10 +362,10 @@ def stamp_projection_debt(write: Row, *, now: float | None = None, allow_existin
         or accepted > current
     ):
         accepted = current
-    if _past_age_gate(accepted, now=current):
+    if not first_week and _past_age_gate(accepted, now=current):
         return False
     write['summary_first_pending_at'] = accepted
-    write['summary_due_at'] = accepted + deadline_seconds()
+    write['summary_due_at'] = accepted + summary_deadline_seconds(write)
     write.setdefault('summary_lane', lane(write))
     return True
 
@@ -473,6 +533,12 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
     """Inside the existing revision-fenced transaction, before its write."""
     if 'summary_output_present' not in write:
         return None
+    # Codec callers may not have loaded these scheduling receipts. Preserve
+    # their transactionally-read values so a late processing write cannot
+    # reopen a closed first-week outcome or reset its attempt evidence.
+    for field_name in FIRST_WEEK_RECEIPT_FIELDS:
+        if field_name in existing:
+            write[field_name] = existing[field_name]
     current = time.time() if now is None else now
     for name in ('summary_first_pending_at', 'summary_title_provenance', 'summary_completed_at', 'summary_due_at'):
         if name in existing:
@@ -502,7 +568,9 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
         write['summary_due_at'] = None
         write['summary_blocked_reason'] = 'local_only'
         if existing.get('summary_blocked_reason') != 'local_only':
-            return dict(lane=lane(existing), reason='local_only', present=False, latency=None)
+            return dict(
+                lane=lane(existing), reason='local_only', present=False, latency=None, unsummarized='local_only'
+            )
         return None
     accepted = existing.get('summary_first_pending_at', ACCEPT_CONTEXT.get())
     if existing.get('summary_discard_receipted') and ACCEPT_CONTEXT.get() is not None:
@@ -586,17 +654,45 @@ def merge_result(existing: Row, write: Row, uid: str, *, now: float | None = Non
         if rich:
             write['summary_title_provenance'] = 'generated'
         finished = write.get('finished_at', existing.get('finished_at'))
+        arrival = write.get('arrival_at', existing.get('arrival_at'))
+        # Rows admitted without summary metadata still carry the server receive time.
+        server_accepted = accepted if accepted is not None else _timestamp(arrival)
         closed_latency = None
-        if accepted is not None and isinstance(finished, datetime) and finished.timestamp() <= current:
-            closed_latency = max(0, current - max(accepted, finished.timestamp()))
+        if server_accepted is not None and isinstance(finished, datetime) and finished.timestamp() <= current:
+            closed_latency = max(0, current - max(server_accepted, finished.timestamp()))
         return dict(
             lane=lane(existing),
             reason=('discarded' if discarded else 'summary') if accepted is not None else 'accept_unknown',
             present=rich,
             latency=max(0, current - accepted) if accepted is not None else None,
             closed_latency=closed_latency,
+            # v3 rows publish a preview first; their notes commit owns the observation.
+            processed=(
+                processed_latencies(finished, arrival, current) if rich and not existing.get('v3_derived') else None
+            ),
+            unsummarized=None if rich else 'discarded',
         )
     return None
+
+
+def _timestamp(value: Any) -> float | None:
+    return value.timestamp() if isinstance(value, datetime) else None
+
+
+def processed_latencies(finished: Any, arrival: Any, now: float) -> dict[str, float] | None:
+    """Seconds from last speech, and from the later of last speech and server receipt (sync)."""
+    end = _timestamp(finished)
+    if end is None or end > now:
+        return None
+    received = _timestamp(arrival)
+    synced = end if received is None else max(end, received)
+    return {'finished': max(0.0, now - end), 'end_or_sync': max(0.0, now - synced)}
+
+
+def observe_processed(lane_value: str, latencies: Mapping[str, float] | None) -> None:
+    """Call once per conversation, after the commit that made its first usable summary durable."""
+    for basis, seconds in (latencies or {}).items():
+        PROCESSED_LATENCY.labels(lane_value, basis).observe(seconds)
 
 
 def lane(row: Row) -> str:
@@ -623,6 +719,10 @@ def emit(receipt: Row | None) -> None:
         LATENCY.labels(receipt['lane']).observe(receipt['latency'])
     if receipt['present'] and receipt.get('closed_latency') is not None:
         CLOSED_LATENCY.labels(receipt['lane']).observe(receipt['closed_latency'])
+    if receipt['present']:
+        observe_processed(receipt['lane'], receipt.get('processed'))
+    elif receipt.get('unsummarized'):
+        SETTLED_UNSUMMARIZED.labels(receipt['lane'], receipt['unsummarized']).inc()
 
 
 def emit_result(

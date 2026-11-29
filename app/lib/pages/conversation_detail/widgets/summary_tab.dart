@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/pages/conversation_detail/widgets/conversation_scrolling_header.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/pages/episodes/episode_moments_section.dart';
 import 'package:omi/providers/conversation_provider.dart';
@@ -154,6 +155,8 @@ class _SummaryTabState extends State<SummaryTab> with AutomaticKeepAliveClientMi
                   // The page leaves the side margin to each tab; everything here sits inside it
                   // except the screenshot strip, which scrolls edge to edge.
                   slivers: [
+                    // Room for the page's header when it scrolls with this list (experimental design).
+                    SliverToBoxAdapter(child: SizedBox(height: ConversationScrollingHeader.insetOf(context))),
                     SliverPadding(
                       padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
                       sliver: SliverMainAxisGroup(slivers: [

@@ -26,6 +26,8 @@ import 'package:omi/utils/conversations/capture_groups.dart';
 import 'package:omi/utils/conversations/conversation_title.dart';
 import 'package:omi/utils/folders/folder_icon_mapper.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/pages/conversations/widgets/live_running_length.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
@@ -111,17 +113,19 @@ class ConversationDetailHeader extends StatelessWidget {
   Widget _titleRow(BuildContext context, ConversationDetailProvider provider, ServerConversation conversation) {
     final titleStyle = OmiType.title1.copyWith(height: 1.15, letterSpacing: -0.4);
     if (conversation.discarded) return Text(context.l10n.discardedConversation, style: titleStyle);
-    // Once the server says the audio is still waiting for a transcript, its "Couldn't transcribe"
-    // stand-in title would contradict the Summary tab, so the page shows the untitled fallback.
+    // The title field falls back to the recording date when an older status placeholder would
+    // contradict the current admission shown in Summary.
     return ValueListenableBuilder<Map<String, DateTime>>(
       valueListenable: TranscriptionPendingConversations.ids,
       builder: (context, _, __) {
-        final waiting = TranscriptionPendingConversations.replacesTitle(conversation);
         return ConversationTitleField(
           focusNode: provider.titleFocusNode,
           controller: provider.titleController,
           style: titleStyle,
-          displayText: (stored) => waiting && stored.trim() == TranscriptionPendingConversations.serverHoldTitle
+          // An empty display shows the hint: "Listening" while the conversation awaits its name
+          // (always, with the reliability experiment title_at_end, until it ends).
+          displayText: (stored) => TranscriptionPendingConversations.replacesTitle(conversation, title: stored) ||
+                  awaitsLiveTitle(conversation, title: stored)
               ? ''
               : presentableConversationTitle(conversation, title: stored),
           // A hint shows only while the field is empty, so a live conversation's empty field reads
@@ -142,17 +146,24 @@ class ConversationDetailHeader extends StatelessWidget {
     final live = context.select<ConversationsV3Provider?, bool>((p) => p?.v3 ?? false) &&
         conversation.v3?.tileState == ConversationTileState.live;
     if (live) {
-      final duration = conversationDurationLabel(conversation, context.l10n);
-      final label = [context.l10n.live, if (duration.isNotEmpty) duration].join(' · ');
-      return Semantics(
-        label: label,
-        excludeSemantics: true,
-        child: ConversationDetailChip(
-          key: const Key('conversation_when_live'),
-          icon: const OmiBreathingDot(),
+      Widget tag(BuildContext context, String duration) {
+        final label = [context.l10n.live, if (duration.isNotEmpty) duration].join(' · ');
+        return Semantics(
           label: label,
-        ),
-      );
+          excludeSemantics: true,
+          child: ConversationDetailChip(
+            key: const Key('conversation_when_live'),
+            icon: const OmiBreathingDot(),
+            label: label,
+          ),
+        );
+      }
+
+      // Experimental design: a running clock from the conversation's start, not the stored speech.
+      if (ExperimentalDesign.of(context) && conversation.startedAt != null) {
+        return LiveRunningLength(startedAt: conversation.startedAt, builder: tag);
+      }
+      return tag(context, conversationDurationLabel(conversation, context.l10n));
     }
     final dates = OmiDateFormat.of(context);
     final start = conversation.startedAt ?? conversation.createdAt;

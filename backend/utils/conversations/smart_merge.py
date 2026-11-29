@@ -52,7 +52,7 @@ from config.conversation_smart_merge import (
     smart_merge_mode,
 )
 from config.jev_decisions import JEV_MODEL
-from config.merge_before_processing import enabled as merge_before_processing_enabled
+from config.merge_before_processing import enabled as merge_before_processing_enabled, v3_excluded, v3_owned
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
 from database import conversations as conversations_db
 from database import notifications as notification_db
@@ -61,7 +61,6 @@ from database.firestore_read_metrics import FirestoreReadSite
 from database.legal_holds import DestructiveOperationInProgress, LegalHoldActive, LegalHoldAuthorityUnavailable
 from database.sync_bridges import mark_sync_bridge_cleaned
 from utils.cloud_tasks import is_audio_merge_dispatch_enabled
-from utils.episodes.boundaries import merge_allowed
 from utils.conversations.action_item_refresh import transfer_donor
 from utils.sync import processing_hold
 from utils.enrichment import outbox as enrichment_outbox
@@ -69,7 +68,6 @@ from utils.conversations.factory import deserialize_conversation
 from utils.conversations.summary_delivery import PROCESS_CONTEXT, present as summary_present
 from config.merge_ancestry import flatten_updates
 from utils.conversations.merge_conversations import copy_sync_bridge_audio, retract_sync_bridge_source
-from utils.episodes import member_notes
 from utils.conversations.process_conversation import process_conversation, save_structured_vector
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.smart_merge_policy import (
@@ -439,6 +437,10 @@ def _decide(
     if reason is not None:
         _skip(mode, reason, uid, conversation_id)
         return None
+    if v3_excluded() and v3_owned(survivor_meta):
+        # Before any owed legacy refresh: a v3 survivor's notes are v3's to write.
+        _skip(mode, SkipReason.V3_OWNED, uid, conversation_id)
+        return None
     survivor_id = str(survivor_meta['id'])
     if refresh_owed(survivor_meta) and mode is SmartMergeMode.MERGE:
         # A refresh a crashed or dead-lettered job still owes: pay it before deciding.
@@ -458,9 +460,6 @@ def _decide(
         return None
     survivor = dict(survivor, id=survivor_id)
     survivor_segments = _segments(survivor)
-    if not merge_allowed(uid, survivor, new_row):
-        _skip(mode, 'boundary', uid, conversation_id)
-        return None
     if smart_merge_db.has_intervening_discarded(uid, survivor, new_row):
         _skip(mode, SkipReason.INTERVENING_DISCARDED, uid, conversation_id)
         return None
@@ -800,7 +799,7 @@ def finish_absorb(uid: str, donor_id: str, *, owner: str, resumed: bool = False)
         _cleanup_flattened_ancestors(uid, donor_id, donor, survivor_id)
         step = 'refresh'
         refresh_survivor(uid, survivor_id, owner=owner)
-    except (member_notes.LiveMemberNotesDeferred, processing_hold.ProcessingDeferred):
+    except processing_hold.ProcessingDeferred:
         raise  # Scheduling waits retain donor custody without spending retry budget.
     except Exception as error:
         # Bounded: no ids, no message text (provider errors can quote transcript).
@@ -972,8 +971,6 @@ def _refresh_claimed(uid: str, survivor_id: str, claimed: int, *, owner: str, sk
             )
         except FinalizationOwnedElsewhere as error:
             raise processing_hold.finalization_owner_deferral(target_id=survivor_id) from error
-        except member_notes.LiveMemberNotesDeferred:
-            raise  # Outer custody owner releases the lease and schedules the wait.
         except Exception:
             record_conversation_smart_merge_refresh('failed')
             raise

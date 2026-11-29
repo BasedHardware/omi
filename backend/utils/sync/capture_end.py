@@ -29,6 +29,7 @@ from utils.observability.reasons import (
     UploadTraceGateReason,
     reason_label,
 )
+from utils.product_metrics import release_build_band
 
 FIELD = 'capture_end'
 # The phone's VAD and the server's transcript place the last speech a few
@@ -46,6 +47,11 @@ CLIENT_END_TYPES = {'user_initiated': 'user_initiated', 'silence_backstop': 'sil
 TRACE_GATES = frozenset(
     'none rate_limited auto_upload_off background retries_exhausted in_flight offline server_hold other'.split()
 )
+# Release build floors per platform (SCA-4753). The allowlist this replaced
+# matched none of the builds phones sent on 2026-11-28; floors only widen.
+UPLOAD_TRACE_BUILD_FLOORS = {'ios': 1620, 'android': 1500}
+UPLOAD_TRACE_MAX_EXACT_BUILDS = 8
+UPLOAD_TRACE_SIX_HOURS = 21600
 
 
 def enabled() -> bool:
@@ -93,9 +99,36 @@ def _seal_to_accept() -> Histogram:
     return _collector(
         Histogram,
         'omi_sync_seal_to_accept_seconds',
-        'Seconds from a phone file being sealed to the server accepting it, by the gate that held it',
+        'Seconds from the oldest phone file being sealed to the upload reaching the handler, by client gate',
         ['gate'],
-        buckets=(5, 10, 30, 60, 120, 300, 600, 1800, 3600, 7200, 14400, 43200, 86400),
+        buckets=(
+            5,
+            10,
+            30,
+            60,
+            120,
+            300,
+            600,
+            1800,
+            3600,
+            7200,
+            14400,
+            UPLOAD_TRACE_SIX_HOURS,
+            43200,
+            86400,
+            259200,
+            604800,
+        ),
+    )
+
+
+@cache
+def _upload_trace_age() -> Counter:
+    return _collector(
+        Counter,
+        'omi_sync_upload_trace_age_total',
+        'Uploads with a valid trace, by age of the oldest sealed phone file, platform and release build band',
+        ['age', 'platform', 'build_band'],
     )
 
 
@@ -304,11 +337,22 @@ def parse_trace(header: str | None, *, received_at: float) -> tuple[str, float] 
     return (gate if gate in TRACE_GATES else 'other'), max(0.0, received_at - sealed)
 
 
-def observe_trace(header: str | None, *, received_at: float) -> None:
+def observe_trace(
+    header: str | None, *, received_at: float, client_headers: Mapping[str, str | None] | None = None
+) -> None:
     if not enabled():
         return
     parsed = parse_trace(header, received_at=received_at)
-    if parsed is not None:
-        _seal_to_accept().labels(gate=reason_label(ReasonFamily.CAPTURE_END, parsed[0], UploadTraceGateReason)).observe(
-            parsed[1]
-        )
+    if parsed is None:
+        return
+    gate, age = parsed
+    _seal_to_accept().labels(gate=reason_label(ReasonFamily.CAPTURE_END, gate, UploadTraceGateReason)).observe(age)
+    platform = ((client_headers or {}).get('x-app-platform') or '').strip().lower()
+    platform = platform if platform in ('ios', 'android') else 'unknown'
+    _upload_trace_age().labels(
+        age='gt_6h' if age > UPLOAD_TRACE_SIX_HOURS else 'le_6h',
+        platform=platform,
+        build_band=release_build_band(
+            client_headers, platform, floors=UPLOAD_TRACE_BUILD_FLOORS, max_exact=UPLOAD_TRACE_MAX_EXACT_BUILDS
+        ),
+    ).inc()
