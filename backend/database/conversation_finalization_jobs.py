@@ -36,8 +36,9 @@ from database.conversation_terminal_effects import (
 )
 from database import recording_sessions as recording_sessions_db
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
-from database.quiet_check_retirement import QuietOutcome, intent_admitted, retire_quiet_check_after_intent  # noqa: F401
-from database.quiet_check_retirement import stop_quiet_check_for_conversation, stop_quiet_checks_for_job
+from database.quiet_check_retirement import NOOP_INTENT_STATUSES as NOOP_INTENT_STATUSES, QuietOutcome
+from database.quiet_check_retirement import retire_quiet_check_after_intent, stop_quiet_check_for_conversation
+from database.quiet_check_retirement import stop_quiet_checks_for_job
 from database._client import document_id_from_seed, get_firestore_client
 from database.conversation_terminal_title import (
     dead_letter_conversation_updates,

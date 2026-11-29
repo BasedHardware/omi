@@ -1259,7 +1259,7 @@ def request_finalization(
             outcome='ok',
         )
     status = intent['status']
-    if not jobs_db.intent_admitted(intent):
+    if intent['job_id'] is None or status in jobs_db.NOOP_INTENT_STATUSES:  # == not intent_admitted(intent)
         return dict(intent) | {'route': 'noop'}
 
     if intent['requires_byok']:
