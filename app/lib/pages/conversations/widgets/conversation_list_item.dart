@@ -15,6 +15,7 @@ import 'package:omi/providers/episode_provider.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/widgets/conversation_bottom_bar.dart' show ConversationTab;
+import 'package:omi/widgets/row_press.dart';
 import 'package:omi/pages/conversations/conversation_action_analytics.dart';
 import 'package:omi/pages/conversation_detail/conversation_live_guard.dart';
 import 'package:omi/pages/conversations/conversation_actions.dart';
@@ -480,24 +481,27 @@ class _ConversationListItemState extends State<ConversationListItem> {
                           PlatformManager.instance.analytics.conversationSwipedToDelete(conversation);
                           unawaited(deleteConversationsWithUndo(context, [conversation]));
                         },
-                        child: AnimatedContainer(
-                          key: const ValueKey('conversation_card'),
-                          duration: const Duration(milliseconds: 200),
-                          width: double.maxFinite,
-                          decoration: BoxDecoration(
-                            color: isSelected
-                                ? OmiColors.surface3
-                                : (isSelectionMode && !isEligible)
-                                    ? OmiColors.surface2
-                                    : OmiColors.surface1,
-                            borderRadius: OmiRadius.xlAll,
-                            border: isSelected
-                                ? Border.all(color: OmiColors.accent, width: 2)
-                                : (isSelectionMode && !isEligible)
-                                    ? Border.all(color: OmiColors.border, width: 1)
-                                    : null,
+                        child: RowPress(
+                          enabled: !isSelectionMode && !isMerging,
+                          child: AnimatedContainer(
+                            key: const ValueKey('conversation_card'),
+                            duration: const Duration(milliseconds: 200),
+                            width: double.maxFinite,
+                            decoration: BoxDecoration(
+                              color: isSelected
+                                  ? OmiColors.surface3
+                                  : (isSelectionMode && !isEligible)
+                                      ? OmiColors.surface2
+                                      : OmiColors.surface1,
+                              borderRadius: OmiRadius.xlAll,
+                              border: isSelected
+                                  ? Border.all(color: OmiColors.accent, width: 2)
+                                  : (isSelectionMode && !isEligible)
+                                      ? Border.all(color: OmiColors.border, width: 1)
+                                      : null,
+                            ),
+                            child: ClipRRect(borderRadius: OmiRadius.xlAll, child: _buildCardContent(context, onTap)),
                           ),
-                          child: ClipRRect(borderRadius: OmiRadius.xlAll, child: _buildCardContent(context, onTap)),
                         ),
                       ),
                     ),
