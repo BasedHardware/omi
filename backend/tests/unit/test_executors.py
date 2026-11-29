@@ -553,17 +553,17 @@ def test_task_gauges_include_queued_cancelled_and_failed_work():
     pool = MonitoredThreadPoolExecutor('test-task-gauges', max_workers=1, max_queue_size=1)
     started, release = threading.Event(), threading.Event()
 
-    def record_moment():
+    def process_conversation():
         started.set()
         release.wait(5)
         raise ValueError('fixture failure')
 
-    active = EXECUTOR_ACTIVE.labels(executor=pool.name, task='record_moment')
-    queued = EXECUTOR_QUEUED.labels(executor=pool.name, task='record_moment')
+    active = EXECUTOR_ACTIVE.labels(executor=pool.name, task='process_conversation')
+    queued = EXECUTOR_QUEUED.labels(executor=pool.name, task='process_conversation')
     try:
-        first = pool.submit(record_moment)
+        first = pool.submit(process_conversation)
         assert started.wait(2)
-        second = pool.submit(record_moment)
+        second = pool.submit(process_conversation)
         assert active._value.get() == 1
         assert queued._value.get() == 1
         assert second.cancel()

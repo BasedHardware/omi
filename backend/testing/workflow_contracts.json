@@ -806,8 +806,7 @@
         "tests/unit/test_verify_pusher_live_alert_route.py",
         "tests/unit/test_backend_runtime_env_validator.py",
         "tests/unit/test_pusher_static_capability_admission.py",
-        "tests/unit/test_verify_pusher_cohost_env_diff.py",
-        "tests/unit/test_conversation_notes_v2_beta_rollout.py"
+        "tests/unit/test_verify_pusher_cohost_env_diff.py"
       ],
       "checks": [],
       "invariants": [
