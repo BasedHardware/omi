@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 import urllib.error
 from contextlib import redirect_stdout
@@ -69,6 +70,7 @@ class LivePreflightTest(unittest.TestCase):
         self.evidence = json.loads((FIXTURES / 'evidence.json').read_text())
         self.up = self.evidence['matrix']
         self.clean = self.evidence['matrix']
+        self.refresh_scrape_timestamps()
         self.calls = []
         self.queries = []
 
@@ -136,6 +138,11 @@ class LivePreflightTest(unittest.TestCase):
         if '/blobs/' in request.full_url:
             return self.evidence['config']
         self.fail('Unexpected HTTP call')
+
+    def refresh_scrape_timestamps(self, age=0):
+        now = time.time()
+        for series in self.up['data']['result']:
+            series['values'] = [[now - age, value] for _, value in series['values']]
 
     def check(self, key='feature', **kw):
         return lp.preflight(key, 25, self.repo, runner=self.runner, fetch=self.fetch, **kw)
@@ -406,6 +413,16 @@ class LivePreflightTest(unittest.TestCase):
             with self.subTest(result=result):
                 self.up = {'status': 'success', 'data': {'resultType': 'matrix', 'result': result}}
                 self.assertEqual(self.check()[1], expected)
+
+    def test_stale_up_sample_refuses_scrape(self):
+        # A target that stops reporting keeps its last value; age is the answer.
+        self.refresh_scrape_timestamps(age=600)
+        result = self.check()
+        self.assertEqual(result[1], 'scrape_dead')
+        self.assertEqual(result[2]['stale'], 1)
+        self.assertEqual(result[2]['up'], 1.0)
+        self.refresh_scrape_timestamps()
+        self.assertTrue(self.check()[0])
 
     def test_metric_empty_zero_and_non_matrix(self):
         for result in ([], [{'values': [[1, '0']]}]):

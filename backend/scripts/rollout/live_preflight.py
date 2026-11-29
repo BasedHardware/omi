@@ -25,6 +25,9 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 METRIC = re.compile(r'\bomi_[a-z0-9_]+\b')
+# One Prometheus staleness window: a sample older than this cannot testify that a
+# target is up now.
+SCRAPE_STALE_SECONDS = 300
 SHA = re.compile(r'[0-9a-f]{7,40}')
 # OCI-built images are the norm for GKE roles; a Docker-only Accept list makes
 # every one of them read as HTTP 404 MANIFEST_UNKNOWN (`transport_failed`).
@@ -488,8 +491,9 @@ class Prover:
         sample inside the window is revision churn under R-20261129-01, and the
         coverage alerts already own sustained outages with a 30m `for`. Returning
         every sample would make the gate unpassable while a deployer holds 90/10.
-        A target that disappears stops reporting after one staleness window, and
-        the series then drops out and refuses.
+        A target that disappears keeps its last value for a staleness window, so
+        the sample's age is part of the answer: anything older than
+        SCRAPE_STALE_SECONDS refuses even when that stale value is 1.
         """
         end = time.time()
         params = urllib.parse.urlencode({'query': query, 'start': end - 1800, 'end': end, 'step': 60})
@@ -641,7 +645,8 @@ class Prover:
                     'scrape_dead',
                     {'key': key, 'job': entry['name'], 'matcher': matcher, 'up': 'absent'},
                 )
-            if any(value != 1 for value, _ in samples):
+            stale = [age for _, age in samples if age > SCRAPE_STALE_SECONDS]
+            if any(value != 1 for value, _ in samples) or stale:
                 return (
                     False,
                     'scrape_dead',
@@ -650,6 +655,7 @@ class Prover:
                         'job': entry['name'],
                         'matcher': matcher,
                         'up': min(value for value, _ in samples),
+                        'stale': len(stale),
                     },
                 )
         rows = self.source('config/feature-flags.yaml')['flags']
