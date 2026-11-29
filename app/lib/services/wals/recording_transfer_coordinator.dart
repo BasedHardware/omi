@@ -25,6 +25,7 @@ enum WakeTrigger {
   cooldownElapsed,
   userRetry,
   ringChunkDurable,
+  liveTailDurable,
   manualRingUpload,
 
   /// Periodic in-process wake while recordings wait to upload. Wake sources
@@ -445,6 +446,7 @@ class RecordingTransferCoordinator {
       trigger == WakeTrigger.periodic ||
       trigger == WakeTrigger.mobileBatchReady ||
       trigger == WakeTrigger.ringChunkDurable ||
+      trigger == WakeTrigger.liveTailDurable ||
       trigger == WakeTrigger.manualRingUpload ||
       trigger == WakeTrigger.deviceConnected ||
       trigger == WakeTrigger.connectivityRestored ||
@@ -465,7 +467,8 @@ class RecordingTransferCoordinator {
         WakeTrigger.deviceConnected ||
         WakeTrigger.connectivityRestored ||
         WakeTrigger.watchdog ||
-        WakeTrigger.ringChunkDurable =>
+        WakeTrigger.ringChunkDurable ||
+        WakeTrigger.liveTailDurable =>
           2,
         WakeTrigger.socketReconnected || WakeTrigger.dataStalled => 1,
         _ => 0,
@@ -602,6 +605,7 @@ class RecordingTransferCoordinator {
     final backlogWake = trigger == WakeTrigger.periodic ||
         trigger == WakeTrigger.deviceConnected ||
         trigger == WakeTrigger.ringChunkDurable ||
+        trigger == WakeTrigger.liveTailDurable ||
         trigger == WakeTrigger.manualRingUpload ||
         trigger == WakeTrigger.watchdog;
     // A hold expires on a freshly indexed phone WAL. Keep that wake off the

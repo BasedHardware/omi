@@ -1588,10 +1588,12 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         await _reportDurableLiveWal(wal, generation);
         _liveProofPendingWalIds.remove(_durableKey(wal));
       }
-      if (_isCurrent(generation) &&
-          durableWals.any(
-              (wal) => wal.totalFrames > 0 && wal.syncedFrameOffset == wal.totalFrames && isAutoUploadEligible(wal))) {
-        unawaited(RecordingTransferCoordinator.instance.wake(WakeTrigger.periodic));
+      if (_isCurrent(generation)) {
+        if (durableWals.any((wal) => wal.holdForUser)) heldRevision.value++;
+        if (durableWals.any(
+            (wal) => wal.totalFrames > 0 && wal.syncedFrameOffset == wal.totalFrames && isAutoUploadEligible(wal))) {
+          unawaited(RecordingTransferCoordinator.instance.wake(WakeTrigger.liveTailDurable));
+        }
       }
     }
   }

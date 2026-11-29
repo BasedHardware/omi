@@ -372,6 +372,27 @@ void main() {
       }
     });
 
+    test('durable live tails drain in the background without fencing capture', () async {
+      var drains = 0;
+      final coordinator = RecordingTransferCoordinator(
+        reconcile: () async {},
+        discover: () async {},
+        refreshPending: () async {},
+        drain: () async {
+          expect(SyncWakeScope.syncOnly, isFalse);
+          drains++;
+          return const RecordingTransferDrainResult.skipped();
+        },
+        autoUploadEnabled: () => true,
+      );
+      addTearDown(coordinator.dispose);
+      coordinator.setForeground(false);
+
+      await coordinator.wake(WakeTrigger.liveTailDurable);
+
+      expect(drains, 1);
+    });
+
     test('an in-flight drain finishes after the screen turns off (#5221)', () async {
       final harness = _TransferHarness();
       addTearDown(harness.dispose);

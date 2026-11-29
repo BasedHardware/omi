@@ -2767,6 +2767,7 @@ void main() {
         local.markFrameSynced(key);
       }
 
+      final heldRevision = local.heldRevision.value;
       await local.stop();
 
       final tail = local.testWals.singleWhere((wal) => wal.recordingSessionId == 'live-tail');
@@ -2775,6 +2776,7 @@ void main() {
       expect(tail.status, WalStatus.miss);
       expect(tail.syncedAt, 0, reason: 'a socket send does not start the confirmed retention clock');
       expect(tail.holdForUser, !autoSync, reason: 'Home only lists held recordings');
+      expect(local.heldRevision.value, heldRevision + (autoSync ? 0 : 1));
       expect(isAutoUploadEligible(tail), autoSync);
       expect(legacyHold.holdForUser, isTrue);
 

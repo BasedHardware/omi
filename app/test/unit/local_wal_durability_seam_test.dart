@@ -187,7 +187,10 @@ void main() {
     final index = restarted.testWals;
     expect(index.map((wal) => wal.totalFrames), [50, 5, 5]);
     expect(index.every((wal) => wal.syncedAt == 0 && wal.status == WalStatus.miss), isTrue);
-    expect(index.every((wal) => !wal.holdForUser), isTrue);
+    expect(
+      index.map((wal) => (wal.syncedFrameOffset, wal.holdForUser)),
+      [(0, false), (5, false), (5, false)],
+    );
     final payloads = <int>[];
     for (final wal in index) {
       final bytes = await File('${tempDir.path}/${wal.filePath}').readAsBytes();
