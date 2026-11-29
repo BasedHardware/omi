@@ -315,7 +315,6 @@ bool shouldAttachOmiCredentials(String url) {
 /// Central guard for callers that historically requested auth unconditionally.
 /// A custom backend remains credential-free, while explicit calls to an
 /// official Omi authority (such as the agent VM) retain authentication.
-@visibleForTesting
 bool shouldHonorRequestedOmiAuth({required bool requested, required bool customBackendActive, String? url}) {
   if (!requested) return false;
   if (!customBackendActive) return true;
