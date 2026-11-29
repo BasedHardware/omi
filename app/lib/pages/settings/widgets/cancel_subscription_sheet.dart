@@ -200,7 +200,8 @@ class _CancelFeedbackStep extends StatelessWidget {
         children: [
           OmiButton(label: l10n.continueButton, expand: true, onPressed: next),
           const SizedBox(height: OmiSpacing.xs),
-          OmiButton.tertiary(label: l10n.skipForNow, expand: true, onPressed: next),
+          // Wraps instead of cutting to "Skip for N…" at the largest text size.
+          OmiButton.tertiary(label: l10n.skipForNow, expand: true, maxLines: null, onPressed: next),
         ],
       ),
     );

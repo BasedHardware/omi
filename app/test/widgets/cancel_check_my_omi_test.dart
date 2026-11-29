@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
@@ -156,6 +157,12 @@ void main() {
 
     expect(_button(l10n.continueButton).hitTestable(), findsOneWidget);
     expect(_button(l10n.skipForNow).hitTestable(), findsOneWidget);
+    // The test font draws every glyph as a square, so only the wrapping labels are checked here; the
+    // simulator shot at the largest size covers Continue with the real font.
+    for (final label in [l10n.skipForNow, l10n.cancelCheckMyOmi]) {
+      final text = find.descendant(of: find.byType(OmiButton), matching: find.text(label));
+      expect(tester.renderObject<RenderParagraph>(text).didExceedMaxLines, isFalse, reason: '$label is cut off');
+    }
     await tester.ensureVisible(_link);
     await tester.pumpAndSettle();
     expect(_link.hitTestable(), findsOneWidget);
