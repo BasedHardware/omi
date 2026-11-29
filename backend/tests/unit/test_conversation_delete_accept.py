@@ -24,6 +24,8 @@ from routers import conversations
 from routers import users as users_router
 from utils import cloud_tasks
 from utils.conversations import deletion_batch_purge
+from utils.other import storage
+from utils.support import holds
 from tests.unit.test_conversation_delete_gate_wait import (  # noqa: F401 - fixtures
     GATE_PATH,
     HOLD_PATH,
@@ -32,6 +34,8 @@ from tests.unit.test_conversation_delete_gate_wait import (  # noqa: F401 - fixt
     _gate_doc,
     gate_client,
 )
+from tests.unit.test_owner_storage_purge_and_gate import _Blob, _Bucket, _Client
+from tests.unit.test_support_holds import _Client as HoldSupportClient
 
 ERASURES = purge_jobs.ERASURE_COLLECTION
 
@@ -485,6 +489,132 @@ def test_free_gate_keeps_the_synchronous_cascade(plane, cascade):
     assert plane.docs.get(f'{purge_jobs.COLLECTION}/{purge_jobs.job_id(UID, "c1")}')  # batch purge armed
 
 
+@pytest.mark.parametrize('accepted', [False, True], ids=['response-cleanup', 'accepted-eraser'])
+@pytest.mark.parametrize('canonical_enabled', [True, False], ids=['canonical', 'prefix-only'])
+def test_delete_holds_one_audio_gate_through_every_blob_delete(
+    plane, cascade, monkeypatch, accepted, canonical_enabled
+):
+    # The after-response erasure (durable audio obligation switched off); the obligation path
+    # takes the same audio gate in ``erase_conversation_audio`` (test_owner_storage_purge_and_gate.py).
+    monkeypatch.setenv('CONVERSATION_AUDIO_ERASURE_OBLIGATION_ENABLED', 'false')
+    kind = 'audio_conversation_deletion'
+    objects = {
+        f'{prefix}/{UID}/c1/audio'
+        for prefix in ('chunks', 'audio', 'merged', 'playback', 'raw-live', 'audio-outbox', 'record-wal')
+    } | {f'{prefix}/{UID}/shared/audio' for prefix in ('raw-sync', 'raw-mobile-batch')}
+    private = _Bucket(objects)
+    if canonical_enabled:
+        monkeypatch.setenv('BUCKET_CANONICAL_AUDIO', 'canonical')
+    else:
+        monkeypatch.delenv('BUCKET_CANONICAL_AUDIO', raising=False)
+    monkeypatch.delenv('BUCKET_AUDIO_DERIVED', raising=False)
+    monkeypatch.setattr(storage, 'private_cloud_sync_bucket', 'private')
+    monkeypatch.setattr(storage, '_get_storage_client', lambda: _Client({'private': private}))
+    monkeypatch.setattr(storage, 'get_canonical_audio_bucket', lambda: 'canonical')
+    monkeypatch.setattr(_Blob, 'metadata', {'conversation_id': 'c1'}, raising=False)
+    monkeypatch.setattr(
+        conversations, 'delete_conversation_audio_under_gate', storage.delete_conversation_audio_under_gate
+    )
+    place_transaction = legal_holds._place_legal_hold_transaction.to_wrap
+    monkeypatch.setattr(legal_holds, '_place_legal_hold_transaction', place_transaction)
+
+    tokens, deleted = set(), []
+
+    def check_gate():
+        gate = plane.docs[GATE_PATH]
+        assert (gate['kind'], gate['state']) == (kind, 'running')
+        tokens.add(gate['token'])
+
+    def delete_packs(bucket, uid, conversation_id):
+        assert (bucket, uid, conversation_id) == ('canonical', UID, 'c1')
+        check_gate()
+        deleted.append('canonical')
+
+    def delete_blob(blob):
+        if deleted == (['canonical'] if canonical_enabled else []):
+            # Try placing a hold after canonical erasure, just before the first prefix mutation.
+            with pytest.raises(legal_holds.DestructiveOperationInProgress, match='legal hold cannot overtake'):
+                legal_holds.place_legal_hold(UID, issuer='legal_hold_service', firestore_client=plane)
+        check_gate()
+        deleted.append(blob.name)
+        private.names.remove(blob.name)
+
+    monkeypatch.setattr(storage.audio_packs, 'delete_conversation', delete_packs)
+    monkeypatch.setattr(_Blob, 'delete', delete_blob)
+
+    if accepted:
+        plane.docs[GATE_PATH] = _gate_doc()
+    assert _accept_behind_peer(cascade).status_code == 204
+    if accepted:
+        assert not deleted and _erasure(plane, 'c1')
+        plane.docs.pop(GATE_PATH)
+        outcomes, _ = _drain_erasures(plane, cascade, passes=1)
+        assert outcomes == ['erased']
+
+    canonical = ['canonical'] if canonical_enabled else []
+    assert deleted[: len(canonical)] == canonical
+    assert sorted(deleted[len(canonical) :]) == sorted(objects)
+    assert len(tokens) == 1 and plane.docs[GATE_PATH]['token'] in tokens
+    assert plane.docs[GATE_PATH]['state'] == 'completed'
+    assert not private.names and HOLD_PATH not in plane.docs
+
+
+def test_hold_between_request_and_response_audio_gates_leaves_release_follow_up(plane, cascade, monkeypatch):
+    # The after-response erasure path; the durable obligation holds a legal hold itself
+    # (test_conversation_batch_purge_resumable.py::test_legal_hold_and_account_wipe_stop_the_audio_erasure).
+    monkeypatch.setenv('CONVERSATION_AUDIO_ERASURE_OBLIGATION_ENABLED', 'false')
+    plane.docs[_conversation_path('c1')]['sync_merged_from'] = ['donor-a']
+    monkeypatch.setattr(
+        conversations.conversations_db,
+        'get_conversation_raw_snapshot',
+        lambda *a, **k: plane.docs.get(_conversation_path('c1')),
+    )
+    monkeypatch.setenv('BUCKET_CANONICAL_AUDIO', 'canonical')
+    monkeypatch.setattr(storage, 'get_canonical_audio_bucket', lambda: 'canonical')
+    delete_packs = MagicMock()
+    delete_prefixes = MagicMock()
+    monkeypatch.setattr(storage.audio_packs, 'delete_conversation', delete_packs)
+    monkeypatch.setattr(storage, 'delete_conversation_audio_files', delete_prefixes)
+    monkeypatch.setattr(legal_holds, '_place_legal_hold_transaction', legal_holds._place_legal_hold_transaction.to_wrap)
+
+    def place_hold_before_first_audio_attempt(uid, conversation_id, *, source_ids):
+        assert plane.docs[GATE_PATH]['kind'] == 'explicit_memory_deletion'
+        assert plane.docs[GATE_PATH]['state'] == 'completed'
+        assert _conversation_path('c1') not in plane.docs
+        legal_holds.place_legal_hold(UID, issuer='legal_hold_service', firestore_client=plane)
+        # Later attempts from the durable runner take the real audio gate without this interposition.
+        monkeypatch.setattr(
+            conversations, 'delete_conversation_audio_under_gate', storage.delete_conversation_audio_under_gate
+        )
+        return storage.delete_conversation_audio_under_gate(uid, conversation_id, source_ids=source_ids)
+
+    monkeypatch.setattr(conversations, 'delete_conversation_audio_under_gate', place_hold_before_first_audio_attempt)
+    response = _accept_behind_peer(cascade)
+    assert response.status_code == 204 and response.headers['X-Omi-Delete-Outcome'] == 'tombstoned'
+    delete_packs.assert_not_called()
+    delete_prefixes.assert_not_called()
+    assert _erasure(plane, 'c1')['audio_source_ids'] == ['donor-a']
+
+    outcomes, _ = _drain_erasures(plane, cascade, passes=1)
+    assert outcomes == ['held']
+    delete_packs.assert_not_called()
+    delete_prefixes.assert_not_called()
+
+    legal_holds.place_legal_hold(UID, issuer='legal_hold_service', active=False, firestore_client=plane)
+    follow_up = holds._held_deferred_deletes(HoldSupportClient(plane.docs), UID)
+    assert follow_up['conversations'] == [{'conversation_id': 'c1', 'erasure_armed': True}]
+
+    _advance(plane, purge_jobs.HOLD_RECHECK_SECONDS)
+    outcomes, _ = _drain_erasures(plane, cascade, passes=1)
+    assert outcomes == ['erased'] and _erasure(plane, 'c1') is None
+    assert {call.args for call in delete_packs.call_args_list} == {
+        ('canonical', UID, 'c1'),
+        ('canonical', UID, 'donor-a'),
+    }
+    # Merge donors' prefixes hold this conversation's audio too.
+    assert [call.args for call in delete_prefixes.call_args_list] == [(UID, 'c1'), (UID, 'donor-a')]
+
+
 def test_eraser_owes_merge_donor_audio_recorded_at_acceptance(plane, cascade):
     plane.docs[_conversation_path('c1')]['sync_merged_from'] = ['donor-a', 'c1']
     plane.docs[GATE_PATH] = _gate_doc()
@@ -507,20 +637,56 @@ def test_eraser_owes_merge_donor_audio_recorded_at_acceptance(plane, cascade):
     erase.assert_called_once_with(UID, 'c1', ['donor-a'], staging={}, settled=[], deleted_siblings=[], ledger=ANY)
 
 
-def test_accept_transaction_reads_before_it_writes_and_keeps_the_first_tombstone(monkeypatch):
+def test_erasure_completion_keeps_donors_recorded_after_worker_claim(plane, cascade, monkeypatch):
+    conversation_tombstones.accept_deletion(UID, 'c1')
+    attempts = []
+
+    def erase(uid, conversation_id, source_ids):
+        attempts.append(source_ids)
+        if len(attempts) == 1:
+            # A background task that observed a hold can record its deferral
+            # after the hold was released and a queued worker claimed the job.
+            conversation_tombstones.defer_audio_erasure(uid, conversation_id, source_ids=['donor-a'])
+
+    monkeypatch.setattr(conversations, 'erase_accepted_conversation', erase)
+    outcomes, _ = _drain_erasures(plane, cascade)
+    assert outcomes == ['superseded', 'erased']
+    assert attempts == [[], ['donor-a']]
+    assert _erasure(plane, 'c1') is None
+
+
+@pytest.mark.parametrize(
+    'enabled, status', [('true', 'completed'), ('off', 'processing'), (None, 'processing'), ('unknown', 'processing')]
+)
+def test_accept_transaction_reads_before_it_writes_and_keeps_the_first_tombstone(monkeypatch, enabled, status):
     from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 
-    store = StrictFirestore(
-        {('users', UID, 'conversations', 'c1'): {'created_at': 'original', 'sync_merged_from': ['donor']}}
-    )
+    if enabled is None:
+        monkeypatch.delenv('CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED', raising=False)
+    else:
+        monkeypatch.setenv('CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED', enabled)
+    path = ('users', UID, 'conversations', 'c1')
+    store = StrictFirestore({path: {'created_at': 'original', 'sync_merged_from': ['donor'], 'status': 'processing'}})
     monkeypatch.setattr(legal_holds, 'assert_account_deletion_permitted', lambda *a, **k: None)
-    conversation_tombstones.accept_deletion(UID, 'c1', firestore_client=store)
+    conversation_tombstones.accept_deletion(UID, 'c1', firestore_client=store, expected_exists=True)
     first = dict(store.rows[('users', UID, conversation_tombstones.COLLECTION, 'c1')])
     conversation_tombstones.accept_deletion(UID, 'c1', firestore_client=store)
     assert store.rows[('users', UID, conversation_tombstones.COLLECTION, 'c1')] == first
-    assert store.rows[('users', UID, 'conversations', 'c1')]['deleted'] is True
+    assert store.rows[path]['deleted'] is True
+    assert store.rows[path]['status'] == status
     owed = store.rows[(ERASURES, purge_jobs.erasure_job_id(UID, 'c1'))]
     assert owed['audio_source_ids'] == ['donor'] and owed['uid'] == UID
+
+
+def test_accept_rejects_a_stale_delete_after_undo_removed_the_observed_copy(monkeypatch):
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+
+    store = StrictFirestore({})
+    monkeypatch.setattr(legal_holds, 'assert_account_deletion_permitted', lambda *a, **k: None)
+    with pytest.raises(conversation_tombstones.ConversationDeleteTargetChanged):
+        conversation_tombstones.accept_deletion(UID, 'c1', firestore_client=store, expected_exists=True)
+    assert ('users', UID, conversation_tombstones.COLLECTION, 'c1') not in store.rows
+    assert (ERASURES, purge_jobs.erasure_job_id(UID, 'c1')) not in store.rows
 
 
 def test_task_handler_routes_erasures_to_the_eraser(monkeypatch):

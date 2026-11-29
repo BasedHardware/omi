@@ -68,7 +68,7 @@ class BatchPlane:
         self.client, self.on_page, self.row_cost, self.sleep = client, on_page, row_cost, sleep
         self.reads, self.objects, self.erased = [], [], []
         monkeypatch.setattr(purge, 'get_data_plane_firestore_client', lambda: client)
-        monkeypatch.setattr(purge, '_cursor', lambda _client, _ns, _table, after: after)
+        monkeypatch.setattr(purge, 'purge_cursor', lambda _client, _ns, _table, after: after)
         monkeypatch.setattr(purge.queries, 'owner_documents', self.owner_documents)
         monkeypatch.setattr(purge.queries, 'artifacts_by_owner_id', self.parked)
         monkeypatch.setattr(purge, '_erase_artifact', self.erase_artifact)
@@ -669,6 +669,8 @@ def test_resumed_cursor_past_discovery_still_erases_ledger_owed_rows(owner, tomb
 def audio_job(monkeypatch, tombstone_db):
     monkeypatch.setattr(purge_jobs, 'assert_account_deletion_permitted', lambda uid: None)
     tombstone_db.docs[f'users/{UID}/deleted_conversations/c1'] = {'conversation_id': 'c1'}
+    # The route deleted the primary row after arming (the shared fake seeds a live one).
+    tombstone_db.docs.pop(f'users/{UID}/conversations/c1', None)
     purge_jobs.arm_audio_erasure(UID, 'c1', ['donor', 'c1'])
     return purge_jobs.audio_job_id(UID, 'c1')
 
@@ -1082,7 +1084,6 @@ def test_deliberate_holds_reset_attempts_but_failures_keep_counting(tombstone_db
 
 def test_a_new_outcome_clears_detail_fields_it_does_not_set(tombstone_db, audio_job):
     from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked
-    from google.cloud import firestore
 
     erase = MagicMock(
         side_effect=[
@@ -1096,7 +1097,8 @@ def test_a_new_outcome_clears_detail_fields_it_does_not_set(tombstone_db, audio_
         purge_jobs.run_audio_erasure_job(audio_job, _audio_generation(tombstone_db, audio_job), erase=erase)
     row = _audio_row(tombstone_db)
     assert row['last_reason'] == 'RuntimeError'
-    assert row['blocked_objects'] is firestore.DELETE_FIELD and row['unverified'] is firestore.DELETE_FIELD
+    # The shared fake applies DELETE_FIELD by dropping the field.
+    assert 'blocked_objects' not in row and 'unverified' not in row
 
 
 def test_more_than_500_owed_segments_are_journaled_in_bounded_chunks(
@@ -1195,6 +1197,7 @@ def test_sync_conversation_with_nothing_traceable_logs_the_accepted_retention(mo
     monkeypatch.setattr(purge_jobs, 'assert_account_deletion_permitted', lambda uid: None)
     _fake_ledger(monkeypatch, tombstone_db)
     tombstone_db.docs[f'users/{UID}/deleted_conversations/c1'] = {'conversation_id': 'c1'}
+    tombstone_db.docs.pop(f'users/{UID}/conversations/c1', None)
     purge_jobs.arm_audio_erasure(UID, 'c1', [], sync_sourced=True)
     job = purge_jobs.audio_job_id(UID, 'c1')
     assert purge_jobs.run_audio_erasure_job(job, _audio_generation(tombstone_db, job), erase=MagicMock()) == 'erased'

@@ -94,7 +94,7 @@ from utils import stripe as stripe_utils
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from utils.apps import find_app_subscription, paid_app, set_user_app_sub_customer_id
 from utils.other import endpoints as auth
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from starlette.background import BackgroundTask
 
 from utils.stripe import base_url, create_connect_account, refresh_connect_account_link, is_onboarding_complete
@@ -424,6 +424,23 @@ def _build_subscription_from_stripe_object(
     return project_subscription(stripe_sub, plan, get_plan_limits(plan))
 
 
+def _subscription_write_data(
+    subscription: Subscription,
+    stripe_sub: dict,
+    previous_attributes: Mapping | None = None,
+) -> dict:
+    """Add private, provider-authoritative first-week payment context to a write."""
+    result = subscription.model_dump()
+    status = stripe_sub.get('status')
+    if isinstance(status, str):
+        result['_first_week_payment_status'] = status
+        if status == 'active':
+            result['_first_week_paid_since'] = stripe_sub.get('current_period_start') or stripe_sub.get('trial_end')
+            if isinstance(previous_attributes, Mapping) and previous_attributes.get('status') == 'trialing':
+                result['_first_week_trial_conversion'] = True
+    return result
+
+
 def _update_subscription_from_session(uid: str, session: stripe.checkout.Session) -> bool:
     with fresh_reads():
         customer_id = session.get('customer')
@@ -439,7 +456,10 @@ def _update_subscription_from_session(uid: str, session: stripe.checkout.Session
                     new_subscription = _build_subscription_from_stripe_object(stripe_sub.to_dict())
                     if new_subscription is None:
                         return False
-                    users_db.update_user_subscription(uid, new_subscription.model_dump())
+                    users_db.update_user_subscription(
+                        uid,
+                        _subscription_write_data(new_subscription, stripe_sub.to_dict()),
+                    )
                     logger.info(f"Subscription for user {uid} updated from session {session.id}.")
         except FirestoreNotFound:
             logger.warning(
@@ -798,6 +818,20 @@ def _validate_price_id(price_id: str) -> None:
             raise HTTPException(status_code=503, detail='Ladder price unavailable') from error
 
 
+def play_client_refusal(http_request: Optional[Request], uid: str) -> Optional[JSONResponse]:
+    """A build that buys through Google Play never starts a new Stripe charge; management routes stay open."""
+    if http_request is None:
+        return None
+    headers = http_request.headers
+    if not play_billing_config.client_uses_play(headers.get('X-App-Platform'), headers.get('X-App-Build'), uid):
+        return None
+    logger.info(f"Stripe charge refused for a Google Play client: {sanitize(http_request.url.path)}")
+    return JSONResponse(
+        status_code=409,
+        content={'detail': play_billing_config.USE_GOOGLE_PLAY_MESSAGE, 'code': play_billing_config.USE_GOOGLE_PLAY},
+    )
+
+
 @router.post(
     '/v1/payments/checkout-session',
     response_model=PaymentCheckoutSessionResponse,
@@ -808,6 +842,7 @@ def create_checkout_session_endpoint(
     request: CreateCheckoutRequest,
     uid: str = Depends(auth.get_current_user_uid),
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
+    http_request: Request = None,
 ):
     # Retained currency prices are management-only; ordinary targets keep the
     # existing purchase and eligibility checks before promotion-code lookup.
@@ -817,6 +852,9 @@ def create_checkout_session_endpoint(
         _validate_price_id(request.price_id)
         # Check if user can make a new payment
         can_pay, reason = subscription_utils.can_user_make_payment(uid, request.price_id)
+        if not can_pay and reason in subscription_utils.PLAY_REFUSAL_CODES:
+            code = subscription_utils.PLAY_REFUSAL_CODES[reason]
+            return JSONResponse(status_code=400, content={'detail': reason, 'code': code})
         if not can_pay:
             raise HTTPException(status_code=400, detail=reason)
 
@@ -853,6 +891,10 @@ def create_checkout_session_endpoint(
     reactivation_result = _try_reactivate_subscription(uid, request.price_id)
     if reactivation_result:
         return reactivation_result
+
+    play_refusal = play_client_refusal(http_request, uid)
+    if play_refusal:
+        return play_refusal
 
     # Omi Pro only; runs after every subscriber escape (stale records can look basic).
     single_plan_error = subscription_utils.new_buyer_single_plan_violation(uid, request.price_id)
@@ -944,7 +986,7 @@ def _store_modified_subscription(
 
     new_subscription = _build_subscription_from_stripe_object(updated_sub_dict)
     if new_subscription:
-        users_db.update_user_subscription(uid, new_subscription.model_dump())
+        users_db.update_user_subscription(uid, _subscription_write_data(new_subscription, updated_sub_dict))
         set_credits_invalidation_signal(uid)
         if is_paid_plan(new_subscription.plan):
             conversations_db.unlock_all_conversations(uid)
@@ -960,7 +1002,11 @@ def _store_modified_subscription(
 
 @router.post('/v1/payments/upgrade-subscription', response_model=PaymentUpgradeSubscriptionResponse)
 @fresh_reader
-def upgrade_subscription_endpoint(request: UpgradeSubscriptionRequest, uid: str = Depends(auth.get_current_user_uid)):
+def upgrade_subscription_endpoint(
+    request: UpgradeSubscriptionRequest,
+    uid: str = Depends(auth.get_current_user_uid),
+    http_request: Request = None,
+):
     """Upgrade or change a user's subscription plan.
 
     - Cross-plan changes (e.g. Unlimited→Pro): immediate swap via Subscription.modify(),
@@ -968,6 +1014,9 @@ def upgrade_subscription_endpoint(request: UpgradeSubscriptionRequest, uid: str 
     - Same plan, different interval (e.g. monthly→annual): scheduled via SubscriptionSchedule,
       takes effect at end of current billing period.
     """
+    play_refusal = play_client_refusal(http_request, uid)
+    if play_refusal:
+        return play_refusal
     currency_binding = management_binding(request.price_id)
     if currency_binding is None:
         _validate_price_id(request.price_id)
@@ -1212,76 +1261,76 @@ def cancel_subscription_endpoint(
     request: CancelSubscriptionRequest = CancelSubscriptionRequest(),
     uid: str = Depends(auth.get_current_user_uid),
 ):
-    subscription = users_db.get_user_subscription(uid)
+    subscription = users_db.get_user_subscription(uid, read_only=True)
     if subscription.provider == 'play':
         raise HTTPException(status_code=409, detail=play_stripe_guard.PLAY_MANAGED_DETAIL)
     if not subscription.stripe_subscription_id:
         raise HTTPException(status_code=400, detail="No active Stripe subscription found.")
 
+    stripe_status = 'unknown'
     try:
-        # First, check if the subscription is managed by a subscription schedule
-        stripe_sub = stripe.Subscription.retrieve(subscription.stripe_subscription_id)
+        try:
+            stripe_sub = stripe.Subscription.retrieve(subscription.stripe_subscription_id)
+        except stripe.InvalidRequestError as e:
+            if e.code == 'resource_missing' or e.http_status == 404:
+                raise HTTPException(status_code=404, detail="Stripe subscription not found.") from e
+            raise
+
         if prepaid_code_config.is_prepaid_subscription(stripe_sub):
             # Cancelling would move its end to this month's end and lose the prepaid months.
             raise HTTPException(status_code=409, detail=PREPAID_PLAN_DETAIL)
 
-        # Store cancellation reason (a refused cancel records nothing)
+        stripe_status = stripe_sub.get('status') or 'unknown'
+        cancel_at_period_end = True
+        if stripe_status not in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES:
+            customer_id = stripe_sub.get('customer')
+            if not customer_id:
+                raise HTTPException(status_code=400, detail="No customer ID found for subscription.")
+            if stripe_status == 'unknown':
+                raise ValueError('Missing Stripe subscription status')
+
+            schedules = stripe.SubscriptionSchedule.list(customer=customer_id, limit=10)
+            for schedule in schedules.data:
+                if schedule.status in ['active', 'not_started'] and (
+                    getattr(schedule, 'subscription', None) == subscription.stripe_subscription_id
+                ):
+                    # Release the schedule so the subscription can be updated directly.
+                    stripe.SubscriptionSchedule.release(schedule.id)
+                    break
+
+            updated_sub = stripe_utils.cancel_subscription(subscription.stripe_subscription_id)
+            if updated_sub is None:
+                stripe_status = 'canceled'
+            else:
+                stripe_status = updated_sub.status
+                cancel_at_period_end = (
+                    stripe_status in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES or updated_sub.cancel_at_period_end
+                )
+
+        users_db.update_user_subscription(
+            uid, {**subscription.model_dump(), 'cancel_at_period_end': cancel_at_period_end}
+        )
         if request.reason:
             users_db.set_user_cancellation_feedback(uid, request.reason, request.reason_details)
 
-        # Look for active subscription schedules for this customer
-        customer_id = stripe_sub.get('customer')
-        if not customer_id:
-            raise HTTPException(status_code=400, detail="No customer ID found for subscription.")
-
-        schedules = stripe.SubscriptionSchedule.list(customer=customer_id, limit=10)
-
-        # Check if there's an active schedule managing this subscription
-        active_schedule = None
-        for schedule in schedules.data:
-            if schedule.status in ['active', 'not_started']:
-                # Check if this schedule is for the current subscription
-                if hasattr(schedule, 'subscription') and schedule.subscription == subscription.stripe_subscription_id:
-                    active_schedule = schedule
-                    break
-
-        if active_schedule:
-            # Cancel the subscription schedule but let the current subscription continue until period end
-            logger.info(
-                f"Canceling subscription schedule {active_schedule.id} for subscription {subscription.stripe_subscription_id}"
-            )
-            stripe.SubscriptionSchedule.release(active_schedule.id)
-
-            # Also cancel the current subscription at period end
-            stripe.Subscription.modify(subscription.stripe_subscription_id, cancel_at_period_end=True)
-
-            # Update our database to reflect the scheduled cancellation
-            subscription.cancel_at_period_end = True
-            users_db.update_user_subscription(uid, subscription.model_dump())
-
-            return {"status": "ok", "message": "Subscription scheduled for cancellation."}
-        else:
-            # No active schedule, cancel the subscription directly
-            updated_sub = stripe_utils.cancel_subscription(subscription.stripe_subscription_id)
-            if not updated_sub:
-                raise HTTPException(status_code=500, detail="Could not cancel subscription with Stripe.")
-
-            subscription.cancel_at_period_end = updated_sub.cancel_at_period_end
-            users_db.update_user_subscription(uid, subscription.model_dump())
-
-            return {"status": "ok", "message": "Subscription scheduled for cancellation."}
-
+        logger.info('Subscription cancellation recorded: stripe_status=%s', stripe_status)
+        message = (
+            "Subscription already canceled."
+            if stripe_status in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES
+            else "Subscription scheduled for cancellation."
+        )
+        return {"status": "ok", "message": message}
     except HTTPException:
         raise
     except stripe.error.StripeError as e:
-        logger.error(f"Stripe error canceling subscription: {sanitize(str(e))}")
+        logger.error('Error canceling subscription: stripe_status=%s', stripe_status)
         raise HTTPException(
             status_code=500,
             detail=_stripe_client_error_detail(e, "Could not cancel subscription. Please try again."),
-        )
+        ) from e
     except Exception as e:
-        logger.error(f"Error canceling subscription: {e}")
-        raise HTTPException(status_code=500, detail="Could not cancel subscription. Please try again.")
+        logger.error('Error canceling subscription: stripe_status=%s', stripe_status)
+        raise HTTPException(status_code=500, detail="Could not cancel subscription. Please try again.") from e
 
 
 async def _schedule_payment_recovery_notification(
@@ -1746,7 +1795,9 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                         await run_blocking(db_executor, users_db.get_existing_user_subscription, uid)
                     )
                 ):
-                    await play_stripe_guard.refuse_stripe_for_play_subscriber(uid, subscription_obj['id'])
+                    await play_stripe_guard.refuse_stripe_for_play_subscriber(
+                        uid, subscription_obj['id'], subscription_obj
+                    )
                     return {"status": "success", "message": PLAY_CHECKOUT_REFUSED}
                 # Resolve prior entitlement before reconciliation; emit only
                 # after the authoritative write so stale deletion is not churn.
@@ -1858,7 +1909,14 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                         await run_blocking(db_executor, memories_db.unlock_all_memories, uid)
                         await run_blocking(db_executor, action_items_db.unlock_all_action_items, uid)
                     await run_blocking(
-                        db_executor, users_db.update_user_subscription, uid, new_subscription.model_dump()
+                        db_executor,
+                        users_db.update_user_subscription,
+                        uid,
+                        _subscription_write_data(
+                            new_subscription,
+                            subscription_obj,
+                            event.get('data', {}).get('previous_attributes'),
+                        ),
                     )
                     await _schedule_payment_recovery_notification(
                         background_tasks,

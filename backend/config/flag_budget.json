@@ -26,6 +26,11 @@
   "seed_review_by": "2026-11-15",
   "budget": 159,
   "names": {
+    "ENRICHMENT_AGE_GATE_UNPARK_ENABLED": {
+      "owner": "refactor-lead",
+      "review_by": "2026-12-10",
+      "registry": "config/feature-flags.yaml"
+    },
     "BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED": {
       "owner": "batch-custody / lead2",
       "review_by": "2026-12-16",
@@ -46,8 +51,14 @@
       "review_by": "2026-12-14"
     },
     "BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED": {
-      "owner": "intakefallback / batch rollout lead",
-      "review_by": "2026-11-29"
+      "owner": "Pipeline lead",
+      "review_by": "2026-12-06",
+      "reason": "shadow readout pending; ramp or retire decision on SCA-3850"
+    },
+    "BATCH_MULTILINGUAL_PROFILE_ROUTING_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2026-12-10",
+      "reason": "ship-on kill switch for multilingual-profile routing; retire after the production readback"
     },
     "BATCH_ADMISSION_PARALLEL_CALLS": {
       "owner": "planscost",
@@ -72,8 +83,9 @@
       "registry": "config/feature-flags.yaml"
     },
     "BATCH_LEGACY_CAPACITY_FALLBACK_ENABLED": {
-      "owner": "overflow / two-lane lead",
-      "review_by": "2026-11-29"
+      "owner": "Pipeline / Omi Control Owners (Sol)",
+      "review_by": "2026-12-06",
+      "reason": "Review the GPU saturation fallback alongside legacy-sync retirement on SCA-3850"
     },
     "BATCH_PARKED_JOB_SWEEPER_ENABLED": {
       "owner": "omi-pipeline",
@@ -153,6 +165,14 @@
     "BATCH_PIPELINE_EMPTY_ASR_SAFETY_NET_ENABLED": {
       "owner": "dazheng (batch record lane / rollout lead)",
       "review_by": "2026-12-14"
+    },
+    "BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED": {
+      "owner": "batch record lane",
+      "review_by": "2026-12-22"
+    },
+    "BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED": {
+      "owner": "batch record lane",
+      "review_by": "2026-12-22"
     },
     "BATCH_PIPELINE_ENRICHMENT_FRESH_SWEEP_MAX_AGE_DAYS": {
       "owner": "omi-pipeline",
@@ -261,6 +281,10 @@
     "BATCH_PIPELINE_PROJECTION_FOLLOWUP_BACKOFF_SECONDS": {
       "owner": "cl2-gpueff",
       "review_by": "2026-12-05"
+    },
+    "BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS": {
+      "owner": "compute-headroom",
+      "review_by": "2026-12-10"
     },
     "BATCH_PIPELINE_PROJECTION_FOLLOWUP_SLOTS": {
       "owner": "cl2-gpueff",
@@ -445,8 +469,9 @@
       "seeded": "2026-10-25"
     },
     "BATCH_PIPELINE_STRICT_VAD_SHADOW_PERCENT": {
-      "owner": "flightcut / batch rollout lead",
-      "review_by": "2026-11-29"
+      "owner": "Pipeline lead",
+      "review_by": "2026-12-06",
+      "reason": "shadow readout pending; ramp or retire decision on SCA-3850"
     },
     "BATCH_PIPELINE_SWEEP_AGE_GATE": {
       "owner": "omi-pipeline",
@@ -516,8 +541,9 @@
       "review_by": "2026-12-04"
     },
     "BATCH_PULL_MULTI_LEASE_ENABLED": {
-      "owner": "pulleff / batch rollout lead",
-      "review_by": "2026-11-29"
+      "owner": "Pipeline lead",
+      "review_by": "2026-12-06",
+      "reason": "permanent budget slot pending on SCA-3850"
     },
     "BATCH_SHARD_SPREAD_ENABLED": {
       "owner": "batch record lane / rollout lead",
@@ -539,60 +565,73 @@
       "registry": "config/feature-flags.yaml"
     },
     "BATCH_VENDOR_FAILOVER_ENABLED": {
-      "owner": "vroute-d / two-lane lead",
-      "review_by": "2026-11-29"
+      "owner": "Pipeline / Omi Control Owners (Sol)",
+      "review_by": "2026-12-06",
+      "reason": "Preserve the vendor failover kill switch and paid-attempt control pending a permanent budget slot on SCA-3850"
     },
     "BATCH_VENDOR_HELD_REDRIVE_ENABLED": {
-      "owner": "vroute-d / two-lane lead",
-      "review_by": "2026-11-29"
+      "owner": "Pipeline / Omi Control Owners (Sol)",
+      "review_by": "2026-12-06",
+      "reason": "Preserve the ability to pause vendor-held redrive pending a permanent budget slot on SCA-3850"
     },
     "BATCH_VENDOR_HELD_REDRIVE_SECONDS": {
-      "owner": "vroute-d / two-lane lead",
-      "review_by": "2026-11-29"
+      "owner": "Pipeline / Omi Control Owners (Sol)",
+      "review_by": "2026-12-06",
+      "reason": "Preserve outage retry cadence tuning pending a permanent budget slot on SCA-3850"
     },
     "BATCH_VENDOR_HELD_STALE_GRACE_SECONDS": {
-      "owner": "vroute-d / two-lane lead",
-      "review_by": "2026-11-29"
+      "owner": "Pipeline / Omi Control Owners (Sol)",
+      "review_by": "2026-12-06",
+      "reason": "Preserve the stalled-redrive grace threshold pending a permanent budget slot on SCA-3850"
     },
     "BATCH_VENDOR_MIN_SPEECH_SECONDS": {
       "owner": "blindspot-audit / two-lane lead",
       "review_by": "2026-12-13"
     },
     "BATCH_VENDOR_OVERFLOW_ENABLED": {
-      "owner": "overflow / two-lane lead",
-      "review_by": "2026-11-29"
+      "owner": "Pipeline / Omi Control Owners (Sol)",
+      "review_by": "2026-12-06",
+      "reason": "Preserve the ability to disable vendor overflow under GPU saturation pending a permanent budget slot on SCA-3850"
     },
     "BATCH_VENDOR_OVERFLOW_ENTER_SECONDS": {
-      "owner": "overflow / two-lane lead",
-      "review_by": "2026-11-29"
+      "owner": "Pipeline / Omi Control Owners (Sol)",
+      "review_by": "2026-12-06",
+      "reason": "Preserve the saturation age threshold pending a permanent budget slot on SCA-3850"
     },
     "BATCH_VENDOR_OVERFLOW_MIN_READY_UNITS": {
-      "owner": "overflow / two-lane lead",
-      "review_by": "2026-11-29"
+      "owner": "Pipeline / Omi Control Owners (Sol)",
+      "review_by": "2026-12-06",
+      "reason": "Preserve the saturation backlog threshold pending a permanent budget slot on SCA-3850"
     },
     "BATCH_VENDOR_OVERFLOW_PRIORITIES": {
-      "owner": "overflow / two-lane lead",
-      "review_by": "2026-11-29"
+      "owner": "Pipeline / Omi Control Owners (Sol)",
+      "review_by": "2026-12-06",
+      "reason": "Preserve operator control over overflow eligibility by priority pending a permanent budget slot on SCA-3850"
     },
     "BATCH_VENDOR_ROUTE_TABLE": {
-      "owner": "vroute-b / two-lane lead",
-      "review_by": "2026-11-29"
+      "owner": "Pipeline / Omi Control Owners (Sol)",
+      "review_by": "2026-12-06",
+      "reason": "Preserve vendor policy tuning for prices, caps, GPU floor and language coverage pending a permanent budget slot on SCA-3850"
     },
     "BATCH_VENDOR_ROUTING_ENABLED": {
-      "owner": "vroute-b / two-lane lead",
-      "review_by": "2026-11-29"
+      "owner": "Pipeline / Omi Control Owners (Sol)",
+      "review_by": "2026-12-06",
+      "reason": "Preserve the master routing rollback for new admissions pending a permanent budget slot on SCA-3850"
     },
     "BATCH_VENDOR_ROUTING_PERCENT": {
-      "owner": "vroute-b / two-lane lead",
-      "review_by": "2026-11-29"
+      "owner": "Pipeline / Omi Control Owners (Sol)",
+      "review_by": "2026-12-06",
+      "reason": "Retain the dated rollout control while the cohort ramp and environment fallback retirement are pending on SCA-3850"
     },
     "BATCH_VENDOR_ROUTING_SHADOW_PERCENT": {
-      "owner": "vroute-b / two-lane lead",
-      "review_by": "2026-11-29"
+      "owner": "Pipeline / Omi Control Owners (Sol)",
+      "review_by": "2026-12-06",
+      "reason": "budget disposition or reviewed removal pending on SCA-3850"
     },
     "BATCH_VENDOR_ROUTING_UID_ALLOWLIST": {
-      "owner": "vroute-b / two-lane lead",
-      "review_by": "2026-11-29"
+      "owner": "Pipeline / Omi Control Owners (Sol)",
+      "review_by": "2026-12-06",
+      "reason": "budget disposition or reviewed removal pending on SCA-3850"
     },
     "BUCKET_AUDIO_DERIVED": {
       "seeded": "2026-10-25"
@@ -683,60 +722,9 @@
     "ENCRYPTION_SECRET": {
       "seeded": "2026-10-25"
     },
-    "EPISODE_CARRY_ON_SESSION_END": {
-      "owner": "rollout-meetings / occasion architecture",
-      "review_by": "2026-12-05",
-      "reason": "registry keep recorded, budget disposition pending on SCA-3850",
-      "registry": "config/feature-flags.yaml"
-    },
     "EPISODE_COMPOSER_REUSE": {
       "owner": "refactor-lead",
       "review_by": "2026-12-10",
-      "registry": "config/feature-flags.yaml"
-    },
-    "EPISODE_COMPOSER_THRIFT": {
-      "owner": "refactor-lead",
-      "review_by": "2026-12-10",
-      "registry": "config/feature-flags.yaml"
-    },
-    "EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED": {
-      "owner": "quality-lead",
-      "review_by": "2026-12-15",
-      "registry": "config/feature-flags.yaml"
-    },
-    "EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED": {
-      "owner": "quality-lead",
-      "review_by": "2026-12-15",
-      "registry": "config/feature-flags.yaml"
-    },
-    "EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED": {
-      "owner": "quality-lead",
-      "review_by": "2026-11-30",
-      "reason": "SCA-3850: decision overdue, tracked on this issue",
-      "registry": "config/feature-flags.yaml"
-    },
-    "EPISODE_HARD_CAP_ACROSS_CONVERSATIONS": {
-      "owner": "rollout-meetings / occasion architecture",
-      "review_by": "2026-12-05",
-      "reason": "registry keep recorded, budget disposition pending on SCA-3850",
-      "registry": "config/feature-flags.yaml"
-    },
-    "EPISODE_LIVE_TIMER_START_ENABLED": {
-      "owner": "rollout-meetings / occasion architecture",
-      "review_by": "2026-12-05",
-      "reason": "registry keep recorded, budget disposition pending on SCA-3850",
-      "registry": "config/feature-flags.yaml"
-    },
-    "EPISODE_MOMENT_OUTPUT_VALIDATOR": {
-      "owner": "rollout-meetings / occasion architecture",
-      "review_by": "2026-12-05",
-      "reason": "registry keep recorded, budget disposition pending on SCA-3850",
-      "registry": "config/feature-flags.yaml"
-    },
-    "EPISODE_RECORDED_TIME_ENABLED": {
-      "owner": "rollout-meetings / occasion architecture",
-      "review_by": "2026-12-05",
-      "reason": "registry keep recorded, budget disposition pending on SCA-3850",
       "registry": "config/feature-flags.yaml"
     },
     "FIRESTORE_EMULATOR_HOST": {
@@ -752,11 +740,6 @@
       "review_by": "2026-12-05",
       "reason": "registry keep recorded, budget disposition pending on SCA-3850",
       "registry": "config/feature-flags.yaml"
-    },
-    "HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED": {
-      "owner": "q12-live-notes",
-      "registry": "config/feature-flags.yaml",
-      "review_by": "2026-12-14"
     },
     "HOME_SETTLED_EMPTY_WIRE_ENABLED": {
       "owner": "quality-lead",
@@ -1090,8 +1073,9 @@
       "seeded": "2026-10-25"
     },
     "STT_PRERECORDED_LANGUAGE_GATE_CONFIDENT_SKIP": {
-      "owner": "lidprobe / two-lane lead",
-      "review_by": "2026-11-29"
+      "owner": "Pipeline / Omi Control Owners (Sol)",
+      "review_by": "2026-12-06",
+      "reason": "Preserve rollback to vendor-only language probing until legacy-sync retirement review on SCA-3850"
     },
     "STT_PRERECORDED_LANGUAGE_GATE_PERCENT": {
       "seeded": "2026-10-25"
@@ -1203,9 +1187,9 @@
       "seeded": "2026-10-25"
     },
     "SYNC_FUTURE_CAPTURE_CLAMP_ENABLED": {
-      "owner": "Q12-AD / sync capture recovery",
-      "review_by": "2026-11-29",
-      "reason": "2026-11-22 renewed: prod enabled for every reader and admitter (SCA-3501, go-ahead SCA-1819, David 2026-11-21 dark-ready ruling 17); after the 24 h guard and readback the flag graduates or is relabelled under SCA-3682 by 2026-11-29"
+      "owner": "Pipeline / Omi Control Owners (Sol)",
+      "review_by": "2026-12-06",
+      "reason": "capture-clamp graduation or permanent budget decision pending on SCA-3850"
     },
     "SYNC_INLINE_BACKFILL_CONCURRENCY": {
       "seeded": "2026-10-25"
@@ -1237,6 +1221,14 @@
     },
     "SYNC_RECORD_COVERAGE_WAIT_MEMO": {
       "owner": "cl2-fixnow",
+      "review_by": "2026-12-11"
+    },
+    "SYNC_RECORD_COVERAGE_WAIT_RETRY_AFTER_SECONDS": {
+      "owner": "Goal: Margin (SCA-3376)",
+      "review_by": "2026-12-11"
+    },
+    "SYNC_RECORD_COVERAGE_WAIT_TTL_SECONDS": {
+      "owner": "Goal: Margin (SCA-3376)",
       "review_by": "2026-12-11"
     },
     "SYNC_RECORD_DECODE_FAILURE_MEMO": {
@@ -1298,11 +1290,6 @@
       "owner": "capture-quality / Release",
       "review_by": "2026-11-30"
     },
-    "EPISODE_LIVE_MEMBER_CLOSE_ENABLED": {
-      "owner": "quality-lead",
-      "review_by": "2026-12-15",
-      "registry": "config/feature-flags.yaml"
-    },
     "BATCH_RESULT_PROTOCOL_GUARD_ENABLED": {
       "owner": "pipeline-driver",
       "review_by": "2026-12-17",
@@ -1353,6 +1340,50 @@
     },
     "STT_RESILIENT_RECONNECT": {
       "on": "2026-11-22",
+      "replaced_by": null
+    },
+    "EPISODE_CARRY_ON_SESSION_END": {
+      "on": "2026-11-29",
+      "replaced_by": null
+    },
+    "EPISODE_COMPOSER_THRIFT": {
+      "on": "2026-11-29",
+      "replaced_by": null
+    },
+    "EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED": {
+      "on": "2026-11-29",
+      "replaced_by": null
+    },
+    "EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED": {
+      "on": "2026-11-29",
+      "replaced_by": null
+    },
+    "EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED": {
+      "on": "2026-11-29",
+      "replaced_by": null
+    },
+    "EPISODE_HARD_CAP_ACROSS_CONVERSATIONS": {
+      "on": "2026-11-29",
+      "replaced_by": null
+    },
+    "EPISODE_LIVE_MEMBER_CLOSE_ENABLED": {
+      "on": "2026-11-29",
+      "replaced_by": null
+    },
+    "EPISODE_LIVE_TIMER_START_ENABLED": {
+      "on": "2026-11-29",
+      "replaced_by": null
+    },
+    "EPISODE_MOMENT_OUTPUT_VALIDATOR": {
+      "on": "2026-11-29",
+      "replaced_by": null
+    },
+    "EPISODE_RECORDED_TIME_ENABLED": {
+      "on": "2026-11-29",
+      "replaced_by": null
+    },
+    "HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED": {
+      "on": "2026-11-29",
       "replaced_by": null
     }
   }

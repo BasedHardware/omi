@@ -18,8 +18,6 @@ from utils.sync import processing_hold
 
 
 def ingest_late_transcript(uid: str, row: dict, segments: list[dict]) -> dict:
-    from utils.episodes.finalize import schedule_synced_intake_attach
-
     span = recorded_span(row.get('started_at'), segments)
     if span is None:
         raise ValueError('late transcript has no recorded span')
@@ -58,5 +56,4 @@ def ingest_late_transcript(uid: str, row: dict, segments: list[dict]) -> dict:
     assigned, _, _ = lifecycle.ingest_sync_conversation(uid, incoming)
     # Mark on retries too: a crash after assignment must not strand enrichment.
     outbox.mark(uid, assigned['id'], assigned.get('language') or 'en', sync_hold=processing_hold.enabled())
-    schedule_synced_intake_attach(uid, assigned['id'], assigned)
     return assigned

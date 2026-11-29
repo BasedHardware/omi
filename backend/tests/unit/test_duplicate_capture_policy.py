@@ -100,6 +100,18 @@ async def finalize(id):
     )
 
 
+def test_deferred_between_discovery_and_link_fences_duplicate_write(harness):
+    harness.rows.update({path('pendant'): row('pendant', 'omi'), path('desktop'): row('desktop', 'desktop', 100, 590)})
+    primary = policy.capture_record(harness.rows[path('pendant')], UID)
+    secondary = policy.capture_record(harness.rows[path('desktop')], UID)
+    assert primary is not None and secondary is not None
+
+    harness.rows[path('desktop')]['deferred'] = True
+    assert policy.capture_record(harness.rows[path('desktop')], UID) is None
+    assert not conversations_db.link_duplicate_capture(UID, primary, secondary, {}, firestore_client=harness)
+    assert harness.rows[path('desktop')]['external_data'] == {'preserved': 'fixture'}
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('last', ['pendant', 'desktop'])
 async def test_finalization_links_shorter_capture_in_either_order_and_replay(harness, last, caplog):
@@ -364,37 +376,55 @@ def test_group_notes_refresh_persists_notes_without_derived_fanout(harness, monk
     tasks.assert_not_called()
 
 
-def test_confirmed_group_notifies_episode_attachment_for_both_sources(harness, monkeypatch):
-    own, other = row('pendant', 'omi'), row('desktop', 'desktop', 100, 590)
-    harness.rows.update({path('pendant'): own, path('desktop'): other})
+def _confirmed_pair(harness, monkeypatch, *, other_extra=None):
+    from database import capture_groups as groups_db
+
+    own = row('pendant', 'omi', recorded_start=T0, recorded_end=T0 + timedelta(seconds=600), clock='device')
+    # A desktop/imported row: its recorded span is sub-second precise, its stored lifecycle window is not.
+    other = row(
+        'desktop',
+        'desktop',
+        100,
+        610,
+        recorded_start=T0 + timedelta(seconds=100.9),
+        recorded_end=T0 + timedelta(seconds=600.5),
+        clock='imported',
+    )
+    harness.rows.update({path('pendant'): own, path('desktop'): deepcopy(other)})
+    monkeypatch.setattr(groups_db, 'get_firestore_client', lambda: harness)
     monkeypatch.setattr(
-        conversations_db, 'get_conversation_for_capture_check', lambda uid, cid: (harness.rows[path(cid)], cid)
+        conversations_db,
+        'get_conversation_for_capture_check',
+        lambda uid, cid: (deepcopy(harness.rows[path(cid)]), groups_db.transcript_fingerprint(harness.rows[path(cid)])),
     )
     monkeypatch.setattr(
         policy,
         'measure_shared_speech',
         lambda *a: SimpleNamespace(confirms=lambda: True, evidence=lambda: {}, containment=1.0, shared_trigrams=20),
     )
-    monkeypatch.setattr(policy.capture_groups_db, 'join_capture_group', lambda *a, **kw: 'confirmed-group')
-    notified = []
-    monkeypatch.setattr(policy, 'schedule_group_attachments', lambda uid, ids: notified.append((uid, ids)))
-    policy._group_confirmed_captures(UID, own, policy.capture_record(own, UID), [policy.capture_record(other, UID)])
-    assert notified == [(UID, ['pendant', 'desktop'])]
+    candidate, match = policy.capture_record(own, UID), policy.capture_record(other, UID)
+    if other_extra:
+        harness.rows[path('desktop')].update(other_extra)
+    return own, candidate, match
 
 
-@pytest.mark.asyncio
-async def test_completed_fanout_replay_still_delivers_grouped_row_to_episode_hook(harness, monkeypatch):
-    capture = row('desktop', 'desktop', capture_group={'id': 'g', 'primary_id': 'pendant'})
-    harness.rows[path('desktop')] = capture
-    monkeypatch.setattr(
-        finalizer.lifecycle_service, 'claim_finalization_fanout', lambda *a, **kw: {'status': 'completed'}
+def test_group_join_fences_on_stored_window_when_recorded_span_differs(harness, monkeypatch):
+    own, candidate, match = _confirmed_pair(harness, monkeypatch)
+    assert (match.started_at, match.finished_at) != (
+        harness.rows[path('desktop')]['started_at'],
+        harness.rows[path('desktop')]['finished_at'],
     )
-    seen = []
+    policy._group_confirmed_captures(UID, own, candidate, [match])
+    groups = [harness.rows[path(cid)].get('capture_group') or {} for cid in ('pendant', 'desktop')]
+    assert groups[0].get('id') and groups[0]['id'] == groups[1].get('id')
 
-    async def after(uid, cid, latest, trigger):
-        seen.append((uid, cid, latest))
 
-    monkeypatch.setattr(finalizer, '_episode_after_finalization', after)
-    assert await finalize('desktop') == finalizer.ConversationFinalizationDisposition.completed
-    assert seen and seen[0][:2] == (UID, 'desktop')
-    assert seen[0][2]['capture_group'] == capture['capture_group']
+def test_group_join_abstains_when_recorded_span_moved_after_discovery(harness, monkeypatch):
+    moved = {'recorded_end': T0 + timedelta(seconds=605)}
+    own, candidate, match = _confirmed_pair(harness, monkeypatch, other_extra=moved)
+    events = []
+    monkeypatch.setattr(policy, 'record_product_event', lambda event, **kw: events.append((event, kw.get('outcome'))))
+    policy._group_confirmed_captures(UID, own, candidate, [match])
+    assert events == [('capture_group_joined', 'abstained')]
+    assert not harness.rows[path('pendant')].get('capture_group')
+    assert not harness.rows[path('desktop')].get('capture_group')

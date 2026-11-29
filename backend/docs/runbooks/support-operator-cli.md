@@ -12,11 +12,11 @@ their behalf, and every run is attributable.
 
 ## Rules
 
-- Every command needs `--ticket` (the Intercom conversation id), `--actor` (the
+- Every command needs `--ticket` (the Intercom conversation ID or issue reference), `--actor` (the
   person who asked) and `--reason` (one line, no customer content). `--agent`
   (or `SUPPORT_AGENT_ID`) names the identity that ran it.
-- Every command, read or write, first writes `support_actions/{action_id}` and
-  then finishes it with `outcome` `succeeded` or `failed`. If the audit write fails, the
+- Hold, retention, export and summary commands first write `support_actions/{action_id}` and
+  then finish the record with `outcome` `succeeded` or `failed`. If the audit write fails, the
   command does not run. The audit document never contains customer content:
   only counts, states and digests.
 - Writes are dry runs unless `--apply` is passed.
@@ -108,6 +108,103 @@ the ticket; the agent checks the uid matches the ticket's contact first.
 `account summary <uid>`: profile basics, plan, hold and deletion state. Write
 operations are added one at a time after review. Deletes and refunds are never
 offered here.
+
+### Correct a stale canceled Stripe plan
+
+`account correct-plan` operates on one owner (`--owner`) or a committed file
+with one owner per line (`--owners-file`). It requires a ticket, actor, reason
+and the UTC packet date (`--since YYYY-MM-DD`). Use the private triage checkout
+with directory mode 0700, and store all input lists and receipts under
+`packets/`. Keep owner arguments out of shell history and transcripts.
+Set `OMI_SUPPORT_TRIAGE_ORIGIN` to the approved private Forgejo SSH URL.
+The command checks this against the checkout’s effective fetch and push URLs.
+The command prints counts and Firestore document reads. The private JSONL
+receipt contains the per-owner plan diff and the audit mapping.
+
+Supply the restricted live `STRIPE_PLAN_CORRECTION_READ_KEY` from the operator credential loader.
+The command sends Stripe GET requests. It changes the Omi subscription plan
+and clears a verified stale price in the same transaction as the audit.
+It preserves the subscription association for late payments. It checks the
+owner’s current Stripe customer and canceled subscription, other subscription authority, invoices,
+charges, pending checkout, legal holds and deletion markers. Missing or
+conflicting evidence stops the affected owner. Stripe evidence is refreshed
+immediately before the Firestore transaction. The transaction fences the
+profile and hold/deletion documents within Firestore. Stripe and Firestore
+have separate transaction boundaries. Discovery covers the Omi billing
+customer and historical Stripe customer or subscription metadata tied to
+the owner. Stripe does not index Checkout Sessions by owner. Before apply,
+resolve any known checkout or customer without one of those bindings
+through the private support workflow.
+
+1. With the `ro-prod` tier, run `account correct-plan` without `--apply`.
+   Use a new packet-relative path for `--receipt`. Review the results privately,
+   then commit and push the dry run to `main` on the private Forgejo origin.
+2. Use a reviewed, merged CLI and the `prod-operator` tier. Fetch the private
+   origin, select the canary, then run with `--apply` and
+   `--dry-run-receipt` pointing to the committed dry-run receipt (up to
+   24 hours old). Use a distinct `--receipt` for every invocation.
+3. Before the canary, confirm the serving entitlement readers cannot reload
+   the stale paid price. An already-Basic record with a stored price needs
+   private eligibility review. Verify the canary projects Basic with a matching
+   audit, a corrected count of one, and zero failures.
+   Apply batches of up to ten ready owners. Stop on any failed batch or any
+   newly pending checkout or unclear guard. Commit each receipt to the private
+   origin. The Firestore plan and per-owner content-free audit are written
+   together. A prepared receipt entry with no verified result means the
+   outcome needs reconciliation before retrying.
+4. To roll back one owner, supply `--rollback-receipt` pointing to the
+   committed apply receipt and use the same ticket and list date. Dry run
+   first. With `--apply`, the command restores the previous plan and price
+   state only while both audit digests and the Firestore version still match
+   the original correction and the current guards pass.
+
+Set `OMI_SUPPORT_CORRECT_PLAN_ENABLED` to `false`, `off`, `0` or `no` to
+disable plan writes from this command.
+
+## Transcription credit
+
+Gives one account extra managed transcription, spent only after the plan's
+monthly allowance runs out, for live and batch alike, until it expires
+(default 30 days, at most 90). Use it when a customer's recordings are parked
+behind the cap and support has decided to process them (ruling: David
+2026-11-27, SCA-5263). There is no size limit; the audit record is the control.
+
+```bash
+cd backend
+source ~/.local/bin/gcp-agent-env.sh prod-operator
+export OMI_ENV_STAGE=prod  # the parked-audio scan reads batch_pipeline_prod and refuses without it
+python scripts/support/ops.py --ticket T --actor A --reason R transcription-credit status UID
+python scripts/support/ops.py --ticket T --actor A --reason R transcription-credit grant UID --hours 32
+python scripts/support/ops.py --ticket T --actor A --reason R transcription-credit grant UID --hours 32 --apply
+python scripts/support/ops.py --ticket T --actor A --reason R transcription-credit revoke UID GRANT_ID --apply
+```
+
+- `status` and the dry run print the plan allowance, usage this month, the
+  usable credit, and the account's parked batch units and seconds.
+- The grant records the month's usage at grant time, so usage before the grant
+  never spends it, and a month reset never hands it out again. `grant` refuses
+  when this month's usage is unreadable (no baseline), or when the parked scan
+  was truncated, unless `--allow-partial`.
+- A malformed stored credit counts as no credit. `status` lists its keys;
+  `revoke UID KEY` removes the bad key without parsing the rest.
+- Held batch work is released all at once per account, at the account's next
+  hold check (about 5 minutes; the command never touches held jobs). Usage is
+  metered after admission, so `--apply` refuses a grant smaller than the parked
+  audio unless `--allow-partial` accepts the overrun.
+- Releasing parked work also runs Omi's summary and memory processing for those
+  conversations (that gate passes the cap by default); the grant covers STT only.
+- Usage displays stay plan-only: the app still shows the plan's minutes as used
+  while recording works on the credit.
+- Each command writes one `support_actions` record; the grant is stored under
+  that record's action id in `users/{uid}.support_transcription_credit`.
+- A retried `--apply` after a timeout makes a second grant. Run `status` first.
+
+### Kill switch
+
+`SUPPORT_TRANSCRIPTION_CREDIT_ENABLED=false` on the admission services
+(backend, backend-sync, backend-integration and the batch workers) makes
+admission ignore every stored credit without erasing it. Work already admitted
+still completes.
 
 ### Apple and Google sign-ins on separate accounts
 

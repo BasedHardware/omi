@@ -1,4 +1,4 @@
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from types import SimpleNamespace
 import struct
 from unittest.mock import MagicMock
@@ -307,6 +307,7 @@ def test_conversation_purge_attempts_other_prefixes_when_some_generations_are_pr
 
     monkeypatch.setattr(storage_mod, '_get_storage_client', lambda: _Client({'private': private}))
     monkeypatch.setattr(storage_mod, 'private_cloud_sync_bucket', 'private')
+    monkeypatch.setattr(storage_mod, 'destructive_operation_gate', lambda *_a, **_kw: nullcontext())
     monkeypatch.delenv('BUCKET_AUDIO_DERIVED', raising=False)
     monkeypatch.delenv('BUCKET_CANONICAL_AUDIO', raising=False)
     monkeypatch.setattr(_Blob, 'generation', 1, raising=False)
@@ -382,6 +383,8 @@ def _staging_buckets(monkeypatch, jobs, *, shared_live=(), in_flight=(), unsettl
     monkeypatch.setattr(storage_mod, 'syncing_local_bucket', 'syncing')
     monkeypatch.setenv('BUCKET_AUDIO_DERIVED', 'derived')
     monkeypatch.delenv('BUCKET_CANONICAL_AUDIO', raising=False)
+    # The audio gate itself is covered by the gate tests; these exercise the staging plan.
+    monkeypatch.setattr(storage_mod, 'destructive_operation_gate', lambda *_a, **_kw: nullcontext())
     looked_up = []
 
     from database.sync_ledger_sources import StagingPlan
@@ -627,6 +630,7 @@ def test_durable_erasure_reenters_the_real_audio_gate_it_already_holds(monkeypat
         monkeypatch.setattr(legal_holds, name, getattr(legal_holds, name).to_wrap)
     monkeypatch.setattr(legal_holds, 'account_deletion_firestore_client', lambda firestore_client=None: client)
     private, syncing, _derived, _ = _staging_buckets(monkeypatch, ['job-a'])
+    monkeypatch.setattr(storage_mod, 'destructive_operation_gate', legal_holds.destructive_operation_gate)
     monkeypatch.setenv('BUCKET_CANONICAL_AUDIO', 'canonical')
     monkeypatch.setattr(storage_mod, 'get_canonical_audio_bucket', lambda: SimpleNamespace(name='canonical'))
     packs = []

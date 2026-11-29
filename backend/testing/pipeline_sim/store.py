@@ -484,7 +484,8 @@ class SimStore:
         )
         return deepcopy(self.rows[('jobs', matches[0])]) if len(matches) == 1 else None
 
-    def projection_pending(self, limit: int = 100) -> list[str]:
+    def projection_pending(self, limit: int = 100, *, snapshots: dict | None = None) -> list[str]:
+        # Matches the Firestore surface; simulator rows carry no snapshots.
         return self.projection_page(limit)[0]
 
     def projection_finish_backfill_complete(self) -> bool:
@@ -515,6 +516,7 @@ class SimStore:
         due_before: float | None = None,
         exclude_async: bool = False,
         followup_due_before: float | None = None,
+        snapshots: dict | None = None,
     ) -> tuple[list[str], Any]:
         page = self._projection_page(
             limit,
@@ -568,6 +570,7 @@ class SimStore:
         return ids, cursor
 
     def projection_page_with_outbox(self, **scope):
+        scope.pop('snapshots', None)
         return self._projection_page(include_outbox=True, **scope)
 
     def projection_outbox_page(self, now: float, limit: int) -> list[outbox.DueObligation]:

@@ -18,7 +18,7 @@ def _delete_with_tasks(monkeypatch, tasks, vector_batch_fn=None, source_lookup=N
     monkeypatch.setattr(
         conversations_router.conversations_db, 'get_conversation_raw_snapshot', source_lookup or (lambda *a, **kw: {})
     )
-    monkeypatch.setattr(conversations_router.conversation_tombstones, 'record_deletion', lambda *a: None)
+    monkeypatch.setattr(conversations_router.conversation_tombstones, 'record_deletion', lambda *a, **kw: None)
     # #25610's already-deleted short-circuit reads the tombstone first; this row was never deleted.
     monkeypatch.setattr(conversations_router.conversation_tombstones, 'is_deleted', lambda *a, **kw: False)
     monkeypatch.setattr(conversations_router, 'delete_owner_prompt_embedding_cache', lambda *a: None)
@@ -115,8 +115,8 @@ def test_donor_inventory_read_with_or_without_canonical_bucket(monkeypatch, conf
     reads = []
 
     def lookup(uid, cid, **kwargs):
-        reads.append((uid, cid))
+        reads.append((uid, cid, kwargs.get('field_paths')))
         return {'sync_merged_from': ['donor']}
 
     _delete_with_tasks(monkeypatch, [], source_lookup=lookup)
-    assert reads == [(UID, 'conv-1')]
+    assert reads == [(UID, 'conv-1', ['id']), (UID, 'conv-1', ['sync_merged_from', 'sync_content_revision'])]

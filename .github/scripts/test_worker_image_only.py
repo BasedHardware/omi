@@ -1071,8 +1071,15 @@ class WorkflowTests(unittest.TestCase):
     def test_default_helm_path_and_success_only_writer_keep_existing_controls(self):
         helm = self.step("Deploy Diarizer to GKE cluster using Helm")
         writer = self.step("Deploy worker image preserving live runtime")
-        self.assertEqual(helm["if"], "inputs.preserve_live_worker != true && inputs.worker_dry_run != true")
-        self.assertEqual(writer["if"], "inputs.preserve_live_worker == true && inputs.worker_dry_run != true")
+        self.assertEqual(
+            helm["if"],
+            "inputs.mode != 'publish-only' && inputs.mode != 'worker-depth-only' && "
+            "inputs.preserve_live_worker != true && inputs.worker_dry_run != true",
+        )
+        self.assertEqual(
+            writer["if"],
+            "inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && inputs.worker_dry_run != true",
+        )
         self.assertIn('helm -n "$DEPLOY_NAMESPACE" upgrade --install', helm["run"])
         self.assertIn("environment", self.workflow["jobs"]["deploy"])
         self.assertFalse(self.workflow["concurrency"]["cancel-in-progress"])
@@ -1129,6 +1136,7 @@ class WorkflowTests(unittest.TestCase):
                         "DEPLOY_ENVIRONMENT": "prod",
                         "DEPLOY_REF": ref,
                         "PRESERVE_LIVE": "true",
+                        "MODE": "standard",
                         "GITHUB_OUTPUT": str(root / "output"),
                         "WRITE_MARKER": str(marker),
                     },
@@ -1154,7 +1162,7 @@ class WorkflowTests(unittest.TestCase):
             result = subprocess.run(
                 ["bash", "-e", "-c", script + '\nprintf writer > "$WRITE_MARKER"\n'],
                 env={"PATH": str(root) + os.pathsep + os.defpath, "DEPLOY_ENVIRONMENT": "prod", "DEPLOY_REF": "b" * 40,
-                     "PRESERVE_LIVE": "true", "GITHUB_OUTPUT": str(root / "output"), "WRITE_MARKER": str(marker)},
+                     "PRESERVE_LIVE": "true", "MODE": "standard", "GITHUB_OUTPUT": str(root / "output"), "WRITE_MARKER": str(marker)},
                 capture_output=True,
             )
             self.assertNotEqual(result.returncode, 0)
@@ -1319,13 +1327,13 @@ class WorkflowTests(unittest.TestCase):
     # sha256 of its exact script. A new or moved step, or any edit to one of these scripts, fails here until it
     # is reviewed for writes (fail closed), whatever it calls.
     DRY_RUN_REACHABLE_RUN_STEPS = {
-        ("deploy", 0, "Validate Environment Input"): "acfe38168b5679eccd7f1529ea4a79de772ede5a255ae5eabaf22c9ab1b8bd6a",
+        ("deploy", 0, "Validate Environment Input"): "52270838f6b8d95916b24cea9e4f56f2b3568abd31ea595da4602f7f742aa838",
         ("deploy", 1, "Delete huge unnecessary tools folder"): "5a5faacb04df5aab268eb9209ca091013f37c875222610c5a0ddd92bbd270e8a",
-        ("deploy", 3, "Select merged production source and image tag"): "22f8a15c2be33be8006fc5a2a8d85f4365193ad0d5f53bcd858cb7567dae70a5",
+        ("deploy", 3, "Select merged production source and image tag"): "1709ee2f2b5b7c1ab9f196388895376722cdb85e24eaab03e5aa538751fd26bc",
         ("deploy", 7, "Resolve deployment target"): "70e03ebe8dfbbf768522c6bc295b2c93c160c8e9346d29e3946a3afe55df14b5",
-        ("deploy", 11, None): "b887a196f21fac03886c7dfbfae52c6b842028be839d6f96d5f07d74ba87c79c",  # gcloud auth configure-docker
-        ("deploy", 13, "Verify promoted worker digest"): "cdc8a53e12e5dc8956abc88a2c11185c6a908728d7bb8a8965d018a6d3d536d1",
-        ("deploy", 16, "Dry-run worker image preserving live runtime"): "344ade981770f2dbfb00d02bca7c30a8cf24000b144de5410256f0ac44f5a40e",
+        ("deploy", 11, None): "37e80faecb6c46539e3d79a02169716302de6d9ec0e83e2b7ad178fbf2a580ad",  # gcloud auth configure-docker
+        ("deploy", 13, "Verify promoted worker digest"): "9080586f173024cb3c3fd20295f495db90547de05fb4c7b42c43964241b16970",
+        ("deploy", 18, "Dry-run worker image preserving live runtime"): "acd9ee9cabcdf823a376156bc96452bf17c1b7b5c19ffa080e65f1ecc45adaf6",
     }
 
     @staticmethod
@@ -1362,14 +1370,14 @@ class WorkflowTests(unittest.TestCase):
     DRY_RUN_REACHABLE_USES_STEPS = {
         ("deploy", 2, "actions/checkout@v7"): "4fb614bb7e46760136a1991dd31d5e0934afebee07489e943bb30fa4bb1a189f",
         ("deploy", 4, "actions/checkout@v7"): "283f9e569234e2552922cc61ee534f04186e382ef036b83d200b7cd66723c841",
-        ("deploy", 5, "actions/checkout@v7"): "2ca758dd5cfcfcf1b84411b8cc51d64b964159ef2cb7ad2d53888b9b96121769",
+        ("deploy", 5, "actions/checkout@v7"): "8c9eab6928e5655a728362466db709d227f3660e503754eb317b62c158fc065a",
         ("deploy", 6, "./.github/firestore-workflow/.github/actions/firestore-readiness"): "0d1f2c04c68ed64fe3aa9f9ad52cdf069fcb263c393cfe52480db951d2a1a6a0",
         ("deploy", 8, "google-github-actions/auth@v3"): "3286efbdc0d1bd5adf1bf9c3afe2c88d539cd036e9aa5a42b0edb88fd9a62f40",
         ("deploy", 9, "google-github-actions/auth@v3"): "6fc980f3f5bfc28ac2316bf7d0b0a8d3742dcb06f095984d3b19f5db6849f6b4",
         ("deploy", 10, "google-github-actions/setup-gcloud@v3"): "81788bbf5c63a19208a6c40180026073562ec37f254843f07dfeae9348f616c9",
-        ("deploy", 14, "google-github-actions/get-gke-credentials@v3"): "45f3c39c6de870255d441dea6ea993c5cceb60a5c0b034d9d3563ec03f331090",
-        ("deploy", 20, "BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc"): "4cd14521853a508ad41a70b493185a7088ac3d4ecb72865472d638d12ede1a3c",
-        ("deploy", 21, "BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc"): "5ccc2df60e2e5e011fbd5aa099e2cf1ece1803a96706acce85599e596c935609",
+        ("deploy", 14, "google-github-actions/get-gke-credentials@v3"): "8a9d8e3f7f225df5a89848df7a79275196ee00d189e97b336b808e67fc9968d1",
+        ("deploy", 22, "BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc"): "6ad868589ab4df049e83f149e45b7a2bfb9b114911568989ca68d1270c408235",
+        ("deploy", 23, "BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc"): "557bd9e5b5d2c46f0927cfb5816f1ee248eb24983b6607935a6d976d5072923e",
     }
 
     @staticmethod
@@ -1458,7 +1466,10 @@ class WorkflowTests(unittest.TestCase):
 
     def test_dry_run_step_sets_mode_env_and_calls_only_the_dry_run_command(self):
         step = self.step("Dry-run worker image preserving live runtime")
-        self.assertEqual(step["if"], "inputs.preserve_live_worker == true && inputs.worker_dry_run == true")
+        self.assertEqual(
+            step["if"],
+            "inputs.mode != 'publish-only' && inputs.preserve_live_worker == true && inputs.worker_dry_run == true",
+        )
         self.assertEqual(step["env"], {
             "LIVE_BASELINE": "${{ inputs.worker_live_baseline }}",
             "ROLLBACK_RECEIPT": "${{ inputs.worker_rollback_receipt }}",
@@ -1473,7 +1484,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertLess(names.index(gate), names.index(step["name"]))
         self.assertNotIn("continue-on-error", step)
 
-    INPUTS_DIGEST = "dadaf25a68f829315917b6df7ce00546bbd752e7900df5aced1ea20c5b99e701"
+    INPUTS_DIGEST = "f4ae4f27c67bcaf440dac1d518c3e9942cfdd05f5f7c177a532b676b850e054a"
 
     def test_registry_read_reachable_in_dry_run_is_time_bounded(self):
         # The mode holds prod-train; a hung registry read must not hold it for the whole job cap.
@@ -1484,7 +1495,8 @@ class WorkflowTests(unittest.TestCase):
         inputs = self.workflow[True]["workflow_dispatch"]["inputs"] if True in self.workflow else self.workflow["on"]["workflow_dispatch"]["inputs"]
         self.assertEqual(inputs["worker_dry_run"]["type"], "boolean")
         self.assertFalse(inputs["worker_dry_run"]["default"])
-        self.assertLessEqual(len(inputs), 10)  # GitHub's workflow_dispatch input limit
+        # https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onworkflow_dispatchinputs
+        self.assertLessEqual(len(inputs), 25)  # GitHub.com workflow_dispatch input limit
         # Every input's declaration (type, default, required, options) is reviewed with this mode.
         self.assertEqual(hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest(), self.INPUTS_DIGEST)
         step = self.step("Validate Environment Input")

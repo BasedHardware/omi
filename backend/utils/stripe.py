@@ -311,16 +311,19 @@ def create_subscription_checkout_session(
         return None
 
 
-def cancel_subscription(subscription_id: str):
-    """Cancel a Stripe subscription at the end of the current period."""
+def cancel_subscription(subscription_id: str) -> stripe.Subscription | None:
+    """Schedule cancellation, returning None if Stripe reports it already canceled."""
     try:
         return stripe.Subscription.modify(
             subscription_id,
             cancel_at_period_end=True,
         )
-    except Exception as e:
-        logger.error(f"Error canceling subscription: {e}")
-        return None
+    except stripe.InvalidRequestError as error:
+        if (error.user_message or '').rstrip('.') == (
+            'A canceled subscription can only update its cancellation_details and metadata'
+        ):
+            return None
+        raise
 
 
 # Stripe statuses in which a subscription can no longer bill the customer. Stripe rejects
@@ -333,8 +336,7 @@ TERMINAL_SUBSCRIPTION_STATUSES = frozenset({'canceled', 'incomplete_expired'})
 def cancel_subscription_for_account_deletion(subscription_id: str) -> None:
     """Cancel now for erasure; absent/terminal subscriptions already satisfy it.
 
-    Unlike period-end cancellation, transport/rate-limit/server errors propagate
-    so the deletion task can retry without mistaking an outage for success.
+    Transport/rate-limit/server errors propagate so the deletion task can retry.
     """
     try:
         subscription = stripe.Subscription.retrieve(subscription_id)

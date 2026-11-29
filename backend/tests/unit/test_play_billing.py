@@ -83,6 +83,7 @@ class FakeStore:
     PENDING_FIELD = play_db.PENDING_FIELD
     CUSTOMER_FIELD = play_db.CUSTOMER_FIELD
     DELETION_CONFIRMED_FIELD = play_db.DELETION_CONFIRMED_FIELD
+    BOUND_FIELD = play_db.BOUND_FIELD
 
     @property
     def pointers(self):
@@ -107,6 +108,19 @@ class FakeStore:
 
     def purchase_keys_for_uid(self, uid):
         return [key for key, doc in self.docs.items() if doc.get('uid') == uid]
+
+    def compare_and_set(self, key, field, value, can_replace):
+        # Sequential only; the real helper's atomicity is tested against interleaved callers.
+        if key not in self.docs or not can_replace(self.docs[key].get(field)):
+            return False
+        self.docs[key][field] = value
+        return True
+
+    def mark_once(self, key, field, value):
+        return self.compare_and_set(key, field, value, lambda current: not current)
+
+    def mark_play_history(self, uid):
+        self.set_user_fields(uid, {self.BOUND_FIELD: True})
 
     def due_for_reconcile(self, now, limit):
         rows = [dict(v, _key=k) for k, v in self.docs.items() if v.get('next_check_at') and v['next_check_at'] <= now]
@@ -177,11 +191,14 @@ def env(monkeypatch):
         )
     monkeypatch.setattr(play_billing, 'clear_fair_use_on_upgrade', lambda uid: effects.append('fair_use'))
     stripe_subs = []
-    monkeypatch.setattr(
-        play_billing.stripe.Subscription,
-        'list',
-        lambda **_: SimpleNamespace(data=[SimpleNamespace(to_dict=lambda s=s: s) for s in stripe_subs]),
-    )
+
+    def stripe_list(limit=10, status=None, **_):
+        # Like Stripe: one page in ``data``, every page through auto_paging_iter, default list hides ended ones.
+        shown = [s for s in stripe_subs if status == 'all' or s.get('status') not in ('canceled', 'incomplete_expired')]
+        wrapped = [SimpleNamespace(to_dict=lambda s=s: s) for s in shown]
+        return SimpleNamespace(data=wrapped[:limit], auto_paging_iter=lambda: iter(wrapped))
+
+    monkeypatch.setattr(play_billing.stripe.Subscription, 'list', stripe_list)
     for name in list(os.environ):
         if name.startswith('PLAY_') or name in (config.ANDROID_BILLING_ENV, config.MIN_BUILD_ENV):
             monkeypatch.delenv(name)
@@ -209,6 +226,8 @@ def test_active_purchase_acknowledges_binds_and_grants_omi_pro(env):
     assert (row.plan, row.status, row.provider) == (PlanType.unlimited_v2, SubscriptionStatus.active, 'play')
     assert row.current_period_end == NOW + 30 * DAY and row.cancel_at_period_end is False
     assert row.stripe_subscription_id is None
+    # The configured trial offer is an active entitlement, not proof of a first charge.
+    assert env.users.writes[-1][1]['_first_week_payment_status'] == 'trialing'
     # Same side effects as a Stripe Omi Pro upgrade.
     assert env.effects == [
         'credits',
@@ -221,6 +240,37 @@ def test_active_purchase_acknowledges_binds_and_grants_omi_pro(env):
     assert doc['uid'] == UID and doc['base_plan_id'] == 'monthly' and doc['auto_renewing'] is True
     assert doc['obfuscated_account_id'] == play_billing.obfuscated_account_id(UID)
     assert env.store.pointers[UID] == play_db.token_key(TOKEN)
+
+
+def test_confirmed_nontrial_play_purchase_passes_paid_start_context(env):
+    env.publisher.resources[TOKEN] = resource()
+    env.publisher.resources[TOKEN]['lineItems'][0]['offerDetails']['offerId'] = 'standard-offer'
+
+    _verify()
+
+    written = env.users.writes[-1][1]
+    assert written['_first_week_payment_status'] == 'active'
+    assert written['_first_week_paid_since'] == NOW - DAY
+
+
+def test_play_trial_conversion_requires_a_successful_paid_phase(env):
+    trial_resource = resource(expiry=NOW + 7 * DAY)
+    trial_resource['lineItems'][0]['offerPhase'] = {'freeTrial': {}}
+    trial = play_billing.read_state(trial_resource)
+    play_billing._grant(UID, trial, play_db.token_key(TOKEN))
+    assert env.users.writes[-1][1]['_first_week_payment_status'] == 'trialing'
+
+    converted_resource = resource(expiry=NOW + 37 * DAY)
+    converted_resource['lineItems'][0]['offerPhase'] = {'basePrice': {}}
+    converted_resource['lineItems'][0]['latestSuccessfulOrderId'] = 'GPA.1234-5678-9012-34567'
+    converted = play_billing.read_state(converted_resource)
+    play_billing._grant(UID, converted, play_db.token_key(TOKEN))
+    written = env.users.writes[-1][1]
+    assert written['_first_week_payment_status'] == 'active'
+    # With no paid phase/order, the still-trialing marker is not cleared into a false payment.
+    converted_resource['lineItems'][0]['latestSuccessfulOrderId'] = None
+    unconfirmed = play_billing._first_week_payment_context(play_billing.read_state(converted_resource))
+    assert unconfirmed == {}
 
 
 def test_token_replay_by_the_same_user_is_idempotent(env):
@@ -642,7 +692,9 @@ def test_switch_off_subscription_route_is_byte_identical(monkeypatch, env, warm_
     assert _byok_subscription_json(monkeypatch, 'ios', '9999') == baseline
     on = json.loads(_byok_subscription_json(monkeypatch, 'android', '1700'))
     assert on['play_billing']['product_id'] == 'omi_pro'
-    assert {k: v for k, v in on.items() if k != 'play_billing'} == json.loads(baseline)
+    # A Play build can always redeem a prepaid code (test_play_prepaid_code_entry.py).
+    assert on['prepaid_code_redeem'] is True
+    assert {k: v for k, v in on.items() if k not in ('play_billing', 'prepaid_code_redeem')} == json.loads(baseline)
 
 
 @pytest.fixture(scope='module')
