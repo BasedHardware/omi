@@ -128,7 +128,9 @@ class AuthService {
         _prepareSiriSignOut = SiriIntegration.current.prepareForSignOut,
         _siriPreparationTimeout = const Duration(seconds: 2),
         _firebaseAuthOverride = null,
-        _authorizeProviderLinkOverride = null;
+        _authorizeProviderLinkOverride = null,
+        _localDevProfileBuild = kLocalDevProfileBuild,
+        _localDevRecoveryOverride = null;
 
   @visibleForTesting
   AuthService.forTesting({
@@ -141,6 +143,8 @@ class AuthService {
     Duration siriPreparationTimeout = const Duration(seconds: 2),
     FirebaseAuth? firebaseAuth,
     Future<AuthCredential> Function(String provider)? authorizeProviderLink,
+    bool localDevProfileBuild = false,
+    Future<void> Function()? localDevRecovery,
   })  : _tokenGateway = tokenGateway,
         _refreshAttemptTimeout = refreshAttemptTimeout ?? _defaultRefreshAttemptTimeout,
         _refreshDelay = refreshDelay ?? _defaultRefreshDelay,
@@ -149,7 +153,9 @@ class AuthService {
         _prepareSiriSignOut = prepareSiriSignOut ?? (() async {}),
         _siriPreparationTimeout = siriPreparationTimeout,
         _firebaseAuthOverride = firebaseAuth,
-        _authorizeProviderLinkOverride = authorizeProviderLink;
+        _authorizeProviderLinkOverride = authorizeProviderLink,
+        _localDevProfileBuild = localDevProfileBuild,
+        _localDevRecoveryOverride = localDevRecovery;
 
   /// Replaces the production Firebase token gateway on the **singleton** for
   /// the local hermetic journey lane (SCA-488).
@@ -201,6 +207,12 @@ class AuthService {
   final Duration _siriPreparationTimeout;
   final FirebaseAuth? _firebaseAuthOverride;
   final Future<AuthCredential> Function(String provider)? _authorizeProviderLinkOverride;
+
+  /// A `--dart-define=OMI_APP_PROFILE=local_dev` build ([kLocalDevProfileBuild]).
+  final bool _localDevProfileBuild;
+
+  /// Test stand-in for the session re-mint in [_scheduleLocalDevRecovery].
+  final Future<void> Function()? _localDevRecoveryOverride;
   FirebaseAuth get _firebaseAuth => _firebaseAuthOverride ?? FirebaseAuth.instance;
 
   Future<void> _prepareSiriBestEffort() async {
@@ -470,8 +482,17 @@ class AuthService {
     unawaited(
       Future<void>.delayed(Duration.zero, () async {
         try {
+          final override = _localDevRecoveryOverride;
+          if (override != null) {
+            await override();
+            return;
+          }
           Logger.debug('local-dev: refresh failed, re-minting a session out of band');
-          final credential = await signInWithLocalDevToken();
+          // Re-mint the principal that is signed in, so recovery never switches accounts (for
+          // example away from a physical-qualification fixture uid).
+          final uid = _tokenGateway.currentUser?.uid;
+          if (uid == null || uid.isEmpty) return;
+          final credential = await signInWithLocalDevToken(uid: uid);
           final user = credential?.user;
           if (user == null) return;
           // Unforced: sign-in just populated a fresh token, so read the cached one
@@ -544,6 +565,11 @@ class AuthService {
     }
     if (lastRetryableFailure is AuthTokenTransientFailure) {
       _recordRefreshFailure(failureClass: lastRetryableFailure.failureClass, code: lastRetryableFailure.code);
+      // local_dev build only: authenticated requests refresh through here, not through
+      // [getIdToken], so without this the only re-mint attempt is the one startup makes. If that
+      // one ran while iOS was still blocking the local network, every later request (and every
+      // Try Again) kept failing on the same dead refresh.
+      if (_localDevProfileBuild) _scheduleLocalDevRecovery();
     } else if (lastRetryableFailure is AuthTokenMissingToken) {
       _recordRefreshFailure(failureClass: 'missing_token');
     }
