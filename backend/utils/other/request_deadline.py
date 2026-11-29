@@ -17,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import time
-from concurrent.futures import TimeoutError as FuturesTimeoutError
+from concurrent.futures import Future, TimeoutError as FuturesTimeoutError
 from typing import Any, AsyncIterator, Callable, Coroutine, TypeVar
 
 # The client's own HTTP pool gives up at 30 s per attempt; answering a retryable
@@ -75,6 +75,24 @@ def request_deadline_exceeded() -> bool:
 def require_request_budget() -> None:
     if request_deadline_exceeded():
         raise RequestDeadlineExceeded('request budget spent before the next step')
+
+
+def future_result_within_request_deadline(future: Future[T]) -> T:
+    """Wait for a worker only while the current request budget remains."""
+    remaining = request_deadline_remaining_seconds()
+    if remaining is None:
+        return future.result()
+    if remaining <= 0.0:
+        raise RequestDeadlineExceeded('request budget spent while waiting for a worker')
+
+    try:
+        return future.result(timeout=remaining)
+    except FuturesTimeoutError as error:
+        # A worker can itself raise TimeoutError. If it completed at the same
+        # instant the wait expired, preserve that result or exception.
+        if future.done():
+            return future.result()
+        raise RequestDeadlineExceeded('request budget spent while waiting for a worker') from error
 
 
 async def await_within_request_deadline(awaitable_factory: Callable[[], Coroutine[Any, Any, T]]) -> T:

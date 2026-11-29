@@ -778,6 +778,12 @@ def get_app_result(
         # retaining one client per remaining-time float in the process cache.
         return math.ceil(capped_deadline_seconds(CONVERSATION_STRUCTURE_TIMEOUT_SECONDS))
 
+    def app_result_max_retries() -> int | None:
+        # Each SDK retry gets a fresh request_timeout. Under an absolute request
+        # deadline that can spend the same remaining budget twice (notably on
+        # direct BYOK routes), so keep this call to one provider attempt.
+        return 0 if request_deadline_absolute() is not None else None
+
     # Both branches run a user-authored prompt over a whole conversation while the user waits, so
     # they need the foreground deadline get_llm gives the conv_app_result feature (see model_config);
     # on the background one they returned `openai.APITimeoutError` and the reprocess lost its summary.
@@ -795,6 +801,7 @@ Task: {app.memory_prompt}'''
             # Bound the app call by the caller's request budget so a slow template cannot
             # push the answer past the client's own deadline.
             request_timeout=app_result_request_timeout(),
+            max_retries=app_result_max_retries(),
         )
         response = model.invoke(
             [
@@ -830,6 +837,7 @@ Task: {app.memory_prompt}'''
         prompt_cache_options=cache_options,
         # Same request-budget cap as the explicit-prefix branch above.
         request_timeout=app_result_request_timeout(),
+        max_retries=app_result_max_retries(),
     )
     response = app_result_llm.invoke(marked_messages or prompt)
     content = strip_speaker_placeholders(_content_str(response).replace('```json', '').replace('```', ''))
