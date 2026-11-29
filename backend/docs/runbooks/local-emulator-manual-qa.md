@@ -4,7 +4,7 @@
 
 ```bash
 cp backend/.env.local-dev.template backend/.env.local-dev  # once
-# set OPENAI_API_KEY, DEEPGRAM_API_KEY, GEMINI_API_KEY, ANTHROPIC_API_KEY
+# set OPENAI_API_KEY (GEMINI_API_KEY / ANTHROPIC_API_KEY optional; see "Real AI with only an OpenAI key")
 make dev-desktop
 ```
 
@@ -159,6 +159,38 @@ buyer). `make dev-status` prints the `billing:` line.
   Stripe here too. To see first run again after a purchase, use another seeded user, or `make dev-reset`.
 - `OMI_LOCAL_STRIPE=off` turns it off (no Stripe, and the paywall shows "Unable to load plans"). Real StoreKit,
   Play Billing or Stripe test mode need accounts and keys the harness never holds.
+
+### Real AI with only an OpenAI key
+
+Real mode needs one model key. Every LLM call a phone session makes resolves to OpenAI: titles, overviews and
+action items (`conversation_v3_*`, `conv_*`), memories (`memories`, `memory_*`), goals, onboarding, and the
+voice question and chat agent (`chat_agent`) all route through the local `llm-gateway` (`OMI_LLM_GATEWAY_FEATURE_MODE=gateway`)
+to OpenAI's Luna/nano models (`backend/llm_gateway/config/generated_route_overrides.yaml`). Speech stays on local
+Parakeet.
+
+```bash
+cp backend/.env.local-dev.template backend/.env.local-dev  # once; set OPENAI_API_KEY in an editor
+export PROVIDER_MODE=real OMI_LOCAL_STT=parakeet
+make dev-check                                  # passes with OPENAI_API_KEY alone
+make dev-up
+say -o /tmp/plan.wav --data-format=LEI16@16000 "Quick launch check. The beta goes to 200 testers next Tuesday; Maria sends the onboarding email draft by Friday."
+make dev-listen-probe ARGS="--finish end --wav /tmp/plan.wav"   # completed, model-written title and overview
+```
+
+Use a recording with something to remember. A real model discards the default 5 s fixture (one fiction sentence),
+as production's discard step would: the probe then fails at once with `"discarded": true` and says so. The offline
+fake never discards. `llm-gateway.log` has one `llm_gateway_terminal` line per model call, naming the lane, provider
+and model. On a phone, the single press's voice question (`POST /v2/voice-messages`) is transcribed by local
+Parakeet and answered by the `chat-agent` lane.
+
+`make dev-check` refuses real mode without a live speech source: either `OMI_LOCAL_STT=parakeet` or a
+`SONIOX_API_KEY` (the backend will not start with Soniox in its chain and no key). Deepgram is retired and is
+not read from `.env.local-dev`. Without the optional keys `make dev-check` warns, and these stay off:
+
+| Missing | Stays off |
+|---------|-----------|
+| `GEMINI_API_KEY` | Spoken answers (`POST /v2/tts/synthesize`, Gemini TTS); macOS Gemini proxy, realtime voice and screen-activity search |
+| `ANTHROPIC_API_KEY` | macOS desktop chat requests naming a Claude model outside the managed lanes (direct Anthropic path of `POST /v2/chat/completions`) |
 
 ---
 

@@ -58,7 +58,7 @@ PORT_OVERRIDE_ENVS = {
 PROVIDER_MODES = providers.PROVIDER_MODES
 CORE_PROVIDER_ENV = (
     "OPENAI_API_KEY",
-    "DEEPGRAM_API_KEY",
+    # Optional: features that stay off without them are named in providers.py.
     "GEMINI_API_KEY",
     "ANTHROPIC_API_KEY",
     # Production's speech-to-text vendors and second LLM route (prod-parity profile).

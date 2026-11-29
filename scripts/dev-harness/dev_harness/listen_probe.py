@@ -154,12 +154,28 @@ def finished(row: Any) -> bool:
     return bool(str(structured.get("title") or "").strip() and str(structured.get("overview") or "").strip())
 
 
+def discarded(row: Any) -> bool:
+    """Completed without a summary because the discard step judged the recording not worth keeping.
+
+    The offline fake never discards. A real model (``PROVIDER_MODE=real``) can, as production does
+    for a short or contentless recording such as the default 5 s fixture.
+    """
+    return isinstance(row, Mapping) and row.get("status") == "completed" and bool(row.get("discarded"))
+
+
+DISCARDED_REASON = (
+    "the model discarded the recording as not worth a summary (production's discard step); "
+    "pass --wav with a longer recording that has something to remember"
+)
+
+
 def describe(row: Any) -> dict[str, Any]:
     row = row if isinstance(row, Mapping) else {}
     structured = row.get("structured") or {}
     return {
         "id": row.get("id"),
         "status": row.get("status"),
+        "discarded": bool(row.get("discarded")),
         "title": structured.get("title"),
         "overview": structured.get("overview"),
         "segments": len(row.get("transcript_segments") or []),
@@ -375,13 +391,20 @@ def finish_conversation(
     if not conversation_id:
         return {**result, "finished": False, "reason": "no conversation holds the recorded words"}
     started = time.monotonic()
-    row = poll(lambda: api(backend_url, uid, f"/v1/conversations/{conversation_id}")[1], finished, wait_s)
-    return {
+    row = poll(
+        lambda: api(backend_url, uid, f"/v1/conversations/{conversation_id}")[1],
+        lambda value: finished(value) or discarded(value),
+        wait_s,
+    )
+    result = {
         **result,
         "finished": finished(row),
         "conversation": describe(row),
         "finished_after_s": round(time.monotonic() - started, 1),
     }
+    if discarded(row):
+        result["reason"] = DISCARDED_REASON
+    return result
 
 
 if __name__ == "__main__":
