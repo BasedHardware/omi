@@ -5,9 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/http/api/audio.dart';
 import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart' show BleAudioCodec;
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
@@ -26,6 +28,22 @@ final _start = DateTime.utc(2026, 11, 28, 9);
 class _FakePlayer {
   int loads = 0;
   bool canLoad = true;
+  final speeds = <double>[];
+  MockStreamHandlerEventSink? events;
+  MockStreamHandlerEventSink? data;
+
+  void _emitReady() {
+    data?.success({'playing': false, 'speed': 1.0});
+    events?.success({
+      'processingState': 3,
+      'updateTime': DateTime.now().millisecondsSinceEpoch,
+      'updatePosition': 0,
+      'bufferedPosition': 0,
+      'duration': 60000000,
+      'icyMetadata': null,
+      'currentIndex': null,
+    });
+  }
 
   void install(WidgetTester tester) {
     final messenger = tester.binding.defaultBinaryMessenger;
@@ -36,14 +54,26 @@ class _FakePlayer {
         if (call.method == 'load') {
           loads++;
           if (!canLoad) throw PlatformException(code: '-11800', message: 'The operation could not be completed');
+          _emitReady();
           return <String, dynamic>{'duration': 60000000};
+        }
+        if (call.method == 'setSpeed') {
+          speeds.add((call.arguments as Map)['speed'] as double);
         }
         return <String, dynamic>{};
       });
       for (final stream in ['events', 'data']) {
         messenger.setMockStreamHandler(
           EventChannel('com.ryanheise.just_audio.$stream.$id'),
-          MockStreamHandler.inline(onListen: (_, __) {}),
+          MockStreamHandler.inline(
+            onListen: (_, sink) {
+              if (stream == 'events') {
+                events = sink;
+              } else {
+                data = sink;
+              }
+            },
+          ),
         );
       }
       return null;
@@ -165,6 +195,28 @@ void main() {
     expect(find.text('Audio Unavailable'), findsNothing);
     expect(find.text("Couldn't Load Audio"), findsNothing);
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await settle(tester);
+  });
+
+  testWidgets('local playback applies the remembered speed to its player', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    SharedPreferencesUtil().playbackSpeed = 2.0;
+    expect(SharedPreferencesUtil().playbackSpeed, 2.0);
+    final player = _FakePlayer()..install(tester);
+    await pumpBar(
+      tester,
+      serverAudio: false,
+      local: _full(),
+      fetch: (_) async => ApiSuccess(AudioUrlsResponse(files: [])),
+    );
+
+    await tapInRealZone(tester, find.bySemanticsLabel('Play'));
+    await settle(tester);
+
+    expect(player.loads, 1, reason: 'the phone audio should load on the local path');
+    expect(player.speeds, contains(2.0));
     await tester.pumpWidget(const SizedBox.shrink());
     await settle(tester);
   });

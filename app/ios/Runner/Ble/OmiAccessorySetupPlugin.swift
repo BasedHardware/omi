@@ -252,15 +252,6 @@ private final class OmiAccessorySessionCore {
         let saved = OmiAccessoryMigrationStore.savedPeripherals()
         let known = OmiAccessoryMigrationStore.known
         let candidates = saved.filter { !known.contains($0.id) }
-        session.activate(on: DispatchQueue.main) { [weak self] event in
-            self?.handle(event)
-        }
-        guard !candidates.isEmpty else {
-            // Nothing to migrate: the session is active (activation is requested before the central
-            // exists), so the central keeps its launch-time creation for state restoration.
-            owner?.allowCentral(reason: "nothing_to_migrate")
-            return
-        }
         pendingMigration = candidates
         let timeout = DispatchWorkItem { [weak self] in
             guard let self, !self.active else { return }
@@ -269,6 +260,9 @@ private final class OmiAccessorySessionCore {
         }
         activationTimeout = timeout
         DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: timeout)
+        session.activate(on: DispatchQueue.main) { [weak self] event in
+            self?.handle(event)
+        }
     }
 
     // MARK: Events

@@ -435,6 +435,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   final bool Function()? _playbackCopyEnabledOverride;
   final bool Function()? _retentionV2OffOverride;
   final Future<String?> Function(String? filePath)? _playbackCopyPathOverride;
+  final Future<void> Function(String path, List<int> bytes)? _playbackCopyWriteOverride;
 
   /// Pendant playback copies (`pendant_playback_copy.dart`): one write queue, the open file's row.
   Future<void> _playbackCopyQueue = Future.value();
@@ -570,6 +571,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     bool Function()? playbackCopyEnabled,
     bool Function()? retentionV2Off,
     Future<String?> Function(String? filePath)? playbackCopyPath,
+    Future<void> Function(String path, List<int> bytes)? playbackCopyWrite,
     Future<void> Function(Duration duration)? sleep,
     PendantRingCustody? custody,
     Future<DeviceConnection?> Function(String deviceId)? connectionResolver,
@@ -599,6 +601,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         _playbackCopyEnabledOverride = playbackCopyEnabled,
         _retentionV2OffOverride = retentionV2Off,
         _playbackCopyPathOverride = playbackCopyPath,
+        _playbackCopyWriteOverride = playbackCopyWrite,
         _sleepOverride = sleep,
         _custody = custody ?? PendantRingCustody.shared,
         _connectionResolver = connectionResolver;

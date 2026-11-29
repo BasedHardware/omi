@@ -967,6 +967,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     }
     final mapper = AudioTimelineMapper(local.spans);
     _audioPlayer = player;
+    if (_speed != 1.0) unawaited(_applyRememberedSpeed(player));
     _localCache = cache;
     _leasedWalIds = [for (final part in parts) part.wal.id];
     LocalPlayback.lease(_leasedWalIds);

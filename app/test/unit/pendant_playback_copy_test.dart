@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -28,6 +29,8 @@ class _Listener implements IWalSyncListener {
 void main() {
   late Directory cache;
   late LocalWalSyncImpl sync;
+  Completer<File>? playbackCopyWriteStarted;
+  Completer<void>? releasePlaybackCopyWrite;
   var enabled = true;
   var failWrites = false;
 
@@ -44,6 +47,8 @@ void main() {
     addTearDown(() => cache.delete(recursive: true));
     enabled = true;
     failWrites = false;
+    playbackCopyWriteStarted = null;
+    releasePlaybackCopyWrite = null;
     sync = LocalWalSyncImpl(
       _Listener(),
       freeDiskBytes: () async => 50 * 1024 * 1024 * 1024,
@@ -51,6 +56,14 @@ void main() {
       playbackCopyPath: (filePath) async {
         if (failWrites) throw const FileSystemException('disk full');
         return '${cache.path}/${filePath!.split('/').last}';
+      },
+      playbackCopyWrite: (path, bytes) async {
+        final started = playbackCopyWriteStarted;
+        if (started != null && !started.isCompleted) {
+          started.complete(File(path));
+          await releasePlaybackCopyWrite!.future;
+        }
+        await File(path).writeAsBytes(bytes, mode: FileMode.append);
       },
     );
     await sync.onAudioCodecChanged(BleAudioCodec.opus);
@@ -145,6 +158,23 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
     expect(await file.exists(), isFalse);
+  });
+
+  test('sign-out during a new copy write deletes its unindexed file', () async {
+    final started = playbackCopyWriteStarted = Completer<File>();
+    final release = releasePlaybackCopyWrite = Completer<void>();
+    capture(200);
+    await sync.finalizeCurrentSession();
+    final file = await started.future;
+    expect(copies(), isEmpty, reason: 'the row is not indexed until the write completes');
+
+    sync.clearUserData();
+    release.complete();
+    await sync.playbackCopyIdle;
+
+    expect(await file.exists(), isFalse, reason: 'sign-out must remove bytes from a stale write');
+    expect(copies(), isEmpty);
+    expect(sync.testRetiredWals.where((wal) => wal.playbackCopy), isEmpty);
   });
 
   test('retention deletes playback copies before any confirmed audio', () {

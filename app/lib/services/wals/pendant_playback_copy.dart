@@ -99,8 +99,23 @@ extension _PendantPlaybackCopy on LocalWalSyncImpl {
     if (path == null || !_isCurrent(generation)) return;
     final file = File(path);
     if (created) await file.parent.create(recursive: true);
-    await file.writeAsBytes(encodeWalFrames(payloads), mode: FileMode.append);
-    if (!_isCurrent(generation)) return;
+    final bytes = encodeWalFrames(payloads);
+    final write = _playbackCopyWriteOverride;
+    if (write == null) {
+      await file.writeAsBytes(bytes, mode: FileMode.append);
+    } else {
+      await write(path, bytes);
+    }
+    if (!_isCurrent(generation)) {
+      // Sign-out can race a new copy before its row is indexed. The stale write
+      // owns this file and must remove it before the queue can serve another account.
+      try {
+        if (await file.exists()) await file.delete();
+      } catch (_) {
+        // A cache file the OS already cleared is fine.
+      }
+      return;
+    }
     if (created) {
       _wals.add(wal);
       _playbackCopyWal = wal;
