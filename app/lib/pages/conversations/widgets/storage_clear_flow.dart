@@ -52,8 +52,11 @@ Future<void> runStorageClear({
   );
   if (!confirmed || !context.mounted) return;
 
-  final progress = ValueNotifier(StorageClearProgress(
-      scope == StorageClearScope.uploaded ? StorageClearPhase.deleting : StorageClearPhase.stopping));
+  final progress = ValueNotifier(
+    StorageClearProgress(
+      scope == StorageClearScope.uploaded ? StorageClearPhase.deleting : StorageClearPhase.stopping,
+    ),
+  );
   BuildContext? sheetContext;
   final sheet = showOmiSheet<void>(
     context: context,
@@ -62,7 +65,10 @@ Future<void> runStorageClear({
     showCloseButton: false,
     builder: (ctx) {
       sheetContext = ctx;
-      return PopScope(canPop: false, child: StorageClearProgressView(progress: progress));
+      return PopScope(
+        canPop: false,
+        child: StorageClearProgressView(progress: progress),
+      );
     },
   );
   StorageClearOutcome? outcome;
@@ -81,9 +87,14 @@ Future<void> runStorageClear({
     );
     // Best effort: a failed storage-card re-read must not hide the clear's own
     // result toast below, so it is logged rather than surfaced.
-    await afterClear?.call().then<void>((_) {}, onError: (Object e) {
-      Logger.debug('Storage clear: refresh after clear failed: ${e.runtimeType}');
-    });
+    await afterClear?.call().then<void>(
+      (_) {},
+      onError: (Object e) {
+        Logger.debug(
+          'Storage clear: refresh after clear failed: ${e.runtimeType}',
+        );
+      },
+    );
   } finally {
     // The clear can finish before the sheet's first frame; pop it with its
     // own context once it exists. The clear is already done here.
@@ -100,15 +111,25 @@ Future<void> runStorageClear({
 }
 
 /// The result toast for a clear, from the verified outcome.
-void showStorageClearOutcome(BuildContext context, StorageClearOutcome outcome) {
+void showStorageClearOutcome(
+  BuildContext context,
+  StorageClearOutcome outcome,
+) {
   final l = context.l10n;
   String dur(int seconds) => OmiDuration.compact(seconds, l);
   if (outcome.targetCount == 0) {
-    if (outcome.failed) OmiFeedback.error(context, l.storageClearFailed);
+    if (outcome.failed) {
+      OmiFeedback.error(context, l.storageClearFailed);
+    } else {
+      OmiFeedback.confirm(context, l.noRecordings);
+    }
     return;
   }
   if (outcome.remainingCount == 0) {
-    OmiFeedback.confirm(context, l.storageClearDone(dur(outcome.targetSeconds)));
+    OmiFeedback.confirm(
+      context,
+      l.storageClearDone(dur(outcome.targetSeconds)),
+    );
   } else if (outcome.failed && outcome.deletedSeconds == 0) {
     // Sync would not stop, or a store refused: nothing was tried on the Omi,
     // so asking the user to reconnect it would send them the wrong way.
@@ -116,9 +137,18 @@ void showStorageClearOutcome(BuildContext context, StorageClearOutcome outcome) 
   } else if (!outcome.failed &&
       outcome.remainingOnDeviceSeconds > 0 &&
       outcome.remainingOnDeviceSeconds >= outcome.remainingSeconds) {
-    OmiFeedback.error(context, l.storageClearOmiUnreachable(dur(outcome.remainingOnDeviceSeconds)));
+    OmiFeedback.error(
+      context,
+      l.storageClearOmiUnreachable(dur(outcome.remainingOnDeviceSeconds)),
+    );
   } else if (outcome.deletedSeconds > 0) {
-    OmiFeedback.error(context, l.storageClearPartial(dur(outcome.deletedSeconds), dur(outcome.remainingSeconds)));
+    OmiFeedback.error(
+      context,
+      l.storageClearPartial(
+        dur(outcome.deletedSeconds),
+        dur(outcome.remainingSeconds),
+      ),
+    );
   } else {
     OmiFeedback.error(context, l.storageClearFailed);
   }
@@ -132,14 +162,18 @@ class StorageClearProgressView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = context.l10n;
-    final count = NumberFormat.decimalPattern(Localizations.localeOf(context).toString());
+    final count = NumberFormat.decimalPattern(
+      Localizations.localeOf(context).toString(),
+    );
     return ValueListenableBuilder<StorageClearProgress>(
       valueListenable: progress,
       builder: (context, value, _) {
         final label = switch (value.phase) {
           StorageClearPhase.stopping => l.storageClearStopping,
           StorageClearPhase.deleting => value.total > 0
-              ? l.storageClearDeleting('${count.format(value.done)} / ${count.format(value.total)}')
+              ? l.storageClearDeleting(
+                  '${count.format(value.done)} / ${count.format(value.total)}',
+                )
               : l.storageClearStopping,
           StorageClearPhase.verifying => l.storageClearVerifying,
         };

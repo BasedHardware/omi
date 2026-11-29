@@ -60,7 +60,10 @@ class _Ring extends RingStorageSyncImpl {
   bool get isSyncing => _read != null;
 
   @override
-  Future<void> refreshWalsFromDevice() async => events.add('discover');
+  Future<bool> refreshWalsFromDevice() async {
+    events.add('discover');
+    return true;
+  }
 
   @override
   Future<List<Wal>> getMissingWals() async => pending.status == WalStatus.miss ? [pending] : [];

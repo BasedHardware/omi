@@ -117,7 +117,10 @@ class WalSyncs implements IWalSync {
     if (uploadPass != null) {
       passSettled = false;
       // Never errors, so it is safe to leave unawaited past the deadline.
-      final settled = uploadPass.then<void>((_) => passSettled = true, onError: (Object _) => passSettled = true);
+      final settled = uploadPass.then<void>(
+        (_) => passSettled = true,
+        onError: (Object _) => passSettled = true,
+      );
       await bounded(settled);
     }
     final ringPass = _ringPass;
@@ -230,7 +233,9 @@ class WalSyncs implements IWalSync {
       final release = await _keepAlive.acquireScoped();
       try {
         if (!current()) return false;
-        DebugLogManager.logInfo('Sync Phase 0: Ring-buffer sync', {'fw': _resolvedFirmware ?? ''});
+        DebugLogManager.logInfo('Sync Phase 0: Ring-buffer sync', {
+          'fw': _resolvedFirmware ?? '',
+        });
         await ring.syncAll();
         completedRange = current() && (await ring.getMissingWals()).isEmpty;
         return completedRange;
@@ -250,10 +255,13 @@ class WalSyncs implements IWalSync {
       } else if (current() && !_ringPausedByUser && _shouldDrainRing?.call() == true) {
         // Refresh immediately after a completed snapshot. Failed or empty
         // probes back off so a quiet or disk-constrained device stays quiet.
-        _ringProbe = Timer(completedRange ? Duration.zero : _ringProbeInterval, () {
-          _ringProbe = null;
-          unawaited(wakeRingDrain());
-        });
+        _ringProbe = Timer(
+          completedRange ? Duration.zero : _ringProbeInterval,
+          () {
+            _ringProbe = null;
+            unawaited(wakeRingDrain());
+          },
+        );
       }
     });
     return _ringPass!;
@@ -272,14 +280,19 @@ class WalSyncs implements IWalSync {
     _device = device;
     _firmwareVersion = firmwareVersion;
     if (changedDevice || (wasRing && !usesIndependentRingDrain)) _cancelRingDrain();
+    _storageSync.setDevice(
+      device?.copyWith(firmwareRevision: _resolvedFirmware),
+    );
     _ringSync.setDevice(device?.copyWith(firmwareRevision: _resolvedFirmware));
     if (usesIndependentRingDrain && (changedDevice || !wasRing)) unawaited(wakeRingDrain());
     // Ring status shares the legacy characteristic but has a different layout.
-    _sdcardSync.setDevice(_usesLegacySdcard
-        ? (device?.firmwareRevision == _resolvedFirmware
-            ? device
-            : device?.copyWith(firmwareRevision: _resolvedFirmware))
-        : null);
+    _sdcardSync.setDevice(
+      _usesLegacySdcard
+          ? (device?.firmwareRevision == _resolvedFirmware
+              ? device
+              : device?.copyWith(firmwareRevision: _resolvedFirmware))
+          : null,
+    );
   }
 
   /// Re-route an already attached device after a device-info retry resolves it.
@@ -308,6 +321,12 @@ class WalSyncs implements IWalSync {
   /// Firmware >= 3.0.20 speaks the ring-buffer protocol; older multi-file
   /// firmware (3.0.17–3.0.19) keeps using StorageSync.
   static bool isRingBufferFirmware(String? version) => RingProtocol.isRingBufferFirmware(version);
+
+  /// Firmware before 3.0.17 only exposes the legacy SD-card inventory; the
+  /// multi-file stats read is unsupported and cannot confirm a deletion.
+  static bool isMultiFileStorageFirmware(String? version) {
+    return RingProtocol.isMultiFileStorageFirmware(version);
+  }
 
   WalSyncs(
     this.listener, {
@@ -404,24 +423,42 @@ class WalSyncs implements IWalSync {
   /// enumerated on legacy-device connect via [setDevice], so they're not repeated here.
   /// Safe no-op when no device is set; each sub-sync guards against running
   /// while a sync is in progress.
-  Future<void> refreshWalsFromDevice({String? firmwareVersion}) async {
-    if (_device == null) return;
+  Future<bool> refreshWalsFromDevice({String? firmwareVersion}) async {
+    final device = _device;
+    if (device == null) return false;
+    // Limitless confirms deletions through its flash-page status/ACK protocol;
+    // it does not implement the multi-file stats command.
+    if (device.type == DeviceType.limitless) {
+      final confirmed = await _flashPageSync.refreshWalsFromDevice();
+      return _device?.id == device.id && confirmed;
+    }
     // Prefer the caller-supplied firmware, then the enriched value stored at
     // setDevice — the raw connect object's firmwareRevision can still be
     // 'Unknown', which would misroute ring-buffer discovery.
     final fw = (firmwareVersion != null && firmwareVersion.isNotEmpty && firmwareVersion != 'Unknown')
         ? firmwareVersion
         : _resolvedFirmware;
+    bool storageInventoryConfirmed;
     if (isRingBufferFirmware(fw)) {
-      if (usesIndependentRingDrain) {
-        if (_ringPass == null && !ring.isSyncing) await wakeRingDrain(discoveryOnly: true);
-        return;
-      }
-      await _ringSync.refreshWalsFromDevice();
+      if (usesIndependentRingDrain && (_ringPass != null || ring.isSyncing)) return false;
+      // The independent ring reader uses INFO without a discovery STOP and
+      // reports whether that authoritative read completed.
+      storageInventoryConfirmed = await _ringSync.refreshWalsFromDevice();
+    } else if (_usesLegacySdcard && !isMultiFileStorageFirmware(fw)) {
+      // Old firmware has no multi-file stats command; the SD-card list below
+      // is its authoritative device inventory. Any cached multi-file rows for
+      // this device still need a supported refresh before their deletes count.
+      storageInventoryConfirmed = !_storageSync.hasCachedWalsForDevice(
+        device.id,
+      );
     } else {
-      await _storageSync.refreshWalsFromDevice();
+      storageInventoryConfirmed = await _storageSync.refreshWalsFromDevice();
     }
-    await _flashPageSync.refreshWalsFromDevice();
+    final sdcardInventoryConfirmed = !_usesLegacySdcard || await _sdcardSync.refreshWalsFromDevice();
+    if (_device?.id != device.id) return false;
+    final flashInventoryConfirmed = await _flashPageSync.refreshWalsFromDevice();
+    if (_device?.id != device.id) return false;
+    return storageInventoryConfirmed && sdcardInventoryConfirmed && flashInventoryConfirmed;
   }
 
   Future<WalStats> getWalStats() async {
@@ -475,38 +512,56 @@ class WalSyncs implements IWalSync {
   }
 
   int _estimateWalSize(Wal wal) {
-    return wal.codec.estimatedRecordingBytes(seconds: wal.seconds, sampleRate: wal.sampleRate, channels: wal.channel);
+    return wal.codec.estimatedRecordingBytes(
+      seconds: wal.seconds,
+      sampleRate: wal.sampleRate,
+      channels: wal.channel,
+    );
   }
 
   Future<void> deleteAllSyncedWals({WalDeleteProgress? onProgress}) async {
-    await _phoneSync.deleteAllSyncedWals(onProgress: onProgress);
-    await _sdcardSync.deleteAllSyncedWals();
-    await _flashPageSync.deleteAllSyncedWals();
-    await _storageSync.deleteAllSyncedWals();
-    await _ringSync.deleteAllSyncedWals();
+    await _runDeleteOperations([
+      () => _phoneSync.deleteAllSyncedWals(onProgress: onProgress),
+      _sdcardSync.deleteAllSyncedWals,
+      _flashPageSync.deleteAllSyncedWals,
+      _storageSync.deleteAllSyncedWals,
+      _ringSync.deleteAllSyncedWals,
+    ]);
   }
 
   /// Every store is attempted even when one fails (a legacy store throws when
   /// its device is unreachable), so an unreachable store cannot keep the
   /// pendant ring from being cleared. The first failure is rethrown at the end.
-  Future<void> deleteAllPendingWals({WalDeleteProgress? onProgress, bool includeAccepted = true}) async {
-    Object? firstError;
-    StackTrace? firstStack;
-    for (final leg in <Future<void> Function()>[
-      () => _phoneSync.deleteAllPendingWals(onProgress: onProgress, includeAccepted: includeAccepted),
+  Future<void> deleteAllPendingWals({
+    WalDeleteProgress? onProgress,
+    bool includeAccepted = true,
+  }) async {
+    await _runDeleteOperations([
+      () => _phoneSync.deleteAllPendingWals(
+            onProgress: onProgress,
+            includeAccepted: includeAccepted,
+          ),
       _sdcardSync.deleteAllPendingWals,
       _flashPageSync.deleteAllPendingWals,
       _storageSync.deleteAllPendingWals,
       _ringSync.deleteAllPendingWals,
-    ]) {
+    ]);
+  }
+
+  Future<void> _runDeleteOperations(
+    List<Future<void> Function()> deleteOperations,
+  ) async {
+    Object? firstError;
+    StackTrace? firstStackTrace;
+    for (final delete in deleteOperations) {
       try {
-        await leg();
-      } catch (error, stack) {
+        await delete();
+      } catch (error, stackTrace) {
         firstError ??= error;
-        firstStack ??= stack;
+        firstStackTrace ??= stackTrace;
       }
     }
-    if (firstError != null) Error.throwWithStackTrace(firstError, firstStack!);
+    if (firstError != null) Error.throwWithStackTrace(firstError, firstStackTrace!);
   }
 
   /// Terminal corruption is produced by the phone-local WAL owner. Device
@@ -515,7 +570,9 @@ class WalSyncs implements IWalSync {
       _phoneSync.deleteAllCorruptedWals(onProgress: onProgress);
 
   /// Bounded phone-only drain used while iOS/Android grants background time.
-  Future<SyncLocalFilesResponse?> syncLiveCaptureOnly({IWalSyncProgressListener? progress}) =>
+  Future<SyncLocalFilesResponse?> syncLiveCaptureOnly({
+    IWalSyncProgressListener? progress,
+  }) =>
       _phoneSync.syncLiveCaptureOnly(progress: progress);
 
   @override
@@ -538,29 +595,46 @@ class WalSyncs implements IWalSync {
   }
 
   @override
-  Future<SyncLocalFilesResponse?> syncAll({IWalSyncProgressListener? progress}) async {
+  Future<SyncLocalFilesResponse?> syncAll({
+    IWalSyncProgressListener? progress,
+  }) async {
     // A Manage Storage clear owns the stores; the caller retries after release.
     if (_clearHolds > 0) return null;
     _isCancelled = false;
-    var resp = SyncLocalFilesResponse(newConversationIds: [], updatedConversationIds: []);
+    var resp = SyncLocalFilesResponse(
+      newConversationIds: [],
+      updatedConversationIds: [],
+    );
 
     final allMissing = await getMissingWals();
     DebugLogManager.logEvent('sync_started', {
       'totalMissingWals': allMissing.length,
       'sdcard': allMissing.where((w) => w.storage == WalStorage.sdcard).length,
       'flashPage': allMissing.where((w) => w.storage == WalStorage.flashPage).length,
-      'phone': allMissing.where((w) => w.storage == WalStorage.disk || w.storage == WalStorage.mem).length,
+      'phone': allMissing
+          .where(
+            (w) => w.storage == WalStorage.disk || w.storage == WalStorage.mem,
+          )
+          .length,
     });
 
     if (_isCancelled) return resp;
     // Give recent capture files first claim on the upload pass.
-    Logger.debug("WalSyncs: Phase -1 - Uploading already-local live-capture recordings");
-    DebugLogManager.logInfo('Sync Phase -1: Uploading live-capture phone files first');
+    Logger.debug(
+      "WalSyncs: Phase -1 - Uploading already-local live-capture recordings",
+    );
+    DebugLogManager.logInfo(
+      'Sync Phase -1: Uploading live-capture phone files first',
+    );
     progress?.onWalSyncedProgress(0.0, phase: SyncPhase.uploadingToCloud);
-    final preDrainResult = await _phoneSync.syncLiveCaptureOnly(progress: progress);
+    final preDrainResult = await _phoneSync.syncLiveCaptureOnly(
+      progress: progress,
+    );
     if (preDrainResult != null) {
       resp.newConversationIds.addAll(
-        preDrainResult.newConversationIds.where((id) => !resp.newConversationIds.contains(id)),
+        preDrainResult.newConversationIds.where(
+          (id) => !resp.newConversationIds.contains(id),
+        ),
       );
       resp.updatedConversationIds.addAll(
         preDrainResult.updatedConversationIds.where(
@@ -587,7 +661,10 @@ class WalSyncs implements IWalSync {
       if (const bool.fromEnvironment('OMI_PHONE_AFTER_DEVICE_FAILURE_OFF')) rethrow;
       deviceError = error;
       deviceStack = stack;
-      DebugLogManager.logWarning('Device download incomplete; attempting phone backlog', {'error': '$error'});
+      DebugLogManager.logWarning(
+        'Device download incomplete; attempting phone backlog',
+        {'error': '$error'},
+      );
     }
     if (_isCancelled) return resp;
 
@@ -598,7 +675,9 @@ class WalSyncs implements IWalSync {
     var partialRes = await _phoneSync.syncAll(progress: progress);
     if (partialRes != null) {
       resp.newConversationIds.addAll(
-        partialRes.newConversationIds.where((id) => !resp.newConversationIds.contains(id)),
+        partialRes.newConversationIds.where(
+          (id) => !resp.newConversationIds.contains(id),
+        ),
       );
       resp.updatedConversationIds.addAll(
         partialRes.updatedConversationIds.where(
@@ -625,7 +704,9 @@ class WalSyncs implements IWalSync {
     return resp;
   }
 
-  Future<void> _downloadDeviceSources({IWalSyncProgressListener? progress}) async {
+  Future<void> _downloadDeviceSources({
+    IWalSyncProgressListener? progress,
+  }) async {
     // Phase 0: New offline storage sync, gated by firmware version.
     //   fw >= 3.0.20  -> ring-buffer protocol (RingStorageSync)
     //   fw 3.0.17–.19 -> multi-file LittleFS protocol (StorageSync)
@@ -638,19 +719,37 @@ class WalSyncs implements IWalSync {
       if (_isCancelled) return;
       if (ringMissing.isNotEmpty) {
         Logger.debug("WalSyncs: Phase 0 - Ring-buffer sync (fw=$fwVersion)");
-        DebugLogManager.logInfo('Sync Phase 0: Ring-buffer sync', {'fw': fwVersion ?? ''});
-        progress?.onWalSyncedProgress(0.0, phase: SyncPhase.downloadingFromDevice);
+        DebugLogManager.logInfo('Sync Phase 0: Ring-buffer sync', {
+          'fw': fwVersion ?? '',
+        });
+        progress?.onWalSyncedProgress(
+          0.0,
+          phase: SyncPhase.downloadingFromDevice,
+        );
         await _ringSync.syncAll(progress: progress);
       }
     } else {
-      await _storageSync.refreshWalsFromDevice();
-      final storageMissing = await _storageSync.getMissingWals();
-      if (_isCancelled) return;
-      if (storageMissing.isNotEmpty) {
-        Logger.debug("WalSyncs: Phase 0 - Downloading ${storageMissing.length} multi-file storage files to phone");
-        DebugLogManager.logInfo('Sync Phase 0: Multi-file storage sync', {'fw': fwVersion ?? ''});
-        progress?.onWalSyncedProgress(0.0, phase: SyncPhase.downloadingFromDevice);
-        await _storageSync.syncAll(progress: progress);
+      final inventoryConfirmed = await _storageSync.refreshWalsFromDevice();
+      if (inventoryConfirmed) {
+        final storageMissing = await _storageSync.getMissingWals();
+        if (_isCancelled) return;
+        if (storageMissing.isNotEmpty) {
+          Logger.debug(
+            "WalSyncs: Phase 0 - Downloading ${storageMissing.length} multi-file storage files to phone",
+          );
+          DebugLogManager.logInfo('Sync Phase 0: Multi-file storage sync', {
+            'fw': fwVersion ?? '',
+          });
+          progress?.onWalSyncedProgress(
+            0.0,
+            phase: SyncPhase.downloadingFromDevice,
+          );
+          await _storageSync.syncAll(progress: progress);
+        }
+      } else {
+        Logger.debug(
+          'WalSyncs: Skipping multi-file transfer because the current device inventory is unconfirmed',
+        );
       }
     }
 
@@ -662,13 +761,20 @@ class WalSyncs implements IWalSync {
     // Phase 1a: Download SD card data to phone (legacy firmware)
     if (_usesLegacySdcard) {
       Logger.debug("WalSyncs: Phase 1a - Downloading SD card data to phone");
-      DebugLogManager.logInfo('Sync Phase 1a: Downloading SD card data to phone');
-      progress?.onWalSyncedProgress(0.0, phase: SyncPhase.downloadingFromDevice);
+      DebugLogManager.logInfo(
+        'Sync Phase 1a: Downloading SD card data to phone',
+      );
+      progress?.onWalSyncedProgress(
+        0.0,
+        phase: SyncPhase.downloadingFromDevice,
+      );
       final missingSDCardWals = (await _sdcardSync.getMissingWals()).where((w) => w.status == WalStatus.miss).toList();
 
       if (_isCancelled) return;
       if (missingSDCardWals.isNotEmpty) {
-        DebugLogManager.logInfo('SD card sync over BLE', {'walCount': missingSDCardWals.length});
+        DebugLogManager.logInfo('SD card sync over BLE', {
+          'walCount': missingSDCardWals.length,
+        });
         await _sdcardSync.syncAll(progress: progress);
       }
     }
@@ -681,7 +787,9 @@ class WalSyncs implements IWalSync {
 
     // Phase 1b: Download flash page data to phone
     Logger.debug("WalSyncs: Phase 1b - Downloading flash page data to phone");
-    DebugLogManager.logInfo('Sync Phase 1b: Downloading flash page data to phone');
+    DebugLogManager.logInfo(
+      'Sync Phase 1b: Downloading flash page data to phone',
+    );
     // Re-enumerate from the device first (mirrors the ring/storage phases
     // above) so a repeat Sync tap resumes from the device's current flash-page
     // pointer instead of a stale cached WAL — no app relaunch needed.
@@ -689,7 +797,10 @@ class WalSyncs implements IWalSync {
     final flashMissing = (await _flashPageSync.getMissingWals()).where((w) => w.status == WalStatus.miss).toList();
     if (_isCancelled) return;
     if (flashMissing.isNotEmpty) {
-      progress?.onWalSyncedProgress(0.0, phase: SyncPhase.downloadingFromDevice);
+      progress?.onWalSyncedProgress(
+        0.0,
+        phase: SyncPhase.downloadingFromDevice,
+      );
       await _flashPageSync.syncAll(progress: progress);
     }
 
@@ -701,7 +812,10 @@ class WalSyncs implements IWalSync {
   }
 
   @override
-  Future<SyncLocalFilesResponse?> syncWal({required Wal wal, IWalSyncProgressListener? progress}) {
+  Future<SyncLocalFilesResponse?> syncWal({
+    required Wal wal,
+    IWalSyncProgressListener? progress,
+  }) {
     if (_clearHolds > 0) return Future.error(StateError('Storage clear in progress'));
     final work = _syncOneWal(wal: wal, progress: progress);
     late final Future<void> tracked;
@@ -710,9 +824,15 @@ class WalSyncs implements IWalSync {
     return work;
   }
 
-  Future<SyncLocalFilesResponse?> _syncOneWal({required Wal wal, IWalSyncProgressListener? progress}) async {
+  Future<SyncLocalFilesResponse?> _syncOneWal({
+    required Wal wal,
+    IWalSyncProgressListener? progress,
+  }) async {
     if (wal.storage == WalStorage.sdcard) {
-      progress?.onWalSyncedProgress(0.0, phase: SyncPhase.downloadingFromDevice);
+      progress?.onWalSyncedProgress(
+        0.0,
+        phase: SyncPhase.downloadingFromDevice,
+      );
       if (wal.fileNum == -1) {
         final generation = _ringGeneration;
         final active = _ringPass;
@@ -737,7 +857,10 @@ class WalSyncs implements IWalSync {
       }
       return _sdcardSync.syncWal(wal: wal, progress: progress);
     } else if (wal.storage == WalStorage.flashPage) {
-      progress?.onWalSyncedProgress(0.0, phase: SyncPhase.downloadingFromDevice);
+      progress?.onWalSyncedProgress(
+        0.0,
+        phase: SyncPhase.downloadingFromDevice,
+      );
       return _flashPageSync.syncWal(wal: wal, progress: progress);
     } else {
       progress?.onWalSyncedProgress(0.0, phase: SyncPhase.uploadingToCloud);

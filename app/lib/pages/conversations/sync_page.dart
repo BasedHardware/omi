@@ -14,7 +14,6 @@ import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/user_provider.dart';
-import 'package:omi/services/services.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/logger.dart';
@@ -32,11 +31,24 @@ import 'package:omi/pages/conversations/widgets/status_action_pill.dart';
 import 'package:omi/pages/conversations/wal_delete_confirmation.dart';
 import 'package:omi/pages/conversations/widgets/storage_clear_flow.dart';
 
-Widget _buildFaIcon(FaIconData icon, {double size = 18, Color color = const Color(0xFF8E8E93)}) {
+Widget _buildFaIcon(
+  FaIconData icon, {
+  double size = 18,
+  Color color = const Color(0xFF8E8E93),
+}) {
   return Padding(
     padding: const EdgeInsets.only(left: 2, top: 1),
     child: FaIcon(icon, size: size, color: color),
   );
+}
+
+bool _walStillListed(SyncProvider provider, Wal wal) {
+  return provider.allWals.any(wal.hasSameDeviceInventoryIdentity);
+}
+
+String? _deviceFirmwareVersion(BuildContext context, Wal wal) {
+  if (wal.storage == WalStorage.disk || wal.storage == WalStorage.mem) return null;
+  return context.read<DeviceProvider>().currentFirmwareVersion;
 }
 
 class WalListItem extends StatelessWidget {
@@ -44,7 +56,12 @@ class WalListItem extends StatelessWidget {
   final int walIdx;
   final Wal wal;
 
-  const WalListItem({super.key, required this.wal, required this.date, required this.walIdx});
+  const WalListItem({
+    super.key,
+    required this.wal,
+    required this.date,
+    required this.walIdx,
+  });
 
   double _calcProgress(Wal wal) {
     if (!wal.isSyncing || wal.syncStartedAt == null) return 0.0;
@@ -90,14 +107,25 @@ class WalListItem extends StatelessWidget {
         return (Colors.redAccent, l.syncStatusUnsupportedAudio);
       case WalSyncDisplayState.uploadRejected:
         // Which refusal it was, in On the Way's words.
-        return (Colors.grey.shade500, walAttentionLabel(state, l, rejectionReason: wal.uploadRejectionReason));
+        return (
+          Colors.grey.shade500,
+          walAttentionLabel(
+            state,
+            l,
+            rejectionReason: wal.uploadRejectionReason,
+          ),
+        );
       case WalSyncDisplayState.waiting:
       case WalSyncDisplayState.syncing:
         return (Colors.grey.shade500, l.syncStatusWaiting);
     }
   }
 
-  Widget _trailing(BuildContext context, SyncProvider syncProvider, bool hasError) {
+  Widget _trailing(
+    BuildContext context,
+    SyncProvider syncProvider,
+    bool hasError,
+  ) {
     final state = wal.syncDisplayState;
     if (state == WalSyncDisplayState.syncing) {
       return const OmiSpinner(size: OmiSpinnerSize.small);
@@ -129,11 +157,34 @@ class WalListItem extends StatelessWidget {
             confirmLabel: context.l10n.delete,
             destructive: true,
           );
-          if (confirmed) await syncProvider.deleteWal(wal);
+          if (confirmed && context.mounted) {
+            try {
+              await syncProvider.deleteWal(
+                wal,
+                firmwareVersion: _deviceFirmwareVersion(context, wal),
+              );
+            } catch (error) {
+              Logger.debug('Sync delete failed: ${error.runtimeType}');
+              if (context.mounted) {
+                OmiFeedback.error(
+                  context,
+                  context.l10n.failedToDeleteSomeItems,
+                );
+              }
+              return;
+            }
+            if (context.mounted && _walStillListed(syncProvider, wal)) {
+              OmiFeedback.error(context, context.l10n.failedToDeleteSomeItems);
+            }
+          }
         },
       );
     }
-    return FaIcon(FontAwesomeIcons.chevronRight, color: Colors.grey.shade600, size: 12);
+    return FaIcon(
+      FontAwesomeIcons.chevronRight,
+      color: Colors.grey.shade600,
+      size: 12,
+    );
   }
 
   @override
@@ -143,7 +194,9 @@ class WalListItem extends StatelessWidget {
         final hasError = syncProvider.failedWal?.id == wal.id;
         final displayState = wal.syncDisplayState;
         final (statusColor, statusLabel) = _rowStatus(context, hasError);
-        final timeStr = OmiDateFormat.of(context).time(DateTime.fromMillisecondsSinceEpoch(wal.timerStart * 1000));
+        final timeStr = OmiDateFormat.of(
+          context,
+        ).time(DateTime.fromMillisecondsSinceEpoch(wal.timerStart * 1000));
         final duration = OmiDuration.compact(wal.seconds, context.l10n);
         final source = _sourceLabel(context);
         final showBar = displayState == WalSyncDisplayState.syncing &&
@@ -153,21 +206,54 @@ class WalListItem extends StatelessWidget {
 
         return Container(
           clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: BorderRadius.circular(16)),
+          decoration: BoxDecoration(
+            color: OmiColors.surface1,
+            borderRadius: BorderRadius.circular(16),
+          ),
           child: Dismissible(
             key: Key(wal.id),
             direction:
                 displayState == WalSyncDisplayState.syncing ? DismissDirection.none : DismissDirection.endToStart,
-            confirmDismiss: (direction) {
-              final copy =
-                  walDeleteConfirmation(context.l10n, [wal], notUploadedMessage: context.l10n.thisCannotBeUndone);
-              return showOmiConfirm(
+            confirmDismiss: (direction) async {
+              final copy = walDeleteConfirmation(
+                  context.l10n,
+                  [
+                    wal,
+                  ],
+                  notUploadedMessage: context.l10n.thisCannotBeUndone);
+              final confirmed = await showOmiConfirm(
                 context,
                 title: copy.title,
                 message: copy.message,
                 confirmLabel: context.l10n.delete,
                 destructive: true,
               );
+              if (!confirmed || !context.mounted) return false;
+              try {
+                await syncProvider.deleteWal(
+                  wal,
+                  firmwareVersion: _deviceFirmwareVersion(context, wal),
+                );
+              } catch (error) {
+                Logger.debug('Sync delete failed: ${error.runtimeType}');
+                if (context.mounted) {
+                  OmiFeedback.error(
+                    context,
+                    context.l10n.failedToDeleteSomeItems,
+                  );
+                }
+                return false;
+              }
+              if (!context.mounted) return false;
+              if (_walStillListed(syncProvider, wal)) {
+                OmiFeedback.error(
+                  context,
+                  context.l10n.failedToDeleteSomeItems,
+                );
+              }
+              // The provider refresh removes a confirmed delete. Returning false
+              // keeps failed device deletes from leaving a dismissed row in place.
+              return false;
             },
             background: Container(
               alignment: Alignment.centerRight,
@@ -175,16 +261,16 @@ class WalListItem extends StatelessWidget {
               color: Colors.red,
               child: const Icon(Icons.delete, color: Colors.white),
             ),
-            onDismissed: (direction) {
-              ServiceManager.instance().wal.getSyncs().deleteWal(wal);
-            },
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: () {
                 routeToPage(context, WalItemDetailPage(wal: wal));
               },
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 14,
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -196,8 +282,11 @@ class WalListItem extends StatelessWidget {
                             children: [
                               Text(
                                 source != null ? '$timeStr · $duration · $source' : '$timeStr · $duration',
-                                style:
-                                    TextStyle(color: OmiColors.textPrimary, fontSize: 15, fontWeight: FontWeight.w500),
+                                style: TextStyle(
+                                  color: OmiColors.textPrimary,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w500,
+                                ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
@@ -206,7 +295,10 @@ class WalListItem extends StatelessWidget {
                                 statusLabel,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: TextStyle(color: statusColor, fontSize: 12),
+                                style: TextStyle(
+                                  color: statusColor,
+                                  fontSize: 12,
+                                ),
                               ),
                             ],
                           ),
@@ -218,23 +310,60 @@ class WalListItem extends StatelessWidget {
                     ),
                     if (displayState == WalSyncDisplayState.outsideRecoveryWindow) ...[
                       const SizedBox(height: 8),
-                      TooOldRecordingHelp(onDownload: () async {
-                        try {
-                          await syncProvider.shareRecordingAsWav([wal]);
-                        } catch (e) {
-                          Logger.error('Sync: failed to share too-old recording audio: $e');
-                          if (context.mounted) OmiFeedback.error(context, context.l10n.audioPlaybackFailed);
-                        }
-                      }, onDelete: () async {
-                        final confirmed = await showOmiConfirm(
-                          context,
-                          title: context.l10n.deleteRecording,
-                          message: context.l10n.thisCannotBeUndone,
-                          confirmLabel: context.l10n.delete,
-                          destructive: true,
-                        );
-                        if (confirmed) await syncProvider.deleteWal(wal);
-                      }),
+                      TooOldRecordingHelp(
+                        onDownload: () async {
+                          try {
+                            await syncProvider.shareRecordingAsWav([wal]);
+                          } catch (e) {
+                            Logger.error(
+                              'Sync: failed to share too-old recording audio: $e',
+                            );
+                            if (context.mounted) {
+                              OmiFeedback.error(
+                                context,
+                                context.l10n.audioPlaybackFailed,
+                              );
+                            }
+                          }
+                        },
+                        onDelete: () async {
+                          final confirmed = await showOmiConfirm(
+                            context,
+                            title: context.l10n.deleteRecording,
+                            message: context.l10n.thisCannotBeUndone,
+                            confirmLabel: context.l10n.delete,
+                            destructive: true,
+                          );
+                          if (confirmed && context.mounted) {
+                            try {
+                              await syncProvider.deleteWal(
+                                wal,
+                                firmwareVersion: _deviceFirmwareVersion(
+                                  context,
+                                  wal,
+                                ),
+                              );
+                            } catch (error) {
+                              Logger.debug(
+                                'Sync delete failed: ${error.runtimeType}',
+                              );
+                              if (context.mounted) {
+                                OmiFeedback.error(
+                                  context,
+                                  context.l10n.failedToDeleteSomeItems,
+                                );
+                              }
+                              return;
+                            }
+                            if (context.mounted && _walStillListed(syncProvider, wal)) {
+                              OmiFeedback.error(
+                                context,
+                                context.l10n.failedToDeleteSomeItems,
+                              );
+                            }
+                          }
+                        },
+                      ),
                     ],
                     if (showBar) ...[
                       const SizedBox(height: 12),
@@ -255,7 +384,10 @@ class WalListItem extends StatelessWidget {
                             const SizedBox(width: 12),
                             Text(
                               '${wal.syncSpeedKBps!.toStringAsFixed(1)} KB/s',
-                              style: TextStyle(color: Colors.grey.shade500, fontSize: 11),
+                              style: TextStyle(
+                                color: Colors.grey.shade500,
+                                fontSize: 11,
+                              ),
                             ),
                           ],
                         ],
@@ -263,8 +395,16 @@ class WalListItem extends StatelessWidget {
                       if (wal.syncEtaSeconds != null && wal.syncEtaSeconds! > 0) ...[
                         const SizedBox(height: 4),
                         Text(
-                          context.l10n.etaLabel(OmiDuration.compact(wal.syncEtaSeconds!, context.l10n)),
-                          style: TextStyle(color: Colors.grey.shade600, fontSize: 11),
+                          context.l10n.etaLabel(
+                            OmiDuration.compact(
+                              wal.syncEtaSeconds!,
+                              context.l10n,
+                            ),
+                          ),
+                          style: TextStyle(
+                            color: Colors.grey.shade600,
+                            fontSize: 11,
+                          ),
                         ),
                       ],
                     ],
@@ -296,7 +436,12 @@ class _SyncPageState extends State<SyncPage> {
     });
   }
 
-  Widget _buildSettingsItem({required FaIconData icon, required String title, String? status, VoidCallback? onTap}) {
+  Widget _buildSettingsItem({
+    required FaIconData icon,
+    required String title,
+    String? status,
+    VoidCallback? onTap,
+  }) {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
@@ -309,12 +454,24 @@ class _SyncPageState extends State<SyncPage> {
             Expanded(
               child: Text(
                 title,
-                style: TextStyle(color: OmiColors.textPrimary, fontSize: 15, fontWeight: FontWeight.w400),
+                style: TextStyle(
+                  color: OmiColors.textPrimary,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w400,
+                ),
               ),
             ),
-            if (status != null) Text(status, style: TextStyle(color: Colors.grey.shade500, fontSize: 14)),
+            if (status != null)
+              Text(
+                status,
+                style: TextStyle(color: Colors.grey.shade500, fontSize: 14),
+              ),
             const SizedBox(width: 10),
-            FaIcon(FontAwesomeIcons.chevronRight, color: Colors.grey.shade600, size: 12),
+            FaIcon(
+              FontAwesomeIcons.chevronRight,
+              color: Colors.grey.shade600,
+              size: 12,
+            ),
           ],
         ),
       ),
@@ -329,19 +486,35 @@ class _SyncPageState extends State<SyncPage> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
       child: Container(
-        decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: BorderRadius.circular(20)),
+        decoration: BoxDecoration(
+          color: OmiColors.surface1,
+          borderRadius: BorderRadius.circular(20),
+        ),
         child: GestureDetector(
           onTap: () => routeToPage(context, const SyncedConversationsPage()),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
             child: Row(
               children: [
-                SizedBox(width: 24, height: 24, child: _buildFaIcon(FontAwesomeIcons.circleCheck, color: Colors.green)),
+                SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: _buildFaIcon(
+                    FontAwesomeIcons.circleCheck,
+                    color: Colors.green,
+                  ),
+                ),
                 const SizedBox(width: 16),
                 Expanded(
                   child: Text(
-                    context.l10n.conversationsCreated(syncProvider.syncedConversationsPointers.length),
-                    style: TextStyle(color: OmiColors.textPrimary, fontSize: 16, fontWeight: FontWeight.w500),
+                    context.l10n.conversationsCreated(
+                      syncProvider.syncedConversationsPointers.length,
+                    ),
+                    style: TextStyle(
+                      color: OmiColors.textPrimary,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
                 ),
                 Icon(Icons.chevron_right, color: OmiColors.border, size: 20),
@@ -357,7 +530,10 @@ class _SyncPageState extends State<SyncPage> {
     final isPhoneStorageOn = SharedPreferencesUtil().unlimitedLocalStorageEnabled;
 
     return Container(
-      decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: BorderRadius.circular(20)),
+      decoration: BoxDecoration(
+        color: OmiColors.surface1,
+        borderRadius: BorderRadius.circular(20),
+      ),
       child: Column(
         children: [
           Builder(
@@ -367,7 +543,10 @@ class _SyncPageState extends State<SyncPage> {
                 title: context.l10n.storeAudioOnPhone,
                 status: isPhoneStorageOn ? context.l10n.on : context.l10n.off,
                 onTap: () {
-                  routeToPage(context, const LocalStoragePage()).then((_) => setState(() {}));
+                  routeToPage(
+                    context,
+                    const LocalStoragePage(),
+                  ).then((_) => setState(() {}));
                 },
               );
             },
@@ -391,7 +570,10 @@ class _SyncPageState extends State<SyncPage> {
     );
   }
 
-  void _showCancelSyncDialog(BuildContext context, SyncProvider provider) async {
+  void _showCancelSyncDialog(
+    BuildContext context,
+    SyncProvider provider,
+  ) async {
     final confirmed = await showOmiConfirm(
       context,
       title: context.l10n.cancelSync,
@@ -408,9 +590,12 @@ class _SyncPageState extends State<SyncPage> {
   void _showManageStorageSheet(BuildContext context, SyncProvider provider) {
     final amounts = provider.storageAmounts;
     final deviceProvider = context.read<DeviceProvider>();
-    Future<void> clear(BuildContext sheetContext, StorageClearScope scope) async {
+    Future<void> clear(
+      BuildContext sheetContext,
+      StorageClearScope scope,
+    ) async {
       // The flow confirms, then reports its own verified result.
-      Navigator.of(sheetContext).pop(); // omi-ux-allow: pop-before-await -- closes the chooser
+      Navigator.pop(sheetContext); // omi-ux-allow: pop-before-await -- closes the chooser
       await runStorageClear(
         context: context,
         provider: provider,
@@ -461,7 +646,11 @@ class _SyncPageState extends State<SyncPage> {
     return errorMessage;
   }
 
-  void _showSdCardWarningDialog(BuildContext context, SyncProvider syncProvider, int sdCardCount) async {
+  void _showSdCardWarningDialog(
+    BuildContext context,
+    SyncProvider syncProvider,
+    int sdCardCount,
+  ) async {
     final process = await showOmiConfirm(
       context,
       title: context.l10n.sdCardProcessing,
@@ -483,7 +672,11 @@ class _SyncPageState extends State<SyncPage> {
     final pending = syncProvider.derivedWals.pendingWork;
     final uploaded = pending.where((w) => w.status == WalStatus.uploaded).length;
     final readyToSync = pending.where((w) => w.status == WalStatus.miss).length;
-    final step = _runTracker.update(s, syncProvider.allWals, pendingWork: pending);
+    final step = _runTracker.update(
+      s,
+      syncProvider.allWals,
+      pendingWork: pending,
+    );
     String dur(int seconds) => OmiDuration.compact(seconds, l);
     // An edge throttle clears by itself and needs nothing from the user, so it is not shown (David, 11-02).
     final paused = syncProvider.isRateLimited && syncProvider.rateLimitReason != RateLimitReason.edgeThrottle;
@@ -501,12 +694,20 @@ class _SyncPageState extends State<SyncPage> {
         case SyncPhase.downloadingFromDevice:
           title = l.syncCardDownloadingTitle;
           subtitle = _progressLine(step, speedStr);
-          action = statusActionPill(l.cancel, Colors.redAccent, () => _showCancelSyncDialog(context, syncProvider));
+          action = statusActionPill(
+            l.cancel,
+            Colors.redAccent,
+            () => _showCancelSyncDialog(context, syncProvider),
+          );
           break;
         case SyncPhase.uploadingToCloud:
           title = l.syncCardUploadingTitle;
           subtitle = _progressLine(step, null);
-          action = statusActionPill(l.cancel, Colors.redAccent, () => _showCancelSyncDialog(context, syncProvider));
+          action = statusActionPill(
+            l.cancel,
+            Colors.redAccent,
+            () => _showCancelSyncDialog(context, syncProvider),
+          );
           break;
         case SyncPhase.processingOnServer:
           title = l.syncCardProcessing;
@@ -520,7 +721,11 @@ class _SyncPageState extends State<SyncPage> {
           title = l.syncCardUploadingTitle;
           subtitle = _progressLine(step, speedStr);
           if (syncProvider.isSdCardSyncing) {
-            action = statusActionPill(l.cancel, Colors.redAccent, () => _showCancelSyncDialog(context, syncProvider));
+            action = statusActionPill(
+              l.cancel,
+              Colors.redAccent,
+              () => _showCancelSyncDialog(context, syncProvider),
+            );
           }
           break;
       }
@@ -545,7 +750,11 @@ class _SyncPageState extends State<SyncPage> {
       subtitle = l.onTheWayCheckingFootnote;
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : Colors.grey.shade400;
     } else if (readyToSync > 0) {
-      final seconds = walSeconds(pending.where((w) => w.status == WalStatus.miss && !walIsConversationCopy(w)));
+      final seconds = walSeconds(
+        pending.where(
+          (w) => w.status == WalStatus.miss && !walIsConversationCopy(w),
+        ),
+      );
       title = seconds > 0 ? l.syncCardReadyAmount(dur(seconds)) : l.syncCardReadyCount(readyToSync);
       action = statusActionPill(l.sync, OmiColors.accent, () {
         if (context.read<ConnectivityProvider>().isConnected) {
@@ -564,7 +773,10 @@ class _SyncPageState extends State<SyncPage> {
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
-      decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: BorderRadius.circular(16)),
+      decoration: BoxDecoration(
+        color: OmiColors.surface1,
+        borderRadius: BorderRadius.circular(16),
+      ),
       child: Row(
         children: [
           if (showSpinner) ...[
@@ -578,13 +790,21 @@ class _SyncPageState extends State<SyncPage> {
               children: [
                 Text(
                   title,
-                  style: TextStyle(color: titleColor, fontSize: 15, fontWeight: FontWeight.w500, height: 1.25),
+                  style: TextStyle(
+                    color: titleColor,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w500,
+                    height: 1.25,
+                  ),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
                 if (subtitle != null) ...[
                   const SizedBox(height: 3),
-                  Text(subtitle, style: TextStyle(color: Colors.grey.shade500, fontSize: 13)),
+                  Text(
+                    subtitle,
+                    style: TextStyle(color: Colors.grey.shade500, fontSize: 13),
+                  ),
                 ],
               ],
             ),
@@ -602,8 +822,14 @@ class _SyncPageState extends State<SyncPage> {
     String? amount;
     if (step != null && step.totalSeconds > 0) {
       amount = step.step == SyncStep.download
-          ? l.syncStepDownloadingAmount(dur(step.doneSeconds), dur(step.totalSeconds))
-          : l.syncStepUploadingAmount(dur(step.doneSeconds), dur(step.totalSeconds));
+          ? l.syncStepDownloadingAmount(
+              dur(step.doneSeconds),
+              dur(step.totalSeconds),
+            )
+          : l.syncStepUploadingAmount(
+              dur(step.doneSeconds),
+              dur(step.totalSeconds),
+            );
     }
     final parts = [if (amount != null) amount, if (speedStr != null) speedStr];
     return parts.isEmpty ? null : parts.join(' \u00b7 ');
@@ -646,12 +872,27 @@ class _SyncPageState extends State<SyncPage> {
 
     return Container(
       padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: BorderRadius.circular(10)),
+      decoration: BoxDecoration(
+        color: OmiColors.surface1,
+        borderRadius: BorderRadius.circular(10),
+      ),
       child: Row(
         children: [
-          chip(WalStatusFilter.pending, context.l10n.pending, syncProvider.pendingStatusCount),
-          chip(WalStatusFilter.synced, context.l10n.synced, syncProvider.syncedStatusCount),
-          chip(WalStatusFilter.corrupted, context.l10n.failedStatus, syncProvider.corruptedStatusCount),
+          chip(
+            WalStatusFilter.pending,
+            context.l10n.pending,
+            syncProvider.pendingStatusCount,
+          ),
+          chip(
+            WalStatusFilter.synced,
+            context.l10n.synced,
+            syncProvider.syncedStatusCount,
+          ),
+          chip(
+            WalStatusFilter.corrupted,
+            context.l10n.failedStatus,
+            syncProvider.corruptedStatusCount,
+          ),
         ],
       ),
     );
@@ -703,19 +944,41 @@ class _SyncPageState extends State<SyncPage> {
 
     // Build a single flattened list with source headers interleaved
     final List<_PendingListItem> items = [];
-    void addSection(String label, FaIconData icon, Color color, List<Wal> wals) {
+    void addSection(
+      String label,
+      FaIconData icon,
+      Color color,
+      List<Wal> wals,
+    ) {
       items.add(_PendingListItem.header(label, icon, color, wals.length));
       for (final wal in wals) {
         items.add(_PendingListItem.wal(wal));
       }
     }
 
-    if (phoneWals.isNotEmpty) addSection(context.l10n.phone, FontAwesomeIcons.mobileScreen, Colors.grey, phoneWals);
+    if (phoneWals.isNotEmpty) {
+      addSection(
+        context.l10n.phone,
+        FontAwesomeIcons.mobileScreen,
+        Colors.grey,
+        phoneWals,
+      );
+    }
     if (sdCardWals.isNotEmpty) {
-      addSection(context.l10n.sdCard, FontAwesomeIcons.sdCard, OmiColors.textSecondary, sdCardWals);
+      addSection(
+        context.l10n.sdCard,
+        FontAwesomeIcons.sdCard,
+        OmiColors.textSecondary,
+        sdCardWals,
+      );
     }
     if (limitlessWals.isNotEmpty) {
-      addSection(context.l10n.limitless, FontAwesomeIcons.bolt, Colors.teal, limitlessWals);
+      addSection(
+        context.l10n.limitless,
+        FontAwesomeIcons.bolt,
+        Colors.teal,
+        limitlessWals,
+      );
     }
 
     return SliverList.builder(
@@ -731,10 +994,17 @@ class _SyncPageState extends State<SyncPage> {
                 const SizedBox(width: 8),
                 Text(
                   item.label!,
-                  style: TextStyle(color: item.color, fontSize: 13, fontWeight: FontWeight.w600),
+                  style: TextStyle(
+                    color: item.color,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
                 const SizedBox(width: 6),
-                Text('${item.count}', style: TextStyle(color: Colors.grey.shade600, fontSize: 13)),
+                Text(
+                  '${item.count}',
+                  style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
+                ),
               ],
             ),
           );
@@ -744,7 +1014,9 @@ class _SyncPageState extends State<SyncPage> {
           child: WalListItem(
             wal: item.wal!,
             walIdx: index,
-            date: DateTime.fromMillisecondsSinceEpoch(item.wal!.timerStart * 1000),
+            date: DateTime.fromMillisecondsSinceEpoch(
+              item.wal!.timerStart * 1000,
+            ),
           ),
         );
       },
@@ -816,7 +1088,12 @@ class _SyncPageState extends State<SyncPage> {
                   final wals = syncProvider.filteredByStatusWals;
 
                   if (wals.isEmpty) {
-                    return SliverToBoxAdapter(child: _buildEmptyFilterState(context, syncProvider.statusFilter));
+                    return SliverToBoxAdapter(
+                      child: _buildEmptyFilterState(
+                        context,
+                        syncProvider.statusFilter,
+                      ),
+                    );
                   }
 
                   if (syncProvider.statusFilter == WalStatusFilter.pending) {
@@ -844,8 +1121,15 @@ class _SyncPageState extends State<SyncPage> {
 Map<DateTime, List<Wal>> _groupWalsByDate(List<Wal> sortedWals) {
   final groupedWals = <DateTime, List<Wal>>{};
   for (final wal in sortedWals) {
-    final createdAt = DateTime.fromMillisecondsSinceEpoch(wal.timerStart * 1000).toLocal();
-    final date = DateTime(createdAt.year, createdAt.month, createdAt.day, createdAt.hour);
+    final createdAt = DateTime.fromMillisecondsSinceEpoch(
+      wal.timerStart * 1000,
+    ).toLocal();
+    final date = DateTime(
+      createdAt.year,
+      createdAt.month,
+      createdAt.day,
+      createdAt.hour,
+    );
     groupedWals.putIfAbsent(date, () => <Wal>[]).add(wal);
   }
   return groupedWals;
@@ -910,13 +1194,21 @@ class _OptimizedWalsListWidgetState extends State<OptimizedWalsListWidget> {
             padding: EdgeInsets.fromLTRB(20, index == 0 ? 0 : 24, 20, 8),
             child: Text(
               '${OmiDateFormat.of(context).dayHeader(item.date)} · ${OmiDateFormat.of(context).time(item.date)}',
-              style: TextStyle(color: Colors.grey.shade500, fontSize: 13, fontWeight: FontWeight.w500),
+              style: TextStyle(
+                color: Colors.grey.shade500,
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+              ),
             ),
           );
         } else if (item is WalItem) {
           return Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
-            child: WalListItem(wal: item.wal, walIdx: item.index, date: item.date),
+            child: WalListItem(
+              wal: item.wal,
+              walIdx: item.index,
+              date: item.date,
+            ),
           );
         }
         return const SizedBox.shrink();

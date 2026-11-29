@@ -13,6 +13,7 @@ import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/ring_drain_policy.dart';
 import 'package:omi/services/wals/ring_storage_sync.dart';
 import 'package:omi/services/wals/storage_clear.dart';
+import 'package:omi/services/wals/storage_sync.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -35,6 +36,8 @@ class _Ring extends RingStorageSyncImpl {
   final events = <String>[];
   Completer<void>? _read;
   int reads = 0;
+  bool refreshConfirmed = true;
+  bool loseConfirmationAfterClear = false;
   final pending = Wal(
     timerStart: 1704067200,
     codec: BleAudioCodec.opus,
@@ -53,11 +56,13 @@ class _Ring extends RingStorageSyncImpl {
   @override
   bool get isSyncing => _read != null;
   @override
-  Future<void> refreshWalsFromDevice() async {}
+  Future<bool> refreshWalsFromDevice({String? firmwareVersion}) async => refreshConfirmed;
   @override
   Future<List<Wal>> getMissingWals() async => pending.status == WalStatus.miss ? [pending] : [];
   @override
-  Future<SyncLocalFilesResponse?> syncAll({IWalSyncProgressListener? progress}) async {
+  Future<SyncLocalFilesResponse?> syncAll({
+    IWalSyncProgressListener? progress,
+  }) async {
     reads++;
     final read = _read = Completer<void>();
     await read.future;
@@ -76,7 +81,15 @@ class _Ring extends RingStorageSyncImpl {
     }
     events.add('clear');
     pending.status = WalStatus.synced;
+    if (loseConfirmationAfterClear) refreshConfirmed = false;
   }
+}
+
+class _Storage extends StorageSyncImpl {
+  _Storage() : super(_Listener());
+
+  @override
+  Future<bool> refreshWalsFromDevice() async => true;
 }
 
 class _Service implements IWalService {
@@ -96,15 +109,17 @@ class _Service implements IWalService {
 
 SyncUploadGate _offlineGate() => SyncUploadGate(
       limiter: SyncRateLimiter.instance,
-      uploader: (files,
-          {onUploadProgress,
-          conversationId,
-          captureEvidence,
-          recordingSessionId,
-          audioStartSeconds,
-          audioEndSeconds,
-          claimLiveCapture = false,
-          geolocation}) async {
+      uploader: (
+        files, {
+        onUploadProgress,
+        conversationId,
+        captureEvidence,
+        recordingSessionId,
+        audioStartSeconds,
+        audioEndSeconds,
+        claimLiveCapture = false,
+        geolocation,
+      }) async {
         throw StateError('unexpected upload in storage-clear test');
       },
       fairUseStatusLoader: () async => {'stage': 'none'},
@@ -133,175 +148,399 @@ void main() {
   });
 
   tearDown(() async {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      null,
+    );
     if (tempDir.existsSync()) await tempDir.delete(recursive: true);
   });
 
-  test('deleting not-uploaded audio stops an active pendant read, clears phone and pendant, then resumes', () async {
-    if (!ringDrainRecoveryEnabled) return;
-    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    Wal phoneWal(int ago, WalStatus status) => Wal(
-          timerStart: now - ago,
-          codec: BleAudioCodec.opus,
-          seconds: 60,
-          status: status,
-          storage: WalStorage.disk,
-          device: 'phone',
-        );
-    final phone = LocalWalSyncImpl(_Listener(), uploadGate: _offlineGate(), persistWals: (_) async {});
-    final waiting = [phoneWal(600, WalStatus.miss), phoneWal(540, WalStatus.miss)];
-    final uploaded = phoneWal(300, WalStatus.synced);
-    // Accepted by the server, not settled: not "not uploaded", and its row is
-    // the only handle reconciliation has on the job.
-    final accepted = phoneWal(240, WalStatus.uploaded);
-    phone.testWals = [...waiting, uploaded, accepted];
-    final ring = _Ring();
-    final syncs = WalSyncs(_Listener(), phoneSync: phone, ringSync: ring);
-    final pendant = BtDevice(id: 'pendant', name: 'Omi', type: DeviceType.omi, rssi: -40);
-    syncs.setDevice(pendant, firmwareVersion: '3.0.21');
-    syncs.configureRingDrain(() => true);
-    await _settle();
-    expect(ring.isSyncing, isTrue, reason: 'the drain is reading the pendant when the user opens Manage Storage');
+  test(
+    'deleting not-uploaded audio stops an active pendant read, clears phone and pendant, then resumes',
+    () async {
+      if (!ringDrainRecoveryEnabled) return;
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      Wal phoneWal(int ago, WalStatus status) => Wal(
+            timerStart: now - ago,
+            codec: BleAudioCodec.opus,
+            seconds: 60,
+            status: status,
+            storage: WalStorage.disk,
+            device: 'phone',
+          );
+      final phone = LocalWalSyncImpl(
+        _Listener(),
+        uploadGate: _offlineGate(),
+        persistWals: (_) async {},
+      );
+      final waiting = [
+        phoneWal(600, WalStatus.miss),
+        phoneWal(540, WalStatus.miss),
+      ];
+      final uploaded = phoneWal(300, WalStatus.synced);
+      // Accepted by the server, not settled: not "not uploaded", and its row is
+      // the only handle reconciliation has on the job.
+      final accepted = phoneWal(240, WalStatus.uploaded);
+      phone.testWals = [...waiting, uploaded, accepted];
+      final ring = _Ring();
+      final syncs = WalSyncs(
+        _Listener(),
+        phoneSync: phone,
+        storageSync: _Storage(),
+        ringSync: ring,
+      );
+      final pendant = BtDevice(
+        id: 'pendant',
+        name: 'Omi',
+        type: DeviceType.omi,
+        rssi: -40,
+      );
+      syncs.setDevice(pendant, firmwareVersion: '3.0.21');
+      syncs.flashPage.setDevice(pendant);
+      syncs.configureRingDrain(() => true);
+      await _settle();
+      expect(
+        ring.isSyncing,
+        isTrue,
+        reason: 'the drain is reading the pendant when the user opens Manage Storage',
+      );
 
-    final provider = SyncProvider(walService: _Service(syncs), uploadGate: _offlineGate(), startBackgroundSync: false);
-    addTearDown(() {
-      ring.finishRead();
-      syncs.disableRingDrain();
-      provider.dispose();
-    });
-    await provider.initialized;
-    expect(provider.storageAmounts.devicePendingSeconds, 11 * 3600);
-    expect(provider.storageAmounts.phonePendingSeconds, 120);
+      final provider = SyncProvider(
+        walService: _Service(syncs),
+        uploadGate: _offlineGate(),
+        startBackgroundSync: false,
+      );
+      addTearDown(() {
+        ring.finishRead();
+        syncs.disableRingDrain();
+        provider.dispose();
+      });
+      await provider.initialized;
+      expect(provider.storageAmounts.devicePendingSeconds, 11 * 3600);
+      expect(provider.storageAmounts.phonePendingSeconds, 120);
 
-    final phases = <StorageClearPhase>[];
-    final outcome = await provider.clearStorage(
-      StorageClearScope.notUploaded,
-      firmwareVersion: '3.0.21',
-      onProgress: (p) => phases.add(p.phase),
-    );
+      final phases = <StorageClearPhase>[];
+      final outcome = await provider.clearStorage(
+        StorageClearScope.notUploaded,
+        firmwareVersion: '3.0.21',
+        onProgress: (p) => phases.add(p.phase),
+      );
 
-    expect(ring.events, ['clear'], reason: 'the read stopped before the ring clear, so it was not refused');
-    expect(outcome.complete, isTrue);
-    expect(outcome.deletedSeconds, 11 * 3600 + 120);
-    expect(phases.first, StorageClearPhase.stopping);
-    expect(phases, contains(StorageClearPhase.deleting));
-    expect(phases.last, StorageClearPhase.verifying);
-    expect(provider.allWals, unorderedEquals([uploaded, accepted]), reason: 'uploaded audio is not part of this scope');
-    expect(syncs.transfersHeldForClear, isFalse, reason: 'the hold is released on the way out');
+      expect(
+        ring.events,
+        ['clear'],
+        reason: 'the read stopped before the ring clear, so it was not refused',
+      );
+      expect(outcome.complete, isTrue);
+      expect(outcome.deletedSeconds, 11 * 3600 + 120);
+      expect(phases.first, StorageClearPhase.stopping);
+      expect(phases, contains(StorageClearPhase.deleting));
+      expect(phases.last, StorageClearPhase.verifying);
+      expect(
+        provider.allWals,
+        unorderedEquals([uploaded, accepted]),
+        reason: 'uploaded audio is not part of this scope',
+      );
+      expect(
+        syncs.transfersHeldForClear,
+        isFalse,
+        reason: 'the hold is released on the way out',
+      );
 
-    final readsBefore = ring.reads;
-    ring.pending.status = WalStatus.miss; // the pendant kept recording
-    unawaited(syncs.wakeRingDrain());
-    await _settle();
-    expect(ring.reads, readsBefore + 1, reason: 'the drain resumes after the clear');
-  });
+      final readsBefore = ring.reads;
+      ring.pending.status = WalStatus.miss; // the pendant kept recording
+      unawaited(syncs.wakeRingDrain());
+      await _settle();
+      expect(
+        ring.reads,
+        readsBefore + 1,
+        reason: 'the drain resumes after the clear',
+      );
+    },
+  );
 
-  test('freeing space removes only uploaded copies and never stops the pendant read', () async {
-    if (!ringDrainRecoveryEnabled) return;
-    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    final phone = LocalWalSyncImpl(_Listener(), uploadGate: _offlineGate(), persistWals: (_) async {});
-    final waiting = Wal(
+  test(
+    'freeing space removes only uploaded copies and never stops the pendant read',
+    () async {
+      if (!ringDrainRecoveryEnabled) return;
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final phone = LocalWalSyncImpl(
+        _Listener(),
+        uploadGate: _offlineGate(),
+        persistWals: (_) async {},
+      );
+      final waiting = Wal(
         timerStart: now - 600,
         codec: BleAudioCodec.opus,
         seconds: 60,
         status: WalStatus.miss,
         storage: WalStorage.disk,
-        device: 'phone');
-    final uploaded = Wal(
+        device: 'phone',
+      );
+      final uploaded = Wal(
         timerStart: now - 300,
         codec: BleAudioCodec.opus,
         seconds: 60,
         status: WalStatus.synced,
         storage: WalStorage.disk,
-        device: 'phone');
-    phone.testWals = [waiting, uploaded];
-    final ring = _Ring();
-    final syncs = WalSyncs(_Listener(), phoneSync: phone, ringSync: ring);
-    syncs.setDevice(BtDevice(id: 'pendant', name: 'Omi', type: DeviceType.omi, rssi: -40), firmwareVersion: '3.0.21');
-    syncs.configureRingDrain(() => true);
-    await _settle();
-    final provider = SyncProvider(walService: _Service(syncs), uploadGate: _offlineGate(), startBackgroundSync: false);
-    addTearDown(() {
-      ring.finishRead();
-      syncs.disableRingDrain();
-      provider.dispose();
-    });
-    await provider.initialized;
-    final outcome = await provider.clearStorage(StorageClearScope.uploaded);
+        device: 'phone',
+      );
+      phone.testWals = [waiting, uploaded];
+      final ring = _Ring();
+      final syncs = WalSyncs(
+        _Listener(),
+        phoneSync: phone,
+        storageSync: _Storage(),
+        ringSync: ring,
+      );
+      syncs.setDevice(
+        BtDevice(id: 'pendant', name: 'Omi', type: DeviceType.omi, rssi: -40),
+        firmwareVersion: '3.0.21',
+      );
+      syncs.flashPage.setDevice(
+        BtDevice(id: 'pendant', name: 'Omi', type: DeviceType.omi, rssi: -40),
+      );
+      syncs.configureRingDrain(() => true);
+      await _settle();
+      final provider = SyncProvider(
+        walService: _Service(syncs),
+        uploadGate: _offlineGate(),
+        startBackgroundSync: false,
+      );
+      addTearDown(() {
+        ring.finishRead();
+        syncs.disableRingDrain();
+        provider.dispose();
+      });
+      await provider.initialized;
+      final outcome = await provider.clearStorage(StorageClearScope.uploaded);
 
-    expect(outcome.complete, isTrue);
-    expect(outcome.deletedSeconds, 60);
-    expect(ring.isSyncing, isTrue, reason: 'nothing that is lost by deleting was touched');
-    expect(provider.allWals, containsAll([ring.pending, waiting]));
-    expect(provider.allWals, isNot(contains(uploaded)));
-  });
+      expect(outcome.complete, isTrue);
+      expect(outcome.deletedSeconds, 60);
+      expect(
+        ring.isSyncing,
+        isTrue,
+        reason: 'nothing that is lost by deleting was touched',
+      );
+      expect(provider.allWals, containsAll([ring.pending, waiting]));
+      expect(provider.allWals, isNot(contains(uploaded)));
+    },
+  );
 
-  test('an upload started outside the coordinator is waited for, and a clear never deletes it', () async {
-    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    Wal waitingWal(int ago) => Wal(
-        timerStart: now - ago,
-        codec: BleAudioCodec.opus,
-        seconds: 60,
-        status: WalStatus.miss,
-        storage: WalStorage.disk,
-        device: 'phone');
-    final phone = LocalWalSyncImpl(_Listener(), uploadGate: _offlineGate(), persistWals: (_) async {});
-    // A live-session retry calls phone.syncWal directly, outside WalSyncs.
-    final uploading = waitingWal(600)..isSyncing = true;
-    final idle = waitingWal(540);
-    phone.testWals = [uploading, idle];
-    final syncs = WalSyncs(_Listener(), phoneSync: phone, ringSync: _Ring());
-    final provider = SyncProvider(walService: _Service(syncs), uploadGate: _offlineGate(), startBackgroundSync: false);
-    addTearDown(provider.dispose);
-    await provider.initialized;
+  test(
+    'not-uploaded clear keeps device rows when the first inventory read is unconfirmed',
+    () async {
+      final phone = LocalWalSyncImpl(
+        _Listener(),
+        uploadGate: _offlineGate(),
+        persistWals: (_) async {},
+      );
+      final ring = _Ring();
+      final syncs = WalSyncs(
+        _Listener(),
+        phoneSync: phone,
+        storageSync: _Storage(),
+        ringSync: ring,
+      );
+      syncs.setDevice(
+        BtDevice(id: 'pendant', name: 'Omi', type: DeviceType.omi, rssi: -40),
+        firmwareVersion: '3.0.21',
+      );
+      syncs.flashPage.setDevice(
+        BtDevice(id: 'pendant', name: 'Omi', type: DeviceType.omi, rssi: -40),
+      );
+      final provider = SyncProvider(
+        walService: _Service(syncs),
+        uploadGate: _offlineGate(),
+        startBackgroundSync: false,
+      );
+      addTearDown(() {
+        syncs.disableRingDrain();
+        provider.dispose();
+      });
+      await provider.initialized;
+      ring.refreshConfirmed = false;
 
-    final outcome = await provider.clearStorage(
-      StorageClearScope.notUploaded,
-      settleTimeout: const Duration(milliseconds: 200),
-    );
-    expect(outcome.failed, isTrue);
-    expect(phone.testWals, containsAll([uploading, idle]), reason: 'nothing is deleted while an upload runs');
+      final outcome = await provider.clearStorage(
+        StorageClearScope.notUploaded,
+        firmwareVersion: '3.0.21',
+      );
 
-    // Even inside a clear, the bulk delete never removes a recording mid-upload.
-    await phone.deleteAllPendingWals(includeAccepted: false);
-    expect(phone.testWals, [uploading]);
-  });
+      expect(outcome.failed, isTrue);
+      expect(outcome.deletedSeconds, 0);
+      expect(
+        ring.events,
+        isEmpty,
+        reason: 'a stale inventory cannot authorize deletion',
+      );
+      expect(provider.allWals, contains(ring.pending));
+    },
+  );
 
-  test('a transfer that will not stop in time aborts the clear and deletes nothing', () async {
-    if (!ringDrainRecoveryEnabled) return;
-    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    final phone = LocalWalSyncImpl(_Listener(), uploadGate: _offlineGate(), persistWals: (_) async {});
-    final waiting = Wal(
+  test(
+    'not-uploaded clear retains device rows when the final inventory read is unconfirmed',
+    () async {
+      final phone = LocalWalSyncImpl(
+        _Listener(),
+        uploadGate: _offlineGate(),
+        persistWals: (_) async {},
+      );
+      final ring = _Ring()..loseConfirmationAfterClear = true;
+      final syncs = WalSyncs(
+        _Listener(),
+        phoneSync: phone,
+        storageSync: _Storage(),
+        ringSync: ring,
+      );
+      syncs.setDevice(
+        BtDevice(id: 'pendant', name: 'Omi', type: DeviceType.omi, rssi: -40),
+        firmwareVersion: '3.0.21',
+      );
+      syncs.flashPage.setDevice(
+        BtDevice(id: 'pendant', name: 'Omi', type: DeviceType.omi, rssi: -40),
+      );
+      final provider = SyncProvider(
+        walService: _Service(syncs),
+        uploadGate: _offlineGate(),
+        startBackgroundSync: false,
+      );
+      addTearDown(() {
+        syncs.disableRingDrain();
+        provider.dispose();
+      });
+      await provider.initialized;
+
+      final outcome = await provider.clearStorage(
+        StorageClearScope.notUploaded,
+        firmwareVersion: '3.0.21',
+      );
+
+      expect(ring.events, ['clear']);
+      expect(outcome.failed, isTrue);
+      expect(outcome.remainingCount, 1);
+      expect(
+        provider.allWals,
+        contains(ring.pending),
+        reason: 'the unconfirmed device row stays visible',
+      );
+    },
+  );
+
+  test(
+    'an upload started outside the coordinator is waited for, and a clear never deletes it',
+    () async {
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      Wal waitingWal(int ago) => Wal(
+            timerStart: now - ago,
+            codec: BleAudioCodec.opus,
+            seconds: 60,
+            status: WalStatus.miss,
+            storage: WalStorage.disk,
+            device: 'phone',
+          );
+      final phone = LocalWalSyncImpl(
+        _Listener(),
+        uploadGate: _offlineGate(),
+        persistWals: (_) async {},
+      );
+      // A live-session retry calls phone.syncWal directly, outside WalSyncs.
+      final uploading = waitingWal(600)..isSyncing = true;
+      final idle = waitingWal(540);
+      phone.testWals = [uploading, idle];
+      final syncs = WalSyncs(
+        _Listener(),
+        phoneSync: phone,
+        storageSync: _Storage(),
+        ringSync: _Ring(),
+      );
+      final provider = SyncProvider(
+        walService: _Service(syncs),
+        uploadGate: _offlineGate(),
+        startBackgroundSync: false,
+      );
+      addTearDown(provider.dispose);
+      await provider.initialized;
+
+      final outcome = await provider.clearStorage(
+        StorageClearScope.notUploaded,
+        settleTimeout: const Duration(milliseconds: 200),
+      );
+      expect(outcome.failed, isTrue);
+      expect(
+        phone.testWals,
+        containsAll([uploading, idle]),
+        reason: 'nothing is deleted while an upload runs',
+      );
+
+      // Even inside a clear, the bulk delete never removes a recording mid-upload.
+      await phone.deleteAllPendingWals(includeAccepted: false);
+      expect(phone.testWals, [uploading]);
+    },
+  );
+
+  test(
+    'a transfer that will not stop in time aborts the clear and deletes nothing',
+    () async {
+      if (!ringDrainRecoveryEnabled) return;
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final phone = LocalWalSyncImpl(
+        _Listener(),
+        uploadGate: _offlineGate(),
+        persistWals: (_) async {},
+      );
+      final waiting = Wal(
         timerStart: now - 600,
         codec: BleAudioCodec.opus,
         seconds: 60,
         status: WalStatus.miss,
         storage: WalStorage.disk,
-        device: 'phone');
-    phone.testWals = [waiting];
-    final ring = _StuckRing();
-    final syncs = WalSyncs(_Listener(), phoneSync: phone, ringSync: ring);
-    syncs.setDevice(BtDevice(id: 'pendant', name: 'Omi', type: DeviceType.omi, rssi: -40), firmwareVersion: '3.0.21');
-    syncs.configureRingDrain(() => true);
-    await _settle();
-    final provider = SyncProvider(walService: _Service(syncs), uploadGate: _offlineGate(), startBackgroundSync: false);
-    addTearDown(() {
-      ring.release();
-      syncs.disableRingDrain();
-      provider.dispose();
-    });
-    await provider.initialized;
+        device: 'phone',
+      );
+      phone.testWals = [waiting];
+      final ring = _StuckRing();
+      final syncs = WalSyncs(
+        _Listener(),
+        phoneSync: phone,
+        storageSync: _Storage(),
+        ringSync: ring,
+      );
+      syncs.setDevice(
+        BtDevice(id: 'pendant', name: 'Omi', type: DeviceType.omi, rssi: -40),
+        firmwareVersion: '3.0.21',
+      );
+      syncs.flashPage.setDevice(
+        BtDevice(id: 'pendant', name: 'Omi', type: DeviceType.omi, rssi: -40),
+      );
+      syncs.configureRingDrain(() => true);
+      await _settle();
+      final provider = SyncProvider(
+        walService: _Service(syncs),
+        uploadGate: _offlineGate(),
+        startBackgroundSync: false,
+      );
+      addTearDown(() {
+        ring.release();
+        syncs.disableRingDrain();
+        provider.dispose();
+      });
+      await provider.initialized;
 
-    final outcome =
-        await provider.clearStorage(StorageClearScope.notUploaded, settleTimeout: const Duration(milliseconds: 300));
+      final outcome = await provider.clearStorage(
+        StorageClearScope.notUploaded,
+        settleTimeout: const Duration(milliseconds: 300),
+      );
 
-    expect(outcome.failed, isTrue);
-    expect(outcome.deletedSeconds, 0);
-    expect(ring.events, isEmpty, reason: 'no clear was sent while the read was still running');
-    expect(provider.allWals, contains(waiting));
-    expect(syncs.transfersHeldForClear, isFalse);
-  });
+      expect(outcome.failed, isTrue);
+      expect(outcome.deletedSeconds, 0);
+      expect(
+        ring.events,
+        isEmpty,
+        reason: 'no clear was sent while the read was still running',
+      );
+      expect(provider.allWals, contains(waiting));
+      expect(syncs.transfersHeldForClear, isFalse);
+    },
+  );
 }
 
 /// A reader that ignores cancellation, as a wedged BLE read would.
