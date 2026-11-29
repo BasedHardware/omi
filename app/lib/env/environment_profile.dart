@@ -68,3 +68,10 @@ enum AppEnvironmentProfile {
     );
   }
 }
+
+/// True only in a build made with `--dart-define=OMI_APP_PROFILE=local_dev`.
+///
+/// Keyed on the define rather than [AppEnvironmentProfile.forFlavor], which also resolves to local_dev
+/// for a dev-flavour build that was given no profile at all. Local-dev-only startup and session
+/// recovery behaviour keys on this, so every other build keeps its behaviour exactly.
+const bool kLocalDevProfileBuild = String.fromEnvironment('OMI_APP_PROFILE') == 'local_dev';
