@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:connectivity_plus_platform_interface/connectivity_plus_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
@@ -12,6 +13,7 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/settings/widgets/cancel_subscription_sheet.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/services.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -31,21 +33,27 @@ class _Usage extends UsageProvider {
   Future<void> fetchSubscription({bool fresh = false}) async {}
 }
 
-/// Only what the gate reads; the real provider needs the BLE service stack.
-class _FakeDevice extends ChangeNotifier implements DeviceProvider {
-  _FakeDevice({this.connectedDevice, this.pairedDevice});
+class _NoConnectivity extends ConnectivityPlatform {
   @override
-  BtDevice? connectedDevice;
+  Future<List<ConnectivityResult>> checkConnectivity() async => [ConnectivityResult.none];
   @override
-  BtDevice? pairedDevice;
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+  Stream<List<ConnectivityResult>> get onConnectivityChanged => const Stream.empty();
 }
+
+/// The real provider, so the gate reads its own capability-normalized identity; no BLE is touched.
+DeviceProvider _device({BtDevice? connected, BtDevice? paired}) => DeviceProvider(
+      deviceInfoConnectionLoader: (_) async => null,
+      chargingConnectionLoader: (_) async => null,
+    )
+      ..connectedDevice = connected
+      ..pairedDevice = paired;
 
 final _omi = BtDevice(name: 'Omi', id: 'AA:BB', type: DeviceType.omi, rssi: 0);
 final _plaud = BtDevice(name: 'Plaud', id: 'CC:DD', type: DeviceType.plaud, rssi: 0);
 final _forgotten = BtDevice(name: '', id: '', type: DeviceType.omi, rssi: 0);
+// One OmiGlass: advertised as Omi, resolved as OpenGlass once the provider read its capabilities.
+final _glassAdvertisedAsOmi = BtDevice(name: 'Omi', id: 'EE:FF', type: DeviceType.omi, rssi: 0);
+final _glassResolved = BtDevice(name: 'Omi', id: 'EE:FF', type: DeviceType.openglass, rssi: 0);
 
 const _devicePageText = 'device page';
 final _link = find.byKey(const ValueKey('cancel_check_my_omi'));
@@ -128,7 +136,16 @@ Future<void> _loadSfPro() async {
 
 void main() {
   late RecordingAdapter analytics;
-  setUpAll(_loadSfPro);
+  setUpAll(() async {
+    await _loadSfPro();
+    // The real DeviceProvider subscribes to the device service (as in device_provider_test.dart).
+    SharedPreferences.setMockInitialValues({});
+    await SharedPreferencesUtil.init();
+    ConnectivityPlatform.instance = _NoConnectivity();
+    try {
+      await ServiceManager.init();
+    } catch (_) {}
+  });
   setUp(() async {
     AnalyticsManager.resetForTesting();
     SharedPreferences.setMockInitialValues({});
@@ -223,12 +240,14 @@ void main() {
   });
 
   group('device gate', () {
+    /// [render] names a review PNG per reason (SURFACE_RENDER_OUTPUT only).
     Future<void> expectLink(WidgetTester tester, bool shows,
-        {DeviceProvider? device, bool savedOmi = false, BtDevice? saved}) async {
+        {DeviceProvider? device, bool savedOmi = false, BtDevice? saved, String? render}) async {
       for (final key in withLink) {
         final l10n = await _pumpFlow(tester, device: device, savedOmi: savedOmi, saved: saved);
         await _pickReason(tester, reasons[key]!(l10n), l10n);
         expect(_link, shows ? findsOneWidget : findsNothing, reason: key);
+        if (render != null) await writeSurfaceRender(tester, '$render-$key');
         await tester.pumpWidget(const SizedBox());
       }
     }
@@ -244,23 +263,55 @@ void main() {
     });
 
     testWidgets('forgotten device: no link', (tester) async {
-      await expectLink(tester, false, saved: _forgotten, device: _FakeDevice(pairedDevice: _forgotten));
+      await expectLink(tester, false, saved: _forgotten, device: _device(paired: _forgotten));
     });
 
     testWidgets('a remembered device that is not an Omi: no link', (tester) async {
-      await expectLink(tester, false, saved: _plaud, device: _FakeDevice(pairedDevice: _plaud));
+      await expectLink(tester, false, saved: _plaud, device: _device(paired: _plaud));
     });
 
     testWidgets('saved Omi before the device provider hydrates it: link shows', (tester) async {
-      await expectLink(tester, true, savedOmi: true, device: _FakeDevice());
+      await expectLink(tester, true, savedOmi: true, device: _device(), render: 'saved-pairing-before-hydration');
+    });
+
+    testWidgets('OmiGlass advertised as Omi, resolved as OpenGlass: no link', (tester) async {
+      await expectLink(tester, false,
+          saved: _glassResolved, device: _device(connected: _glassAdvertisedAsOmi, paired: _glassResolved));
+    });
+
+    testWidgets('a device change while the field is focused keeps focus and text', (tester) async {
+      final device = _device(paired: _omi);
+      final l10n = await _pumpFlow(tester, savedOmi: false, device: device);
+      await _pickReason(tester, l10n.cancelReasonNotUsing, l10n);
+      await tester.tap(find.byType(TextField));
+      await tester.enterText(find.byType(TextField), 'Mic seems off');
+      await tester.pumpAndSettle();
+      final focus = tester.widget<EditableText>(find.byType(EditableText)).focusNode;
+      expect(focus.hasFocus, isTrue);
+      expect(_link, findsOneWidget);
+
+      device.pairedDevice = _forgotten; // forgotten elsewhere: the link goes
+      device.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(_link, findsNothing);
+      expect(tester.widget<EditableText>(find.byType(EditableText)).focusNode, same(focus));
+      expect(focus.hasFocus, isTrue);
+      expect(find.text('Mic seems off'), findsOneWidget);
+
+      device.pairedDevice = _omi; // and comes back
+      device.notifyListeners();
+      await tester.pumpAndSettle();
+      expect(_link, findsOneWidget);
+      expect(focus.hasFocus, isTrue);
+      expect(find.text('Mic seems off'), findsOneWidget);
     });
 
     testWidgets('remembered Omi, disconnected: link shows', (tester) async {
-      await expectLink(tester, true, device: _FakeDevice(pairedDevice: _omi));
+      await expectLink(tester, true, device: _device(paired: _omi));
     });
 
     testWidgets('connected Omi: link shows', (tester) async {
-      await expectLink(tester, true, device: _FakeDevice(connectedDevice: _omi));
+      await expectLink(tester, true, device: _device(connected: _omi));
     });
   });
 

@@ -12,6 +12,7 @@ import 'package:omi/pages/settings/device_settings.dart';
 import 'package:omi/pages/settings/widgets/leave_flow_widgets.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/billing_price.dart';
@@ -143,14 +144,13 @@ class _CancelSubscriptionFlowState extends State<CancelSubscriptionFlow> {
 /// Reasons a device check might fix; only these offer Check My Omi on the feedback step.
 const _deviceCheckReasons = {'not_using_enough', 'audio_quality'};
 
-/// A connected Omi, or one the app remembers (the saved pairing counts before the provider hydrates
-/// it), as the quiet payer row checks. Without one, Device Settings has nothing to check.
+/// A connected or remembered Omi. Uses the provider's capability-normalized identity (an OmiGlass that
+/// advertises as Omi resolves as OpenGlass) and falls back to the saved pairing before the provider
+/// hydrates it. Without an Omi, Device Settings has nothing to check.
 bool _hasOmi(DeviceProvider? device) {
-  final connected = device?.connectedDevice;
-  if (connected != null) return connected.type == DeviceType.omi;
-  final paired = device?.pairedDevice;
-  final omi = paired != null && paired.id.isNotEmpty ? paired : SharedPreferencesUtil().btDevice;
-  return omi.id.isNotEmpty && omi.type == DeviceType.omi;
+  final normalized = device?.capabilityNormalizedDevice;
+  final identity = normalized != null && normalized.id.isNotEmpty ? normalized : SharedPreferencesUtil().btDevice;
+  return identity.id.isNotEmpty && DeviceConnectionFactory.resolveDeviceType(identity) == DeviceType.omi;
 }
 
 class _CancelFeedbackStep extends StatelessWidget {
@@ -191,30 +191,30 @@ class _CancelFeedbackStep extends StatelessWidget {
       title: title,
       subtitle: subtitle,
       scrollActionsWhenCramped: true,
-      body: !offerCheck
-          ? field
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                field,
-                // Compact buttons pad their label by md; xs more lines it up with the field's xl gutter.
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xs),
-                  child: OmiButton.tertiary(
-                    key: const ValueKey('cancel_check_my_omi'),
-                    label: l10n.cancelCheckMyOmi,
-                    size: OmiButtonSize.compact,
-                    maxLines: null,
-                    onPressed: () {
-                      const TypedEvents().emit(SubscriptionCancelHelpTapped(
-                          reason: SubscriptionCancelHelpTappedReason.values.firstWhere((r) => r.wireName == reason,
-                              orElse: () => SubscriptionCancelHelpTappedReason.unknown)));
-                      routeToPage(context, flow.devicePage?.call() ?? const DeviceSettings());
-                    },
-                  ),
-                ),
-              ],
+      // The field stays first in one Column, so a change in eligibility never rebuilds it (focus stays).
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          field,
+          // Compact buttons pad their label by md; xs more lines it up with the field's xl gutter.
+          if (offerCheck)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xs),
+              child: OmiButton.tertiary(
+                key: const ValueKey('cancel_check_my_omi'),
+                label: l10n.cancelCheckMyOmi,
+                size: OmiButtonSize.compact,
+                maxLines: null,
+                onPressed: () {
+                  const TypedEvents().emit(SubscriptionCancelHelpTapped(
+                      reason: SubscriptionCancelHelpTappedReason.values.firstWhere((r) => r.wireName == reason,
+                          orElse: () => SubscriptionCancelHelpTappedReason.unknown)));
+                  routeToPage(context, flow.devicePage?.call() ?? const DeviceSettings());
+                },
+              ),
             ),
+        ],
+      ),
       actions: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
