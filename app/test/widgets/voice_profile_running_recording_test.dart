@@ -51,23 +51,36 @@ class _Capture extends CaptureProvider {
           localSegmentStore: LocalSegmentStore.disabled(),
         ) {
     recordingState = state;
-    if (heard) {
-      segments = [
-        TranscriptSegment(
-          id: 's1',
-          text: 'Let us go through the quarterly numbers.',
-          speaker: 'SPEAKER_00',
-          isUser: false,
-          personId: null,
-          translations: [],
-          start: 0,
-          end: 3,
-        ),
-      ];
-    }
+    if (heard) hear();
   }
 
-  final String? source;
+  /// Someone is talking: the current conversation has words in it.
+  void hear() {
+    segments = [
+      TranscriptSegment(
+        id: 's1',
+        text: 'Let us go through the quarterly numbers.',
+        speaker: 'SPEAKER_00',
+        isUser: false,
+        personId: null,
+        translations: [],
+        start: 0,
+        end: 3,
+      ),
+    ];
+  }
+
+  /// An Omi starts streaming a conversation that already has words in it.
+  void omiConversationStarts() {
+    recordingState = RecordingState.deviceRecord;
+    source = 'omi';
+    hear();
+  }
+
+  /// Runs while [suspendBatchModeForOnboarding] is awaited: something else happens meanwhile.
+  void Function()? duringSuspend;
+
+  String? source;
   final bool phonePaused;
   final bool phoneBatch;
   final bool handedOff;
@@ -83,7 +96,12 @@ class _Capture extends CaptureProvider {
   bool get pendantPausedForPhone => handedOff;
 
   @override
-  Future<void> suspendBatchModeForOnboarding() async => calls.add('suspendBatch');
+  Future<void> suspendBatchModeForOnboarding() async {
+    calls.add('suspendBatch');
+    await Future<void>.delayed(Duration.zero);
+    duringSuspend?.call();
+  }
+
   @override
   Future<void> restoreBatchModeAfterOnboarding() async => calls.add('restoreBatch');
   @override
@@ -169,6 +187,54 @@ void main() {
       expect(await _openAndLeave(capture, expectDevice: true), ActivationStart.busy);
       _expectUntouched(capture);
       expect(capture.segments, hasLength(1), reason: 'the conversation is not closed or cleared');
+    });
+  });
+
+  group('a recording that starts while the page is starting is left alone too', () {
+    test('an Omi conversation that starts while Transcribe Later is being turned off', () async {
+      final capture = _Capture();
+      capture.duringSuspend = capture.omiConversationStarts;
+      final page = _page(capture, expectDevice: true);
+      expect(await page.start(), ActivationStart.busy);
+      expect(capture.calls, ['suspendBatch', 'restoreBatch'], reason: 'nothing force-processed or stopped');
+      await page.cancel();
+      expect(capture.calls, ['suspendBatch', 'restoreBatch'], reason: 'leaving touches nothing more');
+      expect(capture.deviceAudioTap, isNull);
+      expect(capture.segments, hasLength(1), reason: 'the conversation is not closed or cleared');
+    });
+
+    test('an Omi that connects mid-conversation while the page waits for it', () async {
+      final capture = _Capture();
+      Future<void>.delayed(const Duration(milliseconds: 100), capture.omiConversationStarts);
+      final page = _page(capture, expectDevice: true);
+      expect(await page.start(), ActivationStart.busy);
+      expect(capture.calls, ['suspendBatch', 'restoreBatch']);
+      expect(capture.deviceAudioTap, isNull);
+      expect(capture.segments, hasLength(1));
+    });
+
+    test('a phone recording that starts while Transcribe Later is being turned off', () async {
+      final capture = _Capture();
+      capture.duringSuspend = () {
+        capture.recordingState = RecordingState.record;
+        capture.source = 'phone';
+      };
+      final page = _page(capture);
+      expect(await page.start(), ActivationStart.busy);
+      expect(capture.calls, ['suspendBatch', 'restoreBatch'], reason: 'the microphone is not taken over');
+      expect(capture.phoneMicAudioTap, isNull);
+    });
+
+    test('an Omi that starts streaming silence while the page waits: listens, closes nothing', () async {
+      final capture = _Capture();
+      Future<void>.delayed(const Duration(milliseconds: 100), () {
+        capture.recordingState = RecordingState.deviceRecord;
+        capture.source = 'omi';
+      });
+      final page = _page(capture, expectDevice: true);
+      expect(await page.start(), ActivationStart.listening);
+      expect(capture.calls, ['suspendBatch']);
+      await page.cancel();
     });
   });
 

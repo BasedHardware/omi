@@ -281,17 +281,24 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
   @override
   Future<ActivationStart> start() async {
     try {
-      if (standalone && recordingInProgress(_capture)) return ActivationStart.busy;
+      if (_busy) return ActivationStart.busy;
       _engaged = true;
       // Live words need the streaming transport, not "transcribe later".
       _suspendedBatch = true;
+      _handedBack = false;
       await _capture.suspendBatchModeForOnboarding();
+      // Every await below can let a recording start (an Omi connecting mid-conversation, a phone
+      // recording from a quick action): the standalone page checks again after each one.
+      if (_busy) return _yield();
       // A just-connected Omi can take a moment to start streaming.
       for (var waited = 0; expectDevice && !_isDeviceRecording && waited < 5000; waited += 250) {
         await Future<void>.delayed(const Duration(milliseconds: 250));
         if (_cancelled) return ActivationStart.failed;
+        if (_busy) return _yield();
       }
       if (_cancelled) return ActivationStart.failed;
+      // Last check, with no await between it and taking the Omi or the microphone.
+      if (_busy) return _yield();
       _device = _isDeviceRecording;
       if (_device) {
         final keepVoice = _learnsVoice;
@@ -301,12 +308,15 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
           final pcm = _pendantPcm(packet);
           if (pcm != null) _keepVoice(pcm);
         };
-        // The Omi has been listening since it connected (unboxing, the screens before this one).
-        // Close that first, so the dictation is a conversation of its own.
-        if (_capture.segments.isNotEmpty) await _capture.forceProcessingCurrentConversation();
+        // First run: the Omi has been listening since it connected (unboxing, the screens before
+        // this one). Close that first, so the dictation is a conversation of its own. A standalone
+        // page never closes a conversation here: one with words in it made [_busy] true above.
+        if (!standalone && _capture.segments.isNotEmpty) await _capture.forceProcessingCurrentConversation();
       } else {
+        // Asking for the microphone keeps the page engaged: Allow starts again on this capture.
         if (!await Permission.microphone.isGranted) return ActivationStart.needsMicrophone;
         if (_cancelled) return ActivationStart.failed;
+        if (_busy) return _yield();
         _phoneStarted = true;
         final keepVoice = _learnsVoice;
         _capture.phoneMicAudioTap = (pcm) {
@@ -336,6 +346,17 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
   }
 
   bool get _isDeviceRecording => _capture.recordingState == RecordingState.deviceRecord;
+
+  /// A standalone page found a recording the reader is running.
+  bool get _busy => standalone && recordingInProgress(_capture);
+
+  /// Steps back from a recording that started while [start] was waiting: nothing was attached or
+  /// closed yet, so only Transcribe Later is restored, and [cancel] then touches nothing.
+  ActivationStart _yield() {
+    _handBack();
+    _engaged = false;
+    return ActivationStart.busy;
+  }
 
   static final _word = RegExp(r"[\p{L}\p{N}']+", unicode: true);
 
