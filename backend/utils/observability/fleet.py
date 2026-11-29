@@ -57,7 +57,7 @@ class FleetHistograms(Collector):
             current = self._counts.setdefault(key, [0] * len(buckets))
             for index, bucket in enumerate(buckets):
                 current[index] += bucket['count']
-            if coarse:
+            if coarse and build_band is not None:
                 totals = self._rollups.setdefault((name, platform, build_band), [0] * len(coarse))
                 for index, count in enumerate(coarse):
                     totals[index] += count
