@@ -100,6 +100,11 @@ make dev-listen-probe ARGS="--codec opus --language multi"   # as the pendant's 
   by word. Every live segment is `SPEAKER_0`. Language detection (`/v2/language`) answers unavailable. Titles,
   summaries and memories come from the offline LLM fake (or your own `OPENAI_API_KEY` with `PROVIDER_MODE=real`);
   see [Finished conversations](#finished-conversations-on-the-default-stack).
+- **During a sync backlog** the one CPU model also decodes the recorded files, so live segments arrive a few
+  seconds later. A live utterance takes the model before any waiting file utterance, and the stream keeps
+  answering the backend's keepalive while it waits. Before that, a pendant backlog could make the backend drop
+  the stream (`Parakeet WS recv error: code=1006 diagnostic=timeout`, then the Parakeet circuit opened for 180 s
+  and the app showed "Not transcribing").
 - `make dev-listen-probe` exits 0 only when the recording's words come back (recall ≥ 0.8 for the fixture);
   pass `--wav PATH` for your own 16 kHz mono PCM16 file. `make dev-logs` shows `local-stt.log`, one line per
   utterance.
@@ -163,6 +168,11 @@ memories, after which the app lists it as finished. `make dev-up` runs:
   backend gets production's `LISTEN_FINALIZATION_DISPATCH_MODE=cloud_tasks` bindings, pointed at its own
   `/v1/conversation-finalization-jobs/run` on loopback, plus production's `OMI_SHAPED_AGENT_MODE=on` and
   `MEMORY_ENABLED=on`, which the summary and memory steps need.
+- Production's rate-limit multiplier, `RATE_LIMIT_BOOST=100` (live-only on the `backend` service,
+  `backend/deploy/ops/live_only.yaml`). With the base limits, End (`conversations:create`, 10 an hour per user,
+  refused attempts counted) answered 429 from the eleventh End in an hour, and the app showed "Didn't go through.
+  Your audio is safe." `backend.log` keeps uvicorn's request lines (production leaves them to its load balancer),
+  so `grep '"POST /v1/conversations' backend.log` shows each End's status.
 - `fake-llm` (offline only): the pipeline lab's schema-driven fake gateway on backend port + 7. Titles and
   overviews are synthetic text seeded from the transcript. Nothing calls a model vendor.
 
