@@ -166,5 +166,5 @@ Metrics: `omi_notes_refactor_shadow_total{check,outcome}`,
 synthetic acceptance, attribution/citation violations, latency and paid usage
 before expanding to 1%, 10%, 100% by 2026-10-26, with a complete 24h lookback at
 each step. Any error or attribution regression blocks expansion; rollback is off.
-The retired evidence writer and prompt contract live only under
-`testing/episode_notes/`; live episode lifecycle code is a separate feature.
+The retired evidence writer, its prompt contract and `testing/episode_notes/` were deleted with
+Episodes (SCA-5535).
