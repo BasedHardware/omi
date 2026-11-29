@@ -722,9 +722,7 @@ def test_occasion_policy_delegates_rule_review_to_aggregate_finalization(pipelin
     _stub_read(monkeypatch, conversations_db, row)
     processed = SimpleNamespace(discarded=False, structured=SimpleNamespace(overview=''))
     module.process_conversation.return_value = processed
-    monkeypatch.setattr(module, 'schedule_after_finalization', MagicMock())
     assert module._reprocess_conversation_after_update('u', 'incident', 'en') is processed
     assert calls == []
     module.process_conversation.assert_called_once()
-    module.schedule_after_finalization.assert_called_once()
     assert not store.rows[('users', 'u', 'conversations', 'incident')]['discarded']

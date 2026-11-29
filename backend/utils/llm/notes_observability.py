@@ -6,6 +6,8 @@ from time import monotonic
 from contextvars import ContextVar
 from typing import Any
 
+from utils.other.from_segments_timing import from_segments_worker_timing
+
 logger = logging.getLogger(__name__)
 _current: ContextVar[Any] = ContextVar('notes_run', default=None)
 
@@ -129,18 +131,25 @@ def current_run() -> NotesRun | None:
 def notes_observation():
     run = NotesRun('baseline')
     token = _current.set(run)
+    timing = from_segments_worker_timing()
+    succeeded = False
+    if timing is not None:
+        timing.mark('notes_started_ms')
     try:
         yield run
+        succeeded = True
     except Exception:
         run.error = True
         raise
     finally:
+        if timing is not None:
+            timing.finish_notes(succeeded)
         run.emit()
         _current.reset(token)
 
 
 def observe_notes_output(run, result):
-    from utils.conversations.episode_vacuity import is_vacuous_note
+    from utils.conversations.note_vacuity import is_vacuous_note
 
     run.vacuity = is_vacuous_note(result)
     run.claim_count = len(result.note_claims or [])

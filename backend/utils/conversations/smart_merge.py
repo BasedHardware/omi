@@ -68,7 +68,6 @@ from utils.conversations.factory import deserialize_conversation
 from utils.conversations.summary_delivery import PROCESS_CONTEXT, present as summary_present
 from config.merge_ancestry import flatten_updates
 from utils.conversations.merge_conversations import copy_sync_bridge_audio, retract_sync_bridge_source
-from utils.episodes import member_notes
 from utils.conversations.process_conversation import process_conversation, save_structured_vector
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.smart_merge_policy import (
@@ -800,7 +799,7 @@ def finish_absorb(uid: str, donor_id: str, *, owner: str, resumed: bool = False)
         _cleanup_flattened_ancestors(uid, donor_id, donor, survivor_id)
         step = 'refresh'
         refresh_survivor(uid, survivor_id, owner=owner)
-    except (member_notes.LiveMemberNotesDeferred, processing_hold.ProcessingDeferred):
+    except processing_hold.ProcessingDeferred:
         raise  # Scheduling waits retain donor custody without spending retry budget.
     except Exception as error:
         # Bounded: no ids, no message text (provider errors can quote transcript).
@@ -972,8 +971,6 @@ def _refresh_claimed(uid: str, survivor_id: str, claimed: int, *, owner: str, sk
             )
         except FinalizationOwnedElsewhere as error:
             raise processing_hold.finalization_owner_deferral(target_id=survivor_id) from error
-        except member_notes.LiveMemberNotesDeferred:
-            raise  # Outer custody owner releases the lease and schedules the wait.
         except Exception:
             record_conversation_smart_merge_refresh('failed')
             raise

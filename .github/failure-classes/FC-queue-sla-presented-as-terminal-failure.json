@@ -6,14 +6,12 @@
   "canonical_prevention": "Share a read-time, nonrenewing presentation bound across conversation and episode readers, preserve explicit terminal failure receipts, and regression-test old write-time stamps, exact expiry, retry suppression and rollback without per-row job reads.",
   "canonical_prevention_artifact": [
     "backend/tests/unit/test_home_transcribing_hold.py",
-    "backend/tests/unit/test_home_step.py",
-    "backend/tests/unit/test_episode_home_read.py"
+    "backend/tests/unit/test_home_step.py"
   ],
   "evidence_prs": [],
   "scope_hints": [
     "backend/utils/conversations/transcribing_hold.py",
-    "backend/utils/conversations/home_step.py",
-    "backend/utils/episodes/home_read.py"
+    "backend/utils/conversations/home_step.py"
   ],
   "status": "open"
 }

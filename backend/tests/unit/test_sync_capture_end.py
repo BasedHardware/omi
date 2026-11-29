@@ -12,6 +12,7 @@ from tests.unit.test_pipeline_ledger import _FakeClient, _FakeTransaction
 from models.message_event import MessageServiceStatusEvent
 from utils.conversations import lifecycle
 from utils.conversations.processing_trigger import ProcessingTrigger
+from utils import product_metrics
 from utils.sync import capture_end
 from utils.sync import processing_hold as hold
 
@@ -129,15 +130,17 @@ def test_trace_header_is_parsed_with_a_closed_gate_and_never_raises():
     [
         (
             21600,
-            {'x-app-platform': ' IOS ', 'x-app-build': '1520', 'x-app-version': '1.0.562+1367'},
-            ('le_6h', 'ios', '1520'),
+            {'x-app-platform': ' IOS ', 'x-app-build': '1637', 'x-app-version': '1.0.562+1367'},
+            ('le_6h', 'ios', '1637'),
         ),
         (21600.1, {'x-app-platform': 'android', 'x-app-version': '1.0.577+1516'}, ('gt_6h', 'android', '1516')),
-        (10, {'x-app-platform': 'other', 'x-app-build': '123'}, ('le_6h', 'unknown', 'older')),
+        (10, {'x-app-platform': 'ios', 'x-app-build': '1520'}, ('le_6h', 'ios', 'older')),
+        (10, {'x-app-platform': 'other', 'x-app-build': '1700'}, ('le_6h', 'unknown', 'unknown')),
         (10, {'x-app-platform': 'android', 'x-app-version': '1.0.577'}, ('le_6h', 'android', 'unknown')),
     ],
 )
 def test_upload_trace_counts_one_attempt_in_a_bounded_build_and_age_band(age, headers, labels, monkeypatch):
+    monkeypatch.setattr(product_metrics, '_release_builds', set())
     monkeypatch.setenv('SYNC_UPLOAD_WATERMARK_ENABLED', 'true')
     counter = capture_end._upload_trace_age()
     child = counter.labels(*labels)

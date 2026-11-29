@@ -249,10 +249,11 @@ def _excluded(relative: str) -> bool:
         return True
     # Installed packages are not product code. Every worktree owns backend/.venv
     # and backend/.openapi-venv, so scanning them reports Firestore's own library
-    # as "computed collection name" sites and rejects every backend push. Only
-    # those two exact roots are skipped: a product directory that happens to be
-    # named venv or site-packages is still scanned.
-    if parts[:2] in (('backend', '.venv'), ('backend', '.openapi-venv')):
+    # as "computed collection name" sites and rejects every backend push. The
+    # local model runtime (backend/.venv-eval, scripts/dev-harness PROD_PARITY.md)
+    # carries the same library. Only these exact roots are skipped: a product
+    # directory that happens to be named venv or site-packages is still scanned.
+    if parts[:2] in (('backend', '.venv'), ('backend', '.openapi-venv'), ('backend', '.venv-eval')):
         return True
     if '/tests/' in relative or '/__tests__/' in relative or '/.test/' in relative:
         return True

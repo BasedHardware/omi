@@ -167,7 +167,9 @@ def test_served_through_the_env_value(monkeypatch, table):
 
 @pytest.mark.parametrize('service', SYNC_SERVICES)
 def test_the_runtime_overlay_serves_this_file_on_every_sync_service(service):
-    # Durable: the backend train re-applies the overlay, so a deploy never drops the table.
+    # Durable: the backend train re-applies the overlay, so a deploy never drops the table. Admission
+    # (backend-sync) and vendor execution (backend-integration) must read the same table, or the
+    # executor's caps and failover list disagree with the route admission chose.
     overlay = yaml.safe_load(OVERLAY_PATH.read_text())
     env = overlay['overlay']['cloud_run']['services'][service]['env']
     served = json.loads(env['BATCH_VENDOR_ROUTE_TABLE']['value'])
