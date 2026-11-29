@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Require tracked screenshot references for added or modified UI source files."""
+"""Require tracked screenshot references for added or modified UI source files.
+
+UI source is rendered UI, not all client code: see UI_PATH_RE and is_ui_source.
+"""
 
 from __future__ import annotations
 
@@ -12,12 +15,33 @@ import sys
 from pathlib import Path, PurePosixPath
 
 EVIDENCE_ROOT = ".agent-artifacts/ui-evidence/"
-UI_PATTERNS = (
-    ("app/lib/", (".dart",)),
-    ("desktop/macos/Desktop/Sources/", (".swift",)),
-    ("desktop/windows/src/", (".ts", ".tsx")),
-    ("web/frontend/src/", None),
-    ("web/admin/app/", None),
+# Where rendered UI lives. These are the paths the UI author approval gate treats as UI
+# (.github/scripts/ui-author-approval.cjs), kept inside the client trees this check has always covered.
+# Client logic outside them (services, providers, API clients, models) changes no pixels and needs no screenshot.
+UI_ASSET_SUFFIXES = (".tsx", ".jsx", ".vue", ".css", ".scss", ".html", ".svg", ".png", ".jpg", ".webp")
+UI_PATH_RE = re.compile(
+    r"app/lib/(?:pages|widgets|ui|l10n)/.+\.dart"
+    r"|desktop/macos/Desktop/Sources/(?:Views|Components|Theme|UI)/.+\.swift"
+    r"|desktop/macos/Desktop/Sources/.*(?:View|ViewController|Window|Panel)\.swift"
+    r"|desktop/windows/src/(?:components|pages|views|styles)/.+\.(?:ts|tsx)"
+    r"|desktop/windows/src/.+\.tsx"
+)
+UI_ASSET_ROOTS = ("web/frontend/src/", "web/admin/app/")
+# Outputs of backend/scripts/generate_{ts,swift}_openapi_types.py; the approval gate exempts the same five.
+GENERATED_API_FILES = frozenset({
+    "desktop/windows/src/renderer/src/lib/omiApi.generated.ts",
+    "web/app/src/lib/omiApi.generated.ts",
+    "web/admin/lib/services/omi-api/omiApi.generated.ts",
+    "web/personas-open-source/src/lib/omiApi.generated.ts",
+    "desktop/macos/Desktop/Sources/Generated/OmiApi.generated.swift",
+})
+TEST_SOURCE_RE = re.compile(r"(?:^|/)__tests__/|\.(?:test|spec)\.(?:tsx|jsx|ts|js)$")
+# Any other macOS Swift source is UI when it imports a UI framework or declares a view type. Read from the
+# pushed commit; a file that cannot be read counts as UI.
+SWIFT_SOURCE_RE = re.compile(r"desktop/macos/Desktop/Sources/.+\.swift")
+SWIFT_UI_RE = re.compile(
+    r"\bimport\s+(?:SwiftUI|AppKit|Cocoa|UIKit)\b"
+    r"|:\s*(?:[\w.]+\s*,\s*)*(?:NSView|NSViewController|NSPanel|NSWindow|UIView|UIViewController)\b"
 )
 PLATFORMS = "mobile-android|mobile-ios|desktop-macos|desktop-windows|web"
 IMAGE_RE = re.compile(
@@ -37,7 +61,8 @@ BODY_IMAGE_RE = re.compile(
 )
 ESCAPE_RE = re.compile(r"UI-Evidence: none(?: -- \S[^\r\n]*)?")
 CONTRACT = """UI evidence contract:
-- Added/modified UI source requires at least one PR-body image reference that exists in git at HEAD.
+- Added/modified UI source (pages, widgets, views, styles; not client services or tests) requires at least
+  one PR-body image reference that exists in git at HEAD.
 - A reference is a repo-relative path or a commit-pinned URL to it. Only the URL renders on GitHub:
   https://raw.githubusercontent.com/<owner>/<repo>/<commit-sha>/.agent-artifacts/ui-evidence/...png
 - Store tracked screenshots in .agent-artifacts/ui-evidence/<pr-number-or-branch-slug>/.
@@ -74,11 +99,26 @@ def git(root: Path, *args: str) -> str:
     return result.stdout
 
 
-def is_ui_source(relative: str) -> bool:
-    return any(
-        relative.startswith(prefix) and (suffixes is None or relative.endswith(suffixes))
-        for prefix, suffixes in UI_PATTERNS
-    )
+def is_ui_source(relative: str, source: str | None = None) -> bool:
+    """Whether a changed path is rendered UI. ``source`` is a macOS Swift file's text when the caller has it."""
+    if relative in GENERATED_API_FILES or TEST_SOURCE_RE.search(relative):
+        return False
+    if UI_PATH_RE.fullmatch(relative):
+        return True
+    if relative.startswith(UI_ASSET_ROOTS) and relative.endswith(UI_ASSET_SUFFIXES):
+        return True
+    if SWIFT_SOURCE_RE.fullmatch(relative):
+        return source is None or SWIFT_UI_RE.search(source) is not None
+    return False
+
+
+def swift_source(root: Path, head: str, relative: str) -> str | None:
+    if not SWIFT_SOURCE_RE.fullmatch(relative) or UI_PATH_RE.fullmatch(relative):
+        return None
+    try:
+        return git(root, "show", f"{head}:{relative}")
+    except (subprocess.CalledProcessError, UnicodeError):
+        return None
 
 
 def diff_paths(root: Path, base: str, head: str, statuses: str) -> set[str]:
@@ -139,7 +179,7 @@ def evaluate(root: Path, base: str, head: str, changed: set[str], body_file: Pat
     if not any(is_ui_source(path) for path in changed):
         return []
     active = diff_paths(root, base, head, "AM")
-    if not any(is_ui_source(path) for path in changed & active):
+    if not any(is_ui_source(path, swift_source(root, head, path)) for path in changed & active):
         return []
     tracked = evidence_files(root, head)
     failures = []
