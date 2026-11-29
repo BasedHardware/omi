@@ -529,7 +529,10 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
                         : isHeldRelease || DeviceUtils.isNoNewerFirmware(latestFirmwareDetails)
                             ? context.l10n.firmwareNewestSupportedForDevice
                             : context.l10n.yourDeviceIsUpToDate,
-                    style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
+                    // The CV1 result is the page's main answer: primary foreground for 4.5:1 contrast.
+                    style: !widget.isRollback && DeviceUtils.isNoNewerFirmware(latestFirmwareDetails)
+                        ? OmiType.subhead
+                        : OmiType.subhead.copyWith(color: OmiColors.textSecondary),
                   ),
                 ),
                 const SizedBox(width: OmiSpacing.xs),

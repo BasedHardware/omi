@@ -200,6 +200,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Your device is already on its newest supported firmware version'), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.text('Your device is already on its newest supported firmware version')).style?.color,
+      OmiColors.textPrimary,
+      reason: 'the main result meets 4.5:1 contrast',
+    );
     expect(find.text('Your device is up to date'), findsNothing);
     expect(find.byKey(const Key('firmware_check_failed')), findsNothing);
     expect(find.text('Try Again'), findsNothing);
