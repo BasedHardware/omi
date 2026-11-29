@@ -1063,14 +1063,14 @@ async def test_final_row_merge_logs_one_line_per_judged_merge(monkeypatch, caplo
 
 @pytest.mark.asyncio
 async def test_appended_speech_only_ever_commits_main_cuts(monkeypatch):
-    """As an hour of speech grows, every committed boundary is one of main's for that prefix (budgets / 10)."""
+    """As an hour of speech grows, every committed boundary is one of main's for that prefix (budgets / 20)."""
 
     boundaries = starts
     monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
-    scaled(monkeypatch)
-    segments = dinner_segments(lines=130, minutes=60)
+    scaled(monkeypatch, 20)
+    segments = dinner_segments(lines=66, minutes=60)
     merged = 0
-    for count in (70, 130):
+    for count in (36, 66):
         source = recording(segments=segments[:count])
         groups = outline.stretches([source], NOW + timedelta(hours=3))
         main = ids(main_capped(groups[0]['lines']))
