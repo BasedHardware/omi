@@ -26,6 +26,9 @@ import 'package:omi/utils/audio/audio_timeline_mapper.dart';
 import 'package:omi/utils/audio/conversation_playback_controller.dart';
 import 'package:omi/utils/audio/partial_audio_coverage.dart';
 import 'package:omi/utils/audio/playback_readiness.dart';
+import 'package:omi/services/playback/local_conversation_audio.dart';
+import 'package:omi/services/playback/local_playback.dart';
+import 'package:omi/services/playback/local_wal_audio_source.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart'
     show ConversationAudioReadyLocalCoverage, ConversationAudioReadySource;
 import 'package:omi/utils/logger.dart';
@@ -96,6 +99,12 @@ class ConversationBottomBar extends StatefulWidget {
   /// and records the reader's pending wall position across bar remounts.
   final ConversationPlaybackController? playbackController;
 
+  /// Finds the phone's own recordings of the conversation; [LocalPlayback.find] unless a test fakes it.
+  final Future<LocalConversationAudio> Function(ServerConversation conversation)? findLocalAudio;
+
+  /// Decodes one local recording for playback; [decodeWalToWav] unless a test fakes it.
+  final WalWavDecoder? decodeLocalWal;
+
   const ConversationBottomBar({
     super.key,
     required this.mode,
@@ -111,6 +120,8 @@ class ConversationBottomBar extends StatefulWidget {
     this.askDimmed = false,
     this.fetchAudioUrls,
     this.playbackController,
+    this.findLocalAudio,
+    this.decodeLocalWal,
   });
 
   @override
@@ -190,6 +201,37 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
   /// `/urls` answers that were still pending during this load.
   int _pendingPolls = 0;
 
+  /// The phone's own recordings of this conversation, probed when it opens. A conversation with no
+  /// server audio (on-device transcription) still gets a player when the phone holds it all.
+  LocalConversationAudio? _localAudio;
+  int _localProbeGeneration = 0;
+
+  /// The decoded WAVs of the local player; deleted with the player.
+  LocalWalWavCache? _localCache;
+
+  bool get _hasPlayableAudio =>
+      (widget.conversation?.hasAudio() ?? false) || _localAudio?.coverage == LocalAudioCoverage.full;
+
+  Future<LocalConversationAudio> _findLocal(ServerConversation conversation) =>
+      (widget.findLocalAudio ?? LocalPlayback.find)(conversation);
+
+  void _probeLocalAudio() {
+    final conversation = widget.conversation;
+    final generation = ++_localProbeGeneration;
+    _localAudio = null;
+    if (conversation == null) return;
+    _findLocal(conversation).then((audio) {
+      if (!mounted || generation != _localProbeGeneration) return;
+      final before = _hasPlayableAudio;
+      _localAudio = audio;
+      if (before != _hasPlayableAudio) {
+        setState(() {
+          if (!_isAudioInitialized) _calculateTotalDuration();
+        });
+      }
+    }, onError: (Object _) {});
+  }
+
   /// Stable tear-off for attach/detach — a fresh `_seekWall` tear-off is equal
   /// but not guaranteed identical, which detach keys on.
   late final ConversationPlaybackSeekHandler _seekWallHandler = _seekWall;
@@ -204,6 +246,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     super.initState();
     _audioSourceSnapshot = _audioSourceFingerprint();
     _calculateTotalDuration();
+    _probeLocalAudio();
     widget.playbackController?.attachSeekHandler(_seekWallHandler);
     // Provide the seek function to parent widget
     widget.onSeekFunctionReady?.call(seekToTranscriptSegment);
@@ -220,6 +263,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
       _audioSourceSnapshot = _audioSourceFingerprint();
       _teardownPlayer(newConversation: true);
       _calculateTotalDuration();
+      _probeLocalAudio();
       return;
     }
     final snapshot = _audioSourceFingerprint();
@@ -318,6 +362,9 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     _playerStateSubscription = null;
     _audioPlayer?.dispose();
     _audioPlayer = null;
+    final localCache = _localCache;
+    _localCache = null;
+    if (localCache != null) unawaited(localCache.dispose());
     _isAudioInitialized = false;
     _isAudioLoading = false;
     _showPreparingLabel = false;
@@ -344,6 +391,11 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     _trackStartOffsets = metadata.offsets;
     _totalDuration = metadata.total;
     _wallEndSeconds = metadata.wallEnd;
+    // Audio only the phone holds (an on-device conversation) has no server files to measure.
+    final local = _localAudio;
+    if (_totalDuration == Duration.zero && local != null && local.coverage == LocalAudioCoverage.full) {
+      _totalDuration = Duration(milliseconds: (local.seconds * 1000).round());
+    }
   }
 
   ({double wallEnd, Duration total, List<Duration> offsets}) _conversationMetadata(ServerConversation? conversation) {
@@ -478,7 +530,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
   /// any failure says so inline, leaves no player behind and lets the next tap try again.
   Future<bool> _initAudioIfNeeded() async {
     if (_isAudioInitialized) return true;
-    if (!mounted || widget.conversation == null || !widget.conversation!.hasAudio()) return false;
+    if (!mounted || widget.conversation == null || !_hasPlayableAudio) return false;
     // No player on screen means nothing may start playing: a seek from the page loads no audio.
     if (_noPlayerWhileLive(context.read<ConversationsV3Provider?>()?.v3 ?? false)) return false;
 
@@ -601,6 +653,27 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
   }
 
   Future<bool> _loadPlayback(ServerConversation conversation, int generation) async {
+    // The phone's own recordings first: when they hold the whole conversation, play them with no
+    // server round trip. Partial coverage, or a local load that fails, plays from the server.
+    final local = await _findLocal(conversation).catchError((Object _) => LocalConversationAudio.none);
+    if (!mounted || generation != _loadGeneration || widget.conversation?.id != conversation.id) return false;
+    _localAudio = local;
+    final coverage = switch (local.coverage) {
+      LocalAudioCoverage.full => ConversationAudioReadyLocalCoverage.full,
+      LocalAudioCoverage.partial => ConversationAudioReadyLocalCoverage.partial,
+      LocalAudioCoverage.none => ConversationAudioReadyLocalCoverage.none,
+    };
+    var afterLocalFailure = false;
+    if (local.coverage == LocalAudioCoverage.full) {
+      if (await _loadLocalPlayback(conversation, local, generation)) return true;
+      if (!mounted || generation != _loadGeneration) return false;
+      afterLocalFailure = true;
+    }
+    if (!conversation.hasAudio()) {
+      _setFailure(_AudioFailure.unavailable, analyticsReason: ConversationPlaybackPlan.noAudioFiles);
+      return false;
+    }
+
     // The backend builds playback artifacts asynchronously; poll while any
     // file is pending. A failed request is final for this attempt — the
     // inline error tells the reader which kind, and Try Again re-runs it.
@@ -681,14 +754,70 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     _attachPlayerListeners(player);
     _reportAudioReady(
       conversation,
-      PlaybackReadiness.serverSource(singleArtifact: _singleArtifact),
-      ConversationAudioReadyLocalCoverage.notChecked,
+      PlaybackReadiness.serverSource(singleArtifact: _singleArtifact, afterLocalFailure: afterLocalFailure),
+      coverage,
     );
     widget.playbackController?.reportPlayback(
       wallSeconds: widget.playbackController!.wallPosition.value,
       playing: false,
       loaded: true,
       mapped: _timelineMapper != null,
+    );
+    return true;
+  }
+
+  /// Plays the phone's own recordings: one lazily decoded WAV per file, placed on the wall clock by
+  /// the same span shape the server artifact uses, so tap-to-seek and follow are unchanged.
+  Future<bool> _loadLocalPlayback(ServerConversation conversation, LocalConversationAudio local, int generation) async {
+    final cache = LocalWalWavCache(decoder: widget.decodeLocalWal);
+    final parts = local.parts;
+    final player = AudioPlayer();
+    try {
+      await player.setAudioSource(
+        ConcatenatingAudioSource(
+          useLazyPreparation: true,
+          children: [
+            for (var i = 0; i < parts.length; i++)
+              LocalWalAudioSource(parts[i].wal, cache, next: i + 1 < parts.length ? parts[i + 1].wal : null),
+          ],
+        ),
+        preload: true,
+      );
+    } catch (e) {
+      Logger.debug('Local audio load failed for ${conversation.id}: $e');
+      unawaited(player.dispose());
+      unawaited(cache.dispose());
+      return false;
+    }
+    if (!mounted || generation != _loadGeneration || widget.conversation?.id != conversation.id) {
+      unawaited(player.dispose());
+      unawaited(cache.dispose());
+      return false;
+    }
+    final mapper = AudioTimelineMapper(local.spans);
+    _audioPlayer = player;
+    _localCache = cache;
+    _singleArtifact = false;
+    _timelineMapper = mapper;
+    _trackStartOffsets = [
+      for (final span in mapper.spans) Duration(milliseconds: (span.artifactOffset * 1000).round())
+    ];
+    _totalDuration = Duration(milliseconds: (local.seconds * 1000).round());
+    if (mapper.wallDuration > _wallEndSeconds) _wallEndSeconds = mapper.wallDuration;
+    _isAudioInitialized = true;
+    _resolvedUrls = null;
+    final wallEnd = _wallEndSeconds > 0 ? _wallEndSeconds : 1.0;
+    _missingRanges = [
+      for (final (from, to) in mapper.gapRangesWall) ((from / wallEnd).clamp(0.0, 1.0), (to / wallEnd).clamp(0.0, 1.0)),
+    ];
+    _hasUnplaceableMissing = false;
+    _attachPlayerListeners(player);
+    _reportAudioReady(conversation, ConversationAudioReadySource.local, ConversationAudioReadyLocalCoverage.full);
+    widget.playbackController?.reportPlayback(
+      wallSeconds: widget.playbackController!.wallPosition.value,
+      playing: false,
+      loaded: true,
+      mapped: true,
     );
     return true;
   }
@@ -979,7 +1108,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
       ReliabilityExperiments.enabled('no_live_player');
 
   Widget _buildDetailBar(BuildContext context) {
-    final hasAudio = widget.conversation?.hasAudio() ?? false;
+    final hasAudio = _hasPlayableAudio;
     // Gated on the account's v3 answer like every other tile-state reader, so a stale live document
     // after a rollback does not grow an End button.
     final v3 = context.select<ConversationsV3Provider?, bool>((p) => p?.v3 ?? false);

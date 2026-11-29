@@ -119,6 +119,19 @@ that immutable input instead of running speech recognition again and changing an
 The outbox remains on failure and clears only with the durable conversation result. Flag:
 `clients_from_segments_chunks`; guard: `unit/on_device_runner_test.dart` restart test.
 
+## Local playback (reader only)
+
+The conversation player plays the phone's own recordings when they hold a whole conversation
+(`lib/services/playback/`, ruling David 2026-11-29). It is a reader: it never uploads, stamps,
+releases or deletes a WAL, and it reads only rows whose `ownerUid` is the signed-in account
+(invariant 3). Files are matched by the conversation's snapshot stamp (`conversationId`, or the
+on-device result id), otherwise by a trusted capture clock (never an estimated `clockRun`, never a
+row stamped to another conversation), one device per conversation. Spans are built exactly as the
+server's playback artifact builds them, so transcript taps and follow use the same mapping. Partial
+coverage or a missing file plays from the server. Decoded WAVs are temporary and deleted with the
+player. Kill switch: PostHog `local_conversation_playback_off` (only `true` disables).
+Guard: `test/unit/local_conversation_audio_test.dart`, `test/widgets/conversation_local_playback_test.dart`.
+
 ## Exclusive live conversation cuts
 
 A conversation close uses `finalizeAndSnapshotSession` followed by `stampConversationSnapshot`,
