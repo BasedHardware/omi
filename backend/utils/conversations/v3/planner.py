@@ -373,7 +373,7 @@ def _join_sitdown(lines: list, entries: list[dict[str, Any]]) -> list[dict[str, 
 def _keep_published(group, entries, ownership, size_cap, held=None):
     """Outline entries with no topic start inside a protected card's claimed audio interval.
 
-    Protected: stored, open and marked ``SIZE_EXTENDED_FIELD``, with the size cap on. Such a topic, whoever owns the
+    Protected: stored, open and marked ``SIZE_EXTENDED_FIELD``, with the size cap on, unless released for size. Such a topic, whoever owns the
     neighbouring lines, becomes a section of the topic before it. On a finished stretch ``held`` receives the card,
     whose own lines ``preserve_finished_windows`` then retains apart, so an unowned turn inside gets its own row.
     """
@@ -382,7 +382,12 @@ def _keep_published(group, entries, ownership, size_cap, held=None):
     lines = group['lines']
     spans = {}
     for row in ownership.rows:
-        if is_unlocked(row) and not row.get('deleted') and row.get(SIZE_EXTENDED_FIELD):
+        if (
+            is_unlocked(row)
+            and not row.get('deleted')
+            and row.get(SIZE_EXTENDED_FIELD)
+            and row['id'] not in ownership.released
+        ):
             claimed = [span for rid in ownership._claims for span in ownership._claims[rid].get(row['id'], ())]
             if claimed:
                 spans[row['id']] = (min(a for a, _ in claimed), max(b for _, b in claimed))
@@ -972,6 +977,7 @@ class Ownership:
         self.rows = [r for r in rows if not is_unlocked(r)] + [r for r in rows if is_unlocked(r)]
         self.tombstone_ids = {r['id'] for r in self.rows if r.get('deleted')}
         self.locked_ids = {r['id'] for r in self.rows if not is_unlocked(r)} - self.tombstone_ids
+        self.released: set[str] = set()  # open rows past a hard limit: no stored extent or outline protection
         self._keys = {r['id']: _segment_keys(r) for r in self.rows}
         self._claims: dict[str, Any] = {}
         for rid, recording in (recordings or {}).items():

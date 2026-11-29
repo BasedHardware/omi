@@ -1431,7 +1431,9 @@ async def test_evidence_only_overflow_keeps_claim_bound_turns_on_the_locked_card
     """Round-14 review, at a tenth: a locked card whose placements carry no timing stamps (only per-segment sidecars,
     MAX_SEGMENTS per row, keep them), then a same-length revision with ten distinct 0.7 s turns inside its claim and
     ten older turns omitted. The grown card loses evidence but is within the hard limits, so all ten stay on it, as
-    on main (the codec's fallback keeps what it can), and play from its own pieces: 10/10, on re-arm too."""
+    on main (the codec's fallback keeps what it can), and play from its own pieces: 10/10, on re-arm too.
+    Round-15 review: plus one five-word late turn from a later recording, which as its own row Home would hide
+    (``below_word_minimum``): it stays on the visible card too, as main, 11/11 playable, on re-arm too."""
     from tests.unit.test_conversations_v3_engine import dinner_segments
     from utils.conversations import speaker_grouping_storage as storage
 
@@ -1455,14 +1457,19 @@ async def test_evidence_only_overflow_keeps_claim_bound_turns_on_the_locked_card
     for turn in turns:
         turn['end'] = turn['start'] + 0.7
     put_recording(strict, sorted([*first[10:], *turns], key=lambda s: s['start']), status='completed', landed=last)
+    short = {'id': 'short', 'text': 'Okay see you there then.', 'start': 2.0, 'end': 3.5, 'is_user': True}
+    at = last + timedelta(seconds=1)
+    put_source(strict, 'late0', at, [short], status='completed', landed=last, level='standard')
+    strict.rows[path('late0')]['audio_files'] = [{'id': 'fl', 'started_at': at, 'duration': 10}]
     for rearm in (False, True):
         if rearm:
-            strict.rows[path('r')]['v3_pending'] = True
+            for rid in ('r', 'late0'):
+                strict.rows[path(rid)]['v3_pending'] = True
         assert await run(strict, monkeypatch, last + timedelta(minutes=30 + 10 * rearm)) == 'committed'
         (kept,) = derived(strict)
-        assert kept['id'] == card['id']
-        assert sorted(s['id'] for s in decoded(kept)) == sorted([*stored, *(t['id'] for t in turns)])
-        assert_playable([kept], {'r': T0})
+        assert kept['id'] == card['id'] and not kept['home_hidden']
+        assert sorted(s['id'] for s in decoded(kept)) == sorted([*stored, *(t['id'] for t in turns), 'short'])
+        assert_playable([kept], {'r': T0, 'late0': at})
 
 
 def entropy_lines(prefix, count, words, seed, step=10.0):
@@ -1736,16 +1743,9 @@ async def test_a_new_turn_inside_a_protected_card_gets_its_own_row(strict, monke
     assert after[card] == lines and sorted(after.values()) == sorted([lines, ['inserted']])
 
 
-@pytest.mark.asyncio
-async def test_an_open_card_revised_past_the_hard_limits_is_cut_as_main(strict, monkeypatch):
-    """Round-14 review (two 250-line sources revised from 28 to 61 high-entropy words per line, same ids and times)
-    at a twentieth, through the real ``store.load`` (the lease's ``open_id``) and ``commit_projection``: the open
-    card's rebuild is past Firestore's hard limits, so it is not kept at its stored extent but cut by main's budget.
-    The pass commits main's partition with no quarantine; healthy recordings 30 s and 6 h later publish; End
-    settles every card and queues its processing."""
-    from tests.unit.test_conversations_v3_engine import main_capped
-
-    scaled_budgets(monkeypatch, 20, guard=True)
+def production_loader(strict, monkeypatch):
+    """The real ``store.load`` over the same rows StrictFirestore commits to (the lease's ``open_id``, claims and time
+    queries), decoding stored rows with the production ``decode_row``."""
     backing = {}
     strict.rows = Rows(backing)
     client = MemoryQuery(backing)
@@ -1759,8 +1759,31 @@ async def test_an_open_card_revised_past_the_hard_limits_is_cut_as_main(strict, 
 
     monkeypatch.setattr(store, 'decode_row', decode)
     monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *a: False)
-    loader = lambda uid, **kwargs: real_load(uid, firestore_client=client, **kwargs)  # noqa: E731
-    a, b = entropy_lines('a', 13, 28, 1), entropy_lines('b', 13, 28, 2)
+    return lambda uid, **kwargs: real_load(uid, firestore_client=client, **kwargs)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'case,cohesion',
+    [('words', 'on'), ('outline', 'on'), ('outline', 'off')],
+    ids=['words', 'outline-on', 'outline-off'],
+)
+async def test_an_open_card_revised_past_the_hard_limits_is_cut_as_main(strict, monkeypatch, case, cohesion):
+    """At a twentieth, through the real ``store.load`` (the lease's ``open_id``) and ``commit_projection``. An open
+    card whose rebuild is past Firestore's hard limits keeps neither its stored extent nor its outline protection: it
+    is cut by main's budget and its topics.
+    - words (round 14): two 250-line sources revised from 28 to 61 high-entropy words per line, same ids and times;
+    - outline (round 15): two 279-line sources (36 words, 12 here) published as one open card, then completed at 53
+      words with a revised outline that starts a second topic at line 280; cohesion on and off.
+    Every part meets main's budget and the hard limits, the first keeps the card's id, every line is published
+    once, nothing is quarantined, healthy recordings 30 s and 6 h later publish, and End settles every card with
+    its processing queued."""
+    monkeypatch.setenv('CONVERSATIONS_V3_STRETCH_COHESION', cohesion)
+    size_check = scaled_budgets(monkeypatch, 20, guard=True)
+    written = size_guard(monkeypatch, factor=20)
+    loader = production_loader(strict, monkeypatch)
+    count, words = (13, (28, 61)) if case == 'words' else (12, (36, 53))
+    a, b = entropy_lines('a', count, words[0], 1), entropy_lines('b', count, words[0], 2)
     at_b = T0 + timedelta(seconds=a[-1]['end'] + 5)
     landed = at_b + timedelta(seconds=b[-1]['end'])
     put_source(strict, 'r', T0, a, status='in_progress', landed=landed)
@@ -1769,31 +1792,39 @@ async def test_an_open_card_revised_past_the_hard_limits_is_cut_as_main(strict, 
     assert await reconcile_at(strict, monkeypatch, landed + timedelta(seconds=30), loader=loader) == 'committed'
     (card,) = derived(strict)
     assert strict.rows[lease_path]['open_id'] == card['id'] and card['status'] == 'in_progress'
-    revised = {'r': entropy_lines('a', 13, 61, 3), 'r2': entropy_lines('b', 13, 61, 4)}
+    revised = {'r': entropy_lines('a', count, words[1], 3), 'r2': entropy_lines('b', count, words[1], 4)}
+    status = 'in_progress' if case == 'words' else 'completed'
     for rid, lines in revised.items():
-        put_source(strict, rid, strict.rows[path(rid)]['started_at'], lines, status='in_progress', landed=landed)
+        put_source(strict, rid, strict.rows[path(rid)]['started_at'], lines, status=status, landed=landed)
+    topic = {'kind': 'conversation', 'line': '', 'people': [], 'sections': []}
+    entries = [{'first_line': 1, 'title': 'Talk', **topic}]
+    if case == 'outline':
+        entries.append({'first_line': count + 1, 'title': 'New', **topic})
     near, later = landed + timedelta(seconds=30), T0 + timedelta(hours=6)
-    healthy = {'n': entropy_lines('n', 2, 8, 5), 'c': entropy_lines('c', 2, 8, 6)}
+    # 'c' is Home-visible, with every topic of the (shared) test outline valid in it too.
+    healthy = {'n': entropy_lines('n', 2, 8, 5), 'c': entropy_lines('c', 2 * count, 13, 6)}
     put_source(strict, 'n', near, healthy['n'], status='completed', landed=near, level='standard')
     put_source(strict, 'c', later, healthy['c'], status='completed', landed=later, level='standard')
-    assert await reconcile_at(strict, monkeypatch, later + timedelta(minutes=1), loader=loader) == 'committed'
+    written.clear()
+    now = later + timedelta(minutes=1)
+    assert await reconcile_at(strict, monkeypatch, now, outline_entries=entries, loader=loader) == 'committed'
     lease = strict.rows[lease_path]
     assert not lease.get(store.SIZE_QUARANTINE_FIELD) and not lease.get('v3_blocked_reason')
+    assert all(f <= size_check.HARD_FIELD_LIMIT and d <= size_check.HARD_DOCUMENT_LIMIT for f, d in written)
     rows = derived(strict)
-    lines = [
-        {'segment': s, 'start': at + timedelta(seconds=s['start']), 'end': at + timedelta(seconds=s['end'])}
-        for rid, at in (('r', T0), ('r2', at_b))
-        for s in revised[rid]
-    ]
-    expected = [[line['segment']['id'] for line in part] for part in main_capped(lines)]
-    speech = {row['id']: [s['id'] for s in decoded(row) if s['id'][0] in 'ab'] for row in rows}
-    assert len(expected) > 1 and [ids for ids in speech.values() if ids] == expected  # main's partition
-    assert speech[card['id']] == expected[0]  # the first part keeps the card's id
+    source = {s['id']: s for lines in revised.values() for s in lines}
+    speech = {row['id']: [s['id'] for s in decoded(row) if s['id'] in source] for row in rows}
+    parts = [ids for ids in speech.values() if ids]
+    assert len(parts) > 1 and speech[card['id']] == parts[0]  # cut; the first part keeps the card's id
+    budget = service.planner.MAIN_TRANSCRIPT_BUDGET
+    estimate = service.planner._transcript_bytes  # pyright: ignore[reportPrivateUsage]
+    assert all(sum(estimate({'segment': source[sid]}) for sid in ids) <= budget for ids in parts)  # main's budget
     every = [s['id'] for lines in (*revised.values(), *healthy.values()) for s in lines]
-    assert sorted(s['id'] for row in rows for s in decoded(row)) == sorted(every)
+    assert sorted(s['id'] for row in rows for s in decoded(row)) == sorted(every)  # each line once
     for rid in ('r', 'r2'):
         put_source(strict, rid, strict.rows[path(rid)]['started_at'], revised[rid], status='completed', landed=landed)
-    assert await reconcile_at(strict, monkeypatch, later + timedelta(minutes=20), loader=loader) == 'committed'
+    end = later + timedelta(minutes=20)
+    assert await reconcile_at(strict, monkeypatch, end, outline_entries=entries, loader=loader) == 'committed'
     rows = derived(strict)
     assert rows and all(row['status'] != 'in_progress' and row.get('v3_process_pending') for row in rows)
     assert not any(strict.rows[path(rid)].get('v3_pending') for rid in ('r', 'r2', 'n', 'c'))

@@ -5,11 +5,14 @@ hard limit, or losing a speaker placement to the storage's caps, the row keeps w
 inside its own claimed audio (only it can play them), as long as that is within the hard limits; the codec's compact
 timing fallback keeps placements past full-evidence capacity, as on main. Only the speech main's own append dedupe
 calls new and that lies outside the row's claims goes to continuations, cut by main's budget and the evidence budget,
-untitled. A probe whose codec keeps failing leaves main's normal path.
+untitled; when only evidence overflows, a continuation Home would hide stays on the visible row instead, without its
+own placement. A probe whose codec keeps failing leaves main's normal path.
 """
 
 import logging
+from copy import deepcopy
 
+from models.transcript_segment import strip_grouping_internal_fields
 from utils.conversations.v3 import planner, size_check
 
 logger = logging.getLogger(__name__)
@@ -48,21 +51,29 @@ def claimed(late, recordings, row_id):
 
 
 def overflows(uid, row, prior):
-    """Whether the grown locked ``row`` would pass Firestore's hard limits or lose speaker evidence to capacity as the
-    commit writes it. A codec that keeps failing (exception, encryption or authentication) is not an overflow: the
-    row takes main's normal append path, and the writer reports its own degradation."""
+    """``'hard'`` if the grown locked ``row`` would pass Firestore's hard limits, ``'evidence'`` if it is within them
+    but loses speaker evidence to capacity, as the commit writes it; else None. A codec that keeps failing
+    (exception, encryption or authentication) is not an overflow: the row takes main's normal append path, and the
+    writer reports its own degradation."""
     encoded, field, document, kept, failed, _ = size_check.prepare(uid, row, prior)
     if encoded is None or failed:
-        return False
+        return None
     if kept and size_check.storable(field, document):
-        return False
+        return None
     logger.info(
         'event=v3_locked_late_append outcome=continuation field_bytes=%d doc_bytes=%d evidence_kept=%s',
         field,
         document,
         kept,
     )
-    return True
+    return 'evidence' if size_check.storable(field, document) else 'hard'
+
+
+def unplaced(line):
+    """``line`` without its own speaker placement, so appending it cannot cost the row's stored placements."""
+    segment = deepcopy(line['segment'])
+    strip_grouping_internal_fields(segment)
+    return {**line, 'segment': segment}
 
 
 def storable(uid, row, prior):

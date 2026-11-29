@@ -884,13 +884,21 @@ async def _plan_projection(
                 # A locked row that late speech would grow past Firestore's hard limits, or make lose speaker
                 # evidence, keeps what it published plus the new turns inside its own claimed audio (only it can
                 # play them; past full-evidence capacity the codec's compact timing keeps their placements). The
-                # rest goes to continuation rows (v3/locked_append). If even that is past a hard limit the row grows
-                # as on main and the pass parks. Any row that stores intact appends as main.
+                # rest goes to continuation rows (v3/locked_append), except, when only evidence overflows, speech
+                # Home would hide on its own: it stays on the visible row without its own placement. If even that is
+                # past a hard limit the row grows as on main and the pass parks. Any row that stores intact appends
+                # as main.
                 held, late = locked_append.split(window, prior)
-                if late and await run_blocking(db_executor, locked_append.overflows, uid, row, prior):
+                excess = late and await run_blocking(db_executor, locked_append.overflows, uid, row, prior)
+                if excess:
                     inside, rest = locked_append.claimed(late, recordings, prior['id'])
-                    ids = {id(line) for line in held + inside}
-                    kept = {**window, 'lines': [line for line in window['lines'] if id(line) in ids]}
+                    routed = locked_append.continuations(window, rest)
+                    keep = {id(line): line for line in held + inside}
+                    for part in list(routed) if excess == 'evidence' else ():
+                        if planner.build(uid, part, recordings, None, allocated=allocated)['home_hidden']:
+                            routed.remove(part)
+                            keep.update((id(line), locked_append.unplaced(line)) for line in part['lines'])
+                    kept = {**window, 'lines': [keep[id(line)] for line in window['lines'] if id(line) in keep]}
                     kept_row = (
                         planner.build(
                             uid,
@@ -906,7 +914,7 @@ async def _plan_projection(
                     if kept_row is None or await run_blocking(
                         db_executor, locked_append.storable, uid, kept_row, prior
                     ):
-                        windows.extend(locked_append.continuations(window, rest))
+                        windows.extend(routed)
                         if kept_row is None:
                             continue  # unwritten, the stored row and its claims stay exactly as they are
                         window, row = kept, kept_row
@@ -1104,25 +1112,26 @@ async def _plan_projection(
         return await build(*await plan())  # the rollback: main's plan and writer, behind the commit's hard guard
     # Every row is sized with the commit codec before it is written (v3/size_check). A stretch with a row that
     # would not store is planned with main's estimate budget; a published row that fallback would cut is locked
-    # at its stored extent first, unless that row is then past a hard limit: it is cut by main's budget instead.
-    fallback, effects, rows, pinned, released = {}, [], [], set(), set()
+    # at its stored extent first. An open row past a hard limit loses that and its outline protection: it is cut by
+    # main's budget and its topics, as main would cut it.
+    fallback, effects, rows = {}, [], []
     for attempt in range(size_check.ATTEMPTS):
         last = attempt + 1 == size_check.ATTEMPTS
         cuts = set(), set(), set()
         windows, merge, reserved = await plan(budgets=fallback, cuts=cuts)
-        pins = size_check.pinned(groups, size_check.protected_cuts(groups, cuts, fallback), ownership) - released
+        pins = size_check.pinned(groups, size_check.protected_cuts(groups, cuts, fallback), ownership)
+        pins -= ownership.released
         if pins and not last:
             ownership.locked_ids |= pins
-            pinned |= pins
             continue
         effects = []
         rows = await build(windows, merge, reserved, effects)
         over, hard = await run_blocking(db_executor, size_check.check, uid, rows, existing)
-        if hard & pinned and not last:
-            logger.info('event=v3_transcript_size_check outcome=recut rows=%d', len(hard & pinned))
-            ownership.locked_ids -= hard & pinned
-            released |= hard & pinned
-            pinned -= hard
+        loose = {rid for rid in hard - ownership.released if planner.is_unlocked(existing.get(rid) or {})}
+        if loose and not last:
+            logger.info('event=v3_transcript_size_check outcome=recut rows=%d', len(loose))
+            ownership.locked_ids -= loose
+            ownership.released |= loose
             continue
         if last or over <= fallback.keys():
             break

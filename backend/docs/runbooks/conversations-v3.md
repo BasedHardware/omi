@@ -260,9 +260,11 @@ before its speaker evidence, counted exactly as the speaker storage's timing fal
 that fallback's hard caps (or a segment id it already holds), logged as `event=v3_transcript_evidence_cap_split`. Every row is sized with the commit codec before it is
 written; a stretch with a row over 768 KiB field or 900 KiB document is planned with main's 900 KiB budget
 (`event=v3_transcript_size_check`), never shrinking a published row unless that row would then pass Firestore's hard
-limits: an open card is then cut by main's budget, as main would (`outcome=recut`). A locked row appends late speech as
+limits: an open card then loses its stored extent and outline protection and is cut by main's budget and its topics,
+as main would (`outcome=recut`). A locked row appends late speech as
 on main unless the grown row would pass Firestore's hard limits or lose speaker evidence; then it keeps the new turns
-inside its own claimed audio and only the rest goes to continuation rows (`event=v3_locked_late_append`). If even that
+inside its own claimed audio and only the rest goes to continuation rows (`event=v3_locked_late_append`); when only
+evidence overflows, speech Home would hide as its own row stays on the visible row. If even that
 passes a hard limit the row grows as on main and the commit parks.
 Count `event=v3_transcript_size_cap_split` log lines to see splits. A commit Firestore still
 rejects for size (whole document or one property) parks the owner as `document_too_large`
