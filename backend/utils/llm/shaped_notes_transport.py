@@ -15,6 +15,7 @@ from utils.llm.finalization_notes_operation import (
     route_notes_operation,
     verify_notes_receipt,
 )
+from utils.llm.gateway_client import GatewayContextChatOpenAI
 
 if TYPE_CHECKING:
     from langchain_anthropic import ChatAnthropic
@@ -93,15 +94,11 @@ async def isolated_notes_model(
         raise TypeError('Shaped notes requires an OpenAI-compatible or Anthropic notes lane')
     keyed = finalization_notes and notes_operation_active()
     if keyed:
-        from utils.llm.gateway_client import GatewayContextChatOpenAI
-
         if not isinstance(model, GatewayContextChatOpenAI):
             raise RuntimeError('pinned notes requires the managed gateway')
         request_hooks = [_recap_request, route_notes_operation] if recap_telemetry.active() else [route_notes_operation]
         transport = httpx.AsyncClient(event_hooks={'request': request_hooks, 'response': [verify_notes_receipt]})
     elif recap_telemetry.active():
-        from utils.llm.gateway_client import GatewayContextChatOpenAI
-
         if not isinstance(model, GatewayContextChatOpenAI):
             raise TypeError('Live recap requires the accounted gateway notes lane')
         transport = httpx.AsyncClient(event_hooks={'request': [_recap_request]})
