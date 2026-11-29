@@ -287,6 +287,47 @@ def test_a_discarded_conversation_stops_the_wait_and_says_why(monkeypatch) -> No
     assert len(reads) == 1
 
 
+def test_a_conversation_that_leaves_the_users_view_stops_the_wait_and_says_why(monkeypatch) -> None:
+    """Failed finalization hides the row (404): the probe stops after two misses instead of the full wait."""
+    statuses = iter([(200, {"id": "c1", "status": "processing"}), (404, None), (404, None)])
+    sleeps: list[float] = []
+
+    def api(_backend, _uid, path, *, method="GET", body=None):
+        if method == "POST":
+            return 200, {"conversation": {"id": "c1", "status": "processing"}}
+        return next(statuses)
+
+    monkeypatch.setattr(listen_probe, "api", api)
+    monkeypatch.setattr(listen_probe.time, "sleep", sleeps.append)
+
+    result = listen_probe.finish_conversation("http://127.0.0.1:8000", "alice", "end", [], "c1", 120)
+
+    assert result["finished"] is False
+    assert "404" in result["reason"] and "failed" in result["reason"]
+    assert len(sleeps) == 2  # three reads, no more
+
+
+def test_a_single_404_is_a_blip_not_an_ending(monkeypatch) -> None:
+    statuses = iter(
+        [
+            (404, None),
+            (200, {"id": "c1", "status": "completed", "structured": {"title": "Plan", "overview": "Beta launch."}}),
+        ]
+    )
+
+    def api(_backend, _uid, path, *, method="GET", body=None):
+        if method == "POST":
+            return 200, {"conversation": {"id": "c1", "status": "processing"}}
+        return next(statuses)
+
+    monkeypatch.setattr(listen_probe, "api", api)
+    monkeypatch.setattr(listen_probe.time, "sleep", lambda _s: None)
+
+    result = listen_probe.finish_conversation("http://127.0.0.1:8000", "alice", "end", [], "c1", 120)
+
+    assert result["finished"] is True and "reason" not in result
+
+
 def test_finish_silence_does_not_end_it_and_reports_a_missing_conversation(monkeypatch) -> None:
     monkeypatch.setattr(listen_probe, "api", lambda *_a, **_k: (200, []))
     result = listen_probe.finish_conversation("http://127.0.0.1:8000", "alice", "silence", [{"id": "s"}], None, 1)

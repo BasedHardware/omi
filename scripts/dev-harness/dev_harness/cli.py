@@ -23,6 +23,8 @@ from typing import Iterable
 from . import config, local_finalize, local_stripe, local_stripe_prices, local_stt, local_sync, local_voice, parity_stack, prod_parity, providers, safety, memory_scenarios
 
 OWNERSHIP_PREFIX = "omi-dev-harness"
+# Keys the secrets file may still hold that the harness neither reads nor injects.
+_IGNORED_KEY_NOTES = {"DEEPGRAM_API_KEY": "Deepgram is retired; not read or forwarded"}
 
 
 def _now() -> str:
@@ -559,7 +561,7 @@ def print_provider_status(cfg: config.HarnessConfig) -> providers.ProviderPrefli
     if parsed.ignored_keys:
         print("secrets_file_ignored_keys:")
         for key in parsed.ignored_keys:
-            print(f"  - {key} (harness injects this; remove from backend/.env.local-dev)")
+            print(f"  - {key} ({_IGNORED_KEY_NOTES.get(key, 'harness injects this')}; remove from backend/.env.local-dev)")
     if parsed.sources:
         print("provider_credential_sources:")
         for key in sorted(parsed.sources):
