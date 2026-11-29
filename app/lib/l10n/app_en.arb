@@ -19677,5 +19677,54 @@
     "voiceProfileRecordingInProgress": "Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice.",
     "@voiceProfileRecordingInProgress": {
         "description": "Notice on the Teach Omi your voice page (opened from Home or Settings) when the user already has a recording running, for example a meeting. The page does not start so that recording is not interrupted."
+    },
+    "playbackSkipBack": "Back {seconds} seconds",
+    "@playbackSkipBack": {
+        "description": "Screen-reader name and tooltip of the audio player's button that jumps back in the recording. {seconds} is a number such as 15.",
+        "placeholders": {
+            "seconds": {
+                "type": "String"
+            }
+        }
+    },
+    "playbackSkipForward": "Forward {seconds} seconds",
+    "@playbackSkipForward": {
+        "description": "Screen-reader name and tooltip of the audio player's button that jumps forward in the recording. {seconds} is a number such as 15.",
+        "placeholders": {
+            "seconds": {
+                "type": "String"
+            }
+        }
+    },
+    "speakerTalkTime": "Talk time {duration}",
+    "@speakerTalkTime": {
+        "description": "Line in the sheet that names a speaker: how long this person spoke in the conversation. {duration} is a short length such as '4m 12s'.",
+        "placeholders": {
+            "duration": {
+                "type": "String"
+            }
+        }
+    },
+    "speakerClipPlay": "Play clip at {time}",
+    "@speakerClipPlay": {
+        "description": "Screen-reader name of the play button next to a short audio clip of a speaker's voice, in the sheet that names a speaker. {time} is the position in the recording such as '4:12'.",
+        "placeholders": {
+            "time": {
+                "type": "String"
+            }
+        }
+    },
+    "speakerClipStop": "Stop clip",
+    "@speakerClipStop": {
+        "description": "Screen-reader name of the button that stops a speaker's voice clip that is playing, in the sheet that names a speaker."
+    },
+    "playbackSpeedChange": "Change speed to {speed}",
+    "@playbackSpeedChange": {
+        "description": "Screen-reader name of the audio player's speed button, which changes the playback speed on each tap (1x, 1.5x, 2x, then back to 1x). Says what the next tap does. {speed} is the speed it will change to, such as '1.5×'.",
+        "placeholders": {
+            "speed": {
+                "type": "String"
+            }
+        }
     }
 }

@@ -12347,5 +12347,11 @@
     "pairingSetupFailed": "Setup didn't finish. Keep your device close to your phone and try again.",
     "deviceOnboardingSkipStep": "Skip this step",
     "voiceProfileNotesOnTheWay": "Your notes are on their way to Home",
-    "voiceProfileRecordingInProgress": "Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice."
+    "voiceProfileRecordingInProgress": "Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice.",
+    "playbackSkipBack": "Уназад {seconds} секунди",
+    "playbackSkipForward": "Напред {seconds} секунди",
+    "speakerTalkTime": "Време говора {duration}",
+    "speakerClipPlay": "Пусти исечак на {time}",
+    "speakerClipStop": "Заустави исечак",
+    "playbackSpeedChange": "Промени брзину на {speed}"
 }

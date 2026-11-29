@@ -12347,5 +12347,11 @@
     "pairingSetupFailed": "Setup didn't finish. Keep your device close to your phone and try again.",
     "deviceOnboardingSkipStep": "Skip this step",
     "voiceProfileNotesOnTheWay": "Your notes are on their way to Home",
-    "voiceProfileRecordingInProgress": "Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice."
+    "voiceProfileRecordingInProgress": "Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice.",
+    "playbackSkipBack": "{seconds} வினாடிகள் பின்செல்",
+    "playbackSkipForward": "{seconds} வினாடிகள் முன்னேறு",
+    "speakerTalkTime": "பேசிய நேரம் {duration}",
+    "speakerClipPlay": "{time} நேரத்தில் கிளிப்பை இயக்கு",
+    "speakerClipStop": "கிளிப்பை நிறுத்து",
+    "playbackSpeedChange": "வேகத்தை {speed} ஆக மாற்று"
 }

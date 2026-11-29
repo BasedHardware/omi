@@ -1514,6 +1514,12 @@ class SharedPreferencesUtil {
     saveString('speaker_label_last_used_ms', jsonEncode(value));
   }
 
+  /// The conversation player's speed (1×, 1.5× or 2×), kept across conversations. Any other stored
+  /// value plays at 1×.
+  double get playbackSpeed => getDouble('playbackSpeed', defaultValue: 1.0);
+
+  set playbackSpeed(double value) => saveDouble('playbackSpeed', value);
+
   /// The one-time "label all speakers, then tap Done" tip has been shown on this install.
   bool get speakerLabelingTipShown => getBool('speakerLabelingTipShown');
 

@@ -4832,5 +4832,11 @@
     "pairingSetupFailed": "Setup didn't finish. Keep your device close to your phone and try again.",
     "deviceOnboardingSkipStep": "Skip this step",
     "voiceProfileNotesOnTheWay": "Your notes are on their way to Home",
-    "voiceProfileRecordingInProgress": "Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice."
+    "voiceProfileRecordingInProgress": "Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice.",
+    "playbackSkipBack": "后退 {seconds} 秒",
+    "playbackSkipForward": "前进 {seconds} 秒",
+    "speakerTalkTime": "发言时长 {duration}",
+    "speakerClipPlay": "播放 {time} 处的片段",
+    "speakerClipStop": "停止播放片段",
+    "playbackSpeedChange": "将速度调至 {speed}"
 }

@@ -4832,5 +4832,11 @@
     "pairingSetupFailed": "Setup didn't finish. Keep your device close to your phone and try again.",
     "deviceOnboardingSkipStep": "Skip this step",
     "voiceProfileNotesOnTheWay": "Your notes are on their way to Home",
-    "voiceProfileRecordingInProgress": "Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice."
+    "voiceProfileRecordingInProgress": "Omi is recording a conversation right now. Finish it first, then come back to teach Omi your voice.",
+    "playbackSkipBack": "Atsukti {seconds} sek.",
+    "playbackSkipForward": "Persukti į priekį {seconds} sek.",
+    "speakerTalkTime": "Kalbėjimo trukmė {duration}",
+    "speakerClipPlay": "Leisti garso fragmentą nuo {time}",
+    "speakerClipStop": "Sustabdyti garso fragmentą",
+    "playbackSpeedChange": "Keisti greitį į {speed}"
 }
