@@ -2,8 +2,8 @@
 
 Production Integration now renders `BATCH_VENDOR_ROUTE_TABLE` from
 `vendor_route_table.prod.json` (`soniox-unsupported-1127`), the same table
-backend-sync admits with. The `en-overflow-1116` pin from 2026-11-28 is removed
-along with its table file.
+backend-sync admits with. The `en-overflow-1116` pin from 2026-11-28 is removed. Its table file stays as
+the restore source named by the Soniox page's remediation.
 
 Vendor attempts run on Integration, so its table sets the failover list and the
 caps. Admission and execution now agree: unsupported-language units start on
