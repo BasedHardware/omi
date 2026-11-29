@@ -234,11 +234,15 @@ def create_run(
     estimate,
     counts,
     historical_sitdown=False,
+    live_scope=None,
     run_id=None,
     firestore_client=None,
 ):
     """Write the planned run and its start marker; the sweep starts it when the switch is on."""
     run_id = run_id or new_run_id()
+    if live_scope is not None and mode != LIVE_MODE:
+        raise Conflict('rederive_live_scope')
+    live_scope = rederive_store.normalize_live_scope(live_scope)
     record = {
         'mode': mode,
         'since': since,
@@ -250,6 +254,8 @@ def create_run(
         'counts': counts,
         'forced_cuts': sum(1 for p in partitions if p.get('forced_cut')),
     }
+    if live_scope is not None:
+        record['rederive_live_scope'] = live_scope
     if historical_sitdown:
         if mode != LIVE_MODE or record['forced_cuts']:
             raise Conflict('rederive_live_timing')
@@ -376,6 +382,7 @@ async def run_step(uid, run_id, index, phase):
             rederive=run.get('mode') == 'rederive',
             live=run.get('mode') == LIVE_MODE,
             historical_timing=historical_timing,
+            live_scope=run.get('rederive_live_scope'),
             internal_end=index + 1 < len(partitions),
             report=report,
         )
@@ -669,7 +676,9 @@ def classify_live_window(meta):
     return counts
 
 
-def estimate_live_partition(uid, partition, run_id, *, now=None, historical_sitdown=False, internal_end=False):
+def estimate_live_partition(
+    uid, partition, run_id, *, now=None, historical_sitdown=False, internal_end=False, live_scope=None
+):
     """Read-only preview of one live re-derive partition. Writes nothing and calls no model.
 
     Before counts are exact. After counts come from the real planner with one window per stretch
@@ -681,7 +690,7 @@ def estimate_live_partition(uid, partition, run_id, *, now=None, historical_sitd
     """
     now = now or datetime.now(timezone.utc)
     recordings, existing, _cache, counts = rederive_store.load_live_rederive(
-        uid, since=partition['since'], until=partition['until'], run_id=run_id
+        uid, since=partition['since'], until=partition['until'], run_id=run_id, live_scope=live_scope
     )
     eligible = [r for r in recordings.values() if policy.builder_eligible(r)]
     if historical_sitdown:

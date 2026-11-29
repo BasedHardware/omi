@@ -115,6 +115,7 @@ BLOCKED = frozenset(
         'rederive_live_coverage',
         'rederive_live_donor_tasks',
         'rederive_live_range_overflow',
+        'rederive_live_scope',
         'rederive_live_timing',
         'rederive_live_landing_unknown',
     }
@@ -1052,6 +1053,7 @@ async def reconcile(
     rederive=False,
     live=False,
     historical_timing=None,
+    live_scope=None,
     internal_end=False,
     background=False,
     report=None,
@@ -1118,7 +1120,13 @@ async def reconcile(
             silence_seconds, lock_seconds = HISTORICAL_SITDOWN_TIMING
         if derive and live:
             recordings, existing, cached, skipped = await run_blocking(
-                db_executor, rederive_store.load_live_rederive, uid, since=since, until=until, run_id=run_id
+                db_executor,
+                rederive_store.load_live_rederive,
+                uid,
+                since=since,
+                until=until,
+                run_id=run_id,
+                live_scope=live_scope,
             )
             report.update(skipped)
         elif derive:
@@ -1311,7 +1319,7 @@ async def reconcile(
         }
         if live:
             rows, retire, touched, sources, priors, outcome = rederive_plan.live_outcome(
-                rows, existing, recordings, since=since, until=until, run_id=run_id
+                rows, existing, recordings, since=since, until=until, run_id=run_id, live_scope=live_scope
             )
             donors = [cid for cid, patch in retire.items() if patch.get('sync_merged_into')]
             if donors and await run_blocking(db_executor, store.merge_donors_have_tasks, uid, donors):

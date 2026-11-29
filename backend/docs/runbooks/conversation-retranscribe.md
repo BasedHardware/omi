@@ -92,10 +92,13 @@ PYTHONPATH=backend backend/.venv/bin/python backend/scripts/conversations_v3_bac
     no card task list, an empty overview if the summary counts as edited, `title_locked: false`, and
     lose the cleared edit fields.
 
-  It then releases the leases and plans a `rederive-live` run over the same window. The sweep starts
-  it within about five minutes. The rebuilt rows are stamped `backfilled`, so no memories, tasks, apps,
-  vectors, notifications or created webhooks fire. Until the run commits, the cleared rows show no
-  transcript.
+  It then releases the leases and plans a `rederive-live` run over the same window. The run carries
+  exactly the digest-approved recording and conversation IDs in `rederive_live_scope`; its estimates
+  and loader exclude every other document (including unclaimed in-window recordings), and the final
+  write plan refuses an out-of-scope source or pre-existing row with `rederive_live_scope`. New rows
+  split from approved sources are in scope. The sweep starts the run within about five minutes. The
+  rebuilt rows are stamped `backfilled`, so no memories, tasks, apps, vectors, notifications or
+  created webhooks fire. Until the run commits, the cleared rows show no transcript.
 
 ## Undo
 

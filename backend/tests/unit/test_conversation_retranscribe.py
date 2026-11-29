@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 from scripts import conversation_retranscribe as rt
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
 
 T0 = datetime(2026, 11, 26, 2, 0, tzinfo=timezone.utc)
 OWNER = 'synthetic-owner'
@@ -368,60 +369,52 @@ def test_owner_file_must_be_private(tmp_path):
 # ------------------------------------------------------------------------------------------- write and undo
 
 
-class Doc:
-    def __init__(self, store, key):
-        self.store, self.key = store, key
-
-    @property
-    def id(self):
-        return self.key
-
-    def get(self, transaction=None, **_kwargs):
-        data = self.store.docs.get(self.key)
-        return SimpleNamespace(
-            exists=data is not None,
-            id=self.key,
-            update_time=self.store.revisions.get(self.key),
-            to_dict=lambda: deepcopy(data) if data is not None else None,
-        )
-
-
-class Store:
-    """Documents with an update time; a transaction update replaces fields and bumps the time."""
+class Store(StrictFirestore):
+    """Strict Firestore with explicit synthetic update times and server-side delete transforms."""
 
     def __init__(self):
-        self.docs, self.revisions = {}, {}
+        super().__init__()
+        self.revisions = {}
 
-    def collection(self, _name):
-        return self
-
-    def document(self, key):
-        return Doc(self, key) if key != OWNER else self
+    @property
+    def docs(self):
+        return {path[-1]: row for path, row in self.rows.items() if path[:3] == ('users', OWNER, 'conversations')}
 
     def put(self, key, data):
-        self.docs[key] = data
+        self.rows[('users', OWNER, 'conversations', key)] = deepcopy(data)
         self.revisions[key] = self.revisions.get(key, 0) + 1
 
-    def update(self, ref, patch):
+    def run(self, operation):
         from google.cloud import firestore
 
-        data = dict(self.docs[ref.key])
-        for field, value in patch.items():
-            if value is firestore.DELETE_FIELD:
-                data.pop(field, None)
-            else:
-                data[field] = value
-        self.put(ref.key, data)
+        transaction = self.transaction()
+        result = operation(transaction)
+        for path, patch in transaction.updates:
+            for field, value in patch.items():
+                if value is firestore.DELETE_FIELD:
+                    self.rows[path].pop(field, None)
+            self.revisions[path[-1]] = self.revisions.get(path[-1], 0) + 1
+        return result
 
 
 @pytest.fixture
 def store(codec, monkeypatch):
     db = Store()
+    original_get = StrictFirestoreDocument.get
+
+    def get(ref, *args, **kwargs):
+        # Keep the fixture's transaction checks; only add this test's revision fence metadata.
+        snapshot = original_get(ref, *args, **kwargs)
+        if ref._database is db and ref.path[:3] == ('users', OWNER, 'conversations'):
+            snapshot.update_time = db.revisions.get(ref.id)
+        return snapshot
+
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', get)
     monkeypatch.setattr(rt, 'authority', lambda *a, **k: 7)
     monkeypatch.setattr('database.conversations_v3.account_deletion_blocks_user_work', lambda uid, **k: False)
     monkeypatch.setattr(
         'database.transcript_pointer.run_preloaded_transaction_with_contention_retry',
-        lambda client, operation: operation(SimpleNamespace(update=db.update)),
+        lambda client, operation: client.run(operation),
     )
     return db
 
@@ -676,7 +669,7 @@ def apply_env(codec, ledger_dir, monkeypatch):
     monkeypatch.setenv('GCP_AGENT_TIER', 'prod-operator')
     monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
     monkeypatch.setenv('CONVERSATIONS_V3_BACKFILL', 'on')
-    events, state = [], {'lease_free': True}
+    events, state, scopes = [], {'lease_free': True}, {}
     rows = {'a': row('a', ['r1'])}
     sources = {'r1': recording('r1', ['a'])}
     monkeypatch.setattr(rt, 'checked_plan', lambda args, uid, client: (T0, T0 + timedelta(hours=1), rows, sources))
@@ -691,9 +684,17 @@ def apply_env(codec, ledger_dir, monkeypatch):
     monkeypatch.setattr(leases, 'keepalive', lambda *a, **k: nullcontext())
     monkeypatch.setattr(leases, 'held', lambda *a, **k: False)
     monkeypatch.setattr(backfill_cli, 'active_runs', lambda uid: [])
-    monkeypatch.setattr(backfill_cli, 'plan_owner', lambda *a, **k: events.append(('plan_run',)) or ({}, [], {}))
+    monkeypatch.setattr(
+        backfill_cli,
+        'plan_owner',
+        lambda *a, **k: events.append(('plan_run',)) or scopes.update(plan=k['live_scope']) or ({}, [], {}),
+    )
     monkeypatch.setattr(backfill_cli, 'code_sha', lambda: 'sha')
-    monkeypatch.setattr(backfill, 'create_run', lambda uid, **k: events.append(('create_run', k['mode'])) or 'run-1')
+    monkeypatch.setattr(
+        backfill,
+        'create_run',
+        lambda uid, **k: events.append(('create_run', k['mode'])) or scopes.update(run=k['live_scope']) or 'run-1',
+    )
     monkeypatch.setattr(runs, 'get_run', lambda uid, run_id, **k: {'status': 'planned'})
 
     def replace(client, uid, rid, revision, segments, generation, ledger):
@@ -715,7 +716,7 @@ def apply_env(codec, ledger_dir, monkeypatch):
         ledger=ledger_dir,
         consent_ref='owner-request',
     )
-    return SimpleNamespace(args=args, events=events, state=state)
+    return SimpleNamespace(args=args, events=events, state=state, scopes=scopes)
 
 
 def test_apply_writes_inside_both_leases_then_plans_the_rederive(apply_env):
@@ -723,6 +724,8 @@ def test_apply_writes_inside_both_leases_then_plans_the_rederive(apply_env):
     kinds = [e[0] for e in apply_env.events]
     assert kinds == ['acquire', 'acquire', 'source', 'row', 'release', 'release', 'plan_run', 'create_run']
     assert apply_env.events[-1] == ('create_run', 'rederive-live')
+    scope = {'recording_ids': ['r1'], 'conversation_ids': ['a']}
+    assert apply_env.scopes == {'plan': scope, 'run': scope}
 
 
 def test_apply_refuses_a_held_lease_without_writing(apply_env):
@@ -747,6 +750,17 @@ def test_apply_refuses_a_changed_candidate(apply_env):
         rt.cmd_apply(apply_env.args, OWNER, None)
 
 
+def test_apply_refuses_an_unenforceable_scope_before_any_write(apply_env, monkeypatch):
+    from utils.conversations.v3 import Conflict
+
+    rows = {'a': row('a', ['r0'])}
+    sources = {f'r{i}': recording(f'r{i}', ['a']) for i in range(257)}
+    monkeypatch.setattr(rt, 'checked_plan', lambda args, uid, client: (T0, T0 + timedelta(hours=1), rows, sources))
+    with pytest.raises(Conflict, match='rederive_live_scope'):
+        rt.cmd_apply(apply_env.args, OWNER, None)
+    assert not apply_env.events
+
+
 def test_a_projected_record_lane_recording_is_redone():
     rec = recording(
         'r1',
@@ -762,7 +776,10 @@ def test_a_projected_record_lane_recording_is_redone():
 def test_candidate_rechecks_the_source_before_every_paid_unit(store, ledger_dir, monkeypatch):
     """A source the owner changes (here: excludes a speaker) between units is never sent again."""
     monkeypatch.setattr('database.conversations_v3_rederive.live_source_block', lambda raw: None)
-    monkeypatch.setattr('database.conversations_v3.user_conversations', lambda client, uid: store)
+    monkeypatch.setattr(
+        'database.conversations_v3.user_conversations',
+        lambda client, uid: client.collection('users').document(uid).collection('conversations'),
+    )
     store.put('r1', stored(None, [segment('old', 'x')]))
     source = {**recording('r1', ['a']), '_v3_revision': store.revisions['r1']}
     monkeypatch.setattr(

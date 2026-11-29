@@ -280,6 +280,12 @@ def load(uid, since, until, client):
     return rows, sources, counts
 
 
+def approved_scope(rows, sources):
+    from database.conversations_v3_rederive import normalize_live_scope
+
+    return normalize_live_scope({'recording_ids': sorted(sources), 'conversation_ids': sorted(rows)})
+
+
 def plan_digest(uid, since, until, rows, sources):
     from utils.stt.soniox_batch import MODEL
 
@@ -843,6 +849,8 @@ def checked_plan(args, uid, client):
     since, until = window(args)
     rows, sources, _counts = load(uid, since, until, client)
     require(sources, 'nothing_to_redo')
+    # Candidate spend and every apply write wait for a scope the queued re-derive can actually enforce.
+    approved_scope(rows, sources)
     require(plan_digest(uid, since, until, rows, sources) == args.approve_plan_sha256, 'plan_changed')
     return since, until, rows, sources
 
@@ -904,6 +912,7 @@ def cmd_apply(args, uid, client):
     apply_gates(args)
     require(backfill_enabled(), 'backfill_off')
     since, until, rows, sources = checked_plan(args, uid, client)
+    live_scope = approved_scope(rows, sources)
     ledger = Ledger(args.ledger, uid)
     plan_sha, entries, candidate_sha = ledger.candidate()
     require(
@@ -935,7 +944,9 @@ def cmd_apply(args, uid, client):
             clear_row(
                 client, uid, cid, original(rows[cid])['_v3_revision'], generation, ledger, since=since, until=until
             )
-    counts, partitions, estimate = backfill_cli.plan_owner(uid, 'owner[1]', since, until, backfill.LIVE_MODE)
+    counts, partitions, estimate = backfill_cli.plan_owner(
+        uid, 'owner[1]', since, until, backfill.LIVE_MODE, live_scope=live_scope
+    )
     run_id = backfill.create_run(
         uid,
         since=since,
@@ -946,6 +957,7 @@ def cmd_apply(args, uid, client):
         partitions=partitions,
         estimate=estimate,
         counts=counts,
+        live_scope=live_scope,
         firestore_client=client,
     )
     ledger.committed('run', run_id=run_id)
