@@ -12,6 +12,7 @@ from prometheus_client import Counter
 
 from config.refactor_modes import planned_cohort
 from database._client import get_firestore_client
+from utils.metric_collectors import reuse_or_create
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -21,8 +22,9 @@ QuietOutcome = Literal['content', 'empty']
 # SCA-5312 ramp readback. One increment per committed transition of a quiet
 # check into ``quiet_done``, counted by whichever write wins that transition
 # and only when its caller names the outcome. Labels are closed sets; never a
-# uid, digest or bucket.
-LIFECYCLE_V2_QUIET_OUTCOMES = Counter(
+# uid, digest or bucket. Reload-safe: isolated tests load this module fresh.
+LIFECYCLE_V2_QUIET_OUTCOMES = reuse_or_create(
+    Counter,
     'omi_lifecycle_v2_quiet_outcomes_total',
     'Committed terminal quiet-check decisions by planned lifecycle-v2 arm, outcome and reader',
     ['arm', 'outcome', 'reader'],
