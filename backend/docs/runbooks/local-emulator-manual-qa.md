@@ -93,8 +93,9 @@ make dev-listen-probe ARGS="--codec opus --language multi"   # as the pendant's 
   ready. Later starts load it in about 15 s. The process holds about 3.7 GB of memory.
 - **What is real:** live `/v4/listen` text for PCM16 and Opus at 16 kHz, in single- and multi-language mode (the
   checkpoint's 25 languages are admitted; English is what the probe checks). Recorded audio (offline sync,
-  uploads) goes to the same service instead of the offline stub. On an Apple M4, a 5 s utterance decodes in about
-  0.5 s.
+  uploads) goes to the same service instead of the offline stub; see
+  [Voice profile and recorded audio](#voice-profile-and-recorded-audio-with-omi_local_stt). On an Apple M4, a 5 s
+  utterance decodes in about 0.5 s.
 - **What is not:** a segment arrives after the speaker pauses (0.6 s) or after 15 s of continuous speech, not word
   by word. Every live segment is `SPEAKER_0`. Language detection (`/v2/language`) answers unavailable. Titles,
   summaries and memories come from the offline LLM fake (or your own `OPENAI_API_KEY` with `PROVIDER_MODE=real`);
@@ -102,6 +103,55 @@ make dev-listen-probe ARGS="--codec opus --language multi"   # as the pendant's 
 - `make dev-listen-probe` exits 0 only when the recording's words come back (recall ≥ 0.8 for the fixture);
   pass `--wav PATH` for your own 16 kHz mono PCM16 file. `make dev-logs` shows `local-stt.log`, one line per
   utterance.
+
+### Voice profile and recorded audio with `OMI_LOCAL_STT`
+
+The same switch makes the app's voice enrollment and offline sync work without keys:
+
+- **`voice-embedding`** (backend port + 9): production's `/v2/embedding` handler
+  (`backend/diarizer/embedding.py`) and its pinned model, `pyannote/wespeaker-voxceleb-resnet34-LM`, on CPU in
+  the same `backend/.venv-eval`. It is production's model, not a stand-in: unlike the batch diarizer it is public on
+  Hugging Face, so no token is needed. First start downloads 27 MB (seconds); later starts load in about 5 s. The
+  backend's `HOSTED_SPEAKER_EMBEDDING_API_URL` points at it, so `POST /v3/upload-audio` stores the voice profile
+  (Home stops asking to teach Omi your voice) and both the live session and the sync speaker step compare voices
+  with it. `OMI_LOCAL_VOICE_EMBEDDING=off` leaves it out.
+- **Recorded audio goes to `local-stt`.** The app records in `multi` unless the user picked a language, and
+  production's pre-recorded language guard sends undeclared audio to Modulate unless a language probe proves a
+  Parakeet language. This stack has neither the probe nor Modulate, so the harness sets
+  `STT_PRERECORDED_LANGUAGE_GUARD_ENABLED=false`; the multilingual checkpoint detects its own languages.
+- **Both sync lanes are queued, as in production** (every default stack, with or without the switch):
+  `SYNC_DISPATCH_MODE=cloud_tasks` through `task-queue`, `sync-jobs-fresh` for recent recordings and
+  `sync-backfill-fresh` for anything older than six hours, both delivered to the backend's own
+  `/v2/sync-jobs/run`. Before, a phone that had been offline for hours got 503 `backfill_capacity`
+  (`sync_backfill_dispatch_unavailable`) for those recordings. On macOS the backend runs on the stdlib event loop,
+  as in prod-parity: uvloop's clock runs ahead of `time.monotonic()` after the Mac has slept, which made every
+  worker delivery a 409 `handler_preamble_expired`.
+
+Check it without a phone (`H="Authorization: Bearer local-dev-admin-key-local-dev-user"`, backend on 8000):
+
+```bash
+curl -H "$H" -F "file=@voice.wav" http://127.0.0.1:8000/v3/upload-audio   # 5-180 s, 16 kHz mono WAV -> {"url": ...}
+curl -H "$H" http://127.0.0.1:8000/v3/speech-profile                       # {"has_profile": true}
+# A phone-mic sync file: 16 kHz PCM16 frames, each behind its 4-byte little-endian length; the name ends in the
+# capture time in ms. Opus files (the pendant's) frame each packet the same way.
+f=audio_phonemic_pcm16_16000_1_fs160_$(($(date +%s) * 1000)).bin
+python3 - speech.wav "$f" <<'PY'
+import struct, sys, wave
+pcm = (w := wave.open(sys.argv[1])).readframes(w.getnframes())  # a 16 kHz mono PCM16 WAV
+with open(sys.argv[2], "wb") as out:
+    for i in range(0, len(pcm), 320):
+        out.write(struct.pack("<I", len(pcm[i:i + 320])) + pcm[i:i + 320])
+PY
+curl -H "$H" -H "X-Device-Id-Hash: local01" -F "files=@$f" http://127.0.0.1:8000/v2/sync-local-files   # 202, job_id
+curl -H "$H" http://127.0.0.1:8000/v2/sync-local-files/<job_id>            # "completed", successful_segments >= 1
+```
+
+`backend.log` then shows `event=sync_transcription_job outcome=success ... provider=parakeet` and
+`local-stt.log` a `route=/v2/transcribe` line; `task-queue.log` one `delivered` line per job. A capture time
+more than six hours old takes the backfill lane. What is still not production's: live segments are all
+`SPEAKER_0` (local streaming does not separate voices), so a live segment is labelled as you when the session's
+single voice matches your profile, even if someone else spoke in it. Recorded audio is split per utterance and
+matched per segment.
 
 ### Finished conversations on the default stack
 

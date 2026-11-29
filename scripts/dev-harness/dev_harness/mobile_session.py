@@ -260,14 +260,14 @@ def _rollback_claims(paths: Sequence[Path]) -> None:
 def session_ports(offset: int, env: Mapping[str, str] | None = None) -> dict[str, int]:
     """Every port a session's stack listens on at ``offset``: the core harness ports plus derived services.
 
-    The derived services (``local-stripe``, offline ``fake-llm``, ``local-stt``) listen at the backend port plus a
+    The derived services (``local-stripe``, offline ``fake-llm``, ``local-stt``, ``voice-embedding``) listen at the backend port plus a
     fixed step, so they must be claimed like the core ports, or two stacks can collide on them, and forwarded to an
     Android device (``device_runner`` reverses exactly these), or the hosted checkout page is unreachable there.
     Which ones start follows the same environment ``_session_env`` gives the session's stack.
     """
     from types import SimpleNamespace
 
-    from . import local_finalize, local_stripe, local_stt
+    from . import local_finalize, local_stripe, local_stt, local_voice
 
     source = dict(os.environ if env is None else env)
     source[config.PORT_OFFSET_ENV] = str(offset)
@@ -280,6 +280,8 @@ def session_ports(offset: int, env: Mapping[str, str] | None = None) -> dict[str
         ports["fake_llm"] = ports["backend"] + local_finalize.FAKE_LLM_PORT_OFFSET
     if local_stt.enabled(source):
         ports["local_stt"] = local_stt.port(backend, source)  # type: ignore[arg-type]  # only backend_port is read
+    if local_voice.enabled(source):
+        ports["local_voice"] = local_voice.port(backend)  # type: ignore[arg-type]  # only backend_port is read
     return ports
 
 

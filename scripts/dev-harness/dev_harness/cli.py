@@ -20,7 +20,7 @@ import urllib.request
 from pathlib import Path
 from typing import Iterable
 
-from . import config, local_finalize, local_stripe, local_stripe_prices, local_stt, parity_stack, prod_parity, providers, safety, memory_scenarios
+from . import config, local_finalize, local_stripe, local_stripe_prices, local_stt, local_sync, local_voice, parity_stack, prod_parity, providers, safety, memory_scenarios
 
 OWNERSHIP_PREFIX = "omi-dev-harness"
 
@@ -199,6 +199,8 @@ def _service_health(cfg: config.HarnessConfig, service: str) -> tuple[bool, str]
         return _http_ok(f"{cfg.desktop_backend_url}/health")
     if service == local_stt.SERVICE:
         return _http_ok(f"{local_stt.url(cfg)}/health")
+    if service == local_voice.SERVICE:
+        return _http_ok(f"{local_voice.url(cfg)}/health")
     if service == local_finalize.FAKE_LLM_SERVICE:
         return _http_ok(f"{local_finalize.fake_llm_url(cfg)}/health")
     if service == local_stripe.SERVICE:
@@ -535,8 +537,11 @@ def print_config(cfg: config.HarnessConfig) -> None:
         print(f"profile: {prod_parity.PROD_PARITY} (backend is the edge router; one process per production service)")
     if line := local_stt.status_line(cfg):
         print(line)
+    if line := local_voice.status_line(cfg):
+        print(line)
     if not parity_stack.enabled():
         print(local_finalize.status_line(cfg))
+        print(local_sync.status_line(cfg))
     if line := local_stripe.status_line(cfg):
         print(line)
     if cfg.dev_bind_host != "127.0.0.1":
@@ -995,6 +1000,18 @@ def _start_app_services(cfg: config.HarnessConfig) -> None:
             env=local_stt.service_env(cfg),
             backend_import=True,
         )
+    if local_voice.enabled():
+        # Production's speaker-embedding route, in the same model runtime (dev_harness.local_voice).
+        _start_process(
+            cfg,
+            local_voice.SERVICE,
+            local_voice.command(cfg),
+            cwd=cfg.repo_root / "backend",
+            log_name=f"{local_voice.SERVICE}.log",
+            port=local_voice.port(cfg),
+            env=local_voice.service_env(cfg),
+            backend_import=True,
+        )
     if local_finalize.fake_llm_enabled(cfg):
         _start_process(
             cfg,
@@ -1099,6 +1116,7 @@ _HEALTH_TIMEOUTS: dict[str, float] = {
     "pusher": 120.0,
     "redis": 30.0,
     local_stt.SERVICE: local_stt.READY_TIMEOUT_S,
+    local_voice.SERVICE: local_voice.READY_TIMEOUT_S,
 }
 
 
@@ -1130,6 +1148,8 @@ def _wait_health(
     else:
         if local_stt.enabled():
             checks[local_stt.SERVICE] = (f"{local_stt.url(cfg)}/health", None)
+        if local_voice.enabled():
+            checks[local_voice.SERVICE] = (f"{local_voice.url(cfg)}/health", None)
         if local_finalize.fake_llm_enabled(cfg):
             checks[local_finalize.FAKE_LLM_SERVICE] = (f"{local_finalize.fake_llm_url(cfg)}/health", None)
         if local_stripe.enabled():

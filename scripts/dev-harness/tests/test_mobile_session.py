@@ -83,13 +83,17 @@ class TestAcquire:
             ms._release_port_offset(root, right, f"oms-right-{right}", env=env)
 
     def test_session_ports_add_the_derived_services_the_session_stack_starts(self) -> None:
-        from dev_harness import local_finalize, local_stripe, local_stt
+        from dev_harness import local_finalize, local_stripe, local_stt, local_voice
 
         ports = ms.session_ports(100, {})  # sessions default to offline providers
         assert ports["local_stripe"] == ports["backend"] + local_stripe.PORT_OFFSET == 8106
         assert ports["fake_llm"] == ports["backend"] + local_finalize.FAKE_LLM_PORT_OFFSET == 8107
         assert "local_stt" not in ports
-        assert ms.session_ports(100, {"OMI_LOCAL_STT": "parakeet"})["local_stt"] == 8100 + local_stt.PORT_OFFSET
+        assert "local_voice" not in ports
+        parakeet = ms.session_ports(100, {"OMI_LOCAL_STT": "parakeet"})
+        assert parakeet["local_stt"] == 8100 + local_stt.PORT_OFFSET
+        assert parakeet["local_voice"] == 8100 + local_voice.PORT_OFFSET
+        assert "local_voice" not in ms.session_ports(100, {"OMI_LOCAL_STT": "parakeet", "OMI_LOCAL_VOICE_EMBEDDING": "off"})
         assert "local_stripe" not in ms.session_ports(100, {"OMI_LOCAL_STRIPE": "off"})
         assert "fake_llm" not in ms.session_ports(100, {"PROVIDER_MODE": "real"})
 
