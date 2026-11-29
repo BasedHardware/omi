@@ -75,7 +75,6 @@
       "project": "based-hardware",
       "protected_prefixes": ["syncing/"],
       "holds": ["staging_custody"],
-      "custom_time_delete_after_days": 0,
       "ceiling": {"soft_delete_seconds_max": 0, "source": ["erasure_immediate", "voice_evidence"]}
     },
     "based-hardware-batch-pipeline-staging": {

@@ -97,6 +97,52 @@ def test_main_checks_all_configured_targets_even_with_an_explicit_bucket(monkeyp
     assert all(name not in output for name in read)
 
 
+@pytest.mark.parametrize('derived', [None, 'omi-audio-derived-uc1'])
+@pytest.mark.parametrize('has_backstop', [False, True])
+def test_main_requires_the_chat_voice_backstop_only_on_the_temporal_bucket(monkeypatch, capsys, derived, has_backstop):
+    monkeypatch.setenv('GCP_AGENT_TIER', 'ro-prod')
+    monkeypatch.setenv('BUCKET_TEMPORAL_SYNC_LOCAL', 'syncing-local')
+    monkeypatch.setenv('BUCKET_BATCH_PIPELINE', 'synthetic-batch')
+    monkeypatch.delenv('BUCKET_AUDIO_DERIVED', raising=False)
+    if derived is not None:
+        monkeypatch.setenv('BUCKET_AUDIO_DERIVED', derived)
+    reader = MagicMock(
+        side_effect=lambda name: {
+            'metageneration': 15,
+            'lifecycle': {
+                'rule': (
+                    [{'action': {'type': 'Delete'}, 'condition': {'daysSinceCustomTime': 0}}]
+                    if name == 'syncing-local' and has_backstop
+                    else []
+                )
+            },
+        }
+    )
+    assert guard.main(['--require-voice-scratch-backstop', '--bucket', 'synthetic-extra'], reader=reader) == (
+        0 if has_backstop else 1
+    )
+    result = json.loads(capsys.readouterr().out)
+    expected_names = ['syncing-local', *([derived] if derived else []), 'synthetic-batch', 'synthetic-extra']
+    assert [call.args[0] for call in reader.call_args_list] == expected_names
+    assert [target['reason'] for target in result['targets']] == [
+        None if has_backstop else 'voice_scratch_backstop_missing',
+        *([None] * (len(expected_names) - 1)),
+    ]
+
+
+def test_main_requires_a_resolved_temporal_bucket_for_the_chat_voice_audit(monkeypatch, capsys):
+    monkeypatch.setenv('GCP_AGENT_TIER', 'ro-prod')
+    monkeypatch.delenv('BUCKET_TEMPORAL_SYNC_LOCAL', raising=False)
+    assert (
+        guard.main(
+            ['--require-voice-scratch-backstop', '--bucket', 'synthetic-extra'],
+            reader=lambda _: pytest.fail('must not read'),
+        )
+        == 2
+    )
+    assert json.loads(capsys.readouterr().out)['reason'] == 'missing_voice_scratch_target'
+
+
 def test_malformed_metadata_never_echoes_identifier_like_values():
     result = guard.audit(['synthetic-bucket'], lambda _: {'metageneration': 'private-diagnostic'})
     assert result['status'] == 'FAIL'

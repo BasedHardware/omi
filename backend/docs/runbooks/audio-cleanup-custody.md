@@ -79,8 +79,8 @@ consent change or retroactive deletion is permitted.
 
 The source declaration and tests do not establish a live backstop by themselves.
 Before promotion, the release owner must ensure that exactly this scoped rule is
-present on every bucket selected for chat scratch and retain a passing
-`--require-voice-scratch-backstop` metadata receipt for each. Privacy erasure
+present on the serving `BUCKET_TEMPORAL_SYNC_LOCAL` target and retain a passing
+`--require-voice-scratch-backstop` metadata receipt. Privacy erasure
 continues to bypass the stamped date and removes selected generations
 immediately. Soft-delete/versioning and serving-metric readbacks below also
 remain release prerequisites; missing policy, retention holds or failed readback
@@ -148,22 +148,45 @@ a read-only metadata check on 2026-10-24 at 21:24Z found `syncing-local`
 metageneration 15 with no lifecycle rule. Recheck policy before promotion;
 source tests cannot establish live bucket configuration.
 
+### Install and verify the chat voice backstop
+
+From the repository root, export `BUCKET_TEMPORAL_SYNC_LOCAL` as the bare bucket
+name resolved from the release candidate. For each distinct serving target, use
+Release Application Default Credentials with `storage.buckets.get` and
+`storage.buckets.update` on that bucket. Preview first and record the starting
+rule count and scratch rule count in the release record.
+
+```bash
+backend/.venv/bin/python -m backend.scripts.voice_scratch_lifecycle --bucket "${BUCKET_TEMPORAL_SYNC_LOCAL:?}"
+backend/.venv/bin/python -m backend.scripts.voice_scratch_lifecycle --bucket "${BUCKET_TEMPORAL_SYNC_LOCAL:?}" --write
+```
+
+The command reads raw lifecycle rules, appends the exact checked-in rule if
+absent, and patches only lifecycle with a metageneration precondition. It
+reads back the rule list and verifies that every prior rule is preserved. If
+the precondition fails, preview the current policy before retrying. Repeat
+the preview and confirm `no_change` with `scratch_rules_before: 1`. Repeating
+the apply also returns `no_change` without a write.
+[Cloud Storage bucket PATCH reference](https://docs.cloud.google.com/storage/docs/json_api/v1/buckets/patch)
+
 Run `backend/scripts/check_sync_staging_lifecycle.py` through a read-only agent
 tier, with the release candidate's resolved bucket configuration. The guard
 audits every configured `BUCKET_TEMPORAL_SYNC_LOCAL`, `BUCKET_AUDIO_DERIVED`
 and `BUCKET_BATCH_PIPELINE`; repeated `--bucket` arguments supplement those
-targets. Include any configured target absent from the audit environment.
-For the known temporal target:
+targets. Include any additional configured staging target absent from the
+audit environment.
 
 ```bash
 source ~/.local/bin/gcp-agent-env.sh ro-prod
-backend/.venv/bin/python backend/scripts/check_sync_staging_lifecycle.py --bucket syncing-local --require-voice-scratch-backstop
+# Export BUCKET_TEMPORAL_SYNC_LOCAL from the release candidate in this shell.
+backend/.venv/bin/python backend/scripts/check_sync_staging_lifecycle.py --require-voice-scratch-backstop
 ```
 
 `--require-voice-scratch-backstop` additionally requires the exact permitted
-`daysSinceCustomTime` Delete rule on the temporal and explicitly named chat
-buckets. It never treats an ordinary age Delete as a substitute. A bucket with
-an ordinary age Delete, a widened Custom-Time condition or no backstop fails.
+`daysSinceCustomTime` Delete rule on `BUCKET_TEMPORAL_SYNC_LOCAL`. The audit
+requires that variable in this mode and accepts an unset `BUCKET_AUDIO_DERIVED`.
+The voice target fails on an ordinary age Delete, a widened Custom-Time
+condition or a missing backstop.
 
 Keep its timestamped JSON receipt before the lead-owned post-T3b promotion. It reads bucket
 metadata only and emits counts, metagenerations and policy digests, with no
@@ -183,6 +206,23 @@ Do not substitute a GCS retention lock or object hold for this application
 hold: privacy erasure must remain possible immediately. The rollout lead owns
 any separately authorized policy remediation and must not promote an unsafe
 or unaudited staging target.
+
+### Roll back the chat voice backstop
+
+Roll back the code that stamps scratch uploads through Release. If the release
+record shows this rollout added the rule, use the Release credentials and the
+same bucket to preview and remove that exact rule from the current policy.
+
+```bash
+backend/.venv/bin/python -m backend.scripts.voice_scratch_lifecycle --bucket "${BUCKET_TEMPORAL_SYNC_LOCAL:?}" --remove
+backend/.venv/bin/python -m backend.scripts.voice_scratch_lifecycle --bucket "${BUCKET_TEMPORAL_SYNC_LOCAL:?}" --remove --write
+```
+
+Repeat the removal preview and confirm `no_change` with `scratch_rules_before: 0`.
+Keep the readback receipt and rerun the read-only policy audit without
+`--require-voice-scratch-backstop`. Cloud Storage can take up to 24 hours to
+stop executing the previous lifecycle configuration.
+[Cloud Storage lifecycle configuration delays](https://docs.cloud.google.com/storage/docs/lifecycle)
 
 ## Privacy precedence and release
 

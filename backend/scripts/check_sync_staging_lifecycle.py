@@ -177,15 +177,19 @@ def main(argv: Sequence[str] | None = None, *, reader: Callable[[str], dict[str,
     parser.add_argument(
         '--require-voice-scratch-backstop',
         action='store_true',
-        help='Require the per-object Custom-Time Delete backstop on every chat voice bucket',
+        help='Require the per-object Custom-Time Delete backstop on BUCKET_TEMPORAL_SYNC_LOCAL',
     )
     args = parser.parse_args(argv)
     if os.getenv('GCP_AGENT_TIER') not in {'ro-prod', 'ro-dev'}:
         print(json.dumps({'status': 'FAIL', 'reason': 'read_only_agent_tier_required'}))
         return 2
+    temporal_bucket = os.getenv('BUCKET_TEMPORAL_SYNC_LOCAL')
+    if args.require_voice_scratch_backstop and not temporal_bucket:
+        print(json.dumps({'status': 'FAIL', 'reason': 'missing_voice_scratch_target'}))
+        return 2
     # Explicit targets supplement, rather than hide, configured regional targets.
     raw = [
-        os.getenv('BUCKET_TEMPORAL_SYNC_LOCAL'),
+        temporal_bucket,
         os.getenv('BUCKET_AUDIO_DERIVED'),
         os.getenv('BUCKET_BATCH_PIPELINE'),
         *args.bucket,
@@ -194,12 +198,7 @@ def main(argv: Sequence[str] | None = None, *, reader: Callable[[str], dict[str,
     if not names or any(not re.fullmatch(r'[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]', name) for name in names):
         print(json.dumps({'status': 'FAIL', 'reason': 'invalid_or_missing_targets'}))
         return 2
-    voice_scratch_buckets = []
-    if args.require_voice_scratch_backstop:
-        voice_raw = [os.getenv('BUCKET_TEMPORAL_SYNC_LOCAL'), os.getenv('BUCKET_AUDIO_DERIVED'), *args.bucket]
-        voice_scratch_buckets = list(
-            dict.fromkeys(value.removeprefix('gs://').rstrip('/') for value in voice_raw if value)
-        )
+    voice_scratch_buckets = [names[0]] if args.require_voice_scratch_backstop else []
     result = audit(
         names,
         reader,
