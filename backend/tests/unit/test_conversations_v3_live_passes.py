@@ -1667,3 +1667,103 @@ async def test_a_probe_only_codec_failure_keeps_main_append(strict, monkeypatch,
         assert await run(strict, monkeypatch, last + timedelta(minutes=30)) == 'committed'
     assert [len(decoded(row)) for row in derived(strict)] == [80]
     assert 'v3_locked_late_append' not in caplog.text
+
+
+async def frozen_card(strict, monkeypatch, lines=12, words=61):
+    """The round-9 two-source fixture at a twentieth: one published open card, then a revision of both sources
+    (``words`` high-entropy words per line, same ids and times) that freezes it. Returns (card id, published)."""
+    scaled_budgets(monkeypatch, 20)
+    size_guard(monkeypatch, factor=20)
+    a, b = entropy_lines('a', lines, 28, 1), entropy_lines('b', lines, 28, 2)
+    at_b = T0 + timedelta(seconds=a[-1]['end'] + 5)
+    landed = at_b + timedelta(seconds=b[-1]['end'])
+    put_source(strict, 'r', T0, a, status='in_progress', landed=landed)
+    put_source(strict, 'r2', at_b, b, status='in_progress', landed=landed)
+    assert await run(strict, monkeypatch, landed + timedelta(seconds=30)) == 'committed'
+    (card,) = derived(strict)
+    return card, [(s['id'], s['text']) for s in decoded(card)], landed
+
+
+@pytest.mark.asyncio
+async def test_a_revised_boundary_turn_stays_with_its_frozen_card(strict, monkeypatch):
+    """Round-11 review: the final revised turn's end moves by 100 ms past what the card claims. Any overlap with the
+    claimed audio holds the turn on the frozen card: one card (not 500 + 1), still open while its sources are live."""
+    card, published, landed = await frozen_card(strict, monkeypatch)
+    revised = {'r': entropy_lines('a', 12, 61, 3), 'r2': entropy_lines('b', 12, 61, 4)}
+    revised['r2'][-1]['end'] += 0.1
+    for rid, lines in revised.items():
+        put_source(
+            strict,
+            rid,
+            strict.rows[path(rid)]['started_at'],
+            lines,
+            status='in_progress',
+            landed=landed + timedelta(minutes=1),
+        )
+    assert await run(strict, monkeypatch, landed + timedelta(minutes=1, seconds=30)) == 'committed'
+    (kept,) = derived(strict)
+    assert kept['id'] == card['id'] and [(s['id'], s['text']) for s in decoded(kept)] == published
+    assert kept['status'] == 'in_progress'
+
+
+@pytest.mark.asyncio
+async def test_a_frozen_card_keeps_its_own_marker_and_revision(strict, monkeypatch):
+    """Round-11 review: the card's stored estimate is under main's budget; only the discarded oversized rebuild was
+    over it. The frozen card keeps no extended marker and its revision stays put through live, End and re-arm."""
+    from utils.conversations.v3 import planner
+
+    card, published, landed = await frozen_card(strict, monkeypatch, lines=10, words=70)
+    assert not card.get(planner.SIZE_EXTENDED_FIELD)
+    revision = card['sync_content_revision']
+    revised = {'r': entropy_lines('a', 10, 70, 3), 'r2': entropy_lines('b', 10, 70, 4)}
+    for status, when in (('in_progress', 1), ('completed', 2), ('completed', 3)):
+        for rid, lines in revised.items():
+            put_source(
+                strict,
+                rid,
+                strict.rows[path(rid)]['started_at'],
+                lines,
+                status=status,
+                landed=landed + timedelta(minutes=when),
+            )
+            strict.rows[path(rid)]['v3_pending'] = True
+        assert (
+            await run(strict, monkeypatch, landed + timedelta(minutes=when + (10 if status == 'completed' else 0)))
+            == 'committed'
+        )
+        (kept,) = derived(strict)
+        assert [(s['id'], s['text']) for s in decoded(kept)] == published
+        assert not kept.get(planner.SIZE_EXTENDED_FIELD) and kept['sync_content_revision'] == revision
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('cohesion', ['off', 'on'])
+@pytest.mark.parametrize('topic_at', ['inserted', 'next'])
+async def test_a_new_turn_inside_a_protected_card_gets_its_own_row(strict, monkeypatch, cohesion, topic_at):
+    """Round-11 review (a published 520-line card, one distinct turn from a new recording inserted between old lines
+    260 and 261, then End with a new topic at that turn or the next), at a tenth: the card keeps every published
+    turn and its id, and the inserted turn gets its own row, as main does."""
+    from tests.unit.test_conversations_v3_engine import dinner_segments
+
+    scaled_budgets(monkeypatch)
+    monkeypatch.setenv('CONVERSATIONS_V3_STRETCH_COHESION', cohesion)
+    segments = dinner_segments(lines=52, minutes=24)
+    landed = T0 + timedelta(seconds=segments[-1]['end'])
+    put_recording(strict, segments, status='in_progress', landed=landed)
+    assert await run(strict, monkeypatch, landed + timedelta(seconds=30)) == 'committed'
+    ((card, lines),) = visible(strict).items()
+    gap = segments[25]['end'] + 0.05
+    turn = {'id': 'inserted', 'text': 'A distinct turn from another device.', 'start': 0.0, 'end': 0.3, 'is_user': True}
+    put_source(
+        strict, 'other', T0 + timedelta(seconds=gap), [turn], status='completed', landed=landed, level='standard'
+    )
+    first = 27 if topic_at == 'inserted' else 28  # line 27 is the inserted turn in the merged stretch
+    topic = {'kind': 'conversation', 'line': '', 'sections': []}
+    split = [
+        {'first_line': 1, 'title': 'Talk', 'people': ['Ana'], **topic},
+        {'first_line': first, 'title': 'New', 'people': ['Bo'], **topic},
+    ]
+    put_recording(strict, segments, status='completed', landed=landed)
+    assert await run(strict, monkeypatch, landed + timedelta(minutes=10), outline_entries=split) == 'committed'
+    after = visible(strict)
+    assert after[card] == lines and sorted(after.values()) == sorted([lines, ['inserted']])

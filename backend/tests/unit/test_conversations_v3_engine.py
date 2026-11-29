@@ -1380,10 +1380,11 @@ def test_staged_sizes_measure_field_values_exactly_and_name_the_rejected_row():
 @pytest.mark.asyncio
 @pytest.mark.parametrize('case', ['sidecar_fault', 'timing_write'])
 async def test_codec_faults_and_telemetry_follow_the_written_payload(monkeypatch, caplog, case):
-    """Round-10 review. sidecar_fault: the primary sidecar's encryption fails once inside the check; the faulted
+    """Round-10/11 reviews. sidecar_fault: the primary sidecar's encryption fails once inside the check; the faulted
     bytes (placements kept by the timing fallback, shadow predictions lost) are never cached, the retry's are, with
     every prediction (main 10/10). timing_write: a healthy row past the sidecar capacity stores compact timing
-    evidence; main reports that fallback once for its write, and so does the written checked payload."""
+    evidence; main reports that fallback once for its write. Planning twice (as adoption replans, the first plan
+    discarded) reports nothing; the write that lands reports it once."""
     import time
     from types import SimpleNamespace
 
@@ -1410,8 +1411,13 @@ async def test_codec_faults_and_telemetry_follow_the_written_payload(monkeypatch
     monkeypatch.setattr(speaker_grouping_storage, 'encryption', SimpleNamespace(encrypt=encrypt, decrypt=real.decrypt))
     source = recording(segments=segments)
     groups = outline.stretches([source], NOW + timedelta(hours=2))
+    from database.conversations_v3_row_codec import report_written
+
     with caplog.at_level('INFO'):
+        await plan_rows(monkeypatch, groups, {'r': source})  # discarded, like a plan adoption replaces
         (row,) = await plan_rows(monkeypatch, groups, {'r': source})
+        planned = caplog.text.count('event=speaker_grouping_storage outcome=evidence_dropped')
+        report_written([row], {row['id']})  # the commit, after this row's write succeeded
     encoded = row[CHECKED_ENCODING]
     read = deepcopy(
         stored.decode_transcript_segments_blob(
@@ -1420,6 +1426,7 @@ async def test_codec_faults_and_telemetry_follow_the_written_payload(monkeypatch
     )
     assert speaker_grouping_storage.reveal_segments(read, 'u', report_rejection=False)
     events = caplog.text.count('event=speaker_grouping_storage outcome=evidence_dropped')
+    assert planned == 0
     if case == 'sidecar_fault':
         assert sum('speaker_grouping_shadow' in s for s in read) == 10 and events == 0
     else:

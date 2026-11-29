@@ -34,7 +34,7 @@ from database.transcript_pointer import (
     run_preloaded_transaction_with_contention_retry,
 )
 from database import conversations, conversations_v3_leases as leases
-from database.conversations_v3_row_codec import CHECKED_ENCODING, encode_row, guard_staged
+from database.conversations_v3_row_codec import CHECKED_ENCODING, encode_row, guard_staged, report_written
 from database import conversations_v3_commit_cost as commit_cost
 from database import conversations_v3_collisions as collisions
 from database.conversations_v3_finish_predecessors import attach as attach_finish_predecessors
@@ -1686,6 +1686,7 @@ def commit_projection(
             else:
                 result = execute()
             observed, batch_moved, committed_prepared, skipped_ids, written, skipped, deleting = result
+            report_written(batch_rows, written)
         except Conflict:
             raise
         except Exception as error:

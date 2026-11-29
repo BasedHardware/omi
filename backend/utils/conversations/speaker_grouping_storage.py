@@ -46,8 +46,8 @@ _QUIET: ContextVar[Quiet | None] = ContextVar('speaker_grouping_quiet', default=
 def quiet():
     """The writer's behaviour without its fallback telemetry: a probe of a copy that may never be stored.
 
-    Yields a ``Quiet``; the writer behaves exactly as outside. ``report`` replays the suppressed outcomes once, for
-    the payload that is actually written.
+    Yields a ``Quiet``; the writer behaves exactly as outside. ``report`` replays the suppressed outcomes once,
+    after the payload is written.
     """
     seen = Quiet()
     token = _QUIET.set(seen)
@@ -57,9 +57,9 @@ def quiet():
         _QUIET.reset(token)
 
 
-def report(seen: Quiet) -> None:
-    """Report, once and unmuted, the fallback outcomes a quiet encode suppressed: its payload is being written."""
-    for outcome in seen.suppressed:
+def report(outcomes: list[str]) -> None:
+    """Report, once and unmuted, the fallback outcomes a quiet encode suppressed: its payload was written."""
+    for outcome in outcomes:
         _unavailable(outcome)
 
 

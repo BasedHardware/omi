@@ -1,18 +1,12 @@
-"""Late speech into a locked row: only when the grown row could not be stored intact does new speech move.
+"""Late speech into a locked or frozen row: only speech the row does not hold, and only when it must, moves.
 
-A locked row owns late lines through its claims, containment or an owner End's reach, and main appends them.
-That append is kept for every row that stores intact. Only when the grown row, as the commit writes it (codec
-and stamps, ``size_check.prepare``), would pass Firestore's hard limits or lose a speaker placement it carries
-(the storage's per-unit, total or unit-count caps) does the locked row keep exactly what it published (its
-transcript and claims), and the genuinely new speech go to continuation rows. A frozen prior (a published row
-whose rebuild would pass a hard limit) is left unwritten the same way. "New" is decided by the same append dedupe the
-row's own build uses (``planner.present_in``: ids, revised ids and overlapping equivalent text). Continuations
-are cut by main's estimate budget and the evidence budget, so each one stores intact, and carry no title or
-sections of their own. A probe whose encode fails leaves main's normal path.
+A locked row appends late speech as on main whenever the grown row stores intact (``size_check.prepare``). Past a
+hard limit, or losing a speaker placement to the storage's caps, the row keeps exactly its stored version and only
+speech it does not hold goes to continuations, cut by main's budget and the evidence budget, untitled. A frozen
+row is always handled that way. A probe whose codec keeps failing leaves main's normal path.
 """
 
 import logging
-from copy import deepcopy
 
 from utils.conversations.v3 import planner, size_check
 
@@ -25,8 +19,9 @@ CONTINUATION_FIELD = '_v3_late_continuation'
 def split(window, prior, recordings):
     """(lines ``prior`` already holds, genuinely new lines) of a window planned onto locked ``prior``.
 
-    Held: inside a span ``prior`` already claims on the line's recording (a revised or re-issued line it published,
-    whatever its id or text now), or recognised by the row's own append dedupe. Only the rest is new speech.
+    Held: its audio overlaps, by any amount, a span ``prior`` claims on its recording (``planner.claimed_overlap``,
+    the frozen-ownership rule; a revised or re-issued turn, whatever its id, text or bounds now), or the row's own
+    append dedupe recognises it. Only the rest is new speech.
     """
     present = planner.present_in(prior.get('transcript_segments') or [])
     origin = prior['started_at']
@@ -36,7 +31,7 @@ def split(window, prior, recordings):
     }
     held, late = [], []
     for line in window['lines']:
-        covered = any(a <= line['start'] and line['end'] <= b for a, b in claimed.get(line['conversation_id'], ()))
+        covered = planner.claimed_overlap(claimed.get(line['conversation_id'], ()), line)
         segment = {
             **line['segment'],
             'start': (line['start'] - origin).total_seconds(),
@@ -62,21 +57,6 @@ def overflows(uid, row, prior):
         kept,
     )
     return True
-
-
-def as_locked(prior):
-    """``prior`` as the builder sees a locked row: its stored transcript and claims are retained, new lines appended."""
-    return {
-        **prior,
-        'status': 'completed' if prior.get('status') == 'in_progress' else prior.get('status'),
-        'v3_unlocked': False,
-    }
-
-
-def keep_published(row, prior):
-    """The row writes exactly the transcript ``prior`` published: claimed lines re-issued under new ids or text are
-    held, never appended again."""
-    row['transcript_segments'] = deepcopy(prior.get('transcript_segments') or [])
 
 
 def continuations(window, late):

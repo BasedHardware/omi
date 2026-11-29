@@ -7,8 +7,10 @@ check sized carries its encoding in ``CHECKED_ENCODING``, and the commit writes 
 from database import conversations, home_visibility_index
 from utils.open_loops.extraction import OPEN_LOOP_EXTRACTIONS_COMPRESSED_FIELD, OPEN_LOOP_EXTRACTIONS_FIELD
 
-# Transient (``_v3_``): the encoded document a merged row was checked as; never stored itself.
+# Transient (``_v3_``): the encoded document a row was checked as, and the speaker-storage fallback outcomes its
+# quiet encode did not report (reported once its write lands, ``report_written``); never stored themselves.
 CHECKED_ENCODING = '_v3_checked_encoding'
+SUPPRESSED = '_v3_suppressed_outcomes'
 
 
 def encode_row(uid, row, prior=None, *, allow_offload=True):
@@ -40,6 +42,15 @@ def encode_row(uid, row, prior=None, *, allow_offload=True):
 # Firestore's hard limits: a 1,048,487-byte property and a 1 MiB document.
 HARD_FIELD_LIMIT = 1_048_487
 HARD_DOCUMENT_LIMIT = 1024 * 1024
+
+
+def report_written(rows, written):
+    """After a successful write: the fallback telemetry the writer would have emitted for each checked payload."""
+    from utils.conversations import speaker_grouping_storage
+
+    for row in rows:
+        if row['id'] in written and CHECKED_ENCODING in row and row.get(SUPPRESSED):
+            speaker_grouping_storage.report(row[SUPPRESSED])
 
 
 def staged_sizes(data, path):

@@ -792,14 +792,15 @@ async def _plan_projection(
             index, merged = merge
             reserved = {merged['id'], *merged['_v3_absorbed']}
             candidates = proposed[:index] + proposed[index + 1 :]
+        hold = cuts[2] if cuts else ()
         windows = planner.preserve_finished_windows(
-            candidates, immutable, recordings, protect_provisional=custom_timing, ownership=ownership
+            candidates, immutable, recordings, protect_provisional=custom_timing, ownership=ownership, held=hold
         )
         if reserved.intersection(window.get('existing_id') for window in windows):
             merge = None
             reserved.clear()
             windows = planner.preserve_finished_windows(
-                proposed, immutable, recordings, protect_provisional=custom_timing, ownership=ownership
+                proposed, immutable, recordings, protect_provisional=custom_timing, ownership=ownership, held=hold
             )
         return windows, merge, reserved
 
@@ -866,7 +867,6 @@ async def _plan_projection(
             revoked_native = bool(prior and prior['id'] in revoked_native_ids)
             # A manual window that never produced notes may still be open by the natural clock.
             current_window = {**prior, 'status': 'in_progress'} if prior and revoked_native else prior
-            keep_stored = False
             if prior and prior['id'] in frozen:
                 # A published row whose rebuild would pass a hard limit keeps its stored transcript and claims: it is
                 # built as a locked row over the lines it holds, so End and processing still run on it, and only its
@@ -876,8 +876,7 @@ async def _plan_projection(
                 if not held:
                     continue
                 window = {**window, 'lines': held}
-                current_window = locked_append.as_locked(prior)
-                keep_stored = True
+                window[planner.FROZEN_FIELD] = True
             row = planner.build(
                 uid,
                 window,
@@ -886,8 +885,6 @@ async def _plan_projection(
                 allocated=allocated,
                 manual_end_home_visible=manual_end_home_visible_enabled(),
             )
-            if keep_stored:
-                locked_append.keep_published(row, prior)
             if prior and not planner.is_unlocked(prior) and not prior.get('deleted') and not revoked_native:
                 # A locked row that late speech would grow past Firestore's hard limits, or make lose speaker
                 # evidence, keeps what it published; the new speech goes to continuation rows (v3/locked_append).
@@ -898,6 +895,7 @@ async def _plan_projection(
                     if not held:
                         continue  # unwritten, the stored row and its claims stay exactly as they are
                     window = {**window, 'lines': held}
+                    window[planner.FROZEN_FIELD] = True
                     row = planner.build(
                         uid,
                         window,
@@ -906,7 +904,6 @@ async def _plan_projection(
                         allocated=allocated,
                         manual_end_home_visible=manual_end_home_visible_enabled(),
                     )
-                    locked_append.keep_published(row, prior)
             if owner_cuts and row.get('manual_end') and not row.get(planner.CUT_FIELD):
                 # Experiment end_open_conversation: remember the End that closed this conversation, so
                 # speech recorded before it that lands later still belongs here (planner.Ownership).
@@ -1103,7 +1100,7 @@ async def _plan_projection(
     fallback, frozen, effects, rows = {}, set(), [], []
     for attempt in range(size_check.ATTEMPTS):
         last = attempt + 1 == size_check.ATTEMPTS
-        cuts = set(), set()
+        cuts = set(), set(), set()
         windows, merge, reserved = await plan(budgets=fallback, cuts=cuts)
         pins = size_check.pinned(groups, size_check.protected_cuts(groups, cuts, fallback), ownership)
         if pins and not last:
@@ -1120,9 +1117,9 @@ async def _plan_projection(
         elif not hard <= frozen:
             logger.info('event=v3_transcript_size_check outcome=freeze rows=%d', len(hard - frozen))
             frozen |= hard
+            ownership.freeze(hard)
         else:
             break
-    size_check.report(rows)  # the speaker-storage outcomes of the payloads the commit writes as checked, once
     for effect in effects:
         await run_blocking(db_executor, effect)
     return rows

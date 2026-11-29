@@ -1,19 +1,10 @@
-"""Every planned v3 row is validated as it will be stored before it is written, and written as exactly those bytes.
+"""Every planned v3 row is validated on the exact bytes the commit will write, and written as those bytes.
 
-The planner cuts on an estimate (``planner.TRANSCRIPT_BUDGET``) that over-counts ordinary speech several times,
-plus a speaker-evidence budget. ``_plan_projection`` then validates every row it built on the exact bytes the
-commit would write (``prepare``): the commit codec, the settle stamp the commit adds, Firestore's hard limits
-(``HARD_FIELD_LIMIT``, ``HARD_DOCUMENT_LIMIT``) and every line's reader-visible speaker placement, decoded and
-revealed from those bytes. A degraded encoding (an unexpected sidecar failure) is retried once and never cached.
-
-- A planned (not locked) row past the soft limits (``FIELD_LIMIT``, ``DOCUMENT_LIMIT``), losing evidence, or
-  failing to encode: its stretch is planned again with ``planner.MAIN_TRANSCRIPT_BUDGET``. That fallback never
-  shrinks a published row: a stored row spanning one of its cuts is planned as locked at its stored extent
-  (``pinned``, main's locked-run rule).
-- A row with a stored prior still past a hard limit after that: the prior is frozen, kept exactly as stored with
-  its claims, and its new lines go to bounded successor rows (``frozen``, v3/locked_append).
-- Only a row whose bytes pass carries them (``CHECKED_ENCODING``); ``commit_projection`` writes exactly those
-  bytes, and refuses any staged write past the hard limits before it is sent (``guard_staged``).
+``prepare`` encodes a row as the commit stages it (codec, settle stamp, Firestore's storage-size rules) and reads
+back every line's speaker placement; a codec fault is retried once and never cached. A planned row past the soft
+limits or losing evidence plans its stretch with ``planner.MAIN_TRANSCRIPT_BUDGET``, never shrinking a published
+row (``pinned``); a stored row still past a hard limit is frozen, exactly as stored (v3/locked_append). Only bytes
+that pass are carried (``CHECKED_ENCODING``); ``guard_staged`` refuses any staged write past the hard limits.
 """
 
 import logging
@@ -24,6 +15,7 @@ from database import conversations
 from database.conversations_v3_row_codec import (
     CHECKED_ENCODING,
     HARD_DOCUMENT_LIMIT,
+    SUPPRESSED,
     HARD_FIELD_LIMIT,
     encode_row,
     staged_sizes,
@@ -37,8 +29,6 @@ logger = logging.getLogger(__name__)
 FIELD_LIMIT = 768 * 1024
 DOCUMENT_LIMIT = 900 * 1024
 __all__ = ['HARD_DOCUMENT_LIMIT', 'HARD_FIELD_LIMIT']
-# Transient (``_v3_``): the speaker-storage outcomes a carried encoding's quiet encode did not report.
-SUPPRESSED = '_v3_suppressed_outcomes'
 # Planning passes per reconcile: published-row locks, fallback stretches and frozen rows only grow.
 ATTEMPTS = 5
 
@@ -147,19 +137,9 @@ def check(uid, rows, existing):
     return over, hard
 
 
-def report(rows):
-    """Report, once, what the writer would have for each payload the commit will write as checked."""
-    for row in rows:
-        suppressed = row.pop(SUPPRESSED, None)
-        if suppressed and CHECKED_ENCODING in row:
-            seen = speaker_grouping_storage.Quiet()
-            seen.suppressed = list(suppressed)
-            speaker_grouping_storage.report(seen)
-
-
 def protected_cuts(groups, cuts, fallback):
     """The cuts a published row must not straddle: evidence cuts, and size cuts in fallback stretches."""
-    size_cuts, evidence_cuts = cuts
+    size_cuts, evidence_cuts = cuts[:2]
     stretch = {planner.line_key(line): planner.stretch_key(group) for group in groups for line in group['lines']}
     return evidence_cuts | {key for key in size_cuts if stretch.get(key) in fallback}
 
