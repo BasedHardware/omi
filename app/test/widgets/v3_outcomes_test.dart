@@ -180,8 +180,7 @@ void main() {
     });
   });
 
-  testWidgets('an unseen or dismissed summary failure does not light the bell', (tester) async {
-    final conversations = ConversationProvider(isSignedIn: () => false)..conversations = [_decoded('failed')];
+  testWidgets('an unseen server summary failure lights the bell without a conversation row', (tester) async {
     final store = PendingWorkStore(
       loadPending: () async => const ApiSuccess(PendingWorkSnapshot.disabled),
       loadAttention: () async => const ApiSuccess(AttentionItemsPage(
@@ -203,17 +202,13 @@ void main() {
     await store.refresh();
     await tester.pumpWidget(_app(
       Scaffold(body: Center(child: ActivityBellButton(pendingWork: store))),
-      providers: [
-        ChangeNotifierProvider<ConversationProvider>.value(value: conversations),
-        ChangeNotifierProvider<ConversationsV3Provider>.value(value: _v3(true)),
-      ],
     ));
-    expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsNothing);
+    expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsOneWidget);
     await store.dismiss(store.attention.single);
     await tester.pump();
     expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsNothing);
     await tester.pumpWidget(const SizedBox());
-    conversations.dispose();
+    store.dispose();
   });
 
   test('X17: a failed pending-work read keeps the last good answer', () async {

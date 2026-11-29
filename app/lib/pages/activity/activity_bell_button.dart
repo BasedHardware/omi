@@ -58,7 +58,7 @@ class ActivityBellButton extends StatelessWidget {
         final hidden = failedIds.isEmpty ? const <String>{} : store.attentionConversationIds;
         final failedUnseen = failedIds.isNotEmpty &&
             store.hasUnseenFailedConversation(failedIds.split(',').where((id) => !hidden.contains(id)));
-        final attention = store.attention.any((item) => !item.seen && item.kind != 'conversation_summary_failed') ||
+        final attention = store.attention.any((item) => !item.seen) ||
             monitor.hasUnseenCaptureAttention.value ||
             failedUnseen ||
             onPhone;
