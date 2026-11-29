@@ -576,6 +576,8 @@ def run_transactional(
     contention spike that retired the previous id.
     ``outcome`` receives ``retried_ok`` or ``exhausted`` when set.
     """
+    from database.firestore_document_probe import observe_transaction_attempt
+
     predicate = is_retryable_firestore_transaction_error if transient else is_expired_transaction_error
     caught: tuple[type[BaseException], ...] | type[Exception] = Exception if transient else (InvalidArgument, Aborted)
     for attempt in range(1, max(1, attempts) + 1):
@@ -583,7 +585,7 @@ def run_transactional(
             transaction = (
                 initial_transaction if attempt == 1 and initial_transaction is not None else client.transaction()
             )
-            with transaction_body():
+            with transaction_body(), observe_transaction_attempt():
                 result = transactional_callable(transaction, *args, **kwargs)
             if outcome is not None and attempt > 1:
                 outcome['status'] = 'retried_ok'

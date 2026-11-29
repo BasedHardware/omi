@@ -16048,4 +16048,7 @@ class AppLocalizationsEl extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'Αντίγραφα συνομιλιών που έχετε ήδη. Παραμένουν σε αυτό το τηλέφωνο μέχρι ο διακομιστής να επιβεβαιώσει ότι δεν λείπει τίποτα, και μετά σβήνουν από μόνα τους.';
+
+  @override
+  String get cancelCheckMyOmi => 'Έλεγχος του Omi μου';
 }

@@ -15951,4 +15951,7 @@ class AppLocalizationsTr extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'Zaten sahip olduğunuz konuşmaların kopyaları. Sunucu hiçbir şeyin eksik olmadığını onaylayana kadar bu telefonda kalır, ardından kendiliğinden temizlenir.';
+
+  @override
+  String get cancelCheckMyOmi => 'Omi\'mi Kontrol Et';
 }

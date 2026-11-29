@@ -4828,5 +4828,6 @@
     "deviceCheckingCopiesCaption": "conversations enregistrées",
     "deviceCatchUpAlsoChecking": "+ {duration} en cours de vérification",
     "onTheWayCheckingTitle": "En cours de vérification",
-    "onTheWayCheckingFootnote": "Copies de conversations que vous avez déjà. Elles restent sur ce téléphone jusqu'à ce que le serveur confirme qu'il ne manque rien, puis s'effacent automatiquement."
+    "onTheWayCheckingFootnote": "Copies de conversations que vous avez déjà. Elles restent sur ce téléphone jusqu'à ce que le serveur confirme qu'il ne manque rien, puis s'effacent automatiquement.",
+    "cancelCheckMyOmi": "Vérifier mon Omi"
 }

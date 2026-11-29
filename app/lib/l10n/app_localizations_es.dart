@@ -15989,4 +15989,7 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'Copias de conversaciones que ya tienes. Permanecen en este teléfono hasta que el servidor confirme que no falta nada, y luego se borran solas.';
+
+  @override
+  String get cancelCheckMyOmi => 'Revisar mi Omi';
 }
