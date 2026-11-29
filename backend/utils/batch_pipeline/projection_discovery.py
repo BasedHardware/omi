@@ -157,7 +157,8 @@ class ProjectionDiscovery:
         self.observe(rows, scope)
         visible = [sid for sid in rows if sid not in page[2]] if len(page) == 3 else rows
         if snapshots is not None:
-            snapshots.update((sid, options['snapshots'][sid]) for sid in visible)
+            # A backend without Firestore snapshots leaves rows unhinted.
+            snapshots.update((sid, options['snapshots'][sid]) for sid in visible if sid in options['snapshots'])
         return visible, cursor, len(rows)
 
     def recent_page(self, limit: int, scope: dict, *, snapshots: dict | None = None) -> tuple[list[str], int]:

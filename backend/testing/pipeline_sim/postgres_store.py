@@ -211,6 +211,7 @@ class PgSimStore(SimStore):
         due_before: float | None = None,
         exclude_async: bool = False,
         followup_due_before: float | None = None,
+        snapshots: dict | None = None,
     ) -> tuple[list[str], Any]:
         return self.pg.projection_page(
             limit,
