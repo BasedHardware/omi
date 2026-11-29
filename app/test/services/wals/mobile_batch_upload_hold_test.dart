@@ -393,6 +393,57 @@ void main() {
     expect(await File('${directory.path}/${file.filePath}').readAsBytes(), [1, 0, 0, 0, 1]);
   });
 
+  for (final (name, single, missing, hasSeal) in [
+    ('batch', false, false, true),
+    ('mixed index', false, true, false),
+    ('single-file retry', true, false, true),
+    ('legacy single-file retry', true, true, false),
+  ]) {
+    test('$name uses the oldest represented WAL seal and its explicit none state after restart', () async {
+      final directory = await custodyDirectory();
+      addTearDown(() => directory.delete(recursive: true));
+      final fileCounts = <int>[];
+      final traces = <UploadTraceSnapshot?>[];
+      final now = _start.add(const Duration(minutes: 2));
+      final gate = SyncUploadGate(
+        limiter: SyncRateLimiter.instance,
+        fairUseStatusLoader: () async => {'stage': 'none'},
+        uploader: (files,
+            {onUploadProgress,
+            conversationId,
+            captureEvidence,
+            recordingSessionId,
+            audioStartSeconds,
+            audioEndSeconds,
+            claimLiveCapture = false,
+            geolocation}) async {
+          fileCounts.add(files.length);
+          traces.add(UploadTrace.instance.take(files.first.path));
+          return UploadFilesResult.queued('synthetic-job');
+        },
+      );
+      final ledger = await custodyLedger(gate: gate, now: () => now);
+      final oldestStamp = _start.add(const Duration(seconds: 90)).millisecondsSinceEpoch;
+      final oldest = _wal(1, 30)..sealedAtMs = single && missing ? null : oldestStamp;
+      final later = _wal(31, 30)
+        ..sealedAtMs = missing ? null : _start.add(const Duration(seconds: 70)).millisecondsSinceEpoch;
+      for (final wal in [oldest, if (!single) later]) {
+        await File('${directory.path}/${wal.filePath}').writeAsBytes([1, 0, 0, 0, 1]);
+        await ledger.addExternalWal(wal, admittedGeneration: ledger.sessionGeneration);
+      }
+      final restarted = await custodyLedger(gate: gate, now: () => now);
+      if (single) {
+        await restarted.syncWal(wal: (await restarted.getAllWals()).single);
+      } else {
+        await restarted.syncAll();
+      }
+      expect(fileCounts, [single ? 1 : 2]);
+      final headers = UploadTrace(now: () => now).holdHeadersAtSend(traces.single, holdEnabled: false);
+      expect(headers['X-Omi-Upload-Hold'], 'none');
+      expect(headers['X-Omi-Upload-Wal-Seal-Age-Ms'], hasSeal ? '30000' : null);
+    });
+  }
+
   test('sealed journal retains the hold stamp if publication is interrupted', () async {
     final directory = await custodyDirectory();
     addTearDown(() => directory.delete(recursive: true));

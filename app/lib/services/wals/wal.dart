@@ -703,6 +703,15 @@ class Wal {
     _changed();
   }
 
+  /// Wall-clock milliseconds after this mobile batch file flushed and closed.
+  int? _sealedAtMs;
+  int? get sealedAtMs => _sealedAtMs;
+  set sealedAtMs(int? value) {
+    if (_sealedAtMs == value) return;
+    _sealedAtMs = value;
+    _changed();
+  }
+
   // Measurement only. A recovered WAL remains immediately eligible to upload.
   ({int sealedAtMs, String state})? _mobileBatchHold;
   ({int sealedAtMs, String state})? get mobileBatchHold => _mobileBatchHold;
@@ -1047,6 +1056,7 @@ class Wal {
     int? downloadSeqEnd,
     int? downloadFileBytes,
     String? fileSha256,
+    int? sealedAtMs,
     ({int sealedAtMs, String state})? mobileBatchHold,
     String? liveFileWriteId,
     Geolocation? geolocation,
@@ -1103,6 +1113,7 @@ class Wal {
         _downloadSeqEnd = downloadSeqEnd,
         _downloadFileBytes = downloadFileBytes,
         _fileSha256 = fileSha256,
+        _sealedAtMs = sealedAtMs,
         _mobileBatchHold = mobileBatchHold,
         _liveFileWriteId = liveFileWriteId,
         _geolocation = geolocation,
@@ -1170,6 +1181,10 @@ class Wal {
       downloadSeqEnd: json['download_seq_end'],
       downloadFileBytes: json['download_file_bytes'],
       fileSha256: json['file_sha256'],
+      sealedAtMs: switch (json['sealed_at_ms']) {
+        final int stamp when stamp > 0 => stamp,
+        _ => null,
+      },
       mobileBatchHold: switch ((json['mobile_batch_hold_sealed_at_ms'], json['mobile_batch_hold_state'])) {
         (final int sealedAtMs, final String state) => (sealedAtMs: sealedAtMs, state: state),
         _ => null,
@@ -1242,6 +1257,7 @@ class Wal {
       if (downloadSeqEnd != null) 'download_seq_end': downloadSeqEnd,
       if (downloadFileBytes != null) 'download_file_bytes': downloadFileBytes,
       if (fileSha256 != null) 'file_sha256': fileSha256,
+      if (sealedAtMs != null) 'sealed_at_ms': sealedAtMs,
       if (mobileBatchHold case final hold?) ...{
         'mobile_batch_hold_sealed_at_ms': hold.sealedAtMs,
         'mobile_batch_hold_state': hold.state,

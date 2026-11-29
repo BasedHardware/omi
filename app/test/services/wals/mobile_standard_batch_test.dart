@@ -136,6 +136,28 @@ void main() {
     await lane.pendingInitialization;
   }
 
+  test('a delayed close supplies the seal stamp before the publication callback', () async {
+    final sealed = <int?>[];
+    final recorder = MobileBatchBuffer(
+      directory: directory,
+      now: () => clock,
+      onSealed: (wal) => sealed.add(wal.sealedAtMs),
+      publish: (wal) async => published.add(wal),
+    );
+    expect(recorder.append([1], uid: 'owner', codec: BleAudioCodec.opus, now: clock), isTrue);
+    clock = clock.add(const Duration(minutes: 2));
+    await recorder.close();
+
+    final wal = published.single;
+    final stamp = clock.millisecondsSinceEpoch;
+    expect(stamp, greaterThan((wal.timerStart + wal.seconds) * 1000));
+    expect(sealed, [stamp]);
+    final index = wal.toJson();
+    expect(Wal.fromJson(index).sealedAtMs, stamp);
+    expect(Wal.fromJson({...index, 'sealed_at_ms': 'invalid'}).sealedAtMs, isNull);
+    expect(Wal.fromJson(index..remove('sealed_at_ms')).sealedAtMs, isNull);
+  });
+
   test('old servers and missing capability stay streaming', () async {
     final old = MessageServiceStatusEvent.fromJson({'type': 'service_status', 'status': 'ready'});
     lane.authorize(old.mobileStandardBatch);
