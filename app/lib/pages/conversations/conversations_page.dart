@@ -387,6 +387,12 @@ class _ConversationsPageState extends State<ConversationsPage>
   String? _lastLoadMoreRequestKey;
   bool _isBootstrapping = true;
   bool _initialOverlayPending = false;
+
+  /// v3 Home shows last session's rows instead of the skeleton (SCA-5606): [_cacheReadPending]
+  /// holds the skeleton while this mount reads them, [_cachedRowsPainted] keeps it off once they
+  /// are up, until the first page replaces them.
+  bool _cacheReadPending = false;
+  bool _cachedRowsPainted = false;
   Completer<void>? _initialOverlayReady;
   ({String owner, HomeEpisodeLayout layout})? _fallbackHomeLayout;
   final Set<String> _paintedStandaloneIds = {};
@@ -643,6 +649,12 @@ class _ConversationsPageState extends State<ConversationsPage>
     _scheduleDayRollover();
     _pendingWork.addListener(_onPendingWorkChanged);
     unawaited(_pendingWork.refresh());
+    // v3 Home knows its mode from the first frame, so a cache this account wrote holds the skeleton
+    // from then on. The other Homes learn theirs from a read, and keep the skeleton.
+    final conversations = context.read<ConversationProvider>();
+    _cacheReadPending = widget.requestInitialLoad &&
+        context.read<ConversationsV3Provider?>()?.v3 == true &&
+        conversations.hasCachedRowsToShow;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       _v3 = context.read<ConversationsV3Provider?>();
@@ -685,8 +697,23 @@ class _ConversationsPageState extends State<ConversationsPage>
       var overlayFrom = initialFrom;
       try {
         if (widget.requestInitialLoad) {
+          // v3 Home: last session's rows go up first, and the page replaces them in place (SCA-5606).
+          await _paintCachedRows(conversationProvider);
+          if (!mounted) return;
           await conversationProvider.getInitialConversations(checkDailySummaries: false);
           if (!mounted) return;
+          // The reader opened Home rather than pulling it: the rows stay, and one quiet line says
+          // they may be stale. (A pull reports its own failure below.)
+          if (_cachedRowsPainted &&
+              conversationProvider.conversationsLoadFailed &&
+              conversationProvider.conversations.isNotEmpty) {
+            OmiFeedback.error(
+              context,
+              context.l10n.couldNotRefreshConversations,
+              actionLabel: context.l10n.tryAgain,
+              onAction: () => unawaited(conversationProvider.getInitialConversations()),
+            );
+          }
           _scheduleDeferred(conversationProvider.checkHasDailySummaries);
           // The first page may reach beyond seven days. Cover its actual range
           // under the same single deadline, rather than exposing older members.
@@ -716,6 +743,28 @@ class _ConversationsPageState extends State<ConversationsPage>
       // Keep filesystem scanning off the first navigation/scroll frame.
       _scheduleDeferred(context.read<LocalRecordingsProvider>().refresh);
     });
+  }
+
+  /// v3 Home's stand-in for the skeleton (SCA-5606): last session's rows, when this account cached
+  /// any, read before the first page is asked for. A read that fails or finds nothing costs the
+  /// reader nothing: the skeleton stays until the page lands, which reports its own result.
+  Future<void> _paintCachedRows(ConversationProvider provider) async {
+    var painted = false;
+    try {
+      if (_v3?.v3 == true) {
+        painted = await provider.showCachedConversations().onError((error, stack) {
+          Logger.error('Reading the cached conversations failed: $error\n$stack');
+          return false;
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _cacheReadPending = false;
+          _cachedRowsPainted = painted;
+        });
+      }
+    }
   }
 
   /// Deferred work still waiting to start; cancelled on dispose so Home leaves no timer behind.
@@ -1074,6 +1123,12 @@ class _ConversationsPageState extends State<ConversationsPage>
             convoProvider.isLoadingConversations ||
             convoProvider.isFetchingConversations ||
             convoProvider.isAwaitingInitialFetchRetry;
+        // The skeleton is Home's only loading state: it stays up until the first page and the first
+        // episode read settle, so no second loader replaces it. On v3 Home last session's rows stand
+        // in for it (SCA-5606): from the first frame while they are read, until a page replaces them
+        // (a page that fails leaves them standing in, retries included).
+        final rowsStandIn = v3Home &&
+            (_cacheReadPending || (_cachedRowsPainted && (_isBootstrapping || convoProvider.conversationsLoadFailed)));
         var conversationsByDate = hiddenByLive.isEmpty
             ? convoProvider.groupedConversations
             : {
@@ -1401,8 +1456,7 @@ class _ConversationsPageState extends State<ConversationsPage>
               // The list below renders only when there is something to list; otherwise an empty, hero or
               // status branch takes its place (held recordings alone do not keep the list up).
               if (livePlaceholder &&
-                  (_isBootstrapping ||
-                      _initialOverlayPending ||
+                  (((_isBootstrapping || _initialOverlayPending) && !rowsStandIn) ||
                       (conversationsByDate.values.every((list) => list.isEmpty) &&
                           !hasRecordings &&
                           !hasProcessingConversations) ||
@@ -1444,7 +1498,7 @@ class _ConversationsPageState extends State<ConversationsPage>
                         : OmiPartialNotice(message: context.l10n.somethingWentWrong, onRetry: feed.retry)),
               if (!cardsOn && showManualFinish && showTypedStatus && apiPhase != ApiViewPhase.empty)
                 SliverToBoxAdapter(child: ConversationApiStatus(provider: convoProvider)),
-              if ((_isBootstrapping && (!cardsOn || feed.items.isEmpty)) || _initialOverlayPending)
+              if (((_isBootstrapping && (!cardsOn || feed.items.isEmpty)) || _initialOverlayPending) && !rowsStandIn)
                 _buildLoadingShimmer()
               else if (cardsOn && feed.items.isEmpty && feed.partial)
                 const SliverToBoxAdapter(child: SizedBox.shrink())
@@ -1506,7 +1560,8 @@ class _ConversationsPageState extends State<ConversationsPage>
               else if (conversationsByDate.values.every((list) => list.isEmpty) &&
                   !hasRecordings &&
                   !hasProcessingConversations &&
-                  isShowingConversationSkeleton)
+                  isShowingConversationSkeleton &&
+                  !rowsStandIn)
                 _buildLoadingShimmer()
               else
                 SliverList(
@@ -1514,7 +1569,8 @@ class _ConversationsPageState extends State<ConversationsPage>
                     if (index == conversationRows.length) {
                       Logger.debug('loading more conversations');
                       if (cardsOn) return feed.loading ? _buildLoadMoreShimmer() : const SizedBox(height: 20);
-                      if (convoProvider.isLoadingConversations) {
+                      // No loader under last session's rows while the page that replaces them is read.
+                      if (convoProvider.isLoadingConversations && !rowsStandIn) {
                         return _buildLoadMoreShimmer();
                       }
                       // A failed older page ends the list with one quiet line, not silence (X6);
