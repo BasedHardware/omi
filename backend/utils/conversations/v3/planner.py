@@ -56,18 +56,57 @@ def _oversize(lines):
     return _encoded_transcript_bytes(lines) >= TRANSCRIPT_BUDGET
 
 
-def _size_cut(lines, offset, cut):
-    """The longest prefix ``lines[offset:k]`` (``k <= cut``) under the budget; one line is atomic."""
-    if not _oversize(lines[offset:cut]):
+class _Sizes:
+    """Encoded sizes of ``lines[a:b]``, each measured once per ``_capped`` call."""
+
+    def __init__(self, lines):
+        self.lines, self.memo = lines, {}
+
+    def __call__(self, a, b):
+        if (a, b) not in self.memo:
+            self.memo[a, b] = _encoded_transcript_bytes(self.lines[a:b])
+        return self.memo[a, b]
+
+    def fits(self, a, b):
+        return self(a, b) < TRANSCRIPT_BUDGET
+
+
+def _size_cut(sizes, offset, cut):
+    """The longest prefix ``lines[offset:k]`` (``k <= cut``) under the budget; one line is atomic.
+
+    Encoded size grows almost linearly with raw JSON, so the search starts at the proportional guess and
+    gallops outward before bisecting: a handful of encodes, not one per line.
+    """
+    whole = sizes(offset, cut)
+    if whole < TRANSCRIPT_BUDGET:
         return cut
     logger.info('event=v3_transcript_size_cap_split')
-    low, high = offset + 1, cut - 1  # lines[offset:low] is always kept; lines[offset:cut] does not fit
+    raw = [0]
+    for line in sizes.lines[offset:cut]:
+        raw.append(raw[-1] + len(json.dumps(line['segment'])))
+    target = raw[-1] * TRANSCRIPT_BUDGET / whole
+    # Invariant: the answer k is in [low, high]; lines[offset:low] is kept (it fits, or is one atomic line).
+    low, high = offset + 1, cut - 1
+    guess = min(high, max(low, offset + next(i for i, total in enumerate(raw) if total >= target)))
+    step = 1
+    if sizes.fits(offset, guess):
+        low = guess
+        while low + step <= high and sizes.fits(offset, low + step):
+            low += step
+            step *= 2
+        high = min(high, low + step - 1)
+    else:
+        high = guess - 1
+        while high - step >= low and not sizes.fits(offset, high - step + 1):
+            high -= step
+            step *= 2
+        low = max(low, high - step + 1)
     while low < high:
         middle = (low + high + 1) // 2
-        if _oversize(lines[offset:middle]):
-            high = middle - 1
-        else:
+        if sizes.fits(offset, middle):
             low = middle
+        else:
+            high = middle - 1
     return low
 
 
@@ -99,10 +138,10 @@ def _capped(lines, sections=(), ownership=None, *, size_cap=False):
     or a held turn is revised, and the cap counts from there. A locked row that owns none of the
     stretch's lines never cuts it.
     """
-    parts, offset = [], 0
+    parts, offset, sizes = [], 0, _Sizes(lines)
     # Time first (cheap); the size check encodes the whole remainder once and searches only when it overflows.
     while max(line['end'] for line in lines[offset:]) - lines[offset]['start'] > CAP or (
-        size_cap and len(lines) - offset > 1 and _oversize(lines[offset:])
+        size_cap and len(lines) - offset > 1 and not sizes.fits(offset, len(lines))
     ):
         cut = ownership.locked_run_end(lines, offset) if ownership is not None else None
         if cut is not None:
@@ -125,7 +164,7 @@ def _capped(lines, sections=(), ownership=None, *, size_cap=False):
         if cut is None:
             raise ValueError('single_transcript_segment_exceeds_two_hours')
         if size_cap:
-            cut = _size_cut(lines, offset, cut)
+            cut = _size_cut(sizes, offset, cut)
         parts.append(lines[offset:cut])
         offset = cut
     parts.append(lines[offset:])
