@@ -6,7 +6,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/http/api/flags.dart';
 import 'package:omi/backend/http/api_result.dart';
-import 'package:omi/backend/http/shared.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/telemetry/pendant_ring_observer.dart';
@@ -16,6 +15,10 @@ import 'package:omi/utils/app_channel.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
+
+// SCA-4753 fleet offline-sync backlog snapshot: the mobile half of the
+// `POST /v1/telemetry/fleet` contract in `backend/telemetry/fleet_registry.json`.
+// One numbers-only summary per installation per UTC hour; no ids or content.
 
 /// Bucket edges; must equal `backend/telemetry/fleet_registry.json` (a test checks).
 const fleetBacklogSecondsEdges = <num>[0, 300, 3600, 10800, 21600, 86400, 259200, 604800];
@@ -319,16 +322,17 @@ class FleetBacklogTelemetry {
     return null;
   }
 
+  /// Returns the HTTP status, 200 on acceptance, or null for a transport failure.
   static Future<int?> _post(Map<String, Object> body) async {
-    final response = await makeApiCall(
-      url: '${Env.apiBaseUrl}v1/telemetry/fleet',
-      headers: {},
-      body: jsonEncode(body),
-      method: 'POST',
+    final result = await executeApi<void>(
+      request: ApiRequest(url: '${Env.apiBaseUrl}v1/telemetry/fleet', method: 'POST', body: jsonEncode(body)),
+      decode: (_) {},
       retries: 0,
       retryServerErrors: false,
-      signOutOn401: false,
     );
-    return response?.statusCode;
+    return switch (result) {
+      ApiSuccess() => 200,
+      ApiFailure(:final problem) => problem.statusCode,
+    };
   }
 }

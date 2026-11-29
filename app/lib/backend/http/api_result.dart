@@ -154,6 +154,9 @@ Future<ApiResult<T>> executeApi<T>({
   DateTime Function()? now,
   bool Function()? canSend,
   void Function(Map<String, String>)? onResponseHeaders,
+  // Non-idempotent beacons (fleet snapshots) pass 0/false: a retried request can double count.
+  int? retries,
+  bool retryServerErrors = true,
 }) async {
   final clock = now ?? DateTime.now;
   try {
@@ -172,6 +175,8 @@ Future<ApiResult<T>> executeApi<T>({
       execution: execution,
       canSend: canSend,
       onAuthRefresh: (result) => observedRefresh = result,
+      retries: retries,
+      retryServerErrors: retryServerErrors,
     );
     onResponseHeaders?.call(response.headers);
     if (response.statusCode == 401 && observedRefresh is AuthTokenTransientFailure) {
