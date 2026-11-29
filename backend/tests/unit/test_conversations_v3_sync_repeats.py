@@ -324,10 +324,10 @@ def test_a_finished_conversation_keeps_its_copy_lines_across_a_switch_flip(monke
     A trimmed or hidden line keeps its id and span, so after a flip every line is still owned by the finished
     conversation (no second card), which keeps the variant it stored."""
     rows = (
-        live((0.0, 6.0, LIVE_LINE)),
+        live((0.0, 6.0, LIVE_LINE), (6.0, 9.0, 'Please bring the signed contract along tomorrow.')),
         copy(
             (2.4, 6.3, 'to Thursday because the venue is booked on Wednesday. And'),
-            (6.5, 14.0, 'the venue is booked on Wednesday. Can you call the caterer before lunch?'),
+            (6.5, 14.0, 'please bring the signed contract along tomorrow. Can you call the caterer before lunch?'),
         ),
     )
     monkeypatch.setenv(sync_repeats.SYNC_REPEAT_DEDUPE_ENV, first)
@@ -382,3 +382,44 @@ def test_a_copy_split_into_short_lines_repeats_the_whole_sentence():
         ('copy', 'Please call Alice tomorrow. We need her approval.'),
     ]
     assert [line['start'] for line in projected_lines(*rows) if line['conversation_id'] == 'copy' and not line.get(sync_repeats.HIDDEN)] == [T0 + timedelta(seconds=7.0)]  # fmt: skip
+
+
+def test_new_words_that_run_across_a_sync_line_break_are_kept():
+    """Codex review: "Please call / Alice tomorrow" is a new instruction split over two copy lines (two new words
+    in each). It is kept as one run of four, on both lines."""
+    rows = (
+        live((0.0, 3.0, 'We should move the planning meeting.'), (4.0, 7.0, 'The venue is booked on Wednesday.')),
+        copy(
+            (0.1, 3.6, 'We should move the planning meeting. Please call'),
+            (3.6, 7.1, 'Alice tomorrow. The venue is booked on Wednesday.'),
+        ),
+    )
+    assert [text for rid, text in shown(*rows) if rid == 'copy'] == ['Please call', 'Alice tomorrow.']
+
+
+def test_a_two_hour_copy_beside_two_hours_of_live_stays_fast():
+    """Codex review: one long sync stream must not make every phrase scan the whole day (it runs on the builder's
+    event loop). Each lookup reads only its own window."""
+    import time
+
+    vocabulary = 'alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike'.split()
+
+    def sentence(i, changed=None):
+        words = [vocabulary[(i * 7 + j * 3) % len(vocabulary)] + str(i % 97) for j in range(10)]
+        return ' '.join('zulu' if j == changed else word for j, word in enumerate(words))
+
+    # Each copy line repeats its live line except one word: every phrase lookup finds candidates.
+    lines = [(i * 6.0, i * 6.0 + 5.5, sentence(i)) for i in range(1200)]
+    copies = [(a + 0.3, b + 0.3, sentence(i, changed=8)) for i, (a, b, _) in enumerate(lines)]
+    projected = [
+        {'start': T0 + timedelta(seconds=a), 'end': T0 + timedelta(seconds=b), 'text': text,
+         'conversation_id': 'copy', 'segment': seg(a, b, text, 'sync:wal-1')}
+        for a, b, text in copies
+    ]  # fmt: skip
+    covering = [sync_repeats.Cover(T0 + timedelta(seconds=a), T0 + timedelta(seconds=b), text) for a, b, text in lines]
+    began = time.process_time()
+    kept = sync_repeats.hide(projected, covering)
+    # Measured 0.03 s CPU here; scanning every nearby covering line per phrase took about 7.5 s on a two-hour stream.
+    assert time.process_time() - began < 0.8
+    # Eight repeated words, then two new ones (under MIN_KEPT_WORDS): every copy line is hidden.
+    assert all(line.get(sync_repeats.HIDDEN) for line in kept)

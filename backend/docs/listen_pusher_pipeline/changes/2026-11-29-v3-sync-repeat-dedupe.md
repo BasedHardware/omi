@@ -25,8 +25,11 @@ called from `outline.stretches` (every builder, backfill and re-derive pass):
 - A repeat is a run of six or more of the line's words that continues word by word through the other lines
   (running on from the end of one line into the start of the next). Phrases from two unrelated sentences never
   join into one. Consecutive lines of one sync recording (pauses of at most 3 s) are read as one stream, so a copy
-  that splits a sentence into short lines still repeats it. What is left of a line is kept when it is a run of
-  three or more words (speech only the copy heard); a cut-off word or two at a line break goes with the repeat.
+  that splits a sentence into short lines still repeats it. New words are kept when they make a run of three or
+  more words in that stream, across line breaks too (speech only the copy heard); a cut-off word or two goes with
+  the repeat.
+- Every covering phrase is indexed by phrase and instant, so each lookup reads only its own 10 s of recorded time
+  (a two-hour copy beside two hours of live: 0.03 s CPU).
 - Each phrase occurrence of another line accounts for one repeat, nearest first and in time order. Sync lines
   the projection already hides (an exact duplicate, a deleted span) spend every phrase they match, however short.
   So a sentence said again after the live stream dropped stays.
