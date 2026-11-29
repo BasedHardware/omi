@@ -504,7 +504,32 @@ async def _answer_registered_upload(
 ) -> JSONResponse:
     # A prior native alias already has a proven disposition. New originals need
     # their own custody/status handle, never that old job's completed status.
-    if not prior and (record_wal_handoff.handoff_enabled() or row.get('record_wal_handoff_present')):
+    hold = not prior and (record_wal_handoff.handoff_enabled() or row.get('record_wal_handoff_present'))
+    outcome, speech = None, 0.0
+    if hold and record_wal_handoff.settle_enabled():
+        # Phase 2 decides before any custody write. While the record is still
+        # open its units can trail the phone copy: keep today's retry answer
+        # rather than hold an original that nothing would re-check.
+        # Same inputs as the strict-coverage memo key (bytes, sizes and the
+        # record's current units): a retry re-checks only after either changes.
+        identity = _upload_identity(paths) if coverage_wait_memo_enabled() else None
+        envelope_key = None
+        if identity is not None:
+            envelope_key = 'envelope_v1:' + _coverage_wait_key(uid, conversation_id, content_id, jobs, identity)
+        if envelope_key is not None and await run_blocking(db_executor, cached_coverage_wait, envelope_key):
+            outcome = 'memo_uncovered'
+        else:
+            outcome, speech = await record_wal_handoff.coverage(paths, jobs, store)
+            if envelope_key is not None and outcome in record_wal_handoff.record_wal_settle.UNCOVERED:
+                await run_blocking(db_executor, remember_coverage_wait, envelope_key)
+        if (
+            outcome != record_wal_handoff.record_wal_settle.COVERED
+            and not row.get('record_audio_closed')
+            and not row.get('record_wal_handoff_present')
+        ):
+            record_wal_metrics.settlements.labels('deferred_open_record').inc()
+            hold = False
+    if hold:
         try:
             held = await record_wal_handoff.handoff(
                 store=store,
@@ -516,6 +541,14 @@ async def _answer_registered_upload(
             )
             if held is not None:
                 handoff_committed()
+                # Phase 2: release the phone copy once the record has heard
+                # every second of it. The original stays retained either way.
+                if outcome is not None and await record_wal_handoff.settle(
+                    store=store, uid=uid, held=held, outcome=outcome, speech_seconds=speech
+                ):
+                    return covered_response()
+                if held.get('status') == 'completed':
+                    return covered_response()
                 return start_response(held)
         except Exception:
             record_wal_metrics.answers.labels('refused').inc()

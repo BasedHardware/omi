@@ -591,8 +591,11 @@ async def test_local_storage_adapter_retains_verified_originals_across_restart(w
     assert (await world.upload()).status_code == 202
 
 
-def test_unset_admission_is_off_for_reader_first_deployment(monkeypatch):
+def test_unset_admission_is_on_by_default_with_explicit_kill_switch(monkeypatch):
+    # SCA-5807: every serving reader has been receipt-capable since 2026-11-15.
     monkeypatch.delenv('RECORD_WAL_HANDOFF_ENABLED', raising=False)
+    assert config.handoff_enabled() is True
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
     assert config.handoff_enabled() is False
 
 

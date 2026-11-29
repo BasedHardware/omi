@@ -23,6 +23,15 @@ def deactivate():
 
 
 answers = Counter('omi_record_wal_handoff_answers_total', 'WAL custody answers', ['outcome'])
+settlements = Counter(
+    'omi_record_wal_handoff_settlements_total',
+    'Phase 2 settlement decisions for held WAL originals, by closed outcome',
+    ['outcome'],
+)
+settled_speech_seconds = Counter(
+    'omi_record_wal_handoff_settled_speech_seconds_total',
+    'Phone-copy speech seconds proven heard by the record at settlement',
+)
 pending = _SampleGauge('omi_record_wal_handoff_pending_files', 'Reserved/unsettled WAL originals; capped at 10001')
 pending_bytes = _SampleGauge('omi_record_wal_handoff_pending_bytes', 'Reserved WAL bytes including crash orphans')
 capacity_refusals = Counter(
