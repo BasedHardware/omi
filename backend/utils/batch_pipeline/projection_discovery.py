@@ -3,6 +3,7 @@
 import logging
 import random
 import time
+from typing import Any
 
 from config.batch_pipeline import (
     PROJECTION_DISCOVERY_STRIPES,
@@ -62,7 +63,7 @@ class ProjectionDiscovery:
         if clock_mode != self.clock_mode:
             # A cursor from one ordering is meaningless in the other.
             self.clock_mode, self.due_mode, self.after, self.seeded = clock_mode, due_mode, None, False
-        scope: dict[str, object] = {} if self.states is None else {'states': self.states}
+        scope: dict[str, Any] = {} if self.states is None else {'states': self.states}
         if due_mode:
             scope['followup_due_before' if clock_mode == 'followup' else 'due_before'] = cutoff
         if exclude_async:

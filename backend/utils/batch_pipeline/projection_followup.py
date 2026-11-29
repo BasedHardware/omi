@@ -474,8 +474,8 @@ class ProjectionFollowups:
                 # One task owns a segment's custody accounting; never overwrite it.
                 self.prioritized.discard(segment)
                 continue
-            options = {} if source == 'discovered' else {'source': source}
-            task = start_background_task(self.run(segment, **options), name='batch_projection_followup')
+            attempt = self.run(segment) if source == 'discovered' else self.run(segment, source=source)
+            task = start_background_task(attempt, name='batch_projection_followup')
             self.tasks[segment] = task
             if segment in self.prioritized:
                 # Out-of-order wake rows must not move the discovery rotation.

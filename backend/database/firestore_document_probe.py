@@ -1201,7 +1201,7 @@ def install_document_read_probe() -> None:
         from google.cloud.firestore_v1.collection import CollectionReference
         from google.cloud.firestore_v1.document import DocumentReference
         from google.cloud.firestore_v1.query import CollectionGroup, Query
-        from google.cloud.firestore_v1.transaction import _Transactional
+        from google.cloud.firestore_v1.transaction import _Transactional  # pyright: ignore[reportPrivateUsage]
         from google.cloud.firestore_v1.vector_query import VectorQuery
     except ImportError:
         return
