@@ -9,7 +9,6 @@ vs custom-STT credit gates sit here so one path cannot bill the wrong budget
 """
 
 from utils import funded_processing
-from utils.episodes import member_notes
 from utils.sync import processing_hold
 from utils.conversations.summary_delivery import PROCESS_CONTEXT
 from utils.processing_backlog import defer_estimate
@@ -762,8 +761,6 @@ def _get_structured_steps(
         from utils.conversations import llm_input_dedupe
 
         require_request_budget()
-        if not live_recap:
-            member_notes.before_model(uid, main_conv, trigger, finalization_fence=finalization_fence)
         yield
         require_request_budget()
         with track_usage(uid, Features.CONVERSATION_STRUCTURE):
@@ -799,7 +796,6 @@ def _get_structured_steps(
     except (
         ConversationAbsorbed,
         SyncConversationPersistenceFenced,
-        member_notes.LiveMemberNotesDeferred,
         RequestDeadlineExceeded,
         V3Conflict,
         v3_service.models.BackfillNotesDeletionBlocked,
@@ -2805,7 +2801,6 @@ def _process_conversation_steps(
     if isinstance(conversation, Conversation) and not conversation.python_finalization_owned:
         raise FinalizationOwnedElsewhere()
     require_request_budget()
-    member_notes.before_notes(uid, conversation, trigger, finalization_fence=finalization_fence)
     generated_conversation_id = str(uuid.uuid4()) if _is_ingress_create(conversation) else None
     bind_generation(uid, generated_conversation_id)
     silent_backfill = trigger is ProcessingTrigger.SILENT_BACKFILL

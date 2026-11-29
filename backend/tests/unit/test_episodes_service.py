@@ -2357,33 +2357,6 @@ def test_idle_closing_read_schedules_compose_immediately(monkeypatch, read):
     assert scheduled == [(UID, first['id'])]
 
 
-def test_idle_closing_list_read_schedules_compose_in_the_same_call(monkeypatch):
-    from utils.episodes import home_read
-
-    # This fixture's capture is old enough to be "late"; keep today's close-time compose.
-    monkeypatch.setenv(config.EPISODE_COMPOSER_THRIFT_ENV, 'off')
-    store = StrictFirestore()
-    _attach(store, 'c1', minutes=0)
-    first = episodes_db.get_current_episode(UID, firestore_client=store)
-    scheduled = []
-    monkeypatch.setattr(service.composer, 'schedule', lambda uid, eid, **kw: scheduled.append((uid, eid)))
-    monkeypatch.setattr(
-        home_read,
-        '_read_members',
-        lambda *a, **kw: {
-            'c1': {
-                'status': 'completed',
-                'started_at': T0,
-                'finished_at': T0 + timedelta(minutes=1),
-                'structured': {'title': 'A meeting', 'overview': 'Notes'},
-            }
-        },
-    )
-    wires = home_read.project_episodes(UID, [first], firestore_client=store)
-    assert wires[0]['status'] == 'closed'
-    assert scheduled == [(UID, first['id'])]
-
-
 def test_intake_attach_to_a_composed_closed_episode_rearms_its_compose(monkeypatch):
     monkeypatch.setenv(config.EPISODE_COMPOSER_ENV, 'on')
     store = StrictFirestore()

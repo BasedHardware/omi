@@ -1206,8 +1206,6 @@ async def test_silent_job_retry_and_completed_replay_never_fan_out(
         'smart_merge_step',
         'await_meeting_evidence',
         'trigger_external_integrations',
-        '_episode_after_finalization',
-        '_episode_after_absorb',
         'resolve_frame_request_authority',
     ]:
         monkeypatch.setattr(finalizer, name, AsyncMock(side_effect=AssertionError('silent trigger escaped')))

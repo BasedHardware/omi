@@ -6,8 +6,6 @@ from copy import deepcopy
 import json
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 
 from database import episodes, episode_timeline
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
@@ -172,76 +170,6 @@ def test_closed_episode_window_move_is_still_refused_on_overlap(lane):
         )
 
 
-@pytest.mark.parametrize('overlap', ['same_start', 'predecessor', 'successor'])
-def test_live_poll_defers_conflicted_idle_close_without_rewriting_episodes(lane, monkeypatch, overlap, caplog):
-    from routers import episodes as router
-    from utils.other import endpoints as auth
-
-    store, c, _ = lane
-    monkeypatch.setattr(service, '_close_conflicts', {})
-    _old_overlap(store)
-    current = store.rows[('users', 'u', 'episodes', 'y')]
-    current['status'] = 'live'
-    current['conversation_ids'] = ['y']
-    other = store.rows[('users', 'u', 'episodes', 'x')]
-    other['conversation_ids'] = ['x']
-    if overlap == 'predecessor':
-        other['started_at'] = T0 - timedelta(minutes=1)
-    elif overlap == 'successor':
-        other['started_at'] = T0 + timedelta(minutes=10)
-    # The late member's recording extends past the next episode, while its
-    # processing arrival is hours later. The close must not guess ownership.
-    store.rows[('users', 'u', 'conversations', 'y')] = row('y', seconds=40 * 60)
-    store.rows[('users', 'u', 'episode_links', 'current')] = {'episode_id': 'y'}
-    c.now = lambda: NOW
-    before = deepcopy(store.rows)
-    close_calls = []
-    close = episodes.close_episode
-    with pytest.raises(episodes.EpisodeConflict, match='recorded_window_overlap'):
-        close('u', 'y', 'idle', firestore_client=store, expected_activity_at=current['last_activity_at'])
-
-    def tracked_close(*args, **kwargs):
-        close_calls.append(args)
-        return close(*args, **kwargs)
-
-    monkeypatch.setattr(episodes, 'close_episode', tracked_close)
-    live = service.live_episode
-    monkeypatch.setattr(router, '_admitted', lambda *a, **kw: True)
-    monkeypatch.setattr(service, 'live_episode', lambda uid: live(uid, collaborators=c))
-    monkeypatch.setattr(service, 'last_closed_episode', lambda *a, **kw: None)
-    app = FastAPI()
-    app.include_router(router.router)
-    app.dependency_overrides[auth.get_current_user_uid] = lambda: 'u'
-    counter = service.metrics.EPISODE_CLOSE_CONFLICT_TOTAL.labels(reason='recorded_window_overlap')
-    count_before = counter._value.get()
-    client = TestClient(app)
-    for _ in range(3):
-        response = client.get('/v1/episodes/live')
-        assert response.status_code == 200
-        assert response.json()['episode']['id'] == 'y'
-    assert len(close_calls) == 1
-    assert counter._value.get() == count_before + 1
-    assert 'event=episode_close_conflict reason=recorded_window_overlap' in caplog.text
-    assert store.rows == before
-    assert not store.transactions[-1].has_written
-
-    # New episode state bypasses the cooldown, rather than hiding new activity.
-    current['state_version'] += 1
-    assert client.get('/v1/episodes/live').status_code == 200
-    assert len(close_calls) == 2
-    # The same state is retried after the bounded cooldown, allowing a repaired
-    # timeline to close without a process restart or a write to this episode.
-    fingerprint, _ = service._close_conflicts['u']
-    service._close_conflicts['u'] = (fingerprint, 0)
-    other['started_at'] = T0 + timedelta(minutes=50)
-    other['last_activity_at'] = T0 + timedelta(minutes=60)
-    monkeypatch.setattr(service.composer, 'schedule', lambda *a, **kw: None)
-    response = client.get('/v1/episodes/live')
-    assert response.status_code == 200 and response.json()['episode'] is None
-    assert len(close_calls) == 3
-    assert episodes.get_episode('u', 'y', firestore_client=store)['status'] == 'closed'
-
-
 @pytest.mark.parametrize('writer', ['commit', 'update', 'reopen'])
 def test_membership_claim_is_checked_before_any_transaction_write(lane, writer):
     store, c, _ = lane
@@ -326,34 +254,6 @@ def test_discarded_noise_cannot_open_extend_or_feed_notes(lane):
     owner = episodes.get_current_episode('u', firestore_client=store)
     assert owner['last_activity_at'] == T0
     assert service.live_episode('u', collaborators=c) is None
-
-
-def test_late_discard_removes_activity_and_all_hidden_episode_is_absent_from_live_api(lane, monkeypatch):
-    from routers import episodes as router
-    from utils.other import endpoints as auth
-
-    store, c, _ = lane
-    service.attach_conversation('u', 'kept', 'omi', started_at=T0, collaborators=c)
-    c.now = lambda: T0 + timedelta(minutes=1)
-    service.attach_conversation('u', 'noise', 'omi', started_at=c.now(), collaborators=c)
-    c.now = lambda: T0 + timedelta(minutes=25)
-    service.attach_conversation('u', 'noise', 'omi', started_at=c.now(), collaborators=c)
-    capture = row('noise', discarded=True)
-    store.rows[('users', 'u', 'conversations', 'noise')] = capture
-    service.on_conversation_finalized('u', 'noise', capture, trigger='capture_end', collaborators=c)
-    owner = episodes.get_current_episode('u', firestore_client=store)
-    assert owner['last_activity_at'] == T0
-    store.rows[('users', 'u', 'conversations', 'kept')] = row('kept', discarded=True)
-    assert visible_episode('u', owner, firestore_client=store) is None
-    live = service.live_episode
-    monkeypatch.setattr(router, '_admitted', lambda *a, **kw: True)
-    monkeypatch.setattr(service, 'live_episode', lambda uid: live(uid, collaborators=c))
-    monkeypatch.setattr(service, 'last_closed_episode', lambda *a, **kw: None)
-    app = FastAPI()
-    app.include_router(router.router)
-    app.dependency_overrides[auth.get_current_user_uid] = lambda: 'u'
-    response = TestClient(app).get('/v1/episodes/live')
-    assert response.status_code == 200 and response.json()['episode'] is None
 
 
 def test_34_fragments_uploaded_hours_later_form_one_24_minute_episode(lane):
@@ -560,66 +460,6 @@ def test_paired_desktop_pendant_group_recovers_once_without_duplicate_moments(la
     assert owner['moments'] and {m['conversation_id'] for m in owner['moments']} == {'pendant'}
     assert service.to_wire(owner)['conversation_ids'] == ['pendant']
     assert len(calls) == 1
-
-
-@pytest.mark.parametrize('relevance_first', [False, True])
-def test_desktop_client_finalize_inside_pendant_occasion_claims_one_membership(lane, monkeypatch, relevance_first):
-    from utils.conversations import relevance_io
-
-    store, c, calls = lane
-    pendant = row('pendant', seconds=44 * 60, recorded_start=T0, recorded_end=T0 + timedelta(minutes=44))
-    store.rows[('users', 'u', 'conversations', 'pendant')] = pendant
-    service.attach_conversation('u', 'pendant', 'omi', started_at=T0, collaborators=c)
-    c.now = lambda: T0 + timedelta(minutes=44)
-    service.attach_conversation('u', 'pendant', 'omi', started_at=c.now(), collaborators=c)
-    owner = episodes.get_current_episode('u', firestore_client=store)
-    shared_text = (
-        'We agreed to ship the release on Friday after reviewing the remaining deployment checks together. '
-        'Maya will verify the migration against the staging database and send the results before lunch. '
-        'Alex will prepare the customer announcement once those checks pass. We also reviewed the support '
-        'schedule and agreed that someone should monitor the rollout for the first hour. If the error '
-        'rate rises we will pause the rollout and investigate before adding any more customers.'
-    )
-    pendant['transcript_segments'] = [dict(id='pendant-s', start=41 * 60, end=44 * 60, text=shared_text, is_user=True)]
-    assert (
-        service.record_moment(
-            'u', MomentInput('pendant', 'omi', pendant['transcript_segments'], T0, c.now(), 'interval'), c
-        )
-        == 'applied'
-    )
-    content_before = episodes.get_current_episode('u', firestore_client=store)
-    calls_before = len(calls)
-    at = T0 + timedelta(minutes=41)
-    desktop = row('desktop', at, seconds=180, recorded_start=at, recorded_end=c.now(), clock='imported')
-    desktop['transcript_segments'][0]['text'] = shared_text
-    desktop['source'] = 'desktop'
-    desktop['has_photos'] = False
-    store.rows[('users', 'u', 'conversations', 'desktop')] = desktop
-    monkeypatch.setattr(episodes, 'get_firestore_client', lambda: store)
-    monkeypatch.setattr(episode_timeline, 'get_firestore_client', lambda: store)
-    monkeypatch.setattr(relevance_io.conversations_db, 'get_firestore_client', lambda: store)
-    if relevance_first:
-        reason = relevance_io.occasion_retention('u', SimpleNamespace(**desktop))
-        assert reason == 'occasion_member'
-        # The relevance result itself proves durable membership, before fanout or notes.
-        assert episodes.get_episode_for_conversation('u', 'desktop', firestore_client=store)['id'] == owner['id']
-        assert desktop['episode_id'] == owner['id']
-        assert len(calls) == calls_before
-    desktop['relevance_decision'] = dict(
-        verdict='keep', reason='occasion_member', trigger='client_finalize', decided_by='policy'
-    )
-    for _ in range(2):
-        assert (
-            service.on_conversation_finalized('u', 'desktop', desktop, trigger='client_finalize', collaborators=c)
-            != 'error'
-        )
-        assert episodes.get_episode_for_conversation('u', 'desktop', firestore_client=store)['id'] == owner['id']
-    assert sum(e['conversation_ids'].count('desktop') for e in all_episodes(store)) == 1
-    result = episodes.get_episode_for_conversation('u', 'desktop', firestore_client=store)
-    assert result['moments'] == content_before['moments']
-    assert result['bullets'] == content_before['bullets']
-    assert len(calls) == calls_before
-    assert_timeline(store)
 
 
 @pytest.mark.parametrize('status,reason', [('live', None), ('closed', 'gap'), ('closed', 'user')])

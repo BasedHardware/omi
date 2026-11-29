@@ -134,6 +134,32 @@ def test_dispatcher_env_carries_no_provider_credentials(tmp_path: Path, monkeypa
 
 
 @pytest.mark.skipif(not BACKEND_PYTHON.is_file(), reason="backend/.venv is not set up")
+def test_end_gets_productions_rate_limit_not_the_base_one(tmp_path: Path) -> None:
+    """Production's backend serves RATE_LIMIT_BOOST=100, a live-only key (backend/deploy/ops/live_only.yaml).
+
+    Without it the stack enforced conversations:create's base 10 an hour, so the app's End answered
+    429 ("Didn't go through") from the eleventh End in an hour while production allows a thousand.
+    """
+    import yaml
+
+    live_only = yaml.safe_load((REPO_ROOT / "backend" / "deploy" / "ops" / "live_only.yaml").read_text())
+    assert "backend" in live_only["prod"]["review"]["RATE_LIMIT_BOOST"]
+    overrides = local_finalize.backend_overrides(_cfg(tmp_path))
+    assert overrides["RATE_LIMIT_BOOST"] == "100"
+    env = {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(REPO_ROOT / "backend"), **overrides}
+    script = (
+        "from utils.rate_limit_config import get_effective_limit as g;"
+        " print(g('conversations:create')[0], g('dev:conversations')[0])"
+    )
+    result = subprocess.run(
+        [str(BACKEND_PYTHON), "-c", script], env=env, capture_output=True, text=True, timeout=120, check=True
+    )
+    end, exempt = (int(value) for value in result.stdout.split())
+    assert end == 1000
+    assert exempt == 25  # boost-exempt ceilings keep their base value, as in production
+
+
+@pytest.mark.skipif(not BACKEND_PYTHON.is_file(), reason="backend/.venv is not set up")
 def test_backends_own_validator_accepts_the_bindings(tmp_path: Path) -> None:
     """utils.cloud_tasks decides whether End and the silence timeout take the durable route."""
     overrides = local_finalize.backend_overrides(_cfg(tmp_path))
@@ -161,7 +187,7 @@ def test_default_profile_starts_the_queue_the_fake_llm_and_the_queue_aware_backe
 
     cli._start_app_services(cfg)
 
-    assert list(started) == ["fake-llm", "task-queue", "llm-gateway", "backend", "desktop-backend"]
+    assert list(started) == ["fake-llm", "local-stripe", "task-queue", "llm-gateway", "backend", "desktop-backend"]
     assert started["task-queue"]["port"] == 0  # listens nowhere; health is "process alive"
     assert started["fake-llm"]["port"] == cfg.backend_port + local_finalize.FAKE_LLM_PORT_OFFSET
     backend = started["backend"]
@@ -263,6 +289,69 @@ def test_finish_end_posts_the_apps_end_and_waits_for_the_summary(monkeypatch) ->
     assert result["end_http"] == 200 and result["end_answer_status"] == "processing"
     assert result["conversation"]["title"] == "Wizard"
     assert ("POST", "/v1/conversations") in calls
+
+
+def test_a_discarded_conversation_stops_the_wait_and_says_why(monkeypatch) -> None:
+    """A real model may discard a short clip; the probe fails at once with the reason, not after the deadline."""
+    row = {"id": "c1", "status": "completed", "discarded": True, "structured": {"title": "", "overview": ""}}
+    reads: list[int] = []
+
+    def api(_backend, _uid, path, *, method="GET", body=None):
+        if method == "POST":
+            return 200, {"conversation": {"id": "c1", "status": "processing"}}
+        reads.append(1)
+        return 200, row
+
+    monkeypatch.setattr(listen_probe, "api", api)
+    monkeypatch.setattr(listen_probe.time, "sleep", lambda _s: pytest.fail("must not wait for a discarded row"))
+
+    result = listen_probe.finish_conversation("http://127.0.0.1:8000", "alice", "end", [], "c1", 120)
+
+    assert result["finished"] is False
+    assert result["conversation"]["discarded"] is True
+    assert "discarded" in result["reason"] and "--wav" in result["reason"]
+    assert len(reads) == 1
+
+
+def test_a_conversation_that_leaves_the_users_view_stops_the_wait_and_says_why(monkeypatch) -> None:
+    """Failed finalization hides the row (404): the probe stops after two misses instead of the full wait."""
+    statuses = iter([(200, {"id": "c1", "status": "processing"}), (404, None), (404, None)])
+    sleeps: list[float] = []
+
+    def api(_backend, _uid, path, *, method="GET", body=None):
+        if method == "POST":
+            return 200, {"conversation": {"id": "c1", "status": "processing"}}
+        return next(statuses)
+
+    monkeypatch.setattr(listen_probe, "api", api)
+    monkeypatch.setattr(listen_probe.time, "sleep", sleeps.append)
+
+    result = listen_probe.finish_conversation("http://127.0.0.1:8000", "alice", "end", [], "c1", 120)
+
+    assert result["finished"] is False
+    assert "404" in result["reason"] and "failed" in result["reason"]
+    assert len(sleeps) == 2  # three reads, no more
+
+
+def test_a_single_404_is_a_blip_not_an_ending(monkeypatch) -> None:
+    statuses = iter(
+        [
+            (404, None),
+            (200, {"id": "c1", "status": "completed", "structured": {"title": "Plan", "overview": "Beta launch."}}),
+        ]
+    )
+
+    def api(_backend, _uid, path, *, method="GET", body=None):
+        if method == "POST":
+            return 200, {"conversation": {"id": "c1", "status": "processing"}}
+        return next(statuses)
+
+    monkeypatch.setattr(listen_probe, "api", api)
+    monkeypatch.setattr(listen_probe.time, "sleep", lambda _s: None)
+
+    result = listen_probe.finish_conversation("http://127.0.0.1:8000", "alice", "end", [], "c1", 120)
+
+    assert result["finished"] is True and "reason" not in result
 
 
 def test_finish_silence_does_not_end_it_and_reports_a_missing_conversation(monkeypatch) -> None:
