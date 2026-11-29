@@ -605,6 +605,35 @@ Every serve decision is pinned (cohorts through the owner uid when given; the re
 uid-independent), and uid allow-lists carry the owner's membership over to the lab uid; the
 owner uid never reaches the overlay. Read the uid from a 0600 file, never the environment.
 
+## Re-transcription preview (owner audio, one engine)
+
+`retranscribe preview` runs one engine over an owner's recordings in a time window and writes what it said
+next to what production stored: `python -m testing.pipeline_lab retranscribe preview --snapshot DIR
+--audio-dir DIR --out DIR [--start ISO] [--end ISO] [--limit N] [--engine soniox|fake] [--key-file PATH]
+--budget-usd N [--json]`. The engine is the product's multilingual batch client
+(`utils/stt/soniox_batch.transcribe`, failover admission), so its keys come from the env it reads, set in the
+process from a 0600 `SONIOX_API_KEY` file. Code: `retranscribe/` (`preview.py` orchestrates, `inputs.py` selects
+recordings and checks WAV coverage, `engines.py` holds the Soniox adapter and a deterministic fake,
+`report.py` writes outputs, `textstats.py` counts CJK characters and Latin words).
+
+- **Selection:** recordings whose `recorded_start` falls in `[--start, --end)`, not discarded, with
+  transcript segments. Audio is `<audio-dir>/<id>.wav`: mono PCM16 at 16 kHz. A missing WAV is counted, never
+  an error. Recordings over 7200 s are skipped.
+- **Spend:** each paid call reserves its rate-card cost (`config/rate_card_v2.json`, `transcription.soniox`) on
+  `ledger.py` before it is sent. A call that provably created no paid transcription releases its
+  reservation, any other failure keeps it. The budget refuses the next reservation: exit 4, with completed
+  outputs written. Five engine failures in a row: exit 3. A cache hit costs nothing.
+- **Cache:** `OUT/cache/<audio sha256>-<model>.json`. A rerun with the same audio and model makes no call.
+- **Outputs:** `OUT/recordings/<id>.json`, `OUT/report.md` and `OUT/ledger.json` hold transcript text and
+  ids (0600, in a 0700 directory). `OUT/summary.json` holds counts only, no text and no ids, and is the file to
+  share. `OUT` must be outside every git worktree; the command refuses one that is inside.
+- **Privacy:** the key is read by path inside the process and never printed, placed in argv or logged. The
+  snapshot, audio and `OUT` stay outside git. Tests use synthetic WAVs, rows and a scripted engine, with no
+  network.
+- **Metrics:** CJK characters are Han, kana and Hangul. Latin words are runs of ASCII letters with an inner
+  apostrophe. Joining puts no space between two CJK characters, one space wherever a Latin word meets another
+  word or a CJK character, and none next to punctuation.
+
 ## Worktrees
 
 `worktree ensure <ref>` creates or reuses a detached checkout
