@@ -76,7 +76,8 @@ class Cover:
 
     def __init__(self, start: datetime, end: datetime, text: str):
         self.start, self.end = start, end
-        self.phrases: dict[tuple[str, ...], list[float]] = {}
+        # An occurrence is None once spent.
+        self.phrases: dict[tuple[str, ...], list[Optional[float]]] = {}
         for phrase, at in _timed_phrases(start, end, _tokens(text)):
             self.phrases.setdefault(phrase, []).append(at)
 
@@ -156,9 +157,10 @@ def hide(
         return lines
     starts = [c.start for c in covering]
     longest = max(c.end - c.start for c in covering)
-    hidden = [dict(line, conversation_id='', _spent=True) for line in spent]
-    out = []
-    for line in sorted([*lines, *hidden], key=lambda l: (l['start'], l['conversation_id'])):
+    hidden: list[dict[str, Any]] = [{**line, 'conversation_id': '', '_spent': True} for line in spent]
+    pending: list[dict[str, Any]] = [*lines, *hidden]
+    out: list[dict] = []
+    for line in sorted(pending, key=lambda l: (l['start'], l['conversation_id'])):
         quiet = line.get('_spent', False)
         if not is_sync(line['segment']):
             out.append(line)
