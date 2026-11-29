@@ -1,9 +1,11 @@
 """Late speech into a locked row: only when the grown row could not be stored intact does new speech move.
 
 A locked row appends late speech as on main whenever the grown row stores intact (``size_check.prepare``). Past a
-hard limit, or losing a speaker placement to the storage's caps, the row keeps what it published plus any new turn
-inside its own claimed audio while that fits (only it can play them); the rest of the speech main's own append
-dedupe calls new goes to continuations, cut by main's budget and the evidence budget, untitled. A probe whose codec keeps failing leaves main's normal path.
+hard limit, or losing a speaker placement to the storage's caps, the row keeps what it published plus every new turn
+inside its own claimed audio (only it can play them), as long as that is within the hard limits; the codec's compact
+timing fallback keeps placements past full-evidence capacity, as on main. Only the speech main's own append dedupe
+calls new and that lies outside the row's claims goes to continuations, cut by main's budget and the evidence budget,
+untitled. A probe whose codec keeps failing leaves main's normal path.
 """
 
 import logging
@@ -61,6 +63,12 @@ def overflows(uid, row, prior):
         kept,
     )
     return True
+
+
+def storable(uid, row, prior):
+    """Whether ``row`` is within Firestore's hard limits as the commit writes it (a codec fault: the writer decides)."""
+    encoded, field, document, _, failed, _ = size_check.prepare(uid, row, prior)
+    return encoded is None or failed or size_check.storable(field, document)
 
 
 def continuations(window, late):

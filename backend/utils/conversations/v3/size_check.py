@@ -4,8 +4,8 @@
 back every line's speaker placement; a codec fault is retried once and never cached. A planned row past the soft
 limits or losing evidence plans its stretch with ``planner.MAIN_TRANSCRIPT_BUDGET``, never shrinking a published
 row (``pinned``). Only bytes that pass are carried (``CHECKED_ENCODING``). A published row whose rebuild still
-passes a hard limit is not carried: ``guard_staged`` refuses it before it is sent and the pass parks with main's
-one-seed size quarantine (rebuilding the same audio to more than about twice its stored size is required for that).
+passes a hard limit is not kept at its stored extent: an unlocked one is cut by main's budget, as main would cut it; a
+locked one is refused by ``guard_staged`` before it is sent and the pass parks, as on main.
 """
 
 import logging
@@ -105,9 +105,9 @@ def prepare(uid, row, prior):
 
 
 def check(uid, rows, existing):
-    """Stretch keys to plan again with main's budget. Every row whose exact bytes are storable and keep every speaker
-    placement carries them."""
-    over = set()
+    """(stretch keys to plan again with main's budget, ids of rows past a hard limit). Every row whose exact bytes are
+    storable and keep every speaker placement carries them."""
+    over, hard = set(), set()
     for row in rows:
         row.pop(CHECKED_ENCODING, None)
         if row.get('deleted'):
@@ -118,6 +118,8 @@ def check(uid, rows, existing):
         if encoded is not None and kept and not failed and storable(field, document):
             row[CHECKED_ENCODING] = encoded
             row[SUPPRESSED] = seen.suppressed if seen else []
+        elif encoded is not None and not failed and not storable(field, document):
+            hard.add(row['id'])
         locked = prior is not None and not planner.is_unlocked(prior)
         # A codec that keeps failing is left to the normal writer (main's path); only a capacity loss or a size
         # past the soft limits replans the stretch.
@@ -131,7 +133,7 @@ def check(uid, rows, existing):
             )
             if row.get(planner.STRETCH_FIELD) is not None:
                 over.add(row[planner.STRETCH_FIELD])
-    return over
+    return over, hard
 
 
 def protected_cuts(groups, cuts, fallback):

@@ -830,9 +830,6 @@ def load(
         existing[opened['id']] = opened
     elif state.get('open_id') and not conversation_id:
         opened = decode_row(uid, coll.document(state['open_id']).get())
-        sources = set((opened or {}).get('v3_recording_ids') or ())
-        if sources and sources <= quarantined:
-            opened = None  # its every source is set aside for size: its closure stays out until a hold lapses
         if opened:
             existing[opened['id']] = opened
             if unlocked_page is not None:

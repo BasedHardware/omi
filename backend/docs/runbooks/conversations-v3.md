@@ -259,13 +259,16 @@ The estimate over-counts ordinary speech several times, so its budget is 2 x 900
 before its speaker evidence, counted exactly as the speaker storage's timing fallback writes it, passes 95% of
 that fallback's hard caps (or a segment id it already holds), logged as `event=v3_transcript_evidence_cap_split`. Every row is sized with the commit codec before it is
 written; a stretch with a row over 768 KiB field or 900 KiB document is planned with main's 900 KiB budget
-(`event=v3_transcript_size_check`), never shrinking a published row. A locked row appends late speech as on main
-unless the grown row would pass Firestore's hard limits; then only the new speech goes to continuation rows
-(`event=v3_locked_late_append`).
+(`event=v3_transcript_size_check`), never shrinking a published row unless that row would then pass Firestore's hard
+limits: an open card is then cut by main's budget, as main would (`outcome=recut`). A locked row appends late speech as
+on main unless the grown row would pass Firestore's hard limits or lose speaker evidence; then it keeps the new turns
+inside its own claimed audio and only the rest goes to continuation rows (`event=v3_locked_late_append`). If even that
+passes a hard limit the row grows as on main and the commit parks.
 Count `event=v3_transcript_size_cap_split` log lines to see splits. A commit Firestore still
 rejects for size (whole document or one property) parks the owner as `document_too_large`
 instead of retrying. To roll back, set `CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP=off` on builder
-and backfill runners.
+and backfill runners: planning, late appends and the writer are then main's, with only the commit's staged hard-limit
+guard.
 
 The cap budgets `transcript_segments` only. A finished row that predates it, a source recording
 already at 1 MiB, or recording aliases can still fill a document. `CONVERSATIONS_V3_SIZE_QUARANTINE`

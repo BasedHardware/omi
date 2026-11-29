@@ -64,17 +64,15 @@ def staged_sizes(data, path):
 def guard_staged(data, path):
     """Refuse, before it is sent, a staged write Firestore would reject for size, the same way Firestore does.
 
-    The error is Firestore's ``InvalidArgument`` with its document-size message, so the caller parks exactly as on a
-    real rejection, and it names the rejected document (``conversation_id``) for the one-seed size quarantine.
+    The error is Firestore's ``InvalidArgument`` with its document-size message naming the document, so the caller
+    parks exactly as on a real rejection.
     """
     from google.api_core.exceptions import InvalidArgument
 
     field, document = staged_sizes(data, path)
     if field > HARD_FIELD_LIMIT or document > HARD_DOCUMENT_LIMIT:
         name = f'projects/-/databases/(default)/documents/{path}'  # Firestore's own message, which callers parse
-        error = InvalidArgument(
+        raise InvalidArgument(
             f"Document '{name}' cannot be written because its size ({document} bytes, largest field {field} bytes) "
             'exceeds the maximum allowed size'
         )
-        error.conversation_id = path.rsplit('/', 1)[-1]  # pyright: ignore[reportAttributeAccessIssue]
-        raise error

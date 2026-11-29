@@ -45,6 +45,7 @@ from config.conversations_v3 import (
     size_quarantine_enabled,
     size_quarantine_filters,
     stretch_cohesion_enabled,
+    transcript_size_cap_enabled,
 )
 from utils.conversations.v3.triggers import enqueue, changed
 from utils.conversations.v3.renewal import renew_until_done, leased_work
@@ -457,15 +458,12 @@ def size_error_document(error):
 
     Pure string checks on store's size marker (no store call): this runs on the event loop.
     """
-    named = getattr(error, 'conversation_id', None)  # a staged write the commit refused before sending it
-    if isinstance(named, str) and named:
-        return named
     text = str(error) if error is not None else ''
     match = _SIZE_ERROR_DOCUMENT.search(text) if store.DOCUMENT_TOO_LARGE in text else None
     return match.group(1) if match else None
 
 
-def _size_quarantine(reason, pending_limit, page, commit, oversized, staged=False):
+def _size_quarantine(reason, pending_limit, page, commit, oversized):
     """The pending recordings a one-seed pass's rejected commit pins to its seed (SCA-2918), or ().
 
     A one-seed park otherwise re-seeds the same oldest recording every backoff and freezes the owner's
@@ -476,9 +474,7 @@ def _size_quarantine(reason, pending_limit, page, commit, oversized, staged=Fals
     quarantining seeds would only walk healthy ones into the same rejection. The set is the seed plus the
     pending sources the commit writes for the seed's rows: they would be seeded into the same rejection.
     Recordings only loaded alongside (time siblings of unrelated rows) are not set aside. ``commit`` is the
-    (recordings, existing rows, planned rows) of the rejected commit. ``staged``: the commit's own staged guard
-    refused the row the seed's claims feed (``guard_staged``); that is positive attribution even when the row is the
-    lease's open window, which ``store.load`` then leaves out while all its sources are held.
+    (recordings, existing rows, planned rows) of the rejected commit.
     """
     if reason != 'document_too_large' or pending_limit != 1 or page is None or not size_quarantine_enabled():
         return ()
@@ -487,9 +483,9 @@ def _size_quarantine(reason, pending_limit, page, commit, oversized, staged=Fals
     recordings, existing, planned = commit
     (seed,) = page.pending_ids
     reached = _reached(page.independent, recordings, existing, planned, page.neighbours)
-    rows = {c.get('conversation_id') for c in (recordings.get(seed) or {}).get('claims') or [] if isinstance(c, dict)}
-    if seed not in recordings or (oversized in reached and not (staged and oversized in rows)):
+    if seed not in recordings or oversized in reached:
         return ()
+    rows = {c.get('conversation_id') for c in recordings[seed].get('claims') or [] if isinstance(c, dict)}
     rows |= {row['id'] for row in planned if seed in (row.get('v3_recording_ids') or ())}
     rows.discard(None)
     fed = {rid for row in planned if row['id'] in rows for rid in row.get('v3_recording_ids') or ()}
@@ -507,8 +503,7 @@ def _size_quarantine(reason, pending_limit, page, commit, oversized, staged=Fals
 def _quarantine_park(error, pending_limit, page):
     """record_blocked's quarantine argument for a blocked pass: empty unless its rejection is attributable."""
     commit = error.size_commit if isinstance(error, Conflict) else None
-    staged = getattr(error.__cause__, 'conversation_id', None) is not None
-    found = _size_quarantine(str(error), pending_limit, page, commit, size_error_document(error.__cause__), staged)
+    found = _size_quarantine(str(error), pending_limit, page, commit, size_error_document(error.__cause__))
     return {'quarantine': found} if found else {}
 
 
@@ -774,6 +769,7 @@ async def _plan_projection(
     # One ownership index per plan (adoption can add rows before a replan), shared by the
     # two-hour cap and both projections below.
     ownership = planner.Ownership(immutable, recordings)
+    size_cap = transcript_size_cap_enabled()  # off: main's plan, append and writer (the rollback)
 
     async def plan(budgets=None, cuts=None):
         proposed = planner.windows(
@@ -878,39 +874,42 @@ async def _plan_projection(
                 allocated=allocated,
                 manual_end_home_visible=manual_end_home_visible_enabled(),
             )
-            if prior and not planner.is_unlocked(prior) and not prior.get('deleted') and not revoked_native:
+            if (
+                size_cap
+                and prior
+                and not planner.is_unlocked(prior)
+                and not prior.get('deleted')
+                and not revoked_native
+            ):
                 # A locked row that late speech would grow past Firestore's hard limits, or make lose speaker
-                # evidence, keeps what it published; the new speech goes to continuation rows (v3/locked_append).
-                # Any row that stores intact appends as main.
+                # evidence, keeps what it published plus the new turns inside its own claimed audio (only it can
+                # play them; past full-evidence capacity the codec's compact timing keeps their placements). The
+                # rest goes to continuation rows (v3/locked_append). If even that is past a hard limit the row grows
+                # as on main and the pass parks. Any row that stores intact appends as main.
                 held, late = locked_append.split(window, prior)
                 if late and await run_blocking(db_executor, locked_append.overflows, uid, row, prior):
-                    # New turns inside the row's own claimed audio stay on it when that still fits: only the row
-                    # can play them. Only the rest moves.
                     inside, rest = locked_append.claimed(late, recordings, prior['id'])
-                    kept, moved = window, late
-                    for keep, moved in ((held + inside, rest), (held, late)) if inside else ((held, late),):
-                        ids = {id(line) for line in keep}
-                        kept = {**window, 'lines': [line for line in window['lines'] if id(line) in ids]}
-                        row = (
-                            planner.build(
-                                uid,
-                                kept,
-                                recordings,
-                                current_window,
-                                allocated=allocated,
-                                manual_end_home_visible=manual_end_home_visible_enabled(),
-                            )
-                            if keep
-                            else None
+                    ids = {id(line) for line in held + inside}
+                    kept = {**window, 'lines': [line for line in window['lines'] if id(line) in ids]}
+                    kept_row = (
+                        planner.build(
+                            uid,
+                            kept,
+                            recordings,
+                            current_window,
+                            allocated=allocated,
+                            manual_end_home_visible=manual_end_home_visible_enabled(),
                         )
-                        if moved is late or not await run_blocking(
-                            db_executor, locked_append.overflows, uid, row, prior
-                        ):
-                            break
-                    windows.extend(locked_append.continuations(window, moved))
-                    if row is None:
-                        continue  # unwritten, the stored row and its claims stay exactly as they are
-                    window = kept
+                        if kept['lines']
+                        else None
+                    )
+                    if kept_row is None or await run_blocking(
+                        db_executor, locked_append.storable, uid, kept_row, prior
+                    ):
+                        windows.extend(locked_append.continuations(window, rest))
+                        if kept_row is None:
+                            continue  # unwritten, the stored row and its claims stay exactly as they are
+                        window, row = kept, kept_row
             if owner_cuts and row.get('manual_end') and not row.get(planner.CUT_FIELD):
                 # Experiment end_open_conversation: remember the End that closed this conversation, so
                 # speech recorded before it that lands later still belongs here (planner.Ownership).
@@ -1101,21 +1100,30 @@ async def _plan_projection(
         rows.extend(planner.unavailable_preview(row, recordings) for row in unavailable.values())
         return rows
 
+    if not size_cap:
+        return await build(*await plan())  # the rollback: main's plan and writer, behind the commit's hard guard
     # Every row is sized with the commit codec before it is written (v3/size_check). A stretch with a row that
     # would not store is planned with main's estimate budget; a published row that fallback would cut is locked
-    # at its stored extent first.
-    fallback, effects, rows = {}, [], []
+    # at its stored extent first, unless that row is then past a hard limit: it is cut by main's budget instead.
+    fallback, effects, rows, pinned, released = {}, [], [], set(), set()
     for attempt in range(size_check.ATTEMPTS):
         last = attempt + 1 == size_check.ATTEMPTS
         cuts = set(), set(), set()
         windows, merge, reserved = await plan(budgets=fallback, cuts=cuts)
-        pins = size_check.pinned(groups, size_check.protected_cuts(groups, cuts, fallback), ownership)
+        pins = size_check.pinned(groups, size_check.protected_cuts(groups, cuts, fallback), ownership) - released
         if pins and not last:
             ownership.locked_ids |= pins
+            pinned |= pins
             continue
         effects = []
         rows = await build(windows, merge, reserved, effects)
-        over = await run_blocking(db_executor, size_check.check, uid, rows, existing)
+        over, hard = await run_blocking(db_executor, size_check.check, uid, rows, existing)
+        if hard & pinned and not last:
+            logger.info('event=v3_transcript_size_check outcome=recut rows=%d', len(hard & pinned))
+            ownership.locked_ids -= hard & pinned
+            released |= hard & pinned
+            pinned -= hard
+            continue
         if last or over <= fallback.keys():
             break
         logger.info('event=v3_transcript_size_check outcome=replan stretches=%d', len(over - fallback.keys()))
