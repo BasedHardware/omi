@@ -15747,6 +15747,18 @@ class AppLocalizationsTh extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'แตะบรรทัดค้างไว้เพื่อตั้งชื่อผู้พูด';
+
+  @override
+  String get experimentalDesign => 'ดีไซน์ทดลอง';
+
+  @override
+  String get experimentalDesignDescription => 'ลองใช้ดีไซน์ใหม่ก่อนเปิดตัว';
+
+  @override
+  String get endConversationShort => 'จบ';
+
+  @override
   String get storageUploadedTitle => 'อัปโหลดแล้ว';
 
   @override
@@ -15834,4 +15846,25 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'ลบไม่สำเร็จ กรุณาลองใหม่';
+
+  @override
+  String get syncDetailsBeingChecked => 'จากการสนทนาที่บันทึกไว้ กำลังตรวจสอบ';
+
+  @override
+  String get deviceCheckingCopies => 'กำลังตรวจสอบ';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'การสนทนาที่บันทึกไว้';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration กำลังตรวจสอบ';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'กำลังตรวจสอบ';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'สำเนาของการสนทนาที่คุณมีอยู่แล้ว ข้อมูลเหล่านี้จะอยู่ในโทรศัพท์เครื่องนี้จนกว่าเซิร์ฟเวอร์จะยืนยันว่าไม่มีอะไรขาดหาย จากนั้นจะล้างอัตโนมัติ';
 }

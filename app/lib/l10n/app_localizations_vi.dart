@@ -15823,6 +15823,18 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Nhấn và giữ một dòng để đặt tên cho người đang nói.';
+
+  @override
+  String get experimentalDesign => 'Thiết kế thử nghiệm';
+
+  @override
+  String get experimentalDesignDescription => 'Dùng thử thiết kế mới trước khi phát hành.';
+
+  @override
+  String get endConversationShort => 'Kết thúc';
+
+  @override
   String get storageUploadedTitle => 'Đã tải lên';
 
   @override
@@ -15911,4 +15923,25 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Không thể xóa. Vui lòng thử lại.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Từ các cuộc trò chuyện đã ghi âm, đang được kiểm tra';
+
+  @override
+  String get deviceCheckingCopies => 'Đang kiểm tra';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'cuộc trò chuyện đã ghi âm';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration đang được kiểm tra';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Đang được kiểm tra';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Bản sao của những cuộc trò chuyện bạn đã có. Chúng sẽ ở lại trên điện thoại này cho đến khi máy chủ xác nhận không thiếu gì, sau đó tự động xóa sạch.';
 }

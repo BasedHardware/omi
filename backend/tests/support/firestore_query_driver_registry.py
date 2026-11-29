@@ -2159,7 +2159,7 @@ _add(DriverEntry('database.goals.get_goal_history', base={'uid': UID, 'goal_id':
 _add(DriverEntry('database.goals.get_user_goal', base={'uid': UID}))
 _add(
     DriverEntry(
-        'utils.episodes.composer_context_io.goals',
+        'utils.summary_context.composer_context_io.goals',
         base={'uid': UID},
         neutrals={
             'budget': (
@@ -3373,8 +3373,6 @@ _add(
     )
 )
 
-_add(DriverEntry('database.tasks.get_task_by_action_request', base={'action': 'act-1', 'request_id': 'req-1'}))
-
 
 def _seed_trends_categories(client, combo, trial):
     """Queue one valid category so the nested ``topics`` streams execute.
@@ -4370,6 +4368,26 @@ _add(
         neutrals={
             'now': (T0.timestamp(), 'timestamp operand only'),
             'limit': (100, 'per-query ceiling; the tick time budget bounds the pass'),
+        },
+    )
+)
+
+_add(
+    DriverEntry(
+        # SCA-4806 forced close: the same sparse index, bounded to uncounted
+        # first-week conversations whose window closes inside the reserve, and
+        # walked with a keyset bookmark so the page rotates.
+        'database.first_week_queries.approaching_first_week_conversations',
+        neutrals={
+            'now': (T0.timestamp(), 'timestamp operand only'),
+            'until': ((T0 + timedelta(hours=24)).timestamp(), 'bounded reserve end'),
+            'limit': (25, 'per-query ceiling; the per-tick admission cap bounds the pass'),
+        },
+        domains={
+            'after': [
+                None,
+                {'window_end': T0.timestamp(), 'path': 'users/synthetic/conversations/c'},
+            ],
         },
     )
 )

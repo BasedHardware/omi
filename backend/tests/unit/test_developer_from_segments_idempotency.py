@@ -1089,7 +1089,6 @@ async def test_eight_waiting_ios_continuations_do_not_starve_a_keyed_android_upl
     monkeypatch.setattr(notes, 'isolated_notes_model', use_fake_model)
     monkeypatch.setattr(notes, 'get_llm', lambda *_args, **_kwargs: SlowModel())
     monkeypatch.setattr(conversation_pipeline, '_get_structured_steps', structured_steps)
-    monkeypatch.setattr(conversation_pipeline.member_notes, 'before_notes', lambda *_args, **_kwargs: None)
     monkeypatch.setattr(conversation_pipeline, '_enrich_meeting_context', lambda *_args: None)
     monkeypatch.setattr(conversation_pipeline, 'resolve_speakers_for_processing', lambda *_args, **_kwargs: False)
     monkeypatch.setattr(conversation_pipeline.early_abort, 'checkpoint_for', lambda *_args: None)

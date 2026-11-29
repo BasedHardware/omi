@@ -266,4 +266,26 @@ void main() {
     expect(tester.takeException(), isNull);
     await _capture(tester, '003-mobile-ios-sync-banner-truth.png');
   });
+
+  testWidgets('Offline Sync card calls copies of saved conversations being checked, not ready to sync', (tester) async {
+    Wal phone(int ago, int seconds, {String? conversationId}) => Wal(
+          timerStart: now.subtract(Duration(seconds: ago)).millisecondsSinceEpoch ~/ 1000,
+          codec: BleAudioCodec.opus,
+          seconds: seconds,
+          status: WalStatus.miss,
+          storage: WalStorage.disk,
+          device: 'synthetic',
+        )..conversationId = conversationId;
+    await _pump(tester, const AutoSyncPage(), WalStatus.miss,
+        recordings: [phone(7200, 9 * 3600, conversationId: 'conv-1'), phone(3600, 6 * 3600, conversationId: 'conv-2')]);
+    expect(find.textContaining('ready to sync'), findsNothing);
+    expect(find.text('Being checked · 15h'), findsOneWidget);
+    expect(find.textContaining('Pending · 15h'), findsNothing, reason: 'the pending chip leaves copies out too');
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    await _pump(tester, const AutoSyncPage(), WalStatus.miss,
+        recordings: [phone(7200, 9 * 3600, conversationId: 'conv-1'), phone(600, 20 * 60)]);
+    expect(find.text('20m ready to sync'), findsOneWidget, reason: 'copies never inflate the ready amount');
+  });
 }

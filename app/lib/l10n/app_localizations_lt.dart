@@ -15847,6 +15847,18 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Paspauskite ir palaikykite eilutę, kad pavadintumėte kalbantįjį.';
+
+  @override
+  String get experimentalDesign => 'Eksperimentinis dizainas';
+
+  @override
+  String get experimentalDesignDescription => 'Išbandykite naują dizainą prieš jį išleidžiant.';
+
+  @override
+  String get endConversationShort => 'Baigti';
+
+  @override
   String get storageUploadedTitle => 'Jau įkelta';
 
   @override
@@ -15934,4 +15946,25 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Nepavyko ištrinti. Bandykite dar kartą.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Iš įrašytų pokalbių, tikrinama';
+
+  @override
+  String get deviceCheckingCopies => 'Tikrinama';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'įrašyti pokalbiai';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration tikrinama';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Tikrinama';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Jau turimų pokalbių kopijos. Jos lieka šiame telefone, kol serveris patvirtins, kad nieko netrūksta, o tada pačios išsivalo.';
 }

@@ -15829,6 +15829,18 @@ class AppLocalizationsSv extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Tryck och håll på en rad för att namnge den som talar.';
+
+  @override
+  String get experimentalDesign => 'Experimentell design';
+
+  @override
+  String get experimentalDesignDescription => 'Testa den nya designen innan den släpps.';
+
+  @override
+  String get endConversationShort => 'Avsluta';
+
+  @override
   String get storageUploadedTitle => 'Redan uppladdat';
 
   @override
@@ -15917,4 +15929,25 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Kunde inte radera. Försök igen.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Från inspelade konversationer, kontrolleras';
+
+  @override
+  String get deviceCheckingCopies => 'Kontrollerar';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'inspelade konversationer';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration kontrolleras';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Kontrolleras';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Kopior av konversationer du redan har. De ligger kvar på den här telefonen tills servern bekräftar att inget saknas och rensas sedan automatiskt.';
 }

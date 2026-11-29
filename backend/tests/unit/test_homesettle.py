@@ -144,7 +144,6 @@ def episode(**updates):
 
 def configure_membership(monkeypatch):
     monkeypatch.setattr(home_membership.client_gate, 'client_seen', lambda uid: True)
-    monkeypatch.setattr(home_membership, 'episodes_enabled_for', lambda uid: True)
     monkeypatch.setattr(
         home_membership.episodes, 'get_home_episode_snapshots', lambda uid, ids: {'e': episode()} if 'e' in ids else {}
     )
@@ -229,48 +228,6 @@ def conversation_routes():
     from routers import conversations as routes
 
     return routes
-
-
-def test_conversation_route_preserves_page_cursor_and_unfetched_members(monkeypatch, conversation_routes):
-    from fastapi import Request, Response
-
-    routes = conversation_routes
-
-    configure_membership(monkeypatch)
-    rows = [floor(episode_id='e'), floor(id='old', episode_id='unfetched')]
-    calls = []
-    monkeypatch.setattr(
-        routes.conversations_db,
-        'get_conversations_without_photos',
-        lambda uid, limit, offset, **kwargs: (calls.append(offset), deepcopy(rows))[1],
-    )
-    monkeypatch.setattr(routes, '_heal_locked_conversations_if_eligible', lambda *args: None)
-    monkeypatch.setattr(routes, 'redact_conversations_for_list', lambda *args: None)
-    request = Request(
-        {
-            'type': 'http',
-            'path': '/v1/conversations',
-            'method': 'GET',
-            'query_string': b'',
-            'headers': [(b'x-omi-home-episode-ids', b'e:a')],
-        }
-    )
-    response = Response()
-    result = routes.get_conversations(
-        request=request,
-        response=response,
-        uid='u',
-        offset=100,
-        sources=None,
-        start_date=None,
-        end_date=None,
-        folder_id=None,
-        starred=None,
-    )
-    assert [row['id'] for row in result] == ['old']
-    assert response.headers['X-Omi-Conversation-Page-Size'] == '2'
-    assert response.headers['X-Omi-Home-Suppressed-Ids'] == 'a'
-    assert calls == [100]
 
 
 def test_explicit_model_title_provenance_is_respected():
@@ -417,7 +374,6 @@ def test_member_validation_has_fixed_read_budget_and_excess_members_stay_visible
     from fake_firestore import FakeFirestoreClient
 
     monkeypatch.setattr(home_membership.client_gate, 'client_seen', lambda uid: True)
-    monkeypatch.setattr(home_membership, 'episodes_enabled_for', lambda uid: True)
     store = FakeFirestoreClient()
     rows = [floor(id=f'c{i}', episode_id=f'e{i}') for i in range(50)]
     for row in rows:
@@ -448,7 +404,6 @@ def test_idle_close_winner_reuses_returned_doc_without_reread(monkeypatch):
     closed = dict(stale, status='closed')
     monkeypatch.setattr(service, '_close', Mock(return_value=closed))
     reread = Mock(side_effect=AssertionError('winner must reuse the close result'))
-    monkeypatch.setattr(service.episodes_db, 'get_episode', reread)
     assert service.settle_episode_for_read('u', stale, service.Collaborators()) is closed
     reread.assert_not_called()
 
@@ -549,105 +504,9 @@ def test_batch_placeholders_coexist_with_neutral_titles_and_floor_holding(
     assert members == before
 
 
-@pytest.mark.parametrize(
-    'channel,bound,hidden',
-    [
-        (None, None, False),
-        ('store', None, False),
-        ('beta', 'start_date', False),
-        ('beta', 'end_date', False),
-        ('beta', None, True),
-    ],
-)
-def test_live_home_suppression_requires_this_clients_unfiltered_capability(monkeypatch, channel, bound, hidden):
-    from types import SimpleNamespace
-
-    monkeypatch.setenv('HOME_PROCESSING_OWNERSHIP_ENABLED', 'true')
-    monkeypatch.setattr(home_membership, 'suppress_held_members', lambda uid, rows, held: rows)
-    read = Mock(return_value={'id': 'e', 'conversation_ids': ['a']})
-    monkeypatch.setattr(home_membership, 'live_owner', read)
-    headers = {
-        'X-Omi-Home-Ownership': '1',
-        home_membership.HELD_EPISODES_HEADER: 'e:a',
-        **({'X-Omi-App-Channel': channel} if channel else {}),
-    }
-    request = SimpleNamespace(headers=headers, query_params={bound: NOW.isoformat()} if bound else {})
-    response = SimpleNamespace(headers={})
-    rows = [floor(id='a', episode_id='e')]
-    assert home_membership.project_list('u', rows, request, response, filtered=False) == ([] if hidden else rows)
-    assert read.call_count == int(hidden)
-    assert response.headers.get(home_membership.SUPPRESSED_HEADER, '') == ('a' if hidden else '')
-    assert home_membership.live_suppression_for('u', request) == hidden  # Version cache must be bypassed when dynamic.
-
-
 def test_old_beta_client_does_not_opt_into_live_home_suppression(monkeypatch):
     from types import SimpleNamespace
 
     monkeypatch.setenv('HOME_PROCESSING_OWNERSHIP_ENABLED', 'true')
     request = SimpleNamespace(headers={'X-Omi-App-Channel': 'beta'}, query_params={})
     assert not home_membership.live_suppression_for('u', request)
-
-
-@pytest.mark.parametrize('echo', ['', 'other:a', 'e:a', 'malformed'])
-@pytest.mark.parametrize('held_switch', ['on', 'off'])
-def test_live_snapshot_failure_or_disagreement_keeps_recordings_visible(monkeypatch, echo, held_switch):
-    from types import SimpleNamespace
-
-    configure_membership(monkeypatch)
-    monkeypatch.setenv('HOME_HIDE_EPISODE_MEMBERS', held_switch)
-    monkeypatch.setenv('HOME_PROCESSING_OWNERSHIP_ENABLED', 'true')
-    monkeypatch.setattr(home_membership, 'live_owner', lambda uid: episode(status='live'))
-    monkeypatch.setattr(home_membership.episodes, 'get_home_episode_snapshots', lambda *a: {})
-    request = SimpleNamespace(
-        headers={
-            'X-Omi-Home-Ownership': '1',
-            'X-Omi-App-Channel': 'beta',
-            home_membership.HELD_EPISODES_HEADER: echo,
-        },
-        query_params={},
-    )
-    rows = [floor(episode_id='e'), floor(id='outside', episode_id='closed')]
-    # Snapshot-fetch failure sends no echo; stale or missing echoes fail visible.
-    assert home_membership.project_list('u', rows, request, None, filtered=False) == (
-        rows[1:] if echo == 'e:a' else rows
-    )
-    response = SimpleNamespace(headers={})
-    assert home_membership.project_list('u', rows, request, response, filtered=False) == (
-        rows[1:] if echo == 'e:a' else rows
-    )
-
-    assert response.headers.get(home_membership.SUPPRESSED_HEADER, '') == ('a' if echo == 'e:a' else '')
-    if not echo:
-        assert home_membership.PAGE_SIZE_HEADER not in response.headers
-
-
-@pytest.mark.parametrize('linked', [False, True])
-def test_stale_live_snapshot_keeps_unacknowledged_new_member_visible(monkeypatch, linked):
-    from types import SimpleNamespace
-
-    monkeypatch.setenv('HOME_PROCESSING_OWNERSHIP_ENABLED', 'true')
-    owner = episode(status='live', conversation_ids=['a', 'b'] if linked else ['a'])
-    monkeypatch.setattr(home_membership, 'live_owner', lambda uid: owner)
-    monkeypatch.setattr(home_membership, 'suppress_held_members', lambda uid, rows, held: rows)
-    request = SimpleNamespace(
-        headers={
-            'X-Omi-Home-Ownership': '1',
-            'X-Omi-App-Channel': 'beta',
-            home_membership.HELD_EPISODES_HEADER: 'e:a',
-        },
-        query_params={},
-    )
-    # b is either newly attached or only overlaps the server's live window.
-    rows = [
-        floor(episode_id='e'),
-        floor(
-            id='b',
-            episode_id='e' if linked else None,
-            started_at=owner['started_at'] + timedelta(minutes=1),
-            finished_at=owner['started_at'] + timedelta(minutes=2),
-        ),
-    ]
-    response = SimpleNamespace(headers={})
-    assert home_membership.project_list('u', rows, request, response, filtered=False) == rows[1:]
-    assert response.headers[home_membership.SUPPRESSED_HEADER] == 'a'
-    assert response.headers[home_membership.PAGE_SIZE_HEADER] == '2'

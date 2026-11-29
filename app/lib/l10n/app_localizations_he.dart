@@ -15709,6 +15709,18 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'לחצו לחיצה ארוכה על שורה כדי לתת שם למי שמדבר.';
+
+  @override
+  String get experimentalDesign => 'עיצוב ניסיוני';
+
+  @override
+  String get experimentalDesignDescription => 'נסו את העיצוב החדש לפני שהוא משוחרר.';
+
+  @override
+  String get endConversationShort => 'סיום';
+
+  @override
   String get storageUploadedTitle => 'כבר הועלה';
 
   @override
@@ -15794,4 +15806,25 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'המחיקה נכשלה. נסה שוב.';
+
+  @override
+  String get syncDetailsBeingChecked => 'משיחות מוקלטות, בבדיקה';
+
+  @override
+  String get deviceCheckingCopies => 'בבדיקה';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'שיחות מוקלטות';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration בבדיקה';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'בבדיקה';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'עותקים של שיחות שכבר יש לך. הם נשארים בטלפון הזה עד שהשרת מאשר שלא חסר כלום, ואז נמחקים מעצמם.';
 }

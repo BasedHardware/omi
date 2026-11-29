@@ -38,6 +38,7 @@ import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/enums.dart';
 import 'package:omi/utils/reliability_experiments.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
 
 // Nik, 2026-11-18 (TestFlight 1.0.593, pendant, v3): Finish on the live page did nothing and went
 // back to the list; the conversation showed up 4 minutes later. A batch pendant's page shows only
@@ -118,6 +119,16 @@ class _Preview extends ChangeNotifier implements LivePreviewController {
 
   @override
   int get sessionGeneration => 1;
+
+  /// Experimental design: holds the page took on its words at End, and those it gave back.
+  int holds = 0;
+  int releases = 0;
+
+  @override
+  VoidCallback holdEndCut() {
+    holds++;
+    return () => releases++;
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -537,6 +548,128 @@ void main() {
     expect(harness.capture.finishes, 0, reason: 'nothing was heard since; the new recording is empty');
     expect(page?.recordingId, 'rec-closed');
     expect(harness.home.selectedIndex, HomeProvider.homeTab);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('experimental design: Finish closes the live page and returns to Home instead of opening a page',
+      (tester) async {
+    ExperimentalDesign.debugOverride = true;
+    addTearDown(() => ExperimentalDesign.debugOverride = null);
+    final preview = _Preview(const [_line], 4);
+    final harness = await _pump(
+      tester,
+      _Capture(
+        preview: preview,
+        closed: (
+          id: 'rec-closed',
+          at: DateTime.now().subtract(const Duration(seconds: 3)),
+          previewWords: 4,
+          previewSession: 1,
+        ),
+      ),
+    );
+
+    final page = await _finishAndCapturePushed(tester, harness.capture);
+
+    expect(page, isNull, reason: 'no page slides in over the live one');
+    // The page keeps its live words while it closes, and lets them go once it is gone.
+    expect((preview.holds, preview.releases), (1, 0));
+    await tester.pumpAndSettle();
+    expect(find.byType(LiveEpisodePage), findsNothing);
+    expect((preview.holds, preview.releases), (1, 1));
+    expect(harness.home.selectedIndex, HomeProvider.homeTab);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('experimental design: a slow End locks the page\'s End, shows a spinner after a second, then closes',
+      (tester) async {
+    ExperimentalDesign.debugOverride = true;
+    addTearDown(() => ExperimentalDesign.debugOverride = null);
+    final preview = _Preview(const [_line], 4);
+    final answered = Completer<void>();
+    final capture = _Capture(preview: preview, answerDelay: answered.future)
+      ..answer = CreateConversationResponse(messages: const [], conversation: _recordingDoc('rec-1'));
+    // A v3 account: the Listening layout with the red End pill.
+    final v3 = ConversationsV3Provider(
+      uid: () => 'owner',
+      cached: 'owner:1',
+      fetchLive: () async => const ApiSuccess(ConversationsLiveRead(v3: true, conversation: null)),
+    );
+    addTearDown(v3.dispose);
+    final harness = await _pump(tester, capture, v3: v3);
+    final dynamic state = tester.state(find.byType(LiveEpisodePage));
+    capture.tapped = true;
+    final first = state.debugStopConversation(capture) as Future<void>;
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byKey(const Key('end_wait_spinner')), findsNothing, reason: 'a quick End shows no spinner');
+    expect((preview.holds, preview.releases), (1, 0));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.byKey(const Key('end_wait_spinner')), findsOneWidget);
+    // Locked: a second tap sends nothing.
+    await (state.debugStopConversation(capture) as Future<void>);
+    expect(harness.capture.finishes, 1);
+    expect(find.byType(LiveEpisodePage), findsOneWidget);
+
+    answered.complete();
+    await first;
+    await tester.pumpAndSettle();
+    expect(find.byType(LiveEpisodePage), findsNothing);
+    expect((preview.holds, preview.releases), (1, 1));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('experimental design: no answer for a minute frees End without a word; a late success still closes',
+      (tester) async {
+    ExperimentalDesign.debugOverride = true;
+    addTearDown(() => ExperimentalDesign.debugOverride = null);
+    final preview = _Preview(const [_line], 4);
+    final answered = Completer<void>();
+    final capture = _Capture(preview: preview, answerDelay: answered.future)
+      ..answer = CreateConversationResponse(messages: const [], conversation: _recordingDoc('rec-1'));
+    // A v3 account: the Listening layout with the red End pill.
+    final v3 = ConversationsV3Provider(
+      uid: () => 'owner',
+      cached: 'owner:1',
+      fetchLive: () async => const ApiSuccess(ConversationsLiveRead(v3: true, conversation: null)),
+    );
+    addTearDown(v3.dispose);
+    final harness = await _pump(tester, capture, v3: v3);
+    final dynamic state = tester.state(find.byType(LiveEpisodePage));
+    capture.tapped = true;
+    final first = state.debugStopConversation(capture) as Future<void>;
+    await tester.pump(const Duration(seconds: 59));
+    expect(find.byKey(const Key('end_wait_spinner')), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.byKey(const Key('end_wait_spinner')), findsNothing);
+    expect(find.byType(LiveEpisodePage), findsOneWidget);
+    expect(find.text('Try Again'), findsNothing, reason: 'no message');
+    expect(preview.releases, 0, reason: 'the words stay');
+
+    // Free again: the next tap sends the End again.
+    final second = state.debugStopConversation(capture) as Future<void>;
+    await tester.pump();
+    expect(harness.capture.finishes, 2);
+
+    answered.complete();
+    await Future.wait([first, second]);
+    await tester.pumpAndSettle();
+    expect(find.byType(LiveEpisodePage), findsNothing);
+    expect(find.text('Try Again'), findsNothing);
+    expect(preview.releases, 1);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('experimental design: a failed End gives the words back to the page and frees End', (tester) async {
+    ExperimentalDesign.debugOverride = true;
+    addTearDown(() => ExperimentalDesign.debugOverride = null);
+    final preview = _Preview(const [_line], 4);
+    final harness = await _pump(tester, _Capture(preview: preview));
+    await _finishAndCapturePushed(tester, harness.capture);
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.byType(LiveEpisodePage), findsOneWidget);
+    expect(find.byKey(const Key('end_wait_spinner')), findsNothing);
+    expect((preview.holds, preview.releases), (1, 1));
+    await tester.pump(const Duration(seconds: 5));
     await tester.pumpWidget(const SizedBox());
   });
 

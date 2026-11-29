@@ -309,3 +309,26 @@ def test_idle_retry_reuses_real_transaction_and_speech_wins(monkeypatch, new_spe
     assert stored['status'] == ('live' if new_speech else 'closed')
     assert stored['conversation_ids'] == ['first', 'last']
     assert schedule.call_count == int(not new_speech)
+
+
+def test_waits_reads_no_episode_state_while_episodes_are_off(monkeypatch):
+    """SCA-5535 PR2: finalization never reads episode state once the engine is off."""
+    monkeypatch.setenv('EPISODES_ENABLED', 'off')
+    monkeypatch.setattr(
+        member_notes.episodes, 'get_episode_owner_snapshot', lambda *args: pytest.fail('read episode state')
+    )
+    assert member_notes.waits('u', {'id': 'c', 'transcript_segments': [{'text': 'hi'}]}) is False
+
+
+def test_before_model_reads_no_episode_state_while_episodes_are_off(monkeypatch):
+    """SCA-5535 PR2: the timeout's extra paid attempt never consults episode ownership."""
+    monkeypatch.setenv('EPISODES_ENABLED', 'off')
+    monkeypatch.setattr(
+        member_notes.episodes, 'get_episode_owner_snapshot', lambda *args: pytest.fail('read episode state')
+    )
+    monkeypatch.setattr(member_notes, '_bounded_retry', lambda row: pytest.fail('episodes-off must return first'))
+    conversation = SimpleNamespace(id='c', source='omi', record_lane_owner=None, sync_content_revision=None)
+    assert (
+        member_notes.before_model('u', conversation, ProcessingTrigger.SYNC_UPDATE, finalization_fence=('job', 1))
+        is None
+    )

@@ -15873,6 +15873,18 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
+  String get transcriptHoldLineHint => 'Натиснете и задръжте ред, за да посочите кой говори.';
+
+  @override
+  String get experimentalDesign => 'Експериментален дизайн';
+
+  @override
+  String get experimentalDesignDescription => 'Изпробвайте новия дизайн преди пускането му.';
+
+  @override
+  String get endConversationShort => 'Край';
+
+  @override
   String get storageUploadedTitle => 'Вече качено';
 
   @override
@@ -15961,4 +15973,25 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Изтриването не успя. Опитайте отново.';
+
+  @override
+  String get syncDetailsBeingChecked => 'От записани разговори, се проверяват';
+
+  @override
+  String get deviceCheckingCopies => 'Проверка';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'записани разговори';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration се проверяват';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Проверяват се';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Копия на разговори, които вече имате. Остават на този телефон, докато сървърът потвърди, че нищо не липсва, след което се изчистват сами.';
 }

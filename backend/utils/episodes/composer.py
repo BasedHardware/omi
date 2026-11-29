@@ -86,7 +86,8 @@ from database import episodes as episodes_db
 from database.episode_finalization_fence import EpisodeFinalizationDeleted
 from utils.conversations.recorded_time import conversation_span
 from utils.conversations.transcript_for_llm import owner_safe_transcript_segments
-from utils.episodes import compose_wait, composer_context, metrics, policy, transcript_receipts
+from utils.episodes import compose_wait, metrics, policy, transcript_receipts
+from utils.summary_context import composer_context
 from utils.episodes.composer_detail import detail_budget
 from utils.episodes.state import is_placeholder_heading, trim_text
 from utils.summary_quality import (
