@@ -404,3 +404,153 @@ def test_real_projection_fences_cover_part_and_claim_writes(store, monkeypatch, 
         assert staged == []
         assert not part.get().exists
         assert source.get().get('claims') == [original_claim]
+
+
+def test_serving_decoder_reads_complete_manifest_with_writer_off(store, monkeypatch):
+    from database import conversations, transcript_multipart, transcript_pointer
+
+    client, synthetic, _ = store
+    owner = client.collection('users').document(synthetic.id)
+    card = owner.collection('conversations').document('multipart-serving')
+    collection = card.collection(transcript_multipart.COLLECTION)
+    first, second, tail = turn(0), turn(10), turn(30)
+    # Providers can reuse an ID. Independent part decoding keeps each sidecar attached to its own turn.
+    second['id'] = first['id']
+
+    def write_part(segment):
+        blob = encode_fixture(owner.id, [segment])['transcript_segments']
+        key = transcript_multipart.part_id(blob)
+        collection.document(key).set({'blob': blob})
+        return key
+
+    first_id, second_id = write_part(first), write_part(second)
+    manifest = {
+        'format': transcript_multipart.FORMAT,
+        'conversation_id': card.id,
+        'parts': [first_id, second_id],
+        'tail': encode_fixture(owner.id, [tail])['transcript_segments'],
+    }
+    monkeypatch.setattr(transcript_multipart, 'get_data_plane_firestore_client', lambda: client)
+    monkeypatch.setattr(transcript_pointer.config, 'read_enabled', lambda: False)
+    try:
+        assert conversations.decode_transcript_segments_verified(owner.id, manifest, True) == [first, second, tail]
+
+        replacement = {**first, 'text': 'Late corrected turn'}
+        replacement_id = write_part(replacement)
+        current = {**manifest, 'parts': [replacement_id, second_id]}
+        assert conversations.decode_transcript_segments_verified(owner.id, current, True) == [
+            replacement,
+            second,
+            tail,
+        ]
+        assert conversations.decode_transcript_segments_verified(owner.id, manifest, True) == [first, second, tail]
+
+        collection.document(second_id).delete()
+        transcript_pointer.clear_memo()
+        with pytest.raises(transcript_pointer.TranscriptPointerFetchError):
+            conversations.decode_transcript_segments_verified(owner.id, current, True)
+    finally:
+        transcript_pointer.clear_memo()
+
+
+def test_serving_projection_publishes_parts_and_claims_together(store, monkeypatch):
+    from database import (
+        conversations,
+        conversations_v3,
+        conversations_v3_leases,
+        transcript_multipart,
+        transcript_pointer,
+    )
+
+    client, synthetic, _ = store
+    uid = synthetic.id
+    coll = conversations_v3.user_conversations(client, uid)
+    source = coll.document('oversized-recording')
+    card = coll.document('oversized-conversation')
+    transcript = [turn(start, noise_bytes=110_000) for start in (0, 100, 200, 300)]
+    source.set({'status': 'completed', 'recording': True, 'v3_pending': True})
+    recording = conversations_v3.recording_input(uid, source.get())
+    started = datetime(2026, 11, 29, tzinfo=timezone.utc)
+    claims = [
+        {'start': started, 'end': started + timedelta(seconds=101)},
+        {'start': started + timedelta(seconds=200), 'end': started + timedelta(seconds=301)},
+    ]
+    row = {
+        'id': card.id,
+        'status': 'completed',
+        'v3_derived': True,
+        'created_at': started,
+        'started_at': started,
+        'finished_at': claims[-1]['end'],
+        'data_protection_level': 'enhanced',
+        'transcript_segments': transcript,
+        'v3_recording_ids': [source.id],
+        '_v3_claims': {source.id: claims},
+    }
+    token = conversations_v3_leases.acquire(uid, 'builder', firestore_client=client)
+    assert token
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', 'on')
+    monkeypatch.setattr(transcript_multipart, 'get_data_plane_firestore_client', lambda: client)
+
+    assert (
+        conversations_v3.commit_projection(uid, token, {source.id: recording}, {}, [row], [], firestore_client=client)
+        == set()
+    )
+    raw = card.get().to_dict()
+    manifest = transcript_multipart.Manifest.parse(raw['transcript_segments'])
+    assert len(manifest.parts) == 3
+    assert sorted(part.id for part in card.collection(transcript_multipart.COLLECTION).list_documents()) == sorted(
+        manifest.parts
+    )
+    assert source.get().get('claims') == [{'conversation_id': card.id, **span} for span in claims]
+    assert source.get().get('v3_pending') is False
+
+    prior = conversations_v3.decode_row(uid, card.get())
+    late = turn(10)
+    late_transcript = [transcript[0], late, *transcript[1:]]
+    assert (
+        conversations_v3.commit_projection(
+            uid,
+            token,
+            {source.id: conversations_v3.recording_input(uid, source.get())},
+            {card.id: prior},
+            [{**row, 'transcript_segments': late_transcript}],
+            [],
+            firestore_client=client,
+        )
+        == set()
+    )
+    changed = card.get().get('transcript_segments')
+    assert changed['parts'][1:] == list(manifest.parts[1:])
+    assert changed['parts'][0] != manifest.parts[0]
+    assert len(list(card.collection(transcript_multipart.COLLECTION).list_documents())) == 4
+    assert source.get().get('claims') == [{'conversation_id': card.id, **span} for span in claims]
+
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', 'off')
+    try:
+        decoded = conversations.decode_transcript_segments_verified(uid, raw['transcript_segments'], True)
+        for actual, expected in zip(decoded, transcript, strict=True):
+            assert {field: actual[field] for field in expected} == expected
+        latest = conversations.decode_transcript_segments_verified(uid, changed, True)
+        for actual, expected in zip(latest, late_transcript, strict=True):
+            assert {field: actual[field] for field in expected} == expected
+    finally:
+        transcript_pointer.clear_memo()
+
+
+def test_post_root_account_erasure_removes_orphan_parts(store, monkeypatch):
+    from database import transcript_multipart, user_data_deletion
+    from database._client import delete_collection_recursive
+
+    client, synthetic, _ = store
+    uid = synthetic.id
+    card = client.collection('users').document(uid).collection('conversations').document('missing-parent')
+    collection = card.collection(transcript_multipart.COLLECTION)
+    collection.document('former-version').set({'blob': encode_fixture(uid, [turn(0)])['transcript_segments']})
+    assert not card.get().exists
+    monkeypatch.setenv('SPEAKER_EVIDENCE_ERASURE_CHECK_ENABLED', 'off')
+
+    user_data_deletion._sweep_speaker_evidence(  # pyright: ignore[reportPrivateUsage]
+        uid, client, delete_collection_recursive
+    )
+    assert list(collection.list_documents()) == []

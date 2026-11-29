@@ -25,7 +25,7 @@ from database.conversations_v3_projection_budget import (
     partition_rows,
 )
 from database._client import firestore_failure_reason, get_firestore_client
-from database import transcript_pointer
+from database import transcript_multipart, transcript_pointer
 from database.transcript_pointer import (
     MAX_PRELOAD_DOCUMENTS,
     TranscriptBlobAbsent,
@@ -44,6 +44,7 @@ from database.account_deletion_marker import account_deletion_blocks_user_work, 
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
 from utils.encryption import encrypt, decrypt
+from utils.firestore_document_size import estimate_firestore_document_bytes
 from utils.home_feed.projection import stamp as stamp_home_display
 from database.conversation_batch_purge_jobs import arm_fields, job_ref
 from config.record_wal_duplicate import (
@@ -57,6 +58,7 @@ from config.conversations_v3 import (
     bounded_pending_enabled,
     boundary_seconds,
     commit_lease_renewal_enabled,
+    multipart_transcript_write_enabled,
     size_quarantine_filters,
     skip_unchanged_writes_enabled,
     stretch_cohesion_enabled,
@@ -176,8 +178,9 @@ def decode_row(uid, snapshot, *, data=None) -> dict[str, Any] | None:
     data.setdefault('id', snapshot.id)
     # One token per stored field, taken before decoding: a lost commit names the fields that changed.
     loaded_fields = collisions.fingerprint(data)
+    raw_transcript = data.get('transcript_segments')
     segments = conversations.decode_transcript_segments_verified(
-        uid, data.get('transcript_segments') or [], bool(data.get('transcript_segments_compressed'))
+        uid, raw_transcript or [], bool(data.get('transcript_segments_compressed'))
     )
     data = conversations.prepare_conversation_for_read(data, uid)
     if data is None:
@@ -186,6 +189,8 @@ def decode_row(uid, snapshot, *, data=None) -> dict[str, Any] | None:
     # segments, which carry manual speaker corrections and the recurring-voice privacy filter.
     if not isinstance(data.get('transcript_segments'), list):
         data['transcript_segments'] = segments
+    if transcript_multipart.is_multipart(raw_transcript):
+        data[transcript_multipart.PRIOR_FIELD] = raw_transcript
     data['_v3_revision'] = snapshot.update_time
     data[collisions.FIELDS_KEY] = loaded_fields
     return data
@@ -1321,6 +1326,8 @@ def commit_projection(
         r['id']: r.get('v3_process_failed') and not (existing.get(r['id']) or {}).get('v3_process_failed') for r in rows
     }
 
+    multipart_writes = key == 'builder' and multipart_transcript_write_enabled()
+
     def prepare(row):
         clean = {k: v for k, v in row.items() if not k.startswith('_v3_') and k != 'updated_at'}
         # A prior row carries its stored open-loop extractions as the protected blob (the read
@@ -1343,6 +1350,18 @@ def commit_projection(
                         {OPEN_LOOP_EXTRACTIONS_FIELD: retained}, uid, level
                     )
                 )
+        prior = existing.get(row['id']) or {}
+        if multipart_writes and not row.get('deleted'):
+            try:
+                candidate = transcript_multipart.prepare_write(uid, row, prior, encoded)
+            except transcript_multipart.InvalidMultipartTranscript as error:
+                raise Conflict('v3_multipart_budget') from error
+            if candidate is not None:
+                encoded[transcript_multipart.STAGED_FIELD] = candidate
+        elif transcript_multipart.PRIOR_FIELD in prior and not row.get('deleted'):
+            # Rollback leaves existing multipart speech readable and pending.
+            # A legacy inline rewrite cannot replace the committed manifest.
+            raise Conflict('v3_multipart_writer_disabled')
         return home_visibility_index.stamp(encoded)
 
     encrypted_cache = encrypt(json.dumps(cache, default=str), uid)
@@ -1452,6 +1471,17 @@ def commit_projection(
                 )
             if replacing_claimants - deleting:
                 raise Conflict('backfill_rederive_linked_claims')
+        removed_parts = []
+        if deleting:
+            part_writes = sum(
+                len(row.get(transcript_multipart.STAGED_FIELD, {}).get('writes', {})) for row in batch_prepared
+            )
+            removed_parts = transcript_multipart.parts_for_removal(
+                tx,
+                coll,
+                ((cid, observed[cid]) for cid in deleting),
+                limit=max(0, BATCH_MAX_WRITES - fixed_writes - len(batch_rows) - part_writes),
+            )
         watch.phase('privacy')
         # Filtering can mutate the encoded payload; every attempt needs its original input.
         batch_prepared = [dict(row) for row in batch_prepared]
@@ -1479,6 +1509,18 @@ def commit_projection(
             # Planned settles (failure patch, unavailable preview) close here; the planner row keeps any prior stamp.
             row = terminal_settled.stamp(observed.get(row['id']) or {}, dict(row), now=now, enabled=settle_enabled)
             cid = row['id']
+            candidate = row.pop(transcript_multipart.STAGED_FIELD, None)
+            if candidate is not None:
+                row['transcript_segments'] = candidate['manifest']
+                row['transcript_parts_present'] = True
+                card_ref = coll.document(cid)
+                if estimate_firestore_document_bytes(row, card_ref.path) > 900 * 1024:
+                    raise Conflict('v3_multipart_budget')
+                parts_ref = card_ref.collection(transcript_multipart.COLLECTION)
+                for part_id, payload in candidate['writes'].items():
+                    # A digest names immutable encoded bytes. Repeating the same
+                    # write can safely reuse a part from an earlier revision.
+                    tx.set(parts_ref.document(part_id), {'blob': payload})
             if (
                 skip_unchanged
                 and cid in observed
@@ -1505,6 +1547,8 @@ def commit_projection(
             )
             tx.set(removal_ref(user, cid), {'absorbed_by_refinement': True})
             written.add(cid)
+        for part in removed_parts:
+            tx.delete(part)
         if final:
             for cid, patch in settle.items():
                 tx.update(coll.document(cid), home_visibility_index.stamp(patch, observed[cid]))
@@ -2234,6 +2278,17 @@ def undo_backfill_group(uid, token, donor_ids, row_ids, *, run_id, firestore_cli
                 elif gone and row.get('v3_process_pending'):
                     tx.update(coll.document(cid), {'v3_process_pending': False})
             return ('kept' if owner_deleted else 'kept_live'), len(converted), 0
+        removable = [
+            (cid, row)
+            for cid, row in copies
+            if row.get('v3_derived') and row.get('backfilled') and row.get('v3_backfill_run') == run_id
+        ]
+        removed_parts = transcript_multipart.parts_for_removal(
+            tx,
+            coll,
+            removable,
+            limit=max(0, UNDO_GROUP_MAX - 2 - len(donor_ids) - 3 * len(row_ids)),
+        )
         for cid, row in converted:
             prior = row.get('v3_backfill_prior')
             if not isinstance(prior, dict):
@@ -2241,12 +2296,13 @@ def undo_backfill_group(uid, token, donor_ids, row_ids, *, run_id, firestore_cli
             patch = {k: prior[k] if k in prior else firestore.DELETE_FIELD for k in BACKFILL_TRACKED}
             patch.update(v3_backfill_run=firestore.DELETE_FIELD, v3_backfill_prior=firestore.DELETE_FIELD)
             tx.update(coll.document(cid), home_visibility_index.stamp(patch, row))
+        for part in removed_parts:
+            tx.delete(part)
         removed = []
-        for cid, row in copies:
-            # Only this backfill's copies; never a live row and no tombstone (they were never the owner's).
-            if row.get('v3_derived') and row.get('backfilled') and row.get('v3_backfill_run') == run_id:
-                tx.delete(coll.document(cid))
-                removed.append(cid)
+        # Only this backfill's copies; never a live row.
+        for cid, _ in removable:
+            tx.delete(coll.document(cid))
+            removed.append(cid)
         if run.exists:
             progress = (run.to_dict() or {}).get('undo_progress') or {}
             tx.update(

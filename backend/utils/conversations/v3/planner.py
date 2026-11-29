@@ -254,11 +254,13 @@ def _cohesive_groups(
             start = end
 
 
-def windows(groups, outlines, *, cohesion=False, silence_gap=SILENCE, defer_topic_lock=False, ownership=None):
+def windows(
+    groups, outlines, *, cohesion=False, silence_gap=SILENCE, defer_topic_lock=False, ownership=None, size_cap=None
+):
     """``ownership``: an ``Ownership`` over the loaded rows; the two-hour cap reuses locked rows' cuts."""
     result = []
     sitdown = is_sitdown(silence_gap)
-    size_cap = transcript_size_cap_enabled()
+    size_cap = transcript_size_cap_enabled() if size_cap is None else size_cap
     pairs = (
         _cohesive_groups(groups, outlines, sitdown, ownership, size_cap=size_cap) if cohesion else zip(groups, outlines)
     )

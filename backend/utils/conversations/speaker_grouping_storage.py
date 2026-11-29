@@ -217,6 +217,16 @@ def protect_segments(segments: list[Any], uid: str) -> None:
 
 def reveal_segments(segments: list[Any], uid: str, *, report_rejection: bool = True) -> bool:
     """Reveal accepted sidecars and report whether every stored sidecar passed validation."""
+    from database.transcript_multipart import MultipartSegments
+
+    if isinstance(segments, MultipartSegments):
+        accepted = True
+        start = 0
+        for end in segments.part_ends:
+            # A slice preserves segment objects while applying per-part evidence limits.
+            accepted = reveal_segments(segments[start:end], uid, report_rejection=report_rejection) and accepted
+            start = end
+        return accepted
     accepted = True
     now = time.time()
     total = 0

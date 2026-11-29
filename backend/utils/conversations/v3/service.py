@@ -32,6 +32,7 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from config import reliability_experiments
 from config.conversations_v3 import (
+    multipart_transcript_write_enabled,
     bounded_pending_enabled,
     DEFAULT_BOUNDARY_SECONDS,
     HISTORICAL_SITDOWN_TIMING,
@@ -775,6 +776,7 @@ async def _plan_projection(
         silence_gap=silence_gap,
         defer_topic_lock=custom_timing,
         ownership=ownership,
+        size_cap=False if not derive and multipart_transcript_write_enabled() else None,
     )
     merge = refinement.candidate(proposed, immutable, recordings) if refine_locked else None
     if merge and await run_blocking(db_executor, store.merge_donors_have_tasks, uid, merge[1]['_v3_absorbed']):
