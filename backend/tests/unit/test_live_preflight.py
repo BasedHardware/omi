@@ -596,7 +596,10 @@ class LivePreflightTest(unittest.TestCase):
                 {
                     'digest': attestation,
                     'platform': {'os': 'unknown', 'architecture': 'unknown'},
-                    'annotations': {'vnd.docker.reference.type': 'attestation-manifest'},
+                    'annotations': {
+                        'vnd.docker.reference.type': 'attestation-manifest',
+                        'vnd.docker.reference.digest': platform,
+                    },
                 },
             ]
         }
@@ -612,6 +615,7 @@ class LivePreflightTest(unittest.TestCase):
                 return {'layers': [{'mediaType': 'application/vnd.in-toto+json', 'digest': statement_digest}]}
             if f'/blobs/{statement_digest}' in url:
                 return {
+                    'subject': [{'name': 'batch-pipeline-worker', 'digest': {'sha256': platform.split(':', 1)[1]}}],
                     'predicate': {
                         'runDetails': {
                             'metadata': {
@@ -623,7 +627,7 @@ class LivePreflightTest(unittest.TestCase):
                                 }
                             }
                         }
-                    }
+                    },
                 }
             if '/blobs/' in url:
                 return self.evidence['config']
@@ -636,6 +640,94 @@ class LivePreflightTest(unittest.TestCase):
         provenance['revision'] = self.a
         with patch.object(self, 'fetch', fetch):
             self.assertEqual(self.check()[1], 'not_live')
+
+    def test_provenance_binds_the_selected_platform_attestation_only(self):
+        # A multi-arch index carries one attestation per platform. The sibling
+        # platform's statement is not evidence about the image this runtime
+        # serves, so its revision must never bind.
+        self.update(
+            'backend/runtime_images.json',
+            {'services': {'batch-pipeline-worker': {'platform': 'gke', 'current_image': 'batch-pipeline-worker'}}},
+        )
+        container = self.evidence['pods']['items'][0]['spec']['containers'][0]
+        amd64 = 'sha256:' + 'a' * 64
+        arm64 = 'sha256:' + 'd' * 64
+        amd_attestation = 'sha256:' + 'b' * 64
+        arm_attestation = 'sha256:' + 'e' * 64
+        amd_statement = 'sha256:' + 'c' * 64
+        arm_statement = 'sha256:' + '9' * 64
+        container['image'] = 'gcr.io/based-hardware/batch-pipeline-worker@sha256:' + 'f' * 64
+        container['env'] = []
+        self.evidence['config']['config']['Labels'] = {}
+        attestation_entry = lambda digest, described: {
+            'digest': digest,
+            'platform': {'os': 'unknown', 'architecture': 'unknown'},
+            'annotations': {
+                'vnd.docker.reference.type': 'attestation-manifest',
+                'vnd.docker.reference.digest': described,
+            },
+        }
+        state = {
+            'index': {
+                'manifests': [
+                    {'digest': amd64, 'platform': {'os': 'linux', 'architecture': 'amd64'}},
+                    {'digest': arm64, 'platform': {'os': 'linux', 'architecture': 'arm64'}},
+                    attestation_entry(amd_attestation, amd64),
+                    attestation_entry(arm_attestation, arm64),
+                ]
+            },
+            'statements': {
+                amd_statement: amd64,
+                arm_statement: arm64,
+            },
+            'revisions': {amd64: self.b, arm64: self.a},
+        }
+
+        def statement(subject, revision):
+            return {
+                'subject': [{'name': 'batch-pipeline-worker', 'digest': {'sha256': subject.split(':', 1)[1]}}],
+                'predicate': {'runDetails': {'metadata': {'buildkit_metadata': {'vcs': {'revision': revision}}}}},
+            }
+
+        original = self.fetch
+
+        def fetch(request, **kwargs):
+            url = request.full_url
+            if f'/manifests/{amd64}' in url:
+                return self.evidence['manifest']
+            if f'/manifests/{arm64}' in url:
+                return {'config': {'digest': 'sha256:' + '7' * 64}}
+            if f'/manifests/{amd_attestation}' in url:
+                return {'layers': [{'mediaType': 'application/vnd.in-toto+json', 'digest': amd_statement}]}
+            if f'/manifests/{arm_attestation}' in url:
+                return {'layers': [{'mediaType': 'application/vnd.in-toto+json', 'digest': arm_statement}]}
+            if f'/blobs/{amd_statement}' in url:
+                subject = state['statements'][amd_statement]
+                return statement(subject, state['revisions'][subject])
+            if f'/blobs/{arm_statement}' in url:
+                subject = state['statements'][arm_statement]
+                return statement(subject, state['revisions'][subject])
+            if '/blobs/' in url:
+                return self.evidence['config']
+            if '/manifests/' in url:
+                return state['index']
+            return original(request, **kwargs)
+
+        with patch.object(self, 'fetch', fetch):
+            self.assertTrue(self.check()[0])
+
+        # Only the sibling platform's provenance exists: refuse instead of binding it.
+        state['index']['manifests'] = [
+            entry for entry in state['index']['manifests'] if entry['digest'] != amd_attestation
+        ]
+        with patch.object(self, 'fetch', fetch):
+            self.assertEqual(self.check()[1], 'commit_unbound')
+
+        # The selected platform's own statement, but naming another digest: refuse.
+        state['index']['manifests'].append(attestation_entry(amd_attestation, amd64))
+        state['statements'][amd_statement] = arm64
+        with patch.object(self, 'fetch', fetch):
+            self.assertEqual(self.check()[1], 'commit_unbound')
 
     def test_scrape_entry_matcher_is_queried_instead_of_its_name(self):
         self.update(

@@ -286,6 +286,7 @@ class Prover:
             return None
         manifest = self.request(f'https://{host}/v2/{repository}/manifests/{digest}', registry=True)
         index = manifest if 'manifests' in manifest else None
+        selected = None
         if index is not None:
             candidates = [
                 m
@@ -294,9 +295,8 @@ class Prover:
             ]
             if len(candidates) != 1:
                 return None
-            manifest = self.request(
-                f"https://{host}/v2/{repository}/manifests/{candidates[0]['digest']}", registry=True
-            )
+            selected = candidates[0]['digest']
+            manifest = self.request(f'https://{host}/v2/{repository}/manifests/{selected}', registry=True)
         config_digest = manifest.get('config', {}).get('digest')
         if not config_digest:
             return None
@@ -313,27 +313,37 @@ class Prover:
                 ]
                 sha = witnesses[-1] if witnesses else None
         if sha is None:
-            sha = self.attested_commit(index, host, repository)
+            sha = self.attested_commit(index, selected, host, repository)
         self.image_commits[image] = sha
         return sha
 
-    def attested_commit(self, index: dict | None, host: str, repository: str) -> str | None:
+    def attested_commit(self, index: dict | None, selected: str | None, host: str, repository: str) -> str | None:
         """Source revision from the image's own build provenance.
 
         Promoted GKE images are re-tagged digests with no `omi.release.*` labels,
         so labels cannot bind them. Buildx attaches an in-toto SLSA statement to
-        the index that names the commit it built; accept it only when it is
-        attached to this index and resolves to a commit. Anything else stays
-        unbound and the caller keeps refusing.
+        the index that names the commit it built. A multi-arch index carries one
+        attestation per platform, each annotated with the manifest digest it
+        describes, so the statement must be the one for the selected manifest:
+        a sibling platform's provenance is not evidence about this image, and an
+        unattributed or mismatched statement stays unbound.
         """
+        if not selected:
+            return None
         for entry in (index or {}).get('manifests', []):
-            if entry.get('annotations', {}).get('vnd.docker.reference.type') != 'attestation-manifest':
+            annotations = entry.get('annotations') or {}
+            if annotations.get('vnd.docker.reference.type') != 'attestation-manifest':
+                continue
+            if annotations.get('vnd.docker.reference.digest') != selected:
                 continue
             attestation = self.request(f'https://{host}/v2/{repository}/manifests/{entry["digest"]}', registry=True)
             for layer in attestation.get('layers', []):
                 if layer.get('mediaType') != 'application/vnd.in-toto+json':
                     continue
                 statement = self.request(f'https://{host}/v2/{repository}/blobs/{layer["digest"]}', registry=True)
+                subjects = [(subject.get('digest') or {}).get('sha256') for subject in statement.get('subject') or ()]
+                if selected.split(':', 1)[-1] not in subjects:
+                    continue
                 vcs = (statement.get('predicate') or {}).get('runDetails', {}).get('metadata', {}).get(
                     'buildkit_metadata', {}
                 ).get('vcs') or {}
