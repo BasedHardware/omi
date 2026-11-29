@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:omi/backend/schema/bt_device/bt_device.dart' show BleAudioCodec;
 import 'package:omi/services/wals/wal.dart';
 
 /// The 7-day / 2 GB on-phone audio policy for new installs (ruling David 2026-11-29). Pure: it
@@ -14,29 +15,34 @@ class LocalAudioRetention {
   const LocalAudioRetention({
     this.days = defaultDays,
     this.capBytes = defaultCapBytes,
-    this.lowDiskFloorBytes = defaultLowDiskFloorBytes,
-    this.lowDiskTargetBytes = defaultLowDiskTargetBytes,
+    this.lowDiskEnabled = true,
   });
 
   static const defaultDays = 7;
   static const defaultCapBytes = 2 * 1024 * 1024 * 1024;
-  static const defaultLowDiskFloorBytes = 2 * 1024 * 1024 * 1024;
-  static const defaultLowDiskTargetBytes = 2560 * 1024 * 1024;
+
+  /// Below this much free space, retained audio is freed oldest first until [lowDiskTargetBytes].
+  static const lowDiskFloorBytes = 2 * 1024 * 1024 * 1024;
+  static const lowDiskTargetBytes = 2560 * 1024 * 1024;
 
   /// Confirmed audio younger than this many seconds since confirmation always stays, so an old
   /// backlog that just uploaded is not deleted on the same day.
   static const confirmationGraceSeconds = 86400;
 
-  /// PostHog payload that tunes the policy remotely: `{"days": 7, "cap_mb": 2048}`.
+  /// PostHog payload that tunes the policy remotely: `{"days": 7, "cap_mb": 2048, "low_disk": true}`.
   static const remoteFlag = 'local_audio_retention';
+
+  /// Kill switch: only an explicit `true` restores the legacy 30-day sweep for new installs.
+  static const killSwitchFlag = 'local_audio_retention_v2_off';
 
   final int days;
   final int capBytes;
-  final int lowDiskFloorBytes;
-  final int lowDiskTargetBytes;
 
-  /// Reads a remote payload, clamped to 1–30 days and 256 MB–10 GB; anything unreadable keeps the
-  /// compiled defaults.
+  /// Whether low disk frees retained audio before its time (the payload can turn this off).
+  final bool lowDiskEnabled;
+
+  /// Reads a remote payload defensively: days 1–30 and cap 256 MB–10 GB (whole numbers, ints or
+  /// integral doubles), `low_disk` a boolean. Any other value, type or shape keeps that default.
   static LocalAudioRetention fromPayload(Object? payload) {
     Object? data = payload;
     if (data is String) {
@@ -47,12 +53,35 @@ class LocalAudioRetention {
       }
     }
     if (data is! Map) return const LocalAudioRetention();
-    final days = data['days'];
-    final capMb = data['cap_mb'];
+    int? whole(Object? value) {
+      if (value is int) return value;
+      if (value is double && value.isFinite && value == value.truncateToDouble()) return value.toInt();
+      return null;
+    }
+
+    final days = whole(data['days']);
+    final capMb = whole(data['cap_mb']);
+    final lowDisk = data['low_disk'];
     return LocalAudioRetention(
-      days: days is int && days >= 1 && days <= 30 ? days : defaultDays,
-      capBytes: capMb is int && capMb >= 256 && capMb <= 10240 ? capMb * 1024 * 1024 : defaultCapBytes,
+      days: days != null && days >= 1 && days <= 30 ? days : defaultDays,
+      capBytes: capMb != null && capMb >= 256 && capMb <= 10240 ? capMb * 1024 * 1024 : defaultCapBytes,
+      lowDiskEnabled: lowDisk is bool ? lowDisk : true,
     );
+  }
+
+  /// A file's size from the index alone, without touching the disk: the recorded byte count when
+  /// the producer stored one, else the codec's rate. Opus WALs run about 4.4 KB/s with framing
+  /// (32 kbps VBR, DESIGN §2.1); PCM16 is exact.
+  static int estimatedBytes(Wal wal) {
+    if (wal.storageTotalBytes > 0) return wal.storageTotalBytes;
+    final seconds = wal.seconds > 0 ? wal.seconds : 0;
+    final perSecond = switch (wal.codec) {
+      BleAudioCodec.pcm16 => wal.sampleRate * 2 * wal.channel + 400,
+      BleAudioCodec.pcm8 => wal.sampleRate * wal.channel + 400,
+      BleAudioCodec.opusFS320 => 8400,
+      _ => 4600,
+    };
+    return seconds * perSecond;
   }
 
   /// Whether retention may ever delete [wal].
@@ -99,7 +128,7 @@ class LocalAudioRetention {
       chosen.add(wal);
       retained -= sizeOf(wal);
     }
-    if (freeBytes != null && freeBytes < lowDiskFloorBytes) {
+    if (lowDiskEnabled && freeBytes != null && freeBytes < lowDiskFloorBytes) {
       var freed = chosen.fold<int>(0, (total, wal) => total + sizeOf(wal));
       while (freeBytes + freed < lowDiskTargetBytes && index < byAge.length) {
         final wal = byAge[index++];

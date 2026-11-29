@@ -84,12 +84,16 @@ void main() {
       expect(chosen, rows.take(2), reason: '12 × 10 MB against a 100 MB cap');
     });
 
-    test('low disk frees the oldest until the target is free', () {
+    test('low disk frees the oldest until the target is free, unless the payload turns it off', () {
       final rows = [for (var i = 0; i < 5; i++) _wal(5 - i * 0.5, offset: i)];
-      const lowDisk = LocalAudioRetention(lowDiskFloorBytes: 500 * _mb, lowDiskTargetBytes: 520 * _mb);
-      final chosen = lowDisk.select(rows, nowSeconds: _now, sizeOf: size, freeBytes: 495 * _mb);
-      expect(chosen, rows.take(3));
-      expect(lowDisk.select(rows, nowSeconds: _now, sizeOf: size, freeBytes: 600 * _mb), isEmpty);
+      const lowDisk = LocalAudioRetention();
+      const floor = LocalAudioRetention.lowDiskFloorBytes;
+      final shortBy = LocalAudioRetention.lowDiskTargetBytes - (floor - 5 * _mb);
+      final chosen = lowDisk.select(rows, nowSeconds: _now, sizeOf: size, freeBytes: floor - 5 * _mb);
+      expect(chosen, rows.take((shortBy / (10 * _mb)).ceil().clamp(0, 5)));
+      expect(lowDisk.select(rows, nowSeconds: _now, sizeOf: size, freeBytes: floor + _mb), isEmpty);
+      const off = LocalAudioRetention(lowDiskEnabled: false);
+      expect(off.select(rows, nowSeconds: _now, sizeOf: size, freeBytes: 0), isEmpty);
     });
 
     test('a file being played is never chosen', () {
@@ -98,19 +102,38 @@ void main() {
     });
   });
 
-  test('remote tuning is clamped; anything unreadable keeps the defaults', () {
-    final tuned = LocalAudioRetention.fromPayload('{"days": 3, "cap_mb": 1024}');
+  test('remote tuning is clamped defensively; anything unreadable keeps the defaults', () {
+    final tuned = LocalAudioRetention.fromPayload('{"days": 3, "cap_mb": 1024.0, "low_disk": false}');
     expect(tuned.days, 3);
     expect(tuned.capBytes, 1024 * _mb);
-    for (final payload in [null, 'nope', '{"days": 0, "cap_mb": 99999}', 42]) {
+    expect(tuned.lowDiskEnabled, isFalse);
+    for (final payload in [
+      null,
+      'nope',
+      42,
+      [1, 2],
+      '{"days": 0, "cap_mb": 99999}',
+      '{"days": 2.5, "cap_mb": "512", "low_disk": "no"}',
+      {'days': double.nan, 'cap_mb': -1, 'low_disk': 0},
+    ]) {
       final value = LocalAudioRetention.fromPayload(payload);
-      expect(value.days, LocalAudioRetention.defaultDays);
-      expect(value.capBytes, LocalAudioRetention.defaultCapBytes);
+      expect(value.days, LocalAudioRetention.defaultDays, reason: '$payload');
+      expect(value.capBytes, LocalAudioRetention.defaultCapBytes, reason: '$payload');
+      expect(value.lowDiskEnabled, isTrue, reason: '$payload');
     }
+  });
+
+  test('sizes come from the index without touching the disk', () {
+    expect(LocalAudioRetention.estimatedBytes(_wal(1)), 60 * 4600);
+    final pcm = Wal(timerStart: 1, codec: BleAudioCodec.pcm16, seconds: 10, sampleRate: 16000);
+    expect(LocalAudioRetention.estimatedBytes(pcm), 10 * 32400);
+    expect(LocalAudioRetention.estimatedBytes(pcm..storageTotalBytes = 1234), 1234);
   });
 
   group('ledger sweep', () {
     late LocalWalSyncImpl sync;
+    var v2Off = false;
+    var stats = 0;
 
     setUp(() async {
       TestWidgetsFlutterBinding.ensureInitialized();
@@ -121,11 +144,18 @@ void main() {
         (MethodCall call) async => call.method == 'getApplicationDocumentsDirectory' ? Directory.systemTemp.path : null,
       );
       await WalFileManager.init();
+      v2Off = false;
+      stats = 0;
       sync = LocalWalSyncImpl(
         _Listener(),
         freeDiskBytes: () async => 50 * 1024 * _mb,
-        walFileLength: (_) async => 10 * _mb,
+        walFileLength: (_) async {
+          stats++;
+          return 10 * _mb;
+        },
         retentionPayload: () async => null,
+        retentionV2Off: () => v2Off,
+        playbackCopyPath: (filePath) async => '${Directory.systemTemp.path}/${filePath!.split('/').last}',
       );
     });
 
@@ -156,6 +186,75 @@ void main() {
       expect(await sync.enforceSyncedCopyRetentionForTesting(), 0);
       sync.releasePlayback([old.id]);
       expect(await sync.enforceSyncedCopyRetentionForTesting(), 1);
+    });
+
+    test('20k confirmed rows: one quick pass, no per-file stat while under the cap', () async {
+      SharedPreferencesUtil().localAudioRetention = SharedPreferencesUtil.localAudioRecent;
+      final rows = [for (var i = 0; i < 20000; i++) _wal(8 + i / 1000, offset: i)];
+      final recent = [for (var i = 0; i < 500; i++) _wal(1 + i / 1000, offset: 30000 + i)];
+      sync.testWals = [...rows, ...recent];
+      final clock = Stopwatch()..start();
+      final removed = await sync.enforceSyncedCopyRetentionForTesting();
+      clock.stop();
+      // ignore: avoid_print
+      print('retention pass over 20500 rows: ${clock.elapsedMilliseconds} ms');
+      expect(removed, 20000);
+      expect(sync.testWals, hasLength(500));
+      expect(stats, 0, reason: '500 recent minutes of Opus are far under the 2 GB cap');
+      expect(clock.elapsed, lessThan(const Duration(seconds: 10)), reason: '${clock.elapsedMilliseconds} ms');
+    });
+
+    test('the cap in play stats only the rows the age rule keeps', () async {
+      SharedPreferencesUtil().localAudioRetention = SharedPreferencesUtil.localAudioRecent;
+      final old = [for (var i = 0; i < 3000; i++) _wal(9 + i / 1000, offset: i)];
+      // 2 GB × 0.8 needs about 6,000 estimated Opus minutes inside the window.
+      final kept = [for (var i = 0; i < 7000; i++) _wal(0.5 + i / 2000, offset: 10000 + i)];
+      sync.testWals = [...old, ...kept];
+      await sync.enforceSyncedCopyRetentionForTesting();
+      expect(stats, 7000);
+    });
+
+    test('the kill switch restores the 30-day sweep for new installs', () async {
+      SharedPreferencesUtil().localAudioRetention = SharedPreferencesUtil.localAudioRecent;
+      v2Off = true;
+      final eightDays = _wal(8, offset: 1);
+      final fortyDays = _wal(40, offset: 2);
+      sync.testWals = [eightDays, fortyDays];
+      expect(await sync.enforceSyncedCopyRetentionForTesting(), 1);
+      expect(sync.testWals, [eightDays]);
+    });
+
+    test('playback copies age out and missing ones are pruned under every policy, Always included', () async {
+      SharedPreferencesUtil().unlimitedLocalStorageEnabled = true;
+      Wal copy(double daysAgo, String name, {bool onDisk = true}) {
+        final end = _now - (daysAgo * _day).round();
+        final wal = Wal(
+          timerStart: end - 60,
+          codec: BleAudioCodec.opus,
+          seconds: 60,
+          status: WalStatus.synced,
+          storage: WalStorage.disk,
+          device: 'omi',
+          filePath: '$walPlaybackCopyDirectory/$name',
+          playbackCopy: true,
+        );
+        final file = File('${Directory.systemTemp.path}/$name');
+        if (onDisk) {
+          file.writeAsBytesSync([1, 2, 3]);
+        } else if (file.existsSync()) {
+          file.deleteSync();
+        }
+        return wal;
+      }
+
+      final old = copy(9, 'pc_old.bin');
+      final fresh = copy(1, 'pc_fresh.bin');
+      final missing = copy(1, 'pc_missing.bin', onDisk: false);
+      final confirmed = _wal(400);
+      sync.testWals = [old, fresh, missing, confirmed];
+      expect(await sync.enforceSyncedCopyRetentionForTesting(), 2);
+      expect(sync.testWals, [fresh, confirmed], reason: 'Always keeps confirmed audio, never stale copies');
+      expect(File('${Directory.systemTemp.path}/pc_old.bin').existsSync(), isFalse);
     });
 
     test('upgraded installs keep the legacy sweep, which now never deletes a sole copy', () async {
