@@ -1513,6 +1513,13 @@ public class ProactiveAssistantsPlugin: NSObject {
     persistMonitoringSessionIfActive()
   }
 
+  /// A setting turned off during the lock (e.g. by settings sync) must not be overridden.
+  nonisolated static func shouldRestartMonitoringAfterUnlock(
+    wasMonitoringBeforeLock: Bool, isMonitoring: Bool, screenAnalysisEnabled: Bool
+  ) -> Bool {
+    wasMonitoringBeforeLock && !isMonitoring && screenAnalysisEnabled
+  }
+
   /// Handle screen unlock - resume capture
   private func handleScreenUnlock() {
     log("ProactiveAssistantsPlugin: Screen unlocked - resuming capture")
@@ -1543,7 +1550,10 @@ public class ProactiveAssistantsPlugin: NSObject {
       screenCaptureService = ScreenCaptureService()
 
       resumeCaptureAfterSystemInterruption(reason: "screen unlock")
-    } else if wasMonitoringBeforeLock && !isMonitoring {
+    } else if Self.shouldRestartMonitoringAfterUnlock(
+      wasMonitoringBeforeLock: wasMonitoringBeforeLock, isMonitoring: isMonitoring,
+      screenAnalysisEnabled: AssistantSettings.shared.screenAnalysisEnabled)
+    {
       // We stopped monitoring while locked, restart it
       log("ProactiveAssistantsPlugin: Restarting monitoring after unlock")
       startMonitoring { success, error in
