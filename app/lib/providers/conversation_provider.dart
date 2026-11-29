@@ -334,7 +334,10 @@ class ConversationProvider extends ChangeNotifier {
                     );
                   }),
         _isSignedIn = isSignedIn ?? AuthService.instance.isSignedIn,
-        _conversationCacheLoader = conversationCacheLoader ?? (() => SharedPreferencesUtil().loadCachedConversations()),
+        _conversationCacheLoader = conversationCacheLoader ?? (() {
+          final prefs = SharedPreferencesUtil();
+          return prefs.loadCachedConversations(expectedOwnerUid: prefs.uid);
+        }),
         _conversationApi = conversationApi {
     _setupMergeListener();
     _loadSettings();
@@ -1335,7 +1338,8 @@ class ConversationProvider extends ChangeNotifier {
     if (generation != _sessionGeneration ||
         fetchRevision != _conversationFetchRevision ||
         !_isSignedIn() ||
-        SharedPreferencesUtil().uid != ownerUid) {
+        SharedPreferencesUtil().uid != ownerUid ||
+        !SharedPreferencesUtil().hasCachedConversationsFor(ownerUid)) {
       return false;
     }
     // Only rows Home lists: none a confirmed delete or a merge took, none that processing owns.

@@ -1208,13 +1208,8 @@ class SharedPreferencesUtil {
   set preferredSummarizationAppId(String value) => saveString('preferredSummarizationAppId', value);
 
   List<ServerConversation> get cachedConversations {
-    if (getBool('migratedMemories')) {
-      final cachedMemories = getStringList('cachedMemories');
-      if (cachedMemories.isNotEmpty) {
-        cachedConversations = _decodeCachedList('cachedMemories', (json) => ServerConversation.fromJson(json));
-        saveBool('migratedMemories', true);
-      }
-    }
+    final ownerUid = uid;
+    if (ownerUid.isEmpty || cachedConversationsOwner != ownerUid) return [];
     return _excludeConfirmedConversationDeletes(_decodeCachedList('cachedConversations', ServerConversation.fromJson));
   }
 
@@ -1270,19 +1265,32 @@ class SharedPreferencesUtil {
   /// Restore full history off the UI isolate. A cleared/replaced account never
   /// receives an old completion; a racing cache write gets one fresh attempt.
   /// The synchronous getter remains available to compatibility-only callers.
-  Future<List<ServerConversation>> loadCachedConversations() async {
+  Future<List<ServerConversation>> loadCachedConversations({String? expectedOwnerUid}) async {
     final session = _conversationCacheReadSession;
     final ownerUid = uid;
+    bool current() {
+      final expectedOwner = expectedOwnerUid;
+      return session == _conversationCacheReadSession &&
+          uid == ownerUid &&
+          (expectedOwner == null ||
+              (expectedOwner == ownerUid &&
+                  hasCachedConversationsFor(expectedOwner)));
+    }
+    if (!current()) return [];
     for (var attempt = 0; attempt < 2; attempt++) {
       final generation = _cachedConversationsGeneration;
-      final legacy = getBool('migratedMemories') && getStringList('cachedMemories').isNotEmpty;
+      // The legacy cache has no account stamp. Only the compatibility reader may migrate it;
+      // production Home reads request an owner and must use the stamped snapshot only.
+      final legacy = expectedOwnerUid == null &&
+          getBool('migratedMemories') &&
+          getStringList('cachedMemories').isNotEmpty;
       final key = legacy ? 'cachedMemories' : 'cachedConversations';
       final encoded = List<String>.of(getStringList(key));
       var decoded = await offUiIsolate(() => decodeConversationCacheSnapshot(encoded),
           size: encoded.fold<int>(0, (size, value) => size + value.length),
           threshold: cachedConversationsBackgroundDecodeThreshold,
           debugName: 'conversation_cache_decode');
-      if (session != _conversationCacheReadSession || uid != ownerUid) return [];
+      if (!current()) return [];
       if (generation != _cachedConversationsGeneration) {
         if (legacy) return []; // Never retry an old migration over a newer cache writer.
         continue;
@@ -1295,7 +1303,7 @@ class SharedPreferencesUtil {
         // write/clear after its await too.
         final migrationGeneration = generation + 1;
         await cacheConversations(decoded.conversations);
-        if (session != _conversationCacheReadSession || uid != ownerUid) return [];
+        if (!current()) return [];
         if (_cachedConversationsGeneration != migrationGeneration) return [];
         // The old getter reads the just-written modern wire form. Preserve
         // that normalization instead of returning pre-round-trip legacy rows.
@@ -1304,12 +1312,13 @@ class SharedPreferencesUtil {
             size: normalized.fold<int>(0, (size, value) => size + value.length),
             threshold: cachedConversationsBackgroundDecodeThreshold,
             debugName: 'conversation_cache_decode');
-        if (session != _conversationCacheReadSession || uid != ownerUid) return [];
+        if (!current()) return [];
         if (_cachedConversationsGeneration != migrationGeneration) return [];
         await saveBool('migratedMemories', true);
-        if (session != _conversationCacheReadSession || uid != ownerUid) return [];
+        if (!current()) return [];
         if (_cachedConversationsGeneration != migrationGeneration) return [];
       }
+      if (!current()) return [];
       return _excludeConfirmedConversationDeletes(decoded.conversations);
     }
     // Concurrent live rows are reconciled by the provider. Never publish a
@@ -1333,8 +1342,21 @@ class SharedPreferencesUtil {
         threshold: cachedConversationsBackgroundEncodeThreshold,
         debugName: 'conversation_cache_encode');
     if (generation != _cachedConversationsGeneration || !current()) return;
-    if (!await saveStringList('cachedConversations', encoded) || !current()) return;
-    await saveString(_cachedConversationsOwnerKey, ownerUid);
+    // Remove the old account's stamp before replacing the shared rows. If the app stops after
+    // this point, the rows are unowned and cannot be painted by either account.
+    if (cachedConversationsOwner.isNotEmpty) {
+      if (!await remove(_cachedConversationsOwnerKey) ||
+          cachedConversationsOwner.isNotEmpty) {
+        return;
+      }
+    }
+    if (generation != _cachedConversationsGeneration || !current()) return;
+    if (!await saveStringList('cachedConversations', encoded) ||
+        generation != _cachedConversationsGeneration ||
+        !current()) {
+      return;
+    }
+    if (ownerUid.isNotEmpty) await saveString(_cachedConversationsOwnerKey, ownerUid);
   }
 
   /// Removes a confirmed deletion from both the current cache and any legacy
