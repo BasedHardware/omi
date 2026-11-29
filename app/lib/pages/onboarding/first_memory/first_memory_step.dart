@@ -18,9 +18,6 @@ class FirstMemoryStep extends StatelessWidget {
   /// Tests and the visual audit pass a fake; otherwise the app's capture pipeline.
   final ActivationCapture? capture;
 
-  /// Words heard before Continue appears.
-  static const minWords = TeachVoiceView.minWords;
-
   @override
   Widget build(BuildContext context) {
     return TeachVoiceView(

@@ -138,7 +138,8 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
       case RecordingState.error:
         break;
     }
-    return capture.segments.isNotEmpty || capture.photos.isNotEmpty;
+    // A conversation the server already has open counts even before its words reach the phone.
+    return capture.segments.isNotEmpty || capture.photos.isNotEmpty || capture.liveTranscriptStartedAt != null;
   }
 
   /// The reader connected an Omi: wait for it to stream rather than taking over with the phone.
@@ -350,6 +351,19 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
   /// A standalone page found a recording the reader is running.
   bool get _busy => standalone && recordingInProgress(_capture);
 
+  /// How far the server's conversation start may lead the page's own clock and still count as the
+  /// dictation (the two clocks can differ a little).
+  static const _clockSkew = Duration(seconds: 3);
+
+  /// A standalone page's current conversation began before the page did: speech from just before
+  /// the page opened whose transcript landed afterwards. First run closes such audio on purpose.
+  bool get _conversationPredatesPage {
+    if (!standalone) return false;
+    final began = _capture.liveTranscriptStartedAt;
+    final since = _listeningSince;
+    return began != null && since != null && began.isBefore(since.subtract(_clockSkew));
+  }
+
   /// Steps back from a recording that started while [start] was waiting: nothing was attached or
   /// closed yet, so only Transcribe Later is restored, and [cancel] then touches nothing.
   ActivationStart _yield() {
@@ -445,9 +459,17 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
     _conversations.addListener(watch);
     try {
       if (_phoneStarted) {
-        // If an Omi is connected but was not streaming, give it back the recording.
-        await _capture.stopStreamRecording(resumeHandedOffPendant: expectDevice);
+        await _capture.stopStreamRecording(resumeHandedOffPendant: true);
         _phoneStarted = false;
+      }
+      if (_conversationPredatesPage) {
+        // The words came into a conversation that began before the page (a meeting whose
+        // transcript was still on its way): never close it early, and never learn the reader's
+        // voice from it. The dictation stays part of that conversation.
+        Logger.debug('Voice page: the current conversation began before the page; leaving it open');
+        _voice.clear();
+        _handBack();
+        return ActivationResult(transcript: transcript);
       }
       unawaited(_enrollVoice(_voice.takeBytes(), transcript));
       // Ends the conversation now instead of after the usual silence, and adds it to Home.
@@ -502,7 +524,7 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
     if (!_phoneStarted) return;
     _phoneStarted = false;
     try {
-      await _capture.stopStreamRecording(resumeHandedOffPendant: expectDevice);
+      await _capture.stopStreamRecording(resumeHandedOffPendant: true);
     } catch (_) {}
   }
 }

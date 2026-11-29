@@ -40,8 +40,18 @@ audio becomes their voice profile.
 - Skip, back and leaving the screen cancel the recording without a conversation.
 - The standalone page never stops, pauses or absorbs a recording the reader
   already has running (it may be a meeting): any phone recording, or an Omi
-  conversation with words or photos. `recordingInProgress` is checked before
-  capture is touched, and the page shows why it did not start. Pausing and
+  conversation with words, photos or an open server conversation
+  (`liveTranscriptStartedAt`). `recordingInProgress` is checked before capture
+  is touched and again after every await in `start()`; the page shows why it
+  did not start (no Continue). At Continue, a conversation the server says
+  began before the page (its transcript landed late) is neither
+  force-processed nor used as the voice sample.
+- An Omi recording for Transcribe Later is not busy: the page turns Transcribe
+  Later off exactly as the Settings toggle does (same session, transport
+  flipped), and the native batch writer finalizes the open file on that edge
+  (`BatchAudioWriter.swift`, `OmiBatchAudioWriter.kt`), so it uploads as usual.
+- Stopping the page's phone recording always resumes an Omi that connected and
+  was parked behind it (`resumeHandedOffPendant: true`; a no-op otherwise). Pausing and
   resuming cannot work: the dictation runs through the same capture session, so
   it would land in that recording's conversation and close it.
 

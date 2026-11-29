@@ -133,11 +133,16 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
         ActivationStart.busy => _Phase.busy,
       };
     });
+    // Once per page: Allow after a microphone ask starts again, but it is the same session.
+    if (_startTracked) return;
+    _startTracked = true;
     _track(widget.events.started, {
       'result': result.name,
       'source': _capture.usesDevice ? 'device' : 'phone',
     });
   }
+
+  bool _startTracked = false;
 
   Future<void> _allowMicrophone() async {
     OmiHaptics.selection();
@@ -240,7 +245,8 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
             expand: true,
             onPressed: _allowMicrophone,
           )
-        else
+        // Another recording blocks the page: nothing to continue to, only Skip (and back).
+        else if (_phase != _Phase.busy)
           ValueListenableBuilder<String>(
             valueListenable: _capture.liveText,
             builder: (context, text, _) => OmiButton(

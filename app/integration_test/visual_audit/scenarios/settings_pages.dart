@@ -335,7 +335,7 @@ final settingsPagesScenarios = <AuditScenario>[
         ),
         scaffold: false,
       );
-      await a.shot('Says to finish the running recording first; only Skip and back');
+      await a.shot('Says to finish the running recording first; no Continue, only Skip and back');
     },
   ),
   AuditScenario(

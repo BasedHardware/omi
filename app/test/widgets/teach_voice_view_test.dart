@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -133,6 +134,28 @@ void main() {
   tearDown(AnalyticsManager.resetForTesting);
 
   group('VoiceProfilePage', () {
+    testWidgets('Started is sent once per page, even when Allow starts again after a microphone ask', (tester) async {
+      const channel = MethodChannel('flutter.baseflow.com/permissions/methods');
+      // Allow microphone: the system grants it (7 is the microphone, 1 granted).
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        (call) async => call.method == 'requestPermissions' ? {7: 1} : 1,
+      );
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+      final capture = _AskFirstCapture();
+      await tester.pumpWidget(
+        _app(VoiceProfilePage(entry: VoiceProfileEntry.settings, deviceConnected: false, capture: capture)),
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('first_memory_allow_microphone')));
+      await tester.pumpAndSettle();
+      expect(capture.starts, 2, reason: 'Allow starts the capture again');
+      await AnalyticsManager.flushPending(force: true);
+      final started = events.tracked.where((e) => e.$1 == 'Voice Profile Capture Started').toList();
+      expect(started, hasLength(1));
+      expect(started.single.$2, containsPair('result', 'needsMicrophone'));
+    });
+
     testWidgets('Continue waits for words, hands the talk over, returns and says where the notes go', (tester) async {
       final capture = _Capture();
       await _open(tester, capture);
@@ -221,4 +244,12 @@ void main() {
       expect(find.text('Learning your voice'), findsNothing);
     });
   });
+}
+
+/// Asks for the microphone on the first start, listens on the next.
+class _AskFirstCapture extends _Capture {
+  int starts = 0;
+
+  @override
+  Future<ActivationStart> start() async => ++starts == 1 ? ActivationStart.needsMicrophone : ActivationStart.listening;
 }

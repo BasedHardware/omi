@@ -1,9 +1,11 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/onboarding/variants/yinka/activation/activation_capture.dart';
@@ -11,11 +13,14 @@ import 'package:omi/pages/voice_profile/voice_profile_page.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/home_provider.dart';
+import 'package:omi/services/capture/capture_coordinator.dart';
 import 'package:omi/services/capture/capture_seams.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/enums.dart';
+
+import '../services/capture/capture_coordinator_test.dart' show environment;
 
 // Opening the voice profile page from Home or Settings never stops, pauses or absorbs a recording
 // the reader already has running (it may be a meeting): the page does not start and says why.
@@ -41,6 +46,8 @@ class _Capture extends CaptureProvider {
     this.phonePaused = false,
     this.phoneBatch = false,
     this.handedOff = false,
+    this.pendantBatch = false,
+    this.conversationStartedAt,
     bool heard = false,
   }) : super(
           walService: _WalService(),
@@ -83,8 +90,15 @@ class _Capture extends CaptureProvider {
   String? source;
   final bool phonePaused;
   final bool phoneBatch;
-  final bool handedOff;
+  bool handedOff;
+  final bool pendantBatch;
+
+  /// When the server's in-progress conversation began, or null when it has none.
+  DateTime? conversationStartedAt;
   final List<String> calls = [];
+
+  /// The last `resumeHandedOffPendant` a phone stop asked for.
+  bool? resumedHandedOff;
 
   @override
   String? get liveCaptureSource => source;
@@ -94,6 +108,10 @@ class _Capture extends CaptureProvider {
   bool get isPhoneMicBatchRecording => phoneBatch;
   @override
   bool get pendantPausedForPhone => handedOff;
+  @override
+  bool get isPendantBatchRecording => pendantBatch;
+  @override
+  DateTime? get liveTranscriptStartedAt => conversationStartedAt;
 
   @override
   Future<void> suspendBatchModeForOnboarding() async {
@@ -109,6 +127,7 @@ class _Capture extends CaptureProvider {
   @override
   Future<bool> stopStreamRecording({String reason = 'user_stopped', bool resumeHandedOffPendant = true}) async {
     calls.add('stopStreamRecording');
+    resumedHandedOff = resumeHandedOffPendant;
     return true;
   }
 
@@ -238,6 +257,112 @@ void main() {
     });
   });
 
+  group('a conversation that began before the page (its transcript still on the way)', () {
+    test('one the server already has open is busy, even with no words on the phone yet', () async {
+      final capture = _Capture(
+        state: RecordingState.deviceRecord,
+        source: 'omi',
+        conversationStartedAt: DateTime.now().subtract(const Duration(seconds: 4)),
+      );
+      expect(await _openAndLeave(capture, expectDevice: true), ActivationStart.busy);
+      _expectUntouched(capture);
+    });
+
+    test('one that only shows up after the page opened is not force-processed or learned from', () async {
+      final capture = _Capture(state: RecordingState.deviceRecord, source: 'omi');
+      final page = _page(capture, expectDevice: true);
+      expect(await page.start(), ActivationStart.listening);
+      // The meeting's first words land now; the server says it began before the page.
+      capture.conversationStartedAt = DateTime.now().subtract(const Duration(seconds: 10));
+      capture.hear();
+      await page.finish(timeout: const Duration(milliseconds: 10));
+      expect(capture.calls, ['suspendBatch', 'restoreBatch'], reason: 'the meeting is left open');
+      expect(capture.calls, isNot(contains('forceProcessing')));
+    });
+
+    test("the dictation's own conversation is closed into a conversation as usual", () async {
+      final capture = _Capture(state: RecordingState.deviceRecord, source: 'omi');
+      final page = _page(capture, expectDevice: true);
+      expect(await page.start(), ActivationStart.listening);
+      capture.conversationStartedAt = DateTime.now();
+      capture.hear();
+      await page.finish(timeout: const Duration(milliseconds: 10));
+      expect(capture.calls, ['suspendBatch', 'forceProcessing', 'restoreBatch']);
+    });
+  });
+
+  group('an Omi recording for Transcribe Later', () {
+    test("is not busy: the page takes the Settings toggle's path and closes nothing", () async {
+      final capture = _Capture(state: RecordingState.deviceRecord, source: 'omi', pendantBatch: true);
+      expect(PipelineActivationCapture.recordingInProgress(capture), isFalse);
+      final page = _page(capture, expectDevice: true);
+      expect(await page.start(), ActivationStart.listening);
+      expect(capture.calls, ['suspendBatch'], reason: 'no stop, no force-process of the Transcribe Later audio');
+      await page.cancel();
+      expect(capture.calls, ['suspendBatch', 'restoreBatch'], reason: 'Transcribe Later comes back');
+    });
+
+    test("the page's suspend leaves the pendant session exactly as the Settings toggle does", () {
+      var state = _pendantRecording(batch: true);
+      expect(state.phase, CapturePhase.pendantBatchLive);
+      final page =
+          transitionCapture(state, const OnboardingBatchChanged(suspended: true), environment(state, batch: true));
+      final settings =
+          transitionCapture(state, const BatchModeSetRequested(enabled: false), environment(state, batch: true));
+      expect(page.state.phase, CapturePhase.pendantLive);
+      expect(page.state.phase, settings.state.phase);
+      expect(page.state.active!.sessionKey, settings.state.active!.sessionKey);
+      expect(page.state.active!.recordingId, settings.state.active!.recordingId);
+      expect(page.state.active!.mode, settings.state.active!.mode);
+    });
+  });
+
+  group('an Omi that reconnects while the page records through the phone', () {
+    setUp(() {
+      // The phone microphone is allowed.
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('flutter.baseflow.com/permissions/methods'),
+        (call) async => call.method == 'checkPermissionStatus' ? 1 : null,
+      );
+    });
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('flutter.baseflow.com/permissions/methods'),
+        null,
+      );
+    });
+
+    test('Skip hands the Omi its recording back', () async {
+      final capture = _Capture();
+      final page = _page(capture);
+      expect(await page.start(), ActivationStart.listening);
+      expect(capture.calls, ['suspendBatch', 'streamRecording']);
+      capture.handedOff = true; // the Omi connected and was parked behind the phone
+      await page.cancel();
+      expect(capture.calls, contains('stopStreamRecording'));
+      expect(capture.resumedHandedOff, isTrue);
+    });
+
+    test('resuming is a no-op without a parked Omi, and frees a parked one', () {
+      final phone = _phoneRecording();
+      CaptureCoordinatorState stop(CaptureCoordinatorState s, {required bool resume}) => transitionCapture(
+            s,
+            PhoneStopRequested(reason: 'user_stopped', userStop: true, resumeSuspendedPendant: resume),
+            environment(s),
+          ).state;
+      // No Omi parked: asking to resume changes nothing.
+      expect(stop(phone, resume: true).encode(), stop(phone, resume: false).encode());
+      // An Omi parked behind the phone: without resume it stays parked; with resume it records again.
+      final parked = transitionCapture(phone, DeviceStartRequested(device: _omi), environment(phone)).state;
+      expect(parked.pendantSuspension?.reason, SuspendReason.phone);
+      expect(stop(parked, resume: false).awaitingPhoneResume, isTrue);
+      final resumed = stop(parked, resume: true);
+      expect(resumed.awaitingPhoneResume, isFalse);
+      expect(resumed.pendantSuspension, isNull);
+      expect(resumed.phase, CapturePhase.pendantLive);
+    });
+  });
+
   group('when nothing is being recorded', () {
     test('an Omi streaming silence: the page listens through it without closing anything', () async {
       final capture = _Capture(state: RecordingState.deviceRecord, source: 'omi');
@@ -279,10 +404,23 @@ void main() {
     // No "just talk" instructions next to a notice that says not to.
     expect(find.textContaining('Just talk'), findsNothing);
     expect(find.textContaining('For example'), findsNothing);
-    final continueButton = tester.widget<OmiButton>(find.byKey(const Key('first_memory_continue')));
-    expect(continueButton.onPressed, isNull);
+    expect(find.byKey(const Key('first_memory_continue')), findsNothing, reason: 'nothing to continue to');
     expect(find.byKey(const Key('first_memory_skip')), findsOneWidget);
   });
+}
+
+final _omi = BtDevice(id: 'omi-1', name: 'Omi', type: DeviceType.omi, rssi: -40);
+
+/// An Omi recording (live, or for Transcribe Later), through the coordinator's own reducer.
+CaptureCoordinatorState _pendantRecording({required bool batch}) {
+  final idle = CaptureCoordinatorState.idle();
+  return transitionCapture(idle, DeviceStartRequested(device: _omi), environment(idle, batch: batch)).state;
+}
+
+/// A phone recording, through the coordinator's own reducer.
+CaptureCoordinatorState _phoneRecording() {
+  final idle = CaptureCoordinatorState.idle();
+  return transitionCapture(idle, const PhoneStartRequested(), environment(idle)).state;
 }
 
 class _BusyCapture implements ActivationCapture {
