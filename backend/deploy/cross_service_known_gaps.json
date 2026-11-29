@@ -312,6 +312,242 @@
     {
       "key": "kill-switch-reader|prod|gke/pusher/EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED",
       "why": "Episodes engine retired (SCA-5535): PR3 disconnected every caller, so only the unreachable engine reads this switch. Episodes PR4 deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|dev|cloud_run/backend-integration/EPISODE_COMPOSER_CONTEXT_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|dev|cloud_run/backend-integration/EPISODE_COMPOSER_DETAIL_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|dev|cloud_run/backend-integration/EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|dev|cloud_run/backend-integration/EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|dev|cloud_run/backend-sync-backfill/EPISODE_COMPOSER_CONTEXT_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|dev|cloud_run/backend-sync-backfill/EPISODE_COMPOSER_DETAIL_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|dev|cloud_run/backend-sync-backfill/EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|dev|cloud_run/backend-sync-backfill/EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|dev|cloud_run/backend-sync/EPISODE_COMPOSER_CONTEXT_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|dev|cloud_run/backend-sync/EPISODE_COMPOSER_DETAIL_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|dev|cloud_run/backend-sync/EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|dev|cloud_run/backend-sync/EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|dev|cloud_run/backend/EPISODE_COMPOSER_CONTEXT_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|dev|cloud_run/backend/EPISODE_COMPOSER_DETAIL_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|dev|cloud_run/backend/EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|dev|cloud_run/backend/EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|dev|gke/backend-listen/EPISODE_COMPOSER_CONTEXT_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|dev|gke/backend-listen/EPISODE_COMPOSER_DETAIL_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|dev|gke/backend-listen/EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|dev|gke/backend-listen/EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|dev|gke/pusher/EPISODE_COMPOSER_CONTEXT_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|dev|gke/pusher/EPISODE_COMPOSER_DETAIL_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|dev|gke/pusher/EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|dev|gke/pusher/EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|cloud_run/backend-integration/EPISODES_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|cloud_run/backend-integration/EPISODE_COMPOSER_CONTEXT_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|cloud_run/backend-integration/EPISODE_COMPOSER_DETAIL_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|cloud_run/backend-integration/EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|cloud_run/backend-integration/EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|cloud_run/backend-projection-pump/EPISODES_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|cloud_run/backend-projection-pump/EPISODE_COMPOSER_CONTEXT_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|cloud_run/backend-projection-pump/EPISODE_COMPOSER_DETAIL_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|cloud_run/backend-projection-pump/EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|cloud_run/backend-projection-pump/EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|cloud_run/backend-sync-backfill/EPISODES_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|cloud_run/backend-sync-backfill/EPISODE_COMPOSER_CONTEXT_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|cloud_run/backend-sync-backfill/EPISODE_COMPOSER_DETAIL_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|cloud_run/backend-sync-backfill/EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|cloud_run/backend-sync-backfill/EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|cloud_run/backend-sync/EPISODES_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|cloud_run/backend-sync/EPISODE_COMPOSER_CONTEXT_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|cloud_run/backend-sync/EPISODE_COMPOSER_DETAIL_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|cloud_run/backend-sync/EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|cloud_run/backend-sync/EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|cloud_run/backend/EPISODES_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|cloud_run/backend/EPISODE_COMPOSER_CONTEXT_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|cloud_run/backend/EPISODE_COMPOSER_DETAIL_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|cloud_run/backend/EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|cloud_run/backend/EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|gke/backend-listen/EPISODES_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|gke/backend-listen/EPISODE_COMPOSER_CONTEXT_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|gke/backend-listen/EPISODE_COMPOSER_DETAIL_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|gke/backend-listen/EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|gke/backend-listen/EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|gke/pusher/EPISODES_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|gke/pusher/EPISODE_COMPOSER_CONTEXT_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|gke/pusher/EPISODE_COMPOSER_DETAIL_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|gke/pusher/EPISODE_COMPOSE_TRANSCRIPT_READY_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
+    },
+    {
+      "key": "kill-switch-reader|prod|gke/pusher/EPISODE_COMPOSE_TRANSCRIPT_WAIT_ENABLED",
+      "why": "Episodes engine retired (SCA-5535): PR4a deleted the Home episode readers, so only the unreachable engine reads this switch. Episodes PR4b deletes the engine and retires the flag; delete this entry then."
     }
   ]
 }

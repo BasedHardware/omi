@@ -691,9 +691,8 @@ fanout receipt. At the archive-close barrier, eligible batch captures attach to
 their episode by committed audio bounds before finalization is queued. This uses
 the shared fenced recorded-time transaction, without a client-seen or paid-call
 gate. Existing `EPISODES_ENABLED`/cohort admission and
-`EPISODE_RECORDED_TIME_ENABLED` switches gate attachment. The scoped ship-on
-`EPISODE_BATCH_CLOSE_ATTACH_ENABLED` switch (default true; false/off/0/no disables)
-restores attach-after-transcription while preserving every other episode path.
+`EPISODE_RECORDED_TIME_ENABLED` switches gate attachment. (Batch-close attachment and
+`EPISODE_BATCH_CLOSE_ATTACH_ENABLED` were deleted with Episodes, SCA-5535.)
 Membership atomically stamps `episode_transcription_pending_at` and
 `episode_transcription_deadline_at` (entry plus the batch timeliness 2h SLA;
 normal target 30m), once only. Home projects untranscribed members as
@@ -3259,8 +3258,8 @@ David locked deterministic selection with C7/no effort override and C6/xhigh at
 1500 speech words and two admitted source kinds. One bounded repair addresses
 vacuity/provenance/presentation; residual violations retain the best usable note.
 Detail reads filter stale claim spans; list/search omit the metadata. Memory and
-app prompts retain their existing gates. See `utils/conversations/EPISODE_EVIDENCE.md`
-and `utils/conversations/EPISODE_ROLLOUT.md` for mapping, acceptance and ramp.
+app prompts retain their existing gates. The episode evidence writer and its rollout docs were deleted
+with Episodes (SCA-5535).
 Extended writer budgets apply only in existing leased finalizers; synchronous
 requests keep their prior bound. C6 is clamped115s by the shared gateway, with
 one C7 fallback. No outer lifecycle, lease or request deadline changes; see
@@ -3476,23 +3475,11 @@ when no transcript segments were supplied.
 
 ### Home processing ownership (default on)
 
-`HOME_LIVE_OWNER_CACHE_ENABLED` defaults true (the same per-call true/false
-pattern as the ownership flags). The acknowledged, unfiltered conversation-list
-path memoizes live owner metadata by UID in Redis for at most 30 seconds from
-before its Firestore read. Positive and negative hits never refresh the expiry;
-a payload deadline also bounds delayed writes. Only IDs, live status and ownership
-timestamps enter this cache. Exact episode/member client acknowledgements still
-gate every omitted recording: stale live metadata can retain an acknowledged
-omission for at most 30 seconds, and cannot hide an unacknowledged recording.
-Redis errors or invalid entries fall back to Firestore; Firestore errors keep rows
-visible. Set `HOME_LIVE_OWNER_CACHE_ENABLED=false` to bypass all cache reads and
-writes and restore the original owner read on each eligible poll. Pending-work,
-detail escalation and writer leases do not consume this cache.
+The live-owner cache and `HOME_LIVE_OWNER_CACHE_ENABLED` were retired with Episodes (SCA-5535).
 
-`HOME_PROCESSING_OWNERSHIP_ENABLED` and `HOME_LIVE_MEMBER_NOTES_DEFERRED_ENABLED`
-both default true, including notes for closed members of a still-live episode.
-Set either to false as an independent kill switch. `HOME_PROCESSING_OWNERSHIP_UIDS`
-optionally restricts either switch to named accounts; empty admits all eligible accounts. Live Home/pending suppression requires an admitted `X-Omi-App-Channel` and
+`HOME_PROCESSING_OWNERSHIP_ENABLED` defaults true; set it to false as a kill switch.
+`HOME_LIVE_MEMBER_NOTES_DEFERRED_ENABLED` was retired with Episodes (SCA-5535).
+`HOME_PROCESSING_OWNERSHIP_UIDS` optionally restricts the switch to named accounts; empty admits all eligible accounts. Live Home/pending suppression requires an admitted `X-Omi-App-Channel` and
 `X-Omi-Home-Ownership: 1`. Live conversation-list suppression additionally requires
 the current episode ID in valid client-held `X-Omi-Home-Episode-Ids` pairs. Missing
 or mismatched echoes (including snapshot-fetch failure) keep recordings visible.

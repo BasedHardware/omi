@@ -37,7 +37,6 @@ from utils.conversations.factory import deserialize_conversation
 from utils.conversations.call_metadata import apply_call_metadata
 from utils.conversations.duplicate_capture import link_duplicate_captures
 from utils.conversations.location import async_resolve_geolocation
-from utils.conversations.episode_runtime import process_with_episode_budget
 from utils.conversations.processing_trigger import is_recovery_trigger
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.recovery import recovery_minimum_terminal_enabled
@@ -405,7 +404,6 @@ async def finalize_persisted_conversation(
             ):
                 conversation = await run_blocking(
                     lifecycle_executor(uid),
-                    process_with_episode_budget,
                     process_conversation,
                     uid,
                     resolved_language,

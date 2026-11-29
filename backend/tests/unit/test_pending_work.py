@@ -817,37 +817,11 @@ def test_pending_sync_dedupes_only_fully_listed_recordings(monkeypatch, enabled)
     redis.zrem.assert_not_called()
 
 
-@pytest.mark.parametrize('attached', [False, True])
-def test_live_owner_hides_recordings_and_observes_attach_gap(caplog, attached):
-    caplog.set_level('INFO')
-    from utils.episodes import home_processing, metrics
-
-    owner = {
-        'id': 'e',
-        'status': 'live',
-        'started_at': NOW,
-        'last_activity_at': NOW + timedelta(minutes=10),
-        'conversation_ids': ['c1'] if attached else [],
-    }
-    row = {'id': 'c1', 'recorded_start': NOW + timedelta(minutes=1), 'recorded_end': NOW + timedelta(minutes=2)}
-    before = metrics.EPISODE_HOME_ATTACH_GAP_TOTAL._value.get()
-    assert home_processing.owns_recording(owner, row)
-    assert metrics.EPISODE_HOME_ATTACH_GAP_TOTAL._value.get() - before == (0 if attached else 1)
-    assert ('event=episode_attach_gap' in caplog.text) is not attached
-    if not attached:
-        assert not home_processing.owns_recording(owner, dict(row, episode_id='closed-owner'))
-    assert not home_processing.owns_recording(None, row)
-    assert not home_processing.owns_recording(owner, dict(row, id='outside', recorded_start=NOW - timedelta(days=1)))
-
-
-@pytest.mark.parametrize('flag', ['HOME_PROCESSING_OWNERSHIP_ENABLED', 'HOME_LIVE_MEMBER_NOTES_DEFERRED_ENABLED'])
+@pytest.mark.parametrize('flag', ['HOME_PROCESSING_OWNERSHIP_ENABLED'])
 def test_home_kill_switches_are_independent_and_keep_optional_cohort(monkeypatch, flag):
-    from config.home_processing import ownership_enabled, live_member_notes_enabled
+    from config.home_processing import ownership_enabled
 
-    readers = {
-        'HOME_PROCESSING_OWNERSHIP_ENABLED': ownership_enabled,
-        'HOME_LIVE_MEMBER_NOTES_DEFERRED_ENABLED': live_member_notes_enabled,
-    }
+    readers = {'HOME_PROCESSING_OWNERSHIP_ENABLED': ownership_enabled}
     for key in readers:
         monkeypatch.delenv(key, raising=False)
     monkeypatch.delenv('HOME_PROCESSING_OWNERSHIP_UIDS', raising=False)
