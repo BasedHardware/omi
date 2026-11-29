@@ -73,7 +73,11 @@ QUALIFICATION_WORKFLOW = "gcp_backend_pusher_auto_deploy.yml"
 # a push to main; the protected promotion workflow is dispatched. Only the
 # protected runs must be first attempts (the job refuses reruns itself); the
 # qualifier keeps the same rule as verify_pusher_promotion_evidence.py.
-WORKFLOW_EVENTS = {PROMOTION_WORKFLOW: "workflow_dispatch", QUALIFICATION_WORKFLOW: "push"}
+# SCA-5204: the qualifier may also be dispatched from main to qualify an already-published
+# backend-pusher role-image digest. A dispatched run's head is the dispatching main revision,
+# so its source is bound by ancestry (workflow_run_metadata) and by the image's own provenance.
+WORKFLOW_EVENTS = {PROMOTION_WORKFLOW: ("workflow_dispatch",), QUALIFICATION_WORKFLOW: ("push", "workflow_dispatch")}
+SOURCE_BY_ANCESTRY = frozenset({(QUALIFICATION_WORKFLOW, "workflow_dispatch")})
 FIRST_ATTEMPT_ONLY = frozenset({PROMOTION_WORKFLOW})
 # A referenced preview or canary run is accepted only from a main revision whose
 # evidence producers and verifiers are byte-identical to this run's revision.
@@ -416,19 +420,27 @@ def workflow_run_metadata(run_id, workflow_file, *, expected_sha=None, require_s
     )
     metadata = json.loads(run(["gh", "api", f"{repo}/actions/runs/{run_id}"], "evidence_run_unavailable"))
     attempt = metadata["run_attempt"]
+    by_ancestry = (workflow_file, metadata["event"]) in SOURCE_BY_ANCESTRY
     require(
         metadata["id"] == run_id
         and metadata["workflow_id"] == workflow_id
         and metadata["path"] == f".github/workflows/{workflow_file}"
-        and metadata["event"] == WORKFLOW_EVENTS[workflow_file]
+        and metadata["event"] in WORKFLOW_EVENTS[workflow_file]
         and metadata["head_branch"] == "main"
         and SHA.fullmatch(metadata["head_sha"] or "")
-        and (expected_sha is None or metadata["head_sha"] == expected_sha)
+        and (expected_sha is None or by_ancestry or metadata["head_sha"] == expected_sha)
         and type(attempt) is int
         and (attempt == 1 if workflow_file in FIRST_ATTEMPT_ONLY else attempt >= 1)
         and metadata["head_repository"]["full_name"] == REPO,
         "evidence_run_unqualified",
     )
+    if by_ancestry:
+        # The dispatching revision is not the source, so a source must be named and must be on it.
+        require(SHA.fullmatch(expected_sha or ""), "evidence_run_unqualified")
+        run(
+            ["git", "-C", str(ROOT), "merge-base", "--is-ancestor", expected_sha, metadata["head_sha"]],
+            "evidence_run_source_not_on_dispatching_revision",
+        )
     if require_success:
         require(metadata["status"] == "completed" and metadata["conclusion"] == "success", "evidence_run_not_successful")
     return metadata
@@ -509,6 +521,8 @@ def check_qualification(packet, workflow_sha):
     metadata = workflow_run_metadata(
         packet["qualification_run_id"], QUALIFICATION_WORKFLOW, expected_sha=packet["source_sha"]
     )
+    # The revision that ran the qualification: the pushed commit, or for an exact-digest
+    # dispatch (SCA-5204) the main revision that dispatched it.
     run(
         ["git", "-C", str(ROOT), "diff", "--quiet", metadata["head_sha"], workflow_sha, "--", *INVERSE_HELPER_PATHS],
         "qualification_predates_inverse_helper",

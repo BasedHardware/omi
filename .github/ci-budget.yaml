@@ -1609,13 +1609,13 @@
       "budget_p50_minutes": 8,
       "display_name": "deploy",
       "expected_runs_class": "non-pr-or-unsampled",
-      "expected_runs_per_day": 0.05,
+      "expected_runs_per_day": 0.1,
       "if": null,
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder. 2026-10-21 plan B B2: pusher/Dockerfile now copies backend/omi_logging.py, so that file joins the qualification trigger closure; main-push only, the one-minute bump records the trigger change. 2026-10-22 plan B B3: a qualification may name the backend-pusher role image, so backend/Dockerfile.roles joins the trigger closure; expected runs stay main-push-driven with no PR runs, and the one-minute bump records the trigger change. SCA-4763: the canary inverse helper (.github/scripts/pusher_canary_inverse.py) and its import (.github/scripts/pusher_image_rehearsal.py) join the trigger closure because source admission binds them; both change rarely, main-push only with no PR runs, and the one-minute bump records the trigger change. Later SCA-4763 fix: the protected verifier (.github/scripts/pusher_image_only.py) and the live-template derivation (backend/scripts/pusher_canary_from_live.py) join the same closure for the same reason; expected runs move from 0 to 0.05/day to record the widened trigger, still main-push only",
+      "rationale": "Unobserved in one-day PR sample; conservative 5-minute placeholder. 2026-10-21 plan B B2: pusher/Dockerfile now copies backend/omi_logging.py, so that file joins the qualification trigger closure; main-push only, the one-minute bump records the trigger change. 2026-10-22 plan B B3: a qualification may name the backend-pusher role image, so backend/Dockerfile.roles joins the trigger closure; expected runs stay main-push-driven with no PR runs, and the one-minute bump records the trigger change. SCA-4763: the canary inverse helper (.github/scripts/pusher_canary_inverse.py) and its import (.github/scripts/pusher_image_rehearsal.py) join the trigger closure because source admission binds them; both change rarely, main-push only with no PR runs, and the one-minute bump records the trigger change. Later SCA-4763 fix: the protected verifier (.github/scripts/pusher_image_only.py) and the live-template derivation (backend/scripts/pusher_canary_from_live.py) join the same closure for the same reason; expected runs move from 0 to 0.05/day to record the widened trigger, still main-push only SCA-5204 (2026-11-29): adds workflow_dispatch from main for an exact-digest qualification of an already-published backend-pusher role image; it builds nothing and runs the same development deploy, probe and qualification steps. Budgeted at one dispatch every 20 days on top of the push forecast (0.05 to 0.1 runs/day); the dispatch is not a PR event, so the PR caps are unchanged.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -5553,7 +5553,7 @@
     "gcp_backend_pusher_auto_deploy.yml": {
       "name": "Auto Deploy Backend Pusher to GKE (Development)",
       "owner": "CI maintainers",
-      "rationale": "Initial workflow inventory. 2026-10-21 plan B B2: backend/omi_logging.py added to the pusher source-closure paths. 2026-10-22 plan B B3: backend/Dockerfile.roles added \u2014 a qualification may name the backend-pusher role image, so its image definition joins the bake trigger closure. SCA-4763: the canary inverse helper and pusher_image_rehearsal.py added, so a change to the code that produces the canary inverse receipt requires a fresh qualification; later SCA-4763 fix: pusher_image_only.py and pusher_canary_from_live.py join the closure because source admission compares them, so a verifier change must re-qualify main",
+      "rationale": "Initial workflow inventory. 2026-10-21 plan B B2: backend/omi_logging.py added to the pusher source-closure paths. 2026-10-22 plan B B3: backend/Dockerfile.roles added \u2014 a qualification may name the backend-pusher role image, so its image definition joins the bake trigger closure. SCA-4763: the canary inverse helper and pusher_image_rehearsal.py added, so a change to the code that produces the canary inverse receipt requires a fresh qualification; later SCA-4763 fix: pusher_image_only.py and pusher_canary_from_live.py join the closure because source admission compares them, so a verifier change must re-qualify main SCA-5204 (2026-11-29): adds workflow_dispatch from main for an exact-digest qualification of an already-published backend-pusher role image; it builds nothing and runs the same development deploy, probe and qualification steps. It is not a pull-request event and is dispatched by hand for a specific release candidate.",
       "triggers": {
         "push": {
           "branches": [
@@ -5594,6 +5594,20 @@
             ".github/workflows/gcp_backend_pusher_auto_deploy.yml",
             ".github/workflows/gcp_backend_pusher.yml"
           ]
+        },
+        "workflow_dispatch": {
+          "inputs": {
+            "pusher_role_image_digest": {
+              "description": "backend-pusher role-image digest sha256:<64 hex> from a build-only run of source_sha",
+              "required": "true",
+              "type": "string"
+            },
+            "source_sha": {
+              "description": "Full 40-hex commit on main that the backend-pusher role image was built from",
+              "required": "true",
+              "type": "string"
+            }
+          }
         }
       }
     },

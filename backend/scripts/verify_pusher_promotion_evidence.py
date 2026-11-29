@@ -491,6 +491,41 @@ def _validate_final_deployment(
     return errors
 
 
+# The automatic development qualifier runs on a main push. SCA-5204 adds one more producer event: a
+# workflow_dispatch of the same workflow from main that qualifies an already-published role-image digest.
+QUALIFICATION_EVENTS = ("push", "workflow_dispatch")
+ROLE_IMAGE_NAME = "backend-pusher"
+
+
+def _dispatched_source_errors(source_sha: Any, run_head_sha: Any, checkout_repository: Path) -> list[str]:
+    """A dispatched qualification's source must be a commit on the main revision that ran it.
+
+    Anything that cannot be proved is an error: a malformed SHA, a commit this checkout does not have, or a git
+    failure all refuse the qualification.
+    """
+    if not isinstance(source_sha, str) or not SHA_RE.fullmatch(source_sha):
+        return ["dispatched qualification must name a full lowercase source SHA"]
+    if not isinstance(run_head_sha, str) or not SHA_RE.fullmatch(run_head_sha):
+        return ["dispatched qualification run has no full lowercase head SHA"]
+    try:
+        ancestry = subprocess.run(
+            ["git", "-C", str(checkout_repository), "merge-base", "--is-ancestor", source_sha, run_head_sha],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError as exc:
+        return [f"could not check the dispatched qualification source ancestry: {exc}"]
+    if ancestry.returncode == 1:
+        return [
+            f"dispatched qualification source {source_sha} is not an ancestor of the main revision "
+            f"{run_head_sha} that ran it"
+        ]
+    if ancestry.returncode != 0:
+        return [f"could not check the dispatched qualification source ancestry (git exit {ancestry.returncode})"]
+    return []
+
+
 def _verify_qualified_source_closure(
     qualified_sha: str,
     checked_out_sha: str,
@@ -640,11 +675,20 @@ def validate(
         errors.append("selected workflow API result does not match the requested run id")
     if run.get("workflow_id") != expected_workflow_id:
         errors.append("selected workflow run is not the automatic dev Pusher workflow")
-    if run.get("event") != "push" or run.get("head_branch") != "main":
-        errors.append("selected workflow run must be a main push qualification")
+    event = run.get("event")
+    if run.get("head_branch") != "main" or event not in QUALIFICATION_EVENTS:
+        errors.append("selected workflow run must be a main push qualification or an exact-digest dispatch from main")
     if run.get("status") != "completed" or run.get("conclusion") != "success":
         errors.append("selected workflow run did not complete successfully")
-    if isinstance(source_sha, str) and run.get("head_sha") != source_sha:
+    if event == "workflow_dispatch":
+        # SCA-5204: an exact-digest dispatch runs main's workflow against an earlier main commit, so the run's
+        # head is the dispatching revision, not the qualified source. It may qualify only the backend-pusher
+        # role image, whose label the run itself matched to the source, and only a source that is on the
+        # revision that ran it. A main push keeps the exact head match below.
+        if not isinstance(qualified_repository, str) or not qualified_repository.endswith("/" + ROLE_IMAGE_NAME):
+            errors.append("a dispatched qualification may qualify only the backend-pusher role image")
+        errors.extend(_dispatched_source_errors(source_sha, run.get("head_sha"), checkout_repository))
+    elif isinstance(source_sha, str) and run.get("head_sha") != source_sha:
         errors.append("qualification evidence source SHA does not match the successful workflow run")
     receipt_sha256 = canonical_sha256(deployment_receipt)
     if evidence.get("deployment_receipt_sha256") != receipt_sha256:

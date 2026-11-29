@@ -40,6 +40,22 @@ on:
       - 'backend/scripts/pusher_canary_from_live.py'
       - '.github/workflows/gcp_backend_pusher_auto_deploy.yml'
       - '.github/workflows/gcp_backend_pusher.yml'
+  # Exact-digest qualification (SCA-5204). A main push qualifies the image it builds from that push. A
+  # production roll of a backend-pusher role image needs the same development qualification for a digest that a
+  # gcp_backend.yml build-only run already published, and no push can produce it. A dispatch from main names
+  # that digest and the main commit it was built from; nothing is built, the digest is admitted only when its
+  # image is labelled with that commit and role, and the same deploy, receipt, probe and qualification steps run.
+  # Development only: this workflow has no production path.
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: 'Full 40-hex commit on main that the backend-pusher role image was built from'
+        required: true
+        type: string
+      pusher_role_image_digest:
+        description: 'backend-pusher role-image digest sha256:<64 hex> from a build-only run of source_sha'
+        required: true
+        type: string
 
 # Share the development pusher lock with manual deployments.
 concurrency:
@@ -67,8 +83,57 @@ jobs:
       - name: Delete huge unnecessary tools folder
         run: rm -rf /opt/hostedtoolcache
 
+      # The qualified source: the pushed commit, or the commit an exact-digest dispatch names.
+      - name: Admit the qualification source
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          SOURCE_SHA_INPUT: ${{ inputs.source_sha }}
+          ROLE_IMAGE_DIGEST_INPUT: ${{ inputs.pusher_role_image_digest }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == push ]]; then
+            echo "QUALIFICATION_SOURCE_SHA=$GITHUB_SHA" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          if [[ "$EVENT_NAME" != workflow_dispatch || "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "Exact-digest qualification must be dispatched from refs/heads/main (got $EVENT_NAME on $GITHUB_REF)." >&2
+            exit 1
+          fi
+          if [[ "${{ vars.ENV }}" != dev || "${{ vars.GCP_PROJECT_ID }}" != based-hardware-dev ]]; then
+            echo "Exact-digest qualification runs only against the development environment." >&2
+            exit 1
+          fi
+          if [[ ! "$SOURCE_SHA_INPUT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "source_sha must be a full 40-character lowercase commit SHA." >&2
+            exit 1
+          fi
+          if [[ ! "$ROLE_IMAGE_DIGEST_INPUT" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "pusher_role_image_digest must be sha256:<64 lowercase hex>." >&2
+            exit 1
+          fi
+          echo "QUALIFICATION_SOURCE_SHA=$SOURCE_SHA_INPUT" >> "$GITHUB_ENV"
+
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.source_sha || github.sha }}
+          # A dispatch proves below that its source is on main, which needs main's history.
+          fetch-depth: ${{ github.event_name == 'workflow_dispatch' && '0' || '1' }}
+          filter: ${{ github.event_name == 'workflow_dispatch' && 'blob:none' || '' }}
+
+      - name: Require the dispatched source to be the checked-out commit on main
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          if [[ "$(git rev-parse HEAD)" != "$QUALIFICATION_SOURCE_SHA" ]]; then
+            echo "Checked-out HEAD is not the requested source_sha." >&2
+            exit 1
+          fi
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor "$QUALIFICATION_SOURCE_SHA" origin/main; then
+            echo "source_sha $QUALIFICATION_SOURCE_SHA is not a commit on fresh origin/main." >&2
+            exit 1
+          fi
 
       - name: Checkout immutable Firestore gate controls
         uses: actions/checkout@v7
@@ -85,7 +150,7 @@ jobs:
       - name: Verify serving Firestore indexes
         uses: ./.github/firestore-workflow/.github/actions/firestore-readiness
         with:
-          source_sha: ${{ github.sha }}
+          source_sha: ${{ github.event_name == 'workflow_dispatch' && inputs.source_sha || github.sha }}
           project_id: ${{ vars.RUNTIME_GCP_PROJECT_ID }}
           workload_identity_provider: projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github
           service_account: omi-ci-index-check@based-hardware.iam.gserviceaccount.com
@@ -175,7 +240,25 @@ jobs:
             --token-file "$token_file" \
             --phase prepublish
 
+      # Exact-digest qualification: nothing is built. The digest must name the backend-pusher role image in the
+      # development registry, labelled with the dispatched source commit and carrying the pusher role, or the run
+      # stops here before any deploy. Sets PUSHER_IMAGE_REPOSITORY, PUSHER_IMAGE_DIGEST and PUSHER_IMAGE_REFERENCE.
+      - name: Admit the exact role-image digest
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          ROLE_IMAGE_DIGEST_INPUT: ${{ inputs.pusher_role_image_digest }}
+        run: |
+          set -euo pipefail
+          python3 backend/scripts/admit_role_image.py \
+            --service pusher \
+            --digest "$ROLE_IMAGE_DIGEST_INPUT" \
+            --project "${{ vars.GCP_PROJECT_ID }}" \
+            --admitted-sha "$QUALIFICATION_SOURCE_SHA" \
+            --prefix PUSHER_IMAGE \
+            --github-env "$GITHUB_ENV"
+
       - name: Build and Push Docker image
+        if: github.event_name == 'push'
         run: |
           PUSHER_IMAGE_REPOSITORY="gcr.io/${{ vars.GCP_PROJECT_ID }}/${{ env.SERVICE }}"
           docker build -t "${PUSHER_IMAGE_REPOSITORY}:${GITHUB_SHA::7}" -f backend/pusher/Dockerfile .
@@ -239,7 +322,7 @@ jobs:
             --namespace "${{ vars.ENV }}-omi-backend" \
             --repository "$PUSHER_IMAGE_REPOSITORY" \
             --digest "$PUSHER_IMAGE_DIGEST" \
-            --source-sha "$GITHUB_SHA" \
+            --source-sha "$QUALIFICATION_SOURCE_SHA" \
             --run-id "$GITHUB_RUN_ID" \
             --output pusher-dev-deployment-receipt.json
 

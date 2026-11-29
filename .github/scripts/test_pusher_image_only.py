@@ -900,6 +900,79 @@ class EvidenceGateTest(unittest.TestCase):
             self.assertEqual(control.workflow_run_metadata(42, control.PROMOTION_WORKFLOW, expected_sha=WORKFLOW_SHA), promotion)
             self.assertEqual(control.workflow_run_metadata(42, control.PROMOTION_WORKFLOW), promotion)
 
+    def dispatched_qualification(self, **overrides):
+        # SCA-5204: the qualifier dispatched from main for an exact role-image digest. Its head is the
+        # dispatching main revision, not the qualified source.
+        return run_metadata(
+            7, workflow=control.QUALIFICATION_WORKFLOW, event="workflow_dispatch", head_sha="d" * 40, workflow_id=220336364
+        ) | overrides
+
+    def ancestry_answers(self, metadata, *, on_revision):
+        ids = {control.QUALIFICATION_WORKFLOW: 220336364, control.PROMOTION_WORKFLOW: 18}
+        asked = []
+
+        def answer(args, reason):
+            if reason == "evidence_workflow_unavailable":
+                return str(ids[args[2].rsplit("/", 1)[1]])
+            if reason == "evidence_run_source_not_on_dispatching_revision":
+                asked.append(args[-4:])
+                if not on_revision:
+                    raise helper.Refused(reason)
+                return ""
+            return json.dumps(metadata)
+
+        return patch.object(control, "run", side_effect=answer), asked
+
+    def test_workflow_run_metadata_accepts_a_dispatched_qualifier_whose_source_is_on_its_revision(self):
+        metadata = self.dispatched_qualification()
+        answers, asked = self.ancestry_answers(metadata, on_revision=True)
+        with answers:
+            self.assertEqual(
+                control.workflow_run_metadata(7, control.QUALIFICATION_WORKFLOW, expected_sha=SOURCE), metadata
+            )
+        self.assertEqual(asked, [["merge-base", "--is-ancestor", SOURCE, "d" * 40]])
+
+    def test_workflow_run_metadata_refuses_a_dispatched_qualifier_it_cannot_bind_to_the_source(self):
+        cases = (
+            (self.dispatched_qualification(), SOURCE, False),               # the source is not on the dispatching revision
+            (self.dispatched_qualification(), None, True),                  # no source named to bind
+            (self.dispatched_qualification(), "not-a-sha", True),
+            (self.dispatched_qualification(head_branch="lane/x"), SOURCE, True),
+            (self.dispatched_qualification(head_sha="short"), SOURCE, True),
+            (self.dispatched_qualification(conclusion="failure"), SOURCE, True),
+            (self.dispatched_qualification(path=".github/workflows/gcp_backend_pusher.yml"), SOURCE, True),
+            (self.dispatched_qualification(head_repository={"full_name": "other/repo"}), SOURCE, True),
+        )
+        for metadata, sha, on_revision in cases:
+            answers, _ = self.ancestry_answers(metadata, on_revision=on_revision)
+            with self.subTest(metadata=metadata, sha=sha), answers, self.assertRaises(helper.Refused):
+                control.workflow_run_metadata(7, control.QUALIFICATION_WORKFLOW, expected_sha=sha)
+
+    def test_a_dispatched_promotion_is_still_bound_to_its_exact_head(self):
+        # The ancestry rule belongs to the dispatched qualifier only.
+        promotion = run_metadata(42, head_sha="b" * 40)
+        answers, asked = self.ancestry_answers(promotion, on_revision=True)
+        with answers, self.assertRaises(helper.Refused):
+            control.workflow_run_metadata(42, control.PROMOTION_WORKFLOW, expected_sha=WORKFLOW_SHA)
+        self.assertEqual(asked, [])
+
+    def test_check_qualification_compares_the_inverse_helper_at_the_revision_that_ran_the_qualification(self):
+        packet = {"qualification_run_id": 7, "source_sha": SOURCE, "prior_image": "p", "candidate_image": "c"}
+        diffs = []
+
+        def record(args, reason):
+            diffs.append((args, reason))
+            return ""
+
+        with patch.object(control, "workflow_run_metadata", return_value=self.dispatched_qualification()), \
+                patch.object(control, "run", side_effect=record), \
+                patch.object(control, "check_provenance", return_value={"ok": True}):
+            self.assertEqual(control.check_qualification(packet, WORKFLOW_SHA), {"ok": True})
+        (args, reason), = diffs
+        self.assertEqual(reason, "qualification_predates_inverse_helper")
+        # A dispatched qualifier ran at the dispatching main revision ("d" * 40), not at the source.
+        self.assertEqual(args[3:7], ["diff", "--quiet", "d" * 40, WORKFLOW_SHA])
+
     def test_workflow_run_metadata_refuses_the_wrong_event_attempt_workflow_or_source(self):
         ids = {control.QUALIFICATION_WORKFLOW: 220336364, control.PROMOTION_WORKFLOW: 18}
         qualification = run_metadata(
@@ -907,7 +980,9 @@ class EvidenceGateTest(unittest.TestCase):
         )
         promotion = run_metadata(42)
         cases = (
-            (qualification | {"event": "workflow_dispatch"}, control.QUALIFICATION_WORKFLOW, SOURCE),
+            (qualification | {"event": "schedule"}, control.QUALIFICATION_WORKFLOW, SOURCE),
+            (qualification | {"event": "pull_request"}, control.QUALIFICATION_WORKFLOW, SOURCE),
+            (qualification | {"head_sha": "b" * 40}, control.QUALIFICATION_WORKFLOW, SOURCE),
             (qualification | {"path": ".github/workflows/gcp_backend_pusher.yml"}, control.QUALIFICATION_WORKFLOW, SOURCE),
             (qualification | {"head_branch": "feature"}, control.QUALIFICATION_WORKFLOW, SOURCE),
             (promotion | {"event": "push"}, control.PROMOTION_WORKFLOW, WORKFLOW_SHA),

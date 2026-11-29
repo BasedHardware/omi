@@ -1908,7 +1908,8 @@ _LANE_SOURCE_BINDINGS = {
     'gcp_day3_reengagement_email_job_auto_dev.yml': '${{ steps.admitted_source.outputs.admitted_sha }}',
     'gcp_frame_request_retention_job.yml': '${{ github.event.inputs.release_sha }}',
     'gcp_backend_pusher.yml': '${{ env.FIRESTORE_GATE_SOURCE_SHA }}',
-    'gcp_backend_pusher_auto_deploy.yml': '${{ github.sha }}',
+    # A main push qualifies its own commit; an exact-digest dispatch (SCA-5204) names an earlier main commit.
+    'gcp_backend_pusher_auto_deploy.yml': "${{ github.event_name == 'workflow_dispatch' && inputs.source_sha || github.sha }}",
     'gcp_backend_listen_helm.yml': '${{ env.BACKEND_LISTEN_SOURCE_SHA }}',
 }
 

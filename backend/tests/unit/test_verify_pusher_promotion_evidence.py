@@ -410,6 +410,123 @@ def test_accepts_a_backend_pusher_qualification_only_when_that_registry_is_admit
     assert fat_only == ["qualification evidence repository is not an admitted development Pusher registry"]
 
 
+def _role_qualification(verifier: SimpleNamespace) -> tuple[dict[str, object], dict[str, object]]:
+    receipt = _deployment_receipt()
+    receipt["image"] = {"repository": ROLE_REPOSITORY, "digest": DIGEST}
+    evidence = _evidence(verifier, receipt)
+    evidence["image_repository"] = ROLE_REPOSITORY
+    return evidence, receipt
+
+
+def test_accepts_an_exact_digest_dispatch_from_main_for_the_role_image(
+    verifier: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """SCA-5204: a dispatch from main qualifies a published backend-pusher digest built from an earlier main commit."""
+    evidence, receipt = _role_qualification(verifier)
+    dispatching = "e" * 40
+    seen: list[tuple[object, object]] = []
+
+    def source_on_revision(source_sha: object, head_sha: object, repository: Path) -> list[str]:
+        seen.append((source_sha, head_sha))
+        return []
+
+    monkeypatch.setitem(verifier.validate.__globals__, "_dispatched_source_errors", source_on_revision)
+    run = _run(dispatching) | {"event": "workflow_dispatch"}
+
+    assert validate(verifier, evidence, receipt, run, expected_repository=(REPOSITORY, ROLE_REPOSITORY)) == []
+    assert seen == [(SOURCE_SHA, dispatching)]
+
+
+def test_a_dispatch_is_refused_when_its_source_is_not_on_the_revision_that_ran_it(
+    verifier: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    evidence, receipt = _role_qualification(verifier)
+    monkeypatch.setitem(
+        verifier.validate.__globals__,
+        "_dispatched_source_errors",
+        lambda *_: ["dispatched qualification source x is not an ancestor"],
+    )
+    run = _run("e" * 40) | {"event": "workflow_dispatch"}
+
+    errors = validate(verifier, evidence, receipt, run, expected_repository=(REPOSITORY, ROLE_REPOSITORY))
+
+    assert errors == ["dispatched qualification source x is not an ancestor"]
+
+
+def test_a_dispatch_never_qualifies_the_fat_pusher_image_or_an_unsuccessful_or_branch_run(
+    verifier: SimpleNamespace,
+    evidence: dict[str, object],
+    deployment_receipt: dict[str, object],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(verifier.validate.__globals__, "_dispatched_source_errors", lambda *_: [])
+    dispatch = _run() | {"event": "workflow_dispatch"}
+
+    assert validate(verifier, evidence, deployment_receipt, dispatch) == [
+        "a dispatched qualification may qualify only the backend-pusher role image"
+    ]
+
+    role_evidence, role_receipt = _role_qualification(verifier)
+    admitted = (REPOSITORY, ROLE_REPOSITORY)
+    failed = validate(
+        verifier, role_evidence, role_receipt, dispatch | {"conclusion": "failure"}, expected_repository=admitted
+    )
+    assert failed == ["selected workflow run did not complete successfully"]
+    branch = validate(
+        verifier, role_evidence, role_receipt, dispatch | {"head_branch": "lane/x"}, expected_repository=admitted
+    )
+    assert branch == ["selected workflow run must be a main push qualification or an exact-digest dispatch from main"]
+    other = validate(
+        verifier, role_evidence, role_receipt, dispatch | {"workflow_id": WORKFLOW_ID + 1}, expected_repository=admitted
+    )
+    assert other == ["selected workflow run is not the automatic dev Pusher workflow"]
+    digest = validate(
+        verifier,
+        role_evidence | {"image_digest": "sha256:" + "c" * 64},
+        role_receipt,
+        dispatch,
+        expected_repository=admitted,
+    )
+    assert "requested production digest does not match development qualification evidence" in digest
+
+
+def test_a_main_push_still_requires_the_run_head_to_be_the_source(
+    verifier: SimpleNamespace,
+    evidence: dict[str, object],
+    deployment_receipt: dict[str, object],
+) -> None:
+    errors = validate(verifier, evidence, deployment_receipt, _run("d" * 40))
+
+    assert errors == ["qualification evidence source SHA does not match the successful workflow run"]
+
+
+def test_dispatched_source_must_be_an_ancestor_of_the_dispatching_revision(
+    verifier: SimpleNamespace,
+    tmp_path: Path,
+) -> None:
+    repo, source_sha, main_sha = _promotion_repo(tmp_path, closure_change=False)
+    _git(repo, "checkout", "-q", "--orphan", "elsewhere")
+    (repo / "docs/notes.md").write_text("unrelated\n", encoding="utf-8")
+    unrelated_sha = _commit_all(repo, "unrelated history")
+    check = verifier._dispatched_source_errors
+
+    assert check(source_sha, main_sha, repo) == []
+    assert check(source_sha, source_sha, repo) == []
+    # A later commit is not on an earlier dispatching revision.
+    assert "is not an ancestor of the main revision" in check(main_sha, source_sha, repo)[0]
+    assert "is not an ancestor of the main revision" in check(unrelated_sha, main_sha, repo)[0]
+    # Anything unprovable refuses: an unknown commit, a malformed SHA, a missing checkout.
+    assert "could not check" in check("f" * 40, main_sha, repo)[0]
+    assert check("abc", main_sha, repo) == ["dispatched qualification must name a full lowercase source SHA"]
+    assert check(source_sha, None, repo) == ["dispatched qualification run has no full lowercase head SHA"]
+    assert check(source_sha.upper(), main_sha, repo) == [
+        "dispatched qualification must name a full lowercase source SHA"
+    ]
+    assert "could not check" in check(source_sha, main_sha, tmp_path / "missing")[0]
+
+
 def test_receipt_must_name_the_repository_the_evidence_qualified(
     verifier: SimpleNamespace,
     evidence: dict[str, object],
@@ -614,7 +731,11 @@ def test_final_receipt_requires_the_canary_qualified_config_and_ready_shared_dep
         ("evidence", "run_id", RUN_ID + 1, "run_id does not match"),
         ("evidence", "source_sha", "C" * 40, "full lowercase source SHA"),
         ("run", "workflow_id", WORKFLOW_ID + 1, "not the automatic dev Pusher workflow"),
-        ("run", "event", "workflow_dispatch", "main push qualification"),
+        # A dispatch may qualify only the role image; this fixture is the fat pusher image.
+        ("run", "event", "workflow_dispatch", "only the backend-pusher role image"),
+        ("run", "event", "schedule", "main push qualification or an exact-digest dispatch from main"),
+        ("run", "event", "pull_request", "main push qualification or an exact-digest dispatch from main"),
+        ("run", "head_branch", "feature", "main push qualification or an exact-digest dispatch from main"),
         ("run", "conclusion", "failure", "did not complete successfully"),
         ("run", "head_sha", "d" * 40, "does not match the successful workflow run"),
     ],

@@ -227,7 +227,9 @@ def test_dev_bake_records_exact_live_identity_only_after_rollout_success() -> No
 
     assert resolve < helm < rollout < report < record < probe < qualify < upload
     assert "pusher_release_receipt.py record-live" in AUTO[record:probe]
-    assert '--source-sha "$GITHUB_SHA"' in AUTO[record:probe]
+    # The qualified source: the pushed commit, or the commit an exact-digest dispatch names (SCA-5204).
+    assert '--source-sha "$QUALIFICATION_SOURCE_SHA"' in AUTO[record:probe]
+    assert 'echo "QUALIFICATION_SOURCE_SHA=$GITHUB_SHA" >> "$GITHUB_ENV"' in AUTO
     assert '--digest "$PUSHER_IMAGE_DIGEST"' in AUTO[record:probe]
     assert "pusher-dev-deployment-receipt.json" in AUTO
     assert "--set-string image.tag=" in AUTO
@@ -519,3 +521,64 @@ def test_prod_canary_reuses_the_workload_identity_bound_shared_ksa() -> None:
     # that same shared KSA instead of creating a release-named one.
     assert 'backend/scripts/pusher_canary_from_live.py workload' in install
     assert '--live-deployment prod-omi-pusher' in install
+
+
+def _auto_steps() -> dict[str, dict]:
+    workflow = yaml.safe_load(AUTO)
+    return {step["name"]: step for step in workflow["jobs"]["deploy"]["steps"] if "name" in step}
+
+
+def test_exact_digest_qualification_dispatch_requires_a_source_and_a_digest():
+    """SCA-5204: the dev qualifier can be dispatched for an already-published role-image digest."""
+    workflow = yaml.safe_load(AUTO)
+    triggers = workflow[True]  # PyYAML reads the bare key `on` as True
+    assert set(triggers) == {"push", "workflow_dispatch"}
+    inputs = triggers["workflow_dispatch"]["inputs"]
+    assert set(inputs) == {"source_sha", "pusher_role_image_digest"}
+    assert all(spec["required"] is True for spec in inputs.values())
+    # Development only: one job, in the development environment, and no production input exists.
+    assert list(workflow["jobs"]) == ["deploy"]
+    assert workflow["jobs"]["deploy"]["environment"] == "development"
+    assert "environment" not in inputs
+
+
+def test_exact_digest_dispatch_is_admitted_before_anything_is_checked_out_or_deployed():
+    steps = _auto_steps()
+    names = list(steps)
+    admit_source = steps["Admit the qualification source"]["run"]
+    # Refused unless dispatched from main, against development, with exact identifiers.
+    assert '"$GITHUB_REF" != refs/heads/main' in admit_source
+    assert '"${{ vars.ENV }}" != dev || "${{ vars.GCP_PROJECT_ID }}" != based-hardware-dev' in admit_source
+    assert '"$SOURCE_SHA_INPUT" =~ ^[0-9a-f]{40}$' in admit_source
+    assert '"$ROLE_IMAGE_DIGEST_INPUT" =~ ^sha256:[0-9a-f]{64}$' in admit_source
+    # Inputs reach the shell through env, never by interpolation into the script.
+    assert "${{ inputs." not in admit_source
+    assert names.index("Admit the qualification source") < names.index("Checkout")
+
+    on_main = steps["Require the dispatched source to be the checked-out commit on main"]
+    assert on_main["if"] == "github.event_name == 'workflow_dispatch'"
+    assert '"$(git rev-parse HEAD)" != "$QUALIFICATION_SOURCE_SHA"' in on_main["run"]
+    assert 'git merge-base --is-ancestor "$QUALIFICATION_SOURCE_SHA" origin/main' in on_main["run"]
+    assert names.index("Checkout") < names.index(on_main["name"]) < names.index("Google Auth")
+
+
+def test_exact_digest_dispatch_admits_the_role_image_instead_of_building_one():
+    steps = _auto_steps()
+    names = list(steps)
+    admit = steps["Admit the exact role-image digest"]
+    build = steps["Build and Push Docker image"]
+    assert admit["if"] == "github.event_name == 'workflow_dispatch'"
+    assert build["if"] == "github.event_name == 'push'"
+    # The digest is admitted only when its image is labelled with the dispatched source and the pusher role.
+    assert "backend/scripts/admit_role_image.py" in admit["run"]
+    assert "--service pusher" in admit["run"]
+    assert '--admitted-sha "$QUALIFICATION_SOURCE_SHA"' in admit["run"]
+    assert '--digest "$ROLE_IMAGE_DIGEST_INPUT"' in admit["run"]
+    assert "${{ inputs." not in admit["run"]
+    # Admission needs the registry login and comes before every cluster step.
+    assert names.index("Login to GCR") < names.index(admit["name"]) < names.index("Get GKE credentials")
+    assert names.index(admit["name"]) < names.index("Deploy Pusher to GKE cluster using Helm")
+    # Both paths then share every later step: no deploy, receipt, probe or qualification step is conditional.
+    shared = names[names.index("Verify Pusher static rollout controls") :]
+    conditional = [name for name in shared if "if" in steps[name] and steps[name]["if"] != "always()"]
+    assert conditional == []
