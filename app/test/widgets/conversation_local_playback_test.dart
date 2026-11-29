@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -82,6 +83,7 @@ void main() {
     required bool serverAudio,
     required LocalConversationAudio local,
     required Future<ApiResult<AudioUrlsResponse>> Function(String) fetch,
+    Future<LocalConversationAudio>? localAnswer,
   }) async {
     final conversation = ServerConversation(
       id: 'conv-local',
@@ -121,7 +123,7 @@ void main() {
               onStopPressed: () {},
               conversation: conversation,
               fetchAudioUrls: fetch,
-              findLocalAudio: (_) async => local,
+              findLocalAudio: (_) => localAnswer ?? Future.value(local),
               decodeLocalWal: (wal, dir) async => wav,
             ),
           ),
@@ -193,6 +195,37 @@ void main() {
     expect(player.loads, 1, reason: 'the local playlist was tried first');
     expect(fetches, 1, reason: 'then the server');
     expect(find.text('Audio Unavailable'), findsOneWidget, reason: 'the server had nothing either');
+  });
+
+  testWidgets('phone-only audio with a file gone shows Audio unavailable instead of vanishing', (tester) async {
+    _FakePlayer().install(tester);
+    var fetches = 0;
+    await pumpBar(tester, serverAudio: false, local: LocalConversationAudio.partialMissingFile, fetch: (_) async {
+      fetches++;
+      return ApiSuccess(AudioUrlsResponse(files: []));
+    });
+    expect(find.text('Audio Unavailable'), findsOneWidget);
+    await tapInRealZone(tester, find.byKey(const Key('detail_audio_retry')));
+    await settle(tester);
+    expect(find.text('Audio Unavailable'), findsOneWidget, reason: 'Try Again says so again');
+    expect(fetches, 0);
+  });
+
+  testWidgets('a tap before the open-time probe answers waits for it and plays locally', (tester) async {
+    final player = _FakePlayer()..install(tester);
+    final answer = Completer<LocalConversationAudio>();
+    var fetches = 0;
+    await pumpBar(tester, serverAudio: true, local: _full(), localAnswer: answer.future, fetch: (_) async {
+      fetches++;
+      return ApiSuccess(AudioUrlsResponse(files: []));
+    });
+    await tapInRealZone(tester, find.bySemanticsLabel('Play'));
+    answer.complete(_full());
+    await settle(tester);
+    expect(fetches, 0);
+    expect(player.loads, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await settle(tester);
   });
 
   testWidgets('no server audio and nothing on the phone: no player', (tester) async {

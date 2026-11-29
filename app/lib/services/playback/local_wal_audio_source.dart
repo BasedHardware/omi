@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart' show BleAudioCodec;
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/utils/audio/pcm_wav_header.dart';
 import 'package:omi/utils/audio/wal_wav_worker.dart';
 
 /// Decodes a WAL's frames to a playable WAV; [decodeWalToWav] unless a test fakes it.
@@ -79,14 +80,38 @@ class LocalWalWavCache {
   }
 }
 
+/// The byte window of a decoded 16-bit WAV that plays [skipSeconds] into the file for [seconds]
+/// (null: to its end). Sample-aligned; the header stays the file's 44 bytes.
+({int from, int to}) wavDataWindow({
+  required int fileLength,
+  required int sampleRate,
+  required int channels,
+  double skipSeconds = 0,
+  double? seconds,
+}) {
+  const header = 44;
+  final frame = 2 * channels;
+  final bytesPerSecond = sampleRate * frame;
+  int align(double bytes) => (bytes / frame).floor() * frame;
+  final limit = fileLength < header ? header : fileLength;
+  final from = (header + align(skipSeconds * bytesPerSecond)).clamp(header, limit);
+  final to = seconds == null ? limit : (from + align(seconds * bytesPerSecond)).clamp(from, limit);
+  return (from: from, to: to);
+}
+
 /// One recording file as a just_audio source: served from its decoded WAV, decoded on first
 /// request. Lives inside a lazily prepared playlist, so only the file being played (and the next
-/// one) is ever decoded.
+/// one) is ever decoded. [skipSeconds] and [seconds] serve only the part placed on the
+/// conversation's timeline: a head outside the conversation or overlapping the previous file is
+/// cut, never played twice.
 class LocalWalAudioSource extends StreamAudioSource {
-  LocalWalAudioSource(this.wal, this.cache, {this.next}) : super(tag: 'local:${wal.id}');
+  LocalWalAudioSource(this.wal, this.cache, {this.next, this.skipSeconds = 0, this.seconds})
+      : super(tag: 'local:${wal.id}');
 
   final Wal wal;
   final LocalWalWavCache cache;
+  final double skipSeconds;
+  final double? seconds;
 
   /// The file after this one, decoded ahead once this one is requested.
   final Wal? next;
@@ -96,14 +121,31 @@ class LocalWalAudioSource extends StreamAudioSource {
     final file = await cache.wavFor(wal);
     if (file == null) throw StateError('Local recording unavailable');
     if (next != null) cache.prefetch(next!);
-    final length = await file.length();
+    final window = wavDataWindow(
+      fileLength: await file.length(),
+      sampleRate: wal.sampleRate,
+      channels: wal.channel,
+      skipSeconds: skipSeconds,
+      seconds: seconds,
+    );
+    final dataSize = window.to - window.from;
+    final header =
+        pcmWavHeader(sampleRate: wal.sampleRate, channels: wal.channel, bitsPerSample: 16, dataSize: dataSize);
+    final length = header.length + dataSize;
     final from = (start ?? 0).clamp(0, length);
     final to = (end ?? length).clamp(from, length);
+    Stream<List<int>> body() async* {
+      if (from < header.length) yield header.sublist(from, to < header.length ? to : header.length);
+      final dataFrom = (from - header.length).clamp(0, dataSize);
+      final dataTo = (to - header.length).clamp(0, dataSize);
+      if (dataTo > dataFrom) yield* file.openRead(window.from + dataFrom, window.from + dataTo);
+    }
+
     return StreamAudioResponse(
       sourceLength: length,
       contentLength: to - from,
       offset: from,
-      stream: file.openRead(from, to),
+      stream: body(),
       contentType: 'audio/wav',
     );
   }

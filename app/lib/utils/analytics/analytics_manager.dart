@@ -2194,6 +2194,8 @@ class AnalyticsManager {
     'stream_error',
     'unmappable',
     'unavailable',
+    'seek_failed',
+    'local_audio_missing',
   };
 
   static String audioPlaybackFailureReason(String reason) {

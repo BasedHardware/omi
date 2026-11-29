@@ -121,6 +121,18 @@ void main() {
       expect(find.textContaining('Catching up'), findsNothing);
     });
 
+    testWidgets('a transfer and failing uploads both show', (tester) async {
+      final sync = _Sync(
+        [_onPendant(120, 70), _phone(300, 40)],
+        state: const SyncState(status: SyncStatus.syncing, phase: SyncPhase.downloadingFromDevice),
+        failing: true,
+      );
+      await tester.pumpWidget(_app(OnTheWayPage(multiFileSync: true, clock: () => _now), sync));
+      await tester.pump();
+      expect(find.textContaining('Moving audio from your Omi'), findsOneWidget);
+      expect(find.byKey(const Key('on_the_way_not_uploading')), findsOneWidget);
+    });
+
     testWidgets('healthy uploads show no error row', (tester) async {
       final sync = _Sync([_phone(30, 10)]);
       await tester.pumpWidget(_app(OnTheWayPage(multiFileSync: true, clock: () => _now), sync));

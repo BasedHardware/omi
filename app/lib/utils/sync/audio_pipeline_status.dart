@@ -35,6 +35,7 @@ class AudioPipelineStatus {
     this.deviceSeconds = 0,
     this.phoneSeconds = 0,
     this.phoneRecordings = 0,
+    this.transferring = false,
   });
 
   static const calm = AudioPipelineStatus(state: AudioPipelineState.calm);
@@ -49,6 +50,11 @@ class AudioPipelineStatus {
 
   /// Recordings behind [phoneSeconds]: the error line names a count, never a bare number.
   final int phoneRecordings;
+
+  /// Audio is moving from the pendant right now. Usually the state is [AudioPipelineState.catchingUp];
+  /// when uploads are failing at the same time the failure wins the state and this says the
+  /// transfer still runs, so neither hides the other.
+  final bool transferring;
 
   bool get isCatchingUp => state == AudioPipelineState.catchingUp;
 
@@ -104,12 +110,13 @@ class AudioPipelineStatus {
     }
     if (ringSeconds > 0) device += ringSeconds;
     final AudioPipelineState state;
-    if (transferActive) {
+    if (phone > 0 && online && uploadsFailing) {
+      // A failure is never hidden behind a transfer: it wins, and [transferring] keeps the transfer.
+      state = AudioPipelineState.notUploading;
+    } else if (transferActive) {
       state = AudioPipelineState.catchingUp;
     } else if (phone > 0 && !online) {
       state = AudioPipelineState.waitingForInternet;
-    } else if (phone > 0 && uploadsFailing) {
-      state = AudioPipelineState.notUploading;
     } else if (phone > 0) {
       state = AudioPipelineState.uploading;
     } else if (device > 0) {
@@ -117,7 +124,13 @@ class AudioPipelineStatus {
     } else {
       state = AudioPipelineState.calm;
     }
-    return AudioPipelineStatus(state: state, deviceSeconds: device, phoneSeconds: phone, phoneRecordings: recordings);
+    return AudioPipelineStatus(
+      state: state,
+      deviceSeconds: device,
+      phoneSeconds: phone,
+      phoneRecordings: recordings,
+      transferring: transferActive,
+    );
   }
 
   @override
@@ -126,10 +139,11 @@ class AudioPipelineStatus {
       other.state == state &&
       other.deviceSeconds == deviceSeconds &&
       other.phoneSeconds == phoneSeconds &&
-      other.phoneRecordings == phoneRecordings;
+      other.phoneRecordings == phoneRecordings &&
+      other.transferring == transferring;
 
   @override
-  int get hashCode => Object.hash(state, deviceSeconds, phoneSeconds, phoneRecordings);
+  int get hashCode => Object.hash(state, deviceSeconds, phoneSeconds, phoneRecordings, transferring);
 }
 
 /// Whether a recording is pipeline audio: on the pendant, or on the phone waiting for an

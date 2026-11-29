@@ -242,6 +242,11 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : Colors.grey.shade400;
       action = statusActionPill(l.syncDetailsTitle, OmiColors.accent,
           () => showSyncDetailsSheet(context, onHowSyncingWorks: () => _showInfoSheet(context)));
+    } else if (waitingWals.isNotEmpty) {
+      // Only backup copies of saved conversations remain: calm, but no completion claim while
+      // they have not uploaded. The sync details sheet lists them.
+      title = l.syncCardNoNewRecordings;
+      titleColor = OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : Colors.grey.shade400;
     } else {
       // All synced, or nothing recorded yet: the same calm baseline, so the card never pops in/out.
       title = l.syncCardAllBackedUp;

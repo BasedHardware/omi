@@ -351,6 +351,24 @@ final offlineProcessingScenarios = <AuditScenario>[
     },
   ),
   AuditScenario(
+    id: 'device-not-uploading-transfer',
+    title: 'Device: uploads failing while the pendant transfers',
+    page: 'lib/pages/settings/device_settings.dart (DeviceSettings)',
+    state: 'Uploads fail with a server error while three hours download from the pendant',
+    run: (a) async {
+      await _runDevice(
+          a,
+          _SyncAuditProvider(phase: SyncPhase.downloadingFromDevice, failing: true, wals: [
+            _wal(_at(0, 15, 0), 70, WalStatus.miss, storage: WalStorage.sdcard),
+            _wal(_at(0, 11, 0), 110, WalStatus.miss, storage: WalStorage.sdcard),
+            for (var i = 0; i < 20; i++) _wal(_at(0, 8, i), 1, WalStatus.miss),
+          ]));
+      final tile = find.byKey(const Key('device_stat_not_uploading'));
+      expect(find.descendant(of: tile, matching: find.text('catching up from your Omi')), findsOneWidget);
+      await a.shot('The failure wins the tile and the transfer stays visible');
+    },
+  ),
+  AuditScenario(
     id: 'device-uploading-copies',
     title: 'Device: uploads moving, backup copies ignored',
     page: 'lib/pages/settings/device_settings.dart (DeviceSettings)',

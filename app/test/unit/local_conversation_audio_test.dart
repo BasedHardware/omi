@@ -136,6 +136,69 @@ void main() {
     expect(audio.parts.map((p) => p.wal.playbackCopy), [false, true]);
   });
 
+  test('an overlap under one second is trimmed, never played twice', () {
+    final first = _wal(0, 90, conversationId: 'conv-1');
+    final second = Wal(
+      timerStart: _startSeconds + 89, // 89.0 s, overlapping the first file's last second
+      codec: BleAudioCodec.opus,
+      seconds: 91,
+      status: WalStatus.synced,
+      storage: WalStorage.disk,
+      device: 'omi-1',
+      filePath: 'audio_omi-1_second.bin',
+      conversationId: 'conv-1',
+      ownerUid: _owner,
+    );
+    final audio = LocalConversationAudio.match(_conversation(), [first, second], ownerUid: _owner);
+    expect(audio.coverage, LocalAudioCoverage.full);
+    expect(audio.parts[1].wallOffset, 90);
+    expect(audio.parts[1].skipSeconds, 1);
+    expect(audio.parts[1].seconds, 90);
+    expect(audio.seconds, 180, reason: 'the overlapped second plays once');
+    expect(AudioTimelineMapper(audio.spans).wallToArtifactStrict(120), 120);
+  });
+
+  test('a file reaching outside the conversation is clipped to it', () {
+    final audio = LocalConversationAudio.match(_conversation(), [_wal(-100, 400)], ownerUid: _owner);
+    expect(audio.coverage, LocalAudioCoverage.full);
+    expect(audio.parts.single.skipSeconds, 100);
+    expect(audio.parts.single.wallOffset, 0);
+    expect(audio.parts.single.seconds, 180);
+  });
+
+  group('drift guard', () {
+    ServerConversation withCaptured(double captured) => ServerConversation(
+          id: 'conv-1',
+          createdAt: _start,
+          startedAt: _start,
+          finishedAt: _start.add(const Duration(minutes: 3)),
+          structured: Structured('t', ''),
+          transcriptSegments: [_segment(2, 50), _segment(70, 170)],
+          conversationAudio: ConversationAudioInfo(duration: 180, capturedDuration: captured),
+        );
+
+    test('the server length decides when there is one: within 2% plays locally', () {
+      final wals = [_wal(0, 180, conversationId: 'conv-1')];
+      expect(LocalConversationAudio.match(withCaptured(177), wals, ownerUid: _owner).coverage, LocalAudioCoverage.full);
+      expect(
+          LocalConversationAudio.match(withCaptured(150), wals, ownerUid: _owner).coverage, LocalAudioCoverage.partial);
+    });
+
+    test('without one, local audio must start and end within 2 s of the conversation', () {
+      final lateStart = _conversation(segments: [_segment(6, 50), _segment(70, 170)]);
+      expect(
+          LocalConversationAudio.match(lateStart, [_wal(4, 176, conversationId: 'conv-1')], ownerUid: _owner).coverage,
+          LocalAudioCoverage.partial);
+      expect(
+          LocalConversationAudio.match(lateStart, [_wal(1, 179, conversationId: 'conv-1')], ownerUid: _owner).coverage,
+          LocalAudioCoverage.full);
+      final earlyEnd = _conversation(segments: [_segment(2, 50), _segment(70, 170)]);
+      expect(
+          LocalConversationAudio.match(earlyEnd, [_wal(0, 172, conversationId: 'conv-1')], ownerUid: _owner).coverage,
+          LocalAudioCoverage.partial);
+    });
+  });
+
   test('a file stamped to another conversation is never borrowed by time', () {
     final audio = LocalConversationAudio.match(
       _conversation(),

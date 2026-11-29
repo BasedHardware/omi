@@ -83,9 +83,13 @@ void main() {
       expect(_status([_wal()], failing: true, online: false).state, AudioPipelineState.waitingForInternet);
     });
 
-    test('a pendant transfer still reads as catching up while uploads fail', () {
+    test('a failure is never hidden by a pendant transfer: it wins, and the transfer is kept', () {
       final status = _status([_wal(storage: WalStorage.sdcard), _wal()], transfer: true, failing: true);
-      expect(status.state, AudioPipelineState.catchingUp);
+      expect(status.state, AudioPipelineState.notUploading);
+      expect(status.transferring, isTrue);
+      final healthy = _status([_wal(storage: WalStorage.sdcard), _wal()], transfer: true);
+      expect(healthy.state, AudioPipelineState.catchingUp);
+      expect(healthy.transferring, isTrue);
     });
   });
 

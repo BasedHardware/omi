@@ -119,9 +119,9 @@ extension _PendantPlaybackCopy on LocalWalSyncImpl {
 
   /// Sign-out: playback copies belong to the session that heard them and are never retired for
   /// a later account. Files are deleted off the caller's path; rows leave memory at once.
-  void _dropPlaybackCopiesForSignOut() {
+  bool _dropPlaybackCopiesForSignOut() {
     final copies = _wals.where((wal) => wal.playbackCopy).toList();
-    if (copies.isEmpty) return;
+    if (copies.isEmpty) return false;
     _wals.removeWhere((wal) => wal.playbackCopy);
     _playbackCopyWal = null;
     unawaited(() async {
@@ -137,5 +137,6 @@ extension _PendantPlaybackCopy on LocalWalSyncImpl {
         }
       }
     }());
+    return true;
   }
 }

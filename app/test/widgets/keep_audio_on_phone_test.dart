@@ -48,14 +48,48 @@ void main() {
     expect(checkOn('keep_audio_always'), findsNothing);
   });
 
-  testWidgets('an upgraded install has chosen neither until it picks one', (tester) async {
-    final sync = await pump(tester, {});
+  testWidgets('an upgraded install shows what it keeps today, never Off', (tester) async {
+    await pump(tester, {'autoRemoveSyncedCopies': true, 'autoRemoveSyncedCopiesDays': 30});
+    expect(find.descendant(of: find.byKey(const Key('keep_audio_current')), matching: find.text('30 days')),
+        findsOneWidget);
+    expect(checkOn('keep_audio_current'), findsOneWidget);
     expect(checkOn('keep_audio_recent'), findsNothing);
     expect(checkOn('keep_audio_always'), findsNothing);
+    expect(find.text('Off'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await pump(tester, {'autoRemoveSyncedCopies': false});
+    expect(find.text('Until you delete it'), findsOneWidget);
+  });
+
+  testWidgets('Last 7 days asks first: cancel keeps everything, confirm removes older audio', (tester) async {
+    final sync = await pump(tester, {'autoRemoveSyncedCopies': false});
     await tester.tap(find.byKey(const Key('keep_audio_recent')));
     await tester.pumpAndSettle();
+    expect(find.text('Keep only the last 7 days?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(SharedPreferencesUtil().localAudioRetention, '');
+    expect(sync.retentionPasses, 0);
+    await tester.tap(find.byKey(const Key('keep_audio_recent')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remove older audio'));
+    await tester.pumpAndSettle();
     expect(SharedPreferencesUtil().localAudioRetention, SharedPreferencesUtil.localAudioRecent);
-    expect(sync.retentionPasses, 1, reason: 'choosing applies at once');
+    expect(sync.retentionPasses, 1, reason: 'confirmed, it applies at once');
+    expect(find.byKey(const Key('keep_audio_current')), findsNothing);
+  });
+
+  test('the settings row never reads Off for an install that keeps audio', () async {
+    for (final (prefs, value) in [
+      (<String, Object>{'localAudioRetention': 'recent'}, 'Last 7 days'),
+      (<String, Object>{'unlimitedLocalStorageEnabled': true}, 'Always'),
+      (<String, Object>{'autoRemoveSyncedCopies': true, 'autoRemoveSyncedCopiesDays': 30}, '30 days'),
+      (<String, Object>{'autoRemoveSyncedCopies': false}, 'Until you delete it'),
+    ]) {
+      SharedPreferences.setMockInitialValues(prefs);
+      await SharedPreferencesUtil.init();
+      expect(keepAudioOnPhoneValue(lookupAppLocalizations(const Locale('en'))), value, reason: '$prefs');
+    }
   });
 
   testWidgets('Always asks first, then keeps everything', (tester) async {

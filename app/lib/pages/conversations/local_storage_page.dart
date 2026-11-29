@@ -10,13 +10,24 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/error_message.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
-/// The "Keep audio on phone" row's value: Always, Last 7 days (the new-install policy), or Off for
-/// an upgraded install that kept its legacy Auto-Remove behaviour and has not chosen yet.
+/// An upgraded install that has not chosen keeps its legacy behaviour: Auto-Remove after N days,
+/// or, with Auto-Remove off, synced audio kept until the user deletes it.
+String? _legacyKeepLabel(AppLocalizations l10n) {
+  final prefs = SharedPreferencesUtil();
+  if (prefs.unlimitedLocalStorageEnabled || prefs.localAudioRetention == SharedPreferencesUtil.localAudioRecent) {
+    return null;
+  }
+  return prefs.autoRemoveSyncedCopies
+      ? l10n.localAudioKeepDays(prefs.autoRemoveSyncedCopiesDays)
+      : l10n.localAudioKeepUntilDeleted;
+}
+
+/// The "Keep audio on phone" row's value: what this install actually keeps. Never "Off": every
+/// install keeps audio that has not uploaded, and most keep more.
 String keepAudioOnPhoneValue(AppLocalizations l10n) {
   final prefs = SharedPreferencesUtil();
   if (prefs.unlimitedLocalStorageEnabled) return l10n.localAudioKeepAlways;
-  if (prefs.localAudioRetention == SharedPreferencesUtil.localAudioRecent) return l10n.localAudioKeepRecent;
-  return l10n.off;
+  return _legacyKeepLabel(l10n) ?? l10n.localAudioKeepRecent;
 }
 
 /// Settings page: how long recordings stay on this phone (ruling David 2026-11-29). Last 7 days
@@ -39,15 +50,22 @@ class _LocalStoragePageState extends State<LocalStoragePage> {
         (always || prefs.localAudioRetention == SharedPreferencesUtil.localAudioRecent)) {
       return;
     }
-    if (always) {
-      final confirmed = await showOmiConfirm(
-        context,
-        title: l10n.privacyNotice,
-        message: l10n.recordingsMayCaptureOthers,
-        confirmLabel: l10n.enable,
-      );
-      if (!confirmed || !mounted) return;
-    }
+    final confirmed = always
+        ? await showOmiConfirm(
+            context,
+            title: l10n.privacyNotice,
+            message: l10n.recordingsMayCaptureOthers,
+            confirmLabel: l10n.enable,
+          )
+        // Last 7 days removes older audio from this phone at once: say so first.
+        : await showOmiConfirm(
+            context,
+            title: l10n.localAudioKeepRecentConfirmTitle,
+            message: l10n.localAudioKeepRecentConfirmMessage,
+            confirmLabel: l10n.localAudioKeepRecentConfirmAction,
+            destructive: true,
+          );
+    if (!confirmed || !mounted) return;
 
     setState(() => _isSaving = true);
     try {
@@ -73,6 +91,7 @@ class _LocalStoragePageState extends State<LocalStoragePage> {
     final prefs = SharedPreferencesUtil();
     final always = prefs.unlimitedLocalStorageEnabled;
     final recent = !always && prefs.localAudioRetention == SharedPreferencesUtil.localAudioRecent;
+    final legacy = _legacyKeepLabel(l10n);
     Widget? check(bool selected) => selected ? Icon(Icons.check, color: OmiColors.accent) : null;
 
     return Scaffold(
@@ -83,6 +102,16 @@ class _LocalStoragePageState extends State<LocalStoragePage> {
           OmiSettingsGroup(
             footer: l10n.storeAudioDescription,
             children: [
+              // An upgraded install's current behaviour, read-only, until it picks one of the two.
+              if (legacy != null)
+                OmiSettingsRow(
+                  key: const Key('keep_audio_current'),
+                  leading: const FaIcon(FontAwesomeIcons.boxArchive),
+                  title: legacy,
+                  subtitle: l10n.localAudioKeepCurrentSubtitle,
+                  trailing: check(true),
+                  showChevron: false,
+                ),
               OmiSettingsRow(
                 key: const Key('keep_audio_recent'),
                 leading: const FaIcon(FontAwesomeIcons.clockRotateLeft),

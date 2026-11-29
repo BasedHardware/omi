@@ -134,6 +134,16 @@ retention applies (ruling David 2026-11-29):
   PostHog payload `local_audio_retention` (`days` 1–30, `cap_mb` 256–10240) tunes it.
 - **Upgraded installs** keep the legacy Auto-Remove sweep (`autoRemoveSyncedCopiesDays` after
   `syncedAt`), unchanged except below.
+- **Kill switch** `local_audio_retention_v2_off` (only `true`) puts new installs back on the 30-day
+  sweep after confirmation. The payload's `low_disk: false` turns off low-disk eviction. Values are
+  clamped, and anything malformed keeps the defaults.
+- **Cost.** Retention runs after the ready gate, never before it. Sizes come from the index
+  (`storageTotalBytes`, else the codec rate). A file is statted only when the cap or low disk is in
+  play, and then only for rows the age rule keeps. Deletes run in one batch: one reference census,
+  concurrent batches of 32 with a yield between them, one list rebuild and one index save. 20k rows
+  take a few seconds of file I/O (`local_audio_retention_test`).
+- **Playback copies** age out after 7 days under every policy, "Always" and the kill switch
+  included. A copy whose file is missing is dropped at the next sweep.
 
 Under every policy, retention never deletes:
 - custody (waiting, uploading, failed, refused, `syncedAt == 0`);
@@ -180,8 +190,14 @@ releases or deletes a WAL, and it reads only rows whose `ownerUid` is the signed
 (invariant 3). Files are matched by the conversation's snapshot stamp (`conversationId`, or the
 on-device result id), otherwise by a trusted capture clock (never an estimated `clockRun`, never a
 row stamped to another conversation), one device per conversation. Spans are built exactly as the
-server's playback artifact builds them, so transcript taps and follow use the same mapping. Partial
-coverage or a missing file plays from the server. Decoded WAVs are temporary and deleted with the
+server's playback artifact builds them, so transcript taps and follow use the same mapping. Each
+file is clipped to the conversation, and a head overlapping the previous file is trimmed, so audio
+never plays twice.
+
+Drift guard: local audio must be within 2% of the server's `capturedDuration` when one exists.
+Without one, it must start and end within 2 s of the conversation. Partial coverage, drift or a
+missing file plays from the server. Audio only this phone held, with a file gone, shows "Audio
+unavailable". Decoded WAVs are temporary and deleted with the
 player. Kill switch: PostHog `local_conversation_playback_off` (only `true` disables).
 Guard: `test/unit/local_conversation_audio_test.dart`, `test/widgets/conversation_local_playback_test.dart`.
 

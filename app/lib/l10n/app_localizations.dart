@@ -8907,12 +8907,6 @@ abstract class AppLocalizations {
   /// **'Recent conversations play instantly from your phone. Omi keeps the last 7 days, up to 2 GB, and always keeps audio that hasn\'t uploaded yet. Choose Always to keep everything.'**
   String get storeAudioDescription;
 
-  /// enableLocalStorage label
-  ///
-  /// In en, this message translates to:
-  /// **'Enable Local Storage'**
-  String get enableLocalStorage;
-
   /// cloudStorageEnabled label
   ///
   /// In en, this message translates to:
@@ -28226,6 +28220,54 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Every recording stays on this phone.'**
   String get localAudioKeepAlwaysSubtitle;
+
+  /// Offline Sync status card title when the only recordings left on the phone are backup copies of conversations that are already saved: calm, with no claim that everything has uploaded.
+  ///
+  /// In en, this message translates to:
+  /// **'No new recordings to sync'**
+  String get syncCardNoNewRecordings;
+
+  /// Device page stat tile second caption, after 'Not uploading · {duration} · safe on this phone': audio is also moving from the Omi pendant to the phone right now.
+  ///
+  /// In en, this message translates to:
+  /// **'catching up from your Omi'**
+  String get deviceAlsoCatchingUp;
+
+  /// 'Keep audio on phone' row value and current-setting label for an older install that removes synced audio after a number of days. {days} is a whole number like 30.
+  ///
+  /// In en, this message translates to:
+  /// **'{days} days'**
+  String localAudioKeepDays(int days);
+
+  /// 'Keep audio on phone' row value and current-setting label for an older install that keeps synced audio on the phone until the user deletes it.
+  ///
+  /// In en, this message translates to:
+  /// **'Until you delete it'**
+  String get localAudioKeepUntilDeleted;
+
+  /// Subtitle under the read-only current-setting row on the 'Keep audio on phone' page, above the two choices.
+  ///
+  /// In en, this message translates to:
+  /// **'Your current setting. Choose one below to change it.'**
+  String get localAudioKeepCurrentSubtitle;
+
+  /// Confirmation dialog title before switching 'Keep audio on phone' to 'Last 7 days', which removes older audio from the phone.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep only the last 7 days?'**
+  String get localAudioKeepRecentConfirmTitle;
+
+  /// Confirmation dialog message before switching to 'Last 7 days': older audio leaves the phone; conversations and cloud copies are kept.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio older than 7 days will be removed from this phone. Your conversations stay, and any audio Omi keeps in the cloud stays there.'**
+  String get localAudioKeepRecentConfirmMessage;
+
+  /// Destructive confirm button in the 'Keep only the last 7 days?' dialog.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove older audio'**
+  String get localAudioKeepRecentConfirmAction;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

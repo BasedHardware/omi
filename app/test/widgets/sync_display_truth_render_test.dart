@@ -282,7 +282,10 @@ void main() {
     await _pump(tester, const AutoSyncPage(), WalStatus.miss,
         recordings: [phone(7200, 9 * 3600, conversationId: 'conv-1'), phone(3600, 6 * 3600, conversationId: 'conv-2')]);
     expect(find.textContaining('ready to sync'), findsNothing);
-    // Backup copies never count (ruling David 2026-11-29): the card reads all backed up.
+    // Backup copies never count (ruling David 2026-11-29), but they have not uploaded: the card is
+    // calm and claims nothing is complete.
+    expect(find.text('No new recordings to sync'), findsOneWidget);
+    expect(find.text('All recordings synced'), findsNothing);
     expect(find.textContaining('Being checked'), findsNothing);
     expect(find.textContaining('15h'), findsNothing);
     expect(find.textContaining('Pending · 15h'), findsNothing, reason: 'the pending chip leaves copies out too');
