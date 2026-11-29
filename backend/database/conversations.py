@@ -743,7 +743,8 @@ def prepare_conversation_for_read(
     level = data.get('data_protection_level')
 
     if level == 'enhanced':
-        decrypted = _decrypt_conversation_data(data, uid, firestore_client=firestore_client, read_budget=read_budget)
+        budget_kwargs = {'read_budget': read_budget} if read_budget is not None else {}
+        decrypted = _decrypt_conversation_data(data, uid, firestore_client=firestore_client, **budget_kwargs)
         if decrypted is None:
             return None
         return project_home(
