@@ -1,10 +1,10 @@
 {
   "caps": {
     "internal_time_to_signal_minutes": 49,
-    "pr_linux_minutes_per_day": 15360,
+    "pr_linux_minutes_per_day": 15600,
     "pr_macos_minutes_per_day": 1600
   },
-  "caps_rationale": "2026-11-08 cap raise 14380 to 14400: PR linux budget is 14382.4 on main, already above the old cap, so the cap moves to 14400 for that existing overage. The funnel dashboard trigger row in #24942 runs on push to main only and is not counted in this PR cap. #21237 six-shard rebalance follows run 38168319908: 1727 files, four shard contract walls 710/472/772/651s, and only 17s of Dream file spans on the failing shard. The 720-second per-shard regression budget stays unchanged. Forecast 8 minutes per runner over six runners versus the prior 9 over four adds 1428 Linux minutes/day at the existing 119 runs/day, yielding 13506.2 Linux minutes/day before fork Dart coverage. The 2026-10-13 contributor audit adds four fork Dart PR runs/day at the retained 17-minute p50 (+68), yielding 13574.2 Linux minutes/day. Set the Linux cap to 13620 to cover that forecast. The conservative matrix-multiplied dependency-path forecast and cap remain 49 minutes; actual shards execute in parallel. The macOS cap remains 1600 minutes/day. Nightly Dart is outside the PR cap. Re-seed from terminal executions in the next weekly audit. 2026-10-21 plan B B2 (named by David) adds role_images.yml: about one path-filtered PR run a day of the roles (25 min) and edge (12 min) jobs, +37 Linux minutes/day (13637.4 forecast); Linux cap 13660. 2026-10-29 ghguards (named by David) runs both hermetic contract gauntlets on every backend PR instead of per-suite path filters (#23919 skipped the sync gauntlet on a sync-processing PR): listen 19->62 runs/day at p50 11 (+473) and sync 13->62 at p50 5 (+245), +718 Linux minutes/day (14367.4 forecast); Linux cap 14380. 2026-11-03 ciflake: backend unit fanout 6->8 with proportional p50 forecast 8->6 minutes/runner leaves aggregate forecast (48 runner-minutes/run) and all caps unchanged; measured full-suite walls motivate capacity, not a relaxed 720s test gate. 2026-11-11 M3 PR1 'Firestore read budgets: harness + batch-unit and conversation-list scenarios (M3 PR1)' raises emulator-proofs p50 4 to 6 minutes (+40 PR Linux minutes/day over 20 expected PR runs; nightly excluded), moving the forecast to 14426.4 and the Linux cap to 14440 to retain 13.6 minutes/day headroom. 2026-11-26 #26303 (pipeline lab front door; .github changes named by David): new advisory job backend-hermetic-e2e.yml/pipeline-lab-scenarios at p50 3 minutes (measured 1m57s-2m39s on its first four PR runs) over 62 PR runs/day (+186), and the contract-suite path filters widened to each suite's import closure, the #23919 escape class: emulator-proofs 22->63 runs/day at p50 6 (+246), desktop-backend-contracts contracts and desktop-core-e2e-t0 32->63 at p50 1 (+62), backend-checks static-contracts (+12). +506 Linux minutes/day over main's 14381 gives a 14887.0 forecast; Linux cap 14900. macOS cap and time-to-signal cap unchanged. 2026-11-26 pipeline lab follow-up (operation budgets, 13 committed scenarios): backend-hermetic-e2e.yml/pipeline-lab-scenarios p50 3 -> 5 minutes (run step measured locally 34.7 s -> 127.9 s with the job's arguments) over 63 runs/day, +126 Linux minutes/day over 14887.0 gives a 15013.0 forecast; Linux cap 15020. macOS cap and time-to-signal cap unchanged. SCA-4138 raises the Linux cap from 15020 to 15360 for the separated UI approval jobs. Keeping the lifecycle forecast and budgeting for both trusted checkouts and dispatch/status APIs adds 341.5 Linux runner-minutes per day to main's computed 15011.0 forecast, for a total of 15352.5. The pipeline-lab rationale above records 15013.0; the inventory checker computes 15011.0. The macOS and time-to-signal caps stay at their existing values.",
+  "caps_rationale": "2026-11-29 cap raise 15360 to 15600: `Backend unit suite` must report on every PR to be a required check (David 2026-11-29, auto-merge on required green), which adds the one-minute tier job and the one-minute gate to the roughly 91 daily PRs outside the suite's paths, plus one conservative extra shard and guardrail run: 15358.5 to 15584.5 Linux minutes/day. Standard runners on this public repository are free. 2026-11-08 cap raise 14380 to 14400: PR linux budget is 14382.4 on main, already above the old cap, so the cap moves to 14400 for that existing overage. The funnel dashboard trigger row in #24942 runs on push to main only and is not counted in this PR cap. #21237 six-shard rebalance follows run 38168319908: 1727 files, four shard contract walls 710/472/772/651s, and only 17s of Dream file spans on the failing shard. The 720-second per-shard regression budget stays unchanged. Forecast 8 minutes per runner over six runners versus the prior 9 over four adds 1428 Linux minutes/day at the existing 119 runs/day, yielding 13506.2 Linux minutes/day before fork Dart coverage. The 2026-10-13 contributor audit adds four fork Dart PR runs/day at the retained 17-minute p50 (+68), yielding 13574.2 Linux minutes/day. Set the Linux cap to 13620 to cover that forecast. The conservative matrix-multiplied dependency-path forecast and cap remain 49 minutes; actual shards execute in parallel. The macOS cap remains 1600 minutes/day. Nightly Dart is outside the PR cap. Re-seed from terminal executions in the next weekly audit. 2026-10-21 plan B B2 (named by David) adds role_images.yml: about one path-filtered PR run a day of the roles (25 min) and edge (12 min) jobs, +37 Linux minutes/day (13637.4 forecast); Linux cap 13660. 2026-10-29 ghguards (named by David) runs both hermetic contract gauntlets on every backend PR instead of per-suite path filters (#23919 skipped the sync gauntlet on a sync-processing PR): listen 19->62 runs/day at p50 11 (+473) and sync 13->62 at p50 5 (+245), +718 Linux minutes/day (14367.4 forecast); Linux cap 14380. 2026-11-03 ciflake: backend unit fanout 6->8 with proportional p50 forecast 8->6 minutes/runner leaves aggregate forecast (48 runner-minutes/run) and all caps unchanged; measured full-suite walls motivate capacity, not a relaxed 720s test gate. 2026-11-11 M3 PR1 'Firestore read budgets: harness + batch-unit and conversation-list scenarios (M3 PR1)' raises emulator-proofs p50 4 to 6 minutes (+40 PR Linux minutes/day over 20 expected PR runs; nightly excluded), moving the forecast to 14426.4 and the Linux cap to 14440 to retain 13.6 minutes/day headroom. 2026-11-26 #26303 (pipeline lab front door; .github changes named by David): new advisory job backend-hermetic-e2e.yml/pipeline-lab-scenarios at p50 3 minutes (measured 1m57s-2m39s on its first four PR runs) over 62 PR runs/day (+186), and the contract-suite path filters widened to each suite's import closure, the #23919 escape class: emulator-proofs 22->63 runs/day at p50 6 (+246), desktop-backend-contracts contracts and desktop-core-e2e-t0 32->63 at p50 1 (+62), backend-checks static-contracts (+12). +506 Linux minutes/day over main's 14381 gives a 14887.0 forecast; Linux cap 14900. macOS cap and time-to-signal cap unchanged. 2026-11-26 pipeline lab follow-up (operation budgets, 13 committed scenarios): backend-hermetic-e2e.yml/pipeline-lab-scenarios p50 3 -> 5 minutes (run step measured locally 34.7 s -> 127.9 s with the job's arguments) over 63 runs/day, +126 Linux minutes/day over 14887.0 gives a 15013.0 forecast; Linux cap 15020. macOS cap and time-to-signal cap unchanged. SCA-4138 raises the Linux cap from 15020 to 15360 for the separated UI approval jobs. Keeping the lifecycle forecast and budgeting for both trusted checkouts and dispatch/status APIs adds 341.5 Linux runner-minutes per day to main's computed 15011.0 forecast, for a total of 15352.5. The pipeline-lab rationale above records 15013.0; the inventory checker computes 15011.0. The macOS and time-to-signal caps stay at their existing values.",
   "jobs": {
     "backend-checks.yml/changes": {
       "budget_p50_minutes": 2,
@@ -331,13 +331,13 @@
       "display_name": "Backend unit guardrails",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 75,
-      "if": "needs.ci-tier.outputs.full_ci == 'true'",
+      "expected_runs_per_day": 76,
+      "if": "needs.ci-tier.outputs.applies == 'true' && needs.ci-tier.outputs.full_ci == 'true'",
       "matrix": {},
       "matrix_size": 1,
       "needs": "ci-tier",
       "owner": "CI maintainers",
-      "rationale": "#21780 runs 38823920783/38827426342 hit the 10m whole-job ceiling; the second completed all 2040 assertions in 535.44s before setup/cleanup pushed it over. A bounded 15m ceiling admits the complete suite. Retain the 3m p50 improvement target and existing runner, triggers, matrix and daily forecast. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-10-26 memory-maintenance-job retirement removes the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively.",
+      "rationale": "#21780 runs 38823920783/38827426342 hit the 10m whole-job ceiling; the second completed all 2040 assertions in 535.44s before setup/cleanup pushed it over. A bounded 15m ceiling admits the complete suite. Retain the 3m p50 improvement target and existing runner, triggers, matrix and daily forecast. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-10-26 memory-maintenance-job retirement removes the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. The guardrails keep their full_ci condition and now also require the suite to apply, on the same path list, so executions are expected to stay at 75/day; one extra daily run is budgeted conservatively.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -350,8 +350,8 @@
       "display_name": "Backend unit shard ${{ matrix.shard }}/8",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 121,
-      "if": null,
+      "expected_runs_per_day": 122,
+      "if": "needs.ci-tier.outputs.applies == 'true'",
       "matrix": {
         "shard": [
           "1",
@@ -367,7 +367,7 @@
       "matrix_size": 8,
       "needs": "ci-tier",
       "owner": "CI maintainers",
-      "rationale": "2026-11-17 selection v2: shards now wait for the one-minute ci-tier job, which plans the selection once so all eight shards partition the same file list (import-graph selection, ci:full label, main diff since the last green main run plus a rotating 1/8 slice). Backtest over the last 300 backend-touching first-parent main commits (backend/scripts/backtest_backend_unit_selection.py --ref origin/main at 0ce396503a55): mean selected files 2095.4 -> 1042.8 (-50.2%), median 2951 -> 530, full-suite runs 212 -> 42, with no narrow legacy selection lost. The 6-minute p50 assumed a full-suite median; with a 530-file median the p50 forecast drops to 5 minutes per runner (about 1.5 minutes setup plus a smaller test share), keeping the critical path at 1 + 5x8 + 1 = 42 minutes under the 49-minute cap. No measured p50 is claimed; re-seed from completed runs after merge. Prior: 2026-11-03 ciflake eight-shard sizing (run 41672443401). SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively.",
+      "rationale": "2026-11-17 selection v2: shards now wait for the one-minute ci-tier job, which plans the selection once so all eight shards partition the same file list (import-graph selection, ci:full label, main diff since the last green main run plus a rotating 1/8 slice). Backtest over the last 300 backend-touching first-parent main commits (backend/scripts/backtest_backend_unit_selection.py --ref origin/main at 0ce396503a55): mean selected files 2095.4 -> 1042.8 (-50.2%), median 2951 -> 530, full-suite runs 212 -> 42, with no narrow legacy selection lost. The 6-minute p50 assumed a full-suite median; with a 530-file median the p50 forecast drops to 5 minutes per runner (about 1.5 minutes setup plus a smaller test share), keeping the critical path at 1 + 5x8 + 1 = 42 minutes under the 49-minute cap. No measured p50 is claimed; re-seed from completed runs after merge. Prior: 2026-11-03 ciflake eight-shard sizing (run 41672443401). SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. The shards run only when that scope step says the suite applies, and the path list is the one the trigger used, so executions are expected to stay at 121/day; one extra daily run is budgeted conservatively.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -380,7 +380,7 @@
       "display_name": "Backend unit suite",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "sampled-pr-day",
-      "expected_runs_per_day": 119,
+      "expected_runs_per_day": 211,
       "if": "${{ always() && !cancelled() }}",
       "matrix": {},
       "matrix_size": 1,
@@ -390,7 +390,7 @@
         "backend-unit-guardrails"
       ],
       "owner": "CI maintainers",
-      "rationale": "#11183 adds the X connector deploy workflow to this backend-contract trigger; one daily run over the PR M forecast of 116 until the next weekly audit P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-10-26 memory-maintenance-job retirement removes the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively.",
+      "rationale": "#11183 adds the X connector deploy workflow to this backend-contract trigger; one daily run over the PR M forecast of 116 until the next weekly audit P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-10-26 memory-maintenance-job retirement removes the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. The one-minute gate now reports on every PR: 119 to 211 runs/day, matching the hermetic merge gate's all-PR volume; out of scope it only checks that the shards were skipped.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -403,13 +403,13 @@
       "display_name": "Resolve CI Tier",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "unsampled-pr-sentinel",
-      "expected_runs_per_day": 121,
+      "expected_runs_per_day": 212,
       "if": null,
       "matrix": {},
       "matrix_size": 1,
       "needs": [],
       "owner": "CI maintainers",
-      "rationale": "#11183 adds the X connector deploy workflow to this backend-contract trigger; one daily label read over the PR M forecast of 118 until the next weekly audit P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-10-26 memory-maintenance-job retirement removes the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively.",
+      "rationale": "#11183 adds the X connector deploy workflow to this backend-contract trigger; one daily label read over the PR M forecast of 118 until the next weekly audit P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-10-26 memory-maintenance-job retirement removes the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. This one-minute job now starts on every PR: 121 to 212 runs/day, matching backend-hermetic-e2e.yml/scope.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4193,59 +4193,9 @@
     "backend-unit-tests.yml": {
       "name": "Backend Unit Tests",
       "owner": "CI maintainers",
-      "rationale": "#11183 includes the manual X connector job deployment workflow in backend contract CI; one additional daily run over the PR M forecast is budgeted conservatively. The 2026-10-18 JIT retirement removes the deleted local QA harness from this workflow's path filter. P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. The 2026-10-26 memory-maintenance-job retirement drops the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively.",
+      "rationale": "#11183 includes the manual X connector job deployment workflow in backend contract CI; one additional daily run over the PR M forecast is budgeted conservatively. The 2026-10-18 JIT retirement removes the deleted local QA harness from this workflow's path filter. P18 adds one daily reusable nightly call; PR triggers and test commands stay unchanged. The 2026-10-26 memory-maintenance-job retirement drops the deleted gcp_memory_maintenance_job*.yml paths from this trigger. SCA-3120 adds the deploy-projection-pump composite to this backend-contract trigger; it changes only with that composite, so one extra daily run is budgeted conservatively. 2026-11-29 (David: auto-merge on required green): the pull_request trigger drops its paths so `Backend unit suite` reports on every PR and can be required; the tier job applies the same push paths as a scope step. Out-of-scope PRs run the tier job and the gate only (about 2 Linux minutes); the shard set is unchanged.",
       "triggers": {
-        "pull_request": {
-          "paths": [
-            ".gitignore",
-            "backend/**",
-            "package.json",
-            "package-lock.json",
-            "config/deployment-setting-classification.json",
-            "firestore.indexes.json",
-            ".github/actions/detect-changes/**",
-            ".github/actions/ci-tier/**",
-            ".github/actions/deploy-backend-stack/**",
-            ".github/actions/deploy-projection-pump/**",
-            ".github/actions/sync-backfill-lifecycle/**",
-            ".github/actions/firestore-readiness/**",
-            ".github/actions/release-eligibility/action.yml",
-            ".github/actions/transcription-release-candidate-probe/**",
-            ".github/workflows/backend-checks.yml",
-            ".github/workflows/backend-hermetic-e2e.yml",
-            ".github/workflows/backend-unit-tests.yml",
-            ".github/workflows/desktop-checks.yml",
-            ".github/workflows/desktop-swift-ci.yml",
-            ".github/workflows/desktop_backend_auto_dev.yml",
-            ".github/workflows/desktop_backend_prod.yml",
-            ".github/workflows/repo-checks.yml",
-            ".github/workflows/release-eligibility.yml",
-            ".github/workflows/desktop_promote_beta.yml",
-            ".github/workflows/desktop_rollback_beta.yml",
-            ".github/workflows/desktop_breakglass_rollout_beta.yml",
-            ".github/workflows/desktop_beta_admission_control.yml",
-            ".github/workflows/desktop_promote_prod.yml",
-            ".github/workflows/gcp_backend.yml",
-            ".github/workflows/gcp_backend_auto_dev.yml",
-            ".github/workflows/gcp_cloud_run_metrics_egress.yml",
-            ".github/workflows/gcp_firestore_indexes.yml",
-            ".github/workflows/gcp_backend*.yml",
-            ".github/workflows/gcp_llm_gateway.yml",
-            ".github/workflows/gcp_notifications_job.yml",
-            ".github/workflows/gcp_x_connector_sync_job.yml",
-            ".github/scripts/check_backend_deploy_source_admission.py",
-            ".github/scripts/verify_auto_backend_release_admission.py",
-            ".github/scripts/verify_backend_release_admission.py",
-            ".github/scripts/verify_release_eligibility.py",
-            ".github/workflows/sync_ledger_fence_cutover.yml",
-            ".github/workflows/**",
-            "scripts/changed-files",
-            "scripts/install-git-hooks.sh",
-            "scripts/pre-push",
-            "scripts/pre-push-singleflight",
-            "scripts/voice-provider-probe.sh"
-          ]
-        },
+        "pull_request": "",
         "push": {
           "branches": [
             "main"
