@@ -127,6 +127,8 @@ prod:
     TRANSCRIPTION_FINAL_PASS_UID_ALLOWLIST: [backend, backend-sync, backend-sync-backfill]
     TRANSCRIPTION_SHADOW_UID_ALLOWLIST: [backend, backend-sync, backend-sync-backfill]
   # stale: not read by backend code on main (or a malformed name); the lead reverts it, then the entry is removed
+    DREAM_AGENT_FULL_CONTEXT_UIDS: [backend-sync, backend-sync-backfill]  # private or runtime-owned; value carried by omi-deployer
+    MEMORY_MODE: [backend, backend-sync, backend-sync-backfill]  # private or runtime-owned; value carried by omi-deployer
   stale:
     API_BASE_URL: [backend, backend-integration]
     BASIC_PLAN_GATE_EAGER_EXTRACTION_ENABLED: [backend, backend-sync, backend-sync-backfill]
