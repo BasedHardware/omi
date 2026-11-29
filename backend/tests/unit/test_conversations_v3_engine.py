@@ -1021,8 +1021,8 @@ async def test_stretch_just_over_two_hours_keeps_main_cuts(monkeypatch):
 async def test_three_hour_stretch_merges_between_main_cuts(monkeypatch):
     """Three hours with several size cuts: fewer parts, only main's boundaries, none over two hours."""
     monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
-    scaled(monkeypatch)
-    source = recording(segments=dinner_segments(lines=216, minutes=180))
+    scaled(monkeypatch, 20)
+    source = recording(segments=dinner_segments(lines=108, minutes=180))
     groups = outline.stretches([source], NOW + timedelta(hours=5))
     lines = groups[0]['lines']
     main = ids(main_capped(lines))
