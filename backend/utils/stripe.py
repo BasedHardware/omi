@@ -397,6 +397,22 @@ def find_billable_app_subscription_ids(uid: str) -> list[str]:
     ]
 
 
+def find_app_subscription_ids(app_id: str, uid: str) -> list[str]:
+    """Every non-terminal subscription for this uid+app_id (payment links create one customer per purchase)."""
+    if not stripe.api_key:
+        return []
+    query = f"metadata['uid']:'{_search_escape(uid)}' AND metadata['app_id']:'{_search_escape(app_id)}'"
+    return [
+        subscription.id
+        for subscription in stripe.Subscription.search(query=query, limit=100).auto_paging_iter()
+        if subscription.get('status') not in TERMINAL_SUBSCRIPTION_STATUSES
+    ]
+
+
+def _search_escape(value: str) -> str:
+    return value.replace('\\', '\\\\').replace("'", "\\'")
+
+
 def find_app_subscription_by_customer_id(
     customer_id: str, app_id: str, uid: str, status_filter: str = 'all'
 ) -> Optional[Dict[str, Any]]:
@@ -436,12 +452,12 @@ def find_app_subscription_by_metadata(app_id: str, uid: str, status_filter: str 
 
 
 def modify_subscription(subscription_id: str, **kwargs: Any) -> Any:
-    """Modify a Stripe subscription with given parameters."""
+    """Modify a Stripe subscription with given parameters. Raises on failure."""
     try:
         return stripe.Subscription.modify(subscription_id, **kwargs)
     except Exception as e:
         logger.error(f"Error modifying subscription {subscription_id}: {e}")
-        return None
+        raise
 
 
 def create_app_payment_link(price_id: str, app_id: str, stripe_acc_id: str):

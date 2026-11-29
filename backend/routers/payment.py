@@ -1625,12 +1625,15 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
             current_period_end = None
             if session.get("subscription"):
                 subscription_id = session["subscription"]
-                subscription = await run_blocking(
-                    stripe_executor,
-                    stripe_utils.modify_subscription,
-                    subscription_id,
-                    metadata={"uid": uid, "app_id": app_id},
-                )
+                try:
+                    subscription = await run_blocking(
+                        stripe_executor,
+                        stripe_utils.modify_subscription,
+                        subscription_id,
+                        metadata={"uid": uid, "app_id": app_id},
+                    )
+                except Exception:  # modify_subscription logs; keep granting the app as before
+                    subscription = None
                 current_period_end = subscription.get('current_period_end') if subscription else None
                 # Store the customer ID for app subscription so that it is easy to cancel the subscription
                 customer_id = session.get("customer")
@@ -2469,20 +2472,31 @@ def cancel_app_subscription(app_id: str, uid: str = Depends(auth.get_current_use
     """Cancel user's subscription for a specific app"""
     try:
 
+        # A payment link makes a new customer + subscription per purchase, so cancel every live one.
         target_subscription = find_app_subscription(app_id, uid, status_filter='active')
-
-        if not target_subscription:
+        subscription_ids = []
+        if target_subscription:
+            if not target_subscription.get('id'):
+                raise HTTPException(status_code=404, detail="Invalid subscription data")
+            subscription_ids.append(target_subscription['id'])
+        subscription_ids += [
+            sub_id for sub_id in stripe_utils.find_app_subscription_ids(app_id, uid) if sub_id not in subscription_ids
+        ]
+        if not subscription_ids:
             raise HTTPException(status_code=404, detail="Active subscription not found for this app")
 
-        target_subscription_id = target_subscription.get('id')
-        if not target_subscription_id:
-            raise HTTPException(status_code=404, detail="Invalid subscription data")
-
-        # Cancel the subscription at period end
-        updated_sub = stripe_utils.modify_subscription(
-            target_subscription_id,
-            cancel_at_period_end=True,
-        )
+        # Cancel at period end; attempt all before surfacing the first failure.
+        updated_sub = None
+        failure_detail = None
+        for sub_id in subscription_ids:
+            try:
+                updated_sub = stripe_utils.modify_subscription(sub_id, cancel_at_period_end=True)
+            except stripe.error.StripeError as e:
+                logger.error(f"Stripe error canceling app subscription: {sanitize(str(e))}")
+                if failure_detail is None:
+                    failure_detail = _stripe_client_error_detail(e, "Could not cancel subscription. Please try again.")
+        if failure_detail:
+            raise HTTPException(status_code=400, detail=failure_detail)
 
         updated_sub_dict = updated_sub.to_dict()
 
