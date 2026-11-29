@@ -624,7 +624,7 @@ async def test_overlapping_turns_at_the_cap_keep_one_owner_across_passes(strict,
     assert seen[0]['a'] != seen[0]['b'] == seen[0]['c']
 
 
-def main_capped(lines, sections, committed=(), *, size_cap=False, size_cuts=None, keep=frozenset()):
+def main_capped(lines, sections, committed=(), *, size_cap=False, **_cuts):
     # planner._capped before this change (main b301dc3): cut at the section nearest the middle.
     from utils.conversations.v3.planner import CAP
 
@@ -1059,28 +1059,60 @@ async def test_delayed_short_topics_across_recordings(strict, monkeypatch, deliv
         assert rows[0]['home_hidden'] is False
 
 
+def scaled_budgets(monkeypatch, factor=10):
+    """Both estimate budgets and the commit-size limits / ``factor``: the same decisions on fewer lines."""
+    from utils.conversations.v3 import size_check
+
+    planner = service.planner
+    monkeypatch.setattr(planner, 'TRANSCRIPT_BUDGET', planner.TRANSCRIPT_BUDGET // factor)
+    monkeypatch.setattr(planner, 'MAIN_TRANSCRIPT_BUDGET', planner.MAIN_TRANSCRIPT_BUDGET // factor)
+    monkeypatch.setattr(size_check, 'FIELD_LIMIT', size_check.FIELD_LIMIT // factor)
+    monkeypatch.setattr(size_check, 'DOCUMENT_LIMIT', size_check.DOCUMENT_LIMIT // factor)
+    return size_check
+
+
+def visible(strict):
+    return {row['id']: [s['id'] for s in row['transcript_segments']] for row in derived(strict)}
+
+
+def size_guard(monkeypatch, factor=1):
+    """StrictFirestore with Firestore's property and document limits (/ ``factor``) on derived rows."""
+    from utils.firestore_document_size import estimate_firestore_document_bytes as stored_size
+
+    original_set = StrictFirestoreTransaction.set
+    written = []
+
+    def limited_set(tx, ref, row, **kwargs):
+        if row.get('v3_derived'):
+            field = stored_size({'transcript_segments': row.get('transcript_segments')}, None)
+            document = stored_size(row, '/'.join(ref.path))
+            written.append((field, document))
+            if field > 1048487 // factor or document > 1024 * 1024 // factor:
+                raise InvalidArgument('The value of property "transcript_segments" is longer than 1048487 bytes')
+        return original_set(tx, ref, row, **kwargs)
+
+    monkeypatch.setattr(StrictFirestoreTransaction, 'set', limited_set)
+    return written
+
+
 @pytest.mark.asyncio
-async def test_merged_row_is_stored_as_the_bytes_it_was_checked_as_on_every_attempt(strict, monkeypatch):
-    """Speech main cut by size stores as one row: the checked encoding, never re-encoded, across a retry."""
+async def test_checked_bytes_are_written_on_every_attempt(strict, monkeypatch):
+    """Every row is sized with the commit codec before commit and written as exactly those bytes, across a retry."""
     from google.api_core.exceptions import Aborted
 
     from database.conversations_v3_row_codec import CHECKED_ENCODING
     from tests.unit.test_conversations_v3_engine import dinner_segments
-    from utils.conversations.v3 import size_merge
 
-    # Main's estimate budget and the merge limits / 10: the same path on 70 lines.
-    monkeypatch.setattr(service.planner, 'TRANSCRIPT_BUDGET', service.planner.TRANSCRIPT_BUDGET // 10)
-    monkeypatch.setattr(size_merge, 'FIELD_LIMIT', size_merge.FIELD_LIMIT // 10)
-    monkeypatch.setattr(size_merge, 'DOCUMENT_LIMIT', size_merge.DOCUMENT_LIMIT // 10)
+    size_check = scaled_budgets(monkeypatch)
     checked = {}
-    check = size_merge.check
+    check = size_check.check
 
-    def capture(uid, rows, existing, *accepted):
-        failed = check(uid, rows, existing, *accepted)
+    def capture(uid, rows, existing):
+        over = check(uid, rows, existing)
         checked.update({row['id']: deepcopy(row[CHECKED_ENCODING]) for row in rows if CHECKED_ENCODING in row})
-        return failed
+        return over
 
-    monkeypatch.setattr(size_merge, 'check', capture)
+    monkeypatch.setattr(size_check, 'check', capture)
     encoded = []
     encode = store.encode_row
     monkeypatch.setattr(
@@ -1103,104 +1135,114 @@ async def test_merged_row_is_stored_as_the_bytes_it_was_checked_as_on_every_atte
     assert await reconcile_at(strict, monkeypatch, end + timedelta(hours=1)) == 'committed'
     (row,) = derived(strict)
     assert list(checked) == [row['id']] and row['id'] not in encoded
-    assert len(written) == 2
-    assert all(stored == checked[row['id']]['transcript_segments'] for stored in written)
-    assert row['transcript_segments'] == checked[row['id']]['transcript_segments']
-
-
-def scaled_merge(monkeypatch):
-    """Main's estimate budget and the merge limits / 10: the merge path on a tenth of the lines."""
-    from utils.conversations.v3 import size_merge
-
-    monkeypatch.setattr(service.planner, 'TRANSCRIPT_BUDGET', service.planner.TRANSCRIPT_BUDGET // 10)
-    monkeypatch.setattr(size_merge, 'FIELD_LIMIT', size_merge.FIELD_LIMIT // 10)
-    monkeypatch.setattr(size_merge, 'DOCUMENT_LIMIT', size_merge.DOCUMENT_LIMIT // 10)
-
-
-def visible(strict):
-    return [(row['id'], [s['id'] for s in row['transcript_segments']]) for row in derived(strict)]
-
-
-async def passes_against_main(strict, monkeypatch, steps):
-    """Run ``steps`` (each puts input and returns the pass's ``now``) with the size merge, then again as main."""
-    from utils.conversations.v3 import size_merge
-
-    results = []
-    for mode in ('merge', 'main'):
-        strict.rows.clear()
-        if mode == 'main':
-
-            async def nothing(*_args):
-                return None
-
-            monkeypatch.setattr(size_merge, 'merged_rows', nothing)
-        snapshots = []
-        for step in steps:
-            now, entries = step()
-            assert await reconcile_at(strict, monkeypatch, now, outline_entries=entries) == 'committed'
-            snapshots.append(visible(strict))
-        results.append(snapshots)
-    return results
+    assert len(written) == 2 and all(stored == checked[row['id']]['transcript_segments'] for stored in written)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('case', ['re_outline', 'one_more_line', 'revised_text'])
-async def test_live_cards_never_size_merge_and_match_main(strict, monkeypatch, case):
-    """Round-5 review: a published card that is still open grows, re-outlines and re-cuts exactly as on main."""
+@pytest.mark.parametrize('cohesion', ['on', 'off'])
+async def test_dinner_density_speech_stays_one_card_through_live_passes_and_end(strict, monkeypatch, cohesion):
+    """Production shape at a tenth (702 lines in 65 minutes; main cut it 485 + 217 while live): one card from the
+    first pass to End, under one id, its extent growing and its claims all naming it."""
     from tests.unit.test_conversations_v3_engine import dinner_segments
 
-    scaled_merge(monkeypatch)
+    scaled_budgets(monkeypatch)
+    monkeypatch.setenv('CONVERSATIONS_V3_STRETCH_COHESION', cohesion)
+    segments = dinner_segments(lines=70)
+    card = None
+    for count in (20, 40, 55, 70):
+        landed = T0 + timedelta(seconds=segments[count - 1]['end'])
+        put_recording(strict, segments[:count], status='in_progress', landed=landed)
+        assert await reconcile_at(strict, monkeypatch, landed + timedelta(seconds=30)) == 'committed'
+        (row,) = derived(strict)
+        assert row['status'] == 'in_progress' and [s['id'] for s in row['transcript_segments']] == [
+            s['id'] for s in segments[:count]
+        ]
+        assert card is None or row['id'] == card
+        card = row['id']
+        assert {claim['conversation_id'] for claim in strict.rows[path('r')]['claims']} == {card}
+    put_recording(strict, segments, status='completed', landed=landed)
+    assert await reconcile_at(strict, monkeypatch, landed + timedelta(minutes=10)) == 'committed'
+    (row,) = derived(strict)
+    assert row['id'] == card and len(row['transcript_segments']) == 70 and row['status'] != 'in_progress'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', ['one_more_line', 'revised_text', 're_outline'])
+async def test_round5_live_counterexamples_never_reshuffle(strict, monkeypatch, case):
+    """Round-5 review, at a tenth, run as two live passes.
+    - one_more_line: the open card grows 70 -> 71 under its id (main: 48 locked + 22 -> 23).
+    - revised_text: a card whose text is revised under the same ids keeps its id and lines (main: 41 + 4).
+    - re_outline: an outline naming a new topic mid-card on the next pass; the open card grows under its id."""
+    from tests.unit.test_conversations_v3_engine import dinner_segments
+
+    scaled_budgets(monkeypatch)
     monkeypatch.setenv('CONVERSATIONS_V3_STRETCH_COHESION', 'on' if case == 'one_more_line' else 'off')
     segments = dinner_segments(lines=71, minutes=30)
     topic = {'kind': 'conversation', 'line': '', 'people': [], 'sections': []}
     one = [{'first_line': 1, 'title': 'Talk', **topic}]
+    split = one + [{'first_line': 36, 'title': 'New', **topic}]
 
-    def live(lines, entries=one, revise=False):
-        def step():
-            put = deepcopy(lines)
-            if revise:
-                for segment in put:
-                    segment['text'] = ' '.join([segment['text']] * 3)
-            end = T0 + timedelta(seconds=put[-1]['end'])
-            put_recording(strict, put, status='in_progress', landed=end)
-            return end + timedelta(seconds=30), entries
+    async def live(lines, entries=one, revise=False):
+        put = deepcopy(lines)
+        if revise:
+            for segment in put:
+                segment['text'] = ' '.join([segment['text']] * 3)
+        end = T0 + timedelta(seconds=put[-1]['end'])
+        put_recording(strict, put, status='in_progress', landed=end)
+        assert (
+            await reconcile_at(strict, monkeypatch, end + timedelta(seconds=30), outline_entries=entries) == 'committed'
+        )
+        return visible(strict)
 
-        return step
-
-    if case == 're_outline':
-        steps = [live(segments[:70]), live(segments[:70], one + [{'first_line': 36, 'title': 'New', **topic}])]
-    elif case == 'one_more_line':
-        steps = [live(segments[:70]), live(segments[:71])]
+    size = 45 if case == 'revised_text' else 70
+    ((card, lines),) = (await live(segments[:size])).items()
+    assert len(lines) == size
+    if case == 'one_more_line':
+        assert await live(segments[:71]) == {card: [s['id'] for s in segments[:71]]}
+    elif case == 'revised_text':
+        assert await live(segments[:45], revise=True) == {card: lines}
     else:
-        steps = [live(segments[:45]), live(segments[:45], revise=True)]
-    merged, main = await passes_against_main(strict, monkeypatch, steps)
-    assert merged == main
-    assert len(main[-1]) > 1 or case == 'one_more_line'
+        # The open stretch keeps its cached outline, so the card grows under its id with no reshuffle.
+        assert await live(segments[:71], split) == {card: [s['id'] for s in segments[:71]]}
+
+
+@pytest.mark.asyncio
+async def test_near_incompressible_speech_commits_under_the_limits(strict, monkeypatch, caplog):
+    """With the real commit codec: a row the doubled estimate allows but that would store past the limits is
+    planned with main's budget, and the pass commits with every row under Firestore's limits (scaled)."""
+    from database import conversations as real
+    from tests.unit.test_conversations_v3_engine import dinner_segments
+
+    monkeypatch.setattr(store.conversations, '_prepare_conversation_for_write', real._prepare_conversation_for_write)
+    # This fixture stubs transcript encryption (about half the stored bytes), so every bound is / 20 here.
+    size_check = scaled_budgets(monkeypatch)
+    monkeypatch.setattr(size_check, 'FIELD_LIMIT', size_check.FIELD_LIMIT // 2)
+    monkeypatch.setattr(size_check, 'DOCUMENT_LIMIT', size_check.DOCUMENT_LIMIT // 2)
+    written = size_guard(monkeypatch, factor=20)
+    rng = random.Random(2918)
+    segments = dinner_segments(lines=45, minutes=60)
+    for segment in segments:
+        segment['text'] = ' '.join(base64.b64encode(rng.randbytes(21)).decode() for _ in range(120))
+    end = T0 + timedelta(seconds=segments[-1]['end'])
+    put_recording(strict, segments, status='completed', landed=end)
+    strict.rows[path('r')]['data_protection_level'] = 'enhanced'
+    with caplog.at_level('INFO'):
+        assert await reconcile_at(strict, monkeypatch, end + timedelta(hours=1)) == 'committed'
+    assert 'event=v3_transcript_size_check outcome=replan' in caplog.text
+    assert len(derived(strict)) > 3 and written
+    assert all(field <= 1048487 // 20 and document <= 1024 * 1024 // 20 for field, document in written)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('size', ['overflow', 'small'])
 async def test_late_speech_into_a_locked_card_never_overflows_it(strict, monkeypatch, size):
-    """Round-5 review: late speech that would push a merged, End-locked card past the limits goes to a
-    continuation row (the card and its claims unchanged); a small late append lands in the card as on main."""
+    """Round-5 review: late speech that would push an End-locked card past the limits goes to a continuation row
+    (the card and its claims unchanged); a small late append lands in the card exactly as on main."""
     from tests.unit.test_conversations_v3_engine import dinner_segments
-    from utils.conversations.v3 import locked_append, planner
-    from utils.firestore_document_size import estimate_firestore_document_bytes as stored_size
+    from utils.conversations.v3 import locked_append
 
-    scaled_merge(monkeypatch)
-    monkeypatch.setattr(locked_append, 'FIELD_LIMIT', locked_append.FIELD_LIMIT // 10)
-    monkeypatch.setattr(locked_append, 'DOCUMENT_LIMIT', locked_append.DOCUMENT_LIMIT // 10)
-    original_set = StrictFirestoreTransaction.set
-
-    def limited_set(tx, ref, row, **kwargs):
-        # Firestore's limits / 10, like every other bound in this test.
-        if row.get('v3_derived'):
-            field = stored_size({'transcript_segments': row.get('transcript_segments')}, None)
-            if field > 1048487 // 10 or stored_size(row, '/'.join(ref.path)) > 1024 * 1024 // 10:
-                raise InvalidArgument('The value of property "transcript_segments" is longer than 1048487 bytes')
-        return original_set(tx, ref, row, **kwargs)
-
-    monkeypatch.setattr(StrictFirestoreTransaction, 'set', limited_set)
+    scaled_budgets(monkeypatch)
+    size_guard(monkeypatch, factor=10)
     first = dinner_segments(lines=70, minutes=30)
     last = T0 + timedelta(seconds=first[-1]['end'])
     put_recording(strict, first, status='completed', landed=last)
@@ -1208,13 +1250,12 @@ async def test_late_speech_into_a_locked_card_never_overflows_it(strict, monkeyp
     (card,) = derived(strict)
     assert len(card['transcript_segments']) == 70  # main would have cut it near line 48
     end = last + timedelta(seconds=280)
-    strict.rows[path(card['id'])].update({planner.CUT_FIELD: end, 'manual_end': True})
+    strict.rows[path(card['id'])].update({service.planner.CUT_FIELD: end, 'manual_end': True})
     claims = deepcopy(strict.rows[path('r')]['claims'])
     stored = deepcopy(strict.rows[path(card['id'])]['transcript_segments'])
 
     rng = random.Random(5)
-    count = 30 if size == 'overflow' else 2
-    words = 120 if size == 'overflow' else 4
+    count, words = (30, 120) if size == 'overflow' else (2, 4)
     late = [
         {
             'id': f'late-{i}',
@@ -1253,4 +1294,5 @@ async def test_late_speech_into_a_locked_card_never_overflows_it(strict, monkeyp
     strict.rows[path('r2')].update(v3_pending=True, claims=[])
     strict.rows.pop(path(continuation['id']))
     monkeypatch.setattr(locked_append, 'overflows', lambda *args: False)
+    monkeypatch.setattr(service.size_check, 'check', lambda *args: set())
     assert await reconcile_at(strict, monkeypatch, last + timedelta(minutes=40)) == 'blocked'

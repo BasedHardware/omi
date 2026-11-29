@@ -68,7 +68,7 @@ from utils.conversations.v3 import (
     context,
 )
 from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, rederive_plan, summary_wake
-from utils.conversations.v3 import live_tail, locked_append, size_merge
+from utils.conversations.v3 import live_tail, locked_append, size_check
 from utils.conversations.v3 import capture_device
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -769,7 +769,7 @@ async def _plan_projection(
     # two-hour cap and both projections below.
     ownership = planner.Ownership(immutable, recordings)
 
-    async def plan(keep=frozenset(), size_cuts=None):
+    async def plan(budgets=None, cuts=None):
         proposed = planner.windows(
             groups,
             outlines,
@@ -777,8 +777,8 @@ async def _plan_projection(
             silence_gap=silence_gap,
             defer_topic_lock=custom_timing,
             ownership=ownership,
-            size_cuts=size_cuts,
-            keep=keep,
+            budgets=budgets,
+            cuts=cuts,
         )
         merge = refinement.candidate(proposed, immutable, recordings) if refine_locked else None
         if merge and await run_blocking(db_executor, store.merge_donors_have_tasks, uid, merge[1]['_v3_absorbed']):
@@ -802,7 +802,7 @@ async def _plan_projection(
 
     async def build(windows, merge, reserved, effects=None):
         async def effect(fn, *args):
-            # A merge attempt (v3/size_merge) defers its side effects until its rows are the ones committed.
+            # A plan the size check may replace defers its side effects until its rows are the ones committed.
             if effects is None:
                 await run_blocking(db_executor, fn, *args)
             else:
@@ -921,8 +921,8 @@ async def _plan_projection(
                     identifier = str(uuid5(NAMESPACE_URL, f'{seed}:{suffix}'))
                 row['id'] = identifier
             taken.add(row['id'])
-            if window.get(size_merge.STRETCH_FIELD) is not None:
-                row[size_merge.STRETCH_FIELD] = window[size_merge.STRETCH_FIELD]
+            if window.get(planner.STRETCH_FIELD) is not None:
+                row[planner.STRETCH_FIELD] = window[planner.STRETCH_FIELD]
             contributing = _backfill_runs(window, recordings)
             if derive and len(contributing) > 1:
                 # Undo is scoped to one run; a re-derive never merges rows that different runs own.
@@ -1076,14 +1076,28 @@ async def _plan_projection(
         rows.extend(planner.unavailable_preview(row, recordings) for row in unavailable.values())
         return rows
 
-    size_cuts = set()
-    windows, merge, reserved = await plan(size_cuts=size_cuts)
-    if size_cuts and not derive and merge is None:
-        # Main made pure size cuts: drop those the merged rows provably store without (v3/size_merge).
-        merged = await size_merge.merged_rows(uid, groups, windows, reserved, size_cuts, existing, plan, build)
-        if merged is not None:
-            return merged
-    return await build(windows, merge, reserved)
+    # Every row is sized with the commit codec before it is written (v3/size_check). A stretch with a row that
+    # would not store is planned with main's estimate budget; a published row that fallback would cut is locked
+    # at its stored extent first.
+    fallback = {}
+    for attempt in range(size_check.ATTEMPTS):
+        last = attempt + 1 == size_check.ATTEMPTS
+        cuts = set(), set()
+        windows, merge, reserved = await plan(budgets=fallback, cuts=cuts)
+        pins = size_check.pinned(groups, size_check.protected_cuts(groups, cuts, fallback), ownership)
+        if pins and not last:
+            ownership.locked_ids |= pins
+            continue
+        effects = []
+        rows = await build(windows, merge, reserved, effects)
+        over = await run_blocking(db_executor, size_check.check, uid, rows, existing)
+        if last or over <= fallback.keys():
+            break
+        logger.info('event=v3_transcript_size_check outcome=replan stretches=%d', len(over - fallback.keys()))
+        fallback.update(dict.fromkeys(over, planner.MAIN_TRANSCRIPT_BUDGET))
+    for effect in effects:
+        await run_blocking(db_executor, effect)
+    return rows
 
 
 @_measure_reconcile_writes

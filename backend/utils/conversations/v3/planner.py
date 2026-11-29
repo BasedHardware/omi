@@ -18,9 +18,19 @@ from difflib import SequenceMatcher
 from itertools import groupby
 from typing import Any
 from utils.conversations.final_pass_split import unsplit_lines
+from utils.conversations import speaker_grouping_storage as grouping_storage
 
 CAP = timedelta(hours=2)
-TRANSCRIPT_BUDGET = 900 * 1024
+# The estimate below over-counts stored speech several times. Twice main's original 900 KiB keeps ordinary long
+# conversations whole; every row is still sized with the commit codec before it is written, and a stretch with a
+# row that would not store is planned with MAIN_TRANSCRIPT_BUDGET instead (v3/size_check).
+MAIN_TRANSCRIPT_BUDGET = 900 * 1024
+TRANSCRIPT_BUDGET = 2 * MAIN_TRANSCRIPT_BUDGET
+# A row also cuts before its speaker evidence passes this share of the storage's timing-fallback capacity, so a
+# longer row never drops speaker provenance a smaller one keeps.
+EVIDENCE_SHARE = 0.7
+# Transient (``_v3_``): the stretch a window (and the row built from it) was planned in.
+STRETCH_FIELD = '_v3_stretch'
 logger = logging.getLogger(__name__)
 
 
@@ -36,6 +46,89 @@ def line_key(line):
     return line['conversation_id'], line['segment'].get('id'), line['start']
 
 
+def stretch_key(group):
+    return group.get(STRETCH_FIELD) or line_key(group['lines'][0])
+
+
+def _evidence_cost(line):
+    """(segment id, unit scope, compact record bytes, unit member bytes, unit header bytes) the timing fallback
+    stores for a line, from the same compact record it writes; None when the line has no timing-eligible evidence."""
+    segment = line['segment']
+    sid = segment.get('id')
+    if not isinstance(sid, str):
+        return None
+    compact = grouping_storage._timing_record(  # pyright: ignore[reportPrivateUsage]
+        {'id': sid, 'values': {'provider_speaker': segment.get('provider_speaker')}}
+    )
+    if compact is None:
+        return None
+    provider = compact['values']['provider_speaker']
+    member = len(json.dumps({sid: {'id': provider['id'], 'provider': provider['provider']}}).encode())
+    unit = {
+        'id': sid,
+        'timing_unit': {'scope': provider['scope'], 'timing_store': provider['timing_store'], 'segments': {}},
+    }
+    return sid, provider['scope'], len(json.dumps(compact).encode()), member, len(json.dumps(unit).encode())
+
+
+def _encrypted(size):
+    return 4 * -(-(size + 28) // 3)  # utils.encryption: base64 of nonce, ciphertext and tag
+
+
+class _Evidence:
+    """A window's speaker evidence against ``EVIDENCE_SHARE`` of each timing-fallback cap (append-only, monotone).
+
+    The fallback binds a unit's labels by segment id, so a window also ends before a segment id it already holds.
+    """
+
+    def __init__(self):
+        storage = grouping_storage
+        self.total_cap = EVIDENCE_SHARE * storage.MAX_TIMING_TOTAL_BYTES
+        self.encoded_cap = EVIDENCE_SHARE * storage.MAX_TIMING_TOTAL_ENCODED_BYTES
+        self.unit_cap = EVIDENCE_SHARE * storage.MAX_BYTES
+        self.unit_encoded_cap = EVIDENCE_SHARE * storage.MAX_ENCODED_BYTES
+        self.units_cap = EVIDENCE_SHARE * storage.MAX_TIMING_UNITS
+        self.compact = self.payload = self.encoded = 0
+        self.units = {}
+        self.ids = set()
+
+    def admits(self, cost):
+        if cost is None:
+            return True
+        sid, scope, compact, member, header = cost
+        unit = self.units.get(scope, header) + member
+        new = scope not in self.units
+        encoded = self.encoded - (0 if new else _encrypted(self.units[scope])) + _encrypted(unit)
+        return (
+            sid not in self.ids
+            and self.compact + compact <= self.total_cap
+            and unit <= self.unit_cap
+            and _encrypted(unit) <= self.unit_encoded_cap
+            and self.payload + unit - self.units.get(scope, 0) <= self.total_cap
+            and encoded <= self.encoded_cap
+            and len(self.units) + new <= self.units_cap
+        )
+
+    def add(self, cost):
+        if cost is None:
+            return
+        sid, scope, compact, member, header = cost
+        self.ids.add(sid)
+        previous = self.units.get(scope)
+        unit = (header if previous is None else previous) + member
+        self.compact += compact
+        self.payload += unit - (previous or 0)
+        self.encoded += _encrypted(unit) - (0 if previous is None else _encrypted(previous))
+        self.units[scope] = unit
+
+    def admits_all(self, costs):
+        for cost in costs:
+            if not self.admits(cost):
+                return False
+            self.add(cost)
+        return True
+
+
 def word_count(lines):
     return sum(text_word_count(line.get('text') or '') for line in lines)
 
@@ -49,7 +142,7 @@ def late_rewrite(*, previous_words, new_words, ended_at, now, rewrites):
     )
 
 
-def _capped(lines, sections=(), ownership=None, *, size_cap=False, size_cuts=None, keep=frozenset()):
+def _capped(lines, sections=(), ownership=None, *, size_cap=False, budget=None, size_cuts=None, evidence_cuts=None):
     """Cut a stretch over two hours after the longest prefix that ends within two hours of its start; repeat.
 
     Every part but the last locks. A cut that moved with later speech (the old middle cut) or with the
@@ -64,14 +157,20 @@ def _capped(lines, sections=(), ownership=None, *, size_cap=False, size_cuts=Non
     or a held turn is revised, and the cap counts from there. A locked row that owns none of the
     stretch's lines never cuts it.
 
-    ``size_cuts`` (a set) collects the boundaries only the size budget made (``line_key`` of the first line
-    after each). A boundary in ``keep`` is not made: the window runs on and the budget counts from there. A
-    window that then passes two hours ends at its last kept cut, one of main's, and the cap restarts there.
+    With ``size_cap`` a part also ends before its estimate passes ``budget`` (default ``TRANSCRIPT_BUDGET``) or its
+    speaker evidence passes ``_Evidence``; both sums only grow as lines are appended. ``size_cuts`` and
+    ``evidence_cuts`` (sets) collect the ``line_key`` of the first line after each such cut.
     """
     parts, offset = [], 0
+    budget = TRANSCRIPT_BUDGET if budget is None else budget
     sizes = list(map(_transcript_bytes, lines)) if size_cap else []
+    costs = list(map(_evidence_cost, lines)) if size_cap else []
     remaining = sum(sizes)
-    while remaining > TRANSCRIPT_BUDGET or max(line['end'] for line in lines[offset:]) - lines[offset]['start'] > CAP:
+    while (
+        remaining > budget
+        or max(line['end'] for line in lines[offset:]) - lines[offset]['start'] > CAP
+        or (size_cap and not _Evidence().admits_all(costs[offset:]))
+    ):
         cut = ownership.locked_run_end(lines, offset) if ownership is not None else None
         if cut is not None:
             if cut == len(lines):
@@ -85,28 +184,28 @@ def _capped(lines, sections=(), ownership=None, *, size_cap=False, size_cuts=Non
         limit = lines[offset]['start'] + CAP
         cut, latest = None, lines[offset]['end']
         size = sizes[offset] if size_cap else 0
-        kept = None  # the last kept size cut of this window
+        evidence = _Evidence()
+        if size_cap:
+            evidence.add(costs[offset])
         for i in range(offset + 1, len(lines)):
             if latest > limit:
-                if kept is not None:
-                    cut = kept  # end at main's size cut, never at a new two-hour cut
                 break
             cut = i
             next_size = sizes[i] if size_cap else 0
-            if size + next_size > TRANSCRIPT_BUDGET:
-                if line_key(lines[i]) not in keep:
-                    logger.info('event=v3_transcript_size_cap_split')
-                    if size_cuts is not None:
-                        size_cuts.add(line_key(lines[i]))
-                    break
-                kept, size = i, 0
+            if size + next_size > budget:
+                logger.info('event=v3_transcript_size_cap_split')
+                if size_cuts is not None:
+                    size_cuts.add(line_key(lines[i]))
+                break
+            if size_cap and not evidence.admits(costs[i]):
+                logger.info('event=v3_transcript_evidence_cap_split')
+                if evidence_cuts is not None:
+                    evidence_cuts.add(line_key(lines[i]))
+                break
+            if size_cap:
+                evidence.add(costs[i])
             size += next_size
             latest = max(latest, lines[i]['end'])
-        else:
-            if kept is not None:
-                if latest <= limit:
-                    break  # the rest is one window: its only cuts were kept size cuts
-                cut = kept
         if cut is None and len(lines) - offset == 1 and latest <= limit:
             break  # a source segment is atomic
         if cut is None:
@@ -226,7 +325,7 @@ def _cohesive_manual_group(group):
 
 
 def _cohesive_groups(
-    groups, outlines, sitdown=False, ownership=None, *, size_cap=False, size_cuts=None, keep=frozenset()
+    groups, outlines, sitdown=False, ownership=None, *, size_cap=False, budgets=None, cuts=None
 ) -> Iterator[tuple[dict[str, Any], list[dict[str, Any]]]]:
     for group, entries in zip(groups, outlines):
         if not entries:
@@ -239,7 +338,7 @@ def _cohesive_groups(
             for section in entry.get('sections') or []
             if isinstance(section.get('first_line'), int)
         )
-        parts = _capped(group['lines'], cut_points, ownership, size_cap=size_cap, size_cuts=size_cuts, keep=keep)
+        parts = _capped(group['lines'], cut_points, ownership, size_cap=size_cap, **_cut_args(group, budgets, cuts))
         start = 1
         for index, part in enumerate(parts):
             end = start + len(part)
@@ -260,6 +359,7 @@ def _cohesive_groups(
             last = index == len(parts) - 1
             bounded = {
                 **group,
+                STRETCH_FIELD: stretch_key(group),
                 'lines': part,
                 'manual_end': bool(last and group.get('manual_end')),
                 'native_manual_end': bool(last and group.get('native_manual_end')),
@@ -275,6 +375,14 @@ def _cohesive_groups(
             start = end
 
 
+def _cut_args(group, budgets, cuts):
+    # A stretch in ``budgets`` (stretch key -> estimate budget) is planned with that budget; ``cuts`` is
+    # ``(size_cuts, evidence_cuts)``.
+    size_cuts, evidence_cuts = cuts or (None, None)
+    budget = (budgets or {}).get(stretch_key(group))
+    return {'budget': budget, 'size_cuts': size_cuts, 'evidence_cuts': evidence_cuts}
+
+
 def windows(
     groups,
     outlines,
@@ -283,23 +391,26 @@ def windows(
     silence_gap=SILENCE,
     defer_topic_lock=False,
     ownership=None,
-    size_cuts=None,
-    keep=frozenset(),
+    budgets=None,
+    cuts=None,
 ):
     """``ownership``: an ``Ownership`` over the loaded rows; the two-hour cap reuses locked rows' cuts.
 
-    ``size_cuts`` (a set) collects the boundaries only the size budget made; boundaries in ``keep`` are not
-    made (``v3/size_merge``). Both default to main's cuts exactly.
+    ``budgets`` maps a stretch key to the estimate budget it is planned with (default ``TRANSCRIPT_BUDGET``);
+    ``cuts`` is a ``(size_cuts, evidence_cuts)`` pair of sets that collect the size-driven boundaries. Every window
+    carries its stretch key in ``STRETCH_FIELD``.
     """
     result = []
     sitdown = is_sitdown(silence_gap)
     size_cap = transcript_size_cap_enabled()
     pairs = (
-        _cohesive_groups(groups, outlines, sitdown, ownership, size_cap=size_cap, size_cuts=size_cuts, keep=keep)
+        _cohesive_groups(groups, outlines, sitdown, ownership, size_cap=size_cap, budgets=budgets, cuts=cuts)
         if cohesion
         else zip(groups, outlines)
     )
     for group, entries in pairs:
+        args = _cut_args(group, budgets, cuts)
+        budget = TRANSCRIPT_BUDGET if args['budget'] is None else args['budget']
         first_result = len(result)
         native_tail = (
             group['lines'][-1] if group.get('native_manual_end') and not group.get('legacy_manual_end') else None
@@ -313,10 +424,11 @@ def windows(
             sections = [
                 s['first_line'] - 1 - begin for s in entry.get('sections', []) if isinstance(s.get('first_line'), int)
             ]
-            capped = _capped(lines, sections, ownership, size_cap=size_cap, size_cuts=size_cuts, keep=keep)
+            capped = _capped(lines, sections, ownership, size_cap=size_cap, **args)
             for part_index, part in enumerate(capped):
                 candidate = {
                     **entry,
+                    STRETCH_FIELD: stretch_key(group),
                     'lines': part,
                     'manual_end': bool(
                         group.get('manual_end') and end == len(group['lines']) and part_index == len(capped) - 1
@@ -345,16 +457,19 @@ def windows(
                     prior
                     and size_cap
                     and entry.get('resumes_previous')
-                    and sum(map(_transcript_bytes, (*prior['lines'], *part))) > TRANSCRIPT_BUDGET
-                    and line_key(part[0]) not in keep
+                    and (
+                        sum(map(_transcript_bytes, (*prior['lines'], *part))) > budget
+                        or not _Evidence().admits_all(map(_evidence_cost, (*prior['lines'], *part)))
+                    )
                 )
                 if oversize:
                     # The size budget, not the outline, keeps this resumed topic a separate card.
                     logger.info('event=v3_transcript_size_cap_split')
-                resumes = bool(
+                if (
                     prior
                     and (not (cohesion or group.get('after_window_cap')) or len(result) > first_result)
                     and entry.get('resumes_previous')
+                    and not oversize
                     and not prior.get('manual_end')
                     and prior['kind'] == candidate['kind']
                     and prior.get('people') == candidate.get('people')
@@ -362,10 +477,7 @@ def windows(
                     and max(max(line['end'] for line in prior['lines']), max(line['end'] for line in part))
                     - prior['lines'][0]['start']
                     <= CAP
-                )
-                if oversize and resumes and size_cuts is not None:
-                    size_cuts.add(line_key(part[0]))
-                if prior and resumes and not oversize:
+                ):
                     if cohesion:
                         prior['sections'] = _as_sections([prior, candidate], primary=prior)[0]['sections']
                     prior['lines'].extend(part)
