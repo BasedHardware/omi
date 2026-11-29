@@ -10,13 +10,15 @@ import 'package:omi/utils/sync/offline_sync_amounts.dart' show walTimerStartPlau
 enum LocalAudioCoverage { none, partial, full }
 
 /// One recording file placed on the conversation's wall clock: [wallOffset] seconds from the
-/// conversation's start (the transcript's timeline), [seconds] long.
+/// conversation's start (the transcript's timeline), [seconds] long, starting [skipSeconds] into
+/// the file (its head was outside the conversation, or overlapped the file before it).
 class LocalAudioPart {
-  const LocalAudioPart({required this.wal, required this.wallOffset, required this.seconds});
+  const LocalAudioPart({required this.wal, required this.wallOffset, required this.seconds, this.skipSeconds = 0});
 
   final Wal wal;
   final double wallOffset;
   final double seconds;
+  final double skipSeconds;
 }
 
 /// The phone's recordings of one conversation, placed on its wall clock exactly as the server's
@@ -64,6 +66,14 @@ class LocalConversationAudio {
   /// How far around the conversation's window an unstamped recording may start or end.
   static const windowSlackSeconds = 5;
 
+  /// Drift guard (DESIGN §4.4): local audio must match the server's captured length within this
+  /// share, or, without one, start and end within [edgeToleranceSeconds] of the conversation.
+  static const capturedDurationTolerance = 0.02;
+  static const edgeToleranceSeconds = 2.0;
+
+  /// Parts shorter than this after trimming add nothing audible.
+  static const _minimumPartSeconds = 0.05;
+
   /// Matches [conversation] against the ledger's [wals]. Only files owned by [ownerUid] count
   /// (CUSTODY invariant 3: owner before anything, including playback); the caller confirms each
   /// file still exists. Pure: it reads, never changes, a WAL.
@@ -100,21 +110,53 @@ class LocalConversationAudio {
     final ordered = candidates.where((wal) => wal.device == device).toList()
       ..sort((a, b) => a.timerStart.compareTo(b.timerStart));
 
+    // Each file is clipped to the conversation's window, and a head that overlaps the file before
+    // it (a retry copy, a re-download, a rolling-file boundary) is trimmed, never played twice.
+    final windowEnd = _windowEndSeconds(conversation, startSeconds, endSeconds);
     final parts = <LocalAudioPart>[];
-    var lastEnd = double.negativeInfinity;
+    var lastEnd = 0.0;
     for (final wal in ordered) {
-      final wallStart = wal.timerStart - startSeconds;
-      // A file overlapping the one before it (a retry copy, a re-download) would play twice.
-      if (wallStart < lastEnd - 1) continue;
-      parts.add(LocalAudioPart(wal: wal, wallOffset: wallStart, seconds: wal.seconds.toDouble()));
-      lastEnd = wallStart + wal.seconds;
+      var from = wal.timerStart - startSeconds;
+      var to = from + wal.seconds;
+      var skip = 0.0;
+      final head = math.max(lastEnd, 0.0);
+      if (from < head) {
+        skip = head - from;
+        from = head;
+      }
+      if (to > windowEnd) to = windowEnd;
+      if (to - from < _minimumPartSeconds) continue;
+      parts.add(LocalAudioPart(wal: wal, wallOffset: from, seconds: to - from, skipSeconds: skip));
+      lastEnd = to;
     }
     if (parts.isEmpty) return none;
 
-    final coverage = _coverage(conversation, parts, startSeconds);
+    var coverage = _coverage(conversation, parts, startSeconds);
+    if (coverage == LocalAudioCoverage.full && !_withinDriftGuard(conversation, parts, windowEnd)) {
+      coverage = LocalAudioCoverage.partial;
+    }
     return coverage == LocalAudioCoverage.full
         ? LocalConversationAudio._(coverage, parts)
         : LocalConversationAudio._(coverage, const []);
+  }
+
+  /// The conversation's wall-clock end, relative to its start: when it finished, or its last
+  /// transcript line if that runs later.
+  static double _windowEndSeconds(ServerConversation conversation, double startSeconds, double endSeconds) {
+    final segments = conversation.transcriptSegments;
+    final lastLine = segments.isEmpty ? 0.0 : segments.map((s) => s.end).reduce(math.max);
+    return math.max(endSeconds - startSeconds, lastLine);
+  }
+
+  /// Local clocks drift from the server's; a local timeline that disagrees plays from the server.
+  static bool _withinDriftGuard(ServerConversation conversation, List<LocalAudioPart> parts, double windowEnd) {
+    final local = parts.fold(0.0, (total, part) => total + part.seconds);
+    final captured = conversation.conversationAudio?.capturedDuration ?? 0;
+    if (captured > 0) return (local - captured).abs() <= captured * capturedDurationTolerance;
+    final first = parts.first;
+    final last = parts.last;
+    return first.wallOffset <= edgeToleranceSeconds &&
+        last.wallOffset + last.seconds >= windowEnd - edgeToleranceSeconds;
   }
 
   static bool _playable(Wal wal, String ownerUid) =>

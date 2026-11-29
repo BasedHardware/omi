@@ -88,7 +88,7 @@ void main() {
       final rows = [for (var i = 0; i < 5; i++) _wal(5 - i * 0.5, offset: i)];
       const lowDisk = LocalAudioRetention();
       const floor = LocalAudioRetention.lowDiskFloorBytes;
-      final shortBy = LocalAudioRetention.lowDiskTargetBytes - (floor - 5 * _mb);
+      const shortBy = LocalAudioRetention.lowDiskTargetBytes - (floor - 5 * _mb);
       final chosen = lowDisk.select(rows, nowSeconds: _now, sizeOf: size, freeBytes: floor - 5 * _mb);
       expect(chosen, rows.take((shortBy / (10 * _mb)).ceil().clamp(0, 5)));
       expect(lowDisk.select(rows, nowSeconds: _now, sizeOf: size, freeBytes: floor + _mb), isEmpty);

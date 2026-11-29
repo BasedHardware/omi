@@ -84,6 +84,8 @@ void main() {
         'unavailable',
         'http_503',
         'http_404',
+        'seek_failed',
+        'local_audio_missing',
         'http_rateLimited',
         'http_decode',
       ]) {

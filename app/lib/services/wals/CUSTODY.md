@@ -190,8 +190,14 @@ releases or deletes a WAL, and it reads only rows whose `ownerUid` is the signed
 (invariant 3). Files are matched by the conversation's snapshot stamp (`conversationId`, or the
 on-device result id), otherwise by a trusted capture clock (never an estimated `clockRun`, never a
 row stamped to another conversation), one device per conversation. Spans are built exactly as the
-server's playback artifact builds them, so transcript taps and follow use the same mapping. Partial
-coverage or a missing file plays from the server. Decoded WAVs are temporary and deleted with the
+server's playback artifact builds them, so transcript taps and follow use the same mapping. Each
+file is clipped to the conversation, and a head overlapping the previous file is trimmed, so audio
+never plays twice.
+
+Drift guard: local audio must be within 2% of the server's `capturedDuration` when one exists.
+Without one, it must start and end within 2 s of the conversation. Partial coverage, drift or a
+missing file plays from the server. Audio only this phone held, with a file gone, shows "Audio
+unavailable". Decoded WAVs are temporary and deleted with the
 player. Kill switch: PostHog `local_conversation_playback_off` (only `true` disables).
 Guard: `test/unit/local_conversation_audio_test.dart`, `test/widgets/conversation_local_playback_test.dart`.
 

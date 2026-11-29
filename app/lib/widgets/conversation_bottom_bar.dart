@@ -130,7 +130,17 @@ class ConversationBottomBar extends StatefulWidget {
 
 /// Why the detail player cannot play, shown as a persistent inline label with
 /// a Try Again pill. Bounded reasons for analytics — never raw URLs or errors.
-enum _AudioFailure { transport, unavailable, loadFailed, unmappable }
+enum _AudioFailure {
+  transport('transport'),
+  unavailable('unavailable'),
+  loadFailed('load_failed'),
+  unmappable('unmappable');
+
+  const _AudioFailure(this.wireName);
+
+  /// The `Audio Playback Failed` reason (AnalyticsManager.audioPlaybackFailureReasons).
+  final String wireName;
+}
 
 /// A failed /urls request carrying the classified [ApiProblem] so the bar can
 /// tell "no audio" apart from "the request never returned".
@@ -206,6 +216,9 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
   LocalConversationAudio? _localAudio;
   int _localProbeGeneration = 0;
 
+  /// The open-time probe in flight: a play or seek that lands first waits for it.
+  Future<void>? _localProbe;
+
   /// The decoded WAVs of the local player; deleted with the player.
   LocalWalWavCache? _localCache;
 
@@ -215,6 +228,11 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
   bool get _hasPlayableAudio =>
       (widget.conversation?.hasAudio() ?? false) || _localAudio?.coverage == LocalAudioCoverage.full;
 
+  /// Audio only this phone held, now partly gone (a file deleted or cleared): the player stays, in
+  /// its "Audio unavailable" state, rather than silently disappearing.
+  bool get _localAudioMissing =>
+      !(widget.conversation?.hasAudio() ?? false) && _localAudio?.coverage == LocalAudioCoverage.partial;
+
   Future<LocalConversationAudio> _findLocal(ServerConversation conversation) =>
       (widget.findLocalAudio ?? LocalPlayback.find)(conversation);
 
@@ -222,12 +240,16 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     final conversation = widget.conversation;
     final generation = ++_localProbeGeneration;
     _localAudio = null;
+    _localProbe = null;
     if (conversation == null) return;
-    _findLocal(conversation).then((audio) {
+    _localProbe = _findLocal(conversation).then((audio) {
       if (!mounted || generation != _localProbeGeneration) return;
-      final before = _hasPlayableAudio;
+      final before = (_hasPlayableAudio, _localAudioMissing);
       _localAudio = audio;
-      if (before != _hasPlayableAudio) {
+      if (_localAudioMissing && !before.$2) {
+        _setFailure(_AudioFailure.unavailable, analyticsReason: 'local_audio_missing');
+      }
+      if (before != (_hasPlayableAudio, _localAudioMissing)) {
         setState(() {
           if (!_isAudioInitialized) _calculateTotalDuration();
         });
@@ -537,7 +559,16 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
   /// any failure says so inline, leaves no player behind and lets the next tap try again.
   Future<bool> _initAudioIfNeeded() async {
     if (_isAudioInitialized) return true;
-    if (!mounted || widget.conversation == null || !_hasPlayableAudio) return false;
+    if (!mounted || widget.conversation == null) return false;
+    // A tap before the open-time probe answered waits for it instead of doing nothing.
+    if (!_hasPlayableAudio && _localProbe != null) await _localProbe;
+    if (!mounted || widget.conversation == null) return false;
+    if (_localAudioMissing) {
+      // Try Again on a recording that is gone says so again, never a silent no-op.
+      _setFailure(_AudioFailure.unavailable, analyticsReason: 'local_audio_missing');
+      return false;
+    }
+    if (!_hasPlayableAudio) return false;
     // No player on screen means nothing may start playing: a seek from the page loads no audio.
     if (_noPlayerWhileLive(context.read<ConversationsV3Provider?>()?.v3 ?? false)) return false;
 
@@ -584,7 +615,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
     Logger.debug('Audio playback failed for ${widget.conversation?.id}: ${failure.name}');
     AnalyticsManager().audioPlaybackFailed(
       conversationId: widget.conversation?.id ?? '',
-      reason: analyticsReason ?? failure.name,
+      reason: analyticsReason ?? failure.wireName,
     );
     if (mounted) setState(() => _failure = failure);
   }
@@ -785,7 +816,13 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
           useLazyPreparation: true,
           children: [
             for (var i = 0; i < parts.length; i++)
-              LocalWalAudioSource(parts[i].wal, cache, next: i + 1 < parts.length ? parts[i + 1].wal : null),
+              LocalWalAudioSource(
+                parts[i].wal,
+                cache,
+                next: i + 1 < parts.length ? parts[i + 1].wal : null,
+                skipSeconds: parts[i].skipSeconds,
+                seconds: parts[i].seconds,
+              ),
           ],
         ),
         preload: true,
@@ -1117,7 +1154,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
       ReliabilityExperiments.enabled('no_live_player');
 
   Widget _buildDetailBar(BuildContext context) {
-    final hasAudio = _hasPlayableAudio;
+    final hasAudio = _hasPlayableAudio || _localAudioMissing;
     // Gated on the account's v3 answer like every other tile-state reader, so a stale live document
     // after a rollback does not grow an End button.
     final v3 = context.select<ConversationsV3Provider?, bool>((p) => p?.v3 ?? false);
