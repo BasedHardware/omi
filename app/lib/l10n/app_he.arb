@@ -12314,5 +12314,6 @@
     "deviceCheckingCopiesCaption": "שיחות מוקלטות",
     "deviceCatchUpAlsoChecking": "+ {duration} בבדיקה",
     "onTheWayCheckingTitle": "בבדיקה",
-    "onTheWayCheckingFootnote": "עותקים של שיחות שכבר יש לך. הם נשארים בטלפון הזה עד שהשרת מאשר שלא חסר כלום, ואז נמחקים מעצמם."
+    "onTheWayCheckingFootnote": "עותקים של שיחות שכבר יש לך. הם נשארים בטלפון הזה עד שהשרת מאשר שלא חסר כלום, ואז נמחקים מעצמם.",
+    "cancelCheckMyOmi": "בדיקת ה-Omi שלי"
 }

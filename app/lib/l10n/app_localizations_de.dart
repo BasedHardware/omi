@@ -16060,4 +16060,7 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'Kopien von Unterhaltungen, die Sie bereits haben. Sie bleiben auf diesem Telefon, bis der Server bestätigt, dass nichts fehlt, und werden danach von selbst gelöscht.';
+
+  @override
+  String get cancelCheckMyOmi => 'Mein Omi prüfen';
 }

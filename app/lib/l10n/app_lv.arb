@@ -4793,5 +4793,6 @@
     "deviceCheckingCopiesCaption": "ierakstītas sarunas",
     "deviceCatchUpAlsoChecking": "+ {duration} tiek pārbaudītas",
     "onTheWayCheckingTitle": "Notiek pārbaude",
-    "onTheWayCheckingFootnote": "Sarunu kopijas, kas jums jau ir. Tās paliek šajā telefonā, līdz serveris apstiprina, ka nekas nepietrūkst, pēc tam notīrās pašas."
+    "onTheWayCheckingFootnote": "Sarunu kopijas, kas jums jau ir. Tās paliek šajā telefonā, līdz serveris apstiprina, ka nekas nepietrūkst, pēc tam notīrās pašas.",
+    "cancelCheckMyOmi": "Pārbaudīt manu Omi"
 }

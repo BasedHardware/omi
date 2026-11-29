@@ -15936,4 +15936,7 @@ class AppLocalizationsBn extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'আপনার কাছে ইতিমধ্যে থাকা কথোপকথনের কপি। এগুলো এই ফোনে থাকবে যতক্ষণ না সার্ভার নিশ্চিত করে যে কিছুই বাদ পড়েনি, তারপর নিজে থেকেই সাফ হয়ে যাবে।';
+
+  @override
+  String get cancelCheckMyOmi => 'আমার Omi দেখুন';
 }

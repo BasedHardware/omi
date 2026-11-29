@@ -15958,4 +15958,7 @@ class AppLocalizationsId extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'Salinan percakapan yang sudah Anda miliki. Salinan ini tetap ada di ponsel ini sampai server memastikan tidak ada yang kurang, lalu terhapus dengan sendirinya.';
+
+  @override
+  String get cancelCheckMyOmi => 'Periksa Omi Saya';
 }
