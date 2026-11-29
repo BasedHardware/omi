@@ -1,6 +1,6 @@
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 from fastapi import WebSocketException
 
@@ -88,3 +88,22 @@ def test_stream_handler_keeps_legacy_positional_client_device_context(monkeypatc
 
     assert captured['request'].client_device_context is device_context
     assert captured['request'].conversation_role == 'meeting'
+
+
+def test_dedicated_publication_owner_cannot_start_live_capture(monkeypatch):
+    monkeypatch.setenv('BATCH_PUBLICATION_PILOT_OWNER', 'pilot')
+    start = AsyncMock()
+    monkeypatch.setattr(transcribe, 'run_listen_session', start)
+    mobile = SimpleNamespace(accept=AsyncMock(), close=AsyncMock())
+    web = SimpleNamespace(accept=AsyncMock(), close=AsyncMock(), receive=AsyncMock(), send_json=AsyncMock())
+    monkeypatch.setattr(transcribe.auth, 'get_current_user_uid_from_ws_message', AsyncMock(return_value='pilot'))
+
+    asyncio.run(transcribe._listen(mobile, 'pilot'))
+    asyncio.run(transcribe.web_listen_handler(web))
+    asyncio.run(transcribe._stream_handler(web, 'pilot'))
+
+    mobile.accept.assert_not_awaited()
+    mobile.close.assert_awaited_once()
+    web.send_json.assert_awaited_once_with({'type': 'auth_response', 'success': False})
+    assert web.close.await_count == 2
+    start.assert_not_awaited()

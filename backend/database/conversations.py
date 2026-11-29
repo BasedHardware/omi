@@ -31,6 +31,9 @@ from typing import List, Optional, Dict, Any, Callable, Literal, Tuple, overload
 from database import chat_edits
 from database.dream_dirty import after_write
 from database.account_deletion_policy import account_deletion_marker_blocks_access
+from database.batch_pipeline_projection_protocol import ProjectionBlocked
+from database.batch_pipeline_publication_authority import assert_writer_unblocked, publication_writer_fence_enabled
+from database import batch_pipeline_publication_reads
 from google.api_core.exceptions import AlreadyExists, Conflict, FailedPrecondition, NotFound
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
@@ -1389,6 +1392,8 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
     @firestore.transactional
     def _write_processing_result(transaction):
         nonlocal summary_receipt, summary_changed, delivery_outcome, ledger_stages, source_revision
+        if publication_writer_fence_enabled(uid):
+            assert_writer_unblocked(db, transaction, uid)
         summary_receipt = None
         delivery_outcome = None
         summary_changed = False
@@ -1918,6 +1923,8 @@ def create_conversation_if_absent_with_lifecycle(uid: str, conversation_data: di
     delivery_outcome = summary_terminal_outcome({}, conversation_data)
 
     def stage_create(transaction, data):
+        if publication_writer_fence_enabled(uid):
+            assert_writer_unblocked(db, transaction, uid)
         if '_notes_identity' in data:
             _stage_notes_identity(transaction, user_ref, data, {})
         _offload_processing_transcript(uid, data)
@@ -2535,7 +2542,8 @@ def get_conversations_without_photos(
 
 
 def _prepare_mcp_conversation_for_read(data: Dict[str, Any], uid: str) -> Optional[Dict[str, Any]]:
-    strict_transcript = deferred_transcript_reads_enabled()
+    active_row = data.pop(batch_pipeline_publication_reads.ACTIVE_ROW, False)
+    strict_transcript = active_row or deferred_transcript_reads_enabled()
     if data.get('is_locked') and strict_transcript:
         data = dict(data)
         data.pop('transcript_segments', None)
@@ -2556,7 +2564,6 @@ def get_mcp_conversations_by_id(
     """Return MCP card fields, optionally with transcript blobs, without photos or other result payloads."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
     conversations_ref = client.collection('users').document(uid).collection(conversations_collection)
-    doc_refs = [conversations_ref.document(str(conversation_id)) for conversation_id in conversation_ids]
     field_paths = list(
         MCP_CONVERSATION_TRANSCRIPT_FIELD_PATHS if include_transcript else MCP_CONVERSATION_CARD_FIELD_PATHS
     )
@@ -2567,32 +2574,49 @@ def get_mcp_conversations_by_id(
     published_recordings = include_transcript and allow_published_recording and deferred_transcript_reads_enabled()
     if published_recordings:
         field_paths.append(recording_publication.FIELD)
-    docs = client.get_all(doc_refs, field_paths=list(dict.fromkeys(field_paths)))
-    conversations_by_id: Dict[str, Dict[str, Any]] = {}
-    for doc in docs:
-        if not doc.exists:
-            continue
-        data = document_data_with_revision(doc)
-        if data is None:
-            continue
-        if published_recordings and data.get('recording') and recording_publication.FIELD in data:
-            data = recording_publication.read_snapshot(client, uid, doc.id, field_paths=field_paths)
+    field_paths = list(dict.fromkeys(field_paths))
+    ids = [str(conversation_id) for conversation_id in conversation_ids]
+
+    def read(transaction=None):
+        rows, canonical_ids, covered_ids = (
+            batch_pipeline_publication_reads.read_by_id(client, transaction, uid, ids, field_paths)
+            if transaction is not None
+            else ({}, ids, set())
+        )
+        doc_refs = [conversations_ref.document(cid) for cid in canonical_ids]
+        kwargs = {'transaction': transaction} if transaction is not None else {}
+        docs = client.get_all(doc_refs, field_paths=field_paths, **kwargs) if doc_refs else ()
+        for doc in docs:
+            if not doc.exists:
+                continue
+            data = document_data_with_revision(doc)
             if data is None:
                 continue
-        if not is_visible_conversation(
-            data,
-            include_discarded=include_discarded,
-            presentation=True,
-            include_recordings=bool(data.get(recording_publication.RESOLVED_RECORDING_ID)),
-        ):
-            continue
-        data.setdefault('id', doc.id)
-        conversations_by_id[str(data.get(recording_publication.RESOLVED_RECORDING_ID) or data['id'])] = data
-    return [
-        conversations_by_id[str(conversation_id)]
-        for conversation_id in conversation_ids
-        if str(conversation_id) in conversations_by_id
-    ]
+            if published_recordings and data.get('recording') and recording_publication.FIELD in data:
+                data = recording_publication.read_snapshot(client, uid, doc.id, field_paths=field_paths, **kwargs)
+                if data is None or data.get('id') in covered_ids:
+                    continue
+            data.setdefault('id', doc.id)
+            key = str(data.get(recording_publication.RESOLVED_RECORDING_ID) or data['id'])
+            if key not in covered_ids:
+                rows[key] = data
+        return [
+            rows[cid]
+            for cid in ids
+            if cid in rows
+            and is_visible_conversation(
+                rows[cid],
+                include_discarded=include_discarded,
+                presentation=True,
+                include_recordings=bool(rows[cid].get(recording_publication.RESOLVED_RECORDING_ID)),
+            )
+        ]
+
+    if publication_writer_fence_enabled(uid):
+        return run_transactional(
+            client, firestore.transactional(read), initial_transaction=client.transaction(read_only=True), attempts=1
+        )
+    return read()
 
 
 def iter_all_conversations(
@@ -2667,37 +2691,46 @@ def update_conversation(
             + ', '.join(sorted(lifecycle_fields))
         )
     doc_ref = db.collection('users').document(uid).collection(conversations_collection).document(conversation_id)
-    doc_snapshot = doc_ref.get()
-    if not doc_snapshot.exists:
-        return False
 
-    if expected_audio_files is not None and audio_files_revision(
-        doc_snapshot.to_dict().get('audio_files') or []
-    ) != audio_files_revision(expected_audio_files):
-        raise AudioFilesChanged('audio projection changed')
+    def persist(transaction=None):
+        if transaction is not None:
+            assert_writer_unblocked(get_firestore_client(), transaction, uid)
+        snapshot = doc_ref.get(transaction=transaction) if transaction is not None else doc_ref.get()
+        if not snapshot.exists:
+            return None
+        before = snapshot.to_dict()
+        if expected_audio_files is not None and audio_files_revision(
+            before.get('audio_files') or []
+        ) != audio_files_revision(expected_audio_files):
+            raise AudioFilesChanged('audio projection changed')
 
-    if record_owner_out is not None:
-        owner = doc_snapshot.to_dict().get('record_lane_owner')
-        if owner in {'batch_live_v1', 'batch_sync_v1'}:
-            record_owner_out[conversation_id] = owner
-    doc_level = doc_snapshot.to_dict().get('data_protection_level', 'standard')
-    if isinstance(update_data.get('audio_files'), list):
-        update_data = {
-            **update_data,
-            'audio_files': retain_aliases(update_data['audio_files'], doc_snapshot.to_dict().get('audio_files') or []),
-        }
-    prepared_data = _prepare_conversation_for_write(
-        update_data, uid, doc_level, conversation_id=conversation_id, conversation_state=doc_snapshot.to_dict()
-    )
-    guard_match_score_size(prepared_data, doc_snapshot.to_dict(), getattr(doc_ref, 'path', None))
-    try:
-        if expected_audio_files is None:
+        data = update_data
+        if isinstance(data.get('audio_files'), list):
+            data = {**data, 'audio_files': retain_aliases(data['audio_files'], before.get('audio_files') or [])}
+        prepared_data = _prepare_conversation_for_write(
+            data,
+            uid,
+            before.get('data_protection_level', 'standard'),
+            conversation_id=conversation_id,
+            conversation_state=before,
+        )
+        guard_match_score_size(prepared_data, before, getattr(doc_ref, 'path', None))
+        if transaction is not None:
+            transaction.update(doc_ref, prepared_data)
+        elif expected_audio_files is None:
             doc_ref.update(prepared_data)
         else:
             # Also fence a writer arriving after the read, including label edits.
             doc_ref.update(
-                prepared_data, option=get_firestore_client().write_option(last_update_time=doc_snapshot.update_time)
+                prepared_data, option=get_firestore_client().write_option(last_update_time=snapshot.update_time)
             )
+        return before
+
+    try:
+        if publication_writer_fence_enabled(uid):
+            before = run_transactional(get_firestore_client(), firestore.transactional(persist))
+        else:
+            before = persist()
     except FailedPrecondition as exc:
         if expected_audio_files is not None:
             raise AudioFilesChanged('audio projection changed during update') from exc
@@ -2709,10 +2742,13 @@ def update_conversation(
         # audio sync take their designed gone-owner path (stop syncing, release
         # the audio budget) instead of logging an ERROR and retrying forever.
         return False
+    if before is None:
+        return False
+    if record_owner_out is not None and before.get('record_lane_owner') in {'batch_live_v1', 'batch_sync_v1'}:
+        record_owner_out[conversation_id] = before['record_lane_owner']
     invalidate_people_stats_cache(uid)
     if _SEARCH_INDEXED_FIELD_ROOTS.intersection(str(key).split('.', 1)[0] for key in update_data):
         _sync_conversation_search_index(uid, conversation_id)
-    before = doc_snapshot.to_dict() or {}
     if (
         update_data.get('audio_files')
         and before.get('recording') is True
@@ -2846,12 +2882,24 @@ def update_conversation_title(uid: str, conversation_id: str, title: str):
     user_ref = db.collection('users').document(uid)
     conversation_ref = user_ref.collection(conversations_collection).document(conversation_id)
 
-    doc_snapshot = conversation_ref.get()
-    if not doc_snapshot.exists:
-        return
+    patch = {'structured.title': title, 'user_title': title, 'summary_due_at': None}
+    if publication_writer_fence_enabled(uid):
 
-    conversation_ref.update({'structured.title': title, 'user_title': title, 'summary_due_at': None})
-    _sync_conversation_search_index(uid, conversation_id)
+        @firestore.transactional
+        def rename(transaction):
+            assert_writer_unblocked(db, transaction, uid)
+            if not conversation_ref.get(transaction=transaction).exists:
+                return False
+            transaction.update(conversation_ref, patch)
+            return True
+
+        changed = run_transactional(db, rename)
+    else:
+        changed = conversation_ref.get().exists
+        if changed:
+            conversation_ref.update(patch)
+    if changed:
+        _sync_conversation_search_index(uid, conversation_id)
 
 
 @after_write('conversations')
@@ -2880,6 +2928,8 @@ def update_conversation_summary(uid: str, conversation_id: str, app_id: Optional
 
     @firestore.transactional
     def _update(transaction) -> str:
+        if publication_writer_fence_enabled(uid):
+            assert_writer_unblocked(db, transaction, uid)
         doc_snapshot = conversation_ref.get(transaction=transaction)
         if not doc_snapshot.exists:
             return 'not_found'
@@ -4158,6 +4208,8 @@ def assign_conversation_speaker(
     collection = user_ref.collection(conversations_collection)
 
     def assign(transaction, bookkeeping):
+        if publication_writer_fence_enabled(uid):
+            assert_writer_unblocked(client, transaction, uid)
         if not (source := collection.document(conversation_id).get(transaction=transaction).to_dict()):
             raise LookupError('Conversation not found')
         if owner_confirmation is not None and source.get('deleted'):
@@ -4351,6 +4403,11 @@ def update_conversation_segments(
 
     @firestore.transactional
     def _write_segments(transaction):
+        if publication_writer_fence_enabled(uid):
+            try:
+                assert_writer_unblocked(client, transaction, uid)
+            except ProjectionBlocked:
+                return False
         doc_snapshot = doc_ref.get(transaction=transaction)
         if not getattr(doc_snapshot, 'exists', False):
             return False

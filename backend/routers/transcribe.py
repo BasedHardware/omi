@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, WebSocketException
 from fastapi.websockets import WebSocket, WebSocketDisconnect
 from firebase_admin.auth import InvalidIdTokenError
 
+from database.batch_pipeline_publication_authority import publication_writer_fence_enabled
 from models.geolocation import Geolocation, geolocation_from_private_header
 from routers.listen.contracts import CustomSttMode, ListenRequest
 from routers.listen.runtime import run_listen_session
@@ -31,6 +32,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 _ACCOUNT_DELETION_RECHECK_SECONDS = 30
+_PILOT_CAPTURE_DISABLED = 'Live capture is disabled for this account'
 
 
 async def _wait_for_account_deletion_recheck() -> None:
@@ -61,6 +63,9 @@ async def _watch_account_deletion(request: ListenRequest) -> None:
 
 
 async def _run_listen_session_with_deletion_fence(request: ListenRequest) -> None:
+    if publication_writer_fence_enabled(request.uid):
+        await request.websocket.close(code=1008, reason=_PILOT_CAPTURE_DISABLED)
+        return
     await warm_rollout_cohorts(request.uid)
     session = asyncio.create_task(run_listen_session(request), name=f'listen:{request.uid}:session')
     deletion_watcher = asyncio.create_task(
@@ -157,6 +162,9 @@ async def _listen(
     screen_evidence_pass: bool = False,
     local_preview: bool = False,
 ) -> None:
+    if publication_writer_fence_enabled(uid):
+        await websocket.close(code=1008, reason=_PILOT_CAPTURE_DISABLED)
+        return
     try:
         await websocket.accept()
     except RuntimeError as error:
@@ -290,6 +298,10 @@ async def web_listen_handler(
         logger.error('web listen auth failed error_type=%s', type(error).__name__)
         await websocket.send_json({'type': 'auth_response', 'success': False})
         await websocket.close(code=1008, reason='Auth error')
+        return
+    if publication_writer_fence_enabled(uid):
+        await websocket.send_json({'type': 'auth_response', 'success': False})
+        await websocket.close(code=1008, reason=_PILOT_CAPTURE_DISABLED)
         return
     context = resolve_client_device_from_websocket_auth_message(first_message)
     geolocation = geolocation_from_private_header(websocket.headers.get('x-omi-conversation-geolocation'))

@@ -28,12 +28,15 @@ def publication_writer_fence_enabled(owner_id):
     return owner_id == os.getenv('BATCH_PUBLICATION_PILOT_OWNER') and bool(owner_id)
 
 
+def read_routing(client, transaction, owner_id):
+    if transaction is None or not transaction.in_progress:
+        raise ValueError('publication routing requires a live transaction')
+    return routing_ref(client, owner_id).get(transaction=transaction, retry=None).to_dict() or {}
+
+
 def assert_writer_unblocked(client, transaction, owner_id):
     """Conservatively fence the owner's whole write set in the write transaction."""
-    if transaction is None or not transaction.in_progress:
-        raise ValueError('publication writer fence requires a live transaction')
-    route = routing_ref(client, owner_id).get(transaction=transaction).to_dict() or {}
-    if route.get('active_publication') is not None:
+    if read_routing(client, transaction, owner_id).get('active_publication') is not None:
         raise ProjectionBlocked('owner publication must drain before conflicting writes')
 
 

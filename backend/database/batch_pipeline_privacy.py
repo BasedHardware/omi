@@ -130,6 +130,7 @@ def assert_batch_write_allowed(
     expected_generation: int | None = None,
     snapshots: dict | None = None,
     allow_token_mint: bool = True,
+    live_only: bool = False,
     read_budget=None,
     verified_out: set | None = None,
     live_version_out: list | None = None,
@@ -149,6 +150,18 @@ def assert_batch_write_allowed(
     live walk that issued its reads without the negative cache.
     """
     metrics.called('batch')
+    if live_only:
+        return _assert_batch_write_allowed_live(
+            client,
+            transaction,
+            uid,
+            conversation_ids=conversation_ids,
+            expected_generation=expected_generation,
+            snapshots={} if snapshots is None else snapshots,
+            read_budget=read_budget,
+            verified_out=verified_out,
+            live_version_out=live_version_out,
+        )
     # A generation-memo hit would hide the live lookups needed for shadow proof.
     negative_shadow = lever_enabled('privacy_negative_lookup_cache', uid) and lever_enabled(
         'privacy_checks_shadow', uid

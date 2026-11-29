@@ -4,6 +4,7 @@ import os
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
+from unittest.mock import MagicMock
 from uuid import uuid4
 
 from google.api_core.exceptions import Aborted
@@ -30,6 +31,155 @@ def client():
     with_client = firestore.Client(project=f'demo-pub-{uuid4().hex[:12]}', credentials=AnonymousCredentials())
     yield with_client
     with_client.close()
+
+
+def test_mcp_detail_reads_active_revision_before_and_during_copy(client, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from database import conversations
+    from routers import mcp_sse
+    from utils.mcp_server import transport
+    from utils.mcp_server.auth import MCPAuthContext
+
+    uid = uuid4().hex
+    monkeypatch.setenv('BATCH_PUBLICATION_PILOT_OWNER', uid)
+    monkeypatch.setattr(conversations, 'get_firestore_client', lambda: client)
+    for name in (
+        'check_rate_limit_inline',
+        'check_rate_limit_context',
+        'log_mcp_request',
+        'schedule_mcp_active',
+        'schedule_mcp_tool_call',
+    ):
+        monkeypatch.setattr(transport, name, MagicMock())
+    auth = MagicMock()
+    monkeypatch.setattr(transport, 'authenticate_mcp_request', auth)
+    app = FastAPI()
+    app.include_router(mcp_sse.router)
+
+    def detail(cid, *, caller=uid, scopes=('conversations.read',)):
+        auth.return_value = MCPAuthContext(uid=caller, auth_type='oauth', scopes=list(scopes), client_id='synthetic')
+        with TestClient(app) as http:
+            response = http.post(
+                '/v1/mcp',
+                json={
+                    'jsonrpc': '2.0',
+                    'id': 1,
+                    'method': 'tools/call',
+                    'params': {'name': 'get_conversation_by_id', 'arguments': {'conversation_id': cid}},
+                },
+            )
+        assert response.status_code == 200
+        return response.json()
+
+    owner = client.collection('users').document(uid)
+    owner.set({'data_protection_level': 'standard'})
+    canonical = owner.collection('conversations')
+    route = routing_ref(client, uid)
+    manifest = route.collection('publications').document('candidate')
+    manifest.set(
+        {
+            'owner_uid': uid,
+            'privacy_generation': 0,
+            'bindings': {
+                'new': {'revision': 2, 'sources': ['source']},
+                'other': {'revision': 3, 'sources': ['source']},
+            },
+        }
+    )
+
+    def row(cid, revision):
+        return {
+            'id': cid,
+            'owner_uid': uid,
+            'status': 'processing',
+            'processing_deferred': True,
+            'data_protection_level': 'standard',
+            'sync_content_revision': revision,
+            'transcript_segments': [{'id': 'speech', 'text': f'Revision {revision}', 'start': 0, 'end': 1}],
+        }
+
+    canonical.document('source').set(row('source', 1))
+    manifest.collection('rows').document('new').set(row('new', 2))
+    manifest.collection('rows').document('other').set(row('other', 3))
+    assert detail('new')['result']['isError']
+    route.set({'active_publication': 'candidate'})
+
+    reads = []
+    writes = []
+    original_get = firestore.DocumentReference.get
+    original_commit = firestore.Transaction._commit
+
+    def counted_get(ref, *args, **kwargs):
+        if kwargs.get('transaction') is not None:
+            reads.append(ref.path)
+        return original_get(ref, *args, **kwargs)
+
+    monkeypatch.setattr(firestore.DocumentReference, 'get', counted_get)
+
+    def counted_commit(transaction):
+        writes.extend(transaction._write_pbs)
+        return original_commit(transaction)
+
+    monkeypatch.setattr(firestore.Transaction, '_commit', counted_commit)
+
+    def assert_winner(cid, revision):
+        reads.clear()
+        row = detail(cid)['result']['structuredContent']['conversation']
+        assert row['transcript_segments'][0]['text'] == f'Revision {revision}'
+        assert len(reads) == len(set(reads)) == 10
+        assert not writes
+
+    assert_winner('new', 2)
+    assert detail('new', caller='different-owner')['result']['isError']
+    without_scope = detail('new', scopes=('memories.read',))
+    assert 'conversation' not in without_scope.get('result', {}).get('structuredContent', {})
+    canonical.document('new').set(row('new', 1))
+    assert_winner('new', 2)
+    assert_winner('other', 3)
+    manifest.collection('rows').document('other').update({'owner_uid': 'different-owner'})
+    assert detail('other')['result']['isError']
+    manifest.collection('rows').document('other').update({'owner_uid': uid, 'sync_content_revision': 2})
+    assert detail('other')['result']['isError']
+    # Even with an older canonical copy available, an erased binding cannot fall back.
+    owner.collection('deleted_conversations').document('source').set({})
+    assert detail('new')['result']['isError']
+    owner.collection('deleted_conversations').document('source').delete()
+    client.collection('account_deletions').document(uid).set({'wipe_status': 'queued'})
+    assert detail('new')['result']['isError']
+
+
+def test_pending_segment_flush_is_fenced_while_publication_is_active(client, monkeypatch):
+    from database import conversations
+
+    uid = uuid4().hex
+    monkeypatch.setenv('BATCH_PUBLICATION_PILOT_OWNER', uid)
+    monkeypatch.setattr(conversations, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(conversations, 'db', client)
+    owner = client.collection('users').document(uid)
+    owner.set({'data_protection_level': 'standard'})
+    target = owner.collection('conversations').document('live')
+    target.set({'id': 'live', 'owner_uid': uid, 'status': 'processing', 'data_protection_level': 'standard'})
+    route = routing_ref(client, uid)
+
+    def flush(text):
+        segments = [{'id': uuid4().hex, 'text': text, 'start': 0, 'end': 1, 'is_user': False}]
+        return conversations.update_conversation_segments(
+            uid,
+            'live',
+            segments,
+            live_segments=segments,
+            firestore_client=client,
+        )
+
+    assert flush('Pending speech drained before activation')
+    before = target.get().to_dict()
+    route.set({'active_publication': 'candidate'})
+    assert flush('Late flush') is False
+    with pytest.raises(ProjectionBlocked, match='must drain'):
+        conversations.update_conversation(uid, 'live', {'starred': True})
+    assert target.get().to_dict() == before
 
 
 def test_assignment_fences_absent_id_and_index(client, monkeypatch):

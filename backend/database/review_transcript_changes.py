@@ -11,6 +11,8 @@ from google.cloud import firestore
 import json
 
 from database import memory_ledger, review_store as store
+from database.batch_pipeline_projection_protocol import ProjectionBlocked
+from database.batch_pipeline_publication_authority import assert_writer_unblocked, publication_writer_fence_enabled
 from database.review_field_states import read_field_state, write_field_state
 from database.read_boundary import parse_payload_strict
 from models.transcript_segment import legacy_conversation_segment_id
@@ -24,6 +26,14 @@ from utils.agent_capabilities.transcripts import original_fingerprint, apply_ent
 
 class _AlreadySettled(Exception):
     pass
+
+
+def _fence_transcript_correction(client, transaction, uid):
+    if publication_writer_fence_enabled(uid):
+        try:
+            assert_writer_unblocked(client, transaction, uid)
+        except ProjectionBlocked as error:
+            raise store.ReviewConflict('A transcript publication is being copied') from error
 
 
 def record_change(
@@ -56,6 +66,7 @@ def record_change(
     result = {}
 
     def build(tx):
+        _fence_transcript_correction(database, tx, uid)
         current = target.get(transaction=tx).to_dict()
         existing = store.decode_doc(uid, journal.get(transaction=tx).to_dict())
         blocked = marker.get(transaction=tx).exists
@@ -152,7 +163,8 @@ def record_change(
 
 
 def set_undone(uid, change_id, undone):
-    owner = store.user(uid)
+    database = store.client()
+    owner = database.collection('users').document(uid)
     journal = owner.collection('review_changes').document(store.safe_id(change_id))
     result = {}
 
@@ -161,6 +173,7 @@ def set_undone(uid, change_id, undone):
         if data['change']['undone'] == undone:
             result.update(data)
             raise _AlreadySettled
+        _fence_transcript_correction(database, tx, uid)
         receipt = data['transcript_overlay']
         target = owner.collection('conversations').document(receipt['conversation_id'])
         overlay = owner.collection('transcript_corrections').document(receipt['conversation_id'])
@@ -255,7 +268,7 @@ def set_undone(uid, change_id, undone):
                 None,
                 build,
                 use_current_head=True,
-                firestore_client=store.client(),
+                firestore_client=database,
             )
         except (transcript_pointer.TranscriptBlobAbsent, transcript_pointer.TranscriptShredded):
             raise store.ReviewConflict('Transcript unavailable') from None
