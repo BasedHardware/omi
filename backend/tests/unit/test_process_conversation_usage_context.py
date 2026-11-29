@@ -118,7 +118,6 @@ def _build_fakes() -> dict[str, ModuleType]:
         "database.redis_db",
         "database.conversations",
         "database.notifications",
-        "database.tasks",
         "database.trends",
         "database.action_items",
         "database.folders",
@@ -220,6 +219,7 @@ def _build_fakes() -> dict[str, ModuleType]:
         "should_discard_conversation",
         "assign_conversation_to_folder",
         "get_conversation_notes",
+        "conversation_notes_steps",
         "validate_structured_source_segment_ids",
     ]:
         setattr(conv_proc, attr, MagicMock())
@@ -309,7 +309,6 @@ def _build_fakes() -> dict[str, ModuleType]:
         "retrieve_metadata_from_text",
         "retrieve_metadata_from_message",
         "retrieve_metadata_fields_from_transcript",
-        "obtain_emotional_message",
     ]:
         setattr(llm_chat, attr, MagicMock())
 
@@ -319,13 +318,6 @@ def _build_fakes() -> dict[str, ModuleType]:
     utils_notifications = add("utils.notifications", AutoMockModule("utils.notifications"))
     for attr in ["send_notification", "send_important_conversation_message", "send_action_item_data_message"]:
         setattr(utils_notifications, attr, MagicMock())
-
-    utils_hume = add("utils.other.hume", AutoMockModule("utils.other.hume"))
-    for attr in ["get_hume", "HumeJobCallbackModel", "HumeJobModelPredictionResponseModel"]:
-        setattr(utils_hume, attr, MagicMock())
-
-    utils_rag = add("utils.retrieval.rag", AutoMockModule("utils.retrieval.rag"))
-    utils_rag.retrieve_rag_conversation_context = MagicMock()
 
     utils_webhooks = add("utils.webhooks", AutoMockModule("utils.webhooks"))
     utils_webhooks.conversation_created_webhook = MagicMock()

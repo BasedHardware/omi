@@ -131,24 +131,57 @@ The collection index for `discarded`, `status`, `home_list_visible`, and descend
 conversation documents. The API still checks row visibility after the query.
 The rollout is independent of `OMI_INDEXED_LIST_READS_ENABLED`.
 
-1. Deploy the index and the backend writers with `OMI_HOME_VISIBILITY_INDEX_OWNERS`
-   empty. Confirm the index is ready and all conversation writers have rolled.
-2. From `backend/`, use the approved project and owner scope to plan a page:
-   `PYTHONPATH=. python scripts/backfill_home_visibility_index.py --project PROJECT --uid OWNER > plan.json`.
-   The command scans up to 1,000 documents in ID order, with a mask for the
-   candidate bit and its two source flags. Publish the rows scanned, missing and
-   mismatched counts, expected reads and writes, and retry ceiling before applying.
-3. Apply an approved plan by adding `--apply plan.json` to the command and saving
-   the output separately. Each transaction re-reads the current flags. If the
-   page exceeds the reviewed read or write scope, generate a fresh plan. Resume
-   planning with `--after NEXT_AFTER` until `next_after` is null. If interrupted,
-   re-plan the same range before applying again.
-4. Reconcile from the first page in dry-run mode. After every page reports zero
-   missing or mismatched bits, add the owner to the comma-separated
-   `OMI_HOME_VISIBILITY_INDEX_OWNERS` allowlist. Only clients that negotiate
-   `X-Omi-Home-Page-Mode` can use the index. Use an updated mobile build for canary
-   verification.
-5. Compare ordered IDs and page boundaries with the legacy query. Check
-   `conversation_list_read` for `indexed_home=True`, and confirm `docs` is close
-   to `rows` on full 50-row first and cursor pages. Remove the owner from the
-   allowlist to roll back. Indexed continuations then restart on page one.
+Rows written before the stamping writers have no bit, so the read is a hybrid and
+needs no backfill. On first use an admitted owner's cutoff is certified: one
+descending probe reads the newest `created_at` across all of that owner's
+conversations and stores it at `users/{uid}/home_list_index/cutoff`. Every row
+above the cutoff was created or moved there by a stamping writer. A newest key in
+the future or not a timestamp keeps the owner on legacy, and certification is
+retried after ten minutes. A stored cutoff never moves.
+
+A negotiated page reads `created_at > cutoff` through the index. Once that slice
+is exhausted, the rest of the page comes from the legacy scan positioned at the
+cutoff, inclusive. Cursors bind the branch and the cutoff. A continuation with an
+unknown, expired or cursorless `indexed` position, or an `auto` continuation, gets
+page one and `X-Omi-Home-Page-Mode: legacy`. The app then re-fetches from page one.
+
+Controls:
+
+- `OMI_HOME_VISIBILITY_INDEX_ENABLED`: kill switch, on unless set off. Off serves
+  every owner from the legacy scan on the next request.
+- `OMI_HOME_VISIBILITY_INDEX_OWNERS` (named) and `OMI_HOME_VISIBILITY_INDEX_PERCENT`
+  (stable hash): the served cohort, empty and 0 by default.
+- `OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT`: legacy-served v3 owners whose pages
+  check each visible row above their cutoff for `home_list_visible == true`.
+  This is the production shadow. It reads no extra rows; it certifies the owner's
+  cutoff once, at one read and one write.
+
+Rollout:
+
+1. Confirm the index is ready, every conversation writer serves the stamping
+   code (SCA-4236), and the released Home client qualifies for the negotiated
+   cursor. Keep `OMI_HOME_VISIBILITY_INDEX_OWNERS` empty and
+   `OMI_HOME_VISIBILITY_INDEX_PERCENT=0`.
+2. With explicit approval for the read-capped shadow, set
+   `OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT=100`. Watch
+   `omi_home_index_audit_rows_total`. Any `missing` or `false` row is a writer
+   that did not stamp, so the index would hide that row from Home. Stop and fix
+   the writer. Require a clean full day across legacy-served owners.
+3. The bit audit only checks legacy-served owners; it cannot validate an owner
+   admitted to the indexed branch. Separately compare ordered page IDs at the
+   same logical frontier, including cutoff-boundary and continuation pages.
+   Require zero confirmed mismatches before admitting any owner.
+4. Pipeline records the serving, audit, client and ordered-shadow evidence.
+   Require Margin GO under SCA-3891. Release may then add named owners and ramp
+   `OMI_HOME_VISIBILITY_INDEX_PERCENT` through 1, 10, 50 and 100, one full
+   lookback per stage. Watch `omi_home_index_pages_total` and
+   `omi_home_index_storage_rows_total` by arm and branch, plus
+   `conversation_list_read` `home_branch`, `docs` and `rows`. Indexed `recent`
+   pages should read about one document per row; also watch list latency,
+   truncation and 5xx.
+5. Roll back by removing the named owner and rolling the backend; the
+   `forbidden_env` entry removes any stale Cloud Run value. Keep the index,
+   writer stamps and stored cutoffs.
+
+The owner-level backfill (`scripts/backfill_home_visibility_index.py`) is no longer
+needed for admission. It remains available to repair bits a writer missed.

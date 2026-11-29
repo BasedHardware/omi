@@ -26,7 +26,7 @@ def test_go_sync_field_mask_covers_python_persist_payload():
     groups = [set(keys) for name, keys in mask.items() if name != 'conditional_fields']
     covered = set().union(*groups)
     assert sum(map(len, groups)) == len(covered), 'A field belongs to one group'
-    assert payload.keys() == covered
+    assert payload.keys() == covered, (payload.keys() - covered, covered - payload.keys())
     # JSON preserves the distinction between false, zero, null and an empty list.
     actual_defaults = {key: payload[key] for key in mask['defaults']}
     assert json.dumps(actual_defaults, sort_keys=True) == json.dumps(mask['defaults'], sort_keys=True)

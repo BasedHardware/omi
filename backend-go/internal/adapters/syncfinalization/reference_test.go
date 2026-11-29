@@ -73,10 +73,10 @@ func TestReferenceBindsEveryCallToJobAndSyncRevision(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(received) != 5 || received[0].QueueEpoch != 7 || received[1].QueueEpoch != 8 ||
+	if len(received) != 4 || received[0].QueueEpoch != 7 || received[1].QueueEpoch != 8 ||
 		received[0].SyncRevision != 3 || received[0].Operation != received[1].Operation ||
 		received[0].Operation == received[2].Operation ||
-		received[3].Step != "notes" || received[4].Step != "episode-start" {
+		received[3].Step != "notes" {
 		t.Fatalf("unexpected operation binding: %+v", received)
 	}
 }

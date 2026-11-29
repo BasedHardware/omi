@@ -29,8 +29,6 @@ def totals(value=0):
     [
         ('usage_month', totals(1), totals(1.0), 'match'),
         ('usage_month', totals(1), {**totals(1), 'speech_seconds': 2}, 'mismatch'),
-        ('episode_members', {'b': {}, 'a': {}}, {'a': {'title': 'changed'}, 'b': {}}, 'match'),
-        ('episode_members', {'a': {}}, {}, 'mismatch'),
         ('usage_month', totals(), {}, 'error'),
     ],
 )
@@ -71,7 +69,7 @@ def test_default_sampling_boundary_is_injectable(queued, monkeypatch):
     assert len(queued[0]) == 1
 
 
-@pytest.mark.parametrize('cache,cached', [('usage_month', totals(1)), ('episode_members', {'b': {}, 'a': {}})])
+@pytest.mark.parametrize('cache,cached', [('usage_month', totals(1))])
 def test_canonicalization_runs_only_in_worker_with_raw_snapshot(queued, monkeypatch, cache, cached):
     canonical = Mock(wraps=shadow._canonical)
     monkeypatch.setattr(shadow, '_canonical', canonical)

@@ -22,7 +22,6 @@ func wireFinalizationDocuments(service *finalization.Service, store finalization
 	service.Lifecycle = store
 	service.Replay = store
 	service.Quiet = store
-	service.EpisodeIntake = store
 	service.Summaries = store
 	service.Documents = finalizationDocuments{
 		jobs:        store,

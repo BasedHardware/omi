@@ -221,7 +221,7 @@ def test_ambiguous_provider_scope_cannot_revive_stale_carried_receipt():
 
 def test_boundary_roster_reaches_evidence_as_prior_and_never_a_voice_label(monkeypatch):
     from models.boundary_evidence import BoundaryParticipant
-    from utils.episodes import boundaries
+    from utils.boundary_evidence import boundaries
 
     monkeypatch.setattr(
         boundaries, 'boundary_roster', lambda *args, **kwargs: [BoundaryParticipant(name='Fixture Attendee')]

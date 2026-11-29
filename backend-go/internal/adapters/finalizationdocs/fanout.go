@@ -153,7 +153,7 @@ func (s Store) CompleteFanout(ctx context.Context, g queue.Guarded, claim finali
 		if !s.SyncOnly {
 			return tx.Update(ref, patch)
 		}
-		// Sync has already settled its reference effects and episode receipts.
+		// Sync has already settled its reference effects receipt.
 		// Commit fanout and job closure together under this same live binding.
 		maps.Copy(job, patch)
 		job["fanout_key"] = fanoutKey(job, claim)

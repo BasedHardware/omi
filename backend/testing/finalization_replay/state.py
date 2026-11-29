@@ -8,7 +8,11 @@ import re
 from threading import Lock
 
 from testing.finalization_replay.corpus import FIXED_DATE, pack, seed_document
-from testing.finalization_replay.metrics import embedding_token_estimate, prompt_token_estimate, token_estimate
+from testing.finalization_replay.metrics import (
+    embedding_token_estimate,
+    prompt_token_estimate,
+    token_estimate,
+)
 
 # Python stores its queue and queue metrics projection in Firestore. Go stores
 # the queue in Postgres. The disposition is compared separately from these rows.
@@ -74,105 +78,6 @@ def _documents(collection):
             yield from _documents(child)
 
 
-def _episode_attach_memo_failure_reason(
-    uid, cid, conversation, derived_documents, *, transcript_decoder=None, content_key_fn=None, load_bindings=None
-):
-    """Return a value-free failure code when this side's attach memo check fails."""
-    try:
-        if load_bindings is not None:
-            bindings = load_bindings()
-            transcript_decoder = bindings.decode_transcript_segments_verified
-            content_key_fn = bindings.content_key
-        link_path = f'users/{uid}/episode_links/{cid}'
-        link = derived_documents.get(link_path)
-        if not isinstance(link, dict):
-            return 'missing_link'
-        raw_segments = conversation.get('transcript_segments')
-        if raw_segments is None:
-            return 'missing_transcript'
-        row = dict(conversation)
-        if isinstance(raw_segments, (list, tuple)):
-            # Go observations contain the already-decoded segment list.
-            row['transcript_segments'] = raw_segments
-        else:
-            try:
-                row['transcript_segments'] = transcript_decoder(
-                    uid, raw_segments, bool(conversation.get('transcript_segments_compressed'))
-                )
-            except Exception:
-                return 'transcript_decode_failed'
-        key = content_key_fn(row)
-        if not key:
-            return 'content_key_unavailable'
-        completed = link.get('attach_completed')
-        if completed != key:
-            return 'completed_key_mismatch'
-        if link.get('attach_revision') != key:
-            return 'revision_key_mismatch'
-        if link.get('attach_owner_id') != link.get('episode_id'):
-            return 'owner_binding_mismatch'
-        if link.get('attach_finalized') is not None and link.get('attach_finalized') != completed:
-            return 'finalized_binding_mismatch'
-        return ''
-    except Exception:
-        return 'check_failed'
-
-
-def episode_attach_memo_valid(
-    uid, cid, conversation, derived_documents, *, transcript_decoder=None, content_key_fn=None
-):
-    """Return value-free evidence that this side's attach memo matches its transcript."""
-    return not _episode_attach_memo_failure_reason(
-        uid,
-        cid,
-        conversation,
-        derived_documents,
-        transcript_decoder=transcript_decoder,
-        content_key_fn=content_key_fn,
-    )
-
-
-def episode_attach_memo_failure_reason(
-    uid, cid, conversation, derived_documents, *, transcript_decoder=None, content_key_fn=None
-):
-    return _episode_attach_memo_failure_reason(
-        uid,
-        cid,
-        conversation,
-        derived_documents,
-        transcript_decoder=transcript_decoder,
-        content_key_fn=content_key_fn,
-    )
-
-
-def ordinary_sync_attach_memo_failure_reason(uid, cid, conversation, documents, *, key_fn, python_keys=None):
-    """Verify final Go memo binding or the proven Python skip-cache fallthrough."""
-    final_key = key_fn(uid, conversation)
-    link = documents.get(f'users/{uid}/episode_links/{cid}')
-    if link is None and python_keys is not None:
-        return ''
-    if not isinstance(link, dict):
-        return 'missing_link'
-
-    revision, completed, finalized = (link.get(f'attach_{name}') for name in ('revision', 'completed', 'finalized'))
-    owner = link.get('attach_owner_id')
-    if python_keys is not None and all(value is None for value in (revision, completed, finalized, owner)):
-        return ''
-    if not owner or owner != link.get('episode_id') or owner != conversation.get('episode_id'):
-        return 'owner_binding_mismatch'
-    if python_keys is not None:
-        if not isinstance(revision, str) or not revision or revision != completed or revision not in python_keys:
-            return 'completed_key_mismatch'
-        if finalized is not None and finalized != revision:
-            return 'finalized_binding_mismatch'
-        return ''
-    if not final_key or revision != final_key or completed != final_key:
-        return 'completed_key_mismatch'
-    if finalized != final_key:
-        return 'finalized_binding_mismatch'
-    return ''
-
-
 class CaseState:
     def __init__(self, client, case):
         self.client = client
@@ -192,13 +97,13 @@ class CaseState:
         self.queue_fanout_key = None
         self.initial_updated_at = None
         self.replay_side = None
-        self.episode_attach_memo_writer_keys = []
         self.effects = {}
         self.provider_calls = []
         self.llm_tokens = {'prompt': 0, 'completion': 0}
         self.embedding_tokens = 0
         self.firestore_operations = {
             'rpc_calls': 0,
+            'failed_commit_rpcs': 0,
             'document_reads': 0,
             'query_documents': 0,
             'query_requests': 0,
@@ -340,7 +245,24 @@ class CaseState:
         snapshot = self.client.collection(collection).document(document).get()
         return {'exists': snapshot.exists, 'fields': pack(snapshot.to_dict() or {})}
 
-    def observe(self, status, before, *, load_memo_bindings=None):
+    def capture_before_erasure(self):
+        snapshot = self.observe('completed', self.initial_documents)
+        if snapshot['conversation'] is None:
+            raise RuntimeError('replay conversation missing before erasure')
+        self.before_erasure = {
+            field: snapshot[field]
+            for field in (
+                'conversation',
+                'derived_documents',
+                'cost',
+                'finished_at',
+                'updated_at_changed',
+                'preserved_fields',
+            )
+        }
+        self.before_erasure['batch_pipeline_privacy'] = snapshot['batch_pipeline_privacy']['final']
+
+    def observe(self, status, before):
         after = self.documents()
         changed_documents = {
             path: after.get(path)
@@ -364,38 +286,6 @@ class CaseState:
             if (fields := list(_preserved_fields(before.get(path), row)))
         }
         preserved_fields[''] = list(_preserved_fields(pack(getattr(self, 'initial_conversation', {})), pack(document)))
-        memo_expected = False
-        side = getattr(self, 'replay_side', None)
-        if side in {'python', 'go'}:
-            memo_bindings = load_memo_bindings()
-            stored = document or {}
-            memo_failure_reason = ordinary_sync_attach_memo_failure_reason(
-                self.uid,
-                self.cid,
-                stored,
-                derived_documents,
-                python_keys=self.episode_attach_memo_writer_keys if side == 'python' else None,
-                key_fn=memo_bindings.current_key,
-            )
-            if side == 'go':
-                link = derived_documents.get(self.home_dirty_receipt_path) or {}
-                memo_expected = bool(
-                    link.get('attach_finalized') is not None
-                    or (
-                        status == 'completed'
-                        and stored.get('episode_id')
-                        and stored.get('summary_output_present') is True
-                        and memo_bindings.memo_eligible(stored)
-                    )
-                )
-        else:
-            memo_failure_reason = _episode_attach_memo_failure_reason(
-                getattr(self, 'uid', ''),
-                getattr(self, 'cid', ''),
-                document or {},
-                derived_documents,
-                load_bindings=load_memo_bindings,
-            )
         empty_privacy = {'exists': False, 'fields': {}}
         privacy_seed = getattr(self, 'batch_privacy_seed', None) or empty_privacy
         privacy_final = self.batch_privacy_snapshot() if hasattr(self, 'client') else empty_privacy
@@ -408,9 +298,6 @@ class CaseState:
             'updated_at_changed': (document or {}).get('updated_at') != self.initial_updated_at,
             'preserved_fields': preserved_fields,
             'admitted': self.admitted,
-            'episode_attach_memo_valid': not memo_failure_reason,
-            'episode_attach_memo_expected': memo_expected,
-            'episode_attach_memo_failure_reason': memo_failure_reason,
             'started_at': self.started_at.isoformat(),
             'finished_at': datetime.now(timezone.utc).isoformat(),
             'profile_writes': getattr(self, 'profile_writes', []),
@@ -438,6 +325,8 @@ class CaseState:
             observation['firestore_operation_sources'] = operation_sources
         if hasattr(self, 'speaker_trace'):
             observation['speaker_trace'] = self.speaker_trace
+        if hasattr(self, 'before_erasure'):
+            observation['before_erasure'] = self.before_erasure
         return observation
 
     def vector(self, conversation_id):

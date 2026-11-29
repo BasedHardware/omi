@@ -36,38 +36,36 @@ type speakerTrace struct {
 }
 
 type observation struct {
-	ObservedNotesOutput            string                     `json:"observed_notes_output,omitempty"`
-	SpeakerTrace                   *speakerTrace              `json:"speaker_trace,omitempty"`
-	OwnerID                        string                     `json:"owner_id"`
-	ConversationID                 string                     `json:"conversation_id"`
-	SeededTokenHashes              []string                   `json:"seeded_token_hashes"`
-	QueueFanout                    string                     `json:"queue_fanout_key"`
-	UpdatedAtChanged               bool                       `json:"updated_at_changed"`
-	PreservedFields                map[string][]string        `json:"preserved_fields,omitempty"`
-	Admitted                       *admission                 `json:"admitted"`
-	EpisodeAttachMemoValid         bool                       `json:"episode_attach_memo_valid"`
-	EpisodeAttachMemoExpected      bool                       `json:"episode_attach_memo_expected,omitempty"`
-	EpisodeAttachMemoFailureReason string                     `json:"episode_attach_memo_failure_reason,omitempty"`
-	Started                        time.Time                  `json:"started_at"`
-	Finished                       time.Time                  `json:"finished_at"`
-	ProfileWrites                  []profileWrite             `json:"profile_writes,omitempty"`
-	TaskWrites                     []string                   `json:"task_writes,omitempty"`
-	TaskEmbeddingInputs            map[string][]string        `json:"task_embedding_inputs,omitempty"`
-	HourlyUsageReplayBucket        string                     `json:"hourly_usage_replay_bucket,omitempty"`
-	OrdinarySyncDiagnostic         bool                       `json:"ordinary_sync_diagnostic,omitempty"`
-	ProviderTokenCalls             []providerTokenCall        `json:"provider_token_calls,omitempty"`
-	ProviderCalls                  []string                   `json:"provider_calls"`
-	Effects                        map[string]any             `json:"effects"`
-	Status                         string                     `json:"status"`
-	Document                       any                        `json:"conversation"`
-	Derived                        map[string]any             `json:"derived_documents"`
-	BatchPrivacy                   *batchPrivacyEvidence      `json:"batch_pipeline_privacy,omitempty"`
-	HomeDirtyReceiptTrace          map[string]int             `json:"home_dirty_receipt_trace,omitempty"`
-	FirestoreOperationSources      map[string]operationSource `json:"firestore_operation_sources,omitempty"`
-	Webhooks                       []any                      `json:"webhooks"`
-	Cost                           replayCost                 `json:"cost"`
-	GoEvidence                     map[string]any             `json:"go_evidence,omitempty"`
-	PythonRetry                    *pythonRetryEvidence       `json:"python_retry,omitempty"`
+	ObservedNotesOutput       string                     `json:"observed_notes_output,omitempty"`
+	SpeakerTrace              *speakerTrace              `json:"speaker_trace,omitempty"`
+	BeforeErasure             *beforeErasure             `json:"before_erasure,omitempty"`
+	OwnerID                   string                     `json:"owner_id"`
+	ConversationID            string                     `json:"conversation_id"`
+	SeededTokenHashes         []string                   `json:"seeded_token_hashes"`
+	QueueFanout               string                     `json:"queue_fanout_key"`
+	UpdatedAtChanged          bool                       `json:"updated_at_changed"`
+	PreservedFields           map[string][]string        `json:"preserved_fields,omitempty"`
+	Admitted                  *admission                 `json:"admitted"`
+	Started                   time.Time                  `json:"started_at"`
+	Finished                  time.Time                  `json:"finished_at"`
+	ProfileWrites             []profileWrite             `json:"profile_writes,omitempty"`
+	TaskWrites                []string                   `json:"task_writes,omitempty"`
+	TaskEmbeddingInputs       map[string][]string        `json:"task_embedding_inputs,omitempty"`
+	HourlyUsageReplayBucket   string                     `json:"hourly_usage_replay_bucket,omitempty"`
+	OrdinarySyncDiagnostic    bool                       `json:"ordinary_sync_diagnostic,omitempty"`
+	ProviderTokenCalls        []providerTokenCall        `json:"provider_token_calls,omitempty"`
+	ProviderCalls             []string                   `json:"provider_calls"`
+	Effects                   map[string]any             `json:"effects"`
+	Status                    string                     `json:"status"`
+	Document                  any                        `json:"conversation"`
+	Derived                   map[string]any             `json:"derived_documents"`
+	BatchPrivacy              *batchPrivacyEvidence      `json:"batch_pipeline_privacy,omitempty"`
+	HomeDirtyReceiptTrace     map[string]int             `json:"home_dirty_receipt_trace,omitempty"`
+	FirestoreOperationSources map[string]operationSource `json:"firestore_operation_sources,omitempty"`
+	Webhooks                  []any                      `json:"webhooks"`
+	Cost                      replayCost                 `json:"cost"`
+	GoEvidence                map[string]any             `json:"go_evidence,omitempty"`
+	PythonRetry               *pythonRetryEvidence       `json:"python_retry,omitempty"`
 }
 
 type pythonRetryEvidence struct {
@@ -96,18 +94,20 @@ type operationSourceRow struct {
 }
 
 type operationRow struct {
-	Case                  string               `json:"case"`
-	PythonReads           int64                `json:"python_reads"`
-	PythonWrites          int64                `json:"python_writes"`
-	PythonDeletes         int64                `json:"python_deletes"`
-	GoReads               int64                `json:"go_reads"`
-	GoWrites              int64                `json:"go_writes"`
-	GoDeletes             int64                `json:"go_deletes"`
-	PythonOperations      int64                `json:"python_operations"`
-	GoOperations          int64                `json:"go_operations"`
-	Difference            int64                `json:"difference"`
-	Label                 string               `json:"label,omitempty"`
-	GoTopOperationSources []operationSourceRow `json:"go_top_operation_sources"`
+	Case                   string               `json:"case"`
+	PythonReads            int64                `json:"python_reads"`
+	PythonWrites           int64                `json:"python_writes"`
+	PythonDeletes          int64                `json:"python_deletes"`
+	PythonFailedCommitRPCs int64                `json:"python_failed_commit_rpcs"`
+	GoReads                int64                `json:"go_reads"`
+	GoWrites               int64                `json:"go_writes"`
+	GoDeletes              int64                `json:"go_deletes"`
+	GoFailedCommitRPCs     int64                `json:"go_failed_commit_rpcs"`
+	PythonOperations       int64                `json:"python_operations"`
+	GoOperations           int64                `json:"go_operations"`
+	Difference             int64                `json:"difference"`
+	Label                  string               `json:"label,omitempty"`
+	GoTopOperationSources  []operationSourceRow `json:"go_top_operation_sources"`
 }
 
 type batchPrivacySnapshot struct {
@@ -128,6 +128,7 @@ type tokenUsage struct {
 
 type firestoreOperations struct {
 	RPCCalls                    int64 `json:"rpc_calls"`
+	FailedCommitRPCs            int64 `json:"failed_commit_rpcs"`
 	DocumentReads               int64 `json:"document_reads"`
 	QueryDocuments              int64 `json:"query_documents"`
 	QueryRequests               int64 `json:"query_requests"`
@@ -172,20 +173,14 @@ type difference struct {
 
 type caseReport struct {
 	replayCase
-	PythonStatus            string                     `json:"python_status,omitempty"`
-	GoStatus                string                     `json:"go_status,omitempty"`
-	Differences             []difference               `json:"differences"`
-	Cost                    costPair                   `json:"cost"`
-	GoEvidence              map[string]any             `json:"go_evidence,omitempty"`
-	PythonRetry             *pythonRetryEvidence       `json:"python_retry,omitempty"`
-	GoCiphertextKept        bool                       `json:"go_ciphertext_kept,omitempty"`
-	HomeDirtyReceiptTrace   map[string]map[string]int  `json:"home_dirty_receipt_trace,omitempty"`
-	EpisodeAttachMemoChecks map[string]attachMemoCheck `json:"episode_attach_memo_checks,omitempty"`
-}
-
-type attachMemoCheck struct {
-	Valid         bool   `json:"valid"`
-	FailureReason string `json:"failure_reason,omitempty"`
+	PythonStatus          string                    `json:"python_status,omitempty"`
+	GoStatus              string                    `json:"go_status,omitempty"`
+	Differences           []difference              `json:"differences"`
+	Cost                  costPair                  `json:"cost"`
+	GoEvidence            map[string]any            `json:"go_evidence,omitempty"`
+	PythonRetry           *pythonRetryEvidence      `json:"python_retry,omitempty"`
+	GoCiphertextKept      bool                      `json:"go_ciphertext_kept,omitempty"`
+	HomeDirtyReceiptTrace map[string]map[string]int `json:"home_dirty_receipt_trace,omitempty"`
 }
 
 type report struct {
@@ -239,12 +234,6 @@ func compare(cases []replayCase) (report, error) {
 				}
 				entry.HomeDirtyReceiptTrace["python"] = maps.Clone(c.Python.HomeDirtyReceiptTrace)
 			}
-			if entry.EpisodeAttachMemoChecks == nil {
-				entry.EpisodeAttachMemoChecks = make(map[string]attachMemoCheck)
-			}
-			entry.EpisodeAttachMemoChecks["python"] = attachMemoCheck{
-				Valid: c.Python.EpisodeAttachMemoValid, FailureReason: c.Python.EpisodeAttachMemoFailureReason,
-			}
 		}
 		if c.Go != nil {
 			entry.GoStatus = c.Go.Status
@@ -259,12 +248,6 @@ func compare(cases []replayCase) (report, error) {
 				}
 				entry.HomeDirtyReceiptTrace["go"] = maps.Clone(c.Go.HomeDirtyReceiptTrace)
 			}
-			if entry.EpisodeAttachMemoChecks == nil {
-				entry.EpisodeAttachMemoChecks = make(map[string]attachMemoCheck)
-			}
-			entry.EpisodeAttachMemoChecks["go"] = attachMemoCheck{
-				Valid: c.Go.EpisodeAttachMemoValid, FailureReason: c.Go.EpisodeAttachMemoFailureReason,
-			}
 		}
 		out.CostRows = append(out.CostRows, costRow{Case: c.Name, Python: entry.Cost.Python, Go: entry.Cost.Go})
 		switch {
@@ -277,11 +260,7 @@ func compare(cases []replayCase) (report, error) {
 		case c.Python.Effects == nil || c.Go.Effects == nil:
 			return report{}, fmt.Errorf("effects must be a JSON object in both observations")
 		default:
-			diffs, terminalChecks := compareObservationsForRun(c.Python, c.Go, pythonTokenCounts, goTokenCounts)
-			entry.Differences = diffs
-			if terminalChecks != nil {
-				entry.EpisodeAttachMemoChecks = terminalChecks
-			}
+			entry.Differences = compareObservationsForRun(c.Python, c.Go, pythonTokenCounts, goTokenCounts)
 			markUnreadableTerminalConsequences(&entry, c.Python, c.Go)
 			matched := true
 			for _, diff := range entry.Differences {
@@ -311,6 +290,7 @@ func operationTableRow(c replayCase) operationRow {
 		row.PythonReads = operations.DocumentReads + operations.QueryDocuments
 		row.PythonWrites = operations.Writes
 		row.PythonDeletes = operations.Deletes
+		row.PythonFailedCommitRPCs = operations.FailedCommitRPCs
 		row.PythonOperations = operations.Total()
 	}
 	if c.Go != nil {
@@ -318,6 +298,7 @@ func operationTableRow(c replayCase) operationRow {
 		row.GoReads = operations.DocumentReads + operations.QueryDocuments
 		row.GoWrites = operations.Writes
 		row.GoDeletes = operations.Deletes
+		row.GoFailedCommitRPCs = operations.FailedCommitRPCs
 		row.GoOperations = operations.Total()
 		for path, counts := range c.Go.FirestoreOperationSources {
 			total := counts.Reads + counts.Writes + counts.Deletes

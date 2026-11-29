@@ -153,7 +153,6 @@ type NotesPlan struct {
 	SourceProjection *SyncSourceProjection `json:"source_projection"`
 	StampTerminal    bool                  `json:"terminal_family_enabled"`
 	OpenLoopsEnabled bool                  `json:"open_loops_enabled"`
-	EpisodeChecked   bool                  `json:"episode_checked"`
 	InlineFanout     bool                  `json:"inline_fanout"`
 }
 

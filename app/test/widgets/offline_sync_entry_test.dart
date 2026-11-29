@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/l10n/app_localizations.dart';
@@ -90,11 +91,15 @@ class _Sync extends ChangeNotifier with WalDerivedSyncViews implements SyncProvi
   @override
   bool get isSyncing => false;
   @override
+  bool get isRingDownloading => false;
+  @override
+  int get readyRingSeconds => 0;
+  @override
   bool get isLoadingWals => false;
   @override
   bool get syncCompleted => false;
   @override
-  int get clearableWalsCount => 0;
+  StorageAmounts get storageAmounts => StorageAmounts.of(const []);
   @override
   List<Wal> get displaySortedWals => allWals;
 

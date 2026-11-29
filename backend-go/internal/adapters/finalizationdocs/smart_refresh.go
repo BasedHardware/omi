@@ -11,10 +11,7 @@ import (
 
 // ClaimRefresh binds the survivor revision to the current donor job epoch.
 func (s Store) ClaimRefresh(ctx context.Context, g queue.Guarded, claim finalization.Claim, result finalization.SmartAbsorbResult) error {
-	if err := s.updateRefresh(ctx, g, claim, result, false); err != nil {
-		return err
-	}
-	return s.RepointEpisode(ctx, g, claim, result)
+	return s.updateRefresh(ctx, g, claim, result, false)
 }
 
 // CheckpointRefresh records that the currently owned revision was processed.

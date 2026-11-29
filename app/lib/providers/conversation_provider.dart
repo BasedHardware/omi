@@ -27,6 +27,7 @@ import 'package:omi/services/telemetry/client_telemetry.dart';
 import 'package:omi/services/siri_integration.dart';
 import 'package:omi/services/notifications/merge_notification_handler.dart';
 import 'package:omi/utils/conversations/capture_groups.dart';
+import 'package:omi/utils/conversations/early_title.dart';
 import 'package:omi/utils/conversations/home_member_fallback.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/providers/transcription_pending_conversations.dart';
@@ -946,7 +947,7 @@ class ConversationProvider extends ChangeNotifier {
       _conversationPagedDeeper = false;
     }
     final currentlyProcessingIds = processingConversations
-        .where((conversation) => _isActiveProcessingStatus(conversation.status))
+        .where((conversation) => _isActiveProcessingStatus(conversation.status) && !titledBeforeSummary(conversation))
         .map((conversation) => conversation.id)
         .toSet();
 
@@ -1166,7 +1167,7 @@ class ConversationProvider extends ChangeNotifier {
     // this page, so changed completed rows win. Delete and processing fences
     // apply to cached rows too.
     final currentlyProcessingIds = processingConversations
-        .where((conversation) => _isActiveProcessingStatus(conversation.status))
+        .where((conversation) => _isActiveProcessingStatus(conversation.status) && !titledBeforeSummary(conversation))
         .map((conversation) => conversation.id)
         .toSet();
     final completedById = <String, ServerConversation>{
@@ -1568,12 +1569,21 @@ class ConversationProvider extends ChangeNotifier {
       notifyListeners();
       return false;
     }
-    loadMoreFailed = false;
     if (homeMode == 'indexed' && pageResult.page.homeMode != homeMode) {
       // A gate rollback or an older backend invalidated the indexed continuation.
       return _fetchConversations(restoreMergeWatches: false);
     }
     final newConversations = pageResult.items;
+    if (pageResult.truncated && pageResult.storageCount == 0 && newConversations.isEmpty) {
+      // The server could not prepare the first row, so retry at the same offset.
+      // Treat this as a failed page: the UI offers an explicit retry instead of
+      // auto-loading the unchanged offset over and over.
+      loadMoreFailed = true;
+      setLoadingConversations(false);
+      notifyListeners();
+      return false;
+    }
+    loadMoreFailed = false;
     _conversationServerOffset += _recordServerPageIds(newConversations, pageResult.storageCount);
     _conversationServerHasMore = pageResult.page
         .more(storageCount: pageResult.storageCount, pageSize: _conversationPageSize, truncated: pageResult.truncated);

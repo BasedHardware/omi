@@ -5,6 +5,9 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
+import 'package:omi/widgets/top_bar_glass.dart';
+import 'package:omi/widgets/footer_glass.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
@@ -46,6 +49,8 @@ import 'package:omi/pages/conversation_detail/widgets.dart' show ConversationTit
 import 'package:omi/pages/conversations/widgets/date_list_item.dart';
 import 'package:omi/pages/conversations/widgets/empty_conversations.dart';
 import 'package:omi/pages/conversations/widgets/v3_live_placeholder_row.dart';
+import 'package:omi/services/live_preview/live_preview_controller.dart';
+import 'package:omi/utils/reliability_experiments.dart';
 import 'package:omi/pages/conversations/widgets/conversation_state_tile.dart';
 import 'package:omi/pages/conversations/widgets/day_summary_link.dart';
 import 'package:omi/pages/episodes/live_episode_page.dart';
@@ -197,6 +202,26 @@ class _WalService implements IWalService {
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
+/// The phone's own recogniser with scripted lines.
+class _HeardOnPhone extends ChangeNotifier implements LivePreviewController {
+  @override
+  final List<LivePreviewLine> lines = [];
+
+  void say(String id, String text, DateTime startedAt) {
+    lines.add(LivePreviewLine(id: id, text: text, isFinal: false, startedAt: startedAt));
+    notifyListeners();
+  }
+
+  @override
+  bool get admitted => true;
+
+  @override
+  String? get latestLine => lines.isEmpty ? null : lines.last.text;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 /// A pendant capture in progress; nothing reaches the device or the network.
 class _LiveCapture extends CaptureProvider {
   void ping() => notifyListeners();
@@ -215,6 +240,12 @@ class _LiveCapture extends CaptureProvider {
 
   bool streaming = true;
 
+  /// The phone's own recogniser, when a test gives the capture one.
+  LivePreviewController? heardOnPhone;
+
+  @override
+  LivePreviewController? get livePreview => heardOnPhone ?? super.livePreview;
+
   @override
   String? activeRecordingId = 'capture-1';
   ServerConversation Function(String?)? onManualEnd;
@@ -231,6 +262,10 @@ class _LiveCapture extends CaptureProvider {
 
   /// Taps on End: the pendant double-tap's action, without draining a real capture.
   int endCalls = 0;
+  int pauseCalls = 0;
+
+  @override
+  Future<void> pauseCapture() async => pauseCalls++;
   String? endedLiveId;
 
   int finishCalls = 0;
@@ -1433,7 +1468,10 @@ void main() {
     final position = tester.state<ScrollableState>(pageScrollable).position;
     final before = position.pixels;
     final box = tester.getRect(tabs);
-    final gesture = await tester.startGesture(Offset(box.left + 72, box.top + 24));
+    // The transcript of a conversation in progress opens at its newest line, which sits just above
+    // the floating bar. The swipe starts in the clear strip between that line and the bar (the bar
+    // reaches 88 points up, the list's foot 136), not on a line.
+    final gesture = await tester.startGesture(Offset(box.left + 72, box.bottom - 110));
     await gesture.moveBy(const Offset(30, 0));
     await tester.pump();
     await gesture.moveBy(const Offset(100, 0));
@@ -1547,6 +1585,29 @@ void main() {
     });
   });
 
+  testWidgets('title_at_end: a live conversation the server named still reads Listening, on Home and on its page',
+      (tester) async {
+    ReliabilityExperiments.overrideForTesting({'title_at_end'});
+    addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+    await withClock(Clock.fixed(_now), () async {
+      final home = await _pumpHome(tester, v3: true);
+      expect(home.liveTitle, 'Launch checklist');
+
+      final live = find.byKey(const ValueKey('live-1'));
+      expect(find.descendant(of: live, matching: find.text('Listening')), findsOneWidget);
+      expect(find.text('Launch checklist'), findsNothing);
+      expect(tester.widget<Text>(find.byKey(const Key('conversation_row_live_length'))).data, 'Live · 11m');
+
+      await tester.tap(live);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+      // What the page draws as the title; the name stays in the (invisible) edit field for an edit.
+      expect(tester.widget<Text>(find.byKey(const Key('conversation_title_at_rest'))).data, 'Listening');
+      await _dispose(tester, home);
+    });
+  });
+
   testWidgets('the live page opened from the placeholder reads Listening, then the server title', (tester) async {
     await withClock(Clock.fixed(_now), () async {
       final home = await _pumpHome(tester, v3: true);
@@ -1566,6 +1627,219 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.descendant(of: title, matching: find.text('Launch checklist')), findsOneWidget);
+      await _dispose(tester, home);
+    });
+  });
+
+  testWidgets(
+      'experimental design: before the server lists the conversation, the live page has the title and the Live tag, no tabs',
+      (tester) async {
+    ExperimentalDesign.debugOverride = true;
+    addTearDown(() => ExperimentalDesign.debugOverride = null);
+    await withClock(Clock.fixed(_now), () async {
+      final home = await _pumpHome(tester, v3: true);
+      home.liveOpen = false;
+      await home.conversationsV3.refresh();
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byType(V3LivePlaceholderRow));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byKey(const Key('live_conversation_shell')), findsOneWidget);
+      expect(find.byType(ConversationDetailPage), findsNothing);
+      final title = find.byKey(const Key('live_page_v3_title'));
+      expect(find.descendant(of: title, matching: find.text('Listening')), findsOneWidget);
+      // No tabs until the server has the conversation (no summary before that); the Live tag
+      // under the title; no jump-to-latest button.
+      expect(find.byKey(const Key('conversation_tab_summary')), findsNothing);
+      expect(find.byKey(const Key('conversation_tab_transcript')), findsNothing);
+      final tag = find.byKey(const Key('live_conversation_shell_live_tag'));
+      expect(find.descendant(of: tag, matching: find.textContaining('Live')), findsOneWidget);
+      expect(tester.getTopLeft(tag).dy, greaterThan(tester.getBottomLeft(title).dy));
+      // Pause on glass at the start, a flat red End at the end.
+      final pause = find.byKey(const Key('capture_pause_button'));
+      expect(tester.getSize(pause), const Size(56, 56));
+      expect(find.descendant(of: pause, matching: find.byType(BackdropFilter)), findsOneWidget);
+      expect(tester.getRect(pause).right, lessThan(tester.getRect(finishButton).left));
+      expect(find.bySemanticsLabel('End Conversation'), findsOneWidget);
+      // Ask Omi already in its place between them, dimmed and without a tap, until the server has
+      // the conversation.
+      final ask = find.byKey(const Key('live_shell_ask_omi'));
+      expect(tester.getRect(ask).left, greaterThan(tester.getRect(pause).right));
+      expect(tester.getRect(ask).right, lessThan(tester.getRect(finishButton).left));
+      expect(tester.widget<FooterGlassSurface>(ask).onTap, isNull);
+      expect(tester.widget<Text>(find.descendant(of: ask, matching: find.text('Ask Omi'))).style?.color,
+          OmiColors.textTertiary);
+      // Star and the menu already in the top bar, faded and without a tap, for the same reason.
+      final star = find.byKey(const Key('live_shell_star'));
+      final more = find.byKey(const Key('live_shell_more'));
+      expect(tester.widget<OmiIconButton>(star).onPressed, isNull);
+      expect(tester.widget<OmiIconButton>(more).onPressed, isNull);
+      expect(tester.getRect(star).right, lessThanOrEqualTo(tester.getRect(more).left));
+      final actions = find.byKey(const Key('live_shell_actions'));
+      expect(tester.widget<TopBarGlass>(actions).dimmed, isTrue);
+      // No press bubble while they cannot be used.
+      for (final item in tester.widgetList<GlassPressItem>(
+        find.descendant(of: actions, matching: find.byType(GlassPressItem)),
+      )) {
+        expect(item.enabled, isFalse);
+      }
+      expect(
+          tester
+              .widget<FooterGlassSurface>(find.descendant(of: actions, matching: find.byType(FooterGlassSurface)))
+              .dimmed,
+          isTrue);
+      await tester.tap(pause);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(home.capture.pauseCalls, 1);
+      await tester.tap(finishButton);
+      await settleDetailTab(tester);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(home.capture.finishCalls, 1);
+      expect(find.byType(LiveEpisodePage), findsNothing);
+      await _dispose(tester, home);
+    });
+  });
+
+  testWidgets('experimental design: the live page becomes the conversation page when the server lists it',
+      (tester) async {
+    ExperimentalDesign.debugOverride = true;
+    addTearDown(() => ExperimentalDesign.debugOverride = null);
+    await withClock(Clock.fixed(_now), () async {
+      final home = await _pumpHome(tester, v3: true);
+      home.liveOpen = false;
+      home.publishManualEnds();
+      await home.conversationsV3.refresh();
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byType(V3LivePlaceholderRow));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byKey(const Key('live_conversation_shell')), findsOneWidget);
+      final route = ModalRoute.of(tester.element(find.byType(LiveEpisodePage)));
+
+      // The page's own re-read finds the conversation: same route, now its conversation page.
+      home.liveOpen = true;
+      await tester.pump(const Duration(seconds: 15));
+      // Every frame of the change is a whole page. The conversation page is first built under the
+      // Listening layout, which stays on screen until that page has laid itself out, and then fades
+      // away over it while Ask Omi and the top bar's buttons fade from its unusable look to usable.
+      final ask = find.byKey(const ValueKey('detail_ask_omi'));
+      final shell = find.byKey(const Key('live_conversation_shell'));
+      double shellOpacity() => tester
+          .widget<AnimatedOpacity>(find.ancestor(of: shell, matching: find.byType(AnimatedOpacity)).first)
+          .opacity;
+      bool askDimmed() =>
+          tester.widget<FooterGlassSurface>(find.descendant(of: ask, matching: find.byType(FooterGlassSurface))).dimmed;
+      var covered = 0;
+      for (var frame = 0; frame < 12 && shellOpacity() == 1; frame++) {
+        if (find.byType(ConversationDetailPage).evaluate().isNotEmpty) {
+          covered++;
+          expect(askDimmed(), isTrue);
+        }
+        await tester.pump();
+      }
+      expect(covered, greaterThanOrEqualTo(3), reason: 'the conversation page lays out before it shows');
+      // The fade starts over a whole conversation page.
+      expect(shell, findsOneWidget);
+      expect(shellOpacity(), 0);
+      expect(ask, findsOneWidget, reason: 'no frame without the footer');
+      expect(find.byKey(const Key('conversation_star')), findsOneWidget, reason: 'no frame without the top bar');
+      expect(find.text('Press and hold a line to name who\'s speaking.'), findsOneWidget,
+          reason: 'no frame without the transcript');
+      expect(askDimmed(), isFalse);
+      expect(tester.widget<TopBarGlass>(find.byType(TopBarGlass).first).dimmed, isFalse);
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(shell, findsOneWidget, reason: 'still fading');
+      await tester.pump(LiveEpisodePageState.shellFade);
+      await tester.pump();
+      expect(shell, findsNothing);
+      // The tabs came in with the page, under the fade, and stand at their full height.
+      final tabs = find.byKey(const Key('conversation_tab_transcript'));
+      expect(tabs, findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(
+          tester.getSize(find.ancestor(of: tabs, matching: find.byType(SizeTransition)).first).height, greaterThan(30));
+      expect(find.byKey(const Key('live_conversation_shell')), findsNothing);
+      expect(find.byType(ConversationDetailPage), findsOneWidget);
+      expect(ModalRoute.of(tester.element(find.byType(ConversationDetailPage))), same(route));
+      expect(find.byKey(const Key('live_conversation_end')), findsOneWidget);
+      expect(find.byKey(const ValueKey('detail_ask_omi')), findsOneWidget);
+      // The top bar's surfaces, the title and the footer share the page's 16pt side margins.
+      final width = tester.getSize(find.byType(ConversationDetailPage)).width;
+      final bars = find.byType(TopBarGlass);
+      expect(bars, findsNWidgets(2));
+      expect(tester.getRect(bars.first).left, 16);
+      expect(tester.getRect(bars.last).right, width - 16);
+      expect(tester.getRect(find.byKey(const Key('live_conversation_end'))).right, width - 16);
+
+      // It stays that conversation's page when the server stops listing it as in progress.
+      home.liveOpen = false;
+      await home.conversationsV3.refresh();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(ConversationDetailPage), findsOneWidget);
+      expect(find.byKey(const Key('live_conversation_shell')), findsNothing);
+      await _dispose(tester, home);
+    });
+  });
+
+  testWidgets('experimental design: the live page opens as the conversation page when the server already lists it',
+      (tester) async {
+    ExperimentalDesign.debugOverride = true;
+    addTearDown(() => ExperimentalDesign.debugOverride = null);
+    await withClock(Clock.fixed(_now), () async {
+      final home = await _pumpHome(tester, v3: true);
+      final context = tester.element(find.byType(ConversationsPage));
+      unawaited(Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const LiveEpisodePage())));
+      await tester.pump();
+      expect(find.byKey(const Key('live_conversation_shell')), findsNothing, reason: 'no frame of the other layout');
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(ConversationDetailPage), findsOneWidget);
+      expect(find.byKey(const Key('live_page_v3_title')), findsNothing);
+      await _dispose(tester, home);
+    });
+  });
+
+  testWidgets('experimental design: End is a frosted button that fits a 320pt bar and ends the capture',
+      (tester) async {
+    ExperimentalDesign.debugOverride = true;
+    addTearDown(() => ExperimentalDesign.debugOverride = null);
+    await withClock(Clock.fixed(_now), () async {
+      final home = await _pumpHome(tester, v3: true, size: const Size(320, 640));
+      home.publishManualEnds();
+      await tester.tap(find.text('Launch checklist'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(tester.takeException(), isNull, reason: 'no overflow in the bar');
+      final end = find.byKey(const Key('live_conversation_end'));
+      expect(find.descendant(of: end, matching: find.byType(FooterGlassSurface)), findsNothing, reason: 'flat red');
+      expect(tester.widget<Text>(find.descendant(of: end, matching: find.text('End'))).style!.color, Colors.white);
+      expect(find.bySemanticsLabel('End Conversation'), findsOneWidget, reason: 'full name for a screen reader');
+      // Pause at the start, Ask Omi between, End at the end.
+      final pause = find.byKey(const Key('live_conversation_pause'));
+      final ask = find.byKey(const ValueKey('detail_ask_omi'));
+      expect(tester.getSize(pause), const Size(56, 56));
+      expect(find.bySemanticsLabel('Pause'), findsOneWidget);
+      expect(tester.getRect(pause).right, lessThan(tester.getRect(ask).left));
+      expect(tester.getRect(ask).right, lessThan(tester.getRect(end).left));
+      expect(tester.getSize(ask).width, greaterThan(100), reason: 'Ask Omi keeps the middle');
+      // Pause and Ask Omi are the frosted white buttons, with nothing drawn under the row.
+      expect(find.descendant(of: pause, matching: find.byType(BackdropFilter)), findsOneWidget);
+      expect(find.descendant(of: ask, matching: find.byType(BackdropFilter)), findsOneWidget);
+      expect(find.byKey(const ValueKey('detail_live_tray')), findsNothing);
+      await tester.tap(pause);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(home.capture.pauseCalls, 1);
+      expect(tester.getSize(end).width, lessThanOrEqualTo(320 * 0.45 + 2));
+      expect(tester.getSize(end).height, 56);
+      // Filtered Home cannot show Processing, so a successful End stays on detail.
+      home.conversations.showStarredOnly = true;
+      await tester.tap(end);
+      expect(home.capture.endCalls, 1);
+      await tester.pump(const Duration(milliseconds: 500));
       await _dispose(tester, home);
     });
   });
@@ -1922,6 +2196,133 @@ void main() {
       });
     }
 
+    // Reliability experiment instant_live_text: speaking straight after an End, the owner saw no live row
+    // for up to two minutes although the phone's recogniser already had the words.
+    for (final on in [false, true]) {
+      testWidgets(
+          'experiment instant_live_text ${on ? 'on: words heard after an End bring the Listening row back' : 'off: the Listening row stays hidden after an End'}',
+          (tester) async {
+        final date = DateTime.now();
+        final todayAtNoon = DateTime(date.year, date.month, date.day, 12);
+        await withClock(Clock.fixed(todayAtNoon), () async {
+          if (on) ReliabilityExperiments.overrideForTesting({'instant_live_text'});
+          addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+          final home =
+              await _pumpHome(tester, v3: true, boundary: boundary, theme: theme(), size: const Size(393, 852));
+          final heard = _HeardOnPhone();
+          home.capture
+            ..heardOnPhone = heard
+            ..ping();
+          final placeholder = find.byType(V3LivePlaceholderRow);
+          final processing = find.byKey(const Key('home_processing_row'));
+
+          home.publishManualEnds();
+          final pending = home.capture.onManualEnd!('live-1');
+          await tester.pump();
+          expect(placeholder, findsNothing);
+          expect(processing, findsOneWidget);
+
+          // The ended conversation's own last words are still in the recogniser's list: not new speech.
+          heard.say('old', 'that is all for the plan', todayAtNoon.subtract(const Duration(seconds: 6)));
+          await tester.pump();
+          await tester.pump();
+          expect(placeholder, findsNothing);
+
+          heard.say('new', 'next, the budget', todayAtNoon.add(const Duration(seconds: 3)));
+          await tester.pump();
+          await tester.pump();
+          expect(placeholder, on ? findsOneWidget : findsNothing);
+          expect(processing, findsOneWidget);
+          if (on) {
+            expect(tester.getBottomLeft(placeholder).dy, lessThanOrEqualTo(tester.getTopLeft(processing).dy));
+          }
+
+          // The server accepts the End a moment later: the row does not go away again.
+          home.conversationsV3.settleManualFinish(pending, null, alreadyClosed: true);
+          await tester.pump();
+          expect(placeholder, on ? findsOneWidget : findsNothing);
+          await _dispose(tester, home);
+        });
+      });
+    }
+
+    // Reliability experiment early_title_icon: after an End the server fixes the conversation's title and
+    // emoji with its outline, seconds before the summary; Home's tile showed a pen until the summary.
+    for (final on in [false, true]) {
+      testWidgets(
+          'experiment early_title_icon ${on ? 'on: the ended row shows its emoji before the summary' : 'off: the ended row shows a pen until the summary'}',
+          (tester) async {
+        final date = DateTime.now();
+        final todayAtNoon = DateTime(date.year, date.month, date.day, 12);
+        await withClock(Clock.fixed(todayAtNoon), () async {
+          if (on) ReliabilityExperiments.overrideForTesting({'early_title_icon'});
+          addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+          final home =
+              await _pumpHome(tester, v3: true, boundary: boundary, theme: theme(), size: const Size(393, 852));
+          home.liveStart = todayAtNoon.subtract(const Duration(minutes: 20));
+          final processing = find.byKey(const Key('home_processing_row'));
+          final row = find.byKey(const ValueKey('live-1'));
+          Finder inRow(Finder what) => find.descendant(of: row, matching: what);
+          ServerConversation ended(ConversationTileState state, {required bool outlined}) =>
+              _conversation('live-1', home.liveStart, outlined ? 'Venue and speaker plan' : 'Okay launch checklist',
+                  status: ConversationStatus.processing,
+                  v3: ConversationV3Fields(kind: 'conversation', tileState: state, titleLocked: outlined))
+                ..structured.emoji = outlined ? '🚀' : '💬';
+
+          home.publishManualEnds();
+          home.capture.onManualEnd!('live-1');
+          await tester.pump();
+          expect(find.descendant(of: processing, matching: find.text('Processing…')), findsOneWidget);
+          expect(row, findsNothing);
+
+          // The server lists the conversation as ended while its audio is still being transcribed: the
+          // title is the one made from its first words and the emoji is the default, neither fixed yet.
+          home.liveOpen = false;
+          await home.conversationsV3.refresh();
+          home.conversations
+              .upsertConversation(ended(ConversationTileState.transcribing, outlined: false), preserveHomeStep: false);
+          await tester.pump();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+          expect(processing, findsNothing, reason: 'the server row takes the place of Processing…');
+          expect(inRow(find.text('Okay launch checklist')), findsOneWidget);
+          expect(inRow(find.byKey(const Key('conversation_tile_transcribing'))), findsOneWidget);
+          expect(inRow(find.byKey(const Key('conversation_tile_emoji'))), findsNothing);
+          expect(inRow(find.byKey(const ValueKey('conversation_row_status_transcribing'))), findsOneWidget);
+
+          // The outline is committed: title and emoji are final, the summary is still being written.
+          home.conversations
+              .upsertConversation(ended(ConversationTileState.writing, outlined: true), preserveHomeStep: false);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+          expect(inRow(find.text('Venue and speaker plan')), findsOneWidget);
+          expect(inRow(find.byKey(const ValueKey('conversation_row_status_writing'))), findsOneWidget,
+              reason: 'the line under the title says what is still being done');
+          expect(inRow(find.byKey(const Key('conversation_tile_emoji'))), on ? findsOneWidget : findsNothing);
+          expect(inRow(find.text('🚀')), on ? findsOneWidget : findsNothing);
+          expect(inRow(find.byKey(const Key('conversation_tile_writing'))), on ? findsNothing : findsOneWidget);
+          // The fixture's other row in the pipeline has no fixed title: it keeps its pen either way.
+          expect(
+              find.descendant(
+                  of: find.byKey(const ValueKey('c-writing')),
+                  matching: find.byKey(const Key('conversation_tile_writing'))),
+              findsOneWidget);
+          if (on) await shoot(tester, '010-mobile-ios-v3-emoji-before-summary');
+
+          // The summary is stored: the same emoji, and the time and length where the status was.
+          home.conversations.upsertConversation(
+              _conversation('live-1', home.liveStart, 'Venue and speaker plan', v3: _done)..structured.emoji = '🚀',
+              preserveHomeStep: false);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+          expect(inRow(find.text('🚀')), findsOneWidget);
+          expect(inRow(find.byKey(const ValueKey('conversation_row_status_writing'))), findsNothing);
+          expect(inRow(find.byKey(const ValueKey('conversation_row_meta'))), findsOneWidget);
+          await _dispose(tester, home);
+        });
+      }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+    }
+
     testWidgets('a new live row leads Today while the previous window is processing', (tester) async {
       final date = DateTime.now();
       final todayAtNoon = DateTime(date.year, date.month, date.day, 12);
@@ -2050,6 +2451,144 @@ void main() {
             reason: 'the next capture can show Listening before its live window exists');
         await _dispose(tester, home);
         debugDefaultTargetPlatformOverride = null;
+      });
+    });
+
+    // Reliability experiment end_open_conversation: the server stored the End before its conversation
+    // existed, so no id names the result. The row is handed to the conversation that carries the same
+    // End time, and goes after two minutes when none comes.
+    testWidgets('a stored End with no conversation yet hands Processing to the one closed at that time',
+        (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        final home = await _pumpHome(tester, v3: true, boundary: boundary, theme: theme(), size: const Size(393, 852));
+        final v3 = home.conversationsV3;
+        final endedAt = home.liveStart.add(const Duration(minutes: 3));
+        final pending = OptimisticProcessingPlaceholder.conversation(targetConversationId: 'listening-recording');
+        v3.startManualFinish(pending, 'listening-recording', captureId: home.capture.activeRecordingId);
+        expect(v3.settleManualFinish(pending, null, alreadyClosed: true, endStoredAt: endedAt), isTrue);
+        home.liveOpen = false;
+        await v3.refresh();
+        await tester.pump();
+        expect(find.byKey(const Key('home_processing_row')), findsOneWidget);
+
+        // The conversation an earlier End closed is not this End's result.
+        home.conversations.upsertConversation(
+          _conversation('earlier', home.liveStart.subtract(const Duration(minutes: 9)), 'Earlier talk',
+              v3: ConversationV3Fields(
+                  kind: 'conversation',
+                  tileState: ConversationTileState.done,
+                  manualCutAt: endedAt.subtract(const Duration(seconds: 21)))),
+          preserveHomeStep: false,
+        );
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('Earlier talk'), findsOneWidget);
+        expect(find.byKey(const Key('home_processing_row')), findsOneWidget);
+
+        home.conversations.upsertConversation(
+          _conversation('closed-by-end', home.liveStart, 'Launch checklist',
+              v3: ConversationV3Fields(
+                  kind: 'conversation', tileState: ConversationTileState.done, manualCutAt: endedAt)),
+          preserveHomeStep: false,
+        );
+        await tester.pump();
+        await tester.pump();
+        expect(find.byKey(const Key('home_processing_row')), findsNothing);
+        expect(find.text('Launch checklist'), findsOneWidget);
+        expect(v3.finishRow, isNull);
+        await _dispose(tester, home);
+      });
+    });
+
+    testWidgets('a stored End whose conversation never comes drops Processing after two minutes', (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        final home = await _pumpHome(tester, v3: true, boundary: boundary, theme: theme(), size: const Size(393, 852));
+        final v3 = home.conversationsV3;
+        final pending = OptimisticProcessingPlaceholder.conversation(targetConversationId: 'listening-recording');
+        v3.startManualFinish(pending, 'listening-recording', captureId: home.capture.activeRecordingId);
+        expect(v3.settleManualFinish(pending, null, alreadyClosed: true, endStoredAt: home.liveStart), isTrue);
+        home.liveOpen = false;
+        await v3.refresh();
+        await tester.pump();
+        expect(find.byKey(const Key('home_processing_row')), findsOneWidget);
+
+        final reads = home.conversations.listReads;
+        await tester.pump(OptimisticProcessingPlaceholder.timeout + const Duration(seconds: 1));
+        await tester.pump();
+        await tester.pump();
+        expect(find.byKey(const Key('home_processing_row')), findsNothing);
+        expect(v3.finishRow, isNull);
+        expect(home.conversations.listReads, greaterThan(reads), reason: 'Home reads its list once');
+        await _dispose(tester, home);
+      });
+    });
+
+    // Reliability experiment end_open_conversation: the server stored the End before its conversation
+    // existed, so no id names the result. The row is handed to the conversation that carries the same
+    // End time, and goes after two minutes when none comes.
+    testWidgets('a stored End with no conversation yet hands Processing to the one closed at that time',
+        (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        final home = await _pumpHome(tester, v3: true, boundary: boundary, theme: theme(), size: const Size(393, 852));
+        final v3 = home.conversationsV3;
+        final endedAt = home.liveStart.add(const Duration(minutes: 3));
+        final pending = OptimisticProcessingPlaceholder.conversation(targetConversationId: 'listening-recording');
+        v3.startManualFinish(pending, 'listening-recording', captureId: home.capture.activeRecordingId);
+        expect(v3.settleManualFinish(pending, null, alreadyClosed: true, endStoredAt: endedAt), isTrue);
+        home.liveOpen = false;
+        await v3.refresh();
+        await tester.pump();
+        expect(find.byKey(const Key('home_processing_row')), findsOneWidget);
+
+        // The conversation an earlier End closed is not this End's result.
+        home.conversations.upsertConversation(
+          _conversation('earlier', home.liveStart.subtract(const Duration(minutes: 9)), 'Earlier talk',
+              v3: ConversationV3Fields(
+                  kind: 'conversation',
+                  tileState: ConversationTileState.done,
+                  manualCutAt: endedAt.subtract(const Duration(seconds: 21)))),
+          preserveHomeStep: false,
+        );
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('Earlier talk'), findsOneWidget);
+        expect(find.byKey(const Key('home_processing_row')), findsOneWidget);
+
+        home.conversations.upsertConversation(
+          _conversation('closed-by-end', home.liveStart, 'Launch checklist',
+              v3: ConversationV3Fields(
+                  kind: 'conversation', tileState: ConversationTileState.done, manualCutAt: endedAt)),
+          preserveHomeStep: false,
+        );
+        await tester.pump();
+        await tester.pump();
+        expect(find.byKey(const Key('home_processing_row')), findsNothing);
+        expect(find.text('Launch checklist'), findsOneWidget);
+        expect(v3.finishRow, isNull);
+        await _dispose(tester, home);
+      });
+    });
+
+    testWidgets('a stored End whose conversation never comes drops Processing after two minutes', (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        final home = await _pumpHome(tester, v3: true, boundary: boundary, theme: theme(), size: const Size(393, 852));
+        final v3 = home.conversationsV3;
+        final pending = OptimisticProcessingPlaceholder.conversation(targetConversationId: 'listening-recording');
+        v3.startManualFinish(pending, 'listening-recording', captureId: home.capture.activeRecordingId);
+        expect(v3.settleManualFinish(pending, null, alreadyClosed: true, endStoredAt: home.liveStart), isTrue);
+        home.liveOpen = false;
+        await v3.refresh();
+        await tester.pump();
+        expect(find.byKey(const Key('home_processing_row')), findsOneWidget);
+
+        final reads = home.conversations.listReads;
+        await tester.pump(OptimisticProcessingPlaceholder.timeout + const Duration(seconds: 1));
+        await tester.pump();
+        await tester.pump();
+        expect(find.byKey(const Key('home_processing_row')), findsNothing);
+        expect(v3.finishRow, isNull);
+        expect(home.conversations.listReads, greaterThan(reads), reason: 'Home reads its list once');
+        await _dispose(tester, home);
       });
     });
 

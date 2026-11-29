@@ -33,7 +33,7 @@ func (s *Service) fanout(ctx context.Context, run *queue.Run, claim Claim, fanou
 	default:
 		return TerminalPending, queue.Classify(ErrInvalid, queue.Fail(CauseInvalid))
 	}
-	dropped, err := s.finishEffects(ctx, run, claim, fanout)
+	dropped, err := s.deliver(ctx, run, claim, fanout)
 	if err != nil {
 		return TerminalPending, err
 	}
@@ -45,41 +45,7 @@ func (s *Service) fanout(ctx context.Context, run *queue.Run, claim Claim, fanou
 	}); commitErr != nil {
 		return TerminalPending, commitErr
 	}
-	if claim.Intent.Trigger != rules.SyncUpdate {
-		s.reconcileEpisode(ctx, run, claim, fanout.Conversation)
-	}
 	return state, nil
-}
-
-type combinedSyncEffects interface {
-	ApplyAndReconcile(context.Context, queue.Guarded, Claim, Fanout) (bool, error)
-}
-
-func (s *Service) finishEffects(ctx context.Context, run *queue.Run, claim Claim, fanout Fanout) (bool, error) {
-	snapshot := fanout.Conversation
-	reconcile := claim.Intent.Trigger == rules.SyncUpdate && s.Episodes != nil &&
-		!snapshot.RecordingLayer && !snapshot.UntrustedCapture
-	if port, ok := s.Effects.(combinedSyncEffects); ok && reconcile &&
-		rules.PlanEffects(claim.Intent.Trigger, snapshot.RecordingLayer, snapshot.NoDerivedEffects, snapshot.LazyEffects) == rules.EagerEffects {
-		var done bool
-		err := run.Guard(ctx, func(ctx context.Context, g queue.Guarded) error {
-			var err error
-			done, err = port.ApplyAndReconcile(ctx, g, claim, fanout)
-			return err
-		})
-		if done || err != nil {
-			return false, err
-		}
-	}
-	dropped, err := s.deliver(ctx, run, claim, fanout)
-	if err != nil || !reconcile {
-		return dropped, err
-	}
-	bounded, cancel := context.WithTimeout(ctx, EpisodeReconcileTimeout)
-	defer cancel()
-	return dropped, run.Guard(bounded, func(ctx context.Context, g queue.Guarded) error {
-		return s.Episodes.Reconcile(ctx, g, claim, snapshot)
-	})
 }
 
 func (s *Service) deliver(ctx context.Context, run *queue.Run, claim Claim, fanout Fanout) (bool, error) {

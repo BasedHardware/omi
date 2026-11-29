@@ -162,7 +162,7 @@ def conversations_db():
     from utils.conversations import terminal_settled
     from utils import summary_quality
     from models import structured
-    from database import sync_live_overlap, transcript_pointer
+    from database import conversations_v3_fence, sync_live_overlap, transcript_pointer
     from utils.sync import live_overlap, stage
     from utils.home_feed import projection as home_feed_projection
 
@@ -202,6 +202,8 @@ def conversations_db():
     database_helpers.prepare_for_write = _decorator
     database_helpers.prepare_for_read = _decorator
     database_helpers.with_photos = _decorator
+    dream_dirty = ModuleType("database.dream_dirty")
+    dream_dirty.after_write = _decorator
 
     models = ModuleType("models")
     models.__path__ = []
@@ -226,6 +228,7 @@ def conversations_db():
         "database._client": database_client,
         "database.firestore_read_metrics": firestore_read_metrics,
         "database.helpers": database_helpers,
+        "database.dream_dirty": dream_dirty,
         # Archive reads do not execute sync admission. Keep the real pure
         # overlap policy and discovery seam loaded before closing utils paths.
         "database.sync_live_overlap": sync_live_overlap,
@@ -238,6 +241,8 @@ def conversations_db():
         "utils.sync.stage": stage,
         # The archive read contract does not use the V3 repair ledger.
         "database.conversations_v3_backfill_runs": ModuleType("database.conversations_v3_backfill_runs"),
+        # The notes-write fence loads its V3 policy before the fixture closes the utils paths.
+        "database.conversations_v3_fence": conversations_v3_fence,
         "database.speaker_assignment_effects": AutoMockModule("database.speaker_assignment_effects"),
         # Archive queries never invoke the separate speaker publication/revocation IO seam.
         "database.speaker_auto_enroll": ModuleType("database.speaker_auto_enroll"),
@@ -276,7 +281,6 @@ def conversations_db():
         "utils.observability.speaker_learning_jobs": AutoMockModule("utils.observability.speaker_learning_jobs"),
         "utils.observability.fallback": AutoMockModule("utils.observability.fallback"),
         "utils.other": utils_other,
-        "utils.other.hume": AutoMockModule("utils.other.hume"),
         "utils.other.list_budget": list_budget_real,
         "utils.other.portability_read": portability_read_real,
         "utils.other.request_deadline": request_deadline_real,

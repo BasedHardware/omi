@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"google.golang.org/api/idtoken"
 
@@ -23,19 +24,25 @@ type finalizationStatusEndpoint struct {
 	slots            chan struct{}
 }
 
-func (m *finalizationRuntime) privateFinalizationHandlers(cfg config) http.Handler {
-	intake := m.episodeIntakeHandler(cfg)
-	if intake == nil {
+func (c *config) readFinalizationStatus(lookup lookupEnv) error {
+	audience, _ := lookup("WORKER_FINALIZATION_STATUS_AUDIENCE")
+	caller, _ := lookup("WORKER_FINALIZATION_STATUS_CALLER")
+	c.statusAudience, c.statusCaller = strings.TrimSpace(audience), strings.TrimSpace(caller)
+	if (c.statusAudience == "") != (c.statusCaller == "") {
+		return errors.New("finalization status requires both OIDC audience and caller")
+	}
+	return nil
+}
+
+func (m *finalizationRuntime) finalizationStatusHandler(cfg config) http.Handler {
+	if cfg.statusAudience == "" || cfg.statusCaller == "" {
 		return nil
 	}
-	mux := http.NewServeMux()
-	mux.Handle("POST "+episodeIntakePath, intake)
-	mux.Handle("POST "+finalizationStatusPath, finalizationStatusEndpoint{
-		audience: cfg.episodeIntakeAudience, caller: cfg.episodeIntakeCaller,
+	return finalizationStatusEndpoint{
+		audience: cfg.statusAudience, caller: cfg.statusCaller,
 		validate: idtoken.Validate, lookup: m.family.Status,
 		slots: make(chan struct{}, finalizationStatusReaders),
-	})
-	return mux
+	}
 }
 
 func (h finalizationStatusEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -57,7 +64,7 @@ func (h finalizationStatusEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Req
 	if err := d.Decode(&req); err == nil {
 		ref = finalization.Ref{Owner: req.Owner, ID: req.Conversation}
 	}
-	if !validIntakeID(ref.Owner) || !validIntakeID(ref.ID) || req.Revision <= 0 ||
+	if !validStatusID(ref.Owner) || !validStatusID(ref.ID) || req.Revision <= 0 ||
 		req.Job != finalization.JobID(ref, req.Revision) || !errors.Is(d.Decode(new(any)), io.EOF) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
@@ -86,4 +93,19 @@ func (h finalizationStatusEndpoint) read(ctx context.Context, w http.ResponseWri
 			slog.Debug("could not send workerd finalization status")
 		}
 	}
+}
+
+func authorizedWorkerCaller(ctx context.Context, header, audience, caller string, validate func(context.Context, string, string) (*idtoken.Payload, error)) bool {
+	token, ok := strings.CutPrefix(header, "Bearer ")
+	if !ok || token == "" {
+		return false
+	}
+	p, err := validate(ctx, token, audience)
+	return err == nil && p != nil &&
+		(p.Issuer == "https://accounts.google.com" || p.Issuer == "accounts.google.com") &&
+		p.Claims["email"] == caller && p.Claims["email_verified"] == true
+}
+
+func validStatusID(id string) bool {
+	return id != "" && len(id) <= 256 && id != "." && id != ".." && !strings.ContainsRune(id, '/')
 }

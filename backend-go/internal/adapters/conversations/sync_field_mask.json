@@ -54,6 +54,7 @@
     "user_overview": null,
     "uses_custom_stt": false,
     "v3_derived": null,
+    "v3_manual_cut_at": null,
     "v3_process_pending": null,
     "v3_recording_ids": null,
     "v3_rewrites": null,

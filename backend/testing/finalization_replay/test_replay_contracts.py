@@ -28,9 +28,6 @@ from testing.finalization_replay.metrics import (
 )
 from testing.finalization_replay.state import (
     CaseState,
-    episode_attach_memo_failure_reason,
-    episode_attach_memo_valid,
-    ordinary_sync_attach_memo_failure_reason,
 )
 from testing.finalization_replay.ordinary_sync_diag_report import (
     UNREADABLE_RETRY_BUG,
@@ -199,6 +196,25 @@ class ReplayContractTests(unittest.TestCase):
         self.assertIsNone(differences[-1]['label'])
         self.assertEqual(enriched['diagnostic']['cohort_gate'], 'closed')
 
+    def test_failed_commits_survive_report_enrichment_and_stay_outside_r7(self):
+        report = {
+            'cases': [
+                {
+                    'name': 'retry',
+                    'cost': {
+                        'python': {'firestore_operations': {'document_reads': 2, 'failed_commit_rpcs': 1}},
+                        'go': {'firestore_operations': {'document_reads': 2, 'failed_commit_rpcs': 3}},
+                    },
+                }
+            ],
+        }
+        for _ in range(2):
+            report = enrich_ordinary_sync_report(report)
+            row = report['operation_table'][0]
+            self.assertEqual((row['python_failed_commit_rpcs'], row['go_failed_commit_rpcs']), (1, 3))
+            self.assertEqual((row['python_operations'], row['go_operations']), (2, 2))
+            self.assertEqual(report['diagnostic']['r7_operation_budget']['status'], 'pass')
+
     def test_missing_profile_or_task_write_proof_is_counted_as_go_gap(self):
         report = {
             'commit_sha': 'fixture',
@@ -228,164 +244,6 @@ class ReplayContractTests(unittest.TestCase):
             [difference['label'] for difference in enriched['cases'][0]['differences']],
             ['go_gap', 'go_gap'],
         )
-
-    def test_episode_attach_memo_evidence_checks_key_owner_and_completion(self):
-        conversation = {'transcript_segments': 'fixture-envelope', 'transcript_segments_compressed': True}
-        link_path = 'users/owner/episode_links/conversation'
-        link = {
-            'episode_id': 'episode',
-            'attach_owner_id': 'episode',
-            'attach_revision': 'v2:fixture-key',
-            'attach_completed': 'v2:fixture-key',
-            'attach_finalized': None,
-        }
-        decoded_rows = []
-
-        def decode(uid, raw, compressed):
-            decoded_rows.append((uid, raw, compressed))
-            return [{'text': 'fixture'}]
-
-        def compute_key(row):
-            self.assertEqual(row['transcript_segments'], [{'text': 'fixture'}])
-            return 'v2:fixture-key'
-
-        self.assertTrue(
-            episode_attach_memo_valid(
-                'owner',
-                'conversation',
-                conversation,
-                {link_path: link},
-                transcript_decoder=decode,
-                content_key_fn=compute_key,
-            )
-        )
-        self.assertEqual(decoded_rows, [('owner', 'fixture-envelope', True)])
-
-        link['attach_owner_id'] = 'other-episode'
-        self.assertFalse(
-            episode_attach_memo_valid(
-                'owner',
-                'conversation',
-                conversation,
-                {link_path: link},
-                transcript_decoder=decode,
-                content_key_fn=compute_key,
-            )
-        )
-        self.assertEqual(
-            episode_attach_memo_failure_reason(
-                'owner',
-                'conversation',
-                conversation,
-                {link_path: link},
-                transcript_decoder=decode,
-                content_key_fn=compute_key,
-            ),
-            'owner_binding_mismatch',
-        )
-        link['attach_owner_id'] = 'episode'
-        link['attach_revision'] = 'v2:fixture-key'
-        link['attach_finalized'] = 'stale-finalization'
-        self.assertFalse(
-            episode_attach_memo_valid(
-                'owner',
-                'conversation',
-                conversation,
-                {link_path: link},
-                transcript_decoder=decode,
-                content_key_fn=compute_key,
-            )
-        )
-        link['attach_finalized'] = None
-        link['attach_revision'] = 'stale-key'
-        self.assertFalse(
-            episode_attach_memo_valid(
-                'owner',
-                'conversation',
-                conversation,
-                {link_path: link},
-                transcript_decoder=decode,
-                content_key_fn=compute_key,
-            )
-        )
-
-    def test_episode_attach_memo_accepts_go_decoded_transcript_segments(self):
-        segments = [{'text': 'fixture', 'start': 0, 'end': 1}]
-        link_path = 'users/owner/episode_links/conversation'
-        link = {
-            'episode_id': 'episode',
-            'attach_owner_id': 'episode',
-            'attach_revision': 'v2:fixture-key',
-            'attach_completed': 'v2:fixture-key',
-            'attach_finalized': 'v2:fixture-key',
-        }
-
-        def decode(*_args):
-            self.fail('already-decoded segments must not be decoded again')
-
-        def compute_key(row):
-            self.assertEqual(row['transcript_segments'], segments)
-            return 'v2:fixture-key'
-
-        self.assertTrue(
-            episode_attach_memo_valid(
-                'owner',
-                'conversation',
-                {'transcript_segments': segments},
-                {link_path: link},
-                transcript_decoder=decode,
-                content_key_fn=compute_key,
-            )
-        )
-        link['attach_finalized'] = 'stale-key'
-        self.assertFalse(
-            episode_attach_memo_valid(
-                'owner',
-                'conversation',
-                {'transcript_segments': segments},
-                {link_path: link},
-                transcript_decoder=decode,
-                content_key_fn=compute_key,
-            )
-        )
-
-    def test_ordinary_sync_memo_requires_exact_go_key_and_proven_python_cache(self):
-        path = 'users/owner/episode_links/conversation'
-        conversation = {'episode_id': 'episode'}
-        link = {
-            'episode_id': 'episode',
-            'attach_owner_id': 'episode',
-            'attach_revision': 'v2:final',
-            'attach_completed': 'v2:final',
-            'attach_finalized': 'v2:final',
-        }
-
-        def check(python_keys=None, *, has_link=True):
-            return ordinary_sync_attach_memo_failure_reason(
-                'owner',
-                'conversation',
-                conversation,
-                {path: link} if has_link else {},
-                python_keys=python_keys,
-                key_fn=lambda *_: 'v2:final',
-            )
-
-        self.assertEqual(check(), '')
-        self.assertEqual(check(has_link=False), 'missing_link')
-        self.assertEqual(check([], has_link=False), '')
-        self.assertEqual(check([]), 'completed_key_mismatch')
-        self.assertEqual(check(['v2:final']), '')
-        link['attach_finalized'] = 'v2:old'
-        self.assertEqual(check(), 'finalized_binding_mismatch')
-        link.update(attach_revision='v2:old', attach_completed='v2:old', attach_finalized=None)
-        self.assertEqual(check(), 'completed_key_mismatch')
-        self.assertEqual(check(['v2:old']), '')
-        self.assertEqual(check(['v2:other']), 'completed_key_mismatch')
-        link.update(attach_revision='v2:final', attach_completed='v2:final', attach_finalized='v2:final')
-        conversation['episode_id'] = 'other'
-        self.assertEqual(check(), 'owner_binding_mismatch')
-        link.clear()
-        self.assertEqual(check([]), '')
 
     def test_database_creation_ignores_hostile_libpq_environment(self):
         observed = {}
@@ -444,14 +302,8 @@ class ReplayContractTests(unittest.TestCase):
 
         state.conversation = Conversation()
 
-        def unavailable_memo_bindings():
-            raise ValueError('candidate has no serving environment')
-
-        observation = state.observe(
-            'completed', {'derived/doc': {'enabled': True}}, load_memo_bindings=unavailable_memo_bindings
-        )
+        observation = state.observe('completed', {'derived/doc': {'enabled': True}})
         self.assertEqual(observation['derived_documents'], {'derived/doc': {'enabled': 1}})
-        self.assertEqual(observation['episode_attach_memo_failure_reason'], 'check_failed')
 
     def test_embedding_meter_counts_pretokenized_batches(self):
         state = CaseState.__new__(CaseState)

@@ -53,17 +53,6 @@ func (a Reference) PrepareNotes(ctx context.Context, g queue.Guarded, claim fina
 	if err := a.call(ctx, g, claim, row, "notes", &result); err != nil {
 		return result, err
 	}
-	if !result.EpisodeChecked {
-		// Older adapters return a notes plan before checking membership.
-		// Keep the check until both deployments use the combined route.
-		wait, err := a.waitForEpisode(ctx, g, claim, row)
-		if err != nil {
-			return result, err
-		}
-		if wait {
-			return result, deferEpisodeNotes()
-		}
-	}
 	return result, nil
 }
 
@@ -78,20 +67,6 @@ func (a Reference) Apply(ctx context.Context, g queue.Guarded, claim finalizatio
 		return nil
 	}
 	return finalization.ErrInvalid
-}
-
-var errCombinedStepUnsupported = errors.New("sync finalization: combined step unsupported")
-
-// ApplyAndReconcile shares a receiver commit between effects and episode repair.
-func (a Reference) ApplyAndReconcile(ctx context.Context, g queue.Guarded, claim finalization.Claim, fanout finalization.Fanout) (bool, error) {
-	var result struct {
-		Combined bool `json:"combined"`
-	}
-	err := a.call(ctx, g, claim, fanout.Conversation, "effects-episode", &result)
-	if errors.Is(err, errCombinedStepUnsupported) {
-		return false, nil
-	}
-	return result.Combined, err
 }
 
 // Resolve uses the serving app eligibility and redaction policies before Go
@@ -110,30 +85,6 @@ func (a Reference) Resolve(ctx context.Context, g queue.Guarded, claim finalizat
 		})
 	}
 	return targets, nil
-}
-
-// Start requests episode construction for the claimed sync revision and reports whether it must wait.
-func (a Reference) Start(ctx context.Context, g queue.Guarded, claim finalization.Claim, row finalization.Conversation) (bool, error) {
-	if rules.NeedsNotes(row.Status, row.PendingMinimum) && !row.SyncMinimumApplied &&
-		!row.RecordingLayer && !row.NoDerivedEffects {
-		// The notes endpoint checks live episode membership on the same
-		// fenced read it already needs to prepare the prompt.
-		return false, validateClaim(g, claim, row)
-	}
-	return a.waitForEpisode(ctx, g, claim, row)
-}
-
-func (a Reference) waitForEpisode(ctx context.Context, g queue.Guarded, claim finalization.Claim, row finalization.Conversation) (bool, error) {
-	var result struct {
-		Wait bool `json:"wait"`
-	}
-	err := a.call(ctx, g, claim, row, "episode-start", &result)
-	return result.Wait, err
-}
-
-// Reconcile requests episode reconciliation for the claimed sync revision.
-func (a Reference) Reconcile(ctx context.Context, g queue.Guarded, claim finalization.Claim, row finalization.Conversation) error {
-	return a.call(ctx, g, claim, row, "episode-reconcile", nil)
 }
 
 // ValidateActions uses the Python extraction schema and authentic transcript IDs
@@ -197,10 +148,6 @@ func (a Reference) send(ctx context.Context, g queue.Guarded, claim finalization
 	if fault == nil {
 		return nil
 	}
-	// Legacy receivers reject the new enum value before invoking the handler.
-	if step == "effects-episode" && fault.Status == http.StatusUnprocessableEntity {
-		return errCombinedStepUnsupported
-	}
 	// Uncertain submissions keep their original reservation and must never be
 	// started again based on a transport timeout or an expired queue lease.
 	if fault.Status == http.StatusConflict && fault.Code == "operation_unsettled" {
@@ -212,17 +159,10 @@ func (a Reference) send(ctx context.Context, g queue.Guarded, claim finalization
 	if fault.Status == http.StatusConflict && fault.Code == "source_changed" {
 		return queue.Classify(finalization.ErrSourceChanged, queue.Retry(finalization.CauseChanged, 0))
 	}
-	if fault.Status == http.StatusConflict && fault.Code == "live_episode_notes" {
-		return deferEpisodeNotes()
-	}
 	if fault.Status == http.StatusConflict && fault.Code == "ownership_changed" {
 		return finalization.ErrStale
 	}
 	return errors.New("sync finalization: reference call failed")
-}
-
-func deferEpisodeNotes() error {
-	return queue.Classify(errors.New("sync finalization: live episode member owns notes"), queue.Yield(finalization.CauseEpisodeNotes, time.Minute))
 }
 
 // OrdinaryCustody refuses batch operations. The serving worker admits only

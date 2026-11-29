@@ -37,8 +37,8 @@ def read_status(uid: str, conversation_id: str, job_id: str, revision: int) -> d
 
 
 def _fetch_status(uid: str, conversation_id: str, job_id: str, revision: int) -> dict | None:
-    origin = os.getenv('SYNC_EPISODE_INTAKE_ORIGIN', '').rstrip('/')
-    audience = os.getenv('WORKER_EPISODE_INTAKE_AUDIENCE', '')
+    origin = os.getenv('WORKER_FINALIZATION_STATUS_ORIGIN', '').rstrip('/')
+    audience = os.getenv('WORKER_FINALIZATION_STATUS_AUDIENCE', '')
     try:
         url = urlsplit(origin)
         if (

@@ -63,13 +63,12 @@ func TestSyncFinalizationHandlerRunsOnlySeededGoWork(t *testing.T) {
 		if req.Step == "notes" {
 			body = `{"messages":[{"role":"system","text":"Serving notes"},{"role":"user","text":"Fixture evidence"}],
 				"terminal_family_enabled":true,
-				"episode_checked":true,
 				"open_loops_enabled":true,
 				"source_projection":{"recorded_start":"2026-01-02T12:00:00Z","recorded_end":"2026-01-02T12:00:48Z",` +
 				`"arrival_at":"2026-01-02T12:01:00Z","clock":"device","content_word_units":10,` +
 				`"title_evidence":{"prior":"","valid_prior":"","previous_units":0}}}`
 			if req.Conversation == "empty-capture" || req.Conversation == "transcript-empty-text" {
-				body = `{"episode_checked":true,"minimum":{"title":"","discarded":true,"reason":"empty_transcript","rules_version":5}}`
+				body = `{"minimum":{"title":"","discarded":true,"reason":"empty_transcript","rules_version":5}}`
 			}
 		}
 		if _, err := w.Write([]byte(body)); err != nil {
@@ -228,13 +227,8 @@ func TestSyncFinalizationHandlerRunsOnlySeededGoWork(t *testing.T) {
 	if steps["meeting"] != 0 {
 		t.Fatalf("ordinary sync must not call the capture-end meeting probe: %v", steps)
 	}
-	if steps["episode-start"] != 0 {
-		t.Fatalf("notes planning must handle the episode check: %v", steps)
-	}
-	for _, step := range []string{"notes", "episode-reconcile"} {
-		if steps[step] != 3 {
-			t.Fatalf("expected one call to %s per Go-owned row: %v", step, steps)
-		}
+	if steps["notes"] != 3 {
+		t.Fatalf("expected one notes call per Go-owned row: %v", steps)
 	}
 	if steps["targets"] != 0 {
 		t.Fatal("ordinary sync must not resolve conversation-created recipients")

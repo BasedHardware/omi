@@ -72,5 +72,4 @@ func wireSyncFinalizationReference(s *finalization.Service, reference syncfinali
 	s.Batch = syncfinalization.OrdinaryCustody{}
 	s.Effects = reference
 	s.Targets = reference
-	s.Episodes = reference
 }

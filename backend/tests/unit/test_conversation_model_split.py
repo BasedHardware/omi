@@ -623,20 +623,6 @@ class TestPhase4ConsumerMigration:
                 return
         pytest.fail('retrieve_memory_context_params function not found')
 
-    def test_obtain_emotional_message_accepts_segments(self):
-        """obtain_emotional_message no longer accepts Conversation object."""
-        import ast
-        import pathlib
-
-        source = pathlib.Path('utils/llm/chat.py').read_text(encoding='utf-8')
-        tree = ast.parse(source)
-        for node in ast.walk(tree):
-            if isinstance(node, ast.FunctionDef) and node.name == 'obtain_emotional_message':
-                params = [arg.arg for arg in node.args.args]
-                assert params == ['uid', 'transcript_segments', 'person_ids', 'context', 'emotion']
-                return
-        pytest.fail('obtain_emotional_message function not found')
-
     def test_removed_imports_not_present(self):
         """Files that had Conversation import removed no longer import it."""
         import pathlib

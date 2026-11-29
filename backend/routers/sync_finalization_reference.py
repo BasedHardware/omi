@@ -20,7 +20,6 @@ from google.api_core.exceptions import FailedPrecondition, NotFound
 from google.cloud import firestore
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
-from database import episode_write_fence
 from database._client import get_firestore_client
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from utils.cloud_tasks import verify_configured_cloud_tasks_oidc
@@ -89,11 +88,8 @@ class ReferenceRequest(BaseModel):
         'meeting',
         'notes',
         'effects',
-        'effects-episode',
         'deferred-effects',
         'targets',
-        'episode-start',
-        'episode-reconcile',
         'relevance-nano',
         'relevance-jev',
         'notes-actions',
@@ -160,8 +156,6 @@ def _eligible(row: dict) -> bool:
 def _current_fanout(row: dict, job: dict, req: ReferenceRequest) -> bool:
     if row.get('status') != 'completed':
         return False
-    if _is_empty_discard(row, req) and row.get('go_empty_discard_fanout_epoch') == req.queue_epoch:
-        return True
     inline_epoch = row.get('go_sync_inline_fanout_epoch')
     inline_revision = row.get('go_sync_inline_fanout_revision')
     if (
@@ -175,48 +169,6 @@ def _current_fanout(row: dict, job: dict, req: ReferenceRequest) -> bool:
         job.get('fanout_status') == 'leased'
         and job.get('fanout_lease_epoch') == job.get('lease_epoch')
         and job.get('go_fanout_sync_revision') == req.sync_revision
-    )
-
-
-def _is_empty_discard(row: dict, req: ReferenceRequest) -> bool:
-    decision = row.get('relevance_decision')
-    return (
-        req.step == 'episode-reconcile'
-        and row.get('discarded') is True
-        and row.get('go_sync_minimum_discarded') is True
-        and row.get('go_sync_minimum_revision') == req.sync_revision
-        and isinstance(decision, dict)
-        and decision.get('reason') == 'empty_transcript'
-        and decision.get('verdict') == 'discard'
-    )
-
-
-def _stage_empty_discard_episode(client, txn, row_ref, row, req):
-    from config.episodes import episodes_enabled_for
-    from database import episodes
-    from utils.episodes import client_gate, composer
-    from utils.home_feed.projection import stamp
-
-    episode = None
-    if episodes_enabled_for(req.owner) and client_gate.client_seen(req.owner):
-        episode = episodes.stage_discarded_member(
-            txn, client, req.owner, req.conversation, after_discard=composer.empty_discard_deferral
-        )
-    # Older workers did not stage the projection with the discard.
-    if row.get('go_sync_empty_discard_home_revision') != req.sync_revision:
-        fields = stamp(req.owner, row, 'conversation')
-        if fields:
-            txn.update(row_ref, fields | {'go_sync_empty_discard_home_revision': req.sync_revision})
-    # The contribution itself is the durable receipt. No reservation is needed
-    # for a single transaction, and a replay cannot remove it twice.
-    return 'empty_discard_settled', episode
-
-
-def _operation_keys(req: ReferenceRequest) -> tuple[str, ...]:
-    if req.step != 'effects-episode':
-        return (req.operation,)
-    return tuple(
-        req.model_copy(update={'step': step}).expected_operation() for step in ('effects', 'episode-reconcile')
     )
 
 
@@ -266,31 +218,26 @@ def _read_or_reserve(
             return 'ownership_changed', None
         if not _eligible(row):
             return 'unsupported_row', None
-        if req.step in {'effects', 'effects-episode', 'targets', 'episode-reconcile'} and not _current_fanout(
-            row, job, req
-        ):
+        if req.step in {'effects', 'targets'} and not _current_fanout(row, job, req):
             return 'ownership_changed', None
-        if req.step in {'effects', 'effects-episode', 'targets'} and (
+        if req.step in {'effects', 'targets'} and (
             row.get('discarded')
             or row.get('terminal_no_derived_effects')
             or (
-                req.step in {'effects', 'effects-episode'}
+                req.step == 'effects'
                 and row.get('go_sync_minimum_revision') == req.sync_revision
                 and (not intentional_short_clip_minimum(row) or row.get('go_sync_minimum_discarded') is not False)
             )
         ):
             return 'unsupported_row', None
         if not reserve:
-            # Notes can return transcript content. The live episode gate can
-            # close an idle episode, including for older workers that ask
-            # for it separately. Metadata and action normalization only read.
-            if req.step in {'notes', 'episode-start'} and _deletion_blocks(client, txn, req):
+            # Notes can return transcript content.
+            if req.step == 'notes' and _deletion_blocks(client, txn, req):
                 return 'ownership_changed', None
             return 'owned', row, observed
         journal = job.get(RECEIPTS) or {}
-        keys = _operation_keys(req)
-        settled = sum(journal.get(key) == 'settled' for key in keys)
-        if settled == len(keys):
+        key = req.operation
+        if journal.get(key) == 'settled':
             if req.step.startswith('relevance-'):
                 results = job.get('go_sync_reference_relevance') or {}
                 if req.operation not in results:
@@ -299,22 +246,13 @@ def _read_or_reserve(
             return 'settled', None
         if any(value != 'settled' for value in journal.values()):
             return 'operation_unsettled', None
-        if req.step == 'effects-episode' and settled:
-            return 'use_separate_steps', None
-        if len(journal) + len(keys) > 16:
+        if len(journal) >= 16:
             return 'operation_unsettled', None
         if _deletion_blocks(client, txn, req):
             return 'ownership_changed', None
-        if _is_empty_discard(row, req):
-            return _stage_empty_discard_episode(client, txn, row_ref, row, req)
         option = client.write_option(last_update_time=prior.updated_at) if prior is not None else None
-        txn.update(job_ref, {f'{RECEIPTS}.{key}': 'reserved' for key in keys}, option=option)
+        txn.update(job_ref, {f'{RECEIPTS}.{key}': 'reserved'}, option=option)
         return 'owned', row, observed
-
-    if req.step == 'episode-reconcile':
-        from database.transcript_pointer import run_preloaded_transactional
-
-        return run_preloaded_transactional(client, claim)[:2]
 
     prior = job_version if reserve and job_version and job_version.updated_at else None
     txn = client.transaction()
@@ -335,7 +273,7 @@ def _read_or_reserve(
         observed = result[2]
         if reserve and job_version is not None:
             journal = observed.row.get(RECEIPTS) or {}
-            reserved = {key: 'reserved' for key in _operation_keys(req)}
+            reserved = {req.operation: 'reserved'}
             job_version.row = {**observed.row, RECEIPTS: journal | reserved}
             job_version.updated_at = txn.write_results[0].update_time
         elif not reserve:
@@ -397,178 +335,40 @@ def _settle(
     effects_write: tuple[dict, dict] | None = None,
     relevance_result=None,
     job_version: _JobVersion | None = None,
-    episode: _EpisodeFence | None = None,
 ) -> bool:
     job_ref = client.collection('conversation_finalization_jobs').document(req.job)
 
     @firestore.transactional
     def commit(txn, prior=None):
         job = prior.row if prior is not None else job_ref.get(transaction=txn).to_dict() or {}
-        keys = _operation_keys(req)
+        key = req.operation
         journal = job.get(RECEIPTS) or {}
-        if job.get('finalization_engine') != 'go' or any(journal.get(key) != 'reserved' for key in keys):
+        if job.get('finalization_engine') != 'go' or journal.get(key) != 'reserved':
             return False
-        projects_home = req.step in {'effects-episode', 'episode-reconcile'}
-        row = None
-        compose = None
-        if projects_home or effects_write is not None:
+        if req.step == 'effects':
+            from utils.home_feed.projection import stamp
+
             ref, row = _current_output_row(client, txn, req, job)
-            if row is None and episode is not None and not episode.checked and req.step == 'effects-episode':
-                # Effects ran, but no episode writer was authorized. Resolve
-                # only effects and preserve the ability to retry the episode.
-                effects, episode_key = keys
-                fields = {f'{RECEIPTS}.{effects}': 'settled', f'{RECEIPTS}.{episode_key}': firestore.DELETE_FIELD}
-                option = client.write_option(last_update_time=prior.updated_at) if prior is not None else None
-                txn.update(job_ref, fields, option=option)
-                return 'episode_refused'
-            memo = None
-            if row is not None and episode is not None and episode.memo_row is not None:
-                from database import episode_attach_memo
-
-                memo = episode_attach_memo.completion_write(
-                    txn, client, req.owner, req.conversation, episode.memo_row, None, finalized=True, current=row
-                )
-            fields = {}
-            if row is not None and effects_write is not None:
-                fields = _effect_fields(row, *effects_write)
-            if row is not None and projects_home:
-                from utils.home_feed.projection import stamp
-
+            if row is not None:
+                fields = _effect_fields(row, *effects_write) if effects_write is not None else {}
                 fields.update(stamp(req.owner, row | fields, 'conversation'))
-            if row is not None and episode is not None and episode.compose_deferral is not None:
-                from database import episodes
-
-                episode_id, deferral = episode.compose_deferral
-                compose = episodes.stage_uncomposed_deferral(txn, client, req.owner, episode_id, deferral)
-            if fields:
-                txn.update(ref, fields)
-            if memo is not None:
-                memo_ref, memo_fields, _ = memo
-                txn.update(memo_ref, memo_fields)
+                if fields:
+                    txn.update(ref, fields)
         # Record the original operation even if a sync append advanced its input.
         # Handback may only proceed after a reservation's outcome is resolved.
-        job_fields: dict[str, Any] = {f'{RECEIPTS}.{key}': 'settled' for key in keys}
+        job_fields: dict[str, Any] = {f'{RECEIPTS}.{key}': 'settled'}
         if req.step.startswith('relevance-'):
             job_fields[f'go_sync_reference_relevance.{req.operation}'] = relevance_result
         option = client.write_option(last_update_time=prior.updated_at) if prior is not None else None
         txn.update(job_ref, job_fields, option=option)
-        if not projects_home or row is not None:
-            return 'compose_needed' if projects_home and compose is False else 'current'
-        return 'superseded'
+        return True
 
-    def run(prior=None):
-        if episode is not None and episode.memo_row is not None:
-            from database.transcript_pointer import run_preloaded_transactional
-
-            return run_preloaded_transactional(client, commit, prior, transient=True)
-        return commit(client.transaction(), prior)
-
-    result = None
     if job_version is not None and job_version.updated_at is not None:
         try:
-            result = run(job_version)
+            return commit(client.transaction(), job_version)
         except (FailedPrecondition, NotFound):
             pass
-    if result is None:
-        result = run()
-    if episode is not None:
-        if result in {'current', 'compose_needed'}:
-            from utils.episodes import composer
-            from utils.episodes.service import Collaborators
-
-            collaborators = Collaborators(firestore_client=client, finalizing_conversation_id=req.conversation)
-            for schedule, args, kwargs in episode.schedules:
-                kwargs['collaborators'] = collaborators
-                schedule(*args, **kwargs)
-            if result == 'compose_needed' and (deferral := episode.compose_deferral) is not None:
-                composer.schedule(req.owner, deferral[0], collaborators=collaborators, trigger='member_final')
-        elif result == 'episode_refused':
-            episode.refused = True
-    return result in {'current', 'compose_needed', 'superseded'}
-
-
-class _EpisodeFence:
-    def __init__(self, client, req, source):
-        self.client = client
-        self.req = req
-        self.source_id = req.conversation
-        self.source = source
-        self.checked = False
-        self.refused = False
-        self.memo_row = None
-        self.compose_deferral = None
-        self.schedules = []
-
-    def __call__(self, txn, client, uid, source_id, source_row):
-        req = self.req
-        if uid == req.owner and not self.refused:
-            job = client.collection('conversation_finalization_jobs').document(req.job).get(transaction=txn)
-            data = job.to_dict() or {}
-            receipts = data.get(RECEIPTS) or {}
-            if all(receipts.get(key) == 'reserved' for key in _operation_keys(req)):
-                _, row = _current_output_row(
-                    client, txn, req, data, row=source_row if source_id == req.conversation else None
-                )
-                # The orchestration planned against a pre-effects snapshot.
-                # Refuse changed inputs, while permitting its own membership
-                # writes and unrelated projection updates during recovery.
-                source_fields = (
-                    'transcript_segments',
-                    'transcript_segments_compressed',
-                    'transcript_correction_overlay',
-                    'has_transcript_corrections',
-                    'data_protection_level',
-                    'started_at',
-                    'finished_at',
-                    'recorded_start',
-                    'recorded_end',
-                    'source',
-                    'structured',
-                    'sync_merged_from',
-                )
-                if row is not None and all(row.get(key) == self.source.get(key) for key in source_fields):
-                    self.checked = True
-                    return
-        self.refused = True
-        raise episode_write_fence.EpisodeWriteRefused
-
-    def stage_compose_deferral(self, uid, episode_id, fields):
-        if self.refused or uid != self.req.owner:
-            return False
-        if self.compose_deferral is None:
-            self.compose_deferral = (episode_id, fields)
-        return self.compose_deferral[0] == episode_id
-
-    def before_paid(self):
-        @firestore.transactional
-        def verify(txn):
-            self(txn, self.client, self.req.owner, None, None)
-
-        verify(self.client.transaction())
-
-    def finalize_memo(self, row):
-        self.memo_row = row
-
-
-def _clear_unstarted_episode(client, req, job_version):
-    job_ref = client.collection('conversation_finalization_jobs').document(req.job)
-    effects, episode = _operation_keys(req)
-    fields = {f'{RECEIPTS}.{effects}': 'settled', f'{RECEIPTS}.{episode}': firestore.DELETE_FIELD}
-    if job_version is not None and job_version.updated_at is not None:
-        try:
-            job_ref.update(fields, option=client.write_option(last_update_time=job_version.updated_at))
-            return
-        except (FailedPrecondition, NotFound):
-            pass
-
-    @firestore.transactional
-    def clear(txn):
-        job = job_ref.get(transaction=txn).to_dict() or {}
-        journal = job.get(RECEIPTS) or {}
-        if job.get('finalization_engine') == 'go' and all(journal.get(key) == 'reserved' for key in (effects, episode)):
-            txn.update(job_ref, fields)
-
-    clear(client.transaction())
+    return commit(client.transaction())
 
 
 class _RelevanceOperation:
@@ -647,8 +447,6 @@ def _adapt(client, req: ReferenceRequest):
     from database.conversations import encode_conversation_for_write, prepare_conversation_for_read
     from utils.conversations import terminal_settled
     from utils.conversations.factory import deserialize_conversation
-    from utils.conversations.processing_trigger import ProcessingTrigger
-    from utils.episodes import member_notes
 
     if req.operation != req.expected_operation():
         return JSONResponse(status_code=400, content={'error': 'invalid_operation'})
@@ -659,25 +457,10 @@ def _adapt(client, req: ReferenceRequest):
         # A Python lazy worker cannot execute a Go-owned obligation. Until a
         # Go lazy worker owns that protocol, this mode cannot join the cohort.
         return JSONResponse(status_code=409, content={'error': 'unsupported_row'})
-    mutating = req.step in {'effects', 'effects-episode', 'episode-reconcile'}
-    job_version = _JobVersion() if req.step in {'notes', 'effects-episode'} else None
+    mutating = req.step == 'effects'
+    job_version = _JobVersion() if req.step == 'notes' else None
     status, row = _read_or_reserve(client, req, reserve=mutating, job_version=job_version)
     if status == 'settled':
-        return {'combined': True} if req.step == 'effects-episode' else {}
-    if status == 'use_separate_steps':
-        return {'combined': False}
-    if status == 'empty_discard_settled':
-        if row is not None:
-            from utils.episodes import composer, service
-
-            composer.schedule_for_conversation(
-                req.owner,
-                req.conversation,
-                collaborators=service.Collaborators(
-                    firestore_client=client, finalizing_conversation_id=req.conversation
-                ),
-                episode=row,
-            )
         return {}
     if row is None:
         return JSONResponse(status_code=409, content={'error': status})
@@ -703,10 +486,6 @@ def _adapt(client, req: ReferenceRequest):
         from utils.conversations.sync_notes_request import notes_request
 
         conversation = deserialize_conversation({**row, 'id': req.conversation})
-        # Match the serving processor's before_notes gate. An empty segment
-        # list cannot give a live episode ownership of member notes.
-        if conversation.transcript_segments and member_notes.waits(req.owner, row, ProcessingTrigger.SYNC_UPDATE):
-            return JSONResponse(status_code=409, content={'error': 'live_episode_notes'})
         relevance = _RelevanceOperation(client, req, job_version=job_version)
         plan = notes_request(
             client, req.owner, conversation, user_kept=is_user_curated(row), run_relevance_model=relevance
@@ -724,13 +503,10 @@ def _adapt(client, req: ReferenceRequest):
             )
         plan['terminal_family_enabled'] = terminal_settled.serving(req.owner)
         plan['open_loops_enabled'] = open_loops_enabled()
-        plan['episode_checked'] = True
         plan['inline_fanout'] = True
         return plan
-    if req.step == 'episode-start':
-        return {'wait': member_notes.waits(req.owner, row, ProcessingTrigger.SYNC_UPDATE)}
     effects_write = None
-    if req.step in {'effects', 'effects-episode'}:
+    if req.step == 'effects':
         from utils.conversations.process_conversation import apply_eager_sync_enrichment, apply_settled_enrichment
 
         conversation = deserialize_conversation({**row, 'id': req.conversation})
@@ -754,44 +530,9 @@ def _adapt(client, req: ReferenceRequest):
         if changed:
             patch = encode_conversation_for_write(req.owner, changed, stored.get('data_protection_level', 'standard'))
             effects_write = (stored, patch)
-    combined = req.step == 'effects-episode'
-    episode = None
-    if combined or req.step == 'episode-reconcile':
-        from utils.episodes.service import Collaborators, on_conversation_finalized
-
-        episode = _EpisodeFence(client, req, stored)
-        collaborators = Collaborators(firestore_client=client, finalized_memo=episode.finalize_memo)
-        # The Home read projection localizes minimum titles. Attachment and its
-        # completion memo must use the persisted structured data instead.
-        episode_row = row
-        if (
-            stored.get('go_sync_minimum_revision') == req.sync_revision
-            and stored.get('summary_blocked_reason') == 'content_below_floor'
-        ):
-            episode_row = {**row, 'structured': stored.get('structured')}
-        try:
-            with episode_write_fence.use(episode):
-                outcome = on_conversation_finalized(
-                    req.owner,
-                    req.conversation,
-                    episode_row,
-                    trigger=ProcessingTrigger.SYNC_UPDATE.value,
-                    collaborators=collaborators,
-                )
-        except episode_write_fence.EpisodeWriteRefused:
-            outcome = 'ownership_changed'
-        if episode.refused:
-            if combined and not episode.checked:
-                _clear_unstarted_episode(client, req, job_version)
-            return JSONResponse(status_code=409, content={'error': 'ownership_changed'})
-        if outcome == 'skipped_deleted':
-            return JSONResponse(status_code=409, content={'error': 'ownership_changed'})
-        if outcome in {'error', 'conflict'}:
-            return JSONResponse(status_code=409, content={'error': 'operation_unsettled'})
-    if not _settle(client, req, effects_write=effects_write, job_version=job_version, episode=episode):
-        error = 'ownership_changed' if episode is not None and episode.refused else 'operation_unsettled'
-        return JSONResponse(status_code=409, content={'error': error})
-    return {'combined': True} if combined else {}
+    if not _settle(client, req, effects_write=effects_write, job_version=job_version):
+        return JSONResponse(status_code=409, content={'error': 'operation_unsettled'})
+    return {}
 
 
 @router.post('/internal/finalization/sync-reference', include_in_schema=False)
