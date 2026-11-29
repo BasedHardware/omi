@@ -45,12 +45,19 @@ def recording(rid, claims, **extra):
         'finished_at': T0 + timedelta(seconds=120),
         'claims': [{'conversation_id': cid} for cid in claims],
         '_v3_revision': 'r1',
+        'data_protection_level': 'enhanced',
         **extra,
     }
 
 
 def row(cid, sources, protected=None, **extra):
-    stored = {'id': cid, 'v3_recording_ids': list(sources), '_v3_revision': 'w1', **extra}
+    stored = {
+        'id': cid,
+        'v3_recording_ids': list(sources),
+        '_v3_revision': 'w1',
+        'data_protection_level': 'enhanced',
+        **extra,
+    }
     if protected:
         return {**stored, '_v3_protected': protected}
     return {'id': cid, 'v3_recording_ids': [], '_v3_original': stored}
@@ -176,10 +183,29 @@ def test_claim_without_result_is_never_paid_again(codec, ledger_dir):
         raise RuntimeError('provider timeout after submit')
 
     pcm = bytes(16000 * 2 * 10)
-    with pytest.raises(RuntimeError):
+    with pytest.raises(rt.Refused, match='provider_failed_after_submit'):
         rt.unit_words(ledger, pcm, 10.0, 1.0, call=crash)
     with pytest.raises(rt.Refused, match='paid_attempt_unproven'):
         rt.unit_words(ledger, pcm, 10.0, 1.0, call=lambda *a: pytest.fail('paid twice'))
+
+
+def test_unbilled_refusal_releases_its_claim_and_reservation(codec, ledger_dir):
+    from utils.stt.soniox_batch import SonioxBatchError
+
+    ledger = rt.Ledger(ledger_dir, OWNER)
+    pcm = bytes(16000 * 2 * 10)
+
+    def refused(pcm, seconds):
+        error = SonioxBatchError('credit_refusal')
+        error.submitted = False
+        raise error
+
+    with pytest.raises(rt.Refused, match='provider_refused_'):
+        rt.unit_words(ledger, pcm, 10.0, 1.0, call=refused)
+    assert ledger.spent_usd() == pytest.approx(0.0, abs=1e-9)
+    ok = lambda pcm, s: ([{'text': 'x', 'timestamp': [1.0, 1.5], 'speaker': 'SPEAKER_00'}], 'en')  # noqa: E731
+    words, paid = rt.unit_words(ledger, pcm, 10.0, 1.0, call=ok)
+    assert paid == 1 and words[0]['text'] == 'x'
 
 
 def test_budget_stops_before_dispatch(codec, ledger_dir):
@@ -368,7 +394,7 @@ def test_replace_source_then_undo_round_trips(store, ledger_dir, level, monkeypa
     new = [segment('new', '我们 tomorrow 去')]
     store.put('r1', stored(None, old, level, manual_speaker_assignments='x', sync_content_revision=3))
     ledger = rt.Ledger(ledger_dir, OWNER)
-    rt.replace_source(store, OWNER, 'r1', store.revisions['r1'], new, 7, ledger, since=T0, until=T0)
+    rt.replace_source(store, OWNER, 'r1', store.revisions['r1'], new, 7, ledger)
     after = store.docs['r1']
     assert rt.stored_segments(OWNER, after)[0]['text'] == '我们 tomorrow 去'
     assert 'manual_speaker_assignments' not in after and after['sync_content_revision'] == 4
@@ -385,16 +411,14 @@ def test_replace_source_then_undo_round_trips(store, ledger_dir, level, monkeypa
 def test_replace_source_refuses_a_moved_revision(store, ledger_dir):
     store.put('r1', stored(None, [segment('old', 'x')]))
     with pytest.raises(rt.Refused, match='source_changed'):
-        rt.replace_source(
-            store, OWNER, 'r1', store.revisions['r1'] - 1, [], 7, rt.Ledger(ledger_dir, OWNER), since=T0, until=T0
-        )
+        rt.replace_source(store, OWNER, 'r1', store.revisions['r1'] - 1, [], 7, rt.Ledger(ledger_dir, OWNER))
 
 
 def test_undo_refuses_a_source_changed_after_apply(store, ledger_dir, monkeypatch):
     monkeypatch.setattr('database.conversations_v3_rederive.live_source_block', lambda raw: None)
     store.put('r1', stored(None, [segment('old', 'x')]))
     ledger = rt.Ledger(ledger_dir, OWNER)
-    rt.replace_source(store, OWNER, 'r1', store.revisions['r1'], [segment('new', 'y')], 7, ledger, since=T0, until=T0)
+    rt.replace_source(store, OWNER, 'r1', store.revisions['r1'], [segment('new', 'y')], 7, ledger)
     store.put('r1', stored(None, [segment('later', 'z')]))
     with pytest.raises(rt.Refused, match='undo_source_changed'):
         rt.restore(store, OWNER, ledger.wal()[0]['r1'])
@@ -439,3 +463,171 @@ def test_undo_refuses_a_row_the_rederive_still_owns(store, ledger_dir, monkeypat
     store.put('a', stored(None, [segment('rebuilt', 'new')], v3_derived=True))  # re-derive not undone yet
     with pytest.raises(rt.Refused, match='undo_row_changed'):
         rt.restore(store, OWNER, ledger.wal()[0]['a'])
+
+
+# ------------------------------------------------------------------------------------------- audio assembly
+
+
+def test_unit_pcm_places_refs_exactly_as_the_batch_manifest_reader(monkeypatch):
+    import hashlib
+    import io
+    import wave
+
+    from utils.batch_pipeline import source_audio
+
+    sources = {'a': bytes(range(256)) * 8, 'b': bytes(reversed(range(256))) * 8}
+    digests = {name: hashlib.sha256(pcm).hexdigest() for name, pcm in sources.items()}
+
+    def read_reference(client, ref, uid, cid, allowed, key, **_kwargs):
+        return sources[ref['path']]
+
+    monkeypatch.setattr(source_audio, 'read_reference', read_reference)
+    monkeypatch.setattr('config.audio_archive.derived_audio_bucket', lambda: 'derived')
+    refs = [
+        {
+            'path': 'a',
+            'bucket': 'b1',
+            'generation': 1,
+            'pcm_sha256': digests['a'],
+            'start_frame': 0,
+            'offset_frame': 0,
+            'frames': 300,
+        },
+        {
+            'path': 'a',
+            'bucket': 'b1',
+            'generation': 1,
+            'pcm_sha256': digests['a'],
+            'start_frame': 400,
+            'offset_frame': 500,
+            'frames': 200,
+        },
+        {
+            'path': 'b',
+            'bucket': 'b1',
+            'generation': 2,
+            'pcm_sha256': digests['b'],
+            'start_frame': 700,
+            'offset_frame': 10,
+            'frames': 100,
+        },
+    ]
+    duration = 1000 / 16000
+    ours = rt.unit_pcm(OWNER, 'r1', refs, duration, None, b'k', {})
+    item = SimpleNamespace(owner_id=OWNER, conversation_id='r1', capture_at=1.0, duration_seconds=duration)
+    body = (
+        source_audio.MAGIC
+        + json.dumps(
+            {'owner_id': OWNER, 'conversation_id': 'r1', 'capture_at': 1.0, 'references': refs, 'context': {}}
+        ).encode()
+    )
+    monkeypatch.setattr('utils.batch_pipeline.source_audio.with_context', lambda wav, context: wav)
+    wav = source_audio.materialize(body, item, lambda ref: sources[ref['path']])
+    with wave.open(io.BytesIO(wav)) as reader:
+        theirs = reader.readframes(reader.getnframes())
+    assert ours == theirs
+
+
+def test_unit_pcm_refuses_a_changed_source(monkeypatch):
+    from utils.batch_pipeline import source_audio
+
+    monkeypatch.setattr(source_audio, 'read_reference', lambda *a, **k: b'changed!')
+    monkeypatch.setattr('config.audio_archive.derived_audio_bucket', lambda: 'derived')
+    ref = {
+        'path': 'a',
+        'bucket': 'b',
+        'generation': 1,
+        'pcm_sha256': '0' * 64,
+        'start_frame': 0,
+        'offset_frame': 0,
+        'frames': 2,
+    }
+    with pytest.raises(rt.Refused, match='audio_digest_changed'):
+        rt.unit_pcm(OWNER, 'r1', [ref], 4 / 16000, None, b'k', {})
+
+
+# ------------------------------------------------------------------------------------------- apply orchestration
+
+
+@pytest.fixture
+def apply_env(codec, ledger_dir, monkeypatch):
+    from contextlib import nullcontext
+
+    from database import conversations_v3_backfill_runs as runs
+    from database import conversations_v3_leases as leases
+    from scripts import conversations_v3_backfill as backfill_cli
+    from utils.conversations.v3 import backfill
+
+    monkeypatch.setenv(rt.APPLY_ENV, rt.OPERATION)
+    monkeypatch.setenv('GCP_AGENT_TIER', 'prod-operator')
+    monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
+    monkeypatch.setenv('CONVERSATIONS_V3_BACKFILL', 'on')
+    events, state = [], {'lease_free': True}
+    rows = {'a': row('a', ['r1'])}
+    sources = {'r1': recording('r1', ['a'])}
+    monkeypatch.setattr(rt, 'checked_plan', lambda args, uid, client: (T0, T0 + timedelta(hours=1), rows, sources))
+    monkeypatch.setattr(rt, 'authority', lambda *a, **k: 7)
+
+    def acquire(uid, key, **_k):
+        events.append(('acquire', key))
+        return 'tok' if state['lease_free'] else None
+
+    monkeypatch.setattr(leases, 'acquire', acquire)
+    monkeypatch.setattr(leases, 'release', lambda uid, key, token, **k: events.append(('release', key)))
+    monkeypatch.setattr(leases, 'keepalive', lambda *a, **k: nullcontext())
+    monkeypatch.setattr(leases, 'held', lambda *a, **k: False)
+    monkeypatch.setattr(backfill_cli, 'active_runs', lambda uid: [])
+    monkeypatch.setattr(backfill_cli, 'plan_owner', lambda *a, **k: events.append(('plan_run',)) or ({}, [], {}))
+    monkeypatch.setattr(backfill_cli, 'code_sha', lambda: 'sha')
+    monkeypatch.setattr(backfill, 'create_run', lambda uid, **k: events.append(('create_run', k['mode'])) or 'run-1')
+    monkeypatch.setattr(runs, 'get_run', lambda uid, run_id, **k: {'status': 'planned'})
+
+    def replace(client, uid, rid, revision, segments, generation, ledger):
+        events.append(('source', rid))
+        ledger.intent({'id': rid, 'kind': 'recording', 'segments': [], 'raw': {}, 'wrote_sha256': rt.digest(segments)})
+        ledger.committed(rid)
+
+    monkeypatch.setattr(rt, 'replace_source', replace)
+    monkeypatch.setattr(rt, 'clear_row', lambda client, uid, cid, *a, **k: events.append(('row', cid)))
+    ledger = rt.Ledger(ledger_dir, OWNER)
+    candidate_sha = ledger.write_candidate('plan', {'r1': {'segments': [], 'segments_sha256': rt.digest([])}})
+    del ledger  # release the lock; apply opens its own
+    import gc
+
+    gc.collect()
+    args = SimpleNamespace(
+        approve_plan_sha256='plan',
+        approve_candidate_sha256=candidate_sha,
+        ledger=ledger_dir,
+        consent_ref='owner-request',
+    )
+    return SimpleNamespace(args=args, events=events, state=state)
+
+
+def test_apply_writes_inside_both_leases_then_plans_the_rederive(apply_env):
+    assert rt.cmd_apply(apply_env.args, OWNER, None) == 0
+    kinds = [e[0] for e in apply_env.events]
+    assert kinds == ['acquire', 'acquire', 'source', 'row', 'release', 'release', 'plan_run', 'create_run']
+    assert apply_env.events[-1] == ('create_run', 'rederive-live')
+
+
+def test_apply_refuses_a_held_lease_without_writing(apply_env):
+    apply_env.state['lease_free'] = False
+    with pytest.raises(rt.Refused, match='lease_held_backfill_builder'):
+        rt.cmd_apply(apply_env.args, OWNER, None)
+    assert not any(e[0] in ('source', 'row', 'create_run') for e in apply_env.events)
+
+
+def test_apply_runs_once_per_ledger(apply_env):
+    assert rt.cmd_apply(apply_env.args, OWNER, None) == 0
+    import gc
+
+    gc.collect()
+    with pytest.raises(rt.Refused, match='ledger_already_applied'):
+        rt.cmd_apply(apply_env.args, OWNER, None)
+
+
+def test_apply_refuses_a_changed_candidate(apply_env):
+    apply_env.args.approve_candidate_sha256 = '0' * 64
+    with pytest.raises(rt.Refused, match='candidate_changed'):
+        rt.cmd_apply(apply_env.args, OWNER, None)

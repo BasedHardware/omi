@@ -210,7 +210,8 @@ def run_preview(cfg: Config) -> Result:
             report.write_recording(rec_dir, row)
             continue
         pending.append((row, audio, sha, reservation, cost))
-        if len(pending) >= BATCH:
+        # Never dispatch past the failure stop: a batch holds at most the calls still allowed to fail.
+        if len(pending) >= min(BATCH, TRANSPORT_STOP_AFTER - batcher.consecutive_failures):
             batcher.run(pending)
             pending = []
             if batcher.consecutive_failures >= TRANSPORT_STOP_AFTER and stop is None:

@@ -39,6 +39,17 @@ def load_recordings(snapshot: Path) -> list[dict[str, Any]]:
     return read_jsonl(path)
 
 
+def audio_refusal(row: dict[str, Any]) -> Optional[str]:
+    """Why a recording's audio must not be sent to an engine (None: it may)."""
+    if row.get('deleted') or row.get('sync_merged_into'):
+        return 'deleted'
+    if row.get('data_protection_level') not in (None, 'standard', 'enhanced'):
+        return 'protection_level'
+    if row.get('uses_custom_stt') or row.get('listen_finalization_requires_byok'):
+        return 'custom_stt'
+    return None
+
+
 def select_recordings(
     rows: list[dict[str, Any]],
     start: Optional[datetime] = None,
@@ -54,6 +65,11 @@ def select_recordings(
     for row in rows:
         if row.get('discarded'):
             counts['discarded'] += 1
+            continue
+        refusal = audio_refusal(row)
+        if refusal:
+            # Same refusals as the operator tool: this audio must never reach a vendor.
+            counts[refusal] += 1
             continue
         segments = row.get('transcript_segments')
         if not isinstance(segments, list) or not segments:

@@ -234,8 +234,24 @@ def test_five_failures_in_a_row_stop_with_transport_exit_3(tmp_path):
     result = preview.run_preview(_config(tmp_path, snap, audio, engine))
     assert result.stop == 'transport'
     assert result.exit_code == 3
-    assert engine.calls == 8  # two batches of four; the stop is checked after each batch
-    assert result.summary['engine_results']['not_run_transport'] == 2
+    assert engine.calls == 5  # a batch of four, then only the one call still allowed to fail
+    assert result.summary['engine_results']['not_run_transport'] == 5
+
+
+@pytest.mark.parametrize(
+    'extra,reason',
+    [
+        ({'data_protection_level': 'private'}, 'protection_level'),
+        ({'uses_custom_stt': True}, 'custom_stt'),
+        ({'listen_finalization_requires_byok': True}, 'custom_stt'),
+        ({'deleted': True}, 'deleted'),
+        ({'sync_merged_into': 'other'}, 'deleted'),
+    ],
+)
+def test_audio_that_must_not_reach_a_vendor_is_never_selected(extra, reason):
+    row = {**_row('rec-p', '2026-11-27T14:00:00+00:00', [_seg('secret')]), **extra}
+    selected, counts = inputs.select_recordings([row])
+    assert not selected and counts[reason] == 1
 
 
 def test_cjk_and_latin_counting_and_joining():

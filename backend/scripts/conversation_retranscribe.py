@@ -75,11 +75,11 @@ CLEARED_SOURCE_FIELDS = (
     'manual_speaker_assignments',
     'manual_speaker_assignments_compressed',
     'speaker_resolution',
-    'match_scores',
+    'speaker_match_scores',
 )
 SAVED_ROW_FIELDS = (*CLEARED_ROW_FIELDS, 'title_locked')
 SAVED_SOURCE_FIELDS = (*CLEARED_SOURCE_FIELDS, 'sync_content_revision')
-AGENT_TIERS = {'prod-operator', 'human'}
+APPLY_TIER = 'prod-operator'
 
 
 class Refused(RuntimeError):
@@ -154,6 +154,8 @@ def row_block(row):
     if reason and reason not in CLEARABLE_PROTECTIONS:
         return reason
     stored = original(row)
+    if stored.get('data_protection_level') not in ('standard', 'enhanced'):
+        return 'protection_level'
     for field in REFUSED_ROW_FIELDS:
         if stored.get(field):
             return 'edited_' + field
@@ -170,7 +172,8 @@ def source_block(recording):
         return 'deleted_spans'
     if recording.get('uses_custom_stt') or recording.get('listen_finalization_requires_byok'):
         return 'custom_stt'
-    if recording.get('data_protection_level') not in (None, 'standard', 'enhanced'):
+    # A missing level is unknown: the codec would store it as standard, below an enhanced owner's setting.
+    if recording.get('data_protection_level') not in ('standard', 'enhanced'):
         return 'protection_level'
     if recording.get('excluded_speakers'):
         return 'excluded_speakers'
@@ -346,12 +349,21 @@ class Ledger:
         path = self.root / 'results' / (key + '.enc')
         if path.exists():
             return self.open_sealed(path.read_text())
-        if any(e.get('key') == key for e in self._read('claims.jsonl')):
+        open_claims = Counter()
+        for entry in self._read('claims.jsonl'):
+            if entry.get('key') == key:
+                open_claims[key] += -1 if entry.get('released') else 1
+        if open_claims[key] > 0:
             raise Refused('paid_attempt_unproven')
         return None
 
     def claim(self, key):
         self._append('claims.jsonl', {'key': key, 'at': datetime.now(timezone.utc).isoformat()})
+
+    def release(self, key, usd):
+        """The provider proved no paid transcription was created: free the claim and its reservation."""
+        self._append('claims.jsonl', {'key': key, 'released': True, 'at': datetime.now(timezone.utc).isoformat()})
+        self._append('spend.jsonl', {'usd': -round(usd, 6)})
 
     def store_result(self, key, value):
         path = self.root / 'results' / (key + '.enc')
@@ -533,9 +545,19 @@ def unit_words(ledger, pcm, duration, budget, call=transcribe_slice):
         key = hashlib.sha256(piece + MODEL.encode()).hexdigest()
         slice_words = ledger.result(key)
         if slice_words is None:
-            ledger.reserve(USD_PER_AUDIO_HOUR * seconds / 3600, budget)
+            usd = USD_PER_AUDIO_HOUR * seconds / 3600
+            ledger.reserve(usd, budget)
             ledger.claim(key)
-            slice_words, _language = call(piece, seconds)
+            try:
+                slice_words, _language = call(piece, seconds)
+            except Exception as error:
+                # SonioxBatchError carries kind and whether the paid POST may have happened; anything
+                # else is treated as possibly paid and keeps its claim for operator investigation.
+                kind = getattr(error, 'kind', None)
+                if getattr(error, 'submitted', True) is False:
+                    ledger.release(key, usd)
+                    raise Refused('provider_refused_' + (kind if isinstance(kind, str) else 'error')) from None
+                raise Refused('provider_failed_after_submit') from None
             for word in slice_words:
                 a, b = word['timestamp']
                 require(0 <= a <= b <= seconds + 0.01, 'words_outside_audio')
@@ -588,6 +610,13 @@ def segments_for(rid, recording, units):
 # ---------------------------------------------------------------------------------------------- production writes
 
 
+def persisted_level(stored):
+    """The document's own protection level; a missing or other level refuses instead of defaulting."""
+    level = stored.get('data_protection_level')
+    require(level in ('standard', 'enhanced'), 'protection_level')
+    return level
+
+
 def stored_segments(uid, raw):
     from database import conversations
 
@@ -612,7 +641,7 @@ def authority(client, uid, ids, transaction=None, expected=None):
         raise Refused('privacy_blocked') from None
 
 
-def replace_source(client, uid, rid, revision, segments, generation, ledger, *, since, until):
+def replace_source(client, uid, rid, revision, segments, generation, ledger):
     """Write-ahead the original, then replace one sealed recording's transcript in one transaction."""
     from google.cloud import firestore
     from database import conversations, conversations_v3 as store
@@ -642,7 +671,7 @@ def replace_source(client, uid, rid, revision, segments, generation, ledger, *, 
         encoded = conversations._prepare_conversation_for_write(  # pyright: ignore[reportPrivateUsage] -- the stored-transcript codec
             {'transcript_segments': segments},
             uid,
-            stored.get('data_protection_level') or 'standard',
+            persisted_level(stored),
             conversation_id=rid,
             conversation_state=stored,
             allow_offload=True,
@@ -691,7 +720,7 @@ def clear_row(client, uid, cid, revision, generation, ledger, *, since, until):
         encoded = conversations._prepare_conversation_for_write(  # pyright: ignore[reportPrivateUsage] -- the stored-transcript codec
             {'transcript_segments': [], 'structured': cleared},
             uid,
-            stored.get('data_protection_level') or 'standard',
+            persisted_level(stored),
             conversation_id=cid,
             conversation_state=stored,
             allow_offload=True,
@@ -730,7 +759,7 @@ def restore(client, uid, entry):
         encoded = conversations._prepare_conversation_for_write(  # pyright: ignore[reportPrivateUsage] -- the stored-transcript codec
             data,
             uid,
-            stored.get('data_protection_level') or 'standard',
+            persisted_level(stored),
             conversation_id=entry['id'],
             conversation_state=stored,
             allow_offload=True,
@@ -817,8 +846,8 @@ def cmd_candidate(args, uid, client):
 
 def apply_gates(args):
     require(os.getenv(APPLY_ENV) == OPERATION, 'apply_not_authorized')
-    require(os.getenv('GCP_AGENT_TIER') in AGENT_TIERS, 'apply_tier')
-    require(not os.getenv('FIRESTORE_EMULATOR_HOST') or args.allow_emulator, 'apply_emulator')
+    require(os.getenv('GCP_AGENT_TIER') == APPLY_TIER, 'apply_tier')
+    require(not os.getenv('FIRESTORE_EMULATOR_HOST'), 'apply_emulator')
     require(args.consent_ref and len(args.consent_ref) <= 128, 'consent_ref_required')
 
 
@@ -830,7 +859,7 @@ def cmd_apply(args, uid, client):
     from utils.conversations.v3 import backfill
 
     apply_gates(args)
-    require(backfill_enabled() or args.allow_emulator, 'backfill_off')
+    require(backfill_enabled(), 'backfill_off')
     since, until, rows, sources = checked_plan(args, uid, client)
     ledger = Ledger(args.ledger, uid)
     plan_sha, entries, candidate_sha = ledger.candidate()
@@ -842,12 +871,10 @@ def cmd_apply(args, uid, client):
     require(not ledger.wal()[0], 'ledger_already_applied')
     ledger._append('consent.jsonl', {'consent_ref': args.consent_ref, 'at': datetime.now(timezone.utc).isoformat()})
     generation = authority(client, uid, [*sources, *rows])
-    held = []
     with ExitStack() as stack:
         for name in (store.BACKFILL_LEASE, 'builder'):
             token = leases.acquire(uid, name, firestore_client=client)
             require(token is not None, 'lease_held_' + name.replace('-', '_'))
-            held.append((name, token))
             stack.callback(leases.release, uid, name, token, firestore_client=client)
             stack.enter_context(leases.keepalive(uid, name, token, firestore_client=client, max_seconds=None))
         require(not any(leases.held(uid, 'summary-' + cid, firestore_client=client) for cid in rows), 'notes_in_flight')
@@ -860,8 +887,6 @@ def cmd_apply(args, uid, client):
                 entries[rid]['segments'],
                 generation,
                 ledger,
-                since=since,
-                until=until,
             )
         for cid in sorted(rows):
             clear_row(
@@ -939,8 +964,6 @@ def parser():
     u.add_argument('--ledger', required=True)
     u.add_argument('--apply', action='store_true')
     u.add_argument('--consent-ref', default='undo')
-    for s in sub.choices.values():
-        s.add_argument('--allow-emulator', action='store_true', help=argparse.SUPPRESS)
     return p
 
 

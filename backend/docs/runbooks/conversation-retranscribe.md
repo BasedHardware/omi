@@ -18,7 +18,8 @@ One owner, one window `[since, until)` of at most 31 days that ended at least 15
 window is loaded with the live re-derive loader (`load_live_rederive`) and its protections. Then:
 
 - A **recording** is re-transcribed only when every row that claims it is rebuilt. Recordings with
-  deleted spans, custom STT/BYOK, private or unknown protection, excluded speakers, a lock or record
+  deleted spans, custom STT/BYOK, a protection level other than standard or enhanced (a
+  missing level is refused, never defaulted), excluded speakers, a lock or record
   lane owner, no claims, or more than two hours are left alone.
 - A **row** is rebuilt only when every recording it names is re-transcribed. Rows the re-derive
   protects stay, except `edited` and `action_items`, which apply clears. Rows with transcript
@@ -60,7 +61,9 @@ PYTHONPATH=backend backend/.venv/bin/python backend/scripts/conversations_v3_bac
   `--budget-usd`, claimed in the ledger before dispatch and transcribed once
   (`utils.stt.soniox_batch`, `stt-async-v6`, language identification on, no hint). Results are cached
   under the slice's PCM digest, so a rerun pays nothing. A claim without a stored result
-  (`paid_attempt_unproven`) is never paid again: investigate before continuing. Privacy authority is
+  (`paid_attempt_unproven`) is never paid again: investigate before continuing. A refusal Soniox
+  proves unbilled (`submitted=false`) releases its claim and reservation and stops with
+  `provider_refused_<kind>`; rerun after the cause clears. Privacy authority is
   checked again before each unit's dispatch. Words are placed on the recording clock (unit capture
   time minus the recording's `started_at`). Words more than 30 s outside the recording's own span are
   left out and counted (`words_outside_recording`); a unit that starts more than 30 s before the
@@ -75,7 +78,7 @@ PYTHONPATH=backend backend/.venv/bin/python backend/scripts/conversations_v3_bac
   transaction rechecks the planned update time, the source or row protections and privacy authority:
   - **recordings** get the candidate transcript through the stored-transcript codec at their
     persisted protection level, lose manual speaker assignments, `speaker_resolution` and
-    `match_scores`, and have `sync_content_revision` incremented;
+    `speaker_match_scores`, and have `sync_content_revision` incremented;
   - **rows** get an empty transcript (so the re-derive's speech-coverage guard lets them be rebuilt),
     no card task list, an empty overview if the summary counts as edited, `title_locked: false`, and
     lose the cleared edit fields.
