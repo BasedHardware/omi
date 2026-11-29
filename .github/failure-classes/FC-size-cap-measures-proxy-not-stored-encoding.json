@@ -12,6 +12,7 @@
   "scope_hints": [
     "backend/database/conversations_v3.py",
     "backend/database/conversations_v3_row_codec.py",
+    "backend/utils/conversations/v3/locked_append.py",
     "backend/utils/conversations/v3/planner.py",
     "backend/utils/conversations/v3/service.py",
     "backend/utils/conversations/v3/size_merge.py"
