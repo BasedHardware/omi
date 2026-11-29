@@ -481,6 +481,36 @@ class Prover:
             raise Unread('prometheus', 'invalid_sample')
         return values
 
+    def metric_latest(self, query: str) -> list[tuple[float, float]]:
+        """Latest (value, age_seconds) per series.
+
+        The write-boundary gate asks whether a target is up now; a single zero
+        sample inside the window is revision churn under R-20261129-01, and the
+        coverage alerts already own sustained outages with a 30m `for`. Returning
+        every sample would make the gate unpassable while a deployer holds 90/10.
+        A target that disappears stops reporting after one staleness window, and
+        the series then drops out and refuses.
+        """
+        end = time.time()
+        params = urllib.parse.urlencode({'query': query, 'start': end - 1800, 'end': end, 'step': 60})
+        data = self.request(
+            f'https://monitoring.googleapis.com/v1/projects/{self.project}/location/global/'
+            f'prometheus/api/v1/query_range?{params}'
+        )
+        if data.get('status') != 'success' or data.get('data', {}).get('resultType') != 'matrix':
+            raise Unread('prometheus', 'invalid_matrix')
+        latest = []
+        for series in data['data']['result']:
+            points = series.get('values') or []
+            if not points:
+                latest.append((float('nan'), float('inf')))
+                continue
+            value, stamp = float(points[-1][1]), float(points[-1][0])
+            if not math.isfinite(value):
+                raise Unread('prometheus', 'invalid_sample')
+            latest.append((value, end - stamp))
+        return latest
+
     def check(self, key: str) -> tuple[bool, str, dict]:
         if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_-]*', key):
             raise Unread('key', 'key_invalid')
@@ -604,9 +634,14 @@ class Prover:
             # its display name (parakeet already does); the name alone can query a
             # job that never exists and read every healthy scrape as dead.
             matcher = entry.get('job_matcher') or 'job=' + json.dumps(entry['name'])
-            samples = self.metric('min(up{' + matcher + '})')
-            flat = [v for series in samples for v in series]
-            if not flat or any(not points for points in samples) or any(v != 1 for v in flat):
+            samples = self.metric_latest('min(up{' + matcher + '})')
+            if not samples:
+                return (
+                    False,
+                    'scrape_dead',
+                    {'key': key, 'job': entry['name'], 'matcher': matcher, 'up': 'absent'},
+                )
+            if any(value != 1 for value, _ in samples):
                 return (
                     False,
                     'scrape_dead',
@@ -614,7 +649,7 @@ class Prover:
                         'key': key,
                         'job': entry['name'],
                         'matcher': matcher,
-                        'up': min(flat) if flat else 'absent',
+                        'up': min(value for value, _ in samples),
                     },
                 )
         rows = self.source('config/feature-flags.yaml')['flags']
