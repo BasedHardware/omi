@@ -6,11 +6,17 @@ from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import pytest
-from google.api_core.exceptions import InvalidArgument
+from google.api_core.exceptions import InvalidArgument, ServiceUnavailable
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 
-from testing.pipeline_lab.v3.multipart import Operations, StaleTranscript, read_part, stage_speech
+from testing.pipeline_lab.v3.multipart import (
+    Operations,
+    StaleTranscript,
+    read_part,
+    stage_speech,
+    sweep_deleted_parts,
+)
 from testing.pipeline_lab.v3.multipart import _encode as encode_fixture  # pyright: ignore[reportPrivateUsage]
 from utils.conversations.v3 import planner
 from utils.firestore_document_size import estimate_firestore_document_bytes
@@ -78,11 +84,16 @@ def turn(start, *, noise_bytes=0):
     }
 
 
-def write(client, user, card, revision, turns, **options):
-    claim = user.collection('claims').document(f'batch-{revision}')
+def publish(client, user, card, claim, revision, turns, **options):
     return firestore.transactional(stage_speech)(
         client.transaction(), card, claim, uid=user.id, expected_revision=revision, turns=turns, **options
     )
+
+
+def write(client, user, card, revision, turns, **options):
+    claim = user.collection('claims').document(f'batch-{revision}')
+    spans = [{'start': segment['start'], 'end': segment['end']} for segment in turns]
+    return publish(client, user, card, claim, revision, turns, recording_id=claim.id, claim_spans=spans, **options)
 
 
 def page(client, user, card, revision, number):
@@ -125,9 +136,18 @@ def test_long_transcript_keeps_one_card_with_bounded_reads_and_writes(store, mea
         combined.extend(segments)
     assert combined == [line['segment'] for window in baseline for line in window]
     expected_claims = [
-        {'conversation_id': card.id, 'start': segment['start'], 'end': segment['end']} for segment in turns
+        {
+            'conversation_id': card.id,
+            'recording_id': f'batch-{index}',
+            'revision': index + 1,
+            'spans': [{'start': segment['start'], 'end': segment['end']}],
+        }
+        for index, segment in enumerate(turns)
     ]
-    assert [snapshot.to_dict() for snapshot in user.collection('claims').stream()] == expected_claims
+    observed_claims = [snapshot.to_dict() for snapshot in user.collection('claims').stream()]
+    assert [
+        {key: value for key, value in item.items() if key != 'turns_digest'} for item in observed_claims
+    ] == expected_claims
 
 
 def test_late_insert_retries_atomically_and_keeps_other_parts(store, measure_operations):
@@ -141,11 +161,19 @@ def test_late_insert_retries_atomically_and_keeps_other_parts(store, measure_ope
     claim = user.collection('claims').document('late')
     prior_claim = user.collection('claims').document('batch-0').get().to_dict()
     old_tail = card.get().get('transcript_segments')
+    spans = [{'start': 10, 'end': 11}]
 
     @firestore.transactional
     def insert(tx):
         assert stage_speech(
-            tx, card, claim, uid=user.id, expected_revision=1, turns=[late], sealed_part=0
+            tx,
+            card,
+            claim,
+            uid=user.id,
+            expected_revision=1,
+            turns=[late],
+            recording_id='late-recording',
+            claim_spans=spans,
         ) == Operations(2, 3)
         # A second create with the same precondition forces commit to reject
         # the staged writes. The retry must still see the old revision.
@@ -165,12 +193,18 @@ def test_late_insert_retries_atomically_and_keeps_other_parts(store, measure_ope
         uid=user.id,
         expected_revision=1,
         turns=[late],
-        sealed_part=0,
+        recording_id='late-recording',
+        claim_spans=spans,
     ) == Operations(2, 3)
     assert page(client, user, card, 2, 0)[0] == [head[0], late, head[1]]
     assert card.get().get('transcript_segments') == old_tail
     assert user.collection('claims').document('batch-0').get().to_dict() == prior_claim
-    assert claim.get().to_dict() == {'conversation_id': card.id, 'start': 10, 'end': 11}
+    assert {key: value for key, value in claim.get().to_dict().items() if key != 'turns_digest'} == {
+        'conversation_id': card.id,
+        'recording_id': 'late-recording',
+        'revision': 2,
+        'spans': spans,
+    }
     with pytest.raises(StaleTranscript):
         page(client, user, card, 1, 0)
 
@@ -194,3 +228,179 @@ def test_missing_part_fails_closed(store):
     card.set({'sealed_parts': 1, **encode_fixture(user.id, [turn(45)])})
     with pytest.raises(StaleTranscript, match='sealed transcript data missing'):
         page(client, user, card, 0, 0)
+
+
+def test_late_recording_crosses_two_sealed_parts_and_tail_with_exact_claims(store, measure_operations, monkeypatch):
+    client, user, card = store
+    original = [turn(start, noise_bytes=90_000) for start in (0, 40, 80)]
+    card.set(encode_fixture(user.id, []))
+    for revision, segment in enumerate(original):
+        write(client, user, card, revision, [segment])
+    first_page, _ = page(client, user, card, 3, 0)
+    assert first_page == original[:1]
+
+    late = [turn(start) for start in (10, 50, 90)]
+    started = datetime(2026, 11, 29, tzinfo=timezone.utc)
+
+    def at(offset):
+        return started + timedelta(seconds=offset)
+
+    recording_id = 'overlapping-recording'
+    window = {
+        'lines': [
+            {
+                'conversation_id': recording_id,
+                'start': at(segment['start']),
+                'end': at(segment['end']),
+                'segment': segment,
+            }
+            for segment in late
+        ],
+        'kind': 'conversation',
+        'title': 'Synthetic conversation',
+        'line': '',
+        'finished': True,
+    }
+    planned = planner.build(user.id, window, {recording_id: {}}, allocated={recording_id: [(at(20), at(40))]})
+    spans = planned['_v3_claims'][recording_id]
+    assert spans == [{'start': at(10), 'end': at(20)}, {'start': at(40), 'end': at(91)}]
+
+    claim = user.collection('claims').document('late')
+    api = client._firestore_api  # pyright: ignore[reportPrivateUsage]
+    original_commit = api.commit
+
+    def lose_reply(*, request, **kwargs):
+        original_commit(request=request, **kwargs)
+        raise ServiceUnavailable('synthetic lost commit response')
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(api, 'commit', lose_reply)
+        with pytest.raises(ServiceUnavailable, match='lost commit response'):
+            publish(client, user, card, claim, 3, late, recording_id=recording_id, claim_spans=spans)
+
+    assert measure_operations(
+        publish, client, user, card, claim, 3, late, recording_id=recording_id, claim_spans=spans
+    ) == Operations(2, 0)
+    assert {key: value for key, value in claim.get().to_dict().items() if key != 'turns_digest'} == {
+        'conversation_id': card.id,
+        'recording_id': recording_id,
+        'revision': 4,
+        'spans': spans,
+    }
+    with pytest.raises(StaleTranscript):
+        changed = [{**late[0], 'text': 'Different speech'}, *late[1:]]
+        publish(client, user, card, claim, 3, changed, recording_id=recording_id, claim_spans=spans)
+    with pytest.raises(StaleTranscript):
+        page(client, user, card, 3, 1)
+    for number in range(3):
+        assert page(client, user, card, 4, number)[0] == [original[number], late[number]]
+
+
+@pytest.mark.parametrize('publication_first', [True, False])
+def test_erasure_fence_and_interrupted_sweep_include_unreferenced_parts(store, publication_first):
+    client, user, card = store
+    card.set(encode_fixture(user.id, [turn(0, noise_bytes=90_000)]))
+    sweep = firestore.transactional(sweep_deleted_parts)
+    parts = card.collection('transcript_parts')
+    with pytest.raises(StaleTranscript, match='erasure fence'):
+        sweep(client.transaction(), card, limit=1)
+
+    if publication_first:
+        write(client, user, card, 0, [turn(80, noise_bytes=90_000)])
+    parts.document('unreferenced').set(encode_fixture(user.id, [turn(10)]))
+    card.update({'deleted': True})
+    with pytest.raises(StaleTranscript):
+        write(client, user, card, 1 if publication_first else 0, [turn(100)])
+    assert not sweep(client.transaction(), card, limit=1)
+    assert not card.get().to_dict().get('parts_erased')
+    if publication_first:
+        assert not sweep(client.transaction(), card, limit=1)
+    assert sweep(client.transaction(), card, limit=1)
+    assert card.get().get('parts_erased')
+    assert list(parts.stream()) == []
+    assert sweep(client.transaction(), card, limit=1)
+
+
+@pytest.mark.parametrize('fence', [None, 'source_changed', 'account_deletion', 'target_deleted', 'abort'])
+def test_real_projection_fences_cover_part_and_claim_writes(store, monkeypatch, fence):
+    from google.cloud.firestore_v1.transaction import Transaction
+
+    from database import conversations_v3, conversations_v3_leases
+    from database.account_deletion_marker import account_deletion_document
+    from utils.conversations.v3 import Conflict
+
+    client, owner, _ = store
+    uid = owner.id
+    coll = conversations_v3.user_conversations(client, uid)
+    card, source = coll.document('real-projection-card'), coll.document('recording')
+    part = card.collection('transcript_parts').document('0')
+    started = datetime(2026, 11, 29, tzinfo=timezone.utc)
+    claim_spans = [
+        {'start': started + timedelta(seconds=10), 'end': started + timedelta(seconds=20)},
+        {'start': started + timedelta(seconds=40), 'end': started + timedelta(seconds=91)},
+    ]
+    original_claim = {'conversation_id': 'other-card', 'start': started, 'end': started + timedelta(seconds=5)}
+    source.set({'recording': True, 'status': 'completed', 'v3_pending': True, 'claims': [original_claim]})
+    recording = conversations_v3.recording_input(uid, source.get())
+    planned = {
+        'id': card.id,
+        'status': 'completed',
+        'v3_derived': True,
+        'created_at': started,
+        'started_at': started,
+        'finished_at': started + timedelta(seconds=91),
+        'data_protection_level': 'enhanced',
+        'transcript_segments': [turn(80)],
+        'v3_recording_ids': [source.id],
+        '_v3_claims': {source.id: claim_spans},
+    }
+    token = conversations_v3_leases.acquire(uid, 'builder', firestore_client=client)
+    assert token
+
+    original_set = Transaction.set
+    staged = []
+
+    def set_card_and_part(tx, ref, data, *args, **kwargs):
+        if ref.path != card.path:
+            return original_set(tx, ref, data, *args, **kwargs)
+        # Lab adapter for the proposed commit hook. No serving call site uses this.
+        tx.create(part, encode_fixture(uid, [turn(0)]))
+        staged.append(ref.id)
+        original_set(tx, ref, {**data, 'sealed_parts': 1, 'transcript_revision': 1}, *args, **kwargs)
+        if fence == 'abort':
+            raise RuntimeError('synthetic abort after staging')
+
+    monkeypatch.setattr(Transaction, 'set', set_card_and_part)
+    if fence == 'source_changed':
+        source.update({'deleted': True})
+    elif fence == 'account_deletion':
+        account_deletion_document(uid, firestore_client=client).set({'wipe_status': 'queued'})
+    elif fence == 'target_deleted':
+        # A fresh plan loses to a tombstone created before the transaction.
+        coll.parent.collection('deleted_conversations').document(card.id).set({'deleted': True})
+
+    def commit():
+        return conversations_v3.commit_projection(
+            uid, token, {source.id: recording}, {}, [planned], [], firestore_client=client
+        )
+
+    if fence is None:
+        assert commit() == set()
+        assert staged == [card.id]
+        assert part.get().exists and card.get().get('transcript_revision') == 1
+        assert source.get().get('claims') == [
+            original_claim,
+            *[{'conversation_id': card.id, **span} for span in claim_spans],
+        ]
+    elif fence == 'abort':
+        with pytest.raises(RuntimeError, match='abort after staging'):
+            commit()
+        assert staged == [card.id]
+        assert not part.get().exists and not card.get().exists
+        assert source.get().get('claims') == [original_claim]
+    else:
+        with pytest.raises(Conflict, match=fence):
+            commit()
+        assert staged == []
+        assert not part.get().exists
+        assert source.get().get('claims') == [original_claim]

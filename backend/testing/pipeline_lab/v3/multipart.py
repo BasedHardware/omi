@@ -1,12 +1,16 @@
 """Local Firestore proof for a bounded inline tail and sealed transcript parts.
 
-The caller supplies a single bounded batch of synthetic turns, the expected
-revision, and the recording claim for that batch. This deliberately sits in
-the lab: serving admission, ownership routing, and erasure use separate code.
+The caller supplies a bounded batch of synthetic turns, its expected revision,
+and the exact claims from the planner. The lab exercises storage and cleanup
+without changing any serving entry point.
 """
 
+from bisect import bisect_right
+from collections import defaultdict
 from copy import deepcopy
 from dataclasses import dataclass
+from hashlib import sha256
+import json
 
 from database import conversations
 from utils.conversations import speaker_grouping_storage
@@ -15,6 +19,8 @@ from utils.firestore_document_size import estimate_firestore_document_bytes
 MAX_DOCUMENT_BYTES = 1_048_576
 MAX_FIELD_BYTES = 1_048_487
 PART_BYTES = 384 * 1024
+MAX_SEALED_PARTS = 128
+MAX_TOUCHED_PARTS = 8
 
 
 class StaleTranscript(ValueError):
@@ -63,6 +69,43 @@ def _revision(snapshot, expected):
     return row
 
 
+def _append(uid, card, row, turns, bounds, part_bytes):
+    tail = _decode(uid, row)
+    ordered = sorted(tail + turns, key=lambda segment: segment['start'])
+    joined = _encode(uid, ordered)
+    part_ref = _part(card, len(bounds))
+    if estimate_firestore_document_bytes(joined, part_ref.path) <= part_bytes or not tail:
+        _check_size(part_ref, joined, part_bytes)
+        return {**joined, 'tail_start': ordered[0]['start']}, None
+    if len(bounds) >= MAX_SEALED_PARTS:
+        raise ValueError('too many sealed transcript parts')
+    if turns[0]['start'] < tail[-1]['start']:
+        raise ValueError('repartitioning an edited tail exceeds the prototype budget')
+    sealed = {key: row[key] for key in joined}
+    _check_size(part_ref, sealed, part_bytes)
+    new_tail = _encode(uid, turns)
+    _check_size(_part(card, len(bounds) + 1), new_tail, part_bytes)
+    return {
+        **new_tail,
+        'sealed_starts': [*bounds, tail[0]['start']],
+        'sealed_parts': len(bounds) + 1,
+        'tail_start': turns[0]['start'],
+    }, (part_ref, sealed)
+
+
+def _group_turns(row, turns, bounds):
+    if not bounds:
+        return {}, turns
+    # After rollover the inline tail is part len(bounds). Assign gaps to
+    # the preceding part, and starts shared with a boundary to the next.
+    splits = [*bounds[1:], row['tail_start']]
+    by_part = defaultdict(list)
+    for turn in turns:
+        by_part[bisect_right(splits, turn['start'])].append(turn)
+    tail = by_part.pop(len(bounds), [])
+    return by_part, tail
+
+
 def stage_speech(
     tx,
     card,
@@ -71,69 +114,78 @@ def stage_speech(
     uid,
     expected_revision,
     turns,
-    sealed_part=None,
+    recording_id,
+    claim_spans,
     part_bytes=PART_BYTES,
 ):
-    """Stage one append or a late insert within a known sealed part.
+    """Stage changed parts and the exact planner claim together in the lab.
 
-    Appends read the card and may seal its existing tail. A late insert reads
-    one additional document. Claim identity comes from the caller. Use a
-    transaction so a concurrent revision or existing claim rejects all writes.
+    A stale expected revision only succeeds when the same claim already
+    records its publication. That retry reads the receipt once and stages
+    no writes. The caller reuses the same claim ref for one logical change.
     """
     if not turns:
         return Operations(0, 0)
     if not 0 < part_bytes <= MAX_DOCUMENT_BYTES:
         raise ValueError('invalid part byte budget')
+    if not claim_spans or not recording_id:
+        raise ValueError('recording and planner claim spans are required')
+    if any(a['start'] > b['start'] for a, b in zip(turns, turns[1:])):
+        raise ValueError('turns must be in transcript order')
 
-    row = _revision(card.get(transaction=tx), expected_revision)
-    count = row.get('sealed_parts', 0)
-    patch = {'transcript_revision': expected_revision + 1}
-    part_ref, part_row = None, None
-    reads = 1
-    if sealed_part is None:
-        tail = _decode(uid, row)
-        if tail and turns[0]['start'] < tail[-1]['start']:
-            raise ValueError('append precedes the inline tail')
-        joined = _encode(uid, tail + turns)
-        next_part = _part(card, count)
-        if estimate_firestore_document_bytes(joined, next_part.path) > part_bytes and tail:
-            part_ref = next_part
-            part_row = {key: row[key] for key in joined}
-            patch.update(_encode(uid, turns), sealed_parts=count + 1)
-        else:
-            patch.update(joined)
-        following_part = _part(card, patch.get('sealed_parts', count))
-        _check_size(following_part, {key: patch[key] for key in joined}, part_bytes)
-    else:
-        if not 0 <= sealed_part < count:
-            raise ValueError('sealed part does not exist')
-        part_ref = _part(card, sealed_part)
+    snapshot = card.get(transaction=tx)
+    published_revision = expected_revision + 1
+    digest = sha256(json.dumps(turns, sort_keys=True).encode()).hexdigest()
+    receipt = {
+        'conversation_id': card.id,
+        'recording_id': recording_id,
+        'revision': published_revision,
+        'turns_digest': digest,
+        'spans': claim_spans,
+    }
+    try:
+        row = _revision(snapshot, expected_revision)
+    except StaleTranscript:
+        current = snapshot.to_dict()
+        if (
+            current
+            and not current.get('deleted')
+            and current.get('transcript_revision', 0) >= published_revision
+            and claim.get(transaction=tx).to_dict() == receipt
+        ):
+            return Operations(2, 0)
+        raise
+
+    bounds = row.get('sealed_starts', [])
+    grouped, tail = _group_turns(row, turns, bounds)
+    if len(grouped) > MAX_TOUCHED_PARTS:
+        raise ValueError('too many transcript parts in one publication')
+
+    replacements = []
+    for number, late_turns in grouped.items():
+        part_ref = _part(card, number)
         previous = part_ref.get(transaction=tx).to_dict()
-        reads += 1
         if previous is None:
             raise StaleTranscript('sealed transcript data missing')
-        segments = _decode(uid, previous)
-        if any(not segments[0]['start'] <= turn['start'] <= segments[-1]['start'] for turn in turns):
-            raise ValueError('late turns extend beyond the selected part')
-        part_row = _encode(uid, sorted(segments + turns, key=lambda segment: segment['start']))
-
-    _check_size(card, {**row, **patch})
-    if part_ref is not None:
+        combined = sorted(_decode(uid, previous) + late_turns, key=lambda segment: segment['start'])
+        part_row = _encode(uid, combined)
         _check_size(part_ref, part_row, part_bytes)
-        if sealed_part is None:
-            tx.create(part_ref, part_row)
-        else:
-            tx.set(part_ref, part_row)
+        replacements.append((part_ref, part_row))
+
+    patch = {'transcript_revision': published_revision}
+    new_part = None
+    if tail:
+        tail_patch, new_part = _append(uid, card, row, tail, bounds, part_bytes)
+        patch.update(tail_patch)
+    _check_size(card, {**row, **patch})
+
+    for part_ref, part_row in replacements:
+        tx.set(part_ref, part_row)
+    if new_part is not None:
+        tx.create(*new_part)
     tx.update(card, patch)
-    tx.create(
-        claim,
-        {
-            'conversation_id': card.id,
-            'start': turns[0]['start'],
-            'end': max(turn['end'] for turn in turns),
-        },
-    )
-    return Operations(reads, 2 + int(part_ref is not None))
+    tx.create(claim, receipt)
+    return Operations(1 + len(grouped), 2 + len(replacements) + int(new_part is not None))
 
 
 def read_part(tx, card, *, uid, expected_revision, number):
@@ -148,3 +200,25 @@ def read_part(tx, card, *, uid, expected_revision, number):
     if part is None:
         raise StaleTranscript('sealed transcript data missing')
     return _decode(uid, part), Operations(2, 0)
+
+
+def sweep_deleted_parts(tx, card, *, limit):
+    """Erase one bounded batch after the tombstone fences all publication.
+
+    Discovery uses the whole child collection, including unreferenced parts.
+    The obligation completes only in a transaction that finds it empty.
+    """
+    if not 0 < limit <= MAX_SEALED_PARTS:
+        raise ValueError('invalid sweep size')
+    row = card.get(transaction=tx).to_dict()
+    if row is None or not row.get('deleted'):
+        raise StaleTranscript('erasure fence is missing')
+    if row.get('parts_erased'):
+        return True
+    parts = list(card.collection('transcript_parts').limit(limit).stream(transaction=tx))
+    if parts:
+        for snapshot in parts:
+            tx.delete(snapshot.reference)
+        return False
+    tx.update(card, {'parts_erased': True})
+    return True
