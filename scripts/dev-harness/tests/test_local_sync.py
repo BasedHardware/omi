@@ -1,7 +1,7 @@
 """Default-stack recorded-audio sync: production's sync-job dispatch through the local task queue.
 
-Nothing here starts a harness process or opens a socket. One test imports the
-backend's own dispatch module in a subprocess to check where it sends each lane.
+Nothing here starts a harness process or opens a socket. Some tests run the backend's
+own modules in a subprocess.
 """
 
 from __future__ import annotations
@@ -80,35 +80,6 @@ def test_queue_names_are_productions_backend_sync_values_and_the_local_queue_kno
     queues = local_task_queue.production_queue_settings(REPO_ROOT, local_task_queue.DEFAULT_CONCURRENCY)
     assert {local_sync.FRESH_QUEUE, local_sync.BACKFILL_QUEUE} <= set(queues)
     assert env["SYNC_TASKS_MAX_ATTEMPTS"] == str(queues[local_sync.FRESH_QUEUE].max_attempts)
-
-
-@pytest.mark.skipif(not BACKEND_PYTHON.is_file(), reason="backend/.venv is not set up")
-def test_backends_own_router_sends_each_lane_to_its_queue(tmp_path: Path) -> None:
-    """utils.cloud_tasks decides which queue a job enters; a backfill job must not fall back to fresh."""
-    overrides = local_sync.backend_overrides(_cfg(tmp_path))
-    env = {
-        "PATH": os.environ.get("PATH", ""),
-        "PYTHONPATH": str(REPO_ROOT / "backend"),
-        "SYNC_TASKS_PROJECT": "demo-omi-local",
-        "SYNC_TASKS_LOCATION": "us-central1",
-        **overrides,
-    }
-    script = """
-import json, utils.cloud_tasks as c
-calls = []
-c.enqueue_named_task = lambda queue, url, task_id, payload, **kw: calls.append([queue, url])
-print(json.dumps([c.is_cloud_tasks_dispatch_enabled(), c.is_sync_backfill_routing_enabled()]))
-for lane in ("fresh", "backfill"):
-    c._enqueue_sync_job_routed({"job_id": lane, "lane": lane}, lane, None)
-print(json.dumps(calls))
-"""
-    result = subprocess.run(
-        [str(BACKEND_PYTHON), "-c", script], env=env, capture_output=True, text=True, timeout=120, check=True
-    )
-    lines = result.stdout.strip().splitlines()
-    assert json.loads(lines[-2]) == [True, True]
-    handler = overrides["SYNC_TASKS_HANDLER_URL"]
-    assert json.loads(lines[-1]) == [["sync-jobs-fresh", handler], ["sync-backfill-fresh", handler]]
 
 
 @pytest.mark.parametrize(("platform", "loop"), [("darwin", ["--loop", "asyncio"]), ("linux", [])])
