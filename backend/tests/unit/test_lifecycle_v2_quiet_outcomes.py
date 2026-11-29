@@ -311,3 +311,31 @@ def test_stop_quiet_check_reports_whether_it_retired(quiet_store, monkeypatch, g
     )
     assert retired is generation_matches
     assert (quiet_tests._job(quiet_store)['status'] == 'quiet_done') is generation_matches
+
+
+def test_repair_handoff_after_a_concurrent_deletion_is_not_counted(quiet_store, monkeypatch, outcomes):
+    # Two overlapping workers evaluate the same empty row. The first deletes it,
+    # which retires the latest generation; the second finds no row and takes
+    # the repair handoff. The generation fence passes, but the check is already
+    # quiet_done, so only the deletion counts.
+    _empty_row(quiet_store)
+    monkeypatch.setenv('LIFECYCLE_V2_MODE', 'serve')
+    monkeypatch.setenv('QUIET_EMPTY_EXIT_ENABLED', 'true')
+    quiet_tests.quiet.arm('synthetic', 'old', 120, firestore_client=quiet_store)
+    quiet_tests._advance(monkeypatch, 301)
+
+    def deleted_by_the_other_worker(*a, **k):
+        quiet_tests._job(quiet_store)['status'] = 'quiet_done'
+        return False
+
+    monkeypatch.setattr(quiet_tests.lifecycle, 'delete_empty_recording_conversation', deleted_by_the_other_worker)
+    assert quiet_tests.quiet.run(JOB_ID, 1, firestore_client=quiet_store) == 'deferred'
+    assert outcomes() == {}
+
+
+def test_stop_quiet_check_on_an_already_retired_check_reports_no_transition(quiet_store):
+    quiet_tests.quiet.arm('synthetic', 'old', 120, firestore_client=quiet_store)
+    generation = quiet_tests._job(quiet_store)['dispatch_generation']
+    assert checks.stop_quiet_check(JOB_ID, generation, firestore_client=quiet_store) is True
+    assert checks.stop_quiet_check(JOB_ID, generation, firestore_client=quiet_store) is False
+    assert quiet_tests._job(quiet_store)['status'] == 'quiet_done'
