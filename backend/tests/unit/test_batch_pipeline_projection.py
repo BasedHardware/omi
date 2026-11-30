@@ -1222,6 +1222,7 @@ def native_finish_completion(
     settle_allowance=None,
     admitted_binding=None,
     namespace='synthetic',
+    job=None,
 ):
     """Supply ready sibling fixtures; use the real completion transaction and ledger writer."""
     from contextlib import nullcontext
@@ -1266,7 +1267,7 @@ def native_finish_completion(
 
     store = _ledger_completion_store(db)
     store.store.namespace = namespace
-    session = Mock(job={}, ledger_ref=ledger)
+    session = Mock(job=job or {}, ledger_ref=ledger)
     session.prepare.side_effect = lambda tx, **_: setattr(session, 'ledger', ledger.get(transaction=tx).to_dict())
     monkeypatch.setattr(store, 'session', lambda *a, **k: session)
     monkeypatch.setattr(store, '_observe_transcription', Mock())

@@ -4,8 +4,10 @@ Only lifecycle calls commit_projection. Speech uses the existing conversation
 codec; cached outlines are encrypted. Nothing is cleared after a lost race.
 """
 
+import copy
 import hashlib
 import json
+import functools
 import logging
 import os
 import time
@@ -19,6 +21,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 from database import home_visibility_index
+from database import capture_end as capture_end_store
 from database.conversations_v3_projection_budget import (
     encoded_bytes as _encoded_bytes,
     log_largest_write,
@@ -33,9 +36,11 @@ from database.transcript_pointer import (
     run_preloaded_transaction_with_contention_retry,
 )
 from database import conversations, conversations_v3_leases as leases
+from database.conversations_v3_row_codec import CHECKED_ENCODING, encode_row, guard_staged, report_written
 from database import conversations_v3_commit_cost as commit_cost
 from database import conversations_v3_collisions as collisions
 from database.conversations_v3_finish_predecessors import attach as attach_finish_predecessors
+from database.conversations_v3_home_owners import attach as attach_home_owners
 from database.conversations_v3_undo_removals import removal_ref
 from database import conversations_v3_write_equality as write_equality
 from database.recurring_voice_privacy import filter_processing_write
@@ -54,19 +59,23 @@ from config.record_wal_duplicate import (
     SETTLED_FIELD,
     has_retained_custody,
 )
+from config.refactor_modes import pipeline_ledger_enabled
 from config.conversations_v3 import (
     bounded_pending_enabled,
     boundary_seconds,
+    capture_continuity_enabled,
     commit_lease_renewal_enabled,
     multipart_transcript_write_enabled,
     size_quarantine_filters,
     skip_unchanged_writes_enabled,
     stretch_cohesion_enabled,
 )
+from utils.batch_pipeline import empty_transcription
+from utils.sync import capture_end
+from utils.conversations.v3.outline import SUCCESSOR_HOLD
 from utils.conversations import terminal_settled
 from utils.conversations.v3 import Conflict, UnlockedPage, metrics, policy, preview_wakes, request_log_trace_id
 from utils.observability.fallback import record_fallback
-from utils.open_loops.extraction import OPEN_LOOP_EXTRACTIONS_COMPRESSED_FIELD, OPEN_LOOP_EXTRACTIONS_FIELD
 
 logger = logging.getLogger(__name__)
 
@@ -1073,8 +1082,9 @@ def load(
             continue
         if policy.builder_eligible({**unreadable[rid], '_v3_unreadable': False}):
             raise Conflict('recording_decode_unavailable')
-    _mark_successor_pending(coll, recordings)
+    _mark_successor_pending(coll, recordings, uid=uid, firestore_client=client)
     attach_finish_predecessors(coll, recordings, existing)
+    attach_home_owners(client, coll, existing)
     if unlocked_page is not None:
         unlocked_page.remaining = frozenset(
             set(state.get('unlocked_ids') or ()) - existing.keys() - set(ordered_unlocked)
@@ -1084,11 +1094,17 @@ def load(
     return {**recordings, **unreadable}, existing, cache
 
 
-def _mark_successor_pending(coll, recordings):
-    """Keep the latest stretch open while the recording after a rotation is captured or transcribed.
+def _mark_successor_pending(coll, recordings, *, uid=None, firestore_client=None):
+    """Keep the open stretch open while a recording after one of its sources is captured or transcribed.
 
-    Batch recordings get no transcript until they seal. Only a recording that listen rotation
-    sealed carries the cap stamp; every other stretch keeps the plain five-minute rule.
+    Batch recordings get no transcript until they seal. Two seals cut speech that can go on in the next recording:
+    listen rotation (the latest recording carries the cap stamp; main's lookup and hold, unchanged) and, under capture
+    continuity, a seal that cut live speech, such as a socket reconnect (``_live_cut``). Each such live seal gets its
+    own lookup anchored at its last line, most recent first: only batch captures from its device that open within
+    policy.LIVE_SEAL_GAP of that line count, read in pages so other rows cannot hide them, and all the lookups of a
+    pass read at most SUCCESSOR_READS documents; a successor the user ended fences off later captures
+    (``_hold_on_first``). A held source carries outline.SUCCESSOR_HOLD: the last stretch holding it stays open
+    whichever device spoke last. Waits: policy.successor_hold_until.
     """
     # Only decoded speech counts: a terminal row loaded undecoded may still hold an offloaded transcript pointer.
     spoken = [
@@ -1102,34 +1118,164 @@ def _mark_successor_pending(coll, recordings):
     if not spoken:
         return
     latest = max(spoken, key=speech_end)
-    cap = latest.get(policy.ROTATION_CAP_FIELD)
-    if latest.get('_v3_page_continues') or type(cap) not in (int, float) or not 0 < cap <= 3600:
+    if latest.get('_v3_page_continues'):
         return
-    silence_gap = timedelta(seconds=boundary_seconds(cohesion=stretch_cohesion_enabled())[0])
-    end, now = speech_end(latest), datetime.now(timezone.utc)
-    query = (
-        coll.where(filter=FieldFilter('started_at', '>', latest['started_at']))
-        .order_by('started_at')
-        .select(SUCCESSOR_FIELDS)
-    )
-    for doc in query.limit(8).stream():
+    now = datetime.now(timezone.utc)
+    cap = latest.get(policy.ROTATION_CAP_FIELD)
+    if type(cap) in (int, float) and 0 < cap <= 3600:
+        silence_gap = timedelta(seconds=boundary_seconds(cohesion=stretch_cohesion_enabled())[0])
+        end = speech_end(latest)
+        query = (
+            coll.where(filter=FieldFilter('started_at', '>', latest['started_at']))
+            .order_by('started_at')
+            .select(SUCCESSOR_FIELDS)
+        )
+        for doc in query.limit(8).stream():
+            raw = doc.to_dict() or {}
+            start = raw.get('started_at')
+            if not start or start - end >= silence_gap:
+                break
+            if (
+                doc.id != latest['id']
+                and raw.get('recording') is True
+                and not raw.get('deleted')
+                and not (bounded_pending_enabled() and raw.get('discarded'))
+                and not raw.get('sync_merged_into')
+                and raw.get('data_protection_level') != 'private'
+                and policy.awaiting_transcript(raw, now, cap)
+            ):
+                latest['_v3_page_continues'] = True
+                return
+    if not capture_continuity_enabled():
+        return
+    memo = {}
+
+    def landed(cid, raw):
+        if cid not in memo:
+            memo[cid] = _capture_landed(uid, cid, raw, firestore_client)
+        return memo[cid]
+
+    cuts = [(cut, row) for row in spoken if (cut := _live_cut(row, now)) is not None]
+    reads = 0
+    for cut, source in sorted(cuts, key=lambda item: item[0], reverse=True):
+        if source.get(SUCCESSOR_HOLD):
+            continue
+        window = (
+            coll.where(filter=FieldFilter('started_at', '>', cut - policy.CAPTURE_SKEW))
+            .where(filter=FieldFilter('started_at', '<', cut + policy.LIVE_SEAL_GAP))
+            .order_by('started_at')
+            .select(SUCCESSOR_FIELDS)
+        )
+        cursor = None
+        while reads < SUCCESSOR_READS:
+            limit = min(SUCCESSOR_PAGE, SUCCESSOR_READS - reads)
+            page = list((window if cursor is None else window.start_after(cursor)).limit(limit).stream())
+            reads += max(1, len(page))  # an empty query still costs a read
+            if _hold_on_first(source, page, source['client_device_id'], now, landed):
+                break
+            if len(page) < limit:
+                break
+            cursor = page[-1]
+
+
+def _hold_on_first(source, docs, device, now, landed):
+    """Hold ``source`` on its first successor in ``docs`` that still awaits; True once decided.
+
+    Successors are ``device``'s live batch captures. One the user ended (a stored Finish) decides too, held or not,
+    even once discarded: no later capture continues the speech it ended. Any other discarded one never holds."""
+    for doc in docs:
         raw = doc.to_dict() or {}
-        start = raw.get('started_at')
-        if not start or start - end >= silence_gap:
-            return
         if (
-            doc.id != latest['id']
-            and raw.get('recording') is True
-            and not raw.get('deleted')
-            and not (bounded_pending_enabled() and raw.get('discarded'))
-            and not raw.get('sync_merged_into')
-            and raw.get('data_protection_level') != 'private'
-            and policy.awaiting_transcript(raw, now, cap)
+            doc.id == source['id']
+            or raw.get('recording') is not True
+            or not raw.get('started_at')
+            or raw.get('deleted')
+            or raw.get('sync_merged_into')
+            or raw.get('data_protection_level') == 'private'
+            or raw.get('client_device_id') != device
+            or raw.get('record_lane_owner') != LIVE_BATCH_OWNER
         ):
-            latest['_v3_page_continues'] = True
-            return
+            continue
+        if raw.get('discarded'):
+            if policy.explicitly_ended(raw):
+                return True
+            continue
+        until = policy.successor_hold_until(raw, now, policy.TRANSCRIPT_WAIT, functools.partial(landed, doc.id, raw))
+        if until is not None:
+            source[SUCCESSOR_HOLD] = until
+            return True
+        if policy.explicitly_ended(raw):
+            return True
+    return False
 
 
+def _live_cut(row, now):
+    """Where the last line of a recording ends, when its server seal cut that speech live; else None.
+
+    Listen seals for quiet no sooner than CONTINUE_GAP_SECONDS after the last speech, so a seal (the server close
+    stamp, never finished_at: that is the last archived audio frame) within policy.LIVE_SEAL_GAP of the last
+    line, either side within policy.CAPTURE_SKEW, came while the speech went on. An ended capture was meant to
+    end; a seal older than both waits can hold nothing any more.
+    """
+    closed = policy.capture_closed_at(row)
+    device = row.get('client_device_id')
+    if (
+        closed is None
+        or row.get('status') == 'in_progress'
+        or row.get('v3_manual_end')
+        or row.get('v3_manual_end_requested')
+        or not isinstance(device, str)
+        or not device
+        or now - closed >= 2 * policy.TRANSCRIPT_WAIT + policy.LIVE_SEAL_GAP
+    ):
+        return None
+    ends = []
+    for segment in row.get('transcript_segments') or []:
+        try:
+            if str(segment.get('text') or '').strip():
+                ends.append(row['started_at'] + timedelta(seconds=float(segment.get('end') or 0)))
+        except (TypeError, ValueError):
+            continue
+    last = max(ends, default=None)
+    return last if last is not None and -policy.CAPTURE_SKEW <= closed - last < policy.LIVE_SEAL_GAP else None
+
+
+def _capture_landed(uid, cid, row, firestore_client):
+    """A closed batch capture can carry no more speech: proven silent, or every unit of its latest seal projected.
+
+    Projection stamps the second durably, with the sibling completion (capture_end.units_landed). A seal completed
+    before that stamp existed can still show it through the capture ledger's best-effort transcribed transition
+    (capture_end.seal_proof: one read with a short timeout, once per successor per load). A first projected unit
+    proves nothing, nor does a unit held for recovery: it may still owe speech.
+    """
+    if empty_transcription.terminal(row) or capture_end.units_landed(row):
+        return True
+    if (
+        row.get(capture_end.UNITS_LANDED_FIELD)  # the stamp of an older seal: this one's units are still owed
+        or row.get('record_lane_owner') != LIVE_BATCH_OWNER
+        or not row.get('record_projection_revision')
+        or uid is None
+        or not pipeline_ledger_enabled()
+    ):
+        return False
+    try:
+        ledger = capture_end_store.load_ledger(uid, cid, firestore_client=firestore_client, timeout=LEDGER_TIMEOUT)
+    except Exception as error:
+        metrics.safe_metric(
+            lambda: logger.warning('event=v3_successor_hold outcome=ledger_read_error type=%s', type(error).__name__)
+        )
+        return False
+    return ledger is not None and capture_end.seal_proof({**row, 'id': cid}, ledger) == 'proven'
+
+
+# The reconnect lookups of one pass: pages of SUCCESSOR_PAGE, at most SUCCESSOR_READS documents in all. Each window
+# spans about two minutes around a cut, so in practice one page of one or two documents.
+SUCCESSOR_PAGE = 16
+SUCCESSOR_READS = 64
+# The optional ledger read is on the builder's path: never let it stall the pass.
+LEDGER_TIMEOUT = 3.0
+# The lane a live socket's capture records in; a reconnect's successor is one (utils/conversations/lifecycle.py).
+LIVE_BATCH_OWNER = 'batch_live_v1'
 SUCCESSOR_FIELDS = [
     'started_at',
     'created_at',
@@ -1140,6 +1286,30 @@ SUCCESSOR_FIELDS = [
     'discarded',
     'sync_merged_into',
     'data_protection_level',
+    'client_device_id',
+    'record_lane_owner',
+    'record_projection_revision',
+    'record_upload_failed',
+    'finalization_status',
+    'record_sealed_at',
+    'record_admitted_at',
+    'home_transcription_pending_at',
+    'v3_manual_end',
+    'v3_manual_end_requested',
+    policy.FINISH_STAMP_FIELD,
+    capture_end.UNITS_LANDED_FIELD,
+    # empty_transcription.terminal and capture_end.seal_proof
+    'record_transcription_empty',
+    'episode_transcription_pending_at',
+    'record_upload_sessions',
+    'record_audio_partial',
+    'record_audio_closed',
+    'server_batch_audio_closed',
+    'server_batch_audio_start',
+    'server_batch_audio_end',
+    'summary_output_present',
+    'summary_completed_at',
+    capture_end.HOLD_FIELD,
 ]
 
 
@@ -1385,28 +1555,10 @@ def commit_projection(
         if _DEFERRED_PARTS in (existing.get(row['id']) or {}):
             # A metadata-only candidate must never publish an empty tail.
             raise Conflict('recording_decode_unavailable')
-        clean = {k: v for k, v in row.items() if not k.startswith('_v3_') and k != 'updated_at'}
-        # A prior row carries its stored open-loop extractions as the protected blob (the read
-        # path never decodes them); the codec accepts only the decoded object.
-        blob = clean.pop(OPEN_LOOP_EXTRACTIONS_FIELD, None)
-        marker = clean.pop(OPEN_LOOP_EXTRACTIONS_COMPRESSED_FIELD, None)
-        level = clean.get('data_protection_level') or 'standard'
-        encoded = conversations._prepare_conversation_for_write(  # pyright: ignore[reportPrivateUsage] -- reuse the authoritative encryption codec
-            clean, uid, level, allow_offload=True
-        )
-        if blob:
-            prior_level = (existing.get(row['id']) or {}).get('data_protection_level') or 'standard'
-            if marker and prior_level == level:
-                encoded[OPEN_LOOP_EXTRACTIONS_FIELD] = blob
-                encoded[OPEN_LOOP_EXTRACTIONS_COMPRESSED_FIELD] = marker
-            else:
-                retained = conversations.decode_open_loop_extractions(uid, blob, bool(marker))
-                encoded.update(
-                    conversations._prepare_conversation_for_write(  # pyright: ignore[reportPrivateUsage]
-                        {OPEN_LOOP_EXTRACTIONS_FIELD: retained}, uid, level
-                    )
-                )
         prior = existing.get(row['id']) or {}
+        # Reuse the precise payload validated by the planner on the inline path.
+        checked = row.get(CHECKED_ENCODING)
+        encoded = copy.deepcopy(checked) if checked is not None else encode_row(uid, row, prior)
         if multipart_writes and not row.get('deleted'):
             try:
                 candidate = transcript_multipart.prepare_write(uid, row, prior, encoded)
@@ -1418,7 +1570,7 @@ def commit_projection(
             # Rollback leaves existing multipart speech readable and pending.
             # A legacy inline rewrite cannot replace the committed manifest.
             raise Conflict('v3_multipart_writer_disabled')
-        return home_visibility_index.stamp(encoded)
+        return encoded
 
     encrypted_cache = encrypt(json.dumps(cache, default=str), uid)
     batch_reads = os.getenv('CONVERSATIONS_V3_BATCH_COMMIT_READS', 'on').strip().lower() != 'off'
@@ -1584,6 +1736,8 @@ def commit_projection(
             ):
                 skipped_ids.add(cid)
                 continue
+            # Every staged row, after its stamps and lineage, within Firestore's hard limits before it is sent.
+            guard_staged(row, f'users/{uid}/conversations/{cid}')
             tx.set(coll.document(cid), row)
             written.add(cid)
         for cid, survivor in absorbed.items():
@@ -1650,6 +1804,7 @@ def commit_projection(
                     or datetime.now(timezone.utc),
                 }
                 staged['recordings'][rid] = (observed[rid], update)
+                guard_staged({**observed[rid], **update}, f'users/{uid}/conversations/{rid}')
                 update_if_changed(coll.document(rid), observed[rid], update)
                 continue
             claims = [c for c in recording.get('claims') or [] if c['conversation_id'] not in replaced]
@@ -1696,6 +1851,7 @@ def commit_projection(
                 # claims: it never arms or cancels an audio purge, so undo can restore every row it touched.
                 update = {'claims': claims}
             staged['recordings'][rid] = (observed.get(rid) or {}, update)
+            guard_staged({**observed[rid], **update}, f'users/{uid}/conversations/{rid}')
             update_if_changed(coll.document(rid), observed[rid], update)
         lease_update = {
             **({'v3_blocked_count': 0, 'v3_backoff_until': None, 'v3_blocked_reason': None} if final else {}),
@@ -1800,6 +1956,7 @@ def commit_projection(
             else:
                 result = execute()
             observed, batch_moved, committed_prepared, skipped_ids, written, skipped, deleting = result
+            report_written(batch_rows, written)
         except Conflict:
             raise
         except Exception as error:

@@ -116,7 +116,7 @@ def test_long_transcript_keeps_one_card_with_bounded_reads_and_writes(store, mea
         for segment in turns
     ]
     baseline = planner._capped(lines, size_cap=True)  # pyright: ignore[reportPrivateUsage]
-    assert list(map(len, baseline)) == [1, 1, 1, 1]
+    assert list(map(len, baseline)) == [2, 2]
     whole = encode_fixture(user.id, turns)
     assert estimate_firestore_document_bytes(whole, card.path) > 1_048_576
 

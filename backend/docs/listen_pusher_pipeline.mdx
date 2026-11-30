@@ -98,7 +98,18 @@ capture origin `external_data.recording_origin_id`, a new `recording_session_id`
 name one), the stream gap between them, up to 10 minutes, is missing audio, not silence, for v3 grouping.
 A manual-end cut waits, at most 5 minutes after the cut, while its own recording or a preceding batch
 recording sealed by the Finish that joins the finished speech has no transcript yet. A held cut stays a
-boundary: its window stays open and unlocked, and later speech waits. Set it to `off` on the v3 builder
+boundary: its window stays open and unlocked, and later speech waits. A recording whose server seal
+(`record_sealed_at`, else `home_transcription_pending_at`) came within 90 s of its last line cut live speech,
+such as a reconnect; a quiet seal comes at least 120 s after the last speech. The last stretch holding such a
+recording stays open while the next batch recording from the same `client_device_id`, opened within 90 s of
+that line, is still capturing (at most 15 minutes after it opened) or closed inside that window and not yet
+fully transcribed (at most 15 minutes after its first close, 5 after the Finish request `v3_finish_requested.at`).
+Fully transcribed means proven silent, or `record_units_landed_seal_at` equal to the latest `record_sealed_at`: batch
+projection writes that seal with the sibling completion, once every unit landed. A seal completed before that proof
+existed can still show its ledger `transcribed` transition. A Finish on that recording fences later captures off,
+even once it is discarded. Rotation keeps its own wait under either setting: a processing successor holds until
+15 minutes after `finished_at`.
+Set it to `off` on the v3 builder
 to restore the previous cut and silence rules; rows already written keep their boundaries.
 
 `CONVERSATIONS_V3_FINISH_NO_POINTER` defaults to `on`. When the existing in-progress
@@ -132,6 +143,19 @@ summary once, measured from the conversation's end: the End a person pressed (`m
 speech (`auto`, so the silence that closed it is included). Rewrites and backfilled rows are not observed.
 It leaves backend-sync with the other builder metrics; `finish_to_visible` above covers only a Finish that
 named a live window, this one covers every way a conversation ends.
+
+`omi_batch_pipeline_capture_to_text_seconds{rollout=all|some|none}` observes each batch unit part whose
+transcript was just committed into a conversation, measured from the end of its captured audio, so it spans
+the phone's upload, admission, transcription and the write. Silence, replays, holds and quarantines are not
+observed. `rollout` is how many of the recording-reliability rollouts
+(`config/reliability_experiments.py`) the owner is admitted to; the flag store buckets each rule separately,
+so a partial percentage reads mostly `some`, and an allow-list stage or a full rollout reads `all` against `none`.
+
+`omi_batch_pipeline_admitted_to_text_seconds{arrival=on_time|late|backlog, rollout}` is the server's share of
+that wait for the same units: admission of the upload (`enqueued_at` on the job row) to the commit. `arrival` is
+the age of the audio at admission: `on_time` within the 10-minute fresh bar, `late` up to 6 hours, `backlog`
+older. Read `late` and `backlog` to see how fast audio that a phone or pendant held and then sent together
+becomes text; capture-to-text cannot show it, because for such audio it is almost all time on the device.
 
 `CONVERSATIONS_V3_FAST_FINISH` defaults to `cohort` (the `v3-fast-finish` rollout cohort, empty
 until a member is added). For a member, or for every v3 owner with `on`, a manually

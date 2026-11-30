@@ -15,6 +15,7 @@ import math
 import re
 import subprocess
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -24,7 +25,20 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 METRIC = re.compile(r'\bomi_[a-z0-9_]+\b')
+# One Prometheus staleness window: a sample older than this cannot testify that a
+# target is up now.
+SCRAPE_STALE_SECONDS = 300
 SHA = re.compile(r'[0-9a-f]{7,40}')
+# OCI-built images are the norm for GKE roles; a Docker-only Accept list makes
+# every one of them read as HTTP 404 MANIFEST_UNKNOWN (`transport_failed`).
+IMAGE_ACCEPT = ', '.join(
+    (
+        'application/vnd.docker.distribution.manifest.v2+json',
+        'application/vnd.docker.distribution.manifest.list.v2+json',
+        'application/vnd.oci.image.manifest.v1+json',
+        'application/vnd.oci.image.index.v1+json',
+    )
+)
 RAMP_NAMES = frozenset(
     {
         'batch-pipeline',
@@ -105,12 +119,18 @@ def image_family(image: str | None) -> str | None:
     return image
 
 
-def serving_revision(service: dict) -> str | None:
-    # Vendored algorithm from omi-workspace infra/rollout/bin/serving_revision.py.
+def serving_arms(service: dict) -> list[dict]:
+    """Every arm that serves traffic, not only a single 100% revision.
+
+    R-20261129-01 lets a deployer hold a split between two revisions (90/10 today),
+    and a routing flag applies to both, so every arm has to be proved. A traffic
+    entry with no revision name, or no traffic at all, is unreadable: the caller
+    refuses rather than proving a subset.
+    """
     traffic = [t for t in service.get('status', {}).get('traffic', []) if t.get('percent')]
-    if len(traffic) == 1 and traffic[0].get('percent') == 100:
-        return traffic[0].get('revisionName')
-    return None
+    if not traffic or any(not t.get('revisionName') for t in traffic):
+        return []
+    return [{'revision': t['revisionName'], 'percent': t['percent']} for t in traffic]
 
 
 class MixedWrite(ValueError):
@@ -197,6 +217,10 @@ class Prover:
     def command(self, argv: list[str], *, empty_ok: bool = False) -> str:
         try:
             result = self.runner(argv, timeout=self.timeout())
+        except subprocess.TimeoutExpired:
+            # A slow read is not a failing read: naming it `command_failed` made a
+            # cold pickaxe look like a broken Git repository.
+            raise Unread(argv[0], 'timeout') from None
         except (OSError, subprocess.SubprocessError):
             raise Unread(argv[0], 'command_failed') from None
         if result.returncode and not (empty_ok and result.returncode == 1):
@@ -207,9 +231,14 @@ class Prover:
         return self.command(['git', '-C', str(self.repo), *args], empty_ok=empty_ok)
 
     def ancestor(self, older: str, newer: str) -> bool:
-        result = self.runner(
-            ['git', '-C', str(self.repo), 'merge-base', '--is-ancestor', older, newer], timeout=self.timeout()
-        )
+        try:
+            result = self.runner(
+                ['git', '-C', str(self.repo), 'merge-base', '--is-ancestor', older, newer], timeout=self.timeout()
+            )
+        except subprocess.TimeoutExpired:
+            raise Unread('git', 'timeout') from None
+        except (OSError, subprocess.SubprocessError):
+            raise Unread('git', 'ancestry_failed') from None
         if result.returncode not in (0, 1):
             raise Unread('git', 'ancestry_failed')
         return result.returncode == 0
@@ -229,17 +258,17 @@ class Prover:
 
     def request(self, url: str, *, registry: bool = False) -> dict:
         auth = 'Bearer ' + self.token()
+        accept = 'application/json'
         if registry:
             auth = 'Basic ' + base64.b64encode(('oauth2accesstoken:' + self.token()).encode()).decode()
-        request = urllib.request.Request(
-            url,
-            headers={
-                'Authorization': auth,
-                'Accept': 'application/vnd.docker.distribution.manifest.v2+json',
-            },
-        )
+            accept = IMAGE_ACCEPT
+        request = urllib.request.Request(url, headers={'Authorization': auth, 'Accept': accept})
         try:
             return self.fetch(request, timeout=self.timeout())
+        except urllib.error.HTTPError as error:
+            # A registry refusal (wrong path, missing manifest, no pull right) is
+            # evidence the read did not answer, not a network fault; keep the code.
+            raise Unread('image' if registry else 'prometheus', f'http_{error.code}') from None
         except (OSError, ValueError, http.client.HTTPException):
             raise Unread('image' if registry else 'prometheus', 'transport_failed') from None
 
@@ -265,7 +294,9 @@ class Prover:
         if not (host == 'gcr.io' or host.endswith('.gcr.io') or host.endswith('-docker.pkg.dev')):
             return None
         manifest = self.request(f'https://{host}/v2/{repository}/manifests/{digest}', registry=True)
-        if 'manifests' in manifest:
+        index = manifest if 'manifests' in manifest else None
+        selected = None
+        if index is not None:
             candidates = [
                 m
                 for m in manifest['manifests']
@@ -273,9 +304,8 @@ class Prover:
             ]
             if len(candidates) != 1:
                 return None
-            manifest = self.request(
-                f"https://{host}/v2/{repository}/manifests/{candidates[0]['digest']}", registry=True
-            )
+            selected = candidates[0]['digest']
+            manifest = self.request(f'https://{host}/v2/{repository}/manifests/{selected}', registry=True)
         config_digest = manifest.get('config', {}).get('digest')
         if not config_digest:
             return None
@@ -291,8 +321,47 @@ class Prover:
                     if line.split()[1] == tree
                 ]
                 sha = witnesses[-1] if witnesses else None
+        if sha is None:
+            sha = self.attested_commit(index, selected, host, repository)
         self.image_commits[image] = sha
         return sha
+
+    def attested_commit(self, index: dict | None, selected: str | None, host: str, repository: str) -> str | None:
+        """Source revision from the image's own build provenance.
+
+        Promoted GKE images are re-tagged digests with no `omi.release.*` labels,
+        so labels cannot bind them. Buildx attaches an in-toto SLSA statement to
+        the index that names the commit it built. A multi-arch index carries one
+        attestation per platform, each annotated with the manifest digest it
+        describes, so the statement must be the one for the selected manifest:
+        a sibling platform's provenance is not evidence about this image, and an
+        unattributed or mismatched statement stays unbound.
+        """
+        if not selected:
+            return None
+        for entry in (index or {}).get('manifests', []):
+            annotations = entry.get('annotations') or {}
+            if annotations.get('vnd.docker.reference.type') != 'attestation-manifest':
+                continue
+            if annotations.get('vnd.docker.reference.digest') != selected:
+                continue
+            attestation = self.request(f'https://{host}/v2/{repository}/manifests/{entry["digest"]}', registry=True)
+            for layer in attestation.get('layers', []):
+                if layer.get('mediaType') != 'application/vnd.in-toto+json':
+                    continue
+                statement = self.request(f'https://{host}/v2/{repository}/blobs/{layer["digest"]}', registry=True)
+                subjects = [(subject.get('digest') or {}).get('sha256') for subject in statement.get('subject') or ()]
+                if selected.split(':', 1)[-1] not in subjects:
+                    continue
+                vcs = (statement.get('predicate') or {}).get('runDetails', {}).get('metadata', {}).get(
+                    'buildkit_metadata', {}
+                ).get('vcs') or {}
+                revision = vcs.get('revision')
+                if isinstance(revision, str) and re.fullmatch(r'[0-9a-f]{40}', revision):
+                    sha = self.commit(revision)
+                    if sha:
+                        return sha
+        return None
 
     @staticmethod
     def cloud_run_format(containers: str) -> str:
@@ -311,21 +380,28 @@ class Prover:
             service = self.json_command(
                 gcloud + ['services', 'describe', name, *options, '--format=json(status.traffic)']
             )
-            revision = serving_revision(service)
-            if not revision:
+            arms = serving_arms(service)
+            if not arms:
                 return [(None, 'unknown')]
-            doc = self.json_command(
-                gcloud + ['revisions', 'describe', revision, *options, self.cloud_run_format('spec.containers')]
-            )
-            container = doc['spec']['containers'][0]
-            env_sha = next(
-                (e.get('value') for e in container.get('env', []) if e.get('name') == 'OMI_BACKEND_RELEASE_SHA'), None
-            )
-            image = container['image']
-            if env_sha:
-                return [(self.commit(env_sha), image)]
-            sha = self.image_commit(image)
-            return [(sha or self.commit(doc.get('metadata', {}).get('labels', {}).get('commit-sha')), image)]
+            commits = []
+            for arm in arms:
+                doc = self.json_command(
+                    gcloud
+                    + ['revisions', 'describe', arm['revision'], *options, self.cloud_run_format('spec.containers')]
+                )
+                container = doc['spec']['containers'][0]
+                env_sha = next(
+                    (e.get('value') for e in container.get('env', []) if e.get('name') == 'OMI_BACKEND_RELEASE_SHA'),
+                    None,
+                )
+                image = container['image']
+                sha = self.commit(env_sha) if env_sha else None
+                if sha is None:
+                    sha = self.image_commit(image)
+                if sha is None:
+                    sha = self.commit(doc.get('metadata', {}).get('labels', {}).get('commit-sha'))
+                commits.append((sha, image))
+            return commits
         if platform == 'cloud-run-job':
             doc = self.json_command(
                 gcloud
@@ -367,17 +443,31 @@ class Prover:
         commits = []
         for pod in pods:
             containers = pod['spec']['containers']
-            images = [
-                c['image']
+            selected = [
+                c
                 for c in containers
                 if c.get('name') == name
                 or c['image'].split('@')[0].rsplit('/', 1)[-1].split(':')[0]
                 in {runtime['current_image'], runtime.get('image'), name}
             ]
-            if not images:
+            if not selected:
                 commits.append((None, 'unknown'))
-            for image in images:
-                commits.append((self.image_commit(image), image))
+            # Cloud Run revisions carry OMI_BACKEND_RELEASE_SHA; GKE pods are
+            # admitted the same way. Prefer it over image labels so an unlabeled
+            # promotion digest does not read as unbound when the pod names its
+            # own release.
+            env_sha = next(
+                (
+                    e.get('value')
+                    for c in selected
+                    for e in c.get('env', []) or []
+                    if e.get('name') == 'OMI_BACKEND_RELEASE_SHA'
+                ),
+                None,
+            )
+            bound = self.commit(env_sha) if env_sha else None
+            for container in selected:
+                commits.append((bound or self.image_commit(container['image']), container['image']))
         return commits
 
     def metric(self, query: str) -> list[list[float]]:
@@ -393,6 +483,37 @@ class Prover:
         if any(not math.isfinite(v) for series in values for v in series):
             raise Unread('prometheus', 'invalid_sample')
         return values
+
+    def metric_latest(self, query: str) -> list[tuple[float, float]]:
+        """Latest (value, age_seconds) per series.
+
+        The write-boundary gate asks whether a target is up now; a single zero
+        sample inside the window is revision churn under R-20261129-01, and the
+        coverage alerts already own sustained outages with a 30m `for`. Returning
+        every sample would make the gate unpassable while a deployer holds 90/10.
+        A target that disappears keeps its last value for a staleness window, so
+        the sample's age is part of the answer: anything older than
+        SCRAPE_STALE_SECONDS refuses even when that stale value is 1.
+        """
+        end = time.time()
+        params = urllib.parse.urlencode({'query': query, 'start': end - 1800, 'end': end, 'step': 60})
+        data = self.request(
+            f'https://monitoring.googleapis.com/v1/projects/{self.project}/location/global/'
+            f'prometheus/api/v1/query_range?{params}'
+        )
+        if data.get('status') != 'success' or data.get('data', {}).get('resultType') != 'matrix':
+            raise Unread('prometheus', 'invalid_matrix')
+        latest = []
+        for series in data['data']['result']:
+            points = series.get('values') or []
+            if not points:
+                latest.append((float('nan'), float('inf')))
+                continue
+            value, stamp = float(points[-1][1]), float(points[-1][0])
+            if not math.isfinite(value):
+                raise Unread('prometheus', 'invalid_sample')
+            latest.append((value, end - stamp))
+        return latest
 
     def check(self, key: str) -> tuple[bool, str, dict]:
         if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_-]*', key):
@@ -493,21 +614,50 @@ class Prover:
                 print(f"RAMP_PREFLIGHT NOTE scrape_not_applicable runtime={runtime['name']}")
                 continue
             candidates = [
-                job['name']
-                for job in jobs
-                if (runtime['platform'] == 'cloud-run' and job.get('source') == 'prometheus.googleapis.com/omi_')
-                or (runtime['platform'] == 'gke' and job['name'] == runtime['name'] + '-metrics')
+                entry
+                for entry in jobs
+                if (runtime['platform'] == 'cloud-run' and entry.get('source') == 'prometheus.googleapis.com/omi_')
+                or (runtime['platform'] == 'gke' and entry['name'] == runtime['name'] + '-metrics')
             ]
             if len(candidates) != 1:
                 return False, 'scrape_unknown', {'runtime': runtime['name']}
-            job = candidates[0]
-            if job in checked:
+            entry = candidates[0]
+            if entry['name'] in checked:
                 continue
-            checked.add(job)
-            samples = self.metric('min(up{job=' + json.dumps(job) + '})')
-            flat = [v for series in samples for v in series]
-            if not flat or any(not points for points in samples) or any(v != 1 for v in flat):
-                return False, 'scrape_dead', {'key': key, 'job': job, 'up': min(flat) if flat else 'absent'}
+            checked.add(entry['name'])
+            # Routing scope only: an entry whose metrics are not this ramp's
+            # evidence (declared, reviewed) cannot refuse the step. Absence of a
+            # declaration keeps the entry in scope.
+            if entry.get('ramp_coverage') == 'outside':
+                print(
+                    f"RAMP_PREFLIGHT NOTE scrape_out_of_scope job={entry['name']} runtime={runtime['name']}"
+                    f" reason={entry.get('ramp_coverage_reason', '-')}"
+                )
+                continue
+            # An entry may pin the live matcher when the scrape label differs from
+            # its display name (parakeet already does); the name alone can query a
+            # job that never exists and read every healthy scrape as dead.
+            matcher = entry.get('job_matcher') or 'job=' + json.dumps(entry['name'])
+            samples = self.metric_latest('min(up{' + matcher + '})')
+            if not samples:
+                return (
+                    False,
+                    'scrape_dead',
+                    {'key': key, 'job': entry['name'], 'matcher': matcher, 'up': 'absent'},
+                )
+            stale = [age for _, age in samples if age > SCRAPE_STALE_SECONDS]
+            if any(value != 1 for value, _ in samples) or stale:
+                return (
+                    False,
+                    'scrape_dead',
+                    {
+                        'key': key,
+                        'job': entry['name'],
+                        'matcher': matcher,
+                        'up': min(value for value, _ in samples),
+                        'stale': len(stale),
+                    },
+                )
         rows = self.source('config/feature-flags.yaml')['flags']
         row = next((r for r in rows if r['key'] == key), {})
         clean = (row.get('ramp') or {}).get('clean_metric') or ''
