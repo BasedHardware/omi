@@ -484,8 +484,8 @@ class LivePreflightTest(unittest.TestCase):
         self.gke_with_up_series([{'metric': {}, 'values': [[1, '1']]}])
         now = time.time()
         self.up['data']['result'] = [
-            {'metric': {'instance': 'batch-pipeline-worker-0:http'}, 'values': [[now, '1']]},
-            {'metric': {'instance': 'batch-pipeline-worker-1:http'}, 'values': [[now - 4000, '1']]},
+            {'metric': {'pod': 'batch-pipeline-worker-0'}, 'values': [[now, '1']]},
+            {'metric': {'pod': 'batch-pipeline-worker-1'}, 'values': [[now - 4000, '1']]},
         ]
         result = self.check()
         self.assertEqual(result[1], 'scrape_targets_missing')
@@ -498,10 +498,26 @@ class LivePreflightTest(unittest.TestCase):
         pods.append(copy.deepcopy(pods[0]))
         self.gke_with_up_series([])
         now = time.time()
-        self.up['data']['result'] = [{'metric': {'instance': 'batch-pipeline-worker-0:http'}, 'values': [[now, '1']]}]
+        self.up['data']['result'] = [{'metric': {'pod': 'batch-pipeline-worker-0'}, 'values': [[now, '1']]}]
         result = self.check()
         self.assertEqual(result[1], 'scrape_targets_missing')
         self.assertEqual((result[2]['expected'], result[2]['missing'], result[2]['series']), (2, 1, 1))
+
+    def test_presence_matches_pod_label_not_instance(self):
+        # A GKE target's `instance` is its address, not the pod name; presence
+        # must read the scrape configuration's `pod` label or a healthy scrape
+        # with instance=IP:port reads as missing (F1).
+        self.gke_with_up_series([])
+        now = time.time()
+        self.up['data']['result'] = [
+            {
+                'metric': {'pod': 'batch-pipeline-worker-0', 'instance': '10.44.2.7:9100'},
+                'values': [[now, '1']],
+            }
+        ]
+        result = self.check()
+        self.assertTrue(result[0], result[1])
+        self.assertEqual(result[2]['series'], 1)
 
     def test_metric_empty_zero_and_non_matrix(self):
         for result in ([], [{'values': [[1, '0']]}]):

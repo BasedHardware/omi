@@ -710,14 +710,13 @@ class Prover:
             fresh = [s for s in samples if s['value'] == 1 and s['age'] <= SCRAPE_STALE_SECONDS]
             expected = self.expected_targets(runtime)
             if expected:
-                # Presence per expected pod: a target whose series vanished, went
-                # down, or aged past the staleness window is missing by name, so a
-                # healthy sibling cannot stand in for it.
-                missing = [
-                    pod
-                    for pod in expected
-                    if not any(str(s['metric'].get('instance', '')).startswith(pod + ':') for s in fresh)
-                ]
+                # Presence per expected pod, matched on the scrape configuration's
+                # `pod` label: `instance` carries the target address (IP:port), not
+                # the pod name, so matching it refuses a healthy scrape. A target
+                # whose series vanished, went down, or aged past the staleness
+                # window is missing by name, so a healthy sibling cannot stand in
+                # for it, and a series without a `pod` label proves no target.
+                missing = [pod for pod in expected if not any(str(s['metric'].get('pod', '')) == pod for s in fresh)]
                 if missing:
                     return (
                         False,
