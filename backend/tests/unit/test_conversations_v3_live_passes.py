@@ -1427,13 +1427,17 @@ def assert_playable(rows, origins):
 
 
 @pytest.mark.asyncio
-async def test_evidence_only_overflow_keeps_claim_bound_turns_on_the_locked_card(strict, monkeypatch):
+@pytest.mark.parametrize('originals', ['unstamped', 'stamped'])
+async def test_evidence_only_overflow_keeps_claim_bound_turns_on_the_locked_card(strict, monkeypatch, originals):
     """Round-14 review, at a tenth: a locked card whose placements carry no timing stamps (only per-segment sidecars,
     MAX_SEGMENTS per row, keep them), then a same-length revision with ten distinct 0.7 s turns inside its claim and
     ten older turns omitted. The grown card loses evidence but is within the hard limits, so all ten stay on it, as
     on main (the codec's fallback keeps what it can), and play from its own pieces: 10/10, on re-arm too.
     Round-15 review: plus one five-word late turn from a later recording, which as its own row Home would hide
-    (``below_word_minimum``): it stays on the visible card too, as main, 11/11 playable, on re-arm too."""
+    (``below_word_minimum``): it stays on the visible card too, as main, 11/11 playable, on re-arm too.
+    Round-16 review (``stamped``): the originals carry batch timing stamps and the late turn a valid stamp in its own
+    unit, while the ten unstamped in-claim turns still overflow the sidecars. As on main, the committed bytes keep every
+    original placement and the late turn's own, on re-arm too."""
     from tests.unit.test_conversations_v3_engine import dinner_segments
     from utils.conversations import speaker_grouping_storage as storage
 
@@ -1441,7 +1445,7 @@ async def test_evidence_only_overflow_keeps_claim_bound_turns_on_the_locked_card
     monkeypatch.setattr(storage, 'MAX_SEGMENTS', 25)
     size_guard(monkeypatch, factor=10)
     first = dinner_segments(lines=25, minutes=10)
-    for index, segment in enumerate(first):
+    for index, segment in enumerate(first if originals == 'unstamped' else ()):
         segment['provider_speaker'] = {'provider': 'soniox', 'id': index % 3}  # no unit, no timing store
     last = T0 + timedelta(seconds=first[-1]['end'])
     put_recording(strict, first, status='completed', landed=last)
@@ -1456,8 +1460,16 @@ async def test_evidence_only_overflow_keeps_claim_bound_turns_on_the_locked_card
     ]
     for turn in turns:
         turn['end'] = turn['start'] + 0.7
+        turn['provider_speaker'] = {'provider': 'soniox', 'id': 1}  # no unit, no timing store
     put_recording(strict, sorted([*first[10:], *turns], key=lambda s: s['start']), status='completed', landed=last)
     short = {'id': 'short', 'text': 'Okay see you there then.', 'start': 2.0, 'end': 3.5, 'is_user': True}
+    if originals == 'stamped':
+        short['provider_speaker'] = {
+            'provider': 'soniox',
+            'id': 2,
+            'scope': 'final:batch:late:0',
+            'timing_store': 'batch',
+        }
     at = last + timedelta(seconds=1)
     put_source(strict, 'late0', at, [short], status='completed', landed=last, level='standard')
     strict.rows[path('late0')]['audio_files'] = [{'id': 'fl', 'started_at': at, 'duration': 10}]
@@ -1470,6 +1482,42 @@ async def test_evidence_only_overflow_keeps_claim_bound_turns_on_the_locked_card
         assert kept['id'] == card['id'] and not kept['home_hidden']
         assert sorted(s['id'] for s in decoded(kept)) == sorted([*stored, *(t['id'] for t in turns), 'short'])
         assert_playable([kept], {'r': T0, 'late0': at})
+        if originals == 'stamped':
+            segments = deepcopy(decoded(kept))
+            assert storage.reveal_segments(segments, UID, report_rejection=False)
+            placed = {s['id'] for s in segments if isinstance(s.get('provider_speaker'), dict)}
+            assert {*stored, 'short'} <= placed  # every original placement and the late turn's own
+
+
+@pytest.mark.asyncio
+async def test_a_required_continuation_shows_as_its_visible_owner(strict, monkeypatch):
+    """Round-16 review, at a twentieth: a visible End card grows from 35 to 54 lines, to 49,872 B field / 51,023 B
+    document (the review's 450 -> 777 lines, 1,043,824 / 1,045,746 B). Ten more turns, 140 words, from another late source would pass
+    the hard limits, so they need a continuation. Main shows them on its visible card at once; the continuation is
+    visible on its first committed write (as its own row Home would hide it as ``below_word_minimum``)."""
+    from tests.unit.test_conversations_v3_engine import dinner_segments
+
+    size_check = scaled_budgets(monkeypatch, 20)
+    written = size_guard(monkeypatch, factor=20)
+    first = dinner_segments(lines=35, minutes=15)
+    last = T0 + timedelta(seconds=first[-1]['end'])
+    put_recording(strict, first, status='completed', landed=last)
+    assert await run(strict, monkeypatch, last + timedelta(minutes=10)) == 'committed'
+    (card,) = derived(strict)
+    strict.rows[path(card['id'])].update({service.planner.CUT_FIELD: last + timedelta(seconds=280), 'manual_end': True})
+    lines, row = late_recording('late0', last + timedelta(seconds=1), 19, 120, seed=0)
+    strict.rows[path('late0')] = row
+    assert await run(strict, monkeypatch, last + timedelta(minutes=30)) == 'committed'
+    (grown,) = derived(strict)
+    assert grown['id'] == card['id'] and not grown['home_hidden'] and len(decoded(grown)) == 54
+    assert size_check.FIELD_LIMIT < max(f for f, _ in written) <= size_check.HARD_FIELD_LIMIT
+    ten, row = late_recording('late1', last + timedelta(seconds=2), 10, 14, seed=1)
+    strict.rows[path('late1')] = row
+    assert await run(strict, monkeypatch, last + timedelta(minutes=40)) == 'committed'
+    rows = derived(strict)
+    (continuation,) = [r for r in rows if r['id'] != card['id']]
+    assert sorted(s['id'] for s in decoded(continuation)) == sorted(s['id'] for s in ten)
+    assert continuation['home_hidden'] is False  # on its first committed write
 
 
 def entropy_lines(prefix, count, words, seed, step=10.0):
@@ -1777,12 +1825,23 @@ async def test_an_open_card_revised_past_the_hard_limits_is_cut_as_main(strict, 
       words with a revised outline that starts a second topic at line 280; cohesion on and off.
     Every part meets main's budget and the hard limits, the first keeps the card's id, every line is published
     once, nothing is quarantined, healthy recordings 30 s and 6 h later publish, and End settles every card with
-    its processing queued."""
+    its processing queued. Round 16: the outline cases cut exactly as main does from the same wide card (260+19+260+19
+    off, 260+19+241+38 on at full scale; main's budget is scaled to nine of a topic's twelve lines, so the tail after
+    the size cut is a topic of its own, as the 19-line tail is), through End and re-arm."""
+    from tests.unit.test_conversations_v3_engine import main_capped
+
     monkeypatch.setenv('CONVERSATIONS_V3_STRETCH_COHESION', cohesion)
     size_check = scaled_budgets(monkeypatch, 20, guard=True)
     written = size_guard(monkeypatch, factor=20)
     loader = production_loader(strict, monkeypatch)
     count, words = (13, (28, 61)) if case == 'words' else (12, (36, 53))
+    revised = {'r': entropy_lines('a', count, words[1], 3), 'r2': entropy_lines('b', count, words[1], 4)}
+    planner = service.planner
+    estimate = planner._transcript_bytes  # pyright: ignore[reportPrivateUsage]
+    if case == 'outline':
+        main_budget = sum(estimate({'segment': line}) for line in revised['r'][:9]) + 100
+        monkeypatch.setattr(planner, 'MAIN_TRANSCRIPT_BUDGET', main_budget)
+        monkeypatch.setattr(planner, 'TRANSCRIPT_BUDGET', 2 * main_budget)
     a, b = entropy_lines('a', count, words[0], 1), entropy_lines('b', count, words[0], 2)
     at_b = T0 + timedelta(seconds=a[-1]['end'] + 5)
     landed = at_b + timedelta(seconds=b[-1]['end'])
@@ -1792,7 +1851,7 @@ async def test_an_open_card_revised_past_the_hard_limits_is_cut_as_main(strict, 
     assert await reconcile_at(strict, monkeypatch, landed + timedelta(seconds=30), loader=loader) == 'committed'
     (card,) = derived(strict)
     assert strict.rows[lease_path]['open_id'] == card['id'] and card['status'] == 'in_progress'
-    revised = {'r': entropy_lines('a', count, words[1], 3), 'r2': entropy_lines('b', count, words[1], 4)}
+    assert card.get(planner.SIZE_EXTENDED_FIELD)
     status = 'in_progress' if case == 'words' else 'completed'
     for rid, lines in revised.items():
         put_source(strict, rid, strict.rows[path(rid)]['started_at'], lines, status=status, landed=landed)
@@ -1816,9 +1875,40 @@ async def test_an_open_card_revised_past_the_hard_limits_is_cut_as_main(strict, 
     speech = {row['id']: [s['id'] for s in decoded(row) if s['id'] in source] for row in rows}
     parts = [ids for ids in speech.values() if ids]
     assert len(parts) > 1 and speech[card['id']] == parts[0]  # cut; the first part keeps the card's id
-    budget = service.planner.MAIN_TRANSCRIPT_BUDGET
-    estimate = service.planner._transcript_bytes  # pyright: ignore[reportPrivateUsage]
+    budget = planner.MAIN_TRANSCRIPT_BUDGET
     assert all(sum(estimate({'segment': source[sid]}) for sid in ids) <= budget for ids in parts)  # main's budget
+    if case == 'outline':
+        at = {'r': T0, 'r2': at_b, 'n': near}
+        stretch = [
+            {
+                'segment': s,
+                'start': at[rid] + timedelta(seconds=s['start']),
+                'end': at[rid] + timedelta(seconds=s['end']),
+            }
+            for rid, lines in (('r', revised['r']), ('r2', revised['r2']), ('n', healthy['n']))
+            for s in lines
+        ]
+        topics = stretch[:count], stretch[count:]
+        if cohesion == 'off':  # main cuts each topic's window by its budget
+            expected = [part for topic in topics for part in main_capped(topic)]
+        else:  # main cuts the cohesive stretch by its budget, then at the topic boundary
+            boundary = stretch[count]['segment']['id']
+            expected = []
+            for part in main_capped(stretch):
+                ids = [line['segment']['id'] for line in part]
+                split = ids.index(boundary) if boundary in ids else 0
+                expected.extend(piece for piece in (part[:split], part[split:]) if piece)
+        expected = [[line['segment']['id'] for line in part] for part in expected]
+        assert len(expected) == 4
+
+        def partition():
+            return sorted(
+                ([s['id'] for s in decoded(row)] for row in derived(strict) if row['started_at'] < later),
+                key=lambda ids: [s['id'] for s in stretch_ids].index(ids[0]),
+            )
+
+        stretch_ids = [line['segment'] for line in stretch]
+        assert partition() == expected
     every = [s['id'] for lines in (*revised.values(), *healthy.values()) for s in lines]
     assert sorted(s['id'] for row in rows for s in decoded(row)) == sorted(every)  # each line once
     for rid in ('r', 'r2'):
@@ -1828,3 +1918,10 @@ async def test_an_open_card_revised_past_the_hard_limits_is_cut_as_main(strict, 
     rows = derived(strict)
     assert rows and all(row['status'] != 'in_progress' and row.get('v3_process_pending') for row in rows)
     assert not any(strict.rows[path(rid)].get('v3_pending') for rid in ('r', 'r2', 'n', 'c'))
+    if case == 'outline':
+        assert partition() == expected  # after End
+        for rid in ('r', 'r2', 'n'):
+            strict.rows[path(rid)]['v3_pending'] = True
+        rearm = end + timedelta(minutes=10)
+        assert await reconcile_at(strict, monkeypatch, rearm, outline_entries=entries, loader=loader) == 'committed'
+        assert partition() == expected  # after re-arm

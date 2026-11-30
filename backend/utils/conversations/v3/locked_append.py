@@ -5,15 +5,15 @@ hard limit, or losing a speaker placement to the storage's caps, the row keeps w
 inside its own claimed audio (only it can play them), as long as that is within the hard limits; the codec's compact
 timing fallback keeps placements past full-evidence capacity, as on main. Only the speech main's own append dedupe
 calls new and that lies outside the row's claims goes to continuations, cut by main's budget and the evidence budget,
-untitled; when only evidence overflows, a continuation Home would hide stays on the visible row instead, without its
-own placement. A probe whose codec keeps failing leaves main's normal path.
+untitled, and shown on Home as their visible owner was; when only evidence overflows, a continuation Home would hide
+stays on the visible row instead, with its own placement unless that costs one the row keeps without it. A probe whose codec keeps failing leaves main's normal path.
 """
 
 import logging
 from copy import deepcopy
 
 from models.transcript_segment import strip_grouping_internal_fields
-from utils.conversations.v3 import planner, size_check
+from utils.conversations.v3 import planner, size_check, visibility
 
 logger = logging.getLogger(__name__)
 
@@ -76,14 +76,27 @@ def unplaced(line):
     return {**line, 'segment': segment}
 
 
+def keeps_as_many(uid, row, bare, prior):
+    """Whether ``row`` (short turns with their own placement) stores within the hard limits and keeps every placement
+    ``bare`` (the same turns without it) keeps."""
+    encoded, field, document, _, failed, _ = size_check.prepare(uid, row, prior)
+    if encoded is None or failed or not size_check.storable(field, document):
+        return False
+    bare_encoded, _, _, _, bare_failed, _ = size_check.prepare(uid, bare, prior)
+    with_own = size_check.placed(uid, row, encoded)
+    without = None if bare_encoded is None or bare_failed else size_check.placed(uid, bare, bare_encoded)
+    return with_own is not None and (without is None or without <= with_own)
+
+
 def storable(uid, row, prior):
     """Whether ``row`` is within Firestore's hard limits as the commit writes it (a codec fault: the writer decides)."""
     encoded, field, document, _, failed, _ = size_check.prepare(uid, row, prior)
     return encoded is None or failed or size_check.storable(field, document)
 
 
-def continuations(window, late):
-    """Finished windows of only the new lines, cut by main's estimate and the evidence budget, untitled."""
+def continuations(window, late, visible=False):
+    """Finished windows of only the new lines, cut by main's estimate and the evidence budget, untitled. ``visible``:
+    they show on Home as their visible owner does (the word gate already passed there), from their first write."""
     if not late:
         return []
     parts = planner._capped(  # pyright: ignore[reportPrivateUsage]
@@ -105,6 +118,8 @@ def continuations(window, late):
             '_defer_lock': False,
             CONTINUATION_FIELD: True,
         }
+        if visible:
+            continuation['_stretch_words'] = max(planner.word_count(part), visibility.MIN_HOME_WORDS)
         continuation.pop('existing_id', None)
         result.append(continuation)
     return result

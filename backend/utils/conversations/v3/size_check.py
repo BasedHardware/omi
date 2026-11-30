@@ -61,24 +61,42 @@ def _placement(segment):
     return tuple(speaker.get(field) for field in ('provider', 'scope', 'id', 'timing_store'))
 
 
-def evidence_kept(uid, row, encoded):
-    """(kept, read failed): whether the encoded bytes read back, line for line, every speaker placement the built
-    row carries, and whether reading them back failed (decode, decryption or authentication: a codec fault)."""
-    expected = [_placement(segment) for segment in row.get('transcript_segments') or []]
+def _read_back(uid, encoded):
+    """The encoded transcript decoded and revealed as a reader sees it, or None on a codec fault."""
     try:
         stored = deepcopy(
             conversations.decode_transcript_segments_blob(
                 uid, encoded.get('transcript_segments'), bool(encoded.get('transcript_segments_compressed'))
             )
         )
-        if not speaker_grouping_storage.reveal_segments(stored, uid, report_rejection=False):
-            return False, True
+        return stored if speaker_grouping_storage.reveal_segments(stored, uid, report_rejection=False) else None
     except Exception:
+        return None
+
+
+def evidence_kept(uid, row, encoded):
+    """(kept, read failed): whether the encoded bytes read back, line for line, every speaker placement the built
+    row carries, and whether reading them back failed (decode, decryption or authentication: a codec fault)."""
+    expected = [_placement(segment) for segment in row.get('transcript_segments') or []]
+    stored = _read_back(uid, encoded)
+    if stored is None:
         return False, True
     kept = len(stored) == len(expected) and all(
         want is None or want == _placement(got) for want, got in zip(expected, stored)
     )
     return kept, False
+
+
+def placed(uid, row, encoded):
+    """Indices of the row's lines whose speaker placement the encoded bytes read back (None on a codec fault)."""
+    stored = _read_back(uid, encoded)
+    if stored is None:
+        return None
+    segments = row.get('transcript_segments') or []
+    if len(stored) != len(segments):
+        return set()
+    pairs = enumerate(zip(segments, stored))
+    return {i for i, (want, got) in pairs if _placement(want) is not None and _placement(want) == _placement(got)}
 
 
 def prepare(uid, row, prior):

@@ -885,32 +885,49 @@ async def _plan_projection(
                 # evidence, keeps what it published plus the new turns inside its own claimed audio (only it can
                 # play them; past full-evidence capacity the codec's compact timing keeps their placements). The
                 # rest goes to continuation rows (v3/locked_append), except, when only evidence overflows, speech
-                # Home would hide on its own: it stays on the visible row without its own placement. If even that is
+                # Home would hide on its own: it stays on the visible row (with its placement where that costs no
+                # other). If even that is
                 # past a hard limit the row grows as on main and the pass parks. Any row that stores intact appends
                 # as main.
                 held, late = locked_append.split(window, prior)
                 excess = late and await run_blocking(db_executor, locked_append.overflows, uid, row, prior)
                 if excess:
                     inside, rest = locked_append.claimed(late, recordings, prior['id'])
-                    routed = locked_append.continuations(window, rest)
-                    keep = {id(line): line for line in held + inside}
+                    # A continuation the hard limits require shows as its visible owner did (main appended there).
+                    visible = excess == 'hard' and prior.get('home_hidden') is False
+                    routed = locked_append.continuations(window, rest, visible=visible)
+                    short = []
                     for part in list(routed) if excess == 'evidence' else ():
                         if planner.build(uid, part, recordings, None, allocated=allocated)['home_hidden']:
                             routed.remove(part)
-                            keep.update((id(line), locked_append.unplaced(line)) for line in part['lines'])
-                    kept = {**window, 'lines': [keep[id(line)] for line in window['lines'] if id(line) in keep]}
-                    kept_row = (
-                        planner.build(
-                            uid,
-                            kept,
-                            recordings,
-                            current_window,
-                            allocated=allocated,
-                            manual_end_home_visible=manual_end_home_visible_enabled(),
+                            short.extend(part['lines'])
+
+                    def retained(extra):
+                        keep = {id(line): line for line in held + inside}
+                        keep.update((id(line), extra(line)) for line in short)
+                        lines = [keep[id(line)] for line in window['lines'] if id(line) in keep]
+                        kept = {**window, 'lines': lines}
+                        return kept, (
+                            planner.build(
+                                uid,
+                                kept,
+                                recordings,
+                                current_window,
+                                allocated=allocated,
+                                manual_end_home_visible=manual_end_home_visible_enabled(),
+                            )
+                            if lines
+                            else None
                         )
-                        if kept['lines']
-                        else None
-                    )
+
+                    kept, kept_row = retained(lambda line: line)
+                    if short:
+                        # Their own placement goes only if keeping it would cost a placement the row keeps without it.
+                        bare, bare_row = retained(locked_append.unplaced)
+                        if not await run_blocking(
+                            db_executor, locked_append.keeps_as_many, uid, kept_row, bare_row, prior
+                        ):
+                            kept, kept_row = bare, bare_row
                     if kept_row is None or await run_blocking(
                         db_executor, locked_append.storable, uid, kept_row, prior
                     ):
@@ -1132,6 +1149,7 @@ async def _plan_projection(
             logger.info('event=v3_transcript_size_check outcome=recut rows=%d', len(loose))
             ownership.locked_ids -= loose
             ownership.released |= loose
+            fallback.update(dict.fromkeys(over, planner.MAIN_TRANSCRIPT_BUDGET))  # cut by main's budget, with topics
             continue
         if last or over <= fallback.keys():
             break
