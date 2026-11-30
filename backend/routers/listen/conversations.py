@@ -15,6 +15,7 @@ from config import listen_reconnect
 from database import listen_batch_reconnect
 from config.pusher_record import close_notify_enabled
 from config.batch_live_preview import capture_snapshot
+from config.server_batch import device_tutorial_live
 from config.server_batch import owned as server_batch_owned
 from config.server_batch import capture_compatible as server_batch_capture_compatible
 from config.server_batch import has_audio as server_batch_has_audio
@@ -869,6 +870,7 @@ class LiveConversationController:
             request.uid,
             payload,
             idempotent=idempotent_create,
+            **({'allow_batch_capture': False} if device_tutorial_live(request) else {}),
             # Only a v3 rotation (of a ``recording`` row) supersedes: its successor continues that capture.
             **({'v3_continuation': True} if supersede else {}),
             **(

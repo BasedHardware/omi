@@ -163,6 +163,7 @@ def create_in_progress_conversation(
     server_batch_requested: bool = False,
     server_batch_continuation: bool = False,
     v3_continuation: bool = False,
+    allow_batch_capture: bool = True,
 ) -> bool:
     """Create the one durable in-progress resource for a recording generation.
 
@@ -173,12 +174,12 @@ def create_in_progress_conversation(
     from utils.conversations.v3.triggers import mark_new
 
     mark_new(uid, conversation_data, continuation=v3_continuation)
-    if server_batch_requested:
+    if allow_batch_capture and server_batch_requested:
         # The decorated reservation resolves a missing/None privacy level first.
         _reserve_batch_live_capture(
             uid, conversation_data, server_batch_requested=True, server_batch_continuation=server_batch_continuation
         )
-    elif live_record_enabled_for(uid):
+    elif allow_batch_capture and live_record_enabled_for(uid):
         _reserve_batch_live_capture(uid, conversation_data)
     if idempotent:
         return conversations_db.create_conversation_if_absent_with_lifecycle(uid, conversation_data)

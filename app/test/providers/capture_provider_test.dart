@@ -175,6 +175,7 @@ class _GatedSocketCaptureProvider extends CaptureProvider {
     CustomSttConfig? customSttConfig,
     Geolocation? geolocation,
     bool localPreview = false,
+    bool deviceTutorial = false,
   }) async {
     final gate = Completer<void>();
     gates.add(gate);
@@ -206,6 +207,7 @@ class _NullSocketCaptureProvider extends CaptureProvider {
     CustomSttConfig? customSttConfig,
     Geolocation? geolocation,
     bool localPreview = false,
+    bool deviceTutorial = false,
   }) async =>
       null;
 }
@@ -226,6 +228,7 @@ class _CountingSocketCaptureProvider extends CaptureProvider {
     CustomSttConfig? customSttConfig,
     Geolocation? geolocation,
     bool localPreview = false,
+    bool deviceTutorial = false,
   }) async {
     openCalls++;
     return null;

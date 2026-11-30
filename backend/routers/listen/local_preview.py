@@ -20,7 +20,7 @@ from prometheus_client import Counter, Histogram
 
 from config.batch_live_preview import local_preview_batch_owned
 from config.cloud_live_stt import OFF, STREAM, local_preview_batch_enabled
-from config.server_batch import owned
+from config.server_batch import device_tutorial_live, owned
 from utils.metrics import (
     OMI_CLOUD_LIVE_STT_SAVED_SECONDS_TOTAL,
     OMI_LISTEN_LOCAL_PREVIEW_SESSIONS_TOTAL,
@@ -72,7 +72,7 @@ def local_preview_reason(host) -> str:
         return 'custom_stt'
     if getattr(host, 'is_multi_channel', False):
         return 'multi_channel'
-    if getattr(request, 'onboarding_mode', False):
+    if getattr(request, 'onboarding_mode', False) or device_tutorial_live(request):
         return 'onboarding'
     if getattr(request, 'source', None) == 'phone_call':
         return 'phone_call'

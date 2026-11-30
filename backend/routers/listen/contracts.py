@@ -101,6 +101,8 @@ class ListenRequest:
     # it accepts a server session with no cloud streaming STT. Telemetry/capability
     # handshake only: the server never verifies the engine from here.
     local_preview: bool = False
+    # Pendant transcript demo, independent of the speech-profile question flow.
+    device_tutorial: bool = False
 
 
 @dataclass

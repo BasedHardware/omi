@@ -121,7 +121,7 @@ void main() {
       .where((event) => event['type'] == 'local_preview_engine_unavailable')
       .toList();
 
-  test('the tutorial reconnects an admitted auto preview once and receives live socket segments', () async {
+  test('the tutorial opens a fresh live recording and leaves the admitted batch journal in place', () async {
     await boot(livePreview: preview(cascade: true));
     final first = world.socket!..reportCloseOnStop = true;
     final recordingId = world.socketRecordingIds.single;
@@ -146,12 +146,19 @@ void main() {
     await world.settle();
     final replacement = world.socket!;
     expect(world.localPreviewRequests, [true, false]);
-    expect(world.socketRecordingIds, [recordingId, recordingId]);
+    final tutorialRecordingId = world.socketRecordingIds.last;
+    expect(tutorialRecordingId, isNotNull);
+    expect(tutorialRecordingId, isNot(recordingId));
+    expect(world.controller.activeRecordingId, tutorialRecordingId);
+    expect(world.deviceTutorialRequests, [false, true]);
+    await buffer.pending;
+    expect(published.single.recordingSessionId, recordingId);
+    expect(_frames(File('${directory.path}/${published.single.filePath}')), [List.filled(80, 7)]);
     expect(replacement, isNot(same(first)));
     expect(replacement.sentBinary, isEmpty, reason: 'previously journaled preview audio is still batch-owned');
     expect(world.controller.localPreviewAdmitted, isFalse);
 
-    replacement.emitServerMessage('{"type":"service_status","status":"ready"}');
+    replacement.emitServerMessage('{"type":"service_status","status":"ready","provider":"soniox"}');
     world.deviceConnection!.emitAudio(value: 8);
     await world.settle();
     expect(replacement.sentBinary.single.first, 8);
@@ -165,9 +172,10 @@ void main() {
     world.controller.deviceOnboardingProvider = null;
   });
 
-  test('the tutorial takes the pre-verdict frames to the replacement in WAL order', () async {
+  test('the tutorial seals pre-verdict audio under the old WAL ID and sends only new frames', () async {
     await boot(livePreview: preview());
     final first = world.socket!;
+    final oldId = world.socketRecordingIds.single;
     world.deviceConnection!.emitAudio(value: 6);
     world.deviceConnection!.emitAudio(value: 7);
     await world.settle();
@@ -179,14 +187,23 @@ void main() {
     world.controller.deviceOnboardingProvider = tutorial;
     tutorial.startOnboarding();
     first.emitServerMessage(_admitted); // Arrived while switching. It must not settle the old queue.
+    first.emitClose(1006);
     await world.controller.pendingSourceSwitch;
     await world.settle();
     expect(first.sentBinary, isEmpty);
     expect(world.localPreviewRequests, [true, false]);
     world.deviceConnection!.emitAudio(value: 8);
     await world.settle();
-    expect(world.socket!.sentBinary.map((frame) => frame.first), [6, 7, 8]);
-    expect(world.wal.syncs.phone.testFrames.map((frame) => frame.payload.first), [6, 7, 8]);
+    expect(world.socket!.sentBinary.map((frame) => frame.first), [8]);
+    await world.wal.syncs.phone.finalizeCurrentSession();
+    final files = await world.wal.syncs.phone.getMissingWals();
+    final old = files.singleWhere((wal) => wal.recordingSessionId == oldId);
+    final successor = files.singleWhere((wal) => wal.recordingSessionId == world.socketRecordingIds.last);
+    expect(old.storage, WalStorage.disk);
+    expect(old.totalFrames, 2);
+    expect(_frames(File('${directory.path}/${old.filePath}')).map((frame) => frame.first), [6, 7]);
+    expect(successor.totalFrames, 1);
+    expect(_frames(File('${directory.path}/${successor.filePath}')).single.first, 8);
     world.controller.deviceOnboardingProvider = null;
   });
 

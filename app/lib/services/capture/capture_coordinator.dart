@@ -1633,7 +1633,7 @@ class CaptureCoordinator {
             if (value != true) {
               return CaptureDispatchOutcome.completed(state: _state, result: false);
             }
-          } else if (value is _MintedRecordingId) {
+          } else if (value is MintedRecordingId) {
             working = _foldMintedId(working, value, env.accountId);
             _staged = working;
           } else if (value is DeviceMuteResolved) {
@@ -1849,7 +1849,7 @@ class CaptureCoordinator {
     _onCommit?.call(next);
   }
 
-  CaptureCoordinatorState _foldMintedId(CaptureCoordinatorState working, _MintedRecordingId minted, String? accountId) {
+  CaptureCoordinatorState _foldMintedId(CaptureCoordinatorState working, MintedRecordingId minted, String? accountId) {
     final active = working.active;
     if (active == null || active.sessionKey != minted.sessionKey) return working;
     return working.copyWith(active: () => active.copyWith(recordingId: minted.recordingId, accountId: accountId));
@@ -1869,8 +1869,8 @@ class CaptureCoordinator {
         NativeWriterGate() => _ports.setNativeWriterGate(effect.source, effect.admitted),
         WalFinalize() => _ports.finalizeWal(),
         WalSessionRoll() => _ports.rollSession(effect.identity),
-        MintRecording() => Future<_MintedRecordingId>.value(
-            _MintedRecordingId(
+        MintRecording() => Future<MintedRecordingId>.value(
+            MintedRecordingId(
               effect.sessionKey,
               _ports.mintRecordingId(effect.sessionKey, effect.telemetrySource, effect.requestOrigin),
             ),
@@ -3272,8 +3272,8 @@ CaptureTransition _reduceLaunchRecovery(CaptureCoordinatorState state, LaunchRec
   return CaptureTransition(state, effects);
 }
 
-class _MintedRecordingId {
-  const _MintedRecordingId(this.sessionKey, this.recordingId);
+class MintedRecordingId {
+  const MintedRecordingId(this.sessionKey, this.recordingId);
   final String sessionKey;
   final String recordingId;
 }

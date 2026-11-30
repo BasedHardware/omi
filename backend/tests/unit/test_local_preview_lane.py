@@ -7,8 +7,11 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from config import server_batch
 from config.cloud_live_stt import local_preview_batch_enabled
 from models.message_event import MessageServiceStatusEvent
+from routers import transcribe
+from routers.listen import conversations as conversation_module
 from routers.listen import local_preview as local_preview_module
 from routers.listen import receiver as receiver_module
 from routers.listen import runtime as runtime_module
@@ -22,8 +25,10 @@ from routers.listen.local_preview import (
     renew_local_preview,
 )
 from routers.listen.contracts import ListenRequest
+from routers.listen.conversations import LiveConversationController
 from routers.listen.receiver import ListenReceiver
 from routers.listen.runtime import ListenSessionRuntime
+from utils.conversations import lifecycle
 from utils.metrics import (
     OMI_LISTEN_DEFERRED_STREAM_OPENED_TOTAL,
     OMI_LISTEN_LOCAL_PREVIEW_SESSIONS_TOTAL,
@@ -36,6 +41,7 @@ KILL = 'LOCAL_PREVIEW_BATCH_ENABLED'
 def clean_env(monkeypatch):
     monkeypatch.delenv(KILL, raising=False)
     monkeypatch.delenv('CLOUD_LIVE_STT_MODE', raising=False)
+    monkeypatch.delenv('LISTEN_DEVICE_TUTORIAL_LIVE_ENABLED', raising=False)
     monkeypatch.setattr(local_preview_module, 'local_preview_batch_owned', lambda uid: uid == 'batch-owner')
 
 
@@ -180,6 +186,135 @@ async def test_server_batch_only_publishes_local_preview_admission(monkeypatch, 
     assert host.server_batch_only is True
     assert fake.cloud_live_suppressed is True
     host.persistence.call.assert_not_awaited()
+
+
+def _enrolled_tutorial_host(monkeypatch, *, tutorial):
+    monkeypatch.setenv('SERVER_BATCH_ONLY_MOBILE_PERCENT', '100')
+    monkeypatch.setenv('HOSTED_PUSHER_API_URL', 'http://pusher.invalid')
+    monkeypatch.setenv('AUDIO_DURABLE_OUTBOX_ENABLED', 'true')
+    host = make_host(
+        local_preview=False,
+        pusher_enabled=True,
+        language='en',
+        language_profile=SimpleNamespace(primary='en', expected=('en',)),
+    )
+    host.request = replace(
+        host.request, client_conversation_id='fresh' if tutorial else 'old', device_tutorial=tutorial
+    )
+    return host
+
+
+@pytest.mark.asyncio
+async def test_same_id_preview_owned_resume_suppresses_live_without_a_new_preview_declaration(monkeypatch):
+    host = _enrolled_tutorial_host(monkeypatch, tutorial=False)
+    # Preview promotion writes the same durable fields as a paid batch admission.
+    host.batch_record_capture = {
+        'record_lane_owner': 'batch_live_v1',
+        'language': 'en',
+        'external_data': {server_batch.MARKER: True, server_batch.PREVIEW_CUSTODY_MARKER: True},
+    }
+    assert server_batch.capture_compatible(host, host.batch_record_capture)
+    receiver = make_receiver(host)
+    await ListenReceiver._initialize_stt(receiver)
+    assert host.server_batch_only and receiver.cloud_live_suppressed
+    assert not host.local_preview_batch
+
+
+@pytest.mark.asyncio
+async def test_fresh_tutorial_row_skips_both_batch_admissions_and_opens_live_provider(monkeypatch):
+    host = _enrolled_tutorial_host(monkeypatch, tutorial=True)
+    request = host.request
+    assert server_batch.request_eligible(
+        SimpleNamespace(**{**vars(host), 'request': replace(request, device_tutorial=False)})
+    )
+    assert not server_batch.request_eligible(host)
+    assert (
+        local_preview_reason(SimpleNamespace(**{**vars(host), 'request': replace(request, local_preview=True)}))
+        == 'onboarding'
+    )
+
+    host.client_conversation_id = request.client_conversation_id
+    host.recording_session_id = None
+    host.recording_session_ids_by_conversation = {}
+    host.client_device_context.client_device_id = 'synthetic-install'
+    host.state = SimpleNamespace(current_conversation_id=None)
+    host.persistence = SimpleNamespace(call=AsyncMock(side_effect=lambda fn, *args, **kw: fn(*args, **kw)))
+    monkeypatch.setattr(
+        lifecycle,
+        'open_live_recording_session',
+        lambda uid, recording, proposed: {
+            'requires_rollover': False,
+            'conversation_id': proposed,
+            'conversation_snapshot_known': True,
+            'conversation_snapshot': None,
+        },
+    )
+    monkeypatch.setattr(lifecycle, 'live_record_enabled_for', lambda _: True)
+    reserve = Mock(side_effect=AssertionError('tutorial attempted batch reservation'))
+    monkeypatch.setattr(lifecycle, '_reserve_batch_live_capture', reserve)
+    monkeypatch.setattr('utils.conversations.v3.triggers.mark_new', Mock())
+    persisted = Mock(return_value=True)
+    monkeypatch.setattr(lifecycle.conversations_db, 'create_conversation_if_absent_with_lifecycle', persisted)
+    monkeypatch.setattr(conversation_module.redis_db, 'set_in_progress_conversation_id', Mock())
+    controller = LiveConversationController(host)
+    controller._active_calendar_meeting = AsyncMock(return_value=None)
+    controller._persist_policy_and_arm_quiet_check = AsyncMock()
+    controller._refresh_speakers = AsyncMock()
+    controller.send_conversation_session = Mock()
+    await controller.prepare()
+
+    assert host.state.current_conversation_id == 'fresh'
+    assert not server_batch.owned(host.batch_record_capture)
+    assert not host.batch_record_capture.get('record_lane_owner')
+    persisted.assert_called_once()
+    reserve.assert_not_called()
+
+    receiver = make_receiver(host)
+    host.spawn = Mock()
+    segments = [{'id': 'synthetic', 'text': 'Fixture words'}]
+    enqueue = Mock()
+    raw = object()
+    receiver.recovery = None
+    receiver._build_stt_callbacks = lambda: (enqueue, None, None)
+
+    async def start_provider(callback, *args, **kwargs):
+        callback(segments)
+        return raw
+
+    receiver._create_stt_socket = AsyncMock(side_effect=start_provider)
+    receiver._wrap_legacy_stt_socket = lambda socket, epoch: socket
+    receiver._record_selected_epoch = Mock()
+    receiver._serving_provider = lambda: 'soniox'
+    receiver._monitor_stt_death = Mock()
+    monkeypatch.setattr(receiver_module, 'capture_batch_preview', Mock())
+    monkeypatch.setattr(receiver_module, 'attach_live_demand', Mock(return_value=None))
+    monkeypatch.setattr(receiver_module, 'managed_chain_enabled', lambda _: True)
+    monkeypatch.setattr(receiver_module, 'record_live_connection', Mock())
+    assert await ListenReceiver._initialize_stt(receiver)
+    assert not host.server_batch_only and not receiver.cloud_live_suppressed
+    assert receiver.stt_socket is raw
+    receiver._create_stt_socket.assert_awaited_once()
+    enqueue.assert_called_once_with(segments)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('value,enabled', [('enabled', True), ('disabled', False), ('invalid', False)])
+async def test_only_exact_tutorial_hint_reaches_listen_request(monkeypatch, value, enabled):
+    websocket = SimpleNamespace(accept=AsyncMock(), headers={})
+    run = AsyncMock()
+    monkeypatch.setattr(transcribe, '_run_listen_session_with_deletion_fence', run)
+    await transcribe.listen_handler(websocket, uid='synthetic', source='omi', device_tutorial=value)
+    request = run.await_args.args[0]
+    assert request.device_tutorial is enabled
+    assert request.onboarding_mode is False
+
+
+def test_tutorial_live_kill_switch_restores_cohort_and_preview_policy(monkeypatch):
+    host = _enrolled_tutorial_host(monkeypatch, tutorial=True)
+    monkeypatch.setenv('LISTEN_DEVICE_TUTORIAL_LIVE_ENABLED', 'off')
+    assert server_batch.request_eligible(host)
+    host.request = replace(host.request, local_preview=True)
+    assert local_preview_reason(host) == 'admitted'
 
 
 @pytest.mark.asyncio

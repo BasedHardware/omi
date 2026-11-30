@@ -60,6 +60,7 @@ class _NoSocketCaptureProvider extends CaptureProvider {
     CustomSttConfig? customSttConfig,
     Geolocation? geolocation,
     bool localPreview = false,
+    bool deviceTutorial = false,
   }) async {
     // Tests must never open a real transcription socket: connecting would hit
     // buildHeaders → AuthService.isSignedIn → FirebaseAuth, none of which are

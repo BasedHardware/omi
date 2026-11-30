@@ -26,6 +26,7 @@ abstract class ISocketService {
     CustomSttConfig? customSttConfig,
     Geolocation? geolocation,
     bool localPreview = false,
+    bool deviceTutorial = false,
   });
 
   /// [customSttConfig] switches the session to on-device transcription
@@ -70,6 +71,7 @@ class SocketServicePool extends ISocketService {
     CustomSttConfig? customSttConfig,
     Geolocation? geolocation,
     bool localPreview = false,
+    bool deviceTutorial = false,
   }) async {
     final uid = SharedPreferencesUtil().uid;
     final customConfig = customSttConfig?.isEnabled == true ? customSttConfig : null;
@@ -94,6 +96,7 @@ class SocketServicePool extends ISocketService {
           // not justify replacing a healthy live socket and interrupting audio.
           _socket?.clientConversationId == clientConversationId &&
           _socket?.localPreview == localPreview &&
+          _socket?.deviceTutorial == deviceTutorial &&
           (custodyOwner == null ? _socket?.audioCustodyEnabled != true : _socket?.hasCurrentListenOwner(uid) == true)) {
         Logger.debug("Reusing existing socket connection");
         return _socket;
@@ -128,6 +131,7 @@ class SocketServicePool extends ISocketService {
           clientConversationId: clientConversationId,
           // Custom STT never declares it: the server refuses it there anyway.
           localPreview: localPreview,
+          deviceTutorial: deviceTutorial,
           custodyOwner: custodyOwner,
         );
       }
@@ -158,6 +162,7 @@ class SocketServicePool extends ISocketService {
     CustomSttConfig? customSttConfig,
     Geolocation? geolocation,
     bool localPreview = false,
+    bool deviceTutorial = false,
   }) async {
     Logger.debug(
       "socket conversation > $codec $sampleRate $force source: $source customStt: ${customSttConfig?.provider}",
@@ -172,6 +177,7 @@ class SocketServicePool extends ISocketService {
       customSttConfig: customSttConfig,
       geolocation: geolocation,
       localPreview: localPreview,
+      deviceTutorial: deviceTutorial,
     );
   }
 

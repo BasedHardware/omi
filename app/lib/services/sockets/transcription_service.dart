@@ -146,6 +146,7 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
   /// This socket declared `local_preview=enabled`: the phone renders an
   /// on-device preview and the server may defer the cloud stream.
   bool localPreview;
+  final bool deviceTutorial;
 
   ConversationSessionEvent? _liveRecording;
   ConversationSessionEvent? get liveRecording => _liveRecording;
@@ -167,6 +168,7 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
     this.geolocation,
     this.clientConversationId,
     this.localPreview = false,
+    this.deviceTutorial = false,
     AuthSessionSnapshot? custodyOwner,
   }) {
     final uid = SharedPreferencesUtil().uid;
@@ -197,6 +199,9 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
 
     if (localPreview) {
       params += '&local_preview=enabled';
+    }
+    if (deviceTutorial) {
+      params += '&device_tutorial=enabled';
     }
 
     // Enable server-side speaker auto-assignment (backward compatibility flag)
@@ -251,6 +256,7 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
     this.geolocation,
     this.clientConversationId,
     this.localPreview = false,
+    this.deviceTutorial = false,
   }) {
     _listenOwner = null;
     audioCustodyEnabled = false;
@@ -583,6 +589,7 @@ class TranscriptSocketServiceFactory {
     Geolocation? geolocation,
     String? clientConversationId,
     bool localPreview = false,
+    bool deviceTutorial = false,
     AuthSessionSnapshot? custodyOwner,
   }) {
     return TranscriptSegmentSocketService.create(
@@ -595,6 +602,7 @@ class TranscriptSocketServiceFactory {
       geolocation: geolocation,
       clientConversationId: clientConversationId,
       localPreview: localPreview,
+      deviceTutorial: deviceTutorial,
       custodyOwner: custodyOwner,
     );
   }

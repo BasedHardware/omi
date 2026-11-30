@@ -103,6 +103,7 @@ async def _stream_handler(
     speech_profile_redo: bool = False,
     screen_evidence_pass: bool = False,
     local_preview: bool = False,
+    device_tutorial: bool = False,
 ) -> None:
     """Compatibility facade for the accepted-socket listen session."""
     await _run_listen_session_with_deletion_fence(
@@ -130,6 +131,7 @@ async def _stream_handler(
             speech_profile_redo=speech_profile_redo,
             screen_evidence_pass=screen_evidence_pass and conversation_role == 'meeting',
             local_preview=local_preview,
+            device_tutorial=device_tutorial,
         )
     )
 
@@ -157,6 +159,7 @@ async def _listen(
     speech_profile_redo: bool = False,
     screen_evidence_pass: bool = False,
     local_preview: bool = False,
+    device_tutorial: bool = False,
 ) -> None:
     try:
         await websocket.accept()
@@ -186,6 +189,7 @@ async def _listen(
         speech_profile_redo=speech_profile_redo,
         screen_evidence_pass=screen_evidence_pass,
         local_preview=local_preview,
+        device_tutorial=device_tutorial,
     )
 
 
@@ -212,6 +216,7 @@ async def listen_handler(
     speech_profile_redo: str = 'disabled',
     screen_evidence: str = 'disabled',
     local_preview: str = 'disabled',
+    device_tutorial: str = 'disabled',
 ) -> None:
     geolocation = geolocation_from_private_header(websocket.headers.get('x-omi-conversation-geolocation'))
     await _listen(
@@ -241,6 +246,7 @@ async def listen_handler(
         # The client renders its own on-device live transcript preview, so it
         # tolerates a session with no cloud streaming STT (CLOUD_LIVE_STT_MODE).
         local_preview=local_preview == 'enabled',
+        device_tutorial=device_tutorial == 'enabled',
     )
 
 

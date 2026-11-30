@@ -1134,7 +1134,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
               _conversationWalReservations[w] == null &&
               w.timerStart == timerStart &&
               w.device == (_deviceId ?? "omi") &&
-              w.codec == _codec,
+              w.codec == _codec &&
+              w.recordingSessionId == _activeRecordingSessionId,
         );
         if (walIdx < 0) {
           wal = Wal(
@@ -1266,6 +1267,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
               w.timerStart == timerStart &&
               w.device == (_deviceId ?? "omi") &&
               w.codec == _codec &&
+              w.recordingSessionId == _activeRecordingSessionId &&
               walExtendsRun(w, run, first),
         );
       }
@@ -2117,6 +2119,19 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
   Future<void> finalizeCurrentSession() async {
     final generation = _sessionGeneration;
     await _enqueueBuffer(() => _finalizeCurrentSession(generation));
+  }
+
+  /// Cut ingress synchronously so every buffered frame keeps its original
+  /// recording ID, even when an earlier disk write has the I/O queue blocked.
+  Future<void> rotateActiveRecordingSessionId(String recordingSessionId) {
+    final generation = _sessionGeneration;
+    _sealCurrentSession(generation, notifyListeners: false);
+    setActiveRecordingSessionId(recordingSessionId);
+    return _enqueueBuffer(() async {
+      if (!_isCurrent(generation)) return;
+      await _flush(generation);
+      _notifyUpdated(generation);
+    });
   }
 
   /// Seal this conversation's admitted frames before yielding, then persist

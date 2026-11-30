@@ -78,6 +78,15 @@ def enabled() -> bool:
     return os.getenv('SERVER_BATCH_ONLY_ENABLED', 'true').strip().lower() not in {'false', '0', 'off', 'no'}
 
 
+def device_tutorial_live(request) -> bool:
+    """Keep the pendant speech demo on the normal live provider path."""
+    return bool(
+        getattr(request, 'device_tutorial', False) is True
+        and getattr(request, 'source', None) == 'omi'
+        and os.getenv('LISTEN_DEVICE_TUTORIAL_LIVE_ENABLED', 'true').strip().lower() not in {'false', '0', 'off', 'no'}
+    )
+
+
 def manual_end_marker_enabled() -> bool:
     """Kill switch: a user finish of an audio-only v3 recording stores the manual-end cut for its later transcript."""
     return os.getenv('CONVERSATIONS_V3_BATCH_MANUAL_END', 'on').strip().lower() not in {'false', '0', 'off', 'no'}
@@ -265,7 +274,7 @@ def request_reason(host, *, existing_capture: bool = False, capture: Mapping | N
         return 'multi_channel'
     if host.request.source == 'phone_call':
         return 'phone_call'
-    if host.request.onboarding_mode:
+    if host.request.onboarding_mode or device_tutorial_live(host.request):
         return 'onboarding'
     if (
         not audio_outbox_enabled()

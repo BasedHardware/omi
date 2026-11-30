@@ -328,6 +328,7 @@ class CaptureReplayWorld {
 
   /// The local_preview declaration of each socket the controller opened.
   final List<bool> localPreviewRequests = [];
+  final List<bool> deviceTutorialRequests = [];
   final List<String?> socketRecordingIds = [];
 
   /// Every transcription socket the controller opened, in order, with the source it declared.
@@ -792,10 +793,12 @@ class _ReplayCaptureController extends CaptureController {
     CustomSttConfig? customSttConfig,
     Geolocation? geolocation,
     bool localPreview = false,
+    bool deviceTutorial = false,
   }) async {
     await world.beforeSocketConnect?.call();
     final transport = ScriptedPureSocket()..reportCloseOnStop = world.socketStopReportsClose;
     world.localPreviewRequests.add(localPreview);
+    world.deviceTutorialRequests.add(deviceTutorial);
     world.socketRecordingIds.add(clientConversationId);
     transport.connectAllowed = () => world.connected;
     if (world.nextConnectFailsOnce) {
@@ -814,6 +817,7 @@ class _ReplayCaptureController extends CaptureController {
       clientConversationId: clientConversationId,
       customSttMode: customSttConfig?.isEnabled ?? false,
       localPreview: localPreview,
+      deviceTutorial: deviceTutorial,
     );
     await service.start();
     if (service.state != SocketServiceState.connected) {

@@ -28,6 +28,7 @@ class _RecordingSocketCapture extends CaptureProvider {
     CustomSttConfig? customSttConfig,
     Geolocation? geolocation,
     bool localPreview = false,
+    bool deviceTutorial = false,
   }) async {
     openCalls++;
     lastConfig = customSttConfig;

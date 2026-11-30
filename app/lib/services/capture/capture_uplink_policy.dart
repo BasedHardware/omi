@@ -205,36 +205,85 @@ extension _CaptureUplinkPolicy on CaptureController {
       deviceOnboardingProvider?.isOnboardingActive == true &&
       deviceOnboardingProvider?.currentStep == DeviceOnboardingProvider.transcriptionStep;
 
-  bool get _switchingDeviceTutorialSocket => _deviceTutorialSocketGeneration == _socketEventGeneration;
+  bool get _switchingDeviceTutorialSocket => _socket != null && identical(_socket, _deviceTutorialCut?.socket);
 
   void _maybeSwitchDeviceTutorialSocket() {
-    if (!_deviceTranscriptionDemoActive || _socket?.localPreview != true || _switchingDeviceTutorialSocket) return;
+    final socket = _socket;
+    if (!_deviceTranscriptionDemoActive || socket == null || !socket.localPreview || _switchingDeviceTutorialSocket) {
+      return;
+    }
     final generation = _socketEventGeneration;
-    _deviceTutorialSocketGeneration = generation;
+    _deviceTutorialCut = (
+      socket: socket,
+      generation: generation,
+      token: _sessionOwner?.token,
+      deviceRevision: _deviceIdentityRevision,
+      uid: _preferences.uid,
+    );
     if (_localPreview.admitted) {
       _localPreview.preview?.clientRefused(LocalPreviewClientRefusal.onboarding.wireName, midSession: true);
     }
-    // Cancel the old socket's verdict deadline. Its held WAL-backed frames stay
-    // queued for socketPublished to replay in order on the replacement.
+    // Cancel the old verdict deadline before queuing the recording cut.
+    // The safety WAL already owns any unsent frames from this socket.
     _localPreview.revoke();
     _mobileStandardBatch?.dropLocalPreview();
     unawaited(_dispatchLogged(DeviceTutorialSocketSwitch(generation)));
   }
 
-  Future<void> _switchDeviceTutorialSocket(int generation) async {
-    final previous = _socket;
-    if (generation != _socketEventGeneration || previous == null || !previous.localPreview) return;
+  Future<MintedRecordingId?> _switchDeviceTutorialSocket(int generation) async {
+    final cut = _deviceTutorialCut;
+    final active = _capture.stagedReadModel.state.active;
+    final device = _recordingDevice;
+    if (cut == null || cut.generation != generation) return null;
+    if (!_switchingDeviceTutorialSocket ||
+        _captureControllerDisposed ||
+        !_captureSessionIsCurrent(cut.token) ||
+        _deviceIdentityStale(cut.deviceRevision) ||
+        _preferences.uid != cut.uid ||
+        device == null ||
+        active == null ||
+        active.source != CaptureSource.pendant) {
+      _deviceTutorialCut = null;
+      return null;
+    }
+    final closing = _abandonTranscriptionSocket(reason: 'device tutorial needs live transcription');
+    _deviceTutorialCut = null;
+    // Retirement clears the preview's in-memory copies. Closing detached the
+    // old socket synchronously, so none of those copies can be replayed.
+    _rollCaptureSession(device.id);
     final token = _sessionOwner?.token;
-    final deviceRevision = _deviceIdentityRevision;
-    await _abandonTranscriptionSocket(reason: 'device tutorial needs live transcription');
-    if (!_captureSessionIsCurrent(token) || _deviceIdentityStale(deviceRevision)) return;
-    await _initiateWebsocket(
-      audioCodec: previous.codec,
-      sampleRate: previous.sampleRate,
-      source: previous.source,
-      force: true,
-      deviceTutorial: true,
-    );
+    _recordingTelemetry.complete(reason: 'session_roll');
+    final recordingId = _recordingTelemetry.prepare(source: 'pendant_live', requestOrigin: 'automatic_roll');
+    final phone = _wal.getSyncs().phone;
+    final sealed =
+        phone is LocalWalSyncImpl ? phone.rotateActiveRecordingSessionId(recordingId) : phone.finalizeCurrentSession();
+    _resetLiveConversationWindow();
+    _markCaptureStarted();
+    final minted = MintedRecordingId(active.sessionKey, recordingId);
+    bool current() =>
+        !_captureControllerDisposed &&
+        _captureSessionIsCurrent(token) &&
+        !_deviceIdentityStale(cut.deviceRevision) &&
+        _preferences.uid == cut.uid;
+
+    try {
+      await Future.wait<void>([closing, sealed]);
+      if (current()) {
+        await _initiateWebsocket(
+          audioCodec: cut.socket.codec,
+          sampleRate: cut.socket.sampleRate,
+          source: cut.socket.source,
+          force: true,
+          deviceTutorial: true,
+        );
+      }
+    } catch (error) {
+      // The ID/WAL cut has already happened. Commit it even when I/O fails
+      // so normal reconnect and WAL retries continue against the correct IDs.
+      Logger.warning('[Capture] Device tutorial socket handoff failed: ${error.runtimeType}');
+      if (current()) _startKeepAliveServices();
+    }
+    return current() ? minted : null;
   }
 
   Future<void> _abandonTranscriptionSocket({required String reason}) async {

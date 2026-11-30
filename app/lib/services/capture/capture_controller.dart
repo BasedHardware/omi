@@ -359,7 +359,13 @@ class CaptureController extends ChangeNotifier
   final Future<bool> Function(String, List<String>)? _excludeSpeaker;
   DeviceOnboardingProvider? _deviceOnboardingProvider;
   CaptureOwned? _deviceTutorialListener;
-  int? _deviceTutorialSocketGeneration;
+  ({
+    TranscriptSegmentSocketService socket,
+    int generation,
+    CaptureSessionToken? token,
+    int deviceRevision,
+    String uid,
+  })? _deviceTutorialCut;
 
   DeviceOnboardingProvider? get deviceOnboardingProvider => _deviceOnboardingProvider;
   set deviceOnboardingProvider(DeviceOnboardingProvider? tutorial) {
@@ -1958,6 +1964,7 @@ class CaptureController extends ChangeNotifier
     CustomSttConfig? customSttConfig,
     Geolocation? geolocation,
     bool localPreview = false,
+    bool deviceTutorial = false,
   }) {
     return _openSocketOverride?.call(
           codec: codec,
@@ -1979,6 +1986,7 @@ class CaptureController extends ChangeNotifier
               customSttConfig: customSttConfig,
               geolocation: geolocation ?? _sessionGeolocation,
               localPreview: localPreview,
+              deviceTutorial: deviceTutorial,
             );
   }
 
@@ -2102,8 +2110,9 @@ class CaptureController extends ChangeNotifier
     // journal pendant audio; the server decides admission (batch lane etc.).
     final allowed = await previewAllowed.catchError((Object _) => true);
     if (!_captureSessionIsCurrent(sessionToken) || _deviceIdentityStale(deviceRevision)) return null;
+    final tutorial = deviceTutorial || _deviceTranscriptionDemoActive;
     final refusal = allowed
-        ? _localPreviewRefusal(codec, customStt: effectiveConfig != null, deviceTutorial: deviceTutorial)
+        ? _localPreviewRefusal(codec, customStt: effectiveConfig != null, deviceTutorial: tutorial)
         : LocalPreviewClientRefusal.killSwitch;
     final localPreview = _localPreview.preview != null && refusal == null && !_localPreview.engineUnavailableForCapture;
     if (refusal != null) _localPreview.preview?.clientRefused(refusal.wireName, midSession: false);
@@ -2120,6 +2129,7 @@ class CaptureController extends ChangeNotifier
       customSttConfig: effectiveConfig,
       geolocation: _sessionGeolocation,
       localPreview: localPreview,
+      deviceTutorial: tutorial,
     );
     if (!_captureSessionIsCurrent(sessionToken) || _deviceIdentityStale(deviceRevision)) {
       await socket?.stop(reason: 'stale transcription socket attempt');
