@@ -97,9 +97,9 @@ class _Evidence:
     stores is dropped by the storage, and labels bind by segment id, so either also ends the window.
     """
 
-    def __init__(self):
+    def __init__(self, share=None):
         storage = grouping_storage
-        share = EVIDENCE_SHARE
+        share = EVIDENCE_SHARE if share is None else share
         self.unit_cap, self.unit_encoded_cap = share * storage.MAX_BYTES, share * storage.MAX_ENCODED_BYTES
         self.total_cap = share * storage.MAX_TIMING_TOTAL_BYTES
         self.encoded_cap = share * storage.MAX_TIMING_TOTAL_ENCODED_BYTES
@@ -624,6 +624,19 @@ def is_unlocked(row):
 
 # Reliability experiment end_open_conversation: the owner-level End instant that closed a conversation.
 CUT_FIELD = 'v3_manual_cut_at'
+# Persisted on a continuation the hard limits split from a locked row (v3/locked_append): that owner. It carries the
+# owner's Home visibility, never its End.
+HOME_OWNER_FIELD = 'v3_home_owner'
+
+
+def _takes_end(row, line, existing):
+    """Whether ``row``, owning a window's last ``line``, takes the window's End: a continuation only for a distinct
+    End, one cut after its owner's."""
+    home = existing.get(row.get(HOME_OWNER_FIELD) or '')
+    if home is None:
+        return True
+    cut = home.get(CUT_FIELD)
+    return isinstance(cut, datetime) and line['start'] > cut
 
 
 def ending_cut(finished_at, cuts, silence_gap):
@@ -1164,7 +1177,7 @@ def preserve_finished_windows(
                 target['finished'] = target['finished'] or window['finished']
                 if not window.get('_defer_lock'):
                     target['_defer_lock'] = False
-                if line is window['lines'][-1] and window.get('manual_end'):
+                if line is window['lines'][-1] and window.get('manual_end') and _takes_end(owner, line, existing):
                     target['manual_end'] = True
                     target['_finalization_finish_source'] = window.get('_finalization_finish_source')
                     if line is window.get('_native_manual_tail'):

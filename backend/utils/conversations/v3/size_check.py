@@ -21,6 +21,7 @@ from database.conversations_v3_row_codec import (
     encode_row,
     staged_sizes,
 )
+from models.transcript_segment import strip_grouping_internal_fields
 from utils.conversations import speaker_grouping_storage, terminal_settled
 from utils.conversations.v3 import planner
 
@@ -54,6 +55,11 @@ def storable(field, document):
     return 0 <= field <= HARD_FIELD_LIMIT and 0 <= document <= HARD_DOCUMENT_LIMIT
 
 
+# Transient: (segment ids, line indices) a locked row's late-line evidence choice (v3/locked_append.choose) gave
+# their own placement back for, and the placements it expects the bytes to keep.
+CHOICE = '_v3_evidence_choice'
+
+
 def _placement(segment):
     speaker = segment.get('provider_speaker') if isinstance(segment, dict) else None
     if not isinstance(speaker, dict):
@@ -85,6 +91,10 @@ def evidence_kept(uid, row, encoded):
         want is None or want == _placement(got) for want, got in zip(expected, stored)
     )
     return kept, False
+
+
+def placement(segment):
+    return _placement(segment)
 
 
 def placed(uid, row, encoded):
@@ -132,7 +142,15 @@ def check(uid, rows, existing):
             continue
         prior = existing.get(row['id'])
         row.pop(SUPPRESSED, None)
+        chosen, expected = row.pop(CHOICE, None) or ((), set())
         encoded, field, document, kept, failed, seen = prepare(uid, row, prior)
+        if chosen and encoded is not None and not failed and storable(field, document):
+            if not expected <= (placed(uid, row, encoded) or set()):
+                # The bytes lost a placement the choice expected: the chosen evidence comes off, checked once more.
+                for segment in row.get('transcript_segments') or []:
+                    if segment.get('id') in chosen:
+                        strip_grouping_internal_fields(segment)
+                encoded, field, document, kept, failed, seen = prepare(uid, row, prior)
         locked = prior is not None and not planner.is_unlocked(prior)
         # A locked row appends as main, whose codec may drop evidence past capacity: its probed bytes are written.
         if encoded is not None and (kept or locked) and not failed and storable(field, document):

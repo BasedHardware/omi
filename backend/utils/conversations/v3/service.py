@@ -832,6 +832,7 @@ async def _plan_projection(
         ) - revoked_native_ids
         taken = set()
         allocated = {}
+        planned = {}  # this pass's rows by id, for continuations' owners
         await run_blocking(db_executor, visibility.hydrate_recognition, uid, recordings, windows)
         for window in windows:
             # An affirmative transcription failure is terminal even before the silence deadline.
@@ -875,7 +876,7 @@ async def _plan_projection(
                 manual_end_home_visible=manual_end_home_visible_enabled(),
             )
             # A continuation the hard limits required shows on Home as its owner does (main appended there).
-            locked_append.shown_as_owner(row, window, existing)
+            locked_append.shown_as_owner(row, window, planned, existing)
             if (
                 size_cap
                 and prior
@@ -902,43 +903,32 @@ async def _plan_projection(
                             routed.remove(part)
                             short.extend(part['lines'])
 
-                    def retained(own):
-                        # ``own``: the short lines that keep their own placement; the others are appended without.
-                        keep = {id(line): line for line in held + inside}
-                        keep.update(
-                            (id(line), line if id(line) in own else locked_append.unplaced(line)) for line in short
+                    keep = {id(line): line for line in held + inside}
+                    keep.update((id(line), locked_append.unplaced(line)) for line in short)
+                    lines = [keep[id(line)] for line in window['lines'] if id(line) in keep]
+                    kept = {**window, 'lines': lines}
+                    kept_row = (
+                        planner.build(
+                            uid,
+                            kept,
+                            recordings,
+                            current_window,
+                            allocated=allocated,
+                            manual_end_home_visible=manual_end_home_visible_enabled(),
                         )
-                        lines = [keep[id(line)] for line in window['lines'] if id(line) in keep]
-                        kept = {**window, 'lines': lines}
-                        return kept, (
-                            planner.build(
-                                uid,
-                                kept,
-                                recordings,
-                                current_window,
-                                allocated=allocated,
-                                manual_end_home_visible=manual_end_home_visible_enabled(),
-                            )
-                            if lines
-                            else None
-                        )
-
-                    # Turn by turn, a short line keeps its own placement only if every placement already kept stays.
-                    own = set()
-                    kept, kept_row = retained(own)
-                    found = (
-                        await run_blocking(db_executor, locked_append.placed, uid, kept_row, prior) if short else None
+                        if lines
+                        else None
                     )
-                    for line in short:
-                        if found is None:
-                            break  # the stripped row itself fails the codec or a hard limit: main's path decides
-                        trial, trial_row = retained(own | {id(line)})
-                        more = await run_blocking(db_executor, locked_append.placed, uid, trial_row, prior)
-                        if more is not None and found <= more:
-                            own.add(id(line))
-                            kept, kept_row, found = trial, trial_row, more
-                    if kept_row is None or await run_blocking(
-                        db_executor, locked_append.storable, uid, kept_row, prior
+                    if kept_row is not None and short:
+                        # Each line's own placement where the storage's capacity rules keep it at no cost to the row's.
+                        locked_append.place(
+                            kept_row, {line['segment'].get('id'): locked_append.evidence(line) for line in short}
+                        )
+                    # Only evidence overflowing: the kept row is part of the grown one, so within the hard limits.
+                    if (
+                        kept_row is None
+                        or excess == 'evidence'
+                        or await run_blocking(db_executor, locked_append.storable, uid, kept_row, prior)
                     ):
                         windows.extend(routed)
                         if kept_row is None:
@@ -1127,6 +1117,7 @@ async def _plan_projection(
                 row['v3_process_pending'] = False
                 row['v3_backfill_process_pending'] = True
             rows.append(row)
+            planned[row['id']] = row
             for rid, claims in row['_v3_claims'].items():
                 allocated.setdefault(rid, []).extend((claim['start'], claim['end']) for claim in claims)
         if merge is not None:

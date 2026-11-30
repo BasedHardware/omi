@@ -6,13 +6,17 @@ inside its own claimed audio (only it can play them), as long as that is within 
 timing fallback keeps placements past full-evidence capacity, as on main. Only the speech main's own append dedupe
 calls new and that lies outside the row's claims goes to continuations, cut by main's budget and the evidence budget,
 untitled, and shown on Home as their owner was; when only evidence overflows, a continuation Home would hide stays on
-the visible row instead, each line with its own placement unless that costs one the row already keeps. A probe whose codec keeps failing leaves main's normal path.
+the visible row instead, each line with its own placement where the storage's capacity rules say it costs none the
+row keeps (``choose``), checked once on the commit's own bytes (``size_check.check``). A probe whose codec keeps failing leaves main's normal path.
 """
 
+import json
 import logging
+import time
 from copy import deepcopy
 
-from models.transcript_segment import strip_grouping_internal_fields
+from models.transcript_segment import GROUPING_INTERNAL_FIELDS, strip_grouping_internal_fields
+from utils.conversations import speaker_grouping_storage as storage
 from utils.conversations.v3 import planner, size_check
 
 logger = logging.getLogger(__name__)
@@ -20,7 +24,7 @@ logger = logging.getLogger(__name__)
 # Transient (``_v3_``): a window of new late lines split off a locked row; it never time-matches a prior.
 CONTINUATION_FIELD = '_v3_late_continuation'
 # Persisted on a continuation the hard limits required: its owner, whose effective Home visibility it shows.
-OWNER_FIELD = 'v3_home_owner'
+OWNER_FIELD = planner.HOME_OWNER_FIELD
 HOME_FIELDS = ('home_hidden', 'home_hidden_reason')
 
 
@@ -72,10 +76,12 @@ def overflows(uid, row, prior):
     return 'evidence' if size_check.storable(field, document) else 'hard'
 
 
-def shown_as_owner(row, window, existing):
-    """Give a continuation its owner's effective Home visibility, on every build while the owner stands; its own
-    classification and End ownership are untouched."""
-    owner = existing.get(window.get(OWNER_FIELD) or row.get(OWNER_FIELD) or '')
+def shown_as_owner(row, window, planned, existing):
+    """Give a continuation its owner's effective Home visibility: the owner as planned in this pass (``planned``),
+    else as loaded. It is persisted on every build while the owner stands; its own classification and End are
+    untouched (``planner._takes_end``)."""
+    owner_id = window.get(OWNER_FIELD) or row.get(OWNER_FIELD)
+    owner = planned.get(owner_id) or existing.get(owner_id) if owner_id else None
     if owner and not owner.get('deleted'):
         row.update({field: owner.get(field) for field in HOME_FIELDS}, **{OWNER_FIELD: owner['id']})
 
@@ -87,12 +93,87 @@ def unplaced(line):
     return {**line, 'segment': segment}
 
 
-def placed(uid, row, prior):
-    """Line indices whose placement ``row``'s commit bytes keep, or None if they fail the codec or a hard limit."""
-    encoded, field, document, _, failed, _ = size_check.prepare(uid, row, prior)
-    if encoded is None or failed or not size_check.storable(field, document):
-        return None
-    return size_check.placed(uid, row, encoded)
+def evidence(line):
+    """The speaker-evidence fields of a late line's own segment."""
+    return {key: line['segment'][key] for key in GROUPING_INTERNAL_FIELDS if key in line['segment']}
+
+
+def _sidecar(segment, now):
+    """(plaintext bytes, encrypted bytes) of the per-segment sidecar ``protect_segments`` writes for ``segment``, or
+    None when it writes none."""
+    values = {key: segment[key] for key in GROUPING_INTERNAL_FIELDS if key in segment and key != storage.FIELD}
+    if values:
+        if values.get('speaker_grouping_shadow'):
+            values.setdefault('speaker_grouping_shadow_expires_at', now + storage.PREDICTION_TTL_SECONDS)
+        size = len(json.dumps({'id': segment.get('id'), 'values': values}).encode())
+        return size, planner._encrypted(size)  # pyright: ignore[reportPrivateUsage]
+    existing = segment.get(storage.FIELD)
+    return (
+        None if existing is None else (0, len(existing) if isinstance(existing, str) else storage.MAX_ENCODED_BYTES + 1)
+    )
+
+
+def choose(row, extra):
+    """(segment ids of ``extra`` whose own placement ``row`` can store without costing one it keeps, line indices the
+    commit bytes are then expected to place), by the storage's own capacity rules, with no encode.
+
+    ``row`` holds the late lines without their placements; ``extra`` maps their segment ids to their evidence, in
+    order. While every per-segment sidecar fits (count, plaintext and encrypted totals), a line joins only if they
+    all still fit; past that capacity the codec keeps only the timing fallback, so a line joins only if its timing
+    evidence fits beside what is kept (the planner's exact tally, at the hard caps).
+    """
+    now = time.time()
+    segments = row.get('transcript_segments') or []
+    sizes = [_sidecar(segment, now) for segment in segments]
+    count = sum(size is not None for size in sizes)
+    plain = sum(size[0] for size in sizes if size is not None)
+    encoded = sum(size[1] for size in sizes if size is not None)
+
+    def fits(n, p, e):
+        return n <= storage.MAX_SEGMENTS and p <= storage.MAX_BYTES and e <= storage.MAX_ENCODED_BYTES
+
+    sidecars = fits(count, plain, encoded) and all(
+        size is None or size[1] <= storage.MAX_ENCODED_BYTES for size in sizes
+    )
+    timing = planner._Evidence(share=1.0)  # pyright: ignore[reportPrivateUsage]
+    expected = set()
+    for index, segment in enumerate(segments):
+        if sidecars:
+            if size_check.placement(segment) is not None:
+                expected.add(index)
+            continue
+        cost = planner._evidence_cost({'segment': segment})  # pyright: ignore[reportPrivateUsage]
+        if cost is not None and timing.admits(cost):
+            timing.add(cost)
+            expected.add(index)
+    index_of = {segment.get('id'): index for index, segment in enumerate(segments)}
+    chosen = []
+    for sid, fields in extra.items():
+        segment = {'id': sid, **fields}
+        if sidecars:
+            size = _sidecar(segment, now)
+            if size is None or not fits(count + 1, plain + size[0], encoded + size[1]):
+                continue
+            count, plain, encoded = count + 1, plain + size[0], encoded + size[1]
+        else:
+            cost = planner._evidence_cost({'segment': segment})  # pyright: ignore[reportPrivateUsage]
+            if cost is None or not timing.admits(cost):
+                continue
+            timing.add(cost)
+        chosen.append(sid)
+        if sid in index_of:
+            expected.add(index_of[sid])
+    return chosen, expected
+
+
+def place(row, extra):
+    """Give ``row``'s late lines the evidence ``choose`` allows, and record the choice for the commit's one real-codec
+    check (``size_check.CHOICE``), which takes it off again if the bytes would lose a placement it expected."""
+    chosen, expected = choose(row, extra)
+    for segment in row.get('transcript_segments') or []:
+        if segment.get('id') in chosen:
+            segment.update(extra[segment['id']])
+    row[size_check.CHOICE] = (set(chosen), expected)
 
 
 def storable(uid, row, prior):

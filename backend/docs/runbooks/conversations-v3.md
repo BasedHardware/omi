@@ -265,8 +265,9 @@ as main would (`outcome=recut`). A locked row appends late speech as
 on main unless the grown row would pass Firestore's hard limits or lose speaker evidence; then it keeps the new turns
 inside its own claimed audio and only the rest goes to continuation rows (`event=v3_locked_late_append`), shown on Home
 as their owner is, whatever their classification (`v3_home_owner`); when only evidence overflows, speech Home would
-hide as its own row stays on the visible row, each turn with its own placement unless that would cost one the row
-already keeps. If even that
+hide as its own row stays on the visible row, each turn with its own placement where the storage's capacity rules
+keep it at no cost to the row's (one real-codec check of the committed bytes). A continuation never takes its owner's
+End. If even that
 passes a hard limit the row grows as on main and the commit parks.
 Count `event=v3_transcript_size_cap_split` log lines to see splits. A commit Firestore still
 rejects for size (whole document or one property) parks the owner as `document_too_large`

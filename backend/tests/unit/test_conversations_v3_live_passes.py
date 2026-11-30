@@ -6,6 +6,7 @@ replaced by a full read of the fixture (recordings plus every derived row), so t
 cap and preservation paths, not the loader's query plan.
 """
 
+from collections import Counter
 from copy import deepcopy
 import base64
 from datetime import datetime, timedelta, timezone
@@ -1449,12 +1450,21 @@ async def test_evidence_only_overflow_keeps_claim_bound_turns_on_the_locked_card
     original placement and the late turn's own, on re-arm too.
     Round-17 review (``mixed``: 250 + 5 + 2 lines, the sidecars hold 256; ``alternating``): late turns are chosen in
     order, each keeping its own placement only if every placement already kept stays. The committed bytes keep every
-    original and in-claim placement plus exactly those late turns', on re-arm too."""
+    original and in-claim placement plus exactly those late turns', on re-arm too.
+    Round-18 review: the choice is made by the storage's capacity rules, not by probes; the card is encoded at most
+    twice per pass (its overflow probe and its committed bytes)."""
     from tests.unit.test_conversations_v3_engine import dinner_segments
     from utils.conversations import speaker_grouping_storage as storage
 
     stamped, count, late_stamps, capacity, keeping = EVIDENCE_CASES[case]
-    scaled_budgets(monkeypatch)
+    size_check = scaled_budgets(monkeypatch)
+    encodes, real_prepare = Counter(), size_check.prepare
+
+    def counted(uid, row, prior):
+        encodes[row['id']] += 1
+        return real_prepare(uid, row, prior)
+
+    monkeypatch.setattr(size_check, 'prepare', counted)
     monkeypatch.setattr(storage, 'MAX_SEGMENTS', capacity)
     size_guard(monkeypatch, factor=10)
     first = dinner_segments(lines=25, minutes=10)
@@ -1496,7 +1506,9 @@ async def test_evidence_only_overflow_keeps_claim_bound_turns_on_the_locked_card
         if rearm:
             for rid in ('r', 'late0'):
                 strict.rows[path(rid)]['v3_pending'] = True
+        encodes.clear()
         assert await run(strict, monkeypatch, last + timedelta(minutes=30 + 10 * rearm)) == 'committed'
+        assert encodes[card['id']] <= 2, encodes
         (kept,) = derived(strict)
         assert kept['id'] == card['id'] and not kept['home_hidden']
         assert sorted(s['id'] for s in decoded(kept)) == sorted(
@@ -1512,44 +1524,61 @@ async def test_evidence_only_overflow_keeps_claim_bound_turns_on_the_locked_card
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('kind', ['conversation', 'media', 'background'])
+@pytest.mark.parametrize('kind', ['conversation', 'media', 'background', 'media-toggle'])
 async def test_a_required_continuation_shows_as_its_visible_owner(strict, monkeypatch, kind):
     """Round-16/17 reviews, at a twentieth: a visible End card grows from 35 to 54 lines, to 49,872 B field /
     51,023 B document (the review's 450 -> 777 lines, 1,043,824 / 1,045,746 B). Ten more turns, 140 words, from
     another late source would pass the hard limits, so they need a continuation. Main shows them on its visible card
     at once; the continuation takes the owner's effective Home visibility on its first committed write, whatever
     the classification (conversation, media, recognized background: each would hide it as its own row), keeps its
-    own classification, plays 10/10, and stays visible on re-arm."""
+    own classification, plays 10/10, and stays visible on re-arm.
+    Round-18 review: the End stays the owner's alone. Once the continuation has settled, re-arm leaves exactly one
+    End, no cut stamp on the continuation and no processing re-queued. ``media-toggle``: manual-End Home visibility
+    is off for the first two passes and on when the ten turns land; the continuation follows the owner as planned in
+    that pass (visible), not as it was stored (hidden)."""
     from tests.unit.test_conversations_v3_engine import dinner_segments
 
     size_check = scaled_budgets(monkeypatch, 20)
     written = size_guard(monkeypatch, factor=20)
+    toggle = kind == 'media-toggle'
+    kind = 'media' if toggle else kind
+    monkeypatch.setenv('CONVERSATIONS_V3_MANUAL_END_HOME_VISIBLE', 'off' if toggle else 'on')
     outline = [{'first_line': 1, 'kind': kind, 'title': 'Talk', 'line': '', 'people': [], 'sections': []}]
     first = dinner_segments(lines=35, minutes=15)
     last = T0 + timedelta(seconds=first[-1]['end'])
     put_recording(strict, first, status='completed', landed=last)
     assert await run(strict, monkeypatch, last + timedelta(minutes=10), outline_entries=outline) == 'committed'
     (card,) = derived(strict)
-    strict.rows[path(card['id'])].update({service.planner.CUT_FIELD: last + timedelta(seconds=280), 'manual_end': True})
+    end = last + timedelta(seconds=280)  # the owner's End, recorded on its source as the End writes it
+    strict.rows[path(card['id'])].update({service.planner.CUT_FIELD: end, 'manual_end': True})
+    strict.rows[path('r')].update(v3_manual_end=True, finished_at=end)
     lines, row = late_recording('late0', last + timedelta(seconds=1), 19, 120, seed=0)
     strict.rows[path('late0')] = row
     assert await run(strict, monkeypatch, last + timedelta(minutes=30), outline_entries=outline) == 'committed'
     (grown,) = derived(strict)
-    assert grown['id'] == card['id'] and not grown['home_hidden'] and len(decoded(grown)) == 54
+    assert grown['id'] == card['id'] and grown['home_hidden'] is toggle and len(decoded(grown)) == 54
     assert size_check.FIELD_LIMIT < max(f for f, _ in written) <= size_check.HARD_FIELD_LIMIT
-    at = last + timedelta(seconds=2)
+    at = strict.rows[path('late0')]['finished_at'] + timedelta(seconds=1)  # after every card line, before the End
     ten, row = late_recording('late1', at, 10, 14, seed=1)
     strict.rows[path('late1')] = {**row, 'audio_files': [{'id': 'f1', 'started_at': at, 'duration': 60}]}
+    monkeypatch.setenv('CONVERSATIONS_V3_MANUAL_END_HOME_VISIBLE', 'on')
     for rearm in (False, True):
         if rearm:
+            settled = {'status': 'completed', 'v3_process_pending': False, 'v3_notes_written': True}
+            strict.rows[path(continuation['id'])].update(settled)  # its processing ran
             strict.rows[path('late1')]['v3_pending'] = True
         now = last + timedelta(minutes=40 + 10 * rearm)
         assert await run(strict, monkeypatch, now, outline_entries=outline) == 'committed'
         rows = derived(strict)
+        owner = next(r for r in rows if r['id'] == card['id'])
         (continuation,) = [r for r in rows if r['id'] != card['id']]
         assert sorted(s['id'] for s in decoded(continuation)) == sorted(s['id'] for s in ten)
-        assert continuation['home_hidden'] is False  # from its first committed write
-        assert continuation['kind'] == grown['kind'] and not continuation['manual_end'] or rearm
+        assert owner['home_hidden'] is False and continuation['home_hidden'] is False  # from its first write
+        assert continuation['kind'] == grown['kind']
+        assert [r['id'] for r in rows if r['manual_end']] == [card['id']]  # one End, the owner's
+        assert not continuation.get(service.planner.CUT_FIELD)
+        if rearm:
+            assert continuation['status'] == 'completed' and not continuation.get('v3_process_pending')
         assert_playable([continuation], {'late1': at})
 
 
