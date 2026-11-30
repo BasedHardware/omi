@@ -15867,4 +15867,7 @@ class AppLocalizationsTh extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'สำเนาของการสนทนาที่คุณมีอยู่แล้ว ข้อมูลเหล่านี้จะอยู่ในโทรศัพท์เครื่องนี้จนกว่าเซิร์ฟเวอร์จะยืนยันว่าไม่มีอะไรขาดหาย จากนั้นจะล้างอัตโนมัติ';
+
+  @override
+  String get cancelCheckMyOmi => 'ตรวจสอบ Omi ของฉัน';
 }

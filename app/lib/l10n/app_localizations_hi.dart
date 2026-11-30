@@ -15924,4 +15924,7 @@ class AppLocalizationsHi extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'आपके पास पहले से मौजूद बातचीत की कॉपियां। ये इस फ़ोन पर तब तक रहती हैं जब तक सर्वर यह पुष्टि नहीं कर देता कि कुछ भी गायब नहीं है, और फिर अपने आप हट जाती हैं।';
+
+  @override
+  String get cancelCheckMyOmi => 'मेरा Omi जांचें';
 }

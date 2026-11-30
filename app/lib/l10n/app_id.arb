@@ -4828,5 +4828,6 @@
     "deviceCheckingCopiesCaption": "percakapan yang direkam",
     "deviceCatchUpAlsoChecking": "+ {duration} sedang diperiksa",
     "onTheWayCheckingTitle": "Sedang diperiksa",
-    "onTheWayCheckingFootnote": "Salinan percakapan yang sudah Anda miliki. Salinan ini tetap ada di ponsel ini sampai server memastikan tidak ada yang kurang, lalu terhapus dengan sendirinya."
+    "onTheWayCheckingFootnote": "Salinan percakapan yang sudah Anda miliki. Salinan ini tetap ada di ponsel ini sampai server memastikan tidak ada yang kurang, lalu terhapus dengan sendirinya.",
+    "cancelCheckMyOmi": "Periksa Omi Saya"
 }

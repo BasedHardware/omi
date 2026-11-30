@@ -4793,5 +4793,6 @@
     "deviceCheckingCopiesCaption": "nahrané konverzácie",
     "deviceCatchUpAlsoChecking": "+ {duration} sa kontroluje",
     "onTheWayCheckingTitle": "Kontroluje sa",
-    "onTheWayCheckingFootnote": "Kópie konverzácií, ktoré už máte. Zostávajú v tomto telefóne, kým server nepotvrdí, že nič nechýba, a potom sa vymažú automaticky."
+    "onTheWayCheckingFootnote": "Kópie konverzácií, ktoré už máte. Zostávajú v tomto telefóne, kým server nepotvrdí, že nič nechýba, a potom sa vymažú automaticky.",
+    "cancelCheckMyOmi": "Skontrolovať môj Omi"
 }

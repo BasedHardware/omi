@@ -15950,4 +15950,7 @@ class AppLocalizationsMr extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'तुमच्याकडे आधीच असलेल्या संभाषणांच्या प्रती. सर्व्हर काहीही कमी नाही याची खात्री देईपर्यंत त्या या फोनवर राहतात आणि नंतर आपोआप साफ होतात.';
+
+  @override
+  String get cancelCheckMyOmi => 'माझा Omi तपासा';
 }

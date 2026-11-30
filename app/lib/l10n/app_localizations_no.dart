@@ -15947,4 +15947,7 @@ class AppLocalizationsNo extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'Kopier av samtaler du allerede har. De blir på denne telefonen til serveren bekrefter at ingenting mangler, og tømmes så automatisk.';
+
+  @override
+  String get cancelCheckMyOmi => 'Sjekk min Omi';
 }

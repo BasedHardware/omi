@@ -4793,5 +4793,6 @@
     "deviceCheckingCopiesCaption": "opgenomen gesprekken",
     "deviceCatchUpAlsoChecking": "+ {duration} wordt gecontroleerd",
     "onTheWayCheckingTitle": "Wordt gecontroleerd",
-    "onTheWayCheckingFootnote": "Kopieën van gesprekken die je al hebt. Ze blijven op deze telefoon totdat de server heeft bevestigd dat er niets ontbreekt, en worden daarna vanzelf gewist."
+    "onTheWayCheckingFootnote": "Kopieën van gesprekken die je al hebt. Ze blijven op deze telefoon totdat de server heeft bevestigd dat er niets ontbreekt, en worden daarna vanzelf gewist.",
+    "cancelCheckMyOmi": "Mijn Omi controleren"
 }

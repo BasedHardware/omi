@@ -91,20 +91,38 @@ def test_llm_measurement_is_on_without_revision_reuse_and_has_bounded_labels(mon
     assert 'synthetic-user' not in caplog.text and 'synthetic-episode' not in caplog.text
 
 
-def test_attach_before_create_membership_is_adopted_without_a_ghost_row():
+def test_create_never_reads_retired_episode_links_and_writes_no_ghost_row(monkeypatch):
     from database import conversation_recorded_time
+    from tests.unit.fixtures import strict_firestore_transaction as strict
 
     store = StrictFirestore()
-    store.rows[('users', 'u', 'episode_links', 'new')] = {'episode_id': 'existing-episode'}
+    read_paths = []
+    original_get = strict.StrictFirestoreDocument.get
+
+    def spy_get(self, *args, **kwargs):
+        read_paths.append(self.path)
+        return original_get(self, *args, **kwargs)
+
+    monkeypatch.setattr(strict.StrictFirestoreDocument, 'get', spy_get)
     payload = {'id': 'new', 'status': 'in_progress', 'started_at': T0, 'created_at': T0}
     conversation_recorded_time.stamp_for_write(payload)
     assert ('users', 'u', 'conversations', 'new') not in store.rows
     assert conversation_recorded_time.create_if_absent('u', payload, firestore_client=store) == (True, False)
     saved = store.rows[('users', 'u', 'conversations', 'new')]
-    assert saved['episode_id'] == 'existing-episode'
+    assert 'episode_id' not in saved
     assert saved['recorded_start'] == saved['recorded_end'] == T0
     assert saved['clock'] == 'live_capture' and saved['arrival_at'] is not None
     assert conversation_recorded_time.create_if_absent('u', payload, firestore_client=store) == (False, False)
+    # The retired Episodes engine's links (SCA-5535) are never consulted.
+    assert read_paths and not any('episode_links' in path for path in read_paths)
+
+
+def test_conversation_write_paths_never_name_retired_episode_links():
+    # Create and processing writes (upsert_conversation_with_lifecycle) used to
+    # adopt an episode_links membership; that collection is retired (SCA-5535).
+    root = Path(__file__).resolve().parents[2]
+    for file in ('database/conversation_recorded_time.py', 'database/conversations.py'):
+        assert 'episode_links' not in (root / file).read_text(), file
 
 
 def test_arrival_cannot_manufacture_a_missing_recorded_origin():

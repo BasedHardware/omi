@@ -83,7 +83,10 @@ PINNED: dict[str, dict[str, str]] = {
         # from config.episodes to config.output_language); prompt text and output are unchanged.
         # SCA-5535 PR4a drops an unused TYPE_CHECKING import of the deleted episode_evidence module from
         # utils/llm/conversation_processing.py; prompt text and output are unchanged.
-        'notes-11': 'a002f96b48ef0e0e789cd960c13b64933cd3d758a34aa9db2a49e4c575a003d8',
+        # SCA-5535 residue removal drops the unused episode_quality from utils/summary_quality.py; no notes
+        # code path called it, so prompt text and output are unchanged.
+        # SCA-5449 adds request-budget handling and notes-lane telemetry; neither changes generated output.
+        'notes-11': '5bf21a6b5a2aae51818e00db4640403d0f66aa585228828e657512a8ebfb7f59',
     },
     'l1': {'l1-1': '0ad51076315481003b05af2a90ce18797539846e35f4970680dff906c00b7d70'},
 }
