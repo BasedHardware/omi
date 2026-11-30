@@ -50,7 +50,6 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
   bool _busy = false;
   bool _dismissed = false;
   bool _monthlyOffered = false;
-  final _priceLine = GlobalKey();
 
   @override
   void initState() {
@@ -118,24 +117,8 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
   /// A free-trial button may only open checkout while the backend still offers that trial.
   bool get _canCheckout => context.read<UsageProvider>().subscription?.trialEligible == true;
 
-  /// At the largest text sizes on the smallest phones the price line and the button can be taller than the
-  /// screen together. Then a tap on the button while the price line is cut off scrolls the whole price line
-  /// into view instead of starting checkout: checkout only starts with the whole price line on screen.
-  bool _revealPriceLine() {
-    final line = _priceLine.currentContext;
-    final scrollable = line == null ? null : Scrollable.maybeOf(line);
-    if (line == null || scrollable == null) return false;
-    final box = line.findRenderObject()! as RenderBox;
-    final viewport = scrollable.context.findRenderObject()! as RenderBox;
-    final top = box.localToGlobal(Offset.zero, ancestor: viewport).dy;
-    if (top >= -0.5 && top + box.size.height <= viewport.size.height + 0.5) return false;
-    Scrollable.ensureVisible(line, duration: OmiMotion.of(context).standard, curve: OmiMotion.standardCurve);
-    return true;
-  }
-
   /// The CTA. A reader back from the yearly checkout without buying is offered monthly, once.
   Future<void> _checkout(PaywallOffer offer) async {
-    if (_revealPriceLine()) return;
     final yearly = _yearly && offer.yearly != null;
     final outcome = await _purchase(offer);
     if (yearly && outcome == PaywallCheckoutOutcome.cancelled) await _offerMonthly(offer);
@@ -257,10 +240,9 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
     final dateFormat = DateFormat.yMMMd(Localizations.localeOf(context).toString());
     String onDay(int days) => dateFormat.format(now.add(Duration(days: days)));
     final slides = _slideSpecs(l10n);
-    // At accessibility text sizes a pinned footer would fill the screen, so the offer (price line, button,
-    // notes and legal links) ends the page's own scroll as one block at the reader's full text size.
-    // At every other size it stays pinned under the page, as before.
-    final offerInline = _accessibilityText(context);
+    // At accessibility text sizes the pinned footer would fill the screen, so the cancel note and the
+    // code hint scroll with the page there; at every other size they stay pinned under the button.
+    final notesScroll = _accessibilityText(context);
     final canRedeemCode = context.select<UsageProvider, bool>((usage) => usage.canRedeemPrepaidCode);
     final playBilled = context.select<UsageProvider, bool>((usage) => usage.playBilledPurchaser);
     final notes = [
@@ -365,41 +347,6 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
               final yearlySaving = yearly != null && monthly != null && monthly.amountMinor * 12 > yearly.amountMinor
                   ? monthly.amountMinor * 12 - yearly.amountMinor
                   : null;
-              // Like the plan cards: nothing on the page reacts while a checkout or restore runs.
-              final legalLinks = IgnorePointer(ignoring: _locked, child: const _LegalLinks());
-              // Inline at accessibility sizes, the notes and legal links go above the price line, so the
-              // button ends the page: wherever the button shows, its whole price line shows right above it.
-              final offerBlock = Column(
-                key: const Key('trial_paywall_offer'),
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (offerInline) ...[...notes, legalLinks, const SizedBox(height: 16)],
-                  if (selected != null) ...[
-                    KeyedSubtree(
-                      key: _priceLine,
-                      child: Text(
-                        selected.trialLabel(context, trialDays),
-                        key: const Key('trial_paywall_price_terms'),
-                        textAlign: TextAlign.center,
-                        style: OmiType.subhead.copyWith(color: _Paper.text, fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                  ],
-                  _Button(
-                    key: const Key('trial_paywall_cta'),
-                    // Google Play readers: Play's own trial-phase string, never an app-formatted zero.
-                    label: !usage.playBilledPurchaser
-                        ? l10n.paywallTrialCta(zero)
-                        : selected?.trialDisplay != null
-                            ? l10n.paywallTrialCta(selected!.trialDisplay!)
-                            : l10n.subscribe,
-                    busy: _busy,
-                    onPressed: offer == null || _busy ? null : () => _checkout(offer),
-                  ),
-                  if (!offerInline) ...[const SizedBox(height: 10), ...notes, legalLinks],
-                ],
-              );
               return Column(
                 children: [
                   Padding(
@@ -408,8 +355,7 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
                   ),
                   Expanded(
                     child: ListView(
-                      // Inline, the offer brings its own bottom space.
-                      padding: EdgeInsets.only(bottom: offerInline ? 0 : OmiSpacing.md),
+                      padding: const EdgeInsets.only(bottom: OmiSpacing.md),
                       clipBehavior: Clip.hardEdge,
                       children: [
                         const SizedBox(height: 18),
@@ -502,62 +448,78 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
                                       // the selection in that window redraws the terms
                                       // for one plan while the other plan's cart opens.
                                       ignoring: _locked,
-                                      child: IntrinsicHeight(
-                                        child: Row(
-                                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                                          children: [
-                                            if (monthly != null)
-                                              Expanded(
-                                                child: _PlanCard(
-                                                  key: const Key('trial_paywall_monthly'),
-                                                  title: l10n.billingMonthly,
-                                                  price: monthly.formatted,
-                                                  footnote: l10n.paywallTrialBilledMonthly,
-                                                  selected: !_yearly || yearly == null,
-                                                  onTap: () => setState(() => _yearly = false),
-                                                ),
-                                              ),
-                                            if (monthly != null && yearly != null) const SizedBox(width: 10),
-                                            if (yearly != null)
-                                              Expanded(
-                                                child: _PlanCard(
-                                                  key: const Key('trial_paywall_yearly'),
-                                                  title: l10n.billingYearly,
-                                                  price: yearly.formatted,
-                                                  // Play gives no "twelve months" or "saving" string; computed
-                                                  // amounts are never shown next to Play's own prices.
-                                                  wasPrice: monthly == null || usage.playBilledPurchaser
-                                                      ? null
-                                                      : formatBillingPrice(monthly.amountMinor * 12, monthly.currency),
-                                                  footnote: l10n.paywallTrialBilledYearly,
-                                                  saving: yearlySaving == null || usage.playBilledPurchaser
-                                                      ? null
-                                                      : l10n.paywallTrialSaveAmount(
-                                                          formatBillingPrice(yearlySaving, yearly.currency)),
-                                                  selected: _yearly || monthly == null,
-                                                  onTap: () => setState(() => _yearly = true),
-                                                ),
-                                              ),
-                                          ],
-                                        ),
+                                      child: _PlanCards(
+                                        stacked: notesScroll,
+                                        children: [
+                                          if (monthly != null)
+                                            _PlanCard(
+                                              key: const Key('trial_paywall_monthly'),
+                                              title: l10n.billingMonthly,
+                                              price: monthly.formatted,
+                                              footnote: l10n.paywallTrialBilledMonthly,
+                                              selected: !_yearly || yearly == null,
+                                              onTap: () => setState(() => _yearly = false),
+                                            ),
+                                          if (yearly != null)
+                                            _PlanCard(
+                                              key: const Key('trial_paywall_yearly'),
+                                              title: l10n.billingYearly,
+                                              price: yearly.formatted,
+                                              // Play gives no "twelve months" or "saving" string; computed
+                                              // amounts are never shown next to Play's own prices.
+                                              wasPrice: monthly == null || usage.playBilledPurchaser
+                                                  ? null
+                                                  : formatBillingPrice(monthly.amountMinor * 12, monthly.currency),
+                                              footnote: l10n.paywallTrialBilledYearly,
+                                              saving: yearlySaving == null || usage.playBilledPurchaser
+                                                  ? null
+                                                  : l10n.paywallTrialSaveAmount(
+                                                      formatBillingPrice(yearlySaving, yearly.currency)),
+                                              selected: _yearly || monthly == null,
+                                              onTap: () => setState(() => _yearly = true),
+                                            ),
+                                        ],
                                       ),
                                     ),
                         ),
-                        if (offerInline)
+                        if (notesScroll)
                           Padding(
-                            // On the plan cards' 16pt edges, so the price line and button get every point of
-                            // width and height the small phones have at the largest text size.
-                            padding: EdgeInsets.fromLTRB(16, 16, 16, bottom + OmiSpacing.xs),
-                            child: offerBlock,
+                            padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: notes),
                           ),
                       ],
                     ),
                   ),
-                  if (!offerInline)
-                    Padding(
-                      padding: EdgeInsets.fromLTRB(20, 8, 20, bottom + 8),
-                      child: offerBlock,
-                    ),
+                  _Footer(
+                    key: const Key('trial_paywall_footer'),
+                    accessibilityText: notesScroll,
+                    padding: EdgeInsets.fromLTRB(20, 8, 20, bottom + 8),
+                    offer: [
+                      if (selected != null) ...[
+                        Text(
+                          selected.trialLabel(context, trialDays),
+                          key: const Key('trial_paywall_price_terms'),
+                          textAlign: TextAlign.center,
+                          style: OmiType.subhead.copyWith(color: _Paper.text, fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+                      _Button(
+                        key: const Key('trial_paywall_cta'),
+                        // Google Play readers: Play's own trial-phase string, never an app-formatted zero.
+                        label: !usage.playBilledPurchaser
+                            ? l10n.paywallTrialCta(zero)
+                            : selected?.trialDisplay != null
+                                ? l10n.paywallTrialCta(selected!.trialDisplay!)
+                                : l10n.subscribe,
+                        busy: _busy,
+                        onPressed: offer == null || _busy ? null : () => _checkout(offer),
+                      ),
+                      if (!notesScroll) ...[const SizedBox(height: 10), ...notes],
+                    ],
+                    // Like the plan cards: nothing on the page reacts while a checkout or restore runs.
+                    legal: IgnorePointer(ignoring: _locked, child: const _LegalLinks()),
+                  ),
                 ],
               );
             },
@@ -612,6 +574,70 @@ const _accessibilityScale = 1.6;
 /// iOS accessibility text sizes (AX1 and up) and Android's largest font sizes.
 bool _accessibilityText(BuildContext context) => MediaQuery.textScalerOf(context).scale(1) >= _accessibilityScale;
 
+/// The pinned offer at the bottom of the page: price line, button, then the legal links.
+///
+/// At accessibility text sizes its text stops growing at [_footerMaxScale] and it takes at most
+/// [_footerMaxHeight] of the screen, so the whole price line and the button are on the first screen
+/// together and the page above keeps room. If a long translation still does not fit, the price line and
+/// button shrink together as one block rather than either being cut off; the legal links scroll inside
+/// the footer under the button. Everything above the footer keeps the reader's full text size.
+class _Footer extends StatelessWidget {
+  const _Footer(
+      {super.key, required this.accessibilityText, required this.padding, required this.offer, required this.legal});
+
+  final bool accessibilityText;
+  final EdgeInsets padding;
+  final List<Widget> offer;
+  final Widget legal;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!accessibilityText) {
+      return Padding(
+        padding: padding,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [...offer, legal]),
+      );
+    }
+    final screen = MediaQuery.sizeOf(context);
+    final maxHeight = screen.height * _footerMaxHeight;
+    final width = screen.width - padding.horizontal;
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxHeight),
+      child: MediaQuery.withClampedTextScaling(
+        maxScaleFactor: _footerMaxScale,
+        child: Padding(
+          padding: padding,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ConstrainedBox(
+                // One row of legal links always fits under the button.
+                constraints: BoxConstraints(maxHeight: maxHeight - padding.vertical - 44),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: SizedBox(
+                    width: width,
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: offer),
+                  ),
+                ),
+              ),
+              Flexible(child: SingleChildScrollView(child: legal)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The footer's largest text scale at accessibility sizes (AX5 body text draws at 29pt there instead of
+/// 53pt): the most at which the German renewal line and the button fit half of a 320x568 phone.
+const _footerMaxScale = 1.7;
+
+/// The footer's share of the screen height at accessibility text sizes.
+const _footerMaxHeight = 0.5;
+
 /// Light paper tokens for this one screen: it sits between the light onboarding pages.
 abstract final class _Paper {
   static const background = Color(0xFFF5F5F7); // omi-ux-allow: color-literal -- fixed light design canvas
@@ -654,8 +680,8 @@ class _Header extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     // Equal side slots keep the brand centred. Each side is 3/8 of the width, so a long Restore label
-    // ("Wiederherstellen") keeps its full size at the default text size; at large text sizes the brand
-    // and the Restore label shrink to their slots instead of running into each other or cutting off.
+    // ("Wiederherstellen") keeps its full size at the default text size; at large text sizes the Restore
+    // label shrinks to its slot and, at accessibility sizes, so does the brand instead of cutting off.
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 44),
       child: Row(
@@ -683,16 +709,25 @@ class _Header extends StatelessWidget {
           ),
           Flexible(
             flex: 2,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                brand,
-                key: const Key('trial_paywall_brand'),
-                maxLines: 1,
-                textAlign: TextAlign.center,
-                style: _Paper.label(size: 19, color: _Paper.textTertiary, weight: FontWeight.w600),
-              ),
-            ),
+            child: _accessibilityText(context)
+                ? FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      brand,
+                      key: const Key('trial_paywall_brand'),
+                      maxLines: 1,
+                      textAlign: TextAlign.center,
+                      style: _Paper.label(size: 19, color: _Paper.textTertiary, weight: FontWeight.w600),
+                    ),
+                  )
+                : Text(
+                    brand,
+                    key: const Key('trial_paywall_brand'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: _Paper.label(size: 19, color: _Paper.textTertiary, weight: FontWeight.w600),
+                  ),
           ),
           Expanded(
             flex: 3,
@@ -1143,6 +1178,38 @@ class _FeatureRow extends StatelessWidget {
       );
 }
 
+/// The plan cards: side by side, or stacked at accessibility text sizes, where two cards side by side
+/// leave each word and price too little width.
+class _PlanCards extends StatelessWidget {
+  const _PlanCards({required this.stacked, required this.children});
+
+  final bool stacked;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    if (stacked) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (index, card) in children.indexed) ...[if (index > 0) const SizedBox(height: 10), card],
+        ],
+      );
+    }
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (index, card) in children.indexed) ...[
+            if (index > 0) const SizedBox(width: 10),
+            Expanded(child: card),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class _PlanCard extends StatelessWidget {
   const _PlanCard({
     super.key,
@@ -1167,6 +1234,11 @@ class _PlanCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final wasPrice = this.wasPrice;
     final saving = this.saving;
+    // At accessibility text sizes the plan name and each price stay on one line, scaled down to the card
+    // if they must, instead of breaking mid-word or mid-number.
+    final fit = _accessibilityText(context);
+    Widget oneLine(Widget text) =>
+        fit ? FittedBox(fit: BoxFit.scaleDown, alignment: AlignmentDirectional.centerStart, child: text) : text;
     return Semantics(
       selected: selected,
       button: true,
@@ -1186,7 +1258,7 @@ class _PlanCard extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  Expanded(child: Text(title, style: _Paper.label(size: 14, weight: FontWeight.w500))),
+                  Expanded(child: oneLine(Text(title, style: _Paper.label(size: 14, weight: FontWeight.w500)))),
                   Container(
                     width: 22,
                     height: 22,
@@ -1205,12 +1277,12 @@ class _PlanCard extends StatelessWidget {
                 spacing: 6,
                 children: [
                   if (wasPrice != null)
-                    Text(
+                    oneLine(Text(
                       wasPrice,
                       style: _Paper.label(size: 14, color: _Paper.textTertiary)
                           .copyWith(decoration: TextDecoration.lineThrough),
-                    ),
-                  Text(price, style: _Paper.label(size: 22, weight: FontWeight.w700)),
+                    )),
+                  oneLine(Text(price, style: _Paper.label(size: 22, weight: FontWeight.w700))),
                 ],
               ),
               const SizedBox(height: 14),
