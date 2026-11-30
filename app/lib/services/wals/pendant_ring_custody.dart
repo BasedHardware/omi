@@ -478,6 +478,7 @@ class _DeviceCustody {
   String batchSessionId = const Uuid().v4();
   Object? sessionToken;
   RingCustodyCheckpoint checkpoint;
+  RingInfo? sourceInfo;
   bool liveEnabled = false;
   bool connected = false;
 
@@ -680,6 +681,7 @@ class PendantRingCustody {
     }
     state.batchSessionId = const Uuid().v4();
     state.connected = true;
+    state.sourceInfo = info;
     state.advanceCallback = onAdvanceReady ?? replayAdvance;
     state.marks.clear();
     state.liveAnchorSeq = null;
@@ -811,8 +813,16 @@ class PendantRingCustody {
     }
     if (WalSourcePositions.enabled && state.marks.isNotEmpty) {
       final prev = state.marks.last;
-      // An ADVANCE past the earlier mark can resume a suppressed run.
-      if (state.checkpoint.reportedReadSeq <= prev.ringSeq && state.checkpoint.lastAdvancedSeq <= prev.ringSeq) {
+      // INFO must independently cover this commit. A dropped INFO can hide
+      // an overwrite or ADVANCE that resumed previously suppressed marks.
+      final info = state.sourceInfo;
+      if (info != null &&
+          info.ringId == mark.ringId &&
+          info.capLivePersist &&
+          info.packetSize == RingProtocol.recordSize &&
+          info.writeSeq >= mark.ringSeq &&
+          info.readSeq <= prev.ringSeq &&
+          state.checkpoint.lastAdvancedSeq <= prev.ringSeq) {
         state.ordinals.sourceMarks.bracket(prev.ringSeq, mark.ringSeq, prev.ordinalBoundary, boundary);
       }
     }
@@ -1420,6 +1430,7 @@ class PendantRingCustody {
   void noteInfo(String deviceId, int epoch, RingInfo info) {
     final state = _state(deviceId, epoch);
     if (state == null) return;
+    state.sourceInfo = info;
     final cp = state.checkpoint;
     if (info.ringId != null && info.ringId != cp.ringId) {
       state.checkpoint = RingCustodyCheckpoint(deviceId: deviceId, ringId: info.ringId);

@@ -25,7 +25,10 @@ Firmware reports a mark after committing its prefix. The next eligible
 capture root and epoch. It maps the earlier original frame ordinals to the
 ring records. The phone requires two validated marks on one connection,
 continuous complete single-fragment frames, and an unbroken recording and
-account. Across a multi-record commit, the observed encoded lengths must
+account. A separate INFO notification must cover the closing sequence with a
+read frontier at or before the opening mark. This rules out a suppressed
+interval that resumed after overwrite or advance. Across a multi-record
+commit, the observed encoded lengths must
 force identical record boundaries when packed from either end. An ambiguous
 cut, missing mark, evicted evidence or missing carrier leaves that mapping
 unknown. A drained range can inherit the live recording session only when

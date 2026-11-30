@@ -302,7 +302,9 @@ the physical device, ring incarnation, exclusive sequence range and file
 digest. A zero count preserves that sequence position. Empty-only markers
 remain local. A live WAL can start inside a record and carries that frame
 offset. Two validated live marks bind complete frames on the same grant.
-For multi-record marks the observed lengths must force each record boundary.
+The matching INFO must show that the opening sequence was still retained when
+the closing sequence committed. For multi-record marks the observed lengths
+must force each record boundary.
 Uncertain intervals retain the existing upload path.
 
 The next eligible live frame carries the retrospective mark to the immutable
