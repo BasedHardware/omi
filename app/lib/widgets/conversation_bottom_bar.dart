@@ -73,6 +73,10 @@ class ConversationBottomBar extends StatefulWidget {
   final Function(ConversationTab) onTabSelected;
   final VoidCallback onStopPressed;
   final ValueChanged<bool>? onLiveEndSuppressionChanged;
+
+  /// Reliability experiment fast_end_feedback: End was pressed on this page, which stays as the ended
+  /// conversation's page; the bar no longer offers Pause for it.
+  final bool liveEndKept;
   final bool hasSegments;
   final ServerConversation? conversation;
   final Function(Future<void> Function(double start, double end))? onSeekFunctionReady;
@@ -100,6 +104,7 @@ class ConversationBottomBar extends StatefulWidget {
     required this.onTabSelected,
     required this.onStopPressed,
     this.onLiveEndSuppressionChanged,
+    this.liveEndKept = false,
     this.hasSegments = true,
     this.conversation,
     this.onSeekFunctionReady,
@@ -965,7 +970,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
         child: Row(children: [
-          if (exp) LiveConversationPauseButton(conversation: widget.conversation!),
+          if (exp && !widget.liveEndKept) LiveConversationPauseButton(conversation: widget.conversation!),
           if (showPlayer) ...[
             Expanded(child: KeyedSubtree(key: const ValueKey('detail_audio_player'), child: _buildPlayer())),
             const SizedBox(width: 10),
