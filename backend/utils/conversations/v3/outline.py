@@ -156,6 +156,10 @@ HOLD_UNTIL = '_v3_hold_until'
 # Set by ``stretches`` on the sources of a stretch it leaves out while that speech settles
 # (``_settle_older``): the commit keeps them pending until then (``preview_wakes``).
 SETTLE_UNTIL = '_v3_settle_until'
+# Set alongside ``SETTLE_UNTIL`` when the hold is purely an unsettled sealed-batch wait (not an
+# older-stretch paging hold): the commit keeps the source pending until the deadline without writing
+# ``SETTLE_UNTIL_FIELD``, so landing the final batch unit releases it immediately.
+SETTLE_EPHEMERAL = '_v3_settle_ephemeral'
 # Set by the loader when SOURCE_LIMIT prevented loading an adjacent pending sibling of a held source.
 UNLOADED_PENDING_SIBLING = '_v3_unloaded_pending_sibling'
 # Set by the loader on a source whose next capture may still carry the stretch's speech (a rotation, or a seal
@@ -401,6 +405,7 @@ def stretches(
     for row in members:
         row.pop(HOLD_UNTIL, None)
         row.pop(SETTLE_UNTIL, None)
+        row.pop(SETTLE_EPHEMERAL, None)
     held = _held_cuts(members, lines, now, silence_gap, continuity)
     # Experiment end_open_conversation: the End behind an owner-level cut is applied now, not held for a
     # pending transcript. Its late speech joins the ended conversation instead of delaying its notes.
@@ -722,15 +727,10 @@ def _settle_older(groups, members, now, silence_gap, lock_delay, sealed_batches,
         for rid in group_rids(group):
             stretch_of.setdefault(rid, set()).add(index)
     kept = []
+    persisted_holds = set()
     for index, group in enumerate(groups):
         rids = group_rids(group)
-        # Re-evaluate a batch's own hold from its receipt on each pass, while preserving active
-        # settlement holds stored on non-batch sources that share this stretch.
-        held = [
-            by_id[rid][policy.SETTLE_UNTIL_FIELD]
-            for rid in rids
-            if rid not in sealed_batches and by_id[rid].get(policy.SETTLE_UNTIL_FIELD)
-        ]
+        held = [by_id[rid][policy.SETTLE_UNTIL_FIELD] for rid in rids if by_id[rid].get(policy.SETTLE_UNTIL_FIELD)]
         deadline = max([group['settle_from'] + lock_delay, *held])
         if group['manual_end'] or group.get('after_manual_end'):
             kept.append(group)
@@ -750,31 +750,42 @@ def _settle_older(groups, members, now, silence_gap, lock_delay, sealed_batches,
         ):
             for rid in rids:
                 source = by_id[rid]
+                persisted_holds.add(rid)
+                source.pop(SETTLE_EPHEMERAL, None)
                 source[SETTLE_UNTIL] = min(source.get(SETTLE_UNTIL, deadline), deadline)
             continue
         if now >= deadline:
             kept.append(group)
             continue
+        older_hold = (
+            deferrable
+            and (index + 1 < len(groups) or bool(held))
+            # Recorded silence after it proves it ended; audio not yet landed may still carry its speech.
+            and not _audio_covers(
+                members, group['end'], group['end'] + silence_gap, incomplete_batches=incomplete_batches
+            )
+        )
         if rids & unsettled_batches:
             start = group['lines'][0]['start']
-            wait = not any(
+            batch_wait = not any(
                 claim['start'] < group['end'] and start < claim['end']
                 for rid in rids
                 for claim in by_id[rid].get('claims') or ()
             )
+            wait = batch_wait or older_hold
+            ephemeral = batch_wait and not older_hold
         else:
-            wait = (
-                deferrable
-                and (index + 1 < len(groups) or held)
-                # Recorded silence after it proves it ended; audio not yet landed may still carry its speech.
-                and not _audio_covers(
-                    members, group['end'], group['end'] + silence_gap, incomplete_batches=incomplete_batches
-                )
-            )
+            wait = older_hold
+            ephemeral = False
         if wait:
             for rid in rids:
                 source = by_id[rid]
                 source[SETTLE_UNTIL] = min(source.get(SETTLE_UNTIL, deadline), deadline)
+                if ephemeral and rid not in persisted_holds:
+                    source[SETTLE_EPHEMERAL] = True
+                else:
+                    persisted_holds.add(rid)
+                    source.pop(SETTLE_EPHEMERAL, None)
             continue
         kept.append(group)
     return kept

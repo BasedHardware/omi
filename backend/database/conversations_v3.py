@@ -72,6 +72,7 @@ from config.conversations_v3 import (
 from utils.batch_pipeline import empty_transcription
 from utils.sync import capture_end
 from utils.conversations.v3.outline import (
+    SETTLE_EPHEMERAL,
     SETTLE_UNTIL,
     SUCCESSOR_HOLD,
     UNLOADED_PENDING_SIBLING,
@@ -1851,7 +1852,7 @@ def commit_projection(
                 and policy.builder_eligible({**recording, '_v3_unreadable': False})
             )
             if key == 'builder' and final and clear_pending and not unreadable:
-                deadline = recording.get(SETTLE_UNTIL)
+                deadline = None if recording.get(SETTLE_EPHEMERAL) else recording.get(SETTLE_UNTIL)
                 if deadline != observed[rid].get(policy.SETTLE_UNTIL_FIELD):
                     hold_patch[policy.SETTLE_UNTIL_FIELD] = deadline
             if rid in batch_moved or rid in moved:

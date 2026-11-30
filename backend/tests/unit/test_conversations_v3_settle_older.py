@@ -1290,3 +1290,333 @@ async def test_arrival_stamped_unreadable_f1_uses_last_speech_at_for_overlap(str
     (card,) = cards(strict, 'f1')
     assert cards(strict, 'f2') == [card]
     assert card['v3_recording_ids'] == ['f1', 'f2'] and not planner_open(card)
+
+
+@pytest.mark.asyncio
+async def test_sealed_batch_recovery_does_not_append_unshared_speech_to_public_card(strict, monkeypatch):
+    units = _sealed_batch_units(unit_count=3, turns_per_unit=60, step=20.0)
+    end = T0 + timedelta(hours=1)
+    sealed_at = end.timestamp()
+    first_landing = end + timedelta(minutes=10)
+
+    def put_batch(segments, *, landed, revision, complete=False):
+        row = {
+            'id': 'batch',
+            'recording': True,
+            'source': 'omi',
+            'status': 'completed',
+            'started_at': T0,
+            'finished_at': end,
+            'recorded_start': T0,
+            'recorded_end': end,
+            'data_protection_level': 'standard',
+            'transcript_segments': sorted(segments, key=lambda s: s['start']),
+            'v3_pending': True,
+            'v3_pending_since': landed,
+            'v3_speech_landed_at': landed,
+            'record_lane_owner': 'batch_live_v1',
+            'record_audio_closed': True,
+            'record_sealed_at': sealed_at,
+            'record_projection_revision': revision,
+        }
+        if complete:
+            row[capture_end.UNITS_LANDED_FIELD] = sealed_at
+        if path('batch') in strict.rows:
+            row['claims'] = list(strict.rows[path('batch')].get('claims') or [])
+        strict.rows[path('batch')] = row
+
+    put_batch(units[0] + units[2], landed=first_landing, revision=2)
+    assert await reconcile_at(strict, monkeypatch, first_landing + LOCK) == 'committed'
+    split = cards(strict, 'batch')
+    assert len(split) == 2
+    public_id = split[1]['id']
+    strict.rows[path(public_id)]['visibility'] = 'public'
+
+    recovery_time = first_landing + timedelta(minutes=15)
+    put_batch(units[0] + units[1] + units[2], landed=recovery_time, revision=3, complete=True)
+    assert await reconcile_at(strict, monkeypatch, recovery_time) == 'committed'
+
+    after = {card['id']: card for card in cards(strict, 'batch')}
+    assert len(after[public_id]['transcript_segments']) == 60
+    assert after[public_id].get('visibility') == 'public'
+    assert sum(len(card['transcript_segments']) for card in after.values()) == 180
+    assert all(card.get('visibility', 'private') == 'private' for cid, card in after.items() if cid != public_id)
+
+
+@pytest.mark.asyncio
+async def test_sealed_batch_reunite_preserves_published_translations_and_omitted_turns(strict, monkeypatch):
+    units = _sealed_batch_units(unit_count=3, turns_per_unit=60, step=20.0)
+    end = T0 + timedelta(hours=1)
+    sealed_at = end.timestamp()
+    first_landing = end + timedelta(minutes=10)
+
+    def put_batch(segments, *, landed, revision, complete=False):
+        row = {
+            'id': 'batch',
+            'recording': True,
+            'source': 'omi',
+            'status': 'completed',
+            'started_at': T0,
+            'finished_at': end,
+            'recorded_start': T0,
+            'recorded_end': end,
+            'data_protection_level': 'standard',
+            'transcript_segments': sorted(segments, key=lambda s: s['start']),
+            'v3_pending': True,
+            'v3_pending_since': landed,
+            'v3_speech_landed_at': landed,
+            'record_lane_owner': 'batch_live_v1',
+            'record_audio_closed': True,
+            'record_sealed_at': sealed_at,
+            'record_projection_revision': revision,
+        }
+        if complete:
+            row[capture_end.UNITS_LANDED_FIELD] = sealed_at
+        if path('batch') in strict.rows:
+            row['claims'] = list(strict.rows[path('batch')].get('claims') or [])
+        strict.rows[path('batch')] = row
+
+    put_batch(units[0] + units[2], landed=first_landing, revision=2)
+    assert await reconcile_at(strict, monkeypatch, first_landing + LOCK) == 'committed'
+    split = cards(strict, 'batch')
+    assert len(split) == 2
+
+    # Materialize a translation on each timeout card, then omit one published turn from each revised span.
+    for index, card in enumerate(split):
+        stored = strict.rows[path(card['id'])]
+        stored['transcript_segments'][5]['translations'] = [{'lang': 'es', 'text': f'traduccion-{index}'}]
+    omitted_ids = {units[0][10]['id'], units[2][10]['id']}
+    translated_ids = {units[0][5]['id']: 'traduccion-0', units[2][5]['id']: 'traduccion-1'}
+    revised_u0 = [seg for seg in units[0] if seg['id'] not in omitted_ids]
+    revised_u2 = [seg for seg in units[2] if seg['id'] not in omitted_ids]
+
+    recovery_time = first_landing + timedelta(minutes=15)
+    put_batch(revised_u0 + units[1] + revised_u2, landed=recovery_time, revision=3, complete=True)
+    assert await reconcile_at(strict, monkeypatch, recovery_time) == 'committed'
+
+    (survivor,) = cards(strict, 'batch')
+    by_id = {seg['id']: seg for seg in survivor['transcript_segments']}
+    assert len(survivor['transcript_segments']) == 180
+    assert omitted_ids <= set(by_id)
+    for sid, expected_text in translated_ids.items():
+        assert by_id[sid].get('translations') == [{'lang': 'es', 'text': expected_text}]
+
+
+@pytest.mark.asyncio
+async def test_sealed_batch_reunite_evidence_overflow_falls_back_preserving_placements(strict, monkeypatch):
+    from copy import deepcopy
+    from database import conversations as conversations_db
+    from tests.unit.test_conversations_v3_live_passes import REAL_PREPARE, decoding_loader
+    from utils.conversations import speaker_grouping_storage as storage
+
+    monkeypatch.setattr(store.conversations, '_prepare_conversation_for_write', REAL_PREPARE)
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
+
+    def make_placed_unit(unit_idx, count, *, start_sec):
+        return [
+            {
+                'id': f'batch-u{unit_idx}-{i:03d}',
+                'text': f'Speaker discusses round {unit_idx} turn {i} with detailed context.',
+                'speaker': f'SPEAKER_0{i % 2}',
+                'speaker_id': i % 2,
+                'is_user': i % 2 == 0,
+                'start': start_sec + i * 10.0,
+                'end': start_sec + i * 10.0 + 8.0,
+                'provider_speaker': {'provider': 'soniox', 'id': f'spk-{i % 4}'},
+            }
+            for i in range(count)
+        ]
+
+    # Real production storage.MAX_SEGMENTS (256): batch (250 placements) and sync-late (100 placements)
+    # each retain 100% of their evidence, while reuniting all 350 into one card overflows MAX_SEGMENTS.
+    u0 = make_placed_unit(0, 100, start_sec=0.0)
+    u1 = make_placed_unit(1, 50, start_sec=1200.0)
+    u2 = make_placed_unit(2, 100, start_sec=2400.0)
+    end = T0 + timedelta(hours=1)
+    sealed_at = end.timestamp()
+    first_landing = end + timedelta(minutes=10)
+
+    def put_batch(segments, *, landed, revision, complete=False):
+        row = {
+            'id': 'batch',
+            'recording': True,
+            'source': 'omi',
+            'status': 'completed',
+            'started_at': T0,
+            'finished_at': end,
+            'recorded_start': T0,
+            'recorded_end': end,
+            'data_protection_level': 'enhanced',
+            'transcript_segments': sorted(segments, key=lambda s: s['start']),
+            'v3_pending': True,
+            'v3_pending_since': landed,
+            'v3_speech_landed_at': landed,
+            'record_lane_owner': 'batch_live_v1',
+            'record_audio_closed': True,
+            'record_sealed_at': sealed_at,
+            'record_projection_revision': revision,
+        }
+        if complete:
+            row[capture_end.UNITS_LANDED_FIELD] = sealed_at
+        if path('batch') in strict.rows:
+            row['claims'] = list(strict.rows[path('batch')].get('claims') or [])
+        strict.rows[path('batch')] = REAL_PREPARE(
+            row, UID, 'enhanced', preserve_transcript_identity=True, allow_offload=False
+        )
+
+    def revealed_placed_ids(rows):
+        placed = set()
+        for row in rows:
+            raw = deepcopy(
+                conversations_db.decode_transcript_segments_blob(
+                    UID, row.get('transcript_segments'), bool(row.get('transcript_segments_compressed'))
+                )
+            )
+            assert storage.reveal_segments(raw, UID, report_rejection=False)
+            for seg in raw:
+                if isinstance(seg.get('provider_speaker'), dict):
+                    placed.add(seg['id'])
+        return placed
+
+    loader = decoding_loader(strict)
+    put_batch(u0 + u2, landed=first_landing, revision=2)
+    assert len(revealed_placed_ids([strict.rows[path('batch')]])) == 200
+    assert await reconcile_at(strict, monkeypatch, first_landing + LOCK, loader=loader) == 'committed'
+    split = cards(strict, 'batch')
+    assert len(split) == 2
+    published_placed = revealed_placed_ids(split)
+    assert len(published_placed) == 200
+
+    recovery_time = first_landing + timedelta(minutes=15)
+    put_batch(u0 + u1 + u2, landed=recovery_time, revision=3, complete=True)
+    assert len(revealed_placed_ids([strict.rows[path('batch')]])) == 250
+    # Add a late sync fragment with placements inside the middle gap; both sources keep their own
+    # placements through the real codec, while reuniting all 350 placements overflows sidecar capacity.
+    sync_segs = make_placed_unit(3, 100, start_sec=0.0)
+    sync_row = {
+        'id': 'sync-late',
+        'recording': True,
+        'source': 'omi',
+        'status': 'completed',
+        'started_at': T0 + timedelta(seconds=1150),
+        'finished_at': T0 + timedelta(seconds=2150),
+        'recorded_start': T0 + timedelta(seconds=1150),
+        'recorded_end': T0 + timedelta(seconds=2150),
+        'data_protection_level': 'enhanced',
+        'transcript_segments': sync_segs,
+        'v3_pending': True,
+        'v3_pending_since': recovery_time,
+        'v3_speech_landed_at': recovery_time,
+    }
+    strict.rows[path('sync-late')] = REAL_PREPARE(
+        sync_row, UID, 'enhanced', preserve_transcript_identity=True, allow_offload=False
+    )
+    assert len(revealed_placed_ids([strict.rows[path('sync-late')]])) == 100
+    assert await reconcile_at(strict, monkeypatch, recovery_time, loader=loader) == 'committed'
+
+    after = [row for row in derived(strict) if not row.get('deleted')]
+    assert len(after) >= 2
+    after_placed = revealed_placed_ids(after)
+    assert published_placed <= after_placed
+
+
+@pytest.mark.asyncio
+async def test_sealed_batch_late_unit_respects_two_hour_card_cap(strict, monkeypatch):
+    # Six-hour batch: withhold the third hourly unit (02:00-03:00) until +10m.
+    # Timeout locks 03:00-05:00 at 2h; when unit 3 lands, every committed card must remain <= 2h.
+    units = _sealed_batch_units(unit_count=6, turns_per_unit=60, step=60.0)
+    end = T0 + timedelta(hours=6)
+    sealed_at = end.timestamp()
+    first_landing = end + timedelta(minutes=10)
+
+    def put_batch(segments, *, landed, revision, complete=False):
+        row = {
+            'id': 'batch',
+            'recording': True,
+            'source': 'omi',
+            'status': 'completed',
+            'started_at': T0,
+            'finished_at': end,
+            'recorded_start': T0,
+            'recorded_end': end,
+            'data_protection_level': 'standard',
+            'transcript_segments': sorted(segments, key=lambda s: s['start']),
+            'v3_pending': True,
+            'v3_pending_since': landed,
+            'v3_speech_landed_at': landed,
+            'record_lane_owner': 'batch_live_v1',
+            'record_audio_closed': True,
+            'record_sealed_at': sealed_at,
+            'record_projection_revision': revision,
+        }
+        if complete:
+            row[capture_end.UNITS_LANDED_FIELD] = sealed_at
+        if path('batch') in strict.rows:
+            row['claims'] = list(strict.rows[path('batch')].get('claims') or [])
+        strict.rows[path('batch')] = row
+
+    without_u2 = [seg for idx, u in enumerate(units) if idx != 2 for seg in u]
+    put_batch(without_u2, landed=first_landing, revision=5)
+    assert await reconcile_at(strict, monkeypatch, first_landing + LOCK) == 'committed'
+    timeout_cards = cards(strict, 'batch')
+    assert all(card['finished_at'] - card['started_at'] <= policy.CARD_CAP for card in timeout_cards)
+
+    recovery_time = first_landing + timedelta(minutes=10)
+    all_segments = [seg for u in units for seg in u]
+    put_batch(all_segments, landed=recovery_time, revision=6, complete=True)
+    assert await reconcile_at(strict, monkeypatch, recovery_time) == 'committed'
+
+    after = cards(strict, 'batch')
+    assert all(card['finished_at'] - card['started_at'] <= policy.CARD_CAP for card in after)
+    assert sum(len(card['transcript_segments']) for card in after) == 360
+
+
+def test_pure_landed_batch_keeps_active_paging_hold_when_newer_leaves_page():
+    # A stretch containing ONLY a fully landed sealed batch waits while newer speech is on the page
+    # and must keep its stored +5m hold when the newer row leaves the page at +30s.
+    batch = talk(
+        'batch',
+        T0,
+        120,
+        ARRIVAL,
+        record_lane_owner='batch_live_v1',
+        record_audio_closed=True,
+        record_sealed_at=SEALED_AT,
+        record_projection_revision=1,
+        **{capture_end.UNITS_LANDED_FIELD: SEALED_AT},
+    )
+    newer = talk('live', ARRIVAL - timedelta(minutes=10), 590, ARRIVAL, status='in_progress')
+
+    groups = stretches([batch, newer], ARRIVAL, settle_older=True)
+    assert [outline.group_rids(group) for group in groups] == [{'live'}]
+    expected_deadline = ARRIVAL + LOCK
+    assert batch[outline.SETTLE_UNTIL] == expected_deadline
+    assert outline.SETTLE_EPHEMERAL not in batch
+
+    # Simulate commit persisting v3_settle_until and the newer row leaving the page at +30s.
+    batch[policy.SETTLE_UNTIL_FIELD] = expected_deadline
+    assert stretches([batch], ARRIVAL + timedelta(seconds=30), settle_older=True) == []
+    assert batch[outline.SETTLE_UNTIL] == expected_deadline
+    assert outline.SETTLE_EPHEMERAL not in batch
+
+    # At the stored deadline it publishes.
+    (released,) = stretches([batch], expected_deadline, settle_older=True)
+    assert outline.group_rids(released) == {'batch'}
+    assert outline.SETTLE_UNTIL not in batch
+
+    # Contrast: a pure unsettled batch with NO newer speech marks its hold ephemeral so commit does not
+    # persist v3_settle_until, allowing immediate release once the final unit lands.
+    unsettled = talk(
+        'batch-open',
+        T0,
+        120,
+        ARRIVAL,
+        record_lane_owner='batch_live_v1',
+        record_audio_closed=True,
+        record_sealed_at=SEALED_AT,
+        record_projection_revision=1,
+        **{capture_end.UNITS_LANDED_FIELD: SEALED_AT - 1},
+    )
+    assert stretches([unsettled], ARRIVAL, settle_older=True) == []
+    assert unsettled[outline.SETTLE_UNTIL] == expected_deadline
+    assert unsettled.get(outline.SETTLE_EPHEMERAL) is True

@@ -7,7 +7,7 @@ from typing import Any
 
 from utils.conversations.smart_merge_policy import user_managed
 from utils.conversations.summary_selection import render_sections_markdown
-from utils.conversations.v3 import planner
+from utils.conversations.v3 import planner, policy
 from utils.open_loops.extraction import OPEN_LOOP_EXTRACTIONS_FIELD
 from utils.sync import capture_end
 
@@ -308,6 +308,8 @@ def batch_recovery_candidates(windows, existing, recordings, *, ownership, exclu
             continue
         left = lines[0]['start']
         right = max(line['end'] for line in lines)
+        if right - left > policy.CARD_CAP:
+            continue
         # Never bridge across a user-deleted tombstone.
         if any(
             row.get('deleted')

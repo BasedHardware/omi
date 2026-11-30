@@ -865,6 +865,7 @@ async def _plan_projection(
                     '_absorbed_late': True,
                     '_v3_reunite': True,
                     '_v3_absorbed': absorbed_ids,
+                    '_v3_absorbed_rows': [immutable[cid] for cid in absorbed_ids if cid in immutable],
                 }
                 if not base.get('title'):
                     reunited['kind'] = winner.get('outline_kind') or winner.get('kind', base['kind'])
@@ -1238,6 +1239,9 @@ async def _plan_projection(
         effects = []
         chose.clear()
         rows = await build(windows, merge, reserved, effects)
+        for row in rows:
+            if row['id'] in reunited_winners:
+                row[size_check.REUNITED] = True
         over, hard = await run_blocking(db_executor, size_check.check, uid, rows, existing)
         if hard & chose and not last:
             # A reduced locked row (with any chosen evidence) passed a hard limit: route its late turns to visible
@@ -1246,17 +1250,15 @@ async def _plan_projection(
             logger.info('event=v3_locked_late_append outcome=choice_over_limit rows=%d', len(hard & chose))
             plain |= hard & chose
             continue
+        oversized_reunite = reunited_winners & hard
+        if oversized_reunite and not last:
+            no_reunite |= oversized_reunite
+            continue
         if not last and over - fallback.keys():
             # A large candidate may have crossed a hard limit by adding new speech to a storable card.
             # Try the smaller plan, including any pinned prior extent, before recutting published speech.
             logger.info('event=v3_transcript_size_check outcome=replan stretches=%d', len(over - fallback.keys()))
             fallback.update(dict.fromkeys(over, planner.MAIN_TRANSCRIPT_BUDGET))
-            continue
-        oversized_reunite = reunited_winners & (
-            hard | {row['id'] for row in rows if row.get(planner.STRETCH_FIELD) in over}
-        )
-        if oversized_reunite and not last:
-            no_reunite |= oversized_reunite
             continue
         loose = {rid for rid in hard - ownership.released if planner.is_unlocked(existing.get(rid) or {})}
         if loose and not last:

@@ -1260,7 +1260,12 @@ async def test_mafia_night_batch_units_land_out_of_order(strict, monkeypatch):
         if revision < len(units):
             partial_counts.append(len(derived(strict)))
             partial_holds.append(
-                (strict.rows[path('mafia')].get(policy.SETTLE_UNTIL_FIELD), landed + timedelta(minutes=5))
+                (
+                    strict.rows[path('mafia')].get('v3_pending'),
+                    strict.rows[path('mafia')].get('v3_pending_since'),
+                    strict.rows[path('mafia')].get(policy.SETTLE_UNTIL_FIELD),
+                    landed + timedelta(minutes=5),
+                )
             )
 
     assert await run(strict, monkeypatch, landed + timedelta(minutes=5), outline_entries=entries) == 'committed'
@@ -1268,7 +1273,10 @@ async def test_mafia_night_batch_units_land_out_of_order(strict, monkeypatch):
     spans = [(row['started_at'] - T0, row['finished_at'] - row['started_at']) for row in rows]
     assert len(rows) == 3, (spans, partial_counts)
     assert partial_counts == [0] * 5
-    assert all(actual == expected for actual, expected in partial_holds)
+    assert all(
+        pending is True and wake == expected and stored_hold is None
+        for pending, wake, stored_hold, expected in partial_holds
+    )
     assert strict.rows[path('mafia')].get(policy.SETTLE_UNTIL_FIELD) is None
     assert all(timedelta(hours=1, minutes=59) <= duration <= planner.CAP for _, duration in spans)
     assert [segment['id'] for row in rows for segment in decoded(row)] == [segment['id'] for segment in accumulated]
