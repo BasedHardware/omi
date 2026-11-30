@@ -75,6 +75,8 @@ REDIS_TIMEOUT_SECONDS = 0.5
 # A held slot outlives the longest vendor call (Modulate reads for up to 300 s) and is renewed at
 # the mint; a holder that died releases nothing and its slot lapses at this lease.
 SLOT_LEASE_SECONDS = 600.0
+# reserve_slot's token when nothing is held (unbounded vendor, kill switch off).
+NO_LEASE = 0.0
 
 # Proposed to slice A for vendor_route_metrics (bus 0861bb); same prefix, so already kept by GMP.
 SPEND_RATE = Gauge(
@@ -276,6 +278,7 @@ class HealthStore(Protocol):
     def anchor(self, service: str, as_of: float) -> float: ...
     def take_slot(self, service: str, member: str, now: float, limit: int, fresh: bool = False) -> bool: ...
     def release_slot(self, service: str, member: str) -> None: ...
+    def release_slot_if(self, service: str, member: str, lease: float) -> None: ...
     def slots_in_use(self, service: str, now: float) -> int: ...
 
 
@@ -382,6 +385,12 @@ class MemoryStore:
         with self._lock:
             self._slots.get(service, {}).pop(member, None)
 
+    def release_slot_if(self, service: str, member: str, lease: float) -> None:
+        with self._lock:
+            slots = self._slots.get(service, {})
+            if slots.get(member) == lease:
+                del slots[member]
+
     def slots_in_use(self, service: str, now: float) -> int:
         with self._lock:
             return sum(1 for expires in self._slots.get(service, {}).values() if expires > now)
@@ -420,6 +429,17 @@ end
 redis.call('ZADD', KEYS[1], ARGV[2], ARGV[4])
 redis.call('EXPIRE', KEYS[1], ARGV[5])
 return 1
+"""
+
+
+# Compare-and-delete: remove the member only while its score is still the lease its taker wrote
+# (a renewal by the adopting provider, or a successor's reservation, writes another score).
+_RELEASE_SLOT_IF_LUA = """
+local held = redis.call('ZSCORE', KEYS[1], ARGV[1])
+if held and tonumber(held) == tonumber(ARGV[2]) then
+  return redis.call('ZREM', KEYS[1], ARGV[1])
+end
+return 0
 """
 
 
@@ -522,6 +542,9 @@ class RedisStore:
 
     def release_slot(self, service: str, member: str) -> None:
         self.client.zrem(self._key(service, 'inflight'), member)
+
+    def release_slot_if(self, service: str, member: str, lease: float) -> None:
+        self.client.eval(_RELEASE_SLOT_IF_LUA, 1, self._key(service, 'inflight'), member, repr(float(lease)))
 
     def slots_in_use(self, service: str, now: float) -> int:
         return int(self.client.zcount(self._key(service, 'inflight'), f'({now}', '+inf'))
@@ -723,12 +746,8 @@ class VendorHealthService:
 
     # -- in-flight slots -------------------------------------------------------------------------
 
-    def take_slot(self, service: str, member: str, *, fresh: bool = False) -> bool:
+    def take_slot(self, service: str, member: str) -> bool:
         """Hold one of the vendor's fleet-wide in-flight slots for unit ``member`` (renewed if held).
-
-        ``fresh`` (the overflow pump) succeeds only when ``member`` holds no slot yet, so a pass that
-        did not create a reservation never owns it and never releases it: an overlapping pass whose
-        move loses cannot free the slot a winning pass handed to a running provider call.
 
         False when the vendor is full, or when the shared set cannot be read: one pod cannot enforce
         a fleet bound, so the unit waits for a slot rather than risk overloading the vendor (as the
@@ -747,10 +766,46 @@ class VendorHealthService:
                 return False
             now = self.clock()
             store = self.shared if self.shared is not None else self.local
-            return store.take_slot(service, member, now, limit, fresh=fresh)
+            return store.take_slot(service, member, now, limit)
         except Exception as error:
             logger.warning('event=batch_vendor_slot outcome=unavailable exception_type=%s', type(error).__name__)
             return False
+
+    def reserve_slot(self, service: str, member: str) -> float | None:
+        """The overflow pump's reservation: a slot ``member`` does not hold yet, as its lease token.
+
+        Fresh only, so a pump pass never adopts a slot another pass or a running provider call
+        holds; the token (the lease expiry it wrote) lets ``release_reservation`` remove exactly this
+        reservation, never a successor's after the lease lapsed, nor one the provider has renewed.
+        None when not reserved (full, or the shared set cannot be read); ``NO_LEASE`` when the vendor
+        is unbounded or the kill switch is off (nothing to hold). Never raises.
+        """
+        if service == contracts.GPU:
+            return NO_LEASE
+        try:
+            if not self.enabled():
+                return NO_LEASE
+            limit = config.in_flight_limit(service, self.settings().for_vendor(service))
+            if limit <= 0:
+                return NO_LEASE
+            if self.shared is None and self.fleet_slots:
+                return None
+            now = self.clock()
+            store = self.shared if self.shared is not None else self.local
+            return now + SLOT_LEASE_SECONDS if store.take_slot(service, member, now, limit, fresh=True) else None
+        except Exception as error:
+            logger.warning('event=batch_vendor_slot outcome=unavailable exception_type=%s', type(error).__name__)
+            return None
+
+    def release_reservation(self, service: str, member: str, lease: float) -> None:
+        """Undo ``reserve_slot``: compare-and-delete on its lease token. Never raises."""
+        if lease == NO_LEASE or service not in contracts.VENDOR_SERVICES:
+            return
+        try:
+            store = self.shared if self.shared is not None else self.local
+            store.release_slot_if(service, member, lease)
+        except Exception as error:
+            logger.warning('event=batch_vendor_slot outcome=release_failed exception_type=%s', type(error).__name__)
 
     def release_slot(self, service: str, member: str) -> None:
         """Give the slot back; a lost release only lapses at the lease. Never raises."""

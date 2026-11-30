@@ -3,7 +3,7 @@
 A GPU-capable unit that has waited for the GPU longer than ``BATCH_VENDOR_OVERFLOW_ENTER_SECONDS``
 moves to a vendor, oldest first, whatever its priority. The GPU keeps serving in priority order;
 the vendors take whatever has waited longest. A vendor takes a unit only into a free fleet-wide
-in-flight slot (``VendorHealthService.take_slot``), so overflow can never send a vendor more than its
+in-flight slot (``VendorHealthService.reserve_slot``), so overflow can never send a vendor more than its
 bound; a unit that does not fit stays in the GPU ring and waits for the GPU or the next free slot.
 
 Admission decides once whether a unit may ever move (contract (c)): inside the vendor-routing cohort,
@@ -225,8 +225,10 @@ def run_pass(
             if service is None:
                 continue
             segment_id = job['segment_id']
-            # A fresh reservation only: if another pass already holds this unit's slot, it owns it.
-            if not health.take_slot(service, segment_id, fresh=True):
+            # A fresh reservation only (another pass or a running call may hold this unit's slot), with
+            # a lease token so the rollback below removes exactly this reservation.
+            lease = health.reserve_slot(service, segment_id)
+            if lease is None:
                 free[service] = 0
                 continue
             moved, failed = False, False
@@ -242,7 +244,7 @@ def run_pass(
                 failed = True
                 logger.warning('event=batch_vendor_overflow_move outcome=error exception_type=%s', type(error).__name__)
             if not moved:
-                health.release_slot(service, segment_id)
+                health.release_reservation(service, segment_id, lease)
                 if not failed:
                     # The fresh read refused it (changed, or no longer linked): out of the scan too.
                     result.settled += bool(settle(segment_id))

@@ -285,8 +285,44 @@ def test_an_overlapping_pass_never_frees_the_slot_a_running_call_holds(store, mo
     loser = run(store, Outbox(), h, vendors=('modulate',))  # the losing pass rolls back after that
     assert loser.moved == 0
     assert h.free_slots('modulate') == 0  # u's running call still holds the only slot
-    assert not h.take_slot('modulate', 'v', fresh=True)  # so v still waits at a limit of one
+    assert h.reserve_slot('modulate', 'v') is None  # so v still waits at a limit of one
     assert store.get('jobs', 'v')['state'] == 'ready'
+
+
+@pytest.mark.parametrize('make', [lambda: vh.MemoryStore(), lambda: vh.RedisStore(fakeredis.FakeRedis())])
+def test_a_stale_rollback_never_deletes_a_successors_slot(store, monkeypatch, make):
+    # Pass A reserves u, then stalls past the 600 s lease. Pass B reserves u afresh, moves it, and
+    # the provider adopts the slot. A resumes, its move CAS fails, and its rollback must not free B's slot.
+    gpu_unit(store, 'u', OWNERS[0], enqueued_at=NOW - ENTER - 100)
+    gpu_unit(store, 'v', OWNERS[1], enqueued_at=NOW - ENTER - 50)
+    clock = Clock(NOW)
+    h = health(clock, shared=make(), limits={'modulate': 1})
+    real_run = store.run
+    later = NOW + vh.SLOT_LEASE_SECONDS + 1
+
+    def stalled(fn):
+        monkeypatch.setattr(store, 'run', real_run)
+        clock.now = later  # A's reservation has lapsed
+        assert run(store, Outbox(), h, now=later, vendors=('modulate',)).moved == 1  # B moves u
+        assert h.take_slot('modulate', 'u')  # the provider adopts B's slot and starts its call
+        return real_run(fn)  # A's move: u is no longer ready, so the CAS fails
+
+    monkeypatch.setattr(store, 'run', stalled)
+    assert run(store, Outbox(), h, vendors=('modulate',)).moved == 0  # pass A
+    assert store.get('jobs', 'u')['state'] == PENDING
+    assert h.free_slots('modulate') == 0  # B's live slot survived A's rollback
+    assert h.reserve_slot('modulate', 'v') is None and store.get('jobs', 'v')['state'] == 'ready'
+
+
+@pytest.mark.parametrize('make', [lambda: vh.MemoryStore(), lambda: vh.RedisStore(fakeredis.FakeRedis())])
+def test_release_if_removes_only_the_matching_lease(make):
+    slots = make()
+    assert slots.take_slot('modulate', 'u', 100.1, 1, fresh=True)
+    lease = 100.1 + vh.SLOT_LEASE_SECONDS
+    slots.release_slot_if('modulate', 'u', lease + 1.0)
+    assert slots.slots_in_use('modulate', 101.0) == 1  # another lease: kept
+    slots.release_slot_if('modulate', 'u', lease)
+    assert slots.slots_in_use('modulate', 101.0) == 0
 
 
 def test_a_failed_move_gives_its_slot_back(store, monkeypatch):
