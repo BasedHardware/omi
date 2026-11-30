@@ -784,7 +784,7 @@ def cost_title_variable():
     # Put the existing ledger status in the title so it is visible even then.
     selector = ('$sift(frames, function($v, $k){$k = $keys($$.frames)[0]})'
                 '.{"text": ($exists($$.frames.costSource) and '
-                '$$.frames.variableMarginStatus[0].text = "Ledger unavailable") '
+                '$$.frames.variableMarginSource[0].text = "Ledger unavailable") '
                 '? "Cost vs revenue · Ledger unavailable" : "Cost vs revenue"}')
     variable = health_text_variable("costTitle", selector, "Cost vs revenue title from the ledger status")
     variable["current"] = {"text": "Cost vs revenue", "value": "Cost vs revenue"}

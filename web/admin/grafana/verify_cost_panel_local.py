@@ -119,7 +119,11 @@ class Fixtures(http.server.BaseHTTPRequestHandler):
         frames = {"cost": FIXTURES.get(mode, [])}
         if mode in LEDGER_STATUS:
             frames["costSource"] = [{"source": "ledger", "basis": "2026-11-28.1"}]
-            frames["variableMarginStatus"] = [{"text": LEDGER_STATUS[mode]}]
+            frames["variableMarginSource"] = [{"text": LEDGER_STATUS[mode]}]
+            detail = "Ledger basis 2026-11-28.1"
+            if mode == "ledger_unavailable":
+                detail = "Ledger unavailable: omi_finops.margin_daily not read or returned no rows"
+            frames["variableMarginStatus"] = [{"text": detail}]
         body = json.dumps({"name": "health", "frames": frames}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")

@@ -224,7 +224,7 @@ class WallV2Contract(unittest.TestCase):
         query = variable["query"]["infinityQuery"]
         self.assertEqual(query["url"].rsplit("/", 1)[1], "health")
         self.assertIn('$exists($$.frames.costSource)', query["root_selector"])
-        self.assertIn('$$.frames.variableMarginStatus[0].text = "Ledger unavailable"', query["root_selector"])
+        self.assertIn('$$.frames.variableMarginSource[0].text = "Ledger unavailable"', query["root_selector"])
         self.assertIn('? "Cost vs revenue · Ledger unavailable" : "Cost vs revenue"', query["root_selector"])
 
     def test_help_text_in_grafana_matches_the_recorded_run(self):
