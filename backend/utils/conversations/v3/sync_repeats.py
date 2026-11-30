@@ -173,14 +173,19 @@ class _Index:
 def _streams(lines: list[dict]) -> list[list[dict]]:
     """Sync lines in recorded order, grouped into runs of one recording with pauses of at most ``STREAM_GAP``.
 
-    Another recording's lines in between do not break a run (two copies can overlap in time). Runs are in the
-    order they start, so phrases are spent in recorded order across recordings too."""
+    Another recording's lines in between do not break a run (two copies can overlap in time). An already-hidden
+    line does break a visible run in its own recording so it can spend its phrases before the next visible run.
+    Runs are processed in the order they start."""
     streams: list[list[dict]] = []
-    last: dict[tuple[str, bool], list[dict]] = {}
+    last: dict[str, list[dict]] = {}
     for line in lines:
-        key = (line.get('conversation_id', ''), bool(line.get(_SPENT)))
+        key = line.get('conversation_id', '')
         stream = last.get(key)
-        if stream is not None and line['start'] - stream[-1]['end'] <= STREAM_GAP:
+        if (
+            stream is not None
+            and bool(line.get(_SPENT)) == bool(stream[-1].get(_SPENT))
+            and line['start'] - stream[-1]['end'] <= STREAM_GAP
+        ):
             stream.append(line)
         else:
             stream = [line]

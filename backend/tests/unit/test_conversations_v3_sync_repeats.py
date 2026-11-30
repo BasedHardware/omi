@@ -318,6 +318,21 @@ def test_short_copies_hidden_as_duplicates_still_spend_their_live_words():
     assert shown(*rows)[-1] == ('copy', 'Please call Alice tomorrow. We need her approval.')
 
 
+def test_an_exact_copy_between_visible_lines_spends_before_the_later_repetition():
+    sentence = 'Please call Alice tomorrow. We need her approval.'
+    opening = 'I brought a spare umbrella.'
+    rows = (
+        live((0.0, 2.0, sentence)),
+        copy(
+            (0.0, 1.1, opening),
+            (1.1, 3.1, sentence),
+            (4.1, 8.1, sentence),
+            started=T0 + timedelta(seconds=0.1),
+        ),
+    )
+    assert shown(*rows) == [('live', sentence), ('copy', opening), ('copy', sentence)]
+
+
 @pytest.mark.parametrize('first, then', [('on', 'off'), ('off', 'on')])
 def test_a_finished_conversation_keeps_its_copy_lines_across_a_switch_flip(monkeypatch, first, then):
     """Codex review: the production path routes lines through ``preserve_finished_windows`` before ``build``.
