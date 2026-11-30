@@ -33,7 +33,8 @@ def mode(uid: str, now: float, *, positioned=False) -> tuple[str, int | None]:
         return 'off', None
     try:
         start = int(os.getenv('RECORD_WAL_DUPLICATE_SHADOW_EPOCH', '0'))
-        percent = int(os.getenv('RECORD_WAL_DUPLICATE_PERCENT', '100' if positioned and not start else '0'))
+        # Unset is 0 for every claim: the Release fence qualifies, an explicit cohort enables.
+        percent = int(os.getenv('RECORD_WAL_DUPLICATE_PERCENT', '0'))
     except ValueError:
         return 'off', None
     if start:

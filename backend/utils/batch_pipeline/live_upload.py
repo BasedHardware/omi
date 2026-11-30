@@ -517,10 +517,14 @@ async def _answer_registered_upload(
     # their own custody/status handle, never that old job's completed status.
     hold = not prior and (record_wal_handoff.handoff_enabled() or row.get('record_wal_handoff_present'))
     outcome, speech = None, 0.0
-    if hold and record_wal_settle_enabled():
-        # Phase 2 decides before any custody write. While the record is still
-        # open its units can trail the phone copy: keep today's retry answer
-        # rather than hold an original that nothing would re-check.
+    if hold and record_wal_settle_enabled() and not row.get('record_audio_closed'):
+        # Phase 2 never settles against an open record: its units can trail or
+        # still fail. Keep today's retry answer (or the existing hold) until it closes.
+        if not row.get('record_wal_handoff_present'):
+            record_wal_metrics.settlements.labels('deferred_open_record').inc()
+            hold = False
+    elif hold and record_wal_settle_enabled():
+        # Phase 2 decides before any custody write, on a closed record only.
         # Same inputs as the strict-coverage memo key (bytes, sizes and the
         # record's current units): a retry re-checks only after either changes.
         identity = _upload_identity(paths) if coverage_wait_memo_enabled() else None
@@ -533,13 +537,6 @@ async def _answer_registered_upload(
             outcome, speech = await record_wal_handoff.coverage(paths, jobs, store)
             if envelope_key is not None and outcome in record_wal_handoff.record_wal_settle.UNCOVERED:
                 await run_blocking(db_executor, remember_coverage_wait, envelope_key)
-        if (
-            outcome != record_wal_handoff.record_wal_settle.COVERED
-            and not row.get('record_audio_closed')
-            and not row.get('record_wal_handoff_present')
-        ):
-            record_wal_metrics.settlements.labels('deferred_open_record').inc()
-            hold = False
     if hold:
         try:
             held = await record_wal_handoff.handoff(

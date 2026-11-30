@@ -10303,9 +10303,11 @@ recovered speech.
 `RECORD_WAL_HANDOFF_SETTLE_ENABLED` defaults **on** (`ops_kill`); false/0/off/no
 holds every admitted original exactly as phase 1. Before handoff, the sync route
 decodes the upload and compares 10 ms RMS envelopes with the record's committed
-units (`utils/batch_pipeline/record_wal_settle.py`). A 100 ms upload window
-above -45 dBFS is covered when the record's loudest point within 0.3 s is above
--45 dBFS or within 15 dB of the window. Quiet windows need no record audio.
+units (`utils/batch_pipeline/record_wal_settle.py`), on a closed record only.
+Each decoded unit gets one clock offset within 0.3 s; at that offset every
+100 ms upload window above -45 dBFS needs the record's median level over the
+same 100 ms to be above -45 dBFS or within 15 dB of the window. Quiet windows
+need no record audio.
 Outcomes: `covered`, `speech_outside_record`, `record_quiet_where_wal_speech`,
 `no_record_units`, `check_failed` (never memoized; uncovered outcomes are
 memoized under the coverage-wait key with an `envelope_v1:` prefix).
@@ -10319,8 +10321,8 @@ memoized under the coverage-wait key with an `envelope_v1:` prefix).
   retained (no routine TTL; privacy erasure still deletes them and releases
   nothing twice). A wrong covered answer can cost transcript, never audio.
 - **Uncovered, record closed:** held as phase 1 (202, `processing`).
-- **Uncovered, record open and no prior handoff:** no handoff; the existing
-  strict 503 keeps phone custody until the record closes.
+- **Record open:** never settled. Without a prior handoff the existing strict
+  503 keeps phone custody until the record closes; with one, the file is held.
 - A privacy or authority change between handoff and settlement leaves the
   files held.
 

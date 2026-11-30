@@ -152,6 +152,8 @@ async def test_proved_upload_commits_once_and_replay_after_rollback_reads_only(m
 
     monkeypatch.setenv('K_SERVICE', 'backend-sync')
     monkeypatch.setenv('RECORD_WAL_DUPLICATE_SOURCE_FENCE_VERIFIED', 'true')
+    # The fence qualifies; only an explicit cohort enables settlement (review F3).
+    monkeypatch.setenv('RECORD_WAL_DUPLICATE_PERCENT', '100')
     monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'true')
     monkeypatch.setattr(duplicate, 'run_blocking', inline)
     monkeypatch.setattr(duplicate.sample, 'read_staged_packets', read)
@@ -327,3 +329,17 @@ def test_position_claim_replay_accepts_app_rollback_and_rejects_changed_position
     files[0]['position']['seq'] += 1
     changed = duplicate._request('u', 'c', 'omi', 'phone', 'content', None, parse(files))
     assert not ledger._same_claims(changed, stored)
+
+
+def test_verified_fence_alone_measures_positions_without_settling(monkeypatch):
+    # Review F3: verifying the Release fence qualifies the source; an explicit
+    # RECORD_WAL_DUPLICATE_PERCENT cohort is still required to settle.
+    from config import record_wal_duplicate as config
+
+    monkeypatch.setenv('K_SERVICE', 'backend-sync')
+    monkeypatch.setenv('RECORD_WAL_DUPLICATE_SOURCE_FENCE_VERIFIED', 'true')
+    monkeypatch.delenv('RECORD_WAL_DUPLICATE_PERCENT', raising=False)
+    monkeypatch.delenv('RECORD_WAL_DUPLICATE_SHADOW_EPOCH', raising=False)
+    assert config.mode('u', 1795000000.0, positioned=True) == ('off', None)
+    monkeypatch.setenv('RECORD_WAL_DUPLICATE_PERCENT', '100')
+    assert config.mode('u', 1795000000.0, positioned=True) == ('settle', None)

@@ -8,10 +8,12 @@ byte-identical (``audio_bytes_differ`` is about two thirds of fresh refusals).
 
 Settlement asks a weaker, decoder-independent question: *wherever the phone copy
 has sound, did the record capture sound at the same moment?* Both sides are
-reduced to a 10 ms RMS envelope. A 100 ms phone window above the speech floor is
-covered when the record's loudest envelope point within ``SEARCH_SECONDS`` of it
-is above the floor or within ``MARGIN_DB`` of the phone window. Quiet phone
-windows need no record audio.
+reduced to a 10 ms RMS envelope. Each decoded unit gets **one** clock offset
+within ``SEARCH_SECONDS``; at that offset, every 100 ms phone window above the
+speech floor needs the record's **median** level over the same 100 ms to be
+above the floor or within ``MARGIN_DB`` of the phone window. A single click or
+pop cannot move a median, and one offset per unit stops windows from picking
+their own best match. Quiet phone windows need no record audio.
 
 Custody does not depend on this check: settlement only runs after phase 1 has
 committed every exact original, and the originals stay retained. A wrong
@@ -23,7 +25,6 @@ from __future__ import annotations
 
 import io
 import logging
-import math
 import wave
 from dataclasses import fields
 
@@ -96,40 +97,61 @@ class _RecordEnvelope:
             self._envelopes[key] = envelope_db(_pcm(self._artifacts.fetch_audio(item)))
         return self._envelopes[key]
 
-    def peak_db(self, start: float, end: float) -> float | None:
-        """Loudest record envelope point in [start, end), or None when no unit covers any of it."""
-        best = None
+    def track(self, start: float, count: int) -> np.ndarray:
+        """Record level (dBFS) per 10 ms hop from ``start``; NaN where no unit covers the hop."""
+        out = np.full(count, np.nan, dtype=np.float32)
+        end = start + count * HOP_SAMPLES / RATE
         for item in self.overlapping(start, end):
             env = self._envelope(item)
-            lo = max(0, int(math.floor((start - item.capture_at) * RATE / HOP_SAMPLES)))
-            hi = min(len(env), int(math.ceil((end - item.capture_at) * RATE / HOP_SAMPLES)))
+            offset = int(round((item.capture_at - start) * RATE / HOP_SAMPLES))
+            lo, hi = max(0, offset), min(count, offset + len(env))
             if hi > lo:
-                peak = float(env[lo:hi].max())
-                best = peak if best is None else max(best, peak)
-        return best
+                out[lo:hi] = np.where(np.isnan(out[lo:hi]), env[lo - offset : hi - offset], out[lo:hi])
+        return out
+
+
+def _unit_outcome(levels: np.ndarray, starts: np.ndarray, record: np.ndarray, pad: int) -> str:
+    """Best single offset for one unit: COVERED when every speech window is heard there."""
+    hops = WINDOW_SAMPLES // HOP_SAMPLES
+    best, best_reason = -1, OUTSIDE
+    # Nearest offsets first, so ties keep the smallest clock correction.
+    for lag in sorted(range(-pad, pad + 1), key=abs):
+        index = pad + lag + starts[:, None] + np.arange(hops)[None, :]
+        window = record[index]
+        missing = np.isnan(window).any(axis=1)
+        with np.errstate(invalid='ignore'):
+            median = np.median(np.where(np.isnan(window), SILENCE_DBFS, window), axis=1)
+        heard = ~missing & ((median >= SPEECH_FLOOR_DBFS) | (median >= levels - MARGIN_DB))
+        count = int(heard.sum())
+        if count == len(levels):
+            return COVERED
+        if count > best:
+            best, best_reason = count, (OUTSIDE if missing[~heard].any() else QUIET)
+    return best_reason
 
 
 def envelope_coverage(units, jobs: list[dict], artifacts) -> tuple[str, float]:
     """``(outcome, speech_seconds)`` for decoded phone ``units`` against record ``jobs``.
 
     ``units`` yields objects with ``wav``, ``capture_at`` and ``duration_seconds``
-    (``capture_decode.decode_units``). Stops at the first uncovered speech window.
+    (``capture_decode.decode_units``). Stops at the first uncovered unit.
     """
     record = _RecordEnvelope(jobs, artifacts)
+    pad = int(round(SEARCH_SECONDS * RATE / HOP_SAMPLES))
+    hops = WINDOW_SAMPLES // HOP_SAMPLES
     speech_seconds = 0.0
     for unit in units:
-        wal_env = envelope_db(_pcm(unit.wav), WINDOW_SAMPLES)
-        for index, level in enumerate(wal_env):
-            if level < SPEECH_FLOOR_DBFS:
-                continue
-            if not record:
-                return NO_RECORD, speech_seconds
-            start = unit.capture_at + index * WINDOW_SAMPLES / RATE
-            end = start + WINDOW_SAMPLES / RATE
-            peak = record.peak_db(start - SEARCH_SECONDS, end + SEARCH_SECONDS)
-            if peak is None:
-                return OUTSIDE, speech_seconds
-            if peak < SPEECH_FLOOR_DBFS and peak < level - MARGIN_DB:
-                return QUIET, speech_seconds
-            speech_seconds += WINDOW_SAMPLES / RATE
+        pcm = _pcm(unit.wav)
+        levels = envelope_db(pcm, WINDOW_SAMPLES)
+        speech = np.flatnonzero(levels >= SPEECH_FLOOR_DBFS)
+        if not len(speech):
+            continue
+        if not record:
+            return NO_RECORD, speech_seconds
+        count = len(levels) * hops
+        track = record.track(unit.capture_at - pad * HOP_SAMPLES / RATE, count + 2 * pad)
+        outcome = _unit_outcome(levels[speech], speech * hops, track, pad)
+        if outcome != COVERED:
+            return outcome, speech_seconds
+        speech_seconds += len(speech) * WINDOW_SAMPLES / RATE
     return COVERED, speech_seconds

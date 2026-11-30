@@ -89,10 +89,10 @@ measured for this change.
   readable during rollback.
 - The new comparison is on by default for negotiated uploads. Writing a
   receipt still requires backend-sync and Release's existing
-  `RECORD_WAL_DUPLICATE_SOURCE_FENCE_VERIFIED=true`. Explicit duplicate cohort
-  percentages and shadow windows continue to restrict writes. With a qualified
-  fence and no configured percentage or shadow window, all negotiated owners
-  are eligible. Handoff may be on. Historical claims retain the old dark
+  `RECORD_WAL_DUPLICATE_SOURCE_FENCE_VERIFIED=true` and an explicit
+  `RECORD_WAL_DUPLICATE_PERCENT` cohort (1, 10, 50 or 100; unset is 0). The
+  fence alone only qualifies the source: positioned uploads are then measured,
+  not settled. Shadow windows still restrict writes. Handoff may be on. Historical claims retain the old dark
   default and handoff exclusion. Release must still qualify retention, erasure
   and merge writers before setting the fence.
 

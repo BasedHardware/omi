@@ -182,8 +182,8 @@ async def settle(*, store, uid, held, outcome, speech_seconds) -> bool:
     """
     if held.get('status') == 'completed':
         return True
-    metrics.settlements.labels(outcome).inc()
     if outcome != record_wal_settle.COVERED or held.get('reason_code') != receipts.PENDING_REASON:
+        metrics.settlements.labels(outcome).inc()
         logger.info('event=record_wal_settle outcome=held cause=%s', outcome)
         return False
     try:
@@ -194,6 +194,7 @@ async def settle(*, store, uid, held, outcome, speech_seconds) -> bool:
         logger.warning('event=record_wal_settle outcome=write_failed exception_type=%s', type(error).__name__)
         metrics.settlements.labels('write_failed').inc()
         return False
+    metrics.settlements.labels(outcome).inc()
     metrics.settled_speech_seconds.inc(speech_seconds)
     logger.info('event=record_wal_settle outcome=settled')
     return True

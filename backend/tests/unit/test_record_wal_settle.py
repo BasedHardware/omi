@@ -94,6 +94,17 @@ def test_speech_the_record_only_heard_as_silence_stays_held():
     assert outcome == settle.QUIET
 
 
+def test_isolated_record_clicks_near_each_speech_window_do_not_cover_it():
+    # Review F2: the record missed the speech but has a 10 ms click every 100 ms.
+    phone = tone(2.0)
+    record = silence(2.0)
+    for start in range(0, len(record), 1600):
+        record[start : start + 160] = 20000.0
+    artifacts = Artifacts({'r1': wav(record)})
+    outcome, _ = settle.envelope_coverage([unit(phone, 1000.0)], [job('r1', 1000.0, 2.0)], artifacts)
+    assert outcome == settle.QUIET
+
+
 def test_quiet_phone_audio_needs_no_record_audio():
     artifacts = Artifacts({})
     outcome, speech = settle.envelope_coverage([unit(silence(3.0) + 3.0, 1000.0)], [job('r1', 0.0, 1.0)], artifacts)
@@ -193,6 +204,23 @@ async def test_uncovered_upload_for_an_open_record_keeps_phone_custody_without_h
     monkeypatch.setattr(record_lease_append, 'rearm_partial', AsyncMock())
     response = await covered.upload()
     assert response.status_code == 503
+    assert not covered.rows('wal_handoffs') and not covered.bucket.rows
+
+
+async def test_covered_upload_for_an_open_record_never_settles(covered, monkeypatch):
+    # Review F1: an open record's units can trail or still fail, so even a
+    # covered answer keeps phone custody until the record closes.
+    from utils.batch_pipeline import live_upload, record_lease_append
+
+    covered.client.rows[ROW_PATH] = {**covered.client.rows[ROW_PATH], 'record_audio_closed': False}
+    monkeypatch.setattr(handoff, 'handoff', AsyncMock(side_effect=AssertionError('held an open record')))
+    monkeypatch.setattr(live_upload, '_covered', lambda *args: False)
+    monkeypatch.setattr(live_upload, 'artifacts_for', lambda _: object())
+    monkeypatch.setattr(record_lease_append, 'retain_upload', AsyncMock())
+    monkeypatch.setattr(record_lease_append, 'rearm_partial', AsyncMock())
+    response = await covered.upload()
+    assert response.status_code == 503
+    covered.check.assert_not_awaited()
     assert not covered.rows('wal_handoffs') and not covered.bucket.rows
 
 

@@ -5,13 +5,14 @@
 - `RECORD_WAL_HANDOFF_ENABLED` moves from a default-off `config_switch` to a default-on `ops_kill`, pinned `true` on
   the two backend services that carried it as `false`. Phase 1 has been receipt-capable on every serving revision
   since 2026-11-15 but was never activated.
-- New `RECORD_WAL_HANDOFF_SETTLE_ENABLED` (default on, `ops_kill`). Before handoff, the sync route compares the
-  upload's 10 ms RMS envelope with the record's committed units. When every speech window of the phone copy was
-  heard by the record, phase 1 commits the exact originals and one transaction settles them: obligations become
+- New `RECORD_WAL_HANDOFF_SETTLE_ENABLED` (default on, `ops_kill`). Before handoff on a closed record, the sync
+  route compares the upload's 10 ms RMS envelope with the record's committed units at one clock offset per unit,
+  using the record's median level per 100 ms window (a click cannot cover speech). When every speech window of the
+  phone copy was heard by the record, phase 1 commits the exact originals and one transaction settles them: obligations become
   `settled`, capacity is released, the route answers the covered 200, and the `bp_wh_` status answers `completed`
   (`source_alignment_settled`).
-- Uncovered uploads for a closed record are held as in phase 1. Uncovered uploads for an open record skip the
-  handoff and keep today's strict 503 until the record closes.
+- Uncovered uploads for a closed record are held as in phase 1. Uploads for an open record are never settled:
+  they keep today's strict 503 until the record closes.
 
 Contract: [Native record WAL custody handoff (phase 2: settlement)](../../listen_pusher_pipeline.mdx#native-record-wal-custody-handoff-phase-2-settlement).
 
