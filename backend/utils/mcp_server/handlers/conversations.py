@@ -267,6 +267,10 @@ def get_conversation_by_id(
     if conversation.get('is_locked', False):
         raise ToolExecutionError("A paid plan is required to access this conversation.", code=-32002)
 
+    revision = position.pop('revision', None)
+    if arguments.get('cursor') is not None and revision != conversation.get('_mcp_multipart_revision'):
+        raise ToolExecutionError('Transcript changed. Discard previous pages and restart without cursor.', code=-32602)
+
     total = len(detail_views.readable_segments(conversation.get('transcript_segments')))
     fmt = filters.get('format', 'segments')
     first_page = arguments.get('cursor') is None
@@ -365,6 +369,9 @@ def _conversation_detail_page(
     card: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     summary_only = filters['summary_only']
+    revision = conversation.get('_mcp_multipart_revision')
+    if not summary_only and '_mcp_multipart_revision' in conversation and not revision:
+        raise ToolExecutionError('Transcript revision is temporarily unavailable.', code=-32603)
     page = transcript_page(
         conversation.get('transcript_segments'),
         max_segments=page_segments or filters['max_segments'],
@@ -381,7 +388,12 @@ def _conversation_detail_page(
     elif not summary_only:
         result['transcript_segments'] = page.segments
     next_cursor = (
-        encode_detail_cursor(uid=uid, filters=filters, position=page.next_position)
+        encode_detail_cursor(
+            uid=uid,
+            filters=filters,
+            position=page.next_position,
+            revision=revision,
+        )
         if page.next_position is not None and not summary_only
         else None
     )

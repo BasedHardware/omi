@@ -9,6 +9,7 @@ from config.llm_spend import (
     outline_cache_prefix_enabled,
     v3_summary_first_open_gating_enabled,
 )
+from database import transcript_multipart
 from database import conversations_v3_leases as leases
 
 from database import conversations_v3_processing as writers
@@ -32,6 +33,7 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from config import reliability_experiments
 from config.conversations_v3 import (
+    multipart_transcript_write_enabled,
     bounded_pending_enabled,
     DEFAULT_BOUNDARY_SECONDS,
     HISTORICAL_SITDOWN_TIMING,
@@ -100,6 +102,8 @@ BLOCKED = frozenset(
         'multiple_open_conversations',
         'v3_source_closure_budget',
         'v3_derived_budget',
+        'v3_multipart_budget',
+        'v3_multipart_writer_disabled',
         'recording_decode_unavailable',
         'account_deletion',
         'document_too_large',
@@ -772,7 +776,8 @@ async def _plan_projection(
     # One ownership index per plan (adoption can add rows before a replan), shared by the
     # two-hour cap and both projections below.
     ownership = planner.Ownership(immutable, recordings)
-    size_cap = transcript_size_cap_enabled()  # off: main's plan, append and writer (the rollback)
+    multipart = not derive and multipart_transcript_write_enabled()
+    size_cap = transcript_size_cap_enabled() and not multipart
     # Locked rows whose evidence choice this attempt (``chose``) or an earlier one (``plain``) failed the hard limits:
     # their late turns outside the claims then go to visible continuations instead.
     chose, plain = set(), set()
@@ -787,6 +792,7 @@ async def _plan_projection(
             ownership=ownership,
             budgets=budgets,
             cuts=cuts,
+            size_cap=False if multipart else None,
         )
         merge = refinement.candidate(proposed, immutable, recordings) if refine_locked else None
         if merge and await run_blocking(db_executor, store.merge_donors_have_tasks, uid, merge[1]['_v3_absorbed']):
@@ -888,8 +894,11 @@ async def _plan_projection(
             )
             # A continuation the hard limits required shows on Home as its owner does (main appended there).
             locked_append.shown_as_owner(row, window, planned, existing)
+            inline_voice_links = multipart and any(
+                'recurring_voice_id' in segment for segment in row['transcript_segments']
+            )
             if (
-                size_cap
+                (size_cap or inline_voice_links)
                 and prior
                 and not planner.is_unlocked(prior)
                 and not prior.get('deleted')
@@ -1149,7 +1158,7 @@ async def _plan_projection(
         rows.extend(planner.unavailable_preview(row, recordings) for row in unavailable.values())
         return rows
 
-    if not size_cap:
+    if not size_cap and not multipart:
         return await build(*await plan())  # the rollback: main's plan and writer, behind the commit's hard guard
     # Every row is sized with the commit codec before it is written (v3/size_check). A stretch with a row that
     # would not store is planned with main's estimate budget; a published row that fallback would cut is locked
@@ -1168,7 +1177,8 @@ async def _plan_projection(
         effects = []
         chose.clear()
         rows = await build(windows, merge, reserved, effects)
-        over, hard = await run_blocking(db_executor, size_check.check, uid, rows, existing)
+        check_rows = partial(size_check.check, multipart=True) if multipart else size_check.check
+        over, hard = await run_blocking(db_executor, check_rows, uid, rows, existing)
         if hard & chose and not last:
             # A reduced locked row (with any chosen evidence) passed a hard limit: route its late turns to visible
             # continuations only if the reduced row, now probed, stores; else append as main, whose measured append
@@ -1367,6 +1377,8 @@ async def reconcile(
             ]
             if not groups:
                 return 'stored'
+        if any(transcript_multipart.PRIOR_FIELD in row for row in existing.values()):
+            await run_blocking(db_executor, store.hydrate_multipart_candidates, uid, existing, groups)
         outlines, cache = await _reconcile_outlines(
             uid,
             key,

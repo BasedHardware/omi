@@ -390,7 +390,7 @@ def test_get_llm_uses_feature_profile_when_multiple_byok_keys_are_present(monkey
     clients.get_llm('conv_discard')
 
     assert legacy.name == 'byok-direct'
-    assert captured['args'][:2] == ('gpt-5-nano', 'openai')
+    assert captured['args'][:2] == (model_config.LUNA_MODEL, 'openai')
     assert captured['args'][2] == 'sk-test-openai'
 
 

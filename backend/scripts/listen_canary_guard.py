@@ -20,6 +20,7 @@ from typing import Literal
 STT_ALPHA = 0.01
 STT_MAX_GAP = 0.10
 Z_99 = NormalDist().inv_cdf(1 - STT_ALPHA)
+MIN_PROMOTION_OBSERVATIONS = 1_000
 CLOSE_SECONDS = 5 * 60
 MIN_CLOSES = 25
 CLOSE_RATE_MULTIPLIER = 3
@@ -47,7 +48,7 @@ class Population:
 
     def __post_init__(self):
         if type(self.bad) is not int or type(self.total) is not int or not 0 <= self.bad <= self.total:
-            raise ValueError('invalid STT population')
+            raise ValueError('invalid outcome population')
 
     @property
     def rate(self) -> float:
@@ -79,6 +80,8 @@ class Arm:
     slot: str
     stt: Population
     closes: SocketCloses
+    stream_errors: Population | None = None
+    reconnects: Population | None = None
 
 
 @dataclass(frozen=True)
@@ -124,6 +127,7 @@ class Verdict:
     reason: str
     stt: dict | None
     socket_closes: dict | None
+    promotion: dict | None = None
 
 
 def wilson(rate: float, total: int) -> tuple[float, float]:
@@ -237,6 +241,36 @@ def close_report(candidate: SocketCloses, incumbent: SocketCloses) -> dict | Non
     }
 
 
+def promotion_report(candidate: Arm, incumbent: Arm, stt: dict) -> dict:
+    signals = (
+        ('stream_errors', candidate.stream_errors, incumbent.stream_errors, 0.005),
+        ('reconnects', candidate.reconnects, incumbent.reconnects, 0.01),
+        ('stt', candidate.stt, incumbent.stt, 0.005),
+    )
+    report = {}
+    for name, candidate_counts, incumbent_counts, margin in signals:
+        upper = None
+        if (
+            candidate_counts is not None
+            and incumbent_counts is not None
+            and min(candidate_counts.total, incumbent_counts.total) >= MIN_PROMOTION_OBSERVATIONS
+        ):
+            if name == 'stt':
+                upper = stt['upper_99']
+            else:
+                _, upper = difference_bounds(
+                    candidate_counts.rate, candidate_counts.total, incumbent_counts.rate, incumbent_counts.total
+                )
+        report[name] = {
+            'candidate': asdict(candidate_counts) if candidate_counts is not None else None,
+            'incumbent': asdict(incumbent_counts) if incumbent_counts is not None else None,
+            'minimum_per_arm': MIN_PROMOTION_OBSERVATIONS,
+            'upper_99': upper,
+            'margin': margin,
+        }
+    return report
+
+
 def evaluate(evidence: Evidence) -> Verdict:
     stage = evidence.stage
     candidate = evidence.candidate
@@ -249,19 +283,24 @@ def evaluate(evidence: Evidence) -> Verdict:
     if not evidence.telemetry_complete:
         return Verdict('HOLD', 'missing or incomplete telemetry', stt, closes)
     floor = stt['minimum_per_arm'] if stt is not None else None
-    stt_ready = floor is not None and min(candidate.stt.total, incumbent.stt.total) >= floor
+    stt_trip_ready = floor is not None and min(candidate.stt.total, incumbent.stt.total) >= floor
     close_ready = (
         closes is not None and min(candidate.closes.unplanned_closes, incumbent.closes.unplanned_closes) >= MIN_CLOSES
     )
-    if stt is not None and stt_ready and stt['gap_met'] and stt['two_arm_upper_tail'] <= STT_ALPHA:
+    if stt is not None and stt_trip_ready and stt['gap_met'] and stt['two_arm_upper_tail'] <= STT_ALPHA:
         return Verdict('TRIP', 'gross STT regression', stt, closes)
     if close_ready and candidate.closes.per_socket_hour > CLOSE_RATE_MULTIPLIER * incumbent.closes.per_socket_hour:
         return Verdict('TRIP', 'socket-close ceiling exceeded', stt, closes)
-    if not stt_ready or not close_ready:
+    if stt is None or floor is None or not close_ready:
         return Verdict('HOLD', 'insufficient eligible observations', stt, closes)
     if evidence.stt_window.seconds < stage.bake_seconds:
         return Verdict('HOLD', 'minimum bake has not elapsed', stt, closes)
-    return Verdict('PASS', 'minimum bake and observation floors met without a trip', stt, closes)
+    promotion = promotion_report(candidate, incumbent, stt)
+    if any(signal['upper_99'] is None for signal in promotion.values()):
+        return Verdict('HOLD', 'insufficient eligible observations for promotion', stt, closes, promotion)
+    if any(signal['upper_99'] > signal['margin'] for signal in promotion.values()):
+        return Verdict('HOLD', '99% upper bound exceeds promotion margin', stt, closes, promotion)
+    return Verdict('PASS', 'minimum bake and promotion evidence met', stt, closes, promotion)
 
 
 def parse_evidence(receipt: dict) -> Evidence:
@@ -273,7 +312,15 @@ def parse_evidence(receipt: dict) -> Evidence:
         value = receipt[name]
         if type(value['slot']) is not str:
             raise ValueError('slot must be a string')
-        return Arm(value['slot'], Population(**value['stt']), SocketCloses(**value['closes']))
+        stream_errors = value.get('stream_errors')
+        reconnects = value.get('reconnects')
+        return Arm(
+            value['slot'],
+            Population(**value['stt']),
+            SocketCloses(**value['closes']),
+            Population(**stream_errors) if stream_errors is not None else None,
+            Population(**reconnects) if reconnects is not None else None,
+        )
 
     share = receipt['share']
     stage = next((stage for stage in STAGES if type(share) is int and stage.share == share), None)
