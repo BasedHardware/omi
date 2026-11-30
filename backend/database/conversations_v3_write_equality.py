@@ -143,7 +143,7 @@ def _stored_transcript_bytes(uid: str, value: bytes | str) -> bytes:
     return bytes.fromhex(_plaintext(uid, value)) if isinstance(value, str) else bytes(value)
 
 
-def _decompressed_chunks(compressed: bytes):
+def _decompressed_chunks(compressed: bytes, sizes: list):
     decompressor, data, total = zlib.decompressobj(), compressed, 0
     while data:
         chunk = decompressor.decompress(data, _STREAM_CHUNK)
@@ -155,11 +155,14 @@ def _decompressed_chunks(compressed: bytes):
             yield chunk
     if not decompressor.eof or decompressor.unused_data:
         raise ValueError('truncated transcript')
+    sizes.append((len(compressed), total))
 
 
 def _same_large_transcript(uid: str, left: bytes | str, right: bytes | str) -> bool:
-    """Byte-equal decompressed transcripts with no grouping sidecar, compared in bounded scratch space."""
-    streams = [_decompressed_chunks(_stored_transcript_bytes(uid, value)) for value in (left, right)]
+    """Byte-equal decompressed transcripts with no grouping sidecar, compared in bounded scratch space. Only for a
+    transcript main's inline decode refuses for its size: one it refuses for its shape writes, as on main."""
+    sizes: list = []
+    streams = [_decompressed_chunks(_stored_transcript_bytes(uid, value), sizes) for value in (left, right)]
     pending, tails, ended = [b'', b''], [b'', b''], [False, False]
     keep = len(_SIDECAR_KEY) - 1
     while True:
@@ -179,6 +182,10 @@ def _same_large_transcript(uid: str, left: bytes | str, right: bytes | str) -> b
             return False
         pending = [pending[0][size:], pending[1][size:]]
         if all(ended) and pending == [b'', b'']:
+            stored_limit = conversations._PUBLIC_TRANSCRIPT_MAX_STORED_BYTES  # pyright: ignore[reportPrivateUsage]
+            decoded_limit = conversations._PUBLIC_TRANSCRIPT_MAX_DECODED_BYTES  # pyright: ignore[reportPrivateUsage]
+            if not any(stored > stored_limit or decoded > decoded_limit for stored, decoded in sizes):
+                raise ValueError('refused for its shape, not its size')
             return True
         if any(ended[side] and not pending[side] and pending[1 - side] for side in (0, 1)):
             return False  # one transcript is longer

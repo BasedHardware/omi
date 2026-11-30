@@ -249,3 +249,10 @@ def test_a_large_transcript_with_a_grouping_sidecar_still_writes():
     blob = _large_transcript(8_000, sidecar=True)
     assert len(zlib.decompress(blob)) > 512 * 1024
     assert not equality._same_transcript('u', blob, bytes(blob))  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_small_transcript_refused_for_its_shape_still_writes():
+    """Main writes when its inline decode refuses a transcript for its shape (a 257-character anchor); only a refusal
+    for size takes the streamed comparison."""
+    blob = zlib.compress(json.dumps([{'id': 'x' * 257, 'text': 'hello', 'start': 0.0, 'end': 1.0}]).encode())
+    assert not equality._same_transcript('u', blob, bytes(blob))  # pyright: ignore[reportPrivateUsage]
