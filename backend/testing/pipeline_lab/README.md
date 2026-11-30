@@ -421,6 +421,7 @@ about 130 s, on a busier host; the five before those: 35 s); `.github/ci-budget.
 | `finish_after_reconnect_late_transcript`, `finish_after_long_reconnect_gap`, `finish_transcript_never_lands` | Finish after a reconnect; a predecessor transcript late or never | SCA-4385, #26304 |
 | `finish_next_opens_before_close` | a pendant pause: the next recording opens before the current one closes, then Finish | SCA-4385 class |
 | `finish_after_second_close` | A closes, B closes two minutes later, then Finish must finish B, not A's still-live window | #26288, SCA-4434 |
+| `reconnect_successor_lands_late` | a reconnect mid-speech: the next recording's transcript lands 11 minutes later and joins the open conversation, with no notes before it lands | #26749 |
 | `finish_on_visible_conversation` | Finish on a closed conversation already on Home: a 404, and Home keeps its title and notes | #26241, #26242 |
 | `finish_double_tap` | two Finish taps: one conversation, one fast-finish STT call | #26208 |
 | `finish_no_closed_recording` | Finish with nothing to finish does not cut the next recording | #26288 |

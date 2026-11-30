@@ -6,6 +6,7 @@ codec; cached outlines are encrypted. Nothing is cleared after a lost race.
 
 import hashlib
 import json
+import functools
 import logging
 import os
 import time
@@ -19,6 +20,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 from database import home_visibility_index
+from database import capture_end as capture_end_store
 from database.conversations_v3_projection_budget import (
     encoded_bytes as _encoded_bytes,
     log_largest_write,
@@ -53,6 +55,7 @@ from config.record_wal_duplicate import (
     SETTLED_FIELD,
     has_retained_custody,
 )
+from config.refactor_modes import pipeline_ledger_enabled
 from config.conversations_v3 import (
     bounded_pending_enabled,
     boundary_seconds,
@@ -62,6 +65,9 @@ from config.conversations_v3 import (
     skip_unchanged_writes_enabled,
     stretch_cohesion_enabled,
 )
+from utils.batch_pipeline import empty_transcription
+from utils.sync import capture_end
+from utils.conversations.v3.outline import SUCCESSOR_HOLD
 from utils.conversations import terminal_settled
 from utils.conversations.v3 import Conflict, UnlockedPage, metrics, policy, preview_wakes, request_log_trace_id
 from utils.observability.fallback import record_fallback
@@ -1016,7 +1022,7 @@ def load(
             continue
         if policy.builder_eligible({**unreadable[rid], '_v3_unreadable': False}):
             raise Conflict('recording_decode_unavailable')
-    _mark_successor_pending(coll, recordings)
+    _mark_successor_pending(coll, recordings, uid=uid, firestore_client=client)
     attach_finish_predecessors(coll, recordings, existing)
     if unlocked_page is not None:
         unlocked_page.remaining = frozenset(
@@ -1027,14 +1033,16 @@ def load(
     return {**recordings, **unreadable}, existing, cache
 
 
-def _mark_successor_pending(coll, recordings):
-    """Keep the latest stretch open while the recording after it is captured or transcribed.
+def _mark_successor_pending(coll, recordings, *, uid=None, firestore_client=None):
+    """Keep the open stretch open while a recording after one of its sources is captured or transcribed.
 
     Batch recordings get no transcript until they seal. Two seals cut speech that can go on in the next
-    recording: listen rotation (the sealed recording carries the cap stamp) and, under capture continuity,
-    a seal while the speech was live, such as a socket reconnect (the seal and the next batch capture from
-    the same device both come within policy.LIVE_SEAL_GAP of the last line, sooner than a quiet seal can).
-    Every other stretch keeps the plain five-minute rule. Both waits are bounded (policy.awaiting_transcript).
+    recording: listen rotation (the latest recording carries the cap stamp; its next recording counts) and,
+    under capture continuity, a seal that cut live speech, such as a socket reconnect (``_live_cut``, any source
+    of the stretch; only the next batch capture from that device, opened within policy.LIVE_SEAL_GAP of its
+    last line, counts). A held source carries outline.SUCCESSOR_HOLD: the last stretch holding it stays open
+    whichever device spoke last. Every other stretch keeps the plain five-minute rule. One read of the
+    successors' time window per pass; the waits are policy.successor_hold_until.
     """
     # Only decoded speech counts: a terminal row loaded undecoded may still hold an offloaded transcript pointer.
     spoken = [
@@ -1048,50 +1056,82 @@ def _mark_successor_pending(coll, recordings):
     if not spoken:
         return
     latest = max(spoken, key=speech_end)
-    cap = latest.get(policy.ROTATION_CAP_FIELD)
-    rotated = type(cap) in (int, float) and 0 < cap <= 3600
-    device = latest.get('client_device_id')
-    cut = _live_cut(latest) if capture_continuity_enabled() and isinstance(device, str) and device else None
-    if latest.get('_v3_page_continues') or not (rotated or cut):
+    if latest.get('_v3_page_continues'):
         return
+    now = datetime.now(timezone.utc)
     silence_gap = timedelta(seconds=boundary_seconds(cohesion=stretch_cohesion_enabled())[0])
-    end, now = speech_end(latest), datetime.now(timezone.utc)
+    holds = []  # (source, successor opens after, and before, capture wait, device or None)
+    cap = latest.get(policy.ROTATION_CAP_FIELD)
+    if type(cap) in (int, float) and 0 < cap <= 3600:
+        holds.append(
+            (latest, latest['started_at'], speech_end(latest) + silence_gap, timedelta(seconds=cap + 15), None)
+        )
+    for row in spoken if capture_continuity_enabled() else ():
+        cut = _live_cut(row, now)
+        if cut is not None:
+            hold = row, cut - policy.CAPTURE_SKEW, cut + policy.LIVE_SEAL_GAP, policy.TRANSCRIPT_WAIT
+            holds.append((*hold, row['client_device_id']))
+    if not holds:
+        return
     query = (
-        coll.where(filter=FieldFilter('started_at', '>', latest['started_at']))
+        coll.where(filter=FieldFilter('started_at', '>', min(hold[1] for hold in holds)))
+        .where(filter=FieldFilter('started_at', '<', max(hold[2] for hold in holds)))
         .order_by('started_at')
         .select(SUCCESSOR_FIELDS)
     )
-    for doc in query.limit(8).stream():
+    # Bounded by the window, not by row kind: cards and other devices' rows in it never hide the successor.
+    for doc in query.limit(SUCCESSOR_LIMIT).stream():
         raw = doc.to_dict() or {}
         start = raw.get('started_at')
-        if not start or start - end >= silence_gap:
-            return
         if (
-            doc.id != latest['id']
-            and raw.get('recording') is True
-            and not raw.get('deleted')
-            and not (bounded_pending_enabled() and raw.get('discarded'))
-            and not raw.get('sync_merged_into')
-            and raw.get('data_protection_level') != 'private'
-            and (
-                (rotated and policy.awaiting_transcript(raw, now, timedelta(seconds=cap + 15)))
-                or (
-                    cut is not None
-                    and start - cut < policy.LIVE_SEAL_GAP
-                    and policy.batch_capture_pending(raw, device, now)
-                )
-            )
+            not start
+            or raw.get('recording') is not True
+            or raw.get('deleted')
+            or (bounded_pending_enabled() and raw.get('discarded'))
+            or raw.get('sync_merged_into')
+            or raw.get('data_protection_level') == 'private'
         ):
-            latest['_v3_page_continues'] = True
-            return
+            continue
+        for source, after, before, wait, device in holds:
+            if (
+                source.get(SUCCESSOR_HOLD)
+                or doc.id == source['id']
+                or not after < start < before
+                or (
+                    device is not None
+                    and not (
+                        raw.get('client_device_id') == device
+                        and raw.get('record_lane_owner') == LIVE_BATCH_OWNER
+                        and not raw.get('discarded')
+                    )
+                )
+            ):
+                continue
+            landed = functools.partial(_capture_landed, uid, doc.id, raw, firestore_client)
+            until = policy.successor_hold_until(raw, now, wait, landed)
+            if until is not None:
+                source[SUCCESSOR_HOLD] = until
 
 
-def _live_cut(row):
-    """Where a sealed recording's last line ends, when the seal came within policy.LIVE_SEAL_GAP of it.
+def _live_cut(row, now):
+    """Where the last line of a recording ends, when its server seal cut that speech live; else None.
 
-    A seal for quiet comes later, so this one cut live speech. Otherwise None (no successor read).
+    Listen seals for quiet no sooner than CONTINUE_GAP_SECONDS after the last speech, so a seal (the server close
+    stamp, never finished_at: that is the last archived audio frame) within policy.LIVE_SEAL_GAP of the last
+    line, either side within policy.CAPTURE_SKEW, came while the speech went on. An ended capture was meant to
+    end; a seal older than both waits can hold nothing any more.
     """
-    if row.get('status') == 'in_progress' or not row.get('finished_at'):
+    closed = policy.capture_closed_at(row)
+    device = row.get('client_device_id')
+    if (
+        closed is None
+        or row.get('status') == 'in_progress'
+        or row.get('v3_manual_end')
+        or row.get('v3_manual_end_requested')
+        or not isinstance(device, str)
+        or not device
+        or now - closed >= 2 * policy.TRANSCRIPT_WAIT + policy.LIVE_SEAL_GAP
+    ):
         return None
     ends = []
     for segment in row.get('transcript_segments') or []:
@@ -1101,9 +1141,37 @@ def _live_cut(row):
         except (TypeError, ValueError):
             continue
     last = max(ends, default=None)
-    return last if last is not None and row['finished_at'] - last < policy.LIVE_SEAL_GAP else None
+    return last if last is not None and -policy.CAPTURE_SKEW <= closed - last < policy.LIVE_SEAL_GAP else None
 
 
+def _capture_landed(uid, cid, row, firestore_client):
+    """A closed batch capture can carry no more speech: proven silent, or every unit of its latest seal projected.
+
+    The whole-record proof is utils/sync/capture_end.seal_proof: the record barrier, then the capture ledger's
+    transcribed transition, which projection writes only after every sibling unit's receipt (one ledger read).
+    A first projected unit alone, silent or not, proves nothing. Off the live batch lane, or with no ledger to
+    prove against (none written, or the ledger switched off), the projection receipt decides, as it did before.
+    """
+    if empty_transcription.terminal(row):
+        return True
+    if not row.get('record_projection_revision'):
+        return False
+    if row.get('record_lane_owner') != LIVE_BATCH_OWNER or uid is None or not pipeline_ledger_enabled():
+        return True
+    try:
+        ledger = capture_end_store.load_ledger(uid, cid, firestore_client=firestore_client)
+    except Exception as error:
+        metrics.safe_metric(
+            lambda: logger.warning('event=v3_successor_hold outcome=ledger_read_error type=%s', type(error).__name__)
+        )
+        return False
+    return ledger is None or capture_end.seal_proof({**row, 'id': cid}, ledger) in {'proven', 'units_held'}
+
+
+# A held stretch re-reads this window each pass; it spans about two minutes around a cut.
+SUCCESSOR_LIMIT = 32
+# The lane a live socket's capture records in; a reconnect's successor is one (utils/conversations/lifecycle.py).
+LIVE_BATCH_OWNER = 'batch_live_v1'
 SUCCESSOR_FIELDS = [
     'started_at',
     'created_at',
@@ -1119,6 +1187,22 @@ SUCCESSOR_FIELDS = [
     'record_projection_revision',
     'record_upload_failed',
     'finalization_status',
+    'record_sealed_at',
+    'home_transcription_pending_at',
+    'v3_manual_end',
+    'v3_manual_end_requested',
+    # empty_transcription.terminal and capture_end.seal_proof
+    'record_transcription_empty',
+    'episode_transcription_pending_at',
+    'record_upload_sessions',
+    'record_audio_partial',
+    'record_audio_closed',
+    'server_batch_audio_closed',
+    'server_batch_audio_start',
+    'server_batch_audio_end',
+    'summary_output_present',
+    'summary_completed_at',
+    capture_end.HOLD_FIELD,
 ]
 
 

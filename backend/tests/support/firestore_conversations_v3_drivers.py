@@ -178,6 +178,7 @@ def entries():
         ),
         DriverEntry(
             'database.conversations_v3._mark_successor_pending',
+            neutrals={'uid': (SHAPE_UID, 'names the ledger document a closed successor reads; no query')},
             base={
                 'coll': ref_collection(f'users/{SHAPE_UID}/conversations'),
                 'recordings': {

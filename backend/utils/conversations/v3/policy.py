@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 import math
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from config.recorded_time_tolerances import CONTINUE_GAP_SECONDS
 from utils.conversations.fragment_visibility import BATCH_RECORD_OWNERS
@@ -44,9 +44,11 @@ NATIVE_MANUAL_SOURCE_FIELDS = (
 # How long a sealed recording's pending transcript keeps the previous stretch open.
 TRANSCRIPT_WAIT = timedelta(minutes=15)
 # Listen seals a recording for quiet no sooner than CONTINUE_GAP_SECONDS (the shortest conversation timeout)
-# after its last speech. A next recording from the same device that starts sooner after the last line followed
-# a seal that cut live speech, such as a socket reconnect. 30 s of margin for the speech and transcript clocks.
+# after its last speech. A seal sooner after the last line cut live speech, such as a socket reconnect, and the
+# next capture from the same device opening that soon may carry the rest. 30 s of margin for the clocks.
 LIVE_SEAL_GAP = timedelta(seconds=CONTINUE_GAP_SECONDS - 30)
+# Clock slack, either way, where server capture clocks meet: a seal, the next socket's open, archived audio.
+CAPTURE_SKEW = timedelta(seconds=10)
 # How long a manual-end cut waits for the batch transcript of its own or a preceding sealed recording.
 # Equal to the default lock delay: a Finish never settles later than the same speech would without one.
 FINISH_WAIT = timedelta(minutes=5)
@@ -281,31 +283,48 @@ def awaiting_batch_transcript(row):
     )
 
 
-def awaiting_transcript(row, now, live_wait):
-    """A recording whose transcript has not landed yet: missing transcript is not silence.
+def capture_clock(value):
+    """A server capture stamp as an aware datetime: a datetime, or epoch seconds such as record_sealed_at."""
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    if type(value) in (int, float) and math.isfinite(value) and value > 0:
+        return datetime.fromtimestamp(value, timezone.utc)
+    return None
 
-    Bounded, so a stuck row cannot hold the previous stretch open: a live row holds for ``live_wait`` after
-    it opened (a rotated row past its cap has heard no speech: it would have sealed), and a sealed row waits
-    TRANSCRIPT_WAIT, also after its batch capture closed with the transcript still to land.
+
+def capture_closed_at(row):
+    """When the server closed a capture: its record seal (the latest), else its capture completion. Never
+    finished_at, which is the last archived audio frame."""
+    return capture_clock(field(row, 'record_sealed_at')) or capture_clock(field(row, 'home_transcription_pending_at'))
+
+
+def successor_hold_until(row, now, live_wait, landed):
+    """Until when a successor capture keeps the stretch it may continue open, or None.
+
+    Deadlines are absolute, on server stamps. The capture holds ``live_wait`` after it opened (a rotated row past
+    its cap has heard no speech: it would have sealed). A close inside that window then waits TRANSCRIPT_WAIT
+    (FINISH_WAIT when the user ended it), never past both windows. A close after the window starts no wait, so an
+    expired hold stays expired through a late close, a reseal or a retry. A failure receipt, a stamp in the future
+    or a landed capture never holds; ``landed()`` is asked last, only of a closed capture, as it may read.
     """
+    if transcription_failed(row):
+        return None
+    opened = capture_clock(field(row, 'created_at')) or capture_clock(field(row, 'started_at'))
+    if opened is None or opened > now + CAPTURE_SKEW:
+        return None
+    window = opened + live_wait
     status = field(row, 'status')
-    if status == 'processing' or (status == 'completed' and awaiting_batch_transcript(row)):
-        since = field(row, 'finished_at') or field(row, 'started_at')
-        return since is not None and now - since < TRANSCRIPT_WAIT
-    if status == 'in_progress':
-        created = field(row, 'created_at') or field(row, 'started_at')
-        return created is not None and now - created < live_wait
-    return False
-
-
-def batch_capture_pending(row, device, now):
-    """A batch capture from ``device`` whose speech has not landed: it may carry the rest of a cut stretch."""
-    return bool(
-        field(row, 'client_device_id') == device
-        and field(row, 'record_lane_owner') in BATCH_RECORD_OWNERS
-        and not field(row, 'discarded')
-        and awaiting_transcript(row, now, TRANSCRIPT_WAIT)
-    )
+    closed = capture_closed_at(row) if status in {'processing', 'completed'} else None
+    if status == 'in_progress' or (status == 'processing' and closed is None):
+        until = window  # capturing, or closing without a server close stamp yet
+    elif closed is None or not opened - CAPTURE_SKEW <= closed <= min(window, now + CAPTURE_SKEW):
+        return None
+    else:
+        ended = flag(row, 'v3_manual_end_requested') or flag(row, 'v3_manual_end')
+        until = min(closed + (FINISH_WAIT if ended else TRANSCRIPT_WAIT), window + TRANSCRIPT_WAIT)
+    if now >= until or (status != 'in_progress' and landed()):
+        return None
+    return until
 
 
 def processing_due(row, now):

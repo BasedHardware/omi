@@ -226,10 +226,13 @@ first and the archive retargets late frames to it, so the sealed recording's cus
 is final before it seals. A rotation-sealed recording carries
 `v3_rotation_cap_seconds`; then a later recording still capturing (under
 the cap) or sealed and untranscribed (up to 15 minutes) holds its stretch open.
-Under `CONVERSATIONS_V3_CAPTURE_CONTINUITY`, a recording sealed within 90 s of its
-last line (a reconnect cut the speech; quiet seals come later) holds the same way
-for the next batch recording from the same device opened within 90 s of that line:
-up to 15 minutes while it captures, then up to 15 minutes after its seal. The
+Under `CONVERSATIONS_V3_CAPTURE_CONTINUITY`, a recording whose server seal came
+within 90 s of its last line (a reconnect cut the speech; quiet seals come later)
+holds the last stretch holding it, whichever device spoke last, for the next batch
+recording from the same device opened within 90 s of that line. The hold lasts up to
+15 minutes while that recording captures, then, if it closed in that window, up to
+15 minutes after its close (5 after a Finish on it). It ends once every unit of its
+latest seal is projected (`capture_end.seal_proof`) or it is proven silent. The
 two-hour cap still bounds each resulting window. Missing transcript is not
 proof of acoustic silence; qualify transcript completeness separately.
 
