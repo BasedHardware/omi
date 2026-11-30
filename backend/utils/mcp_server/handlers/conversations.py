@@ -377,7 +377,7 @@ def _attach_list_transcripts(
     admitted: List[Dict[str, Any]] = []
     counted: List[bool] = []
     stopped_after: Optional[int] = None
-    for index, card in enumerate(cards):
+    for index in range(len(cards)):
         item, truncated = build(index)
         if not fits(admitted + [item]):
             if admitted:
