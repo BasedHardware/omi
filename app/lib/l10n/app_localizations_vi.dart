@@ -8139,39 +8139,10 @@ class AppLocalizationsVi extends AppLocalizations {
   String get deleteSynced => 'Xóa đã đồng bộ';
 
   @override
-  String get deleteSyncedFiles => 'Xóa bản ghi đã đồng bộ';
-
-  @override
-  String get deleteSyncedFilesMessage => 'Các bản ghi này đã được đồng bộ với điện thoại của bạn. Không thể hoàn tác.';
-
-  @override
-  String get syncedFilesDeleted => 'Đã xóa bản ghi đồng bộ';
-
-  @override
   String get deletePending => 'Xóa đang chờ';
 
   @override
-  String get deletePendingFiles => 'Xóa bản ghi đang chờ';
-
-  @override
-  String get deletePendingFilesWarning =>
-      'Các bản ghi này CHƯA được đồng bộ với điện thoại của bạn và sẽ bị mất vĩnh viễn. Không thể hoàn tác.';
-
-  @override
-  String get pendingFilesDeleted => 'Đã xóa bản ghi đang chờ';
-
-  @override
-  String get deleteAllFiles => 'Xóa tất cả bản ghi';
-
-  @override
   String get deleteAll => 'Xóa tất cả';
-
-  @override
-  String get deleteAllFilesWarning =>
-      'Thao tác này sẽ xóa các bản ghi đã đồng bộ và đang chờ. Bản ghi đang chờ CHƯA được đồng bộ và sẽ bị mất vĩnh viễn.';
-
-  @override
-  String get allFilesDeleted => 'Đã xóa tất cả bản ghi';
 
   @override
   String nFiles(int count) {
@@ -8180,15 +8151,6 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get manageStorage => 'Quản lý lưu trữ';
-
-  @override
-  String get safelyBackedUp => 'Cuộc trò chuyện đã tạo';
-
-  @override
-  String get notYetSynced => 'Chưa đồng bộ với điện thoại của bạn';
-
-  @override
-  String get clearAll => 'Xóa tất cả';
 
   @override
   String get phoneKeypad => 'Bàn phím';
@@ -14803,12 +14765,6 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
-  String get dailyRecapsOnHome => 'Tóm tắt hàng ngày trên Trang chủ';
-
-  @override
-  String get dailyRecapsOnHomeDescription => 'Hiển thị các tóm tắt mới nhất ở đầu Trang chủ.';
-
-  @override
   String get yearlySwitchTitle => 'Chuyển sang gói năm';
 
   @override
@@ -14876,16 +14832,6 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get homeStepTranscribing => 'Đang chép lời…';
-
-  @override
-  String homeRecordingsCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count bản ghi âm',
-    );
-    return '$_temp0';
-  }
 
   @override
   String get episodeWritingNotesDetail => 'Đang hoàn tất bản chép trước. Bạn có thể rời trang này.';
@@ -15859,4 +15805,181 @@ class AppLocalizationsVi extends AppLocalizations {
   String onTheWayDayProcessesOn(String date) {
     return 'Xử lý vào $date';
   }
+
+  @override
+  String get transcriptHoldLineHint => 'Nhấn và giữ một dòng để đặt tên cho người đang nói.';
+
+  @override
+  String get experimentalDesign => 'Thiết kế thử nghiệm';
+
+  @override
+  String get experimentalDesignDescription => 'Dùng thử thiết kế mới trước khi phát hành.';
+
+  @override
+  String get endConversationShort => 'Kết thúc';
+
+  @override
+  String get storageUploadedTitle => 'Đã tải lên';
+
+  @override
+  String get storageUploadedSubtitle => 'Đã chuyển thành văn bản. Xóa bản sao trên điện thoại sẽ không mất gì.';
+
+  @override
+  String get storageFreeUpSpace => 'Giải phóng dung lượng';
+
+  @override
+  String get storageNotUploadedTitle => 'Chưa tải lên';
+
+  @override
+  String get storageOnThisPhone => 'Trên điện thoại này';
+
+  @override
+  String get storageOnYourOmi => 'Trên Omi của bạn';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Trên điện thoại này $phone · Trên Omi của bạn $device';
+  }
+
+  @override
+  String get storageNotUploadedWarning => 'Xóa sẽ làm mất vĩnh viễn âm thanh này.';
+
+  @override
+  String get storageDeleteEverything => 'Xóa tất cả';
+
+  @override
+  String storageFreeUpTitle(String duration) {
+    return 'Giải phóng $duration?';
+  }
+
+  @override
+  String get storageFreeUpMessage =>
+      'Xóa bản sao âm thanh đã chuyển thành văn bản trên điện thoại này. Các cuộc trò chuyện của bạn vẫn được giữ nguyên.';
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Xóa $duration âm thanh?';
+  }
+
+  @override
+  String get storageDeletePendingMessage =>
+      'Âm thanh này chưa được tải lên nên không thể khôi phục. Việc đồng bộ hóa sẽ tạm dừng trong khi xóa.';
+
+  @override
+  String storageDeleteAllTitle(String duration) {
+    return 'Xóa toàn bộ $duration âm thanh?';
+  }
+
+  @override
+  String storageDeleteAllMessage(String duration) {
+    return 'Bao gồm $duration chưa được tải lên và không thể khôi phục. Việc đồng bộ hóa sẽ tạm dừng trong khi xóa.';
+  }
+
+  @override
+  String get storageDeleteAllUploadedMessage =>
+      'Xóa mọi bản ghi âm được lưu trên điện thoại này. Các cuộc trò chuyện của bạn vẫn được giữ nguyên.';
+
+  @override
+  String get storageClearStopping => 'Đang dừng đồng bộ hóa…';
+
+  @override
+  String storageClearDeleting(String progress) {
+    return 'Đang xóa… $progress';
+  }
+
+  @override
+  String get storageClearVerifying => 'Đang kiểm tra phần còn lại…';
+
+  @override
+  String storageClearDone(String duration) {
+    return 'Đã xóa $duration';
+  }
+
+  @override
+  String storageClearPartial(String deleted, String remaining) {
+    return 'Đã xóa $deleted. Không thể xóa $remaining.';
+  }
+
+  @override
+  String storageClearOmiUnreachable(String duration) {
+    return '$duration vẫn còn trên Omi của bạn. Hãy kết nối và thử lại.';
+  }
+
+  @override
+  String get storageClearFailed => 'Không thể xóa. Vui lòng thử lại.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Từ các cuộc trò chuyện đã ghi âm, đang được kiểm tra';
+
+  @override
+  String get deviceCheckingCopies => 'Đang kiểm tra';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'cuộc trò chuyện đã ghi âm';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration đang được kiểm tra';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Đang được kiểm tra';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Bản sao của những cuộc trò chuyện bạn đã có. Chúng sẽ ở lại trên điện thoại này cho đến khi máy chủ xác nhận không thiếu gì, sau đó tự động xóa sạch.';
+
+  @override
+  String homeLockedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count bản ghi âm đang chờ',
+      one: '1 bản ghi âm đang chờ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeLockedSubtitle => 'Được lưu an toàn · Mở khóa để đọc';
+
+  @override
+  String get homeLockedSubtitleNoPlans => 'Được lưu an toàn cho đến khi hạn mức của bạn được đặt lại';
+
+  @override
+  String get homeTakingLonger => 'Mất lâu hơn bình thường';
+
+  @override
+  String get homeFinishingOpensWhenReady => 'Sẽ mở ngay khi sẵn sàng';
+
+  @override
+  String get activityOnThisPhone => 'Trên điện thoại này';
+
+  @override
+  String activityOnThisPhoneSummary(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count bản ghi âm, chỉ được lưu trên điện thoại này',
+      one: '1 bản ghi âm, chỉ được lưu trên điện thoại này',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get activityTranscribeAll => 'Chép lời tất cả';
+
+  @override
+  String homeRowCouldNotFinish(String title) {
+    return 'Không thể hoàn tất “$title”';
+  }
+
+  @override
+  String get homeRowCouldNotFinishUntitled => 'Không thể hoàn tất một cuộc trò chuyện';
+
+  @override
+  String get homeRecordingCouldNotSend => 'Không thể gửi một bản ghi âm';
+
+  @override
+  String get cancelCheckMyOmi => 'Kiểm tra Omi của tôi';
 }

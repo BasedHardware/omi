@@ -8145,40 +8145,10 @@ class AppLocalizationsMr extends AppLocalizations {
   String get deleteSynced => 'सिंक केलेले हटवा';
 
   @override
-  String get deleteSyncedFiles => 'सिंक केलेली रेकॉर्डिंग हटवा';
-
-  @override
-  String get deleteSyncedFilesMessage =>
-      'या रेकॉर्डिंग आधीच तुमच्या फोनशी सिंक केली गेली आहेत. हे पूर्ववत् केले जाऊ शकत नाही.';
-
-  @override
-  String get syncedFilesDeleted => 'सिंक केलेली रेकॉर्डिंग हटवली गेली';
-
-  @override
   String get deletePending => 'प्रलंबित हटवा';
 
   @override
-  String get deletePendingFiles => 'प्रलंबित रेकॉर्डिंग हटवा';
-
-  @override
-  String get deletePendingFilesWarning =>
-      'या रेकॉर्डिंग तुमच्या फोनशी सिंक केल्या गेल्या नाहीत आणि कायमचे हरवली जातील. हे पूर्ववत् केले जाऊ शकत नाही.';
-
-  @override
-  String get pendingFilesDeleted => 'प्रलंबित रेकॉर्डिंग हटवली गेली';
-
-  @override
-  String get deleteAllFiles => 'सर्व रेकॉर्डिंग हटवा';
-
-  @override
   String get deleteAll => 'सर्व हटवा';
-
-  @override
-  String get deleteAllFilesWarning =>
-      'हे सिंक केलेली आणि प्रलंबित दोन्ही रेकॉर्डिंग हटवेल. प्रलंबित रेकॉर्डिंग सिंक केलेली नाहीत आणि कायमचे हरवली जातील. हे पूर्ववत् केले जाऊ शकत नाही.';
-
-  @override
-  String get allFilesDeleted => 'सर्व रेकॉर्डिंग हटवली गेली';
 
   @override
   String nFiles(int count) {
@@ -8187,15 +8157,6 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get manageStorage => 'स्टोरेज व्यवस्थापित करा';
-
-  @override
-  String get safelyBackedUp => 'तयार झालेली संभाषणे';
-
-  @override
-  String get notYetSynced => 'अद्याप तुमच्या फोनशी सिंक केले नाही';
-
-  @override
-  String get clearAll => 'सर्व साफ करा';
 
   @override
   String get phoneKeypad => 'की पॅड';
@@ -14810,12 +14771,6 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
-  String get dailyRecapsOnHome => 'मुख्यपृष्ठावर दैनिक रीकॅप्स';
-
-  @override
-  String get dailyRecapsOnHomeDescription => 'मुख्यपृष्ठाच्या वर तुमचे नवीनतम रीकॅप्स दाखवा.';
-
-  @override
   String get yearlySwitchTitle => 'वार्षिकवर स्विच करा';
 
   @override
@@ -14883,17 +14838,6 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get homeStepTranscribing => 'ट्रान्सक्राइब होत आहे…';
-
-  @override
-  String homeRecordingsCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count रेकॉर्डिंग',
-      one: '1 रेकॉर्डिंग',
-    );
-    return '$_temp0';
-  }
 
   @override
   String get episodeWritingNotesDetail => 'आधी ट्रान्सक्रिप्ट पूर्ण करत आहोत. तुम्ही हे पेज सोडू शकता.';
@@ -15866,4 +15810,181 @@ class AppLocalizationsMr extends AppLocalizations {
   String onTheWayDayProcessesOn(String date) {
     return '$date रोजी प्रक्रिया';
   }
+
+  @override
+  String get transcriptHoldLineHint => 'कोण बोलत आहे त्याला नाव देण्यासाठी ओळ दाबून धरा.';
+
+  @override
+  String get experimentalDesign => 'प्रायोगिक डिझाइन';
+
+  @override
+  String get experimentalDesignDescription => 'प्रकाशनापूर्वी नवीन डिझाइन वापरून पहा.';
+
+  @override
+  String get endConversationShort => 'समाप्त';
+
+  @override
+  String get storageUploadedTitle => 'आधीच अपलोड झाले';
+
+  @override
+  String get storageUploadedSubtitle => 'प्रतिलेखन झाले आहे. फोनवरील प्रत काढली तरी काही हरवत नाही.';
+
+  @override
+  String get storageFreeUpSpace => 'जागा मोकळी करा';
+
+  @override
+  String get storageNotUploadedTitle => 'अजून अपलोड झाले नाही';
+
+  @override
+  String get storageOnThisPhone => 'या फोनवर';
+
+  @override
+  String get storageOnYourOmi => 'तुमच्या Omi वर';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'या फोनवर $phone · तुमच्या Omi वर $device';
+  }
+
+  @override
+  String get storageNotUploadedWarning => 'हटवल्यास हा ऑडिओ कायमचा हरवतो.';
+
+  @override
+  String get storageDeleteEverything => 'सर्व हटवा';
+
+  @override
+  String storageFreeUpTitle(String duration) {
+    return '$duration जागा मोकळी करायची?';
+  }
+
+  @override
+  String get storageFreeUpMessage =>
+      'आधीच प्रतिलेखन झालेल्या ऑडिओची फोनवरील प्रत काढून टाकते. तुमची संभाषणे तशीच राहतात.';
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return '$duration ऑडिओ हटवायचे?';
+  }
+
+  @override
+  String get storageDeletePendingMessage =>
+      'हा ऑडिओ अपलोड झालेला नाही, म्हणून तो परत मिळू शकत नाही. हटवताना सिंक तात्पुरते थांबते.';
+
+  @override
+  String storageDeleteAllTitle(String duration) {
+    return 'सर्व $duration ऑडिओ हटवायचे?';
+  }
+
+  @override
+  String storageDeleteAllMessage(String duration) {
+    return 'यात अपलोड न झालेला आणि परत मिळू न शकणारा $duration येतो. हटवताना सिंक तात्पुरते थांबते.';
+  }
+
+  @override
+  String get storageDeleteAllUploadedMessage =>
+      'या फोनवर ठेवलेल्या सर्व रेकॉर्डिंग्ज काढून टाकते. तुमची संभाषणे तशीच राहतात.';
+
+  @override
+  String get storageClearStopping => 'सिंक थांबवत आहे…';
+
+  @override
+  String storageClearDeleting(String progress) {
+    return 'हटवत आहे… $progress';
+  }
+
+  @override
+  String get storageClearVerifying => 'काय उरले आहे ते तपासत आहे…';
+
+  @override
+  String storageClearDone(String duration) {
+    return '$duration हटवले';
+  }
+
+  @override
+  String storageClearPartial(String deleted, String remaining) {
+    return '$deleted हटवले. $remaining हटवता आले नाही.';
+  }
+
+  @override
+  String storageClearOmiUnreachable(String duration) {
+    return '$duration अजून तुमच्या Omi वर आहे. ते कनेक्ट करून पुन्हा प्रयत्न करा.';
+  }
+
+  @override
+  String get storageClearFailed => 'हटवता आले नाही. पुन्हा प्रयत्न करा.';
+
+  @override
+  String get syncDetailsBeingChecked => 'रेकॉर्ड केलेली संभाषणे, तपासणी सुरू आहे';
+
+  @override
+  String get deviceCheckingCopies => 'तपासणी';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'रेकॉर्ड केलेली संभाषणे';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration तपासले जात आहे';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'तपासले जात आहे';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'तुमच्याकडे आधीच असलेल्या संभाषणांच्या प्रती. सर्व्हर काहीही कमी नाही याची खात्री देईपर्यंत त्या या फोनवर राहतात आणि नंतर आपोआप साफ होतात.';
+
+  @override
+  String homeLockedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count रेकॉर्डिंग प्रतीक्षेत आहेत',
+      one: '1 रेकॉर्डिंग प्रतीक्षेत आहे',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeLockedSubtitle => 'सुरक्षित ठेवले आहे · वाचण्यासाठी अनलॉक करा';
+
+  @override
+  String get homeLockedSubtitleNoPlans => 'तुमची मर्यादा रीसेट होईपर्यंत सुरक्षित ठेवले आहे';
+
+  @override
+  String get homeTakingLonger => 'सामान्यपेक्षा जास्त वेळ लागत आहे';
+
+  @override
+  String get homeFinishingOpensWhenReady => 'तयार झाल्यावर लगेच उघडेल';
+
+  @override
+  String get activityOnThisPhone => 'या फोनवर';
+
+  @override
+  String activityOnThisPhoneSummary(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count रेकॉर्डिंग, फक्त या फोनवर साठवले आहेत',
+      one: '1 रेकॉर्डिंग, फक्त या फोनवर साठवले आहे',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get activityTranscribeAll => 'सर्व रेकॉर्डिंग ट्रान्सक्राइब करा';
+
+  @override
+  String homeRowCouldNotFinish(String title) {
+    return '“$title” पूर्ण होऊ शकले नाही';
+  }
+
+  @override
+  String get homeRowCouldNotFinishUntitled => 'संभाषण पूर्ण होऊ शकले नाही';
+
+  @override
+  String get homeRecordingCouldNotSend => 'रेकॉर्डिंग पाठवले जाऊ शकले नाही';
+
+  @override
+  String get cancelCheckMyOmi => 'माझा Omi तपासा';
 }

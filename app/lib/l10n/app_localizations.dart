@@ -15231,71 +15231,17 @@ abstract class AppLocalizations {
   /// **'Delete Synced'**
   String get deleteSynced;
 
-  /// Dialog title for deleting synced files
-  ///
-  /// In en, this message translates to:
-  /// **'Delete Synced Recordings'**
-  String get deleteSyncedFiles;
-
-  /// Confirmation message for deleting synced files
-  ///
-  /// In en, this message translates to:
-  /// **'These recordings have already been synced to your phone. This can\'t be undone.'**
-  String get deleteSyncedFilesMessage;
-
-  /// Snackbar message after synced files deleted
-  ///
-  /// In en, this message translates to:
-  /// **'Synced recordings deleted'**
-  String get syncedFilesDeleted;
-
   /// Menu option to delete pending recordings
   ///
   /// In en, this message translates to:
   /// **'Delete Pending'**
   String get deletePending;
 
-  /// Dialog title for deleting pending files
-  ///
-  /// In en, this message translates to:
-  /// **'Delete Pending Recordings'**
-  String get deletePendingFiles;
-
-  /// Warning message for deleting pending files
-  ///
-  /// In en, this message translates to:
-  /// **'These recordings have NOT been synced to your phone and will be permanently lost. This can\'t be undone.'**
-  String get deletePendingFilesWarning;
-
-  /// Snackbar message after pending files deleted
-  ///
-  /// In en, this message translates to:
-  /// **'Pending recordings deleted'**
-  String get pendingFilesDeleted;
-
-  /// Dialog title for deleting all files
-  ///
-  /// In en, this message translates to:
-  /// **'Delete All Recordings'**
-  String get deleteAllFiles;
-
   /// Menu option to delete all recordings
   ///
   /// In en, this message translates to:
   /// **'Delete All'**
   String get deleteAll;
-
-  /// Warning message for deleting all files
-  ///
-  /// In en, this message translates to:
-  /// **'This will delete both synced and pending recordings. Pending recordings have NOT been synced and will be permanently lost. This can\'t be undone.'**
-  String get deleteAllFilesWarning;
-
-  /// Snackbar message after all files deleted
-  ///
-  /// In en, this message translates to:
-  /// **'All recordings deleted'**
-  String get allFilesDeleted;
 
   /// Count of files
   ///
@@ -15308,24 +15254,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Manage Storage'**
   String get manageStorage;
-
-  /// Description for synced files in manage storage sheet
-  ///
-  /// In en, this message translates to:
-  /// **'Conversations created'**
-  String get safelyBackedUp;
-
-  /// Description for pending files in manage storage sheet
-  ///
-  /// In en, this message translates to:
-  /// **'Not yet synced to your phone'**
-  String get notYetSynced;
-
-  /// Button label to clear all files
-  ///
-  /// In en, this message translates to:
-  /// **'Clear All'**
-  String get clearAll;
 
   /// Label for the keypad/dialpad button during an active phone call
   ///
@@ -26139,18 +26067,6 @@ abstract class AppLocalizations {
   /// **'No recordings synced for over {hours} hours'**
   String activityAttentionSyncStalledSubtitle(int hours);
 
-  /// Developer Settings toggle title: show the Daily Recaps row on Home
-  ///
-  /// In en, this message translates to:
-  /// **'Daily Recaps on Home'**
-  String get dailyRecapsOnHome;
-
-  /// Subtitle for the Daily Recaps on Home toggle in Developer Settings
-  ///
-  /// In en, this message translates to:
-  /// **'Show your latest recaps at the top of Home.'**
-  String get dailyRecapsOnHomeDescription;
-
   /// Title of the sheet, row and button that switch a monthly subscription to the same plan billed yearly
   ///
   /// In en, this message translates to:
@@ -26264,12 +26180,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Transcribing…'**
   String get homeStepTranscribing;
-
-  /// Home processing row subtitle giving how many recordings one row stands for.
-  ///
-  /// In en, this message translates to:
-  /// **'{count, plural, =1{1 recording} other{{count} recordings}}'**
-  String homeRecordingsCount(int count);
 
   /// Under Writing notes on the processing page.
   ///
@@ -27824,6 +27734,276 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Processes {date}'**
   String onTheWayDayProcessesOn(String date);
+
+  /// Shown above a conversation transcript: how to open the menu on a transcript line. Must read naturally on both iOS and Android.
+  ///
+  /// In en, this message translates to:
+  /// **'Press and hold a line to name who\'s speaking.'**
+  String get transcriptHoldLineHint;
+
+  /// Developer Settings toggle title: turn on the experimental look of Home and conversations
+  ///
+  /// In en, this message translates to:
+  /// **'Experimental Design'**
+  String get experimentalDesign;
+
+  /// Subtitle for the Experimental Design toggle in Developer Settings
+  ///
+  /// In en, this message translates to:
+  /// **'Try the new design before it\'s released.'**
+  String get experimentalDesignDescription;
+
+  /// Short label of the button that ends the conversation in progress, in a bar beside Pause and Ask Omi; keep it to one short word
+  ///
+  /// In en, this message translates to:
+  /// **'End'**
+  String get endConversationShort;
+
+  /// Manage Storage sheet (Offline Sync): row title for audio files kept on the phone whose upload is done and whose conversations exist.
+  ///
+  /// In en, this message translates to:
+  /// **'Already uploaded'**
+  String get storageUploadedTitle;
+
+  /// Manage Storage sheet: explains under 'Already uploaded' that deleting these phone copies is safe.
+  ///
+  /// In en, this message translates to:
+  /// **'Transcribed. Removing the phone copy loses nothing.'**
+  String get storageUploadedSubtitle;
+
+  /// Manage Storage sheet: button that deletes the phone copies of already-uploaded audio. Short button label.
+  ///
+  /// In en, this message translates to:
+  /// **'Free up space'**
+  String get storageFreeUpSpace;
+
+  /// Manage Storage sheet: row title for audio that has not been uploaded to Omi's servers yet (on the phone or still on the Omi wearable).
+  ///
+  /// In en, this message translates to:
+  /// **'Not uploaded yet'**
+  String get storageNotUploadedTitle;
+
+  /// Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is on the phone.
+  ///
+  /// In en, this message translates to:
+  /// **'On this phone'**
+  String get storageOnThisPhone;
+
+  /// Manage Storage sheet: where not-yet-uploaded audio is stored, when all of it is still on the Omi wearable device. 'Omi' is the product name.
+  ///
+  /// In en, this message translates to:
+  /// **'On your Omi'**
+  String get storageOnYourOmi;
+
+  /// Manage Storage sheet: split of not-yet-uploaded audio by location. {phone} and {device} are durations like '71h' or '11h'. 'Omi' is the wearable's product name.
+  ///
+  /// In en, this message translates to:
+  /// **'On this phone {phone} · On your Omi {device}'**
+  String storageOnPhoneAndOmi(String phone, String device);
+
+  /// Manage Storage sheet: warning under 'Not uploaded yet' that deleting it cannot be undone and the audio is never transcribed.
+  ///
+  /// In en, this message translates to:
+  /// **'Deleting loses this audio for good.'**
+  String get storageNotUploadedWarning;
+
+  /// Manage Storage sheet: full-width destructive button that deletes every stored recording (uploaded or not).
+  ///
+  /// In en, this message translates to:
+  /// **'Delete everything'**
+  String get storageDeleteEverything;
+
+  /// Confirm dialog title before deleting phone copies of already-uploaded audio. {duration} is like '440h'.
+  ///
+  /// In en, this message translates to:
+  /// **'Free up {duration}?'**
+  String storageFreeUpTitle(String duration);
+
+  /// Confirm dialog body for Free up space.
+  ///
+  /// In en, this message translates to:
+  /// **'Removes this phone\'s copy of audio that\'s already transcribed. Your conversations stay.'**
+  String get storageFreeUpMessage;
+
+  /// Confirm dialog title before deleting audio that has not been uploaded. {duration} is like '82h'.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete {duration} of audio?'**
+  String storageDeletePendingTitle(String duration);
+
+  /// Confirm dialog body before deleting not-yet-uploaded audio.
+  ///
+  /// In en, this message translates to:
+  /// **'This audio hasn\'t been uploaded, so it can\'t be recovered. Syncing pauses while it\'s deleted.'**
+  String get storageDeletePendingMessage;
+
+  /// Confirm dialog title before deleting every stored recording. {duration} is like '520h'.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete all {duration} of audio?'**
+  String storageDeleteAllTitle(String duration);
+
+  /// Confirm dialog body for Delete everything when some audio is not uploaded yet. {duration} is like '82h'.
+  ///
+  /// In en, this message translates to:
+  /// **'Includes {duration} that hasn\'t been uploaded and can\'t be recovered. Syncing pauses while it\'s deleted.'**
+  String storageDeleteAllMessage(String duration);
+
+  /// Confirm dialog body for Delete everything when all stored audio is already uploaded.
+  ///
+  /// In en, this message translates to:
+  /// **'Removes every recording kept on this phone. Your conversations stay.'**
+  String get storageDeleteAllUploadedMessage;
+
+  /// Progress sheet while Manage Storage stops uploads and the Omi transfer before deleting.
+  ///
+  /// In en, this message translates to:
+  /// **'Stopping sync…'**
+  String get storageClearStopping;
+
+  /// Progress sheet while deleting recordings. {progress} is an already-formatted count like '1,240 / 4,937' (files deleted / total). Keep {progress} at the end.
+  ///
+  /// In en, this message translates to:
+  /// **'Deleting… {progress}'**
+  String storageClearDeleting(String progress);
+
+  /// Progress sheet after deleting, while the app re-reads phone and Omi storage to confirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking what\'s left…'**
+  String get storageClearVerifying;
+
+  /// Confirmation toast after a successful delete. {duration} is like '82h'.
+  ///
+  /// In en, this message translates to:
+  /// **'Deleted {duration}'**
+  String storageClearDone(String duration);
+
+  /// Error toast when only part of the audio was deleted. {deleted} and {remaining} are durations like '71h'.
+  ///
+  /// In en, this message translates to:
+  /// **'Deleted {deleted}. {remaining} couldn\'t be deleted.'**
+  String storageClearPartial(String deleted, String remaining);
+
+  /// Error toast when audio on the Omi wearable could not be deleted because it was not connected or did not confirm. {duration} is like '11h'.
+  ///
+  /// In en, this message translates to:
+  /// **'{duration} is still on your Omi. Connect it and try again.'**
+  String storageClearOmiUnreachable(String duration);
+
+  /// Error toast when nothing could be deleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t delete. Try again.'**
+  String get storageClearFailed;
+
+  /// Sync details row label. Audio copies on the phone that belong to conversations the server already created; they stay until the server confirms nothing is missing. Shown next to a duration such as '15h'.
+  ///
+  /// In en, this message translates to:
+  /// **'From recorded conversations, being checked'**
+  String get syncDetailsBeingChecked;
+
+  /// Short label on the device page stat line, followed by a duration such as '15h'. Copies of recorded conversations the server is confirming. Keep it to one short word.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking'**
+  String get deviceCheckingCopies;
+
+  /// Caption after 'Checking 15h' on the device page stat line: what is being checked. Lowercase fragment.
+  ///
+  /// In en, this message translates to:
+  /// **'recorded conversations'**
+  String get deviceCheckingCopiesCaption;
+
+  /// Second caption on the device page 'Catching up' stat line: how much more audio is copies of recorded conversations being confirmed. {duration} is like '15h'.
+  ///
+  /// In en, this message translates to:
+  /// **'+ {duration} being checked'**
+  String deviceCatchUpAlsoChecking(String duration);
+
+  /// Section header and row title on the On the Way page for copies of conversations the server already created, kept until it confirms nothing is missing.
+  ///
+  /// In en, this message translates to:
+  /// **'Being checked'**
+  String get onTheWayCheckingTitle;
+
+  /// Explanation under the 'Being checked' section on the On the Way page. Reassuring, plain language.
+  ///
+  /// In en, this message translates to:
+  /// **'Copies of conversations you already have. They stay on this phone until the server confirms nothing is missing, then clear on their own.'**
+  String get onTheWayCheckingFootnote;
+
+  /// Title of the one Home row that stands for everything over the plan's limit on a day: locked conversations and held recordings together, so the noun is 'recording' for both. {count} is how many.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 recording waiting} other{{count} recordings waiting}}'**
+  String homeLockedTitle(int count);
+
+  /// Second line of the Home row for conversations over the plan's limit; the row has an Unlock button that opens the plans.
+  ///
+  /// In en, this message translates to:
+  /// **'Kept safe · unlock to read'**
+  String get homeLockedSubtitle;
+
+  /// Second line of the Home row for conversations over the plan's limit, on a build that sells no plan (no Unlock button).
+  ///
+  /// In en, this message translates to:
+  /// **'Kept safe until your allowance resets'**
+  String get homeLockedSubtitleNoPlans;
+
+  /// Status line on a Home row whose transcription or summary has been running much longer than normal. Shown instead of 'Transcribing…' or 'Writing summary…'.
+  ///
+  /// In en, this message translates to:
+  /// **'Taking longer than usual'**
+  String get homeTakingLonger;
+
+  /// Short toast when the reader taps the 'Finishing up…' Home row before the conversation they just ended exists on the server.
+  ///
+  /// In en, this message translates to:
+  /// **'Opens as soon as it\'s ready'**
+  String get homeFinishingOpensWhenReady;
+
+  /// Section header in Activity listing recordings kept only on this phone: waiting to be transcribed, or ones that could not be sent. Shown in capitals like the other Activity headers.
+  ///
+  /// In en, this message translates to:
+  /// **'On this phone'**
+  String get activityOnThisPhone;
+
+  /// Line under the 'On this phone' header in Activity: how many recordings exist only on this phone (the audio has not reached Omi's servers yet). {count} is how many.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 recording, kept only on this phone} other{{count} recordings, kept only on this phone}}'**
+  String activityOnThisPhoneSummary(int count);
+
+  /// Button beside the 'On this phone' header in Activity: sends every waiting recording to be transcribed.
+  ///
+  /// In en, this message translates to:
+  /// **'Transcribe all'**
+  String get activityTranscribeAll;
+
+  /// Short toast on Home when a conversation the reader was looking at fails and moves from Home to Activity. {title} is the conversation's title. A 'View' button opens Activity.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t finish “{title}”'**
+  String homeRowCouldNotFinish(String title);
+
+  /// Short toast on Home when an untitled conversation the reader was looking at fails and moves to Activity. A 'View' button opens Activity.
+  ///
+  /// In en, this message translates to:
+  /// **'A conversation couldn\'t finish'**
+  String get homeRowCouldNotFinishUntitled;
+
+  /// Short toast on Home when a recording from this phone fails to upload and moves from Home to Activity. A 'View' button opens Activity.
+  ///
+  /// In en, this message translates to:
+  /// **'A recording couldn\'t be sent'**
+  String get homeRecordingCouldNotSend;
+
+  /// Optional link on the cancel subscription feedback step (reasons: not using enough, audio quality). Opens the Omi device page.
+  ///
+  /// In en, this message translates to:
+  /// **'Check My Omi'**
+  String get cancelCheckMyOmi;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

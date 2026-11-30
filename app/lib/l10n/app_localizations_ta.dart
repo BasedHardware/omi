@@ -8197,40 +8197,10 @@ class AppLocalizationsTa extends AppLocalizations {
   String get deleteSynced => 'ஒத்திசைக்கப்பட்டவற்றை நீக்கு';
 
   @override
-  String get deleteSyncedFiles => 'ஒத்திசைக்கப்பட்ட பதிவுகளை நீக்கு';
-
-  @override
-  String get deleteSyncedFilesMessage =>
-      'இந்த பதிவுகள் ஏற்கனவே உங்கள் தொலைபேசிக்கு ஒத்திசைக்கப்பட்டுள்ளன. இதை செய்ய முடியாது.';
-
-  @override
-  String get syncedFilesDeleted => 'ஒத்திசைக்கப்பட்ட பதிவுகள் நீக்கப்பட்டுள்ளன';
-
-  @override
   String get deletePending => 'நிலுவையில் உள்ளவற்றை நீக்கு';
 
   @override
-  String get deletePendingFiles => 'நிலுவையில் உள்ள பதிவுகளை நீக்கு';
-
-  @override
-  String get deletePendingFilesWarning =>
-      'இந்த பதிவுகள் உங்கள் தொலைபேசிக்கு ஒத்திசைக்கப்படவில்லை மற்றும் நிரந்தரமாக இழக்கப்படும். இதை செய்ய முடியாது.';
-
-  @override
-  String get pendingFilesDeleted => 'நிலுவையில் உள்ள பதிவுகள் நீக்கப்பட்டுள்ளன';
-
-  @override
-  String get deleteAllFiles => 'அனைத்துப் பதிவுகளையும் நீக்கு';
-
-  @override
   String get deleteAll => 'அனைத்தையும் நீக்கு';
-
-  @override
-  String get deleteAllFilesWarning =>
-      'இது ஒத்திசைக்கப்பட்ட மற்றும் நிலுவையில் உள்ள பதிவுகளை நீக்கும். நிலுவையில் உள்ள பதிவுகள் ஒத்திசைக்கப்படவில்லை மற்றும் நிரந்தரமாக இழக்கப்படும். இதை செய்ய முடியாது.';
-
-  @override
-  String get allFilesDeleted => 'அனைத்துப் பதிவுகளும் நீக்கப்பட்டுள்ளன';
 
   @override
   String nFiles(int count) {
@@ -8239,15 +8209,6 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get manageStorage => 'சேமிப்பகத்தை நிர்வகிக்கவும்';
-
-  @override
-  String get safelyBackedUp => 'உருவாக்கப்பட்ட உரையாடல்கள்';
-
-  @override
-  String get notYetSynced => 'இன்னும் உங்கள் தொலைபேசிக்கு ஒத்திசைக்கப்படவில்லை';
-
-  @override
-  String get clearAll => 'அனைத்தையும் நீக்கவும்';
 
   @override
   String get phoneKeypad => 'விசைப்பலகை';
@@ -14905,12 +14866,6 @@ class AppLocalizationsTa extends AppLocalizations {
   }
 
   @override
-  String get dailyRecapsOnHome => 'முகப்பில் தினசரி சுருக்கங்கள்';
-
-  @override
-  String get dailyRecapsOnHomeDescription => 'முகப்பின் மேலே உங்கள் சமீபத்திய சுருக்கங்களைக் காட்டு.';
-
-  @override
   String get yearlySwitchTitle => 'ஆண்டுக்கு மாறவும்';
 
   @override
@@ -14978,17 +14933,6 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get homeStepTranscribing => 'படியெடுக்கப்படுகிறது…';
-
-  @override
-  String homeRecordingsCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count பதிவுகள்',
-      one: '$count பதிவு',
-    );
-    return '$_temp0';
-  }
 
   @override
   String get episodeWritingNotesDetail => 'முதலில் படியெடுப்பை முடிக்கிறோம். இந்தப் பக்கத்தை விட்டு வெளியேறலாம்.';
@@ -15966,4 +15910,182 @@ class AppLocalizationsTa extends AppLocalizations {
   String onTheWayDayProcessesOn(String date) {
     return '$date அன்று செயலாக்கம்';
   }
+
+  @override
+  String get transcriptHoldLineHint => 'யார் பேசுகிறார் என்று பெயரிட ஒரு வரியை அழுத்திப் பிடிக்கவும்.';
+
+  @override
+  String get experimentalDesign => 'சோதனை வடிவமைப்பு';
+
+  @override
+  String get experimentalDesignDescription => 'வெளியீட்டுக்கு முன் புதிய வடிவமைப்பை முயற்சிக்கவும்.';
+
+  @override
+  String get endConversationShort => 'முடி';
+
+  @override
+  String get storageUploadedTitle => 'ஏற்கனவே பதிவேற்றப்பட்டது';
+
+  @override
+  String get storageUploadedSubtitle =>
+      'எழுத்துப்பெயர்ப்பு செய்யப்பட்டது. ஃபோனில் உள்ள நகலை அகற்றினாலும் எதுவும் இழக்கப்படாது.';
+
+  @override
+  String get storageFreeUpSpace => 'இடத்தை விடுவிக்கவும்';
+
+  @override
+  String get storageNotUploadedTitle => 'இன்னும் பதிவேற்றப்படவில்லை';
+
+  @override
+  String get storageOnThisPhone => 'இந்த ஃபோனில்';
+
+  @override
+  String get storageOnYourOmi => 'உங்கள் Omi இல்';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'இந்த ஃபோனில் $phone · உங்கள் Omi இல் $device';
+  }
+
+  @override
+  String get storageNotUploadedWarning => 'நீக்கினால் இந்த ஆடியோ நிரந்தரமாக இழக்கப்படும்.';
+
+  @override
+  String get storageDeleteEverything => 'அனைத்தையும் நீக்கு';
+
+  @override
+  String storageFreeUpTitle(String duration) {
+    return '$duration விடுவிக்கவா?';
+  }
+
+  @override
+  String get storageFreeUpMessage =>
+      'ஏற்கனவே எழுத்துப்பெயர்ப்பு செய்யப்பட்ட ஆடியோவின் இந்த ஃபோன் நகலை அகற்றும். உங்கள் உரையாடல்கள் அப்படியே இருக்கும்.';
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return '$duration ஆடியோவை நீக்கவா?';
+  }
+
+  @override
+  String get storageDeletePendingMessage =>
+      'இந்த ஆடியோ பதிவேற்றப்படவில்லை, எனவே அதை மீட்ட முடியாது. நீக்கும் போது ஒத்திசைவு இடைநிறுத்தப்படும்.';
+
+  @override
+  String storageDeleteAllTitle(String duration) {
+    return 'அனைத்து $duration ஆடியோவையும் நீக்கவா?';
+  }
+
+  @override
+  String storageDeleteAllMessage(String duration) {
+    return 'இதில் இன்னும் பதிவேற்றப்படாத, மீட்டெடுக்க முடியாத $duration அடங்கும். நீக்கும் போது ஒத்திசைவு இடைநிறுத்தப்படும்.';
+  }
+
+  @override
+  String get storageDeleteAllUploadedMessage =>
+      'இந்த ஃபோனில் சேமிக்கப்பட்ட அனைத்து பதிவுகளையும் அகற்றும். உங்கள் உரையாடல்கள் அப்படியே இருக்கும்.';
+
+  @override
+  String get storageClearStopping => 'ஒத்திசைவை நிறுத்துகிறது…';
+
+  @override
+  String storageClearDeleting(String progress) {
+    return 'நீக்குகிறது… $progress';
+  }
+
+  @override
+  String get storageClearVerifying => 'எஞ்சியவற்றைச் சரிபார்க்கிறது…';
+
+  @override
+  String storageClearDone(String duration) {
+    return '$duration நீக்கப்பட்டது';
+  }
+
+  @override
+  String storageClearPartial(String deleted, String remaining) {
+    return '$deleted நீக்கப்பட்டது. $remaining நீக்க முடியவில்லை.';
+  }
+
+  @override
+  String storageClearOmiUnreachable(String duration) {
+    return '$duration இன்னும் உங்கள் Omi இல் உள்ளது. அதை இணைத்து மீண்டும் முயலுங்கள்.';
+  }
+
+  @override
+  String get storageClearFailed => 'நீக்க முடியவில்லை. மீண்டும் முயலுங்கள்.';
+
+  @override
+  String get syncDetailsBeingChecked => 'பதிவு செய்யப்பட்ட உரையாடல்களில் இருந்து, சரிபார்க்கப்படுகிறது';
+
+  @override
+  String get deviceCheckingCopies => 'சரிபார்க்கிறது';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'பதிவு செய்யப்பட்ட உரையாடல்கள்';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration சரிபார்க்கப்படுகிறது';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'சரிபார்க்கப்படுகிறது';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'நீங்கள் ஏற்கனவே கொண்டிருக்கும் உரையாடல்களின் நகல்கள். சர்வர் எதுவும் விடுபடவில்லை என உறுதிப்படுத்தும் வரை இவை இந்த ஃபோனில் இருக்கும், அதன்பிறகு தானாகவே நீக்கப்படும்.';
+
+  @override
+  String homeLockedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count பதிவுகள் காத்திருக்கின்றன',
+      one: '1 பதிவு காத்திருக்கிறது',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeLockedSubtitle => 'பாதுகாப்பாகச் சேமிக்கப்பட்டது · படிக்கத் திறக்கவும்';
+
+  @override
+  String get homeLockedSubtitleNoPlans => 'உங்கள் வரம்பு புதுப்பிக்கப்படும் வரை பாதுகாப்பாகச் சேமிக்கப்பட்டிருக்கும்';
+
+  @override
+  String get homeTakingLonger => 'வழக்கத்திற்கு மாறாக அதிக நேரம் எடுக்கிறது';
+
+  @override
+  String get homeFinishingOpensWhenReady => 'தயாரானதும் உடனே திறக்கும்';
+
+  @override
+  String get activityOnThisPhone => 'இந்த ஃபோனில்';
+
+  @override
+  String activityOnThisPhoneSummary(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count பதிவுகள், இந்த ஃபோனில் மட்டும் சேமிக்கப்பட்டுள்ளன',
+      one: '1 பதிவு, இந்த ஃபோனில் மட்டும் சேமிக்கப்பட்டுள்ளது',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get activityTranscribeAll => 'அனைத்தையும் டிரான்ஸ்கிரைப் செய்யவும்';
+
+  @override
+  String homeRowCouldNotFinish(String title) {
+    return '“$title” முடிக்க முடியவில்லை';
+  }
+
+  @override
+  String get homeRowCouldNotFinishUntitled => 'ஒரு உரையாடலை முடிக்க முடியவில்லை';
+
+  @override
+  String get homeRecordingCouldNotSend => 'ஒரு பதிவை அனுப்ப முடியவில்லை';
+
+  @override
+  String get cancelCheckMyOmi => 'என் Omi-ஐ சரிபார்';
 }

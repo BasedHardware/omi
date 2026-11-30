@@ -36,7 +36,6 @@ _database_stubs = [
     "database.conversations",
     "database.notifications",
     "database.users",
-    "database.tasks",
     "database.trends",
     "database.action_items",
     "database.folders",

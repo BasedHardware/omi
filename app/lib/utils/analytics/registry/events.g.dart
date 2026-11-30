@@ -292,6 +292,26 @@ final class DeviceScanEmpty extends RegisteredEvent {
   Map<String, Object> get properties => {"after_seconds": afterSeconds};
 }
 
+enum DeviceScanEmptyDiagnosisScanOutcome {
+  notStarted("not_started"),
+  unfinished("unfinished"),
+  blocked("blocked"),
+  failed("failed"),
+  completed("completed");
+  const DeviceScanEmptyDiagnosisScanOutcome(this.wireName);
+  final String wireName;
+}
+
+final class DeviceScanEmptyDiagnosis extends RegisteredEvent {
+  const DeviceScanEmptyDiagnosis({required this.scanOutcome, required this.peripheralsSeen});
+  final DeviceScanEmptyDiagnosisScanOutcome scanOutcome;
+  final int peripheralsSeen;
+  @override
+  String get wireName => "Device Scan Empty Diagnosis";
+  @override
+  Map<String, Object> get properties => {"scan_outcome": scanOutcome.wireName, "peripherals_seen": peripheralsSeen};
+}
+
 enum DeviceConnectFailureShownFailureReason {
   bluetoothOff("bluetooth_off"),
   bluetoothPermissionDenied("bluetooth_permission_denied"),
@@ -1851,6 +1871,23 @@ final class ConversationAction extends RegisteredEvent {
   Map<String, Object> get properties => {"action": action.wireName, "surface": surface.wireName};
 }
 
+enum ConversationAskOpenedConversationState {
+  live("live"),
+  finishing("finishing"),
+  finished("finished");
+  const ConversationAskOpenedConversationState(this.wireName);
+  final String wireName;
+}
+
+final class ConversationAskOpened extends RegisteredEvent {
+  const ConversationAskOpened({required this.conversationState});
+  final ConversationAskOpenedConversationState conversationState;
+  @override
+  String get wireName => "Conversation Ask Opened";
+  @override
+  Map<String, Object> get properties => {"conversation_state": conversationState.wireName};
+}
+
 final class SpeakerTagPromptsViewed extends RegisteredEvent {
   const SpeakerTagPromptsViewed({required this.promptCount, required this.firstTime});
   final int promptCount;
@@ -2885,6 +2922,29 @@ final class SubscriptionCancelAbandoned extends RegisteredEvent {
   Map<String, Object> get properties => {"step": step, "reason": reason.wireName};
 }
 
+enum SubscriptionCancelHelpTappedReason {
+  tooExpensive("too_expensive"),
+  notUsingEnough("not_using_enough"),
+  missingFeatures("missing_features"),
+  audioQuality("audio_quality"),
+  batteryDrain("battery_drain"),
+  foundAlternative("found_alternative"),
+  other("other"),
+  none("none"),
+  unknown("unknown");
+  const SubscriptionCancelHelpTappedReason(this.wireName);
+  final String wireName;
+}
+
+final class SubscriptionCancelHelpTapped extends RegisteredEvent {
+  const SubscriptionCancelHelpTapped({required this.reason});
+  final SubscriptionCancelHelpTappedReason reason;
+  @override
+  String get wireName => "Subscription Cancel Help Tapped";
+  @override
+  Map<String, Object> get properties => {"reason": reason.wireName};
+}
+
 enum SubscriptionYearlySwitchShownSurface {
   home("home"),
   plans("plans");
@@ -3842,4 +3902,21 @@ final class BatteryReadingHidden extends RegisteredEvent {
   String get wireName => "Battery Reading Hidden";
   @override
   Map<String, Object> get properties => {"reason": reason.wireName};
+}
+
+enum ConversationManualEndResult {
+  accepted("accepted"),
+  notAccepted("not_accepted");
+  const ConversationManualEndResult(this.wireName);
+  final String wireName;
+}
+
+final class ConversationManualEnd extends RegisteredEvent {
+  const ConversationManualEnd({required this.result, required this.responseMs});
+  final ConversationManualEndResult result;
+  final int responseMs;
+  @override
+  String get wireName => "Conversation Manual End";
+  @override
+  Map<String, Object> get properties => {"result": result.wireName, "response_ms": responseMs};
 }

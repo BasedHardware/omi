@@ -8142,40 +8142,10 @@ class AppLocalizationsPt extends AppLocalizations {
   String get deleteSynced => 'Eliminar sincronizados';
 
   @override
-  String get deleteSyncedFiles => 'Excluir gravações sincronizadas';
-
-  @override
-  String get deleteSyncedFilesMessage =>
-      'Estas gravações já foram sincronizadas com seu telefone. Isso não pode ser desfeito.';
-
-  @override
-  String get syncedFilesDeleted => 'Gravações sincronizadas excluídas';
-
-  @override
   String get deletePending => 'Eliminar pendentes';
 
   @override
-  String get deletePendingFiles => 'Excluir gravações pendentes';
-
-  @override
-  String get deletePendingFilesWarning =>
-      'Estas gravações NÃO foram sincronizadas com seu telefone e serão permanentemente perdidas. Isso não pode ser desfeito.';
-
-  @override
-  String get pendingFilesDeleted => 'Gravações pendentes excluídas';
-
-  @override
-  String get deleteAllFiles => 'Excluir todas as gravações';
-
-  @override
   String get deleteAll => 'Eliminar tudo';
-
-  @override
-  String get deleteAllFilesWarning =>
-      'Isso excluirá gravações sincronizadas e pendentes. Gravações pendentes NÃO foram sincronizadas e serão permanentemente perdidas.';
-
-  @override
-  String get allFilesDeleted => 'Todas as gravações excluídas';
 
   @override
   String nFiles(int count) {
@@ -8184,15 +8154,6 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get manageStorage => 'Gerenciar armazenamento';
-
-  @override
-  String get safelyBackedUp => 'Conversas criadas';
-
-  @override
-  String get notYetSynced => 'Ainda não sincronizado com seu telefone';
-
-  @override
-  String get clearAll => 'Limpar tudo';
 
   @override
   String get phoneKeypad => 'Teclado';
@@ -14830,12 +14791,6 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
-  String get dailyRecapsOnHome => 'Resumos diários no Início';
-
-  @override
-  String get dailyRecapsOnHomeDescription => 'Mostre seus resumos mais recentes no topo do Início.';
-
-  @override
   String get yearlySwitchTitle => 'Mudar para anual';
 
   @override
@@ -14903,17 +14858,6 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get homeStepTranscribing => 'Transcrevendo…';
-
-  @override
-  String homeRecordingsCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count gravações',
-      one: '$count gravação',
-    );
-    return '$_temp0';
-  }
 
   @override
   String get episodeWritingNotesDetail => 'Primeiro terminamos a transcrição. Você pode sair desta página.';
@@ -15887,4 +15831,181 @@ class AppLocalizationsPt extends AppLocalizations {
   String onTheWayDayProcessesOn(String date) {
     return 'Processa em $date';
   }
+
+  @override
+  String get transcriptHoldLineHint => 'Toque e segure uma linha para dar nome a quem fala.';
+
+  @override
+  String get experimentalDesign => 'Design experimental';
+
+  @override
+  String get experimentalDesignDescription => 'Experimente o novo design antes do lançamento.';
+
+  @override
+  String get endConversationShort => 'Encerrar';
+
+  @override
+  String get storageUploadedTitle => 'Já enviado';
+
+  @override
+  String get storageUploadedSubtitle => 'Transcrito. Ao remover a cópia do celular, você não perde nada.';
+
+  @override
+  String get storageFreeUpSpace => 'Liberar espaço';
+
+  @override
+  String get storageNotUploadedTitle => 'Ainda não enviado';
+
+  @override
+  String get storageOnThisPhone => 'Neste celular';
+
+  @override
+  String get storageOnYourOmi => 'No seu Omi';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Neste celular $phone · No seu Omi $device';
+  }
+
+  @override
+  String get storageNotUploadedWarning => 'Ao excluir, esse áudio é perdido para sempre.';
+
+  @override
+  String get storageDeleteEverything => 'Excluir tudo';
+
+  @override
+  String storageFreeUpTitle(String duration) {
+    return 'Liberar $duration?';
+  }
+
+  @override
+  String get storageFreeUpMessage =>
+      'Remove do celular a cópia do áudio que já foi transcrito. Suas conversas permanecem.';
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Excluir $duration de áudio?';
+  }
+
+  @override
+  String get storageDeletePendingMessage =>
+      'Esse áudio não foi enviado, então não pode ser recuperado. A sincronização é pausada durante a exclusão.';
+
+  @override
+  String storageDeleteAllTitle(String duration) {
+    return 'Excluir todos os $duration de áudio?';
+  }
+
+  @override
+  String storageDeleteAllMessage(String duration) {
+    return 'Inclui $duration que não foi enviado e não pode ser recuperado. A sincronização é pausada durante a exclusão.';
+  }
+
+  @override
+  String get storageDeleteAllUploadedMessage =>
+      'Remove todas as gravações mantidas neste celular. Suas conversas permanecem.';
+
+  @override
+  String get storageClearStopping => 'Parando sincronização…';
+
+  @override
+  String storageClearDeleting(String progress) {
+    return 'Excluindo… $progress';
+  }
+
+  @override
+  String get storageClearVerifying => 'Verificando o que resta…';
+
+  @override
+  String storageClearDone(String duration) {
+    return 'Excluídos $duration';
+  }
+
+  @override
+  String storageClearPartial(String deleted, String remaining) {
+    return 'Excluídos $deleted. $remaining não puderam ser excluídos.';
+  }
+
+  @override
+  String storageClearOmiUnreachable(String duration) {
+    return '$duration ainda está no seu Omi. Conecte o dispositivo e tente novamente.';
+  }
+
+  @override
+  String get storageClearFailed => 'Não foi possível excluir. Tente novamente.';
+
+  @override
+  String get syncDetailsBeingChecked => 'De conversas gravadas, em verificação';
+
+  @override
+  String get deviceCheckingCopies => 'Verificando';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'conversas gravadas';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration em verificação';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Em verificação';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Cópias de conversas que você já tem. Elas ficam neste telefone até o servidor confirmar que nada está faltando e, então, são limpas automaticamente.';
+
+  @override
+  String homeLockedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count gravações aguardando',
+      one: '1 gravação aguardando',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeLockedSubtitle => 'Salvas com segurança · desbloqueie para ler';
+
+  @override
+  String get homeLockedSubtitleNoPlans => 'Salvas com segurança até seu limite ser renovado';
+
+  @override
+  String get homeTakingLonger => 'Está demorando mais do que o normal';
+
+  @override
+  String get homeFinishingOpensWhenReady => 'Abre assim que estiver pronta';
+
+  @override
+  String get activityOnThisPhone => 'Neste telefone';
+
+  @override
+  String activityOnThisPhoneSummary(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count gravações, mantidas somente neste telefone',
+      one: '1 gravação, mantida somente neste telefone',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get activityTranscribeAll => 'Transcrever tudo';
+
+  @override
+  String homeRowCouldNotFinish(String title) {
+    return 'Não foi possível concluir “$title”';
+  }
+
+  @override
+  String get homeRowCouldNotFinishUntitled => 'Não foi possível concluir uma conversa';
+
+  @override
+  String get homeRecordingCouldNotSend => 'Não foi possível enviar uma gravação';
+
+  @override
+  String get cancelCheckMyOmi => 'Verificar meu Omi';
 }

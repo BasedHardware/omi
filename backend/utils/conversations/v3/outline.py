@@ -8,7 +8,9 @@ import json
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 
-from utils.conversations.v3 import policy
+from config.conversations_v3 import sitdown_at_default_enabled
+from utils.conversations.v3 import policy, sync_repeats
+from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH, FINISH_STAMP_FIELD
 from utils.speakers.display import outline_speaker_labels
 
 
@@ -125,8 +127,9 @@ SITDOWN_RULE = (
 
 
 def sitdown(silence_gap):
-    """Sit-down cutting applies whenever the silence gap is longer than the five-minute default."""
-    return silence_gap > SILENCE
+    """Sit-down cutting applies whenever the silence gap is longer than the five-minute default, and at the
+    default gap while ``sitdown_at_default_enabled`` (default on)."""
+    return silence_gap > SILENCE or (silence_gap == SILENCE and sitdown_at_default_enabled())
 
 
 # Clock slack when matching the same speech captured by two recordings.
@@ -148,6 +151,9 @@ FINISH_PREDECESSORS = '_v3_finish_predecessors'
 # Set by ``stretches`` on every source a held Finish depends on (its own recording, and recordings whose
 # speech after the cut waits): the commit keeps them pending until then (``preview_wakes``).
 HOLD_UNTIL = '_v3_hold_until'
+# Set by the loader on a source whose next capture may still carry the stretch's speech (a rotation, or a seal
+# that cut live speech): the last stretch holding that source stays open, whichever source spoke last.
+SUCCESSOR_HOLD = '_v3_successor_hold'
 
 
 def capture_origin(row):
@@ -269,6 +275,8 @@ def stretches(
     """
     lines = []
     seen = []
+    covering, spent = [], []  # sync_repeats: lines that may hold a sync line's words; sync lines hidden here
+    dedupe_sync_repeats = sync_repeats.enabled()
     for row in sorted(
         members, key=lambda r: (utc(r.get('started_at')) or utc(r.get('recorded_start')) or now, r['id'])
     ):
@@ -298,9 +306,21 @@ def stretches(
                 for old, o_start, o_end, rid in seen
                 if abs((start - o_start).total_seconds()) <= 20
             ):
+                if dedupe_sync_repeats and sync_repeats.is_sync(segment):
+                    spent.append(
+                        {'start': start, 'end': end, 'text': text, 'segment': segment, 'conversation_id': row['id']}
+                    )
                 continue
             seen.append((normalized, start, end, row['id']))
+            # Only a line this rule kept covers: a live line dropped as another recording's duplicate must
+            # not also hide the sync line that kept its speech. A deleted live line still covers its copy.
+            if dedupe_sync_repeats and sync_repeats.covers(segment):
+                covering.append((start, end, text))
             if any(start < utc(span['end']) and end > utc(span['start']) for span in row.get('deleted_spans') or []):
+                if dedupe_sync_repeats and sync_repeats.is_sync(segment):
+                    spent.append(
+                        {'start': start, 'end': end, 'text': text, 'segment': segment, 'conversation_id': row['id']}
+                    )
                 continue
             speaker = (
                 'ME'
@@ -317,6 +337,10 @@ def stretches(
                     'segment': dict(segment),
                 }
             )
+    if dedupe_sync_repeats:
+        # A device-sync copy re-transcribed with other line breaks: its repeat of these lines is marked hidden
+        # (left out of the transcript only) or trimmed to the words only the copy holds.
+        lines = sync_repeats.hide(lines, (sync_repeats.Cover(*entry) for entry in covering), spent=spent)
     lines.sort(key=lambda line: (line['start'], line['conversation_id']))
     groups = []
     native_cuts = {
@@ -332,6 +356,15 @@ def stretches(
         for row in members
         if row.get('v3_manual_end') and row.get('finished_at') and policy.NATIVE_MANUAL_READY not in row
     }
+    finalization_sources = {
+        utc(row['finished_at']): row['id']
+        for row in members
+        if row.get('v3_manual_end')
+        and row.get('finished_at')
+        and policy.NATIVE_MANUAL_READY not in row
+        and isinstance(stamp := row.get(FINISH_STAMP_FIELD), dict)
+        and stamp.get('path') == FINALIZATION_JOB_PATH
+    }
     # An End also marks the recording it finalized, and that mark sits at the recording's last speech,
     # which can be minutes before the End when later speech travelled in other recordings. With an
     # owner-level cut for the same End, the End time is the cut: the recording's own mark must not cut the
@@ -346,7 +379,10 @@ def stretches(
             if r <= owner_cut + END_CLOCK_SKEW and (earlier is None or r > earlier + END_CLOCK_SKEW)
         ]
         if answering:
-            answered[max(answering)] = owner_cut
+            recording_cut = max(answering)
+            answered[recording_cut] = owner_cut
+            if recording_cut in finalization_sources:
+                finalization_sources.setdefault(owner_cut, finalization_sources[recording_cut])
         earlier = owner_cut
 
     def ends(cut, group, following=None):
@@ -408,6 +444,8 @@ def stretches(
         while cut is not None and cut <= mark['start']:
             if previous and previous['first'] < cut and ends(cut, previous, mark):
                 previous['manual_end'] = True
+                if cut in finalization_sources:
+                    previous.setdefault('_finalization_finish_source', finalization_sources[cut])
             cut = next(cuts, None)
         silence = previous is None
         if previous is not None:
@@ -472,6 +510,7 @@ def stretches(
     while groups and cut is not None and cut <= now:
         if ends(cut, groups[-1]):
             groups[-1]['manual_end'] = True
+            groups[-1]['_finalization_finish_source'] = finalization_sources.get(cut)
             break
         cut = next(cuts, None)
     # The window the held cut will close: the last one, when the awaited speech joins it.
@@ -500,13 +539,15 @@ def stretches(
         # still be open. Page continuation and future-dated speech must not also hold an earlier one
         # open: two open stretches never commit (multiple_open_conversations parks the owner).
         later = index + 1 < len(groups)
+        rids = group_rids(group)
         continues = not later and any(
-            r.get('_v3_page_continues') and r['id'] == group['lines'][-1]['conversation_id'] for r in members
+            (r.get('_v3_page_continues') and r['id'] == group['lines'][-1]['conversation_id'])
+            or (r.get(SUCCESSOR_HOLD) and r['id'] in rids)
+            for r in members
         )
         # When settlement uses the landing clock, age counts from the later of speech and landing:
         # an offline batch whose speech is already old must not lock the moment it arrives, or each
         # later batch appends a fresh card behind it.
-        rids = group_rids(group)
         landed = [
             r['v3_speech_landed_at']
             for r in members
@@ -522,7 +563,10 @@ def stretches(
             group['locked'] = group['finished'] = group['outline_ready'] = False
         group['fingerprint'] = hashlib.sha256(
             json.dumps(
-                [{k: line[k] for k in ('start', 'end', 'text', 'conversation_id')} for line in group['lines']],
+                [
+                    {k: line[k] for k in ('start', 'end', 'text', 'conversation_id', sync_repeats.HIDDEN) if k in line}
+                    for line in group['lines']
+                ],
                 default=str,
                 sort_keys=True,
             ).encode()

@@ -683,6 +683,34 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "max(omi_batch_pipeline_privacy_post_window_dead_letter_units{project_id=\"based-hardware\"} and topk by (project_id) (1, (omi_batch_pipeline_privacy_post_window_dead_letter_observed_at_seconds{project_id=\"based-hardware\"} > 0) and (time() - omi_batch_pipeline_privacy_post_window_dead_letter_observed_at_seconds{project_id=\"based-hardware\"} < 900) and omi_batch_pipeline_privacy_post_window_dead_letter_units{project_id=\"based-hardware\"})) or vector(0)",
+      "file": "alerts/batch-privacy-erasure.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_pipeline_privacy_post_window_dead_letter_observed_at_seconds",
+        "omi_batch_pipeline_privacy_post_window_dead_letter_units"
+      ],
+      "owner_title": "Unresolved batch privacy erasure dead letters",
+      "owner_uid": "omi-batch-privacy-erasure-dead-stock",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "((time() - max((omi_batch_pipeline_privacy_post_window_dead_letter_observed_at_seconds{project_id=\"based-hardware\"} > 0) and omi_batch_pipeline_privacy_post_window_dead_letter_units{project_id=\"based-hardware\"})) >= bool 900) or vector(1)",
+      "file": "alerts/batch-privacy-erasure.json",
+      "issues": [],
+      "metrics": [
+        "omi_batch_pipeline_privacy_post_window_dead_letter_observed_at_seconds",
+        "omi_batch_pipeline_privacy_post_window_dead_letter_units"
+      ],
+      "owner_title": "Batch privacy erasure dead-letter stock is stale",
+      "owner_uid": "omi-batch-privacy-erasure-stock-stale",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "((max(time() - omi_batch_pipeline_metrics_refreshed_at_seconds{namespace=\"prod-omi-backend\"}) >= bool 900) or vector(1)) + (count(count by (priority) (omi_batch_pipeline_oldest_age_seconds{namespace=\"prod-omi-backend\"} != omi_batch_pipeline_oldest_age_seconds{namespace=\"prod-omi-backend\"})) or vector(0)) + (count(count by (priority) (omi_batch_pipeline_retry_age_seconds{namespace=\"prod-omi-backend\"} != omi_batch_pipeline_retry_age_seconds{namespace=\"prod-omi-backend\"})) or vector(0))",
       "file": "alerts/batch-queue-safety.json",
       "issues": [],
@@ -1012,7 +1040,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "sum(increase(omi_firestore_billed_reads_by_caller_total{caller=~\"(database|utils)\\\\.batch.*\"}[1h])) / clamp_min((sum(increase(omi_batch_pipeline_completed_audio_seconds_total[1h])) / 3600), 1)",
+      "expression": "sum(increase(omi_firestore_billed_reads_by_caller_total{caller=~\"(database|utils)\\\\.batch.*|database\\\\.record_partial:(commit|read)|database\\\\.record_wal_duplicate:(_read|_file_receipts|_completed_status|read)|routers\\\\.batch_pipeline:read_recovery_job|utils\\\\.conversations\\\\.lifecycle:register|utils\\\\.sync\\\\.cap_hold_reservations:read\"}[1h])) / clamp_min((sum(increase(omi_batch_pipeline_completed_audio_seconds_total[1h])) / 3600), 1)",
       "file": "alerts/firestore.json",
       "issues": [],
       "metrics": [
@@ -1039,7 +1067,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "sum(increase(omi_firestore_billed_reads_by_caller_total{caller=~\"(database|utils)\\\\.batch.*\"}[1h]))",
+      "expression": "sum(increase(omi_firestore_billed_reads_by_caller_total{caller=~\"(database|utils)\\\\.batch.*|database\\\\.record_partial:(commit|read)|database\\\\.record_wal_duplicate:(_read|_file_receipts|_completed_status|read)|routers\\\\.batch_pipeline:read_recovery_job|utils\\\\.conversations\\\\.lifecycle:register|utils\\\\.sync\\\\.cap_hold_reservations:read\"}[1h]))",
       "file": "alerts/firestore.json",
       "issues": [],
       "metrics": [
@@ -2764,7 +2792,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "max(absent(up{job=\"cloud-run-application-metrics\"}) or (min(up{job=\"cloud-run-application-metrics\"}) < bool 1)) + ((min(min_over_time(scrape_samples_scraped{job=\"cloud-run-application-metrics\"}[15m])) or vector(0)) < bool 1)",
+      "expression": "max(absent(up{job=~\"(dev-omi-|prod-omi-|omi-)?cloud-run-application-metrics\"}) or (min(up{job=~\"(dev-omi-|prod-omi-|omi-)?cloud-run-application-metrics\"}) < bool 1)) + ((min(min_over_time(scrape_samples_scraped{job=~\"(dev-omi-|prod-omi-|omi-)?cloud-run-application-metrics\"}[15m])) or vector(0)) < bool 1)",
       "file": "alerts/scrape-health.json",
       "issues": [],
       "metrics": [],
@@ -4112,6 +4140,521 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "sum by (platform, build_channel, build_band) (increase(omi_client_sync_backlog_snapshots_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h]))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_sync_backlog_snapshots_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 104,
+        "title": "Fleet reporting by app build"
+      },
+      "pointer": "/panels/49/targets/0/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.5, sum by (platform, build_channel, le) (increase(omi_client_sync_backlog_on_device_audio_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_sync_backlog_on_device_audio_seconds_bucket_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 105,
+        "title": "Fleet audio waiting \u00b7 On pendant"
+      },
+      "pointer": "/panels/50/targets/0/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.95, sum by (platform, build_channel, le) (increase(omi_client_sync_backlog_on_device_audio_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_sync_backlog_on_device_audio_seconds_bucket_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 105,
+        "title": "Fleet audio waiting \u00b7 On pendant"
+      },
+      "pointer": "/panels/50/targets/1/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum by (platform, build_channel) (increase(omi_client_sync_backlog_on_device_audio_seconds_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h]))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_sync_backlog_on_device_audio_seconds_count_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 105,
+        "title": "Fleet audio waiting \u00b7 On pendant"
+      },
+      "pointer": "/panels/50/targets/2/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.5, sum by (platform, build_channel, le) (increase(omi_client_sync_backlog_on_phone_audio_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_sync_backlog_on_phone_audio_seconds_bucket_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 106,
+        "title": "Fleet audio waiting \u00b7 On phone"
+      },
+      "pointer": "/panels/51/targets/0/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.95, sum by (platform, build_channel, le) (increase(omi_client_sync_backlog_on_phone_audio_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_sync_backlog_on_phone_audio_seconds_bucket_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 106,
+        "title": "Fleet audio waiting \u00b7 On phone"
+      },
+      "pointer": "/panels/51/targets/1/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum by (platform, build_channel) (increase(omi_client_sync_backlog_on_phone_audio_seconds_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h]))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_sync_backlog_on_phone_audio_seconds_count_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 106,
+        "title": "Fleet audio waiting \u00b7 On phone"
+      },
+      "pointer": "/panels/51/targets/2/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.5, sum by (platform, build_channel, le) (increase(omi_client_sync_backlog_awaiting_server_audio_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_sync_backlog_awaiting_server_audio_seconds_bucket_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 107,
+        "title": "Fleet audio waiting \u00b7 Awaiting settlement"
+      },
+      "pointer": "/panels/52/targets/0/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.95, sum by (platform, build_channel, le) (increase(omi_client_sync_backlog_awaiting_server_audio_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_sync_backlog_awaiting_server_audio_seconds_bucket_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 107,
+        "title": "Fleet audio waiting \u00b7 Awaiting settlement"
+      },
+      "pointer": "/panels/52/targets/1/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum by (platform, build_channel) (increase(omi_client_sync_backlog_awaiting_server_audio_seconds_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h]))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_sync_backlog_awaiting_server_audio_seconds_count_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 107,
+        "title": "Fleet audio waiting \u00b7 Awaiting settlement"
+      },
+      "pointer": "/panels/52/targets/2/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.95, sum by (platform, build_channel, le) (increase(omi_client_sync_backlog_on_device_bytes_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_sync_backlog_on_device_bytes_bucket_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 108,
+        "title": "Fleet bytes waiting \u00b7 On pendant"
+      },
+      "pointer": "/panels/53/targets/0/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum by (platform, build_channel) (increase(omi_client_sync_backlog_on_device_bytes_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h]))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_sync_backlog_on_device_bytes_count_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 108,
+        "title": "Fleet bytes waiting \u00b7 On pendant"
+      },
+      "pointer": "/panels/53/targets/1/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.95, sum by (platform, build_channel, le) (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_sync_backlog_oldest_on_phone_age_seconds_bucket_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 109,
+        "title": "Fleet oldest waiting age \u00b7 On phone"
+      },
+      "pointer": "/panels/54/targets/0/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum by (platform, build_channel) (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h]))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_sync_backlog_oldest_on_phone_age_seconds_count_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 109,
+        "title": "Fleet oldest waiting age \u00b7 On phone"
+      },
+      "pointer": "/panels/54/targets/1/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.95, sum by (platform, build_channel, le) (increase(omi_client_sync_backlog_oldest_awaiting_server_age_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_sync_backlog_oldest_awaiting_server_age_seconds_bucket_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 110,
+        "title": "Fleet oldest waiting age \u00b7 Awaiting settlement"
+      },
+      "pointer": "/panels/55/targets/0/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum by (platform, build_channel) (increase(omi_client_sync_backlog_oldest_awaiting_server_age_seconds_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h]))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_sync_backlog_oldest_awaiting_server_age_seconds_count_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 110,
+        "title": "Fleet oldest waiting age \u00b7 Awaiting settlement"
+      },
+      "pointer": "/panels/55/targets/1/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "(1 - (sum by (platform, build_channel, build_band) (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",le=\"21600\"}[1h])) / (sum by (platform, build_channel, build_band) (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])) > 0))) and (sum by (platform, build_channel, build_band) (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h])) >= 30)",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_sync_backlog_oldest_on_phone_age_seconds_bucket_total",
+        "omi_client_sync_backlog_oldest_on_phone_age_seconds_count_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 111,
+        "title": "Fleet oldest on-phone age over 6 h by build"
+      },
+      "pointer": "/panels/56/targets/0/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum by (platform, build_channel, build_band) (increase(omi_client_sync_backlog_oldest_on_phone_age_seconds_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\"}[1h]))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_sync_backlog_oldest_on_phone_age_seconds_count_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 111,
+        "title": "Fleet oldest on-phone age over 6 h by build"
+      },
+      "pointer": "/panels/56/targets/1/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.5, sum by (platform, build_channel, drain_cohort, le) (increase(omi_client_pendant_ring_fill_ratio_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h])))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_pendant_ring_fill_ratio_bucket_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 112,
+        "title": "Fleet Ring fill"
+      },
+      "pointer": "/panels/57/targets/0/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_fill_ratio_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h]))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_pendant_ring_fill_ratio_count_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 112,
+        "title": "Fleet Ring fill"
+      },
+      "pointer": "/panels/57/targets/1/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.5, sum by (platform, build_channel, drain_cohort, le) (increase(omi_client_pendant_ring_read_share_ratio_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h])))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_pendant_ring_read_share_ratio_bucket_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 113,
+        "title": "Fleet Ring reader duty cycle"
+      },
+      "pointer": "/panels/58/targets/0/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_read_share_ratio_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h]))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_pendant_ring_read_share_ratio_count_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 113,
+        "title": "Fleet Ring reader duty cycle"
+      },
+      "pointer": "/panels/58/targets/1/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.5, sum by (platform, build_channel, drain_cohort, le) (increase(omi_client_pendant_ring_net_drain_packets_per_second_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h])))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_pendant_ring_net_drain_packets_per_second_bucket_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 114,
+        "title": "Fleet Ring net drain"
+      },
+      "pointer": "/panels/59/targets/0/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_net_drain_packets_per_second_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h]))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_pendant_ring_net_drain_packets_per_second_count_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 114,
+        "title": "Fleet Ring net drain"
+      },
+      "pointer": "/panels/59/targets/1/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "histogram_quantile(0.5, sum by (platform, build_channel, drain_cohort, le) (increase(omi_client_pendant_ring_fg_backlog_drain_packets_per_second_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h])))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_pendant_ring_fg_backlog_drain_packets_per_second_bucket_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 115,
+        "title": "Fleet Ring net drain with foreground phone backlog"
+      },
+      "pointer": "/panels/60/targets/0/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_fg_backlog_drain_packets_per_second_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h]))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_pendant_ring_fg_backlog_drain_packets_per_second_count_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 115,
+        "title": "Fleet Ring net drain with foreground phone backlog"
+      },
+      "pointer": "/panels/60/targets/1/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "1000 * (1 - (sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_dropped_increased_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",le=\"0\",fw_band=\"ge_3_0_20\"}[1h])) / (sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_dropped_increased_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h])) > 0)))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_pendant_ring_dropped_increased_bucket_total",
+        "omi_client_pendant_ring_dropped_increased_count_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 116,
+        "title": "Fleet Ring drop increases per 1,000 eligible installation-hours"
+      },
+      "pointer": "/panels/61/targets/0/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_dropped_increased_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h]))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_pendant_ring_dropped_increased_count_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 116,
+        "title": "Fleet Ring drop increases per 1,000 eligible installation-hours"
+      },
+      "pointer": "/panels/61/targets/1/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "1000 * (1 - (sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_full_observed_bucket_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",le=\"0\",fw_band=\"ge_3_0_20\"}[1h])) / (sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_full_observed_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h])) > 0)))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_pendant_ring_full_observed_bucket_total",
+        "omi_client_pendant_ring_full_observed_count_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 117,
+        "title": "Fleet Ring-full observations per 1,000 eligible installation-hours"
+      },
+      "pointer": "/panels/62/targets/0/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_full_observed_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h]))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_pendant_ring_full_observed_count_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 117,
+        "title": "Fleet Ring-full observations per 1,000 eligible installation-hours"
+      },
+      "pointer": "/panels/62/targets/1/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum by (platform, build_channel, drain_cohort, outcome) (increase(omi_client_pendant_ring_transfer_pass_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h]))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_pendant_ring_transfer_pass_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 118,
+        "title": "Fleet ring transfer pass outcomes"
+      },
+      "pointer": "/panels/63/targets/0/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum by (platform, build_channel, drain_cohort) (increase(omi_client_pendant_ring_fill_ratio_count_total{namespace=\"backend\",job=\"omi-cloud-run-application-metrics\",fw_band=\"ge_3_0_20\"}[1h]))",
+      "file": "dashboards/general/omi-core-features.json",
+      "issues": [],
+      "metrics": [
+        "omi_client_pendant_ring_fill_ratio_count_total"
+      ],
+      "owner_title": "Omi Core Features",
+      "owner_uid": "omi-core-features",
+      "panel": {
+        "id": 118,
+        "title": "Fleet ring transfer pass outcomes"
+      },
+      "pointer": "/panels/63/targets/1/promQLQuery/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "100 * sum(increase(omi_live_session_transcript_outcome_total{job=\"backend-listen-metrics\",outcome=\"transcribed\"}[$__rate_interval])) / clamp_min(sum(increase(omi_live_session_transcript_outcome_total{job=\"backend-listen-metrics\",outcome=~\"transcribed|no_transcript\"}[$__rate_interval])), 1)",
       "file": "dashboards/gke/backend-listen.json",
       "issues": [
@@ -4922,7 +5465,7 @@
   ],
   "counts": {
     "explicit_bridge": 42,
-    "query_consumers": 332
+    "query_consumers": 366
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

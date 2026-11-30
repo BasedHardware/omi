@@ -29,7 +29,7 @@ from utils.observability.reasons import (
     UploadTraceGateReason,
     reason_label,
 )
-from utils.product_metrics import extract_app_build
+from utils.product_metrics import release_build_band
 
 FIELD = 'capture_end'
 # The phone's VAD and the server's transcript place the last speech a few
@@ -41,15 +41,20 @@ HOLD_FIELD = 'sync_processing_hold'
 LEDGER_TRANSCRIBED = 'transcribed'
 # Key in the hold state: the ``record_sealed_at`` whose units all landed or are held for recovery.
 UNITS_SETTLED_FIELD = 'units_settled_seal_at'
+# On the recording, stamped by the transaction that completes its projection after every sibling unit's receipt
+# (database/batch_pipeline_projection.py): the ``record_sealed_at`` whose units all landed. Durable, unlike the
+# ledger's best-effort ``transcribed``; a reseal moves ``record_sealed_at``, so an older stamp proves nothing.
+UNITS_LANDED_FIELD = 'record_units_landed_seal_at'
 CLOCK_END_MATCH_SECONDS = 1.0
 MAX_CLOCK_SPAN_SECONDS = 7 * 86400
 CLIENT_END_TYPES = {'user_initiated': 'user_initiated', 'silence_backstop': 'silence_backstop', 'disconnect': 'unknown'}
 TRACE_GATES = frozenset(
     'none rate_limited auto_upload_off background retries_exhausted in_flight offline server_hold other'.split()
 )
-# Recent iOS and Android Codemagic release build tags (SCA-4753).
-# Rotate with mobile releases, keeping at most six exact builds.
-UPLOAD_TRACE_RELEASE_BUILDS = frozenset({'1367', '1504', '1514', '1515', '1516', '1520'})
+# Release build floors per platform (SCA-4753). The allowlist this replaced
+# matched none of the builds phones sent on 2026-11-28; floors only widen.
+UPLOAD_TRACE_BUILD_FLOORS = {'ios': 1620, 'android': 1500}
+UPLOAD_TRACE_MAX_EXACT_BUILDS = 8
 UPLOAD_TRACE_SIX_HOURS = 21600
 
 
@@ -272,6 +277,12 @@ def units_settled(row: Mapping[str, Any]) -> bool:
     return isinstance(state, Mapping) and sealed_at > 0 and _seconds(state.get(UNITS_SETTLED_FIELD)) == sealed_at
 
 
+def units_landed(row: Mapping[str, Any]) -> bool:
+    """Whether projection stamped every unit of the row's latest seal landed (``UNITS_LANDED_FIELD``)."""
+    sealed_at = _seconds(row.get('record_sealed_at'))
+    return sealed_at > 0 and _seconds(row.get(UNITS_LANDED_FIELD)) == sealed_at
+
+
 def seal_proof(row: Mapping[str, Any], ledger: Mapping[str, Any] | None) -> str:
     """Whether the server's own seal proves this row's first notes need not wait.
 
@@ -347,8 +358,11 @@ def observe_trace(
     gate, age = parsed
     _seal_to_accept().labels(gate=reason_label(ReasonFamily.CAPTURE_END, gate, UploadTraceGateReason)).observe(age)
     platform = ((client_headers or {}).get('x-app-platform') or '').strip().lower()
+    platform = platform if platform in ('ios', 'android') else 'unknown'
     _upload_trace_age().labels(
         age='gt_6h' if age > UPLOAD_TRACE_SIX_HOURS else 'le_6h',
-        platform=platform if platform in ('ios', 'android') else 'unknown',
-        build_band=extract_app_build(client_headers, build_allowlist=UPLOAD_TRACE_RELEASE_BUILDS),
+        platform=platform,
+        build_band=release_build_band(
+            client_headers, platform, floors=UPLOAD_TRACE_BUILD_FLOORS, max_exact=UPLOAD_TRACE_MAX_EXACT_BUILDS
+        ),
     ).inc()

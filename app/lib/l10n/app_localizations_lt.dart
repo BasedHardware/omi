@@ -8142,39 +8142,10 @@ class AppLocalizationsLt extends AppLocalizations {
   String get deleteSynced => 'Ištrinti sinchronizuotus';
 
   @override
-  String get deleteSyncedFiles => 'Ištrinti sinchronizuotus įrašus';
-
-  @override
-  String get deleteSyncedFilesMessage => 'Šie įrašai jau sinchronizuoti su jūsų telefonu. To atšaukti negalima.';
-
-  @override
-  String get syncedFilesDeleted => 'Sinchronizuoti įrašai ištrinti';
-
-  @override
   String get deletePending => 'Ištrinti laukiančius';
 
   @override
-  String get deletePendingFiles => 'Ištrinti laukiančius įrašus';
-
-  @override
-  String get deletePendingFilesWarning =>
-      'Šie įrašai NĖRA sinchronizuoti su jūsų telefonu ir bus visam laikui prarasti. To atšaukti negalima.';
-
-  @override
-  String get pendingFilesDeleted => 'Laukiantys įrašai ištrinti';
-
-  @override
-  String get deleteAllFiles => 'Ištrinti visus įrašus';
-
-  @override
   String get deleteAll => 'Ištrinti viską';
-
-  @override
-  String get deleteAllFilesWarning =>
-      'Tai ištrins sinchronizuotus ir laukiančius įrašus. Laukiantys įrašai NĖRA sinchronizuoti ir bus visam laikui prarasti.';
-
-  @override
-  String get allFilesDeleted => 'Visi įrašai ištrinti';
 
   @override
   String nFiles(int count) {
@@ -8183,15 +8154,6 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get manageStorage => 'Tvarkyti saugyklą';
-
-  @override
-  String get safelyBackedUp => 'Sukurti pokalbiai';
-
-  @override
-  String get notYetSynced => 'Dar nesinchronizuota su jūsų telefonu';
-
-  @override
-  String get clearAll => 'Išvalyti viską';
 
   @override
   String get phoneKeypad => 'Klaviatūra';
@@ -14824,12 +14786,6 @@ class AppLocalizationsLt extends AppLocalizations {
   }
 
   @override
-  String get dailyRecapsOnHome => 'Dienos apžvalgos pradžios ekrane';
-
-  @override
-  String get dailyRecapsOnHomeDescription => 'Rodyti naujausias apžvalgas pradžios ekrano viršuje.';
-
-  @override
   String get yearlySwitchTitle => 'Pereiti prie metinio';
 
   @override
@@ -14897,19 +14853,6 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get homeStepTranscribing => 'Transkribuojama…';
-
-  @override
-  String homeRecordingsCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count įrašų',
-      many: '$count įrašo',
-      few: '$count įrašai',
-      one: '$count įrašas',
-    );
-    return '$_temp0';
-  }
 
   @override
   String get episodeWritingNotesDetail => 'Pirmiausia baigiame transkripciją. Galite palikti šį puslapį.';
@@ -15883,4 +15826,180 @@ class AppLocalizationsLt extends AppLocalizations {
   String onTheWayDayProcessesOn(String date) {
     return 'Apdorojama $date';
   }
+
+  @override
+  String get transcriptHoldLineHint => 'Paspauskite ir palaikykite eilutę, kad pavadintumėte kalbantįjį.';
+
+  @override
+  String get experimentalDesign => 'Eksperimentinis dizainas';
+
+  @override
+  String get experimentalDesignDescription => 'Išbandykite naują dizainą prieš jį išleidžiant.';
+
+  @override
+  String get endConversationShort => 'Baigti';
+
+  @override
+  String get storageUploadedTitle => 'Jau įkelta';
+
+  @override
+  String get storageUploadedSubtitle => 'Transkribuota. Pašalinus telefono kopiją, nieko neprarasite.';
+
+  @override
+  String get storageFreeUpSpace => 'Atlaisvinti vietos';
+
+  @override
+  String get storageNotUploadedTitle => 'Dar neįkelta';
+
+  @override
+  String get storageOnThisPhone => 'Šiame telefone';
+
+  @override
+  String get storageOnYourOmi => 'Jūsų Omi įrenginyje';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Šiame telefone $phone · Jūsų Omi įrenginyje $device';
+  }
+
+  @override
+  String get storageNotUploadedWarning => 'Ištrynus, šis garsas prarandamas negrįžtamai.';
+
+  @override
+  String get storageDeleteEverything => 'Ištrinti viską';
+
+  @override
+  String storageFreeUpTitle(String duration) {
+    return 'Atlaisvinti $duration vietos?';
+  }
+
+  @override
+  String get storageFreeUpMessage => 'Pašalina šio telefono kopiją jau transkribuoto garso. Jūsų pokalbiai išlieka.';
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Ištrinti $duration garso?';
+  }
+
+  @override
+  String get storageDeletePendingMessage =>
+      'Šis garsas nebuvo įkeltas, todėl jo atkurti negalima. Trynimo metu sinchronizacija pristabdoma.';
+
+  @override
+  String storageDeleteAllTitle(String duration) {
+    return 'Ištrinti visą $duration garso?';
+  }
+
+  @override
+  String storageDeleteAllMessage(String duration) {
+    return 'Įeina $duration, kuris nebuvo įkeltas ir atkurti negalima. Trynimo metu sinchronizacija pristabdoma.';
+  }
+
+  @override
+  String get storageDeleteAllUploadedMessage =>
+      'Pašalina visus šiame telefone saugomus įrašus. Jūsų pokalbiai išlieka.';
+
+  @override
+  String get storageClearStopping => 'Sustabdoma sinchronizacija…';
+
+  @override
+  String storageClearDeleting(String progress) {
+    return 'Ištrinama… $progress';
+  }
+
+  @override
+  String get storageClearVerifying => 'Tikrinama, kas liko…';
+
+  @override
+  String storageClearDone(String duration) {
+    return 'Ištrinta $duration';
+  }
+
+  @override
+  String storageClearPartial(String deleted, String remaining) {
+    return 'Ištrinta $deleted. $remaining ištrinti nepavyko.';
+  }
+
+  @override
+  String storageClearOmiUnreachable(String duration) {
+    return '$duration vis dar yra jūsų Omi įrenginyje. Prijunkite jį ir bandykite dar kartą.';
+  }
+
+  @override
+  String get storageClearFailed => 'Nepavyko ištrinti. Bandykite dar kartą.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Iš įrašytų pokalbių, tikrinama';
+
+  @override
+  String get deviceCheckingCopies => 'Tikrinama';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'įrašyti pokalbiai';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration tikrinama';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Tikrinama';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Jau turimų pokalbių kopijos. Jos lieka šiame telefone, kol serveris patvirtins, kad nieko netrūksta, o tada pačios išsivalo.';
+
+  @override
+  String homeLockedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count įrašų laukia',
+      one: '1 įrašas laukia',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeLockedSubtitle => 'Saugiai išsaugoti · atrakinkite, kad skaitytumėte';
+
+  @override
+  String get homeLockedSubtitleNoPlans => 'Saugiai išsaugoti, kol atstatomas jūsų limitas';
+
+  @override
+  String get homeTakingLonger => 'Trunka ilgiau nei įprasta';
+
+  @override
+  String get homeFinishingOpensWhenReady => 'Atsidarys, kai tik bus paruošta';
+
+  @override
+  String get activityOnThisPhone => 'Šiame telefone';
+
+  @override
+  String activityOnThisPhoneSummary(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count įrašų, saugomų tik šiame telefone',
+      one: '1 įrašas, saugomas tik šiame telefone',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get activityTranscribeAll => 'Transkribuoti visus';
+
+  @override
+  String homeRowCouldNotFinish(String title) {
+    return 'Nepavyko užbaigti „$title“';
+  }
+
+  @override
+  String get homeRowCouldNotFinishUntitled => 'Nepavyko užbaigti pokalbio';
+
+  @override
+  String get homeRecordingCouldNotSend => 'Nepavyko išsiųsti įrašo';
+
+  @override
+  String get cancelCheckMyOmi => 'Patikrinti mano Omi';
 }

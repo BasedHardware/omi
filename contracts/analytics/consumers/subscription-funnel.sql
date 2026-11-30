@@ -19,6 +19,7 @@ WHERE app_namespace = :app_namespace AND build_number = :build_number
     'Subscription Cancel Confirmed',
     'Subscription Cancel Kept Plan',
     'Subscription Cancel Abandoned',
+    'Subscription Cancel Help Tapped',
     'Subscription Yearly Switch Shown',
     'Subscription Yearly Switch Opened',
     'Subscription Yearly Switch Confirmed',

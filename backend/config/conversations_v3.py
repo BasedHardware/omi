@@ -3,7 +3,7 @@
 import logging
 import os
 
-from config.refactor_modes import default_on
+from config.refactor_modes import default_off, default_on
 from config.rollout_cohorts import (
     V3_HOLDOUT_COHORT,
     RolloutCohortUnavailable,
@@ -12,7 +12,7 @@ from config.rollout_cohorts import (
     valid_uid,
 )
 from utils.conversations.v3 import client_capability
-from utils.episodes import client_gate
+from utils.conversations import beta_client_marker
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -55,7 +55,7 @@ def conversations_v3_enabled(uid: str) -> bool:
     if not uid or os.getenv('CONVERSATIONS_V3', '').strip().lower() == 'off':
         return False
     stage = os.getenv('CONVERSATIONS_V3_STAGE', 'beta').strip().lower()
-    if stage == 'beta' and client_gate.client_seen_cached(uid) and client_capability.capable_cached(uid):
+    if stage == 'beta' and beta_client_marker.client_seen_cached(uid) and client_capability.capable_cached(uid):
         return True
     if stage == 'all' and client_capability.capable_cached(uid):
         return True
@@ -77,6 +77,10 @@ def commit_lease_renewal_enabled() -> bool:
 
 def transcript_size_cap_enabled() -> bool:
     return default_on('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP')
+
+
+def multipart_transcript_write_enabled() -> bool:
+    return default_off('CONVERSATIONS_V3_MULTIPART_WRITES')
 
 
 def size_quarantine_enabled() -> bool:
@@ -160,6 +164,20 @@ def capture_continuity_enabled() -> bool:
         '0',
         'no',
     }
+
+
+def absorb_late_speech_enabled() -> bool:
+    """Default on. Late speech that the outline plans into the same conversation as a published card, before
+    or inside it, joins that card (one notes rewrite under ``planner.late_rewrite``) instead of becoming a
+    card of its own. Off restores separate late cards."""
+    return default_on('CONVERSATIONS_V3_ABSORB_LATE_SPEECH')
+
+
+def sitdown_at_default_enabled() -> bool:
+    """Default on. Sit-down cutting (gap marks, ``outline.SITDOWN_RULE``, ``planner._join_sitdown``) applies at the
+    default five-minute silence gap too, not only above it: topic turns inside one continuous stretch stay one
+    card. Off restores hard topic boundaries at the default gap."""
+    return default_on('CONVERSATIONS_V3_SITDOWN_AT_DEFAULT')
 
 
 def stretch_cohesion_enabled() -> bool:

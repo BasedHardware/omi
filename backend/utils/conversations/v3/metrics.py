@@ -128,11 +128,10 @@ FINISH_NEWER_DECLINED = Counter(
 for reason in FINISH_NEWER_DECLINED_REASONS:
     FINISH_NEWER_DECLINED.labels(reason)
 
-# One sample per live-window Finish: its stamp (v3 finish_stamp.FINISH_STAMP_FIELD) on the response target, observed at
-# that target's first manual-end settlement as a visible Home card. Stamps older than FINISH_STAMP_MAX_AGE are dropped.
+# One sample per eligible Finish at its first visible Home settlement. Stale stamps are dropped.
 FINISH_TO_VISIBLE = Histogram(
     'omi_conversations_v3_finish_to_visible_seconds',
-    'Live-window Finish request to its response target first settling as a visible Home card, by Finish path',
+    'Finish request to first settlement as a visible Home card, by Finish path',
     ['path'],
     buckets=(5, 10, 20, 30, 60, 120, 300, 600, 1800, 3600, 7200),
 )
@@ -152,7 +151,26 @@ FINISH_HELD = Counter(
     'Builder passes that kept a manual-end cut open while its own or a preceding batch transcript was pending',
 )
 
-SUMMARY_LATENCY = Histogram('omi_conversations_v3_end_to_summary_seconds', 'End to stored summary')
+# One sample per first stored summary: the conversation's end (the End a person pressed, else its last
+# speech, so an automatic close includes the silence that closed it) to the summary write. Rewrites and
+# backfilled rows are not observed: their end is old by construction.
+SUMMARY_LATENCY_ENDS = ('manual', 'auto')
+SUMMARY_LATENCY = Histogram(
+    'omi_conversations_v3_end_to_summary_seconds',
+    'Conversation end to its first stored summary, by how the conversation ended',
+    ['end'],
+    buckets=(5, 10, 20, 30, 60, 120, 300, 600, 1800, 3600, 7200, 21600),
+)
+for end in SUMMARY_LATENCY_ENDS:
+    SUMMARY_LATENCY.labels(end)
+
+
+def observe_summary_latency(row, manual, now):
+    if row.get('backfilled') or row.get('v3_rewrites'):
+        return
+    SUMMARY_LATENCY.labels('manual' if manual else 'auto').observe(max(0, (now - row['finished_at']).total_seconds()))
+
+
 SUMMARY_WRITES = Counter('omi_conversations_v3_summary_writes_total', 'First writes and late rewrites', ['kind'])
 WORD_FLOOR_COMPLETIONS = Counter(
     'omi_conversations_v3_word_floor_completions_total',
@@ -174,7 +192,6 @@ EPISODE_CALLS = Counter(
     'Episode calls during v3 migration',
     ['endpoint', 'app_channel', 'app_version', 'v3'],
 )
-EPISODE_COMPOSES = Counter('omi_episode_composes_total', 'Episode composition attempts', ['v3'])
 
 UNCERTAIN_SHOWN = Counter(
     "omi_conversations_v3_uncertain_recognition_shown_total",

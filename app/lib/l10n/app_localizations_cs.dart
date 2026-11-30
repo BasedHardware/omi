@@ -8132,40 +8132,10 @@ class AppLocalizationsCs extends AppLocalizations {
   String get deleteSynced => 'Smazat synchronizované';
 
   @override
-  String get deleteSyncedFiles => 'Smazat synchronizované nahrávky';
-
-  @override
-  String get deleteSyncedFilesMessage =>
-      'Tyto nahrávky jsou již synchronizovány s vaším telefonem. Toto nelze vrátit zpět.';
-
-  @override
-  String get syncedFilesDeleted => 'Synchronizované nahrávky smazány';
-
-  @override
   String get deletePending => 'Smazat čekající';
 
   @override
-  String get deletePendingFiles => 'Smazat čekající nahrávky';
-
-  @override
-  String get deletePendingFilesWarning =>
-      'Tyto nahrávky NEJSOU synchronizovány s vaším telefonem a budou trvale ztraceny. Toto nelze vrátit zpět.';
-
-  @override
-  String get pendingFilesDeleted => 'Čekající nahrávky smazány';
-
-  @override
-  String get deleteAllFiles => 'Smazat všechny nahrávky';
-
-  @override
   String get deleteAll => 'Smazat vše';
-
-  @override
-  String get deleteAllFilesWarning =>
-      'Toto smaže synchronizované i čekající nahrávky. Čekající nahrávky NEJSOU synchronizovány a budou trvale ztraceny.';
-
-  @override
-  String get allFilesDeleted => 'Všechny nahrávky smazány';
 
   @override
   String nFiles(int count) {
@@ -8174,15 +8144,6 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get manageStorage => 'Správa úložiště';
-
-  @override
-  String get safelyBackedUp => 'Vytvořené konverzace';
-
-  @override
-  String get notYetSynced => 'Zatím nesynchronizováno s vaším telefonem';
-
-  @override
-  String get clearAll => 'Vymazat vše';
 
   @override
   String get phoneKeypad => 'Klávesnice';
@@ -14800,12 +14761,6 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
-  String get dailyRecapsOnHome => 'Denní souhrny na domovské obrazovce';
-
-  @override
-  String get dailyRecapsOnHomeDescription => 'Zobrazit nejnovější souhrny v horní části domovské obrazovky.';
-
-  @override
   String get yearlySwitchTitle => 'Přejít na roční';
 
   @override
@@ -14873,19 +14828,6 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get homeStepTranscribing => 'Přepisujeme…';
-
-  @override
-  String homeRecordingsCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count nahrávky',
-      many: '$count nahrávek',
-      few: '$count nahrávky',
-      one: '$count nahrávka',
-    );
-    return '$_temp0';
-  }
 
   @override
   String get episodeWritingNotesDetail => 'Nejprve dokončujeme přepis. Tuto stránku můžete opustit.';
@@ -15857,4 +15799,180 @@ class AppLocalizationsCs extends AppLocalizations {
   String onTheWayDayProcessesOn(String date) {
     return 'Zpracuje se $date';
   }
+
+  @override
+  String get transcriptHoldLineHint => 'Podržením řádku pojmenujete, kdo mluví.';
+
+  @override
+  String get experimentalDesign => 'Experimentální design';
+
+  @override
+  String get experimentalDesignDescription => 'Vyzkoušejte nový design před vydáním.';
+
+  @override
+  String get endConversationShort => 'Ukončit';
+
+  @override
+  String get storageUploadedTitle => 'Již nahráno';
+
+  @override
+  String get storageUploadedSubtitle => 'Již přepsáno. Smazáním kopie v telefonu nic neztratíte.';
+
+  @override
+  String get storageFreeUpSpace => 'Uvolnit prostor';
+
+  @override
+  String get storageNotUploadedTitle => 'Zatím nenahráno';
+
+  @override
+  String get storageOnThisPhone => 'V tomto telefonu';
+
+  @override
+  String get storageOnYourOmi => 'Na vašem Omi';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'V tomto telefonu $phone · Na vašem Omi $device';
+  }
+
+  @override
+  String get storageNotUploadedWarning => 'Smazáním se tento zvuk nenávratně ztratí.';
+
+  @override
+  String get storageDeleteEverything => 'Smazat vše';
+
+  @override
+  String storageFreeUpTitle(String duration) {
+    return 'Uvolnit $duration?';
+  }
+
+  @override
+  String get storageFreeUpMessage => 'Smaže kopii již přepsaného zvuku v tomto telefonu. Vaše konverzace zůstanou.';
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Smazat $duration zvuku?';
+  }
+
+  @override
+  String get storageDeletePendingMessage =>
+      'Tento zvuk nebyl nahrán, takže jej nelze obnovit. Během mazání se synchronizace pozastaví.';
+
+  @override
+  String storageDeleteAllTitle(String duration) {
+    return 'Smazat celých $duration zvuku?';
+  }
+
+  @override
+  String storageDeleteAllMessage(String duration) {
+    return 'Zahrnuje $duration, které nebylo nahráno a nelze jej obnovit. Během mazání se synchronizace pozastaví.';
+  }
+
+  @override
+  String get storageDeleteAllUploadedMessage =>
+      'Smaže všechny nahrávky uložené v tomto telefonu. Vaše konverzace zůstanou.';
+
+  @override
+  String get storageClearStopping => 'Zastavování synchronizace…';
+
+  @override
+  String storageClearDeleting(String progress) {
+    return 'Mazání… $progress';
+  }
+
+  @override
+  String get storageClearVerifying => 'Kontrola, co zbývá…';
+
+  @override
+  String storageClearDone(String duration) {
+    return 'Smazáno $duration';
+  }
+
+  @override
+  String storageClearPartial(String deleted, String remaining) {
+    return 'Smazáno $deleted. $remaining se nepodařilo smazat.';
+  }
+
+  @override
+  String storageClearOmiUnreachable(String duration) {
+    return '$duration je stále na vašem Omi. Připojte jej a zkuste to znovu.';
+  }
+
+  @override
+  String get storageClearFailed => 'Smazání se nepodařilo. Zkuste to znovu.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Z nahraných konverzací, ověřuje se';
+
+  @override
+  String get deviceCheckingCopies => 'Ověřuje se';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'nahrané konverzace';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration se ověřuje';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Ověřuje se';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Kopie konverzací, které už máte. Zůstanou v tomto telefonu, dokud server nepotvrdí, že nic nechybí, a pak se samy vymažou.';
+
+  @override
+  String homeLockedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count nahrávek čeká',
+      one: '1 nahrávka čeká',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeLockedSubtitle => 'Bezpečně uloženo · odemkněte pro čtení';
+
+  @override
+  String get homeLockedSubtitleNoPlans => 'Bezpečně uloženo, dokud se váš limit neobnoví';
+
+  @override
+  String get homeTakingLonger => 'Trvá to déle než obvykle';
+
+  @override
+  String get homeFinishingOpensWhenReady => 'Otevře se, jakmile bude připravena';
+
+  @override
+  String get activityOnThisPhone => 'V tomto telefonu';
+
+  @override
+  String activityOnThisPhoneSummary(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count nahrávek, uložených jen v tomto telefonu',
+      one: '1 nahrávka, uložená jen v tomto telefonu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get activityTranscribeAll => 'Přepsat vše';
+
+  @override
+  String homeRowCouldNotFinish(String title) {
+    return 'Nepodařilo se dokončit „$title“';
+  }
+
+  @override
+  String get homeRowCouldNotFinishUntitled => 'Nepodařilo se dokončit konverzaci';
+
+  @override
+  String get homeRecordingCouldNotSend => 'Nahrávku se nepodařilo odeslat';
+
+  @override
+  String get cancelCheckMyOmi => 'Zkontrolovat můj Omi';
 }

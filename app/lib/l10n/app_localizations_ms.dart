@@ -8153,39 +8153,10 @@ class AppLocalizationsMs extends AppLocalizations {
   String get deleteSynced => 'Padam yang disegerakkan';
 
   @override
-  String get deleteSyncedFiles => 'Padam rakaman disegerakkan';
-
-  @override
-  String get deleteSyncedFilesMessage => 'Rakaman ini telah disegerakkan ke telefon anda. Ini tidak boleh dibuat asal.';
-
-  @override
-  String get syncedFilesDeleted => 'Rakaman disegerakkan dipadam';
-
-  @override
   String get deletePending => 'Padam yang belum selesai';
 
   @override
-  String get deletePendingFiles => 'Padam rakaman tertangguh';
-
-  @override
-  String get deletePendingFilesWarning =>
-      'Rakaman ini BELUM disegerakkan ke telefon anda dan akan hilang secara kekal. Ini tidak boleh dibuat asal.';
-
-  @override
-  String get pendingFilesDeleted => 'Rakaman tertangguh dipadam';
-
-  @override
-  String get deleteAllFiles => 'Padam semua rakaman';
-
-  @override
   String get deleteAll => 'Padam semua';
-
-  @override
-  String get deleteAllFilesWarning =>
-      'Ini akan memadam rakaman disegerakkan dan tertangguh. Rakaman tertangguh BELUM disegerakkan dan akan hilang secara kekal.';
-
-  @override
-  String get allFilesDeleted => 'Semua rakaman dipadam';
 
   @override
   String nFiles(int count) {
@@ -8194,15 +8165,6 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get manageStorage => 'Urus storan';
-
-  @override
-  String get safelyBackedUp => 'Perbualan dicipta';
-
-  @override
-  String get notYetSynced => 'Belum disegerakkan ke telefon anda';
-
-  @override
-  String get clearAll => 'Kosongkan semua';
 
   @override
   String get phoneKeypad => 'Pad kekunci';
@@ -14839,12 +14801,6 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
-  String get dailyRecapsOnHome => 'Ringkasan Harian di Utama';
-
-  @override
-  String get dailyRecapsOnHomeDescription => 'Tunjukkan ringkasan terkini anda di bahagian atas Utama.';
-
-  @override
   String get yearlySwitchTitle => 'Tukar ke Tahunan';
 
   @override
@@ -14912,16 +14868,6 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get homeStepTranscribing => 'Sedang mentranskrip…';
-
-  @override
-  String homeRecordingsCount(int count) {
-    String _temp0 = intl.Intl.pluralLogic(
-      count,
-      locale: localeName,
-      other: '$count rakaman',
-    );
-    return '$_temp0';
-  }
 
   @override
   String get episodeWritingNotesDetail => 'Menyiapkan transkrip dahulu. Anda boleh meninggalkan halaman ini.';
@@ -15896,4 +15842,181 @@ class AppLocalizationsMs extends AppLocalizations {
   String onTheWayDayProcessesOn(String date) {
     return 'Diproses pada $date';
   }
+
+  @override
+  String get transcriptHoldLineHint => 'Tekan dan tahan satu baris untuk menamakan siapa yang bercakap.';
+
+  @override
+  String get experimentalDesign => 'Reka bentuk percubaan';
+
+  @override
+  String get experimentalDesignDescription => 'Cuba reka bentuk baharu sebelum ia dikeluarkan.';
+
+  @override
+  String get endConversationShort => 'Tamat';
+
+  @override
+  String get storageUploadedTitle => 'Sudah dimuat naik';
+
+  @override
+  String get storageUploadedSubtitle => 'Telah ditranskrip. Membuang salinan telefon tidak menjejaskan apa-apa.';
+
+  @override
+  String get storageFreeUpSpace => 'Kosongkan ruang';
+
+  @override
+  String get storageNotUploadedTitle => 'Belum dimuat naik';
+
+  @override
+  String get storageOnThisPhone => 'Pada telefon ini';
+
+  @override
+  String get storageOnYourOmi => 'Pada Omi anda';
+
+  @override
+  String storageOnPhoneAndOmi(String phone, String device) {
+    return 'Pada telefon ini $phone · Pada Omi anda $device';
+  }
+
+  @override
+  String get storageNotUploadedWarning => 'Jika dipadam, audio ini hilang buat selamanya.';
+
+  @override
+  String get storageDeleteEverything => 'Padam semua';
+
+  @override
+  String storageFreeUpTitle(String duration) {
+    return 'Kosongkan $duration?';
+  }
+
+  @override
+  String get storageFreeUpMessage =>
+      'Membuang salinan telefon bagi audio yang telah ditranskrip. Perbualan anda kekal.';
+
+  @override
+  String storageDeletePendingTitle(String duration) {
+    return 'Padam audio $duration?';
+  }
+
+  @override
+  String get storageDeletePendingMessage =>
+      'Audio ini belum dimuat naik, jadi ia tidak boleh dipulihkan. Penyegerakan dijeda semasa pemadaman.';
+
+  @override
+  String storageDeleteAllTitle(String duration) {
+    return 'Padam semua audio $duration?';
+  }
+
+  @override
+  String storageDeleteAllMessage(String duration) {
+    return 'Termasuk $duration yang belum dimuat naik dan tidak boleh dipulihkan. Penyegerakan dijeda semasa pemadaman.';
+  }
+
+  @override
+  String get storageDeleteAllUploadedMessage =>
+      'Membuang semua rakaman yang disimpan pada telefon ini. Perbualan anda kekal.';
+
+  @override
+  String get storageClearStopping => 'Menghentikan penyegerakan…';
+
+  @override
+  String storageClearDeleting(String progress) {
+    return 'Memadam… $progress';
+  }
+
+  @override
+  String get storageClearVerifying => 'Menyemak apa yang tinggal…';
+
+  @override
+  String storageClearDone(String duration) {
+    return 'Dipadam $duration';
+  }
+
+  @override
+  String storageClearPartial(String deleted, String remaining) {
+    return 'Dipadam $deleted. $remaining tidak dapat dipadam.';
+  }
+
+  @override
+  String storageClearOmiUnreachable(String duration) {
+    return '$duration masih pada Omi anda. Sambungkan ia dan cuba lagi.';
+  }
+
+  @override
+  String get storageClearFailed => 'Tidak dapat memadam. Cuba lagi.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Dari perbualan yang dirakam, sedang disemak';
+
+  @override
+  String get deviceCheckingCopies => 'Menyemak';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'perbualan yang dirakam';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration sedang disemak';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Sedang disemak';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Salinan perbualan yang anda sudah ada. Ia kekal pada telefon ini sehingga pelayan mengesahkan tiada apa-apa yang hilang, kemudian dikosongkan secara automatik.';
+
+  @override
+  String homeLockedTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count rakaman menunggu',
+      one: '1 rakaman menunggu',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeLockedSubtitle => 'Disimpan dengan selamat · buka kunci untuk baca';
+
+  @override
+  String get homeLockedSubtitleNoPlans => 'Disimpan dengan selamat sehingga had anda ditetapkan semula';
+
+  @override
+  String get homeTakingLonger => 'Mengambil masa lebih lama daripada biasa';
+
+  @override
+  String get homeFinishingOpensWhenReady => 'Akan dibuka sebaik sahaja siap';
+
+  @override
+  String get activityOnThisPhone => 'Pada telefon ini';
+
+  @override
+  String activityOnThisPhoneSummary(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count rakaman, disimpan hanya pada telefon ini',
+      one: '1 rakaman, disimpan hanya pada telefon ini',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get activityTranscribeAll => 'Transkrip semua';
+
+  @override
+  String homeRowCouldNotFinish(String title) {
+    return 'Tidak dapat menyelesaikan “$title”';
+  }
+
+  @override
+  String get homeRowCouldNotFinishUntitled => 'Perbualan tidak dapat diselesaikan';
+
+  @override
+  String get homeRecordingCouldNotSend => 'Rakaman tidak dapat dihantar';
+
+  @override
+  String get cancelCheckMyOmi => 'Semak Omi Saya';
 }

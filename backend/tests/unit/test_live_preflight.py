@@ -8,7 +8,9 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
+import urllib.error
 from contextlib import redirect_stdout
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
@@ -68,6 +70,7 @@ class LivePreflightTest(unittest.TestCase):
         self.evidence = json.loads((FIXTURES / 'evidence.json').read_text())
         self.up = self.evidence['matrix']
         self.clean = self.evidence['matrix']
+        self.refresh_scrape_timestamps()
         self.calls = []
         self.queries = []
 
@@ -129,12 +132,39 @@ class LivePreflightTest(unittest.TestCase):
         if url.hostname == 'monitoring.googleapis.com':
             query = parse_qs(url.query)['query'][0]
             self.queries.append(query)
-            return self.up if query.startswith('min(up') else self.clean
+            if query.startswith('timestamp(up{'):
+                return self.scrape_reply(raw=True)
+            if query.startswith('up{'):
+                return self.scrape_reply()
+            return self.clean
         if '/manifests/' in request.full_url:
             return self.evidence['manifest']
         if '/blobs/' in request.full_url:
             return self.evidence['config']
         self.fail('Unexpected HTTP call')
+
+    def scrape_reply(self, raw=False):
+        """A range reply at *now*: the evaluation stamp is fresh even when the
+        reused sample is not, and only `timestamp(up)` names the raw stamp."""
+        now = time.time()
+        result = []
+        for series in self.up['data']['result']:
+            points = series.get('values') or []
+            if not points:
+                continue
+            stamp, value = points[-1]
+            result.append(
+                {
+                    'metric': series.get('metric') or {},
+                    'values': [[now, str(stamp) if raw else value]],
+                }
+            )
+        return {'status': 'success', 'data': {'resultType': 'matrix', 'result': result}}
+
+    def refresh_scrape_timestamps(self, age=0):
+        now = time.time()
+        for series in self.up['data']['result']:
+            series['values'] = [[now - age, series['values'][-1][1]]]
 
     def check(self, key='feature', **kw):
         return lp.preflight(key, 25, self.repo, runner=self.runner, fetch=self.fetch, **kw)
@@ -196,7 +226,14 @@ class LivePreflightTest(unittest.TestCase):
         self.assertEqual(token, 'pass')
         self.assertEqual(detail['oldest_serving'], self.b[:7])
         self.assertEqual(detail['series'], 1)
-        self.assertEqual(self.queries, ['min(up{job="cloud-run-application-metrics"})', 'omi_example_total'])
+        self.assertEqual(
+            self.queries,
+            [
+                'up{job="cloud-run-application-metrics"}',
+                'timestamp(up{job="cloud-run-application-metrics"})',
+                'omi_example_total',
+            ],
+        )
 
     def test_fetches_new_remote_reader_before_roster_and_commit_checks(self):
         # Initially only the backend family contains the router reader.
@@ -342,9 +379,54 @@ class LivePreflightTest(unittest.TestCase):
         self.assertEqual(self.check('typo')[1], 'key_unread')
         self.assertTrue(all(c[0] == 'git' for c in self.calls))
 
-    def test_split_traffic_fails_closed(self):
-        self.evidence['service']['status']['traffic'][0]['percent'] = 50
-        self.assertEqual(self.check()[1], 'not_live')
+    def test_split_traffic_proves_every_serving_arm(self):
+        traffic = self.evidence['service']['status']['traffic']
+        traffic[0]['percent'] = 90
+        traffic.append({'percent': 10, 'revisionName': 'backend-arm-two'})
+        self.assertTrue(self.check()[0])
+        # The older arm is described but lacks the required commits.
+        base = self.runner
+
+        def runner(argv, **kwargs):
+            if argv[:4] == ['gcloud', 'run', 'revisions', 'describe'] and argv[4] == 'backend-arm-two':
+                doc = copy.deepcopy(self.evidence['revision'])
+                for container in doc['spec']['containers']:
+                    container['env'] = [{'name': 'OMI_BACKEND_RELEASE_SHA', 'value': self.a}]
+                return subprocess.CompletedProcess(argv, 0, json.dumps(doc), '')
+            return base(argv, **kwargs)
+
+        with patch.object(self, 'runner', runner):
+            result = self.check()
+        self.assertEqual(result[1], 'not_live')
+        self.assertEqual(result[2]['serving'], self.a[:7])
+        self.assertEqual(result[2]['requires'], self.b[:7])
+
+    def test_traffic_arm_without_a_revision_is_unreadable(self):
+        self.evidence['service']['status']['traffic'].append({'percent': 10})
+        result = self.check()
+        self.assertEqual(result[1], 'not_live')
+        self.assertEqual(result[2]['serving'], 'unknown')
+        self.assertFalse(self.queries)
+
+    def test_out_of_scope_entry_is_not_a_scrape_gate(self):
+        self.update(
+            'backend/charts/monitoring/expected-targets.prod.yaml',
+            {
+                'scrape_jobs': [
+                    {
+                        'name': 'cloud-run-application-metrics',
+                        'source': 'prometheus.googleapis.com/omi_',
+                        'ramp_coverage': 'outside',
+                        'ramp_coverage_reason': 'fixture: not routing evidence',
+                    }
+                ]
+            },
+        )
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertTrue(self.check()[0])
+        self.assertIn('RAMP_PREFLIGHT NOTE scrape_out_of_scope job=cloud-run-application-metrics', output.getvalue())
+        self.assertEqual(self.queries, ['omi_example_total'])
 
     def test_unresolved_serving_commit(self):
         self.serving = 'f' * 40
@@ -361,6 +443,82 @@ class LivePreflightTest(unittest.TestCase):
                 self.up = {'status': 'success', 'data': {'resultType': 'matrix', 'result': result}}
                 self.assertEqual(self.check()[1], expected)
 
+    def test_stale_up_sample_refuses_scrape(self):
+        # A target that stops reporting keeps its last value; age is the answer.
+        self.refresh_scrape_timestamps(age=600)
+        result = self.check()
+        self.assertEqual(result[1], 'scrape_targets_missing')
+        self.assertEqual((result[2]['expected'], result[2]['missing'], result[2]['stale']), (1, 1, 1))
+        self.refresh_scrape_timestamps()
+        self.assertTrue(self.check()[0])
+
+    def test_fresh_evaluation_step_cannot_launder_an_old_raw_sample(self):
+        # A range reply stamps every point with the step time and reuses the last
+        # raw sample, so this fixture answers at "now" with an up=1 whose raw
+        # sample is 20 minutes old. Only the raw stamp may let it testify.
+        now = time.time()
+        self.up['data']['result'] = [{'metric': {}, 'values': [[now - 1200, '1']]}]
+        result = self.check()
+        self.assertEqual(result[1], 'scrape_targets_missing')
+        self.assertEqual((result[2]['expected'], result[2]['missing'], result[2]['stale']), (1, 1, 1))
+        self.assertIn('timestamp(up{job="cloud-run-application-metrics"})', self.queries)
+
+    def gke_with_up_series(self, up_series):
+        """batch-pipeline-worker runtime with an explicit per-pod up window."""
+        self.update(
+            'backend/runtime_images.json',
+            {'services': {'batch-pipeline-worker': {'platform': 'gke', 'current_image': 'batch-pipeline-worker'}}},
+        )
+        for index, pod in enumerate(self.evidence['pods']['items']):
+            pod['metadata'] = {'name': f'batch-pipeline-worker-{index}'}
+            for container in pod['spec']['containers']:
+                container['image'] = 'gcr.io/based-hardware/batch-pipeline-worker:' + self.serving[:7]
+        self.up['data']['result'] = up_series
+        self.refresh_scrape_timestamps()
+
+    def test_stale_sample_beside_healthy_siblings_refuses(self):
+        # Two live pods, two up series: one fresh, one hours old. An aggregate
+        # min(up) would report 1 and hide the stale target.
+        pods = self.evidence['pods']['items']
+        pods.append(copy.deepcopy(pods[0]))
+        self.gke_with_up_series([{'metric': {}, 'values': [[1, '1']]}])
+        now = time.time()
+        self.up['data']['result'] = [
+            {'metric': {'pod': 'batch-pipeline-worker-0'}, 'values': [[now, '1']]},
+            {'metric': {'pod': 'batch-pipeline-worker-1'}, 'values': [[now - 4000, '1']]},
+        ]
+        result = self.check()
+        self.assertEqual(result[1], 'scrape_targets_missing')
+        self.assertEqual((result[2]['expected'], result[2]['missing'], result[2]['stale']), (2, 1, 1))
+
+    def test_missing_target_beside_healthy_siblings_refuses(self):
+        # Two live pods but only one up series: the vanished target has no series
+        # at all, which an aggregate cannot distinguish from a healthy job.
+        pods = self.evidence['pods']['items']
+        pods.append(copy.deepcopy(pods[0]))
+        self.gke_with_up_series([])
+        now = time.time()
+        self.up['data']['result'] = [{'metric': {'pod': 'batch-pipeline-worker-0'}, 'values': [[now, '1']]}]
+        result = self.check()
+        self.assertEqual(result[1], 'scrape_targets_missing')
+        self.assertEqual((result[2]['expected'], result[2]['missing'], result[2]['series']), (2, 1, 1))
+
+    def test_presence_matches_pod_label_not_instance(self):
+        # A GKE target's `instance` is its address, not the pod name; presence
+        # must read the scrape configuration's `pod` label or a healthy scrape
+        # with instance=IP:port reads as missing (F1).
+        self.gke_with_up_series([])
+        now = time.time()
+        self.up['data']['result'] = [
+            {
+                'metric': {'pod': 'batch-pipeline-worker-0', 'instance': '10.44.2.7:9100'},
+                'values': [[now, '1']],
+            }
+        ]
+        result = self.check()
+        self.assertTrue(result[0], result[1])
+        self.assertEqual(result[2]['series'], 1)
+
     def test_metric_empty_zero_and_non_matrix(self):
         for result in ([], [{'values': [[1, '0']]}]):
             self.clean = {'status': 'success', 'data': {'resultType': 'matrix', 'result': result}}
@@ -376,12 +534,12 @@ class LivePreflightTest(unittest.TestCase):
         with redirect_stdout(output):
             self.assertTrue(self.check()[0])
         self.assertIn('RAMP_PREFLIGHT NOTE metric_unparsed key=feature', output.getvalue())
-        self.assertEqual(len(self.queries), 1)
+        self.assertEqual(len(self.queries), 2)
 
     def test_no_ramp_only_checks_scrapes(self):
         self.update('config/feature-flags.yaml', {'flags': [{'key': 'feature'}]})
         self.assertTrue(self.check()[0])
-        self.assertEqual(len(self.queries), 1)
+        self.assertEqual(len(self.queries), 2)
 
     def test_missing_inventory_job_refused_and_overridable(self):
         self.update('backend/charts/monitoring/expected-targets.prod.yaml', {'scrape_jobs': []})
@@ -523,6 +681,226 @@ class LivePreflightTest(unittest.TestCase):
         self.assertEqual(result[2]['requires'], registry[:7])
         self.serving = self.b
         self.assertTrue(self.check()[0])
+
+    def test_registry_request_advertises_oci_media_types(self):
+        seen = {}
+
+        def fetch(request, **kwargs):
+            seen['accept'] = request.get_header('Accept')
+            return {'ok': True}
+
+        prover = lp.Prover(self.repo, 'origin/main', 'project', 'region', 5, self.runner, fetch)
+        prover.access_token = 'fixture-token'
+        self.assertEqual(prover.request('https://gcr.io/v2/repo/manifests/sha256:0', registry=True), {'ok': True})
+        for media in (
+            'application/vnd.docker.distribution.manifest.v2+json',
+            'application/vnd.oci.image.manifest.v1+json',
+            'application/vnd.oci.image.index.v1+json',
+        ):
+            self.assertIn(media, seen['accept'])
+
+    def test_registry_refusal_keeps_its_http_status(self):
+        def refuse(request, **kwargs):
+            raise urllib.error.HTTPError(request.full_url, 404, 'Not Found', {}, None)
+
+        prover = lp.Prover(self.repo, 'origin/main', 'project', 'region', 5, self.runner, refuse)
+        prover.access_token = 'fixture-token'
+        with self.assertRaises(lp.Unread) as raised:
+            prover.request('https://gcr.io/v2/repo/manifests/sha256:0', registry=True)
+        self.assertEqual((raised.exception.what, raised.exception.reason), ('image', 'http_404'))
+
+    def test_timeout_is_named_not_command_failed(self):
+        def slow(argv, **kwargs):
+            raise subprocess.TimeoutExpired(argv, kwargs['timeout'])
+
+        prover = lp.Prover(self.repo, 'origin/main', 'project', 'region', 5, slow, self.fetch)
+        with self.assertRaises(lp.Unread) as raised:
+            prover.command(['git', 'log', '-1'])
+        self.assertEqual((raised.exception.what, raised.exception.reason), ('git', 'timeout'))
+        with self.assertRaises(lp.Unread) as raised:
+            prover.ancestor(self.a, self.b)
+        self.assertEqual((raised.exception.what, raised.exception.reason), ('git', 'timeout'))
+
+    def test_gke_release_env_binds_promoted_digest(self):
+        self.update(
+            'backend/runtime_images.json',
+            {'services': {'batch-pipeline-worker': {'platform': 'gke', 'current_image': 'batch-pipeline-worker'}}},
+        )
+        container = self.evidence['pods']['items'][0]['spec']['containers'][0]
+        container['image'] = 'gcr.io/based-hardware/batch-pipeline-worker@sha256:' + 'f' * 64
+        self.evidence['config']['config']['Labels'] = {}
+        self.assertEqual(self.check()[1], 'commit_unbound')
+        container['env'] = [{'name': 'OMI_BACKEND_RELEASE_SHA', 'value': self.b}]
+        self.assertTrue(self.check()[0])
+        container['env'] = [{'name': 'OMI_BACKEND_RELEASE_SHA', 'value': self.a}]
+        self.assertEqual(self.check()[1], 'not_live')
+
+    def test_promoted_digest_binds_through_build_provenance(self):
+        self.update(
+            'backend/runtime_images.json',
+            {'services': {'batch-pipeline-worker': {'platform': 'gke', 'current_image': 'batch-pipeline-worker'}}},
+        )
+        container = self.evidence['pods']['items'][0]['spec']['containers'][0]
+        platform = 'sha256:' + 'a' * 64
+        attestation = 'sha256:' + 'b' * 64
+        statement_digest = 'sha256:' + 'c' * 64
+        container['image'] = 'gcr.io/based-hardware/batch-pipeline-worker@sha256:' + 'f' * 64
+        container['env'] = []
+        self.evidence['config']['config']['Labels'] = {}
+        index = {
+            'manifests': [
+                {'digest': platform, 'platform': {'os': 'linux', 'architecture': 'amd64'}},
+                {
+                    'digest': attestation,
+                    'platform': {'os': 'unknown', 'architecture': 'unknown'},
+                    'annotations': {
+                        'vnd.docker.reference.type': 'attestation-manifest',
+                        'vnd.docker.reference.digest': platform,
+                    },
+                },
+            ]
+        }
+
+        original = self.fetch
+        provenance = {'revision': self.b}
+
+        def fetch(request, **kwargs):
+            url = request.full_url
+            if f'/manifests/{platform}' in url:
+                return self.evidence['manifest']
+            if f'/manifests/{attestation}' in url:
+                return {'layers': [{'mediaType': 'application/vnd.in-toto+json', 'digest': statement_digest}]}
+            if f'/blobs/{statement_digest}' in url:
+                return {
+                    'subject': [{'name': 'batch-pipeline-worker', 'digest': {'sha256': platform.split(':', 1)[1]}}],
+                    'predicate': {
+                        'runDetails': {
+                            'metadata': {
+                                'buildkit_metadata': {
+                                    'vcs': {
+                                        'source': 'https://github.com/BasedHardware/omi',
+                                        'revision': provenance['revision'],
+                                    }
+                                }
+                            }
+                        }
+                    },
+                }
+            if '/blobs/' in url:
+                return self.evidence['config']
+            if '/manifests/' in url:
+                return index
+            return original(request, **kwargs)
+
+        with patch.object(self, 'fetch', fetch):
+            self.assertTrue(self.check()[0])
+        provenance['revision'] = self.a
+        with patch.object(self, 'fetch', fetch):
+            self.assertEqual(self.check()[1], 'not_live')
+
+    def test_provenance_binds_the_selected_platform_attestation_only(self):
+        # A multi-arch index carries one attestation per platform. The sibling
+        # platform's statement is not evidence about the image this runtime
+        # serves, so its revision must never bind.
+        self.update(
+            'backend/runtime_images.json',
+            {'services': {'batch-pipeline-worker': {'platform': 'gke', 'current_image': 'batch-pipeline-worker'}}},
+        )
+        container = self.evidence['pods']['items'][0]['spec']['containers'][0]
+        amd64 = 'sha256:' + 'a' * 64
+        arm64 = 'sha256:' + 'd' * 64
+        amd_attestation = 'sha256:' + 'b' * 64
+        arm_attestation = 'sha256:' + 'e' * 64
+        amd_statement = 'sha256:' + 'c' * 64
+        arm_statement = 'sha256:' + '9' * 64
+        container['image'] = 'gcr.io/based-hardware/batch-pipeline-worker@sha256:' + 'f' * 64
+        container['env'] = []
+        self.evidence['config']['config']['Labels'] = {}
+        attestation_entry = lambda digest, described: {
+            'digest': digest,
+            'platform': {'os': 'unknown', 'architecture': 'unknown'},
+            'annotations': {
+                'vnd.docker.reference.type': 'attestation-manifest',
+                'vnd.docker.reference.digest': described,
+            },
+        }
+        state = {
+            'index': {
+                'manifests': [
+                    {'digest': amd64, 'platform': {'os': 'linux', 'architecture': 'amd64'}},
+                    {'digest': arm64, 'platform': {'os': 'linux', 'architecture': 'arm64'}},
+                    attestation_entry(amd_attestation, amd64),
+                    attestation_entry(arm_attestation, arm64),
+                ]
+            },
+            'statements': {
+                amd_statement: amd64,
+                arm_statement: arm64,
+            },
+            'revisions': {amd64: self.b, arm64: self.a},
+        }
+
+        def statement(subject, revision):
+            return {
+                'subject': [{'name': 'batch-pipeline-worker', 'digest': {'sha256': subject.split(':', 1)[1]}}],
+                'predicate': {'runDetails': {'metadata': {'buildkit_metadata': {'vcs': {'revision': revision}}}}},
+            }
+
+        original = self.fetch
+
+        def fetch(request, **kwargs):
+            url = request.full_url
+            if f'/manifests/{amd64}' in url:
+                return self.evidence['manifest']
+            if f'/manifests/{arm64}' in url:
+                return {'config': {'digest': 'sha256:' + '7' * 64}}
+            if f'/manifests/{amd_attestation}' in url:
+                return {'layers': [{'mediaType': 'application/vnd.in-toto+json', 'digest': amd_statement}]}
+            if f'/manifests/{arm_attestation}' in url:
+                return {'layers': [{'mediaType': 'application/vnd.in-toto+json', 'digest': arm_statement}]}
+            if f'/blobs/{amd_statement}' in url:
+                subject = state['statements'][amd_statement]
+                return statement(subject, state['revisions'][subject])
+            if f'/blobs/{arm_statement}' in url:
+                subject = state['statements'][arm_statement]
+                return statement(subject, state['revisions'][subject])
+            if '/blobs/' in url:
+                return self.evidence['config']
+            if '/manifests/' in url:
+                return state['index']
+            return original(request, **kwargs)
+
+        with patch.object(self, 'fetch', fetch):
+            self.assertTrue(self.check()[0])
+
+        # Only the sibling platform's provenance exists: refuse instead of binding it.
+        state['index']['manifests'] = [
+            entry for entry in state['index']['manifests'] if entry['digest'] != amd_attestation
+        ]
+        with patch.object(self, 'fetch', fetch):
+            self.assertEqual(self.check()[1], 'commit_unbound')
+
+        # The selected platform's own statement, but naming another digest: refuse.
+        state['index']['manifests'].append(attestation_entry(amd_attestation, amd64))
+        state['statements'][amd_statement] = arm64
+        with patch.object(self, 'fetch', fetch):
+            self.assertEqual(self.check()[1], 'commit_unbound')
+
+    def test_scrape_entry_matcher_is_queried_instead_of_its_name(self):
+        self.update(
+            'backend/charts/monitoring/expected-targets.prod.yaml',
+            {
+                'scrape_jobs': [
+                    {
+                        'name': 'cloud-run-application-metrics',
+                        'source': 'prometheus.googleapis.com/omi_',
+                        'job_matcher': 'job=~"omi-cloud-run-application-metrics"',
+                    }
+                ]
+            },
+        )
+        self.assertTrue(self.check()[0])
+        self.assertEqual(self.queries[0], 'up{job=~"omi-cloud-run-application-metrics"}')
 
     def test_runtime_roster_fixture(self):
         inventory = json.loads((FIXTURES / 'roster.json').read_text())

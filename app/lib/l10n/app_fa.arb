@@ -9704,49 +9704,13 @@
     "@deleteSynced": {
         "description": "Menu option to delete synced recordings"
     },
-    "deleteSyncedFiles": "حذف ضبط‌های همگام‌سازی شده",
-    "@deleteSyncedFiles": {
-        "description": "Dialog title for deleting synced files"
-    },
-    "deleteSyncedFilesMessage": "این ضبط‌ها قبلا به تلفن شما همگام‌سازی شده‌اند. این قابل بازگشت نیست.",
-    "@deleteSyncedFilesMessage": {
-        "description": "Confirmation message for deleting synced files"
-    },
-    "syncedFilesDeleted": "ضبط‌های همگام‌سازی شده حذف شدند",
-    "@syncedFilesDeleted": {
-        "description": "Snackbar message after synced files deleted"
-    },
     "deletePending": "حذف در انتظار",
     "@deletePending": {
         "description": "Menu option to delete pending recordings"
     },
-    "deletePendingFiles": "حذف ضبط‌های در انتظار",
-    "@deletePendingFiles": {
-        "description": "Dialog title for deleting pending files"
-    },
-    "deletePendingFilesWarning": "این ضبط‌ها به تلفن شما همگام‌سازی نشده‌اند و برای همیشه از دست خواهند رفت. این قابل بازگشت نیست.",
-    "@deletePendingFilesWarning": {
-        "description": "Warning message for deleting pending files"
-    },
-    "pendingFilesDeleted": "ضبط‌های در انتظار حذف شدند",
-    "@pendingFilesDeleted": {
-        "description": "Snackbar message after pending files deleted"
-    },
-    "deleteAllFiles": "حذف تمام ضبط‌ها",
-    "@deleteAllFiles": {
-        "description": "Dialog title for deleting all files"
-    },
     "deleteAll": "حذف همه",
     "@deleteAll": {
         "description": "Menu option to delete all recordings"
-    },
-    "deleteAllFilesWarning": "این کار تمام ضبط‌های همگام‌سازی شده و در انتظار را حذف خواهد کرد. ضبط‌های در انتظار به تلفن شما همگام‌سازی نشده‌اند و برای همیشه از دست خواهند رفت. این قابل بازگشت نیست.",
-    "@deleteAllFilesWarning": {
-        "description": "Warning message for deleting all files"
-    },
-    "allFilesDeleted": "تمام ضبط‌ها حذف شدند",
-    "@allFilesDeleted": {
-        "description": "Snackbar message after all files deleted"
     },
     "nFiles": "{count} ضبط",
     "@nFiles": {
@@ -9760,18 +9724,6 @@
     "manageStorage": "مدیریت فضای ذخیره‌سازی",
     "@manageStorage": {
         "description": "Menu option and sheet title for managing recording storage"
-    },
-    "safelyBackedUp": "گفتگوها ساخته شدند",
-    "@safelyBackedUp": {
-        "description": "Description for synced files in manage storage sheet"
-    },
-    "notYetSynced": "هنوز به تلفن شما همگام‌سازی نشده‌است",
-    "@notYetSynced": {
-        "description": "Description for pending files in manage storage sheet"
-    },
-    "clearAll": "پاک کردن همه",
-    "@clearAll": {
-        "description": "Button label to clear all files"
     },
     "phoneKeypad": "صفحه کلید",
     "@phoneKeypad": {
@@ -11915,8 +11867,6 @@
     "syncStallAlertBody": "بیش از {hours} ساعت هیچ ضبطی از Omi شما همگام‌سازی نشده است. برای بررسی اتصال دستگاهتان Omi را باز کنید.",
     "activityAttentionSyncStalledTitle": "Omi همگام‌سازی نمی‌شود",
     "activityAttentionSyncStalledSubtitle": "بیش از {hours} ساعت هیچ ضبطی همگام‌سازی نشده است",
-    "dailyRecapsOnHome": "خلاصه‌های روزانه در خانه",
-    "dailyRecapsOnHomeDescription": "نمایش جدیدترین خلاصه‌ها در بالای صفحه خانه.",
     "yearlySwitchTitle": "تغییر به سالانه",
     "yearlySwitchRowSavings": "سالانه {amount} صرفه‌جویی کنید",
     "yearlySwitchHomeTitle": "با پرداخت سالانه، {amount} در سال صرفه‌جویی کنید",
@@ -11936,7 +11886,6 @@
     "chatAppsCodeExpiredMessageIn": "کد جدید بگیرید و از {app} ارسال کنید.",
     "episodeWritingNotes": "در حال نوشتن یادداشت‌ها…",
     "homeStepTranscribing": "در حال رونویسی…",
-    "homeRecordingsCount": "{count, plural, other{{count} ضبط}}",
     "episodeWritingNotesDetail": "اول متن را کامل می‌کنیم. می‌توانید این صفحه را ترک کنید.",
     "episodeCoversUpTo": "تا {time} · یادداشت‌های کامل در پایان",
     "liveTranscribedUpTo": "رونویسی تا {time}",
@@ -12329,5 +12278,50 @@
     "batteryRestartToRefresh": "برای بازخوانی، Omi را دوباره راه‌اندازی کنید",
     "onTheWayAllowanceHeldTitle": "وقتی دقیقه‌های شما تمدید می‌شوند، در {date} پردازش می‌شود",
     "onTheWayAllowanceHeldUpgrade": "یا با ارتقای طرح، فوراً آن‌ها را پردازش کنید",
-    "onTheWayDayProcessesOn": "در {date} پردازش می‌شود"
+    "onTheWayDayProcessesOn": "در {date} پردازش می‌شود",
+    "transcriptHoldLineHint": "برای نام‌گذاری گوینده، روی یک خط فشار دهید و نگه دارید.",
+    "experimentalDesign": "طراحی آزمایشی",
+    "experimentalDesignDescription": "طراحی جدید را پیش از انتشار امتحان کنید.",
+    "endConversationShort": "پایان",
+    "storageUploadedTitle": "قبلاً آپلود شده",
+    "storageUploadedSubtitle": "رونویسی شده. با حذف نسخهٔ گوشی چیزی از دست نمی‌رود.",
+    "storageFreeUpSpace": "آزادسازی فضا",
+    "storageNotUploadedTitle": "هنوز آپلود نشده",
+    "storageOnThisPhone": "روی این گوشی",
+    "storageOnYourOmi": "روی Omi شما",
+    "storageOnPhoneAndOmi": "روی این گوشی {phone} · روی Omi شما {device}",
+    "storageNotUploadedWarning": "با حذف، این فایل‌های صوتی برای همیشه از دست می‌روند.",
+    "storageDeleteEverything": "حذف همه",
+    "storageFreeUpTitle": "آزادسازی {duration}؟",
+    "storageFreeUpMessage": "نسخهٔ روی گوشی از صداهای رونویسی‌شده را حذف می‌کند. گفتگوهای شما باقی می‌مانند.",
+    "storageDeletePendingTitle": "حذف {duration} فایل صوتی؟",
+    "storageDeletePendingMessage": "این فایل‌های صوتی آپلود نشده‌اند، بنابراین قابل بازیابی نیستند. همگام‌سازی تا پایان حذف متوقف می‌ماند.",
+    "storageDeleteAllTitle": "حذف تمام {duration} فایل صوتی؟",
+    "storageDeleteAllMessage": "شامل {duration} است که هنوز آپلود نشده و قابل بازیابی نیست. همگام‌سازی تا پایان حذف متوقف می‌ماند.",
+    "storageDeleteAllUploadedMessage": "همهٔ ضبط‌های نگهداری‌شده روی این گوشی حذف می‌شوند. گفتگوهای شما باقی می‌مانند.",
+    "storageClearStopping": "توقف همگام‌سازی…",
+    "storageClearDeleting": "در حال حذف… {progress}",
+    "storageClearVerifying": "بررسی موارد باقی‌مانده…",
+    "storageClearDone": "{duration} حذف شد",
+    "storageClearPartial": "{deleted} حذف شد. {remaining} قابل حذف نبود.",
+    "storageClearOmiUnreachable": "{duration} هنوز روی Omi شما است. آن را متصل کنید و دوباره تلاش کنید.",
+    "storageClearFailed": "حذف انجام نشد. دوباره تلاش کنید.",
+    "syncDetailsBeingChecked": "از گفتگوهای ضبط‌شده، در حال بررسی",
+    "deviceCheckingCopies": "در حال بررسی",
+    "deviceCheckingCopiesCaption": "گفتگوهای ضبط‌شده",
+    "deviceCatchUpAlsoChecking": "+ {duration} در حال بررسی",
+    "onTheWayCheckingTitle": "در حال بررسی",
+    "onTheWayCheckingFootnote": "نسخه‌هایی از گفتگوهایی که از قبل دارید. این نسخه‌ها روی این گوشی می‌مانند تا سرور تأیید کند هیچ چیزی کم نیست، سپس خودبه‌خود پاک می‌شوند.",
+    "homeLockedTitle": "{count, plural, =1{1 ضبط در انتظار} other{{count} ضبط در انتظار}}",
+    "homeLockedSubtitle": "ایمن نگهداری شده · برای خواندن باز کنید",
+    "homeLockedSubtitleNoPlans": "ایمن نگهداری شده تا زمان تمدید سهمیه شما",
+    "homeTakingLonger": "بیشتر از معمول طول می‌کشد",
+    "homeFinishingOpensWhenReady": "به محض آماده شدن باز می‌شود",
+    "activityOnThisPhone": "روی این گوشی",
+    "activityOnThisPhoneSummary": "{count, plural, =1{1 ضبط، فقط روی این گوشی ذخیره شده} other{{count} ضبط، فقط روی این گوشی ذخیره شده‌اند}}",
+    "activityTranscribeAll": "همه را رونویسی کنید",
+    "homeRowCouldNotFinish": "«{title}» کامل نشد",
+    "homeRowCouldNotFinishUntitled": "یک گفتگو کامل نشد",
+    "homeRecordingCouldNotSend": "یک ضبط ارسال نشد",
+    "cancelCheckMyOmi": "بررسی Omi من"
 }

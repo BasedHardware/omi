@@ -29,6 +29,11 @@ after `ensureStorageAdmission`. None of them uploads, polls or deletes on its ow
 | Pendant ring / multi-file / SD / flash drains | chunks written by `persistDeviceChunk` | auto | server binds by time and device |
 | Native recordings (`native_recording_intake.dart`) | `audio_omibatch*` files written by iOS/Android native code | see below | see below |
 
+An ordinary live pendant shutdown can retain a tail even when every frame was sent over the socket.
+When automatic cloud sync is allowed, that tail joins the pending WAL queue and stays off Home's manual list.
+The transfer coordinator wakes after the file and index commit. A socket send alone leaves the retention
+clock unset. Existing manual holds continue to require explicit action.
+
 Native recordings, by marker (the marker is parsed in exactly one place, `BatchRecordingInfo`):
 
 | Marker | Written when | Policy |
@@ -544,3 +549,19 @@ later mode switch never rewrites custody.
 - Scope: the drain runs on ring-buffer firmware (3.0.20+). Multi-file firmware keeps today's
   behaviour under any custom STT.
 - Other custom providers keep today's behaviour: no automatic drain or upload.
+
+## Negotiated source positions
+
+New streaming phone-mic WALs can carry a capture root, sample epoch and first
+sample ordinal. The microphone counts complete PCM16 samples before socket
+and WAL delivery. Interruption rotates the sample epoch while preserving S1
+frame numbering. A WAL crossing an uncertain boundary keeps its existing
+custody path. Indexed ring WALs can carry independently witnessed pendant
+coordinates. Auto-upload, manual hold, on-device-only capture and phone
+retention continue to use their existing policies.
+
+The cached mobile kill switch `mobile-wal-source-positions-off=true` stops
+new source-position evidence and omits it from subsequent uploads. Missing
+or false enables it. Existing WALs retain their indexed metadata. The server
+can acknowledge only a completely proven bundle. See the
+[server contract and rollback](../../../../backend/docs/listen_pusher_pipeline/changes/2026-11-30-wal-source-positions.md).

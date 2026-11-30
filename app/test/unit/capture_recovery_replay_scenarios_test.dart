@@ -131,7 +131,7 @@ void main() {
     expect(world.uploads.attempts.length, greaterThan(0),
         reason: 'only already-checkpointed safety copies drain while the live tail stays in memory');
 
-    // Restored connectivity kicks one immediate reconnect; the 15s keepalive
+    // Restored connectivity kicks one immediate reconnect; the 20s keepalive
     // remains the bounded fallback cadence.
     // Frames keep flowing throughout — a real mic does not pause for recovery.
     final createsAfterRestore = world.socketCreates;
@@ -140,7 +140,7 @@ void main() {
       await world.elapse(const Duration(seconds: 1));
     }
     expect(world.socketCreates - createsAfterRestore, lessThanOrEqualTo(2),
-        reason: 'reconnect attempts are rate-limited to the 15s keepalive cadence');
+        reason: 'reconnect attempts are rate-limited to the 20s cadence');
     await world.controller.pendingSourceSwitch; // WAL recovery finishes before native reports the fresh session.
     world.emitNativeState(PhoneMicCaptureState.running); // native engine is up on the fresh session
     await world.settle();
@@ -154,9 +154,9 @@ void main() {
     await captureSeconds(5, sessionId: session2, frameCursor: 4100);
     final reconnectedSocket = world.socket!;
     expect(reconnectedSocket, isNot(same(onlineSocket)));
-    expect(reconnectedSocket.sentBinary.length, 2000,
-        reason: 'connectivity restore reconnects within a second, not at the next 15s keepalive tick: '
-            'the last 15 restore-window seconds plus the recovered 5s stream on the new socket');
+    expect(reconnectedSocket.sentBinary.length, 1500,
+        reason: 'the reconnect waits for the 20s minimum since the failed attempt, then streams '
+            'the remaining restore window and the recovered 5s stream on the new socket');
 
     // Session ends: the whole capture (online + offline + recovered windows) lands on disk.
     await world.stopLiveCapture();
@@ -180,18 +180,24 @@ void main() {
     final attemptsBeforeRecovery = world.uploads.attempts.length;
     await world.coordinator.wake(WakeTrigger.userRetry);
     await world.settle();
-    expect(world.uploads.attempts, hasLength(attemptsBeforeRecovery + 1));
+    // Chunks with and without source-position evidence upload in separate
+    // bundles (SCA-5807), so recovery may take more than one request; each
+    // unconfirmed chunk still uploads exactly once.
+    final recovery = world.uploads.attempts.skip(attemptsBeforeRecovery).toList();
+    expect(recovery, isNotEmpty);
+    final recoveredNames = [for (final attempt in recovery) ...attempt.fileNames];
+    expect(recoveredNames.toSet().length, recoveredNames.length, reason: 'no chunk uploads twice');
     var missingBytes = 0;
     for (final wal in missing) {
       final walPath = (await Wal.getFilePath(wal.filePath))!;
       missingBytes += File(walPath).lengthSync();
     }
-    expect(world.uploads.attempts.last.totalBytes, missingBytes);
+    expect(recovery.fold<int>(0, (sum, attempt) => sum + attempt.totalBytes), missingBytes);
     expect((await world.walCounts())[WalStatus.synced], allWals.length);
 
     await world.coordinator.wake(WakeTrigger.userRetry);
     await world.settle();
-    expect(world.uploads.attempts, hasLength(attemptsBeforeRecovery + 1),
+    expect(world.uploads.attempts, hasLength(attemptsBeforeRecovery + recovery.length),
         reason: 'synced WAL must never be re-uploaded locally');
   });
 

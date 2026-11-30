@@ -8,6 +8,7 @@
 // stay in sync with backend/utils/sync (CUSTODY.md).
 import 'dart:math';
 import 'dart:convert';
+import 'package:omi/services/wals/wal_ring_position.dart';
 
 import 'package:crypto/crypto.dart';
 
@@ -661,6 +662,23 @@ class Wal {
 
   // Ring download coordinates commit atomically with the WAL index. They are
   // independent of transient BLE epochs and survive a crash before custody save.
+  WalRingPosition? _ringPosition;
+  WalRingPosition? get ringPosition => _ringPosition;
+  set ringPosition(WalRingPosition? value) {
+    if (identical(value, _ringPosition)) return;
+    _ringPosition = value;
+    _changed();
+  }
+
+  final String? micEpoch;
+  int? _micSampleStart;
+  int? get micSampleStart => _micSampleStart;
+  set micSampleStart(int? value) {
+    if (value == _micSampleStart) return;
+    _micSampleStart = value;
+    _changed();
+  }
+
   int? _downloadRingId;
   int? get downloadRingId => _downloadRingId;
   set downloadRingId(int? value) {
@@ -700,6 +718,15 @@ class Wal {
   set fileSha256(String? value) {
     if (_fileSha256 == value) return;
     _fileSha256 = value;
+    _changed();
+  }
+
+  /// Wall-clock milliseconds after this mobile batch file flushed and closed.
+  int? _sealedAtMs;
+  int? get sealedAtMs => _sealedAtMs;
+  set sealedAtMs(int? value) {
+    if (_sealedAtMs == value) return;
+    _sealedAtMs = value;
     _changed();
   }
 
@@ -1042,11 +1069,15 @@ class Wal {
     int? liveOrdinalEnd,
     String? batchLiveSession,
     String? liveDeviceId,
+    WalRingPosition? ringPosition,
+    int? micSampleStart,
+    this.micEpoch,
     int? downloadRingId,
     int? downloadSeqStart,
     int? downloadSeqEnd,
     int? downloadFileBytes,
     String? fileSha256,
+    int? sealedAtMs,
     ({int sealedAtMs, String state})? mobileBatchHold,
     String? liveFileWriteId,
     Geolocation? geolocation,
@@ -1098,11 +1129,14 @@ class Wal {
         _liveOrdinalEnd = liveOrdinalEnd,
         _batchLiveSession = batchLiveSession,
         _liveDeviceId = liveDeviceId,
+        _ringPosition = ringPosition,
+        _micSampleStart = micSampleStart,
         _downloadRingId = downloadRingId,
         _downloadSeqStart = downloadSeqStart,
         _downloadSeqEnd = downloadSeqEnd,
         _downloadFileBytes = downloadFileBytes,
         _fileSha256 = fileSha256,
+        _sealedAtMs = sealedAtMs,
         _mobileBatchHold = mobileBatchHold,
         _liveFileWriteId = liveFileWriteId,
         _geolocation = geolocation,
@@ -1165,11 +1199,18 @@ class Wal {
       liveOrdinalEnd: json['live_ordinal_end'],
       batchLiveSession: json['batch_live_session'],
       liveDeviceId: json['live_device_id'],
+      ringPosition: WalRingPosition.parse(json['ring_position']),
+      micEpoch: json['mic_epoch'] is String ? json['mic_epoch'] : null,
+      micSampleStart: json['mic_sample_start'] is int ? json['mic_sample_start'] : null,
       downloadRingId: json['download_ring_id'],
       downloadSeqStart: json['download_seq_start'],
       downloadSeqEnd: json['download_seq_end'],
       downloadFileBytes: json['download_file_bytes'],
       fileSha256: json['file_sha256'],
+      sealedAtMs: switch (json['sealed_at_ms']) {
+        final int stamp when stamp > 0 => stamp,
+        _ => null,
+      },
       mobileBatchHold: switch ((json['mobile_batch_hold_sealed_at_ms'], json['mobile_batch_hold_state'])) {
         (final int sealedAtMs, final String state) => (sealedAtMs: sealedAtMs, state: state),
         _ => null,
@@ -1237,11 +1278,14 @@ class Wal {
       if (liveOrdinalEnd != null) 'live_ordinal_end': liveOrdinalEnd,
       if (batchLiveSession != null) 'batch_live_session': batchLiveSession,
       if (liveDeviceId != null) 'live_device_id': liveDeviceId,
+      if (ringPosition != null) 'ring_position': ringPosition!.toJson(),
+      if (micSampleStart != null) ...{'mic_sample_start': micSampleStart, 'mic_epoch': micEpoch},
       if (downloadRingId != null) 'download_ring_id': downloadRingId,
       if (downloadSeqStart != null) 'download_seq_start': downloadSeqStart,
       if (downloadSeqEnd != null) 'download_seq_end': downloadSeqEnd,
       if (downloadFileBytes != null) 'download_file_bytes': downloadFileBytes,
       if (fileSha256 != null) 'file_sha256': fileSha256,
+      if (sealedAtMs != null) 'sealed_at_ms': sealedAtMs,
       if (mobileBatchHold case final hold?) ...{
         'mobile_batch_hold_sealed_at_ms': hold.sealedAtMs,
         'mobile_batch_hold_state': hold.state,
@@ -1312,11 +1356,14 @@ class Wal {
     h = _mixFingerprint(h, liveOrdinalEnd ?? -1);
     h = _mixFingerprint(h, batchLiveSession?.hashCode ?? 0);
     h = _mixFingerprint(h, liveDeviceId?.hashCode ?? 0);
+    if (ringPosition != null) h = _mixFingerprint(h, identityHashCode(ringPosition));
+    if (micSampleStart != null) h = _mixFingerprint(h, Object.hash(micSampleStart, micEpoch));
     h = _mixFingerprint(h, downloadRingId ?? 0);
     h = _mixFingerprint(h, downloadSeqStart ?? -1);
     h = _mixFingerprint(h, downloadSeqEnd ?? -1);
     h = _mixFingerprint(h, downloadFileBytes ?? -1);
     h = _mixFingerprint(h, fileSha256?.hashCode ?? 0);
+    h = _mixFingerprint(h, sealedAtMs ?? -1);
     if (mobileBatchHold case final hold?) h = _mixFingerprint(h, hold.hashCode);
     h = _mixFingerprint(h, liveFileWriteId?.hashCode ?? 0);
     h = _mixFingerprint(h, identityHashCode(geolocation));

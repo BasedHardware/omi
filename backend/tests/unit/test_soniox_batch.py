@@ -177,6 +177,37 @@ def test_deadline_bounds_polling_without_resubmission(key):
     assert calls.count('POST') == 2 and calls.count('GET') < 60
 
 
+def test_an_earlier_bound_ends_the_call_and_the_poll_interval_is_the_callers(key):
+    now, calls, naps = [0], [], []
+
+    def handler(request):
+        calls.append(request.method)
+        if request.method == 'DELETE':
+            return httpx.Response(204)
+        if request.url.path == '/v1/files':
+            return httpx.Response(201, json={'id': FILE})
+        return httpx.Response(
+            201 if request.method == 'POST' else 200, json={'id': TRANSCRIPTION, 'status': 'processing'}
+        )
+
+    def sleep(seconds):
+        naps.append(seconds)
+        now[0] += seconds
+
+    with pytest.raises(module.SonioxBatchError) as error:
+        module.transcribe(
+            b'synthetic',
+            5,
+            client_factory=client(handler),
+            clock=lambda: now[0],
+            sleep=sleep,
+            until=3,
+            poll_seconds=0.5,
+        )
+    assert error.value.kind == 'timeout' and now[0] == 3
+    assert naps == [0.5] * 6 and calls.count('POST') == 2
+
+
 def test_missing_key_refuses_before_http(monkeypatch):
     monkeypatch.delenv('SONIOX_API_KEY', raising=False)
     monkeypatch.setenv('BATCH_PIPELINE_INDEPENDENT_LANGUAGE_RECOVERY_ENABLED', 'true')

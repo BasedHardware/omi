@@ -118,7 +118,6 @@ def _build_fakes() -> dict[str, ModuleType]:
         "database.redis_db",
         "database.conversations",
         "database.notifications",
-        "database.tasks",
         "database.trends",
         "database.action_items",
         "database.folders",
@@ -310,7 +309,6 @@ def _build_fakes() -> dict[str, ModuleType]:
         "retrieve_metadata_from_text",
         "retrieve_metadata_from_message",
         "retrieve_metadata_fields_from_transcript",
-        "obtain_emotional_message",
     ]:
         setattr(llm_chat, attr, MagicMock())
 
@@ -320,13 +318,6 @@ def _build_fakes() -> dict[str, ModuleType]:
     utils_notifications = add("utils.notifications", AutoMockModule("utils.notifications"))
     for attr in ["send_notification", "send_important_conversation_message", "send_action_item_data_message"]:
         setattr(utils_notifications, attr, MagicMock())
-
-    utils_hume = add("utils.other.hume", AutoMockModule("utils.other.hume"))
-    for attr in ["get_hume", "HumeJobCallbackModel", "HumeJobModelPredictionResponseModel"]:
-        setattr(utils_hume, attr, MagicMock())
-
-    utils_rag = add("utils.retrieval.rag", AutoMockModule("utils.retrieval.rag"))
-    utils_rag.retrieve_rag_conversation_context = MagicMock()
 
     utils_webhooks = add("utils.webhooks", AutoMockModule("utils.webhooks"))
     utils_webhooks.conversation_created_webhook = MagicMock()
@@ -1168,6 +1159,31 @@ def test_trigger_apps_explicit_selection_execution_failure_is_fail_closed(monkey
             )
 
     assert conv.apps_results == []
+
+
+def test_trigger_apps_preserves_explicit_selection_request_deadline(monkeypatch):
+    """An expired request budget must escape before app failure becomes a generic selection error."""
+    selected = _make_mock_app('selected-app', 'SelectedApp')
+    _setup_trigger_apps_mocks(preferred_app_id=None)
+    conv = _make_trigger_conversation()
+
+    app_result_mock, p2, p4, p5, p6 = _trigger_apps_context()
+    app_result_mock.side_effect = TimeoutError('provider request timed out')
+
+    def expired_budget():
+        raise process_conversation.RequestDeadlineExceeded('request budget spent during app execution')
+
+    monkeypatch.setattr(process_conversation, 'require_request_budget', expired_budget)
+    with p2, p4, p5, p6:
+        with pytest.raises(process_conversation.RequestDeadlineExceeded):
+            process_conversation.trigger_conversation_apps(
+                'user-explicit',
+                conv,
+                is_reprocess=True,
+                app_id=selected.id,
+                explicit_app=selected,
+                usage_attribution=process_conversation.AppUsageAttribution.EXPLICIT_SELECTION,
+            )
 
 
 def test_trigger_apps_explicit_selection_empty_content_is_fail_closed(monkeypatch):

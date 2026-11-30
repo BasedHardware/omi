@@ -271,7 +271,7 @@ from routers.advice import CreateAdviceRequest  # noqa: E402
 from routers.staged_tasks import BatchUpdateScoresRequest, BatchScoreEntry  # noqa: E402
 import routers.staged_tasks as staged_router  # noqa: E402
 
-# Cannot import routers.users directly — it pulls in database.conversations → utils.other.hume
+# Cannot import routers.users directly — it pulls in database.conversations
 # which has heavy deps. Mirror the models here and verify parity via AST test below.
 
 
