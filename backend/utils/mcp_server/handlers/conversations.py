@@ -232,6 +232,7 @@ def fetch_conversation_for_detail(
     conversation_id: Any,
     *,
     extra_field_paths: Optional[List[str]] = None,
+    expected_transcript_revision: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """Shared bounded detail read (card+transcript projection, no photos)."""
     if not is_safe_conversation_id(conversation_id):
@@ -242,8 +243,18 @@ def fetch_conversation_for_detail(
         include_transcript=True,
         include_discarded=False,
         extra_field_paths=extra_field_paths,
+        **(
+            {'expected_transcript_revision': expected_transcript_revision}
+            if expected_transcript_revision is not None
+            else {}
+        ),
     )
     return transcribing_hold.project(conversations[0]) if conversations else None
+
+
+def require_available_transcript(conversation: Dict[str, Any]) -> None:
+    if conversation.get('_mcp_transcript_unavailable'):
+        raise ToolExecutionError('Transcript revision is temporarily unavailable.', code=-32603, http_status=503)
 
 
 def get_conversations(
@@ -422,8 +433,13 @@ def get_conversation_by_id(
         else {'offset': offset or 0, 'char_offset': 0}
     )
 
+    revision = cast(str | None, position.pop('revision', None))
+    has_cursor = arguments.get('cursor') is not None
     conversation = fetch_conversation_for_detail(
-        uid, conversation_id, extra_field_paths=['structured.sections'] if view == 'outline' else None
+        uid,
+        conversation_id,
+        extra_field_paths=['structured.sections'] if view == 'outline' else None,
+        **({'expected_transcript_revision': revision or ''} if has_cursor else {}),
     )
     if conversation is None:
         raise ToolExecutionError(
@@ -434,13 +450,14 @@ def get_conversation_by_id(
     if conversation.get('is_locked', False):
         raise ToolExecutionError("A paid plan is required to access this conversation.", code=-32002)
 
-    revision = position.pop('revision', None)
-    if arguments.get('cursor') is not None and revision != conversation.get('_mcp_multipart_revision'):
+    if view == 'outline' or not filters['summary_only']:
+        require_available_transcript(conversation)
+    if has_cursor and revision != conversation.get('_mcp_multipart_revision'):
         raise ToolExecutionError('Transcript changed. Discard previous pages and restart without cursor.', code=-32602)
 
     total = len(detail_views.readable_segments(conversation.get('transcript_segments')))
     fmt = filters.get('format', 'segments')
-    first_page = arguments.get('cursor') is None
+    first_page = not has_cursor
     # One card per request: the budget loop below only re-slices the transcript.
     card = conversation_card(conversation, include_participants=filters['include_participants'])
     if view == 'outline':
@@ -536,9 +553,9 @@ def _conversation_detail_page(
     card: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     summary_only = filters['summary_only']
+    if not summary_only:
+        require_available_transcript(conversation)
     revision = conversation.get('_mcp_multipart_revision')
-    if not summary_only and '_mcp_multipart_revision' in conversation and not revision:
-        raise ToolExecutionError('Transcript revision is temporarily unavailable.', code=-32603)
     page = transcript_page(
         conversation.get('transcript_segments'),
         max_segments=page_segments or filters['max_segments'],
