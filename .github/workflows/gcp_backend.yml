@@ -1424,6 +1424,10 @@ jobs:
         timeout-minutes: ${{ needs.firestore_readiness.outputs.admitted_sha == '0714c5198be8f0183c8fd7dd3810d53c91af17a4' && 90 || 360 }}
         uses: ./.github/actions/deploy-backend-stack
         env:
+          # SCA-4463: set these only in the prod environment. Unset both to
+          # restore the baseline. Shared lease inputs below still feed GKE.
+          BACKEND_SYNC_RECORD_TOKEN_LEASE_MODE: ${{ inputs.environment == 'prod' && needs.validate-production-boundary.outputs.integration_only != 'true' && contains(fromJSON('["all","backend","backend-sync"]'), inputs.cloud_run_service || 'all') && vars.BACKEND_SYNC_RECORD_TOKEN_LEASE_MODE || '' }}
+          BACKEND_SYNC_RECORD_TOKEN_LEASE_DEPLOYED_AT: ${{ inputs.environment == 'prod' && needs.validate-production-boundary.outputs.integration_only != 'true' && contains(fromJSON('["all","backend","backend-sync"]'), inputs.cloud_run_service || 'all') && vars.BACKEND_SYNC_RECORD_TOKEN_LEASE_DEPLOYED_AT || '' }}
           LADDER_V1_PLUS_MONTH_PRICE_ID: ${{ vars.LADDER_V1_PLUS_MONTH_PRICE_ID }}
           LADDER_V1_PLUS_YEAR_PRICE_ID: ${{ vars.LADDER_V1_PLUS_YEAR_PRICE_ID }}
           LADDER_V1_PRO_MONTH_PRICE_ID: ${{ vars.LADDER_V1_PRO_MONTH_PRICE_ID }}

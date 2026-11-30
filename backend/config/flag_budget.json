@@ -1294,6 +1294,10 @@
       "owner": "pipeline-driver",
       "review_by": "2026-12-17",
       "registry": "config/feature-flags.yaml"
+    },
+    "RECORD_WAL_HANDOFF_SETTLE_ENABLED": {
+      "owner": "quality WAL custody",
+      "review_by": "2026-12-15"
     }
   },
   "retired_history": "docs/history/retired-pipeline-flags.json",

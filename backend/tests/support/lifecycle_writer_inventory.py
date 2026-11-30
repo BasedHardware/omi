@@ -129,7 +129,26 @@ FIELD_SITES = {
         ),
     ],
     # Client polling adapter only; never writes conversation lifecycle status.
+    # 'completed' answers a settled handoff (SCA-5807 phase 2); 'processing' a held one.
     'database/record_wal_handoff.py': [
+        (
+            'status',
+            'status',
+            "'completed'",
+            (
+                'failed_segments',
+                'job_id',
+                'lane',
+                'poll_after_ms',
+                'processed_segments',
+                'reason_code',
+                'result',
+                'status',
+                'successful_segments',
+                'total_files',
+                'total_segments',
+            ),
+        ),
         (
             'status',
             'status',

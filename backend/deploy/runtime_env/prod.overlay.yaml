@@ -602,6 +602,8 @@ overlay:
         # removes live leftovers so the env never restates the default.
         - CONVERSATION_LLM_INPUT_DEDUPE_ENABLED
         - REPEAT_WORK_REVISION_ENABLED
+        # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
+        - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
           CONVERSATIONS_V3_LIVE_RECAP_COHORT:
             secret: CONVERSATIONS_V3_LIVE_RECAP_COHORT
@@ -1086,6 +1088,10 @@ overlay:
         - CONVERSATION_LLM_INPUT_DEDUPE_ENABLED
         - SYNC_REPROCESS_COALESCE_ENABLED
         - REPEAT_WORK_REVISION_ENABLED
+        # SCA-5315: the Dream state pass was deleted on 2026-11-16; its shadow value stayed on the service.
+        - DREAM_STATE_PASS_MODE
+        # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
+        - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
           SONIOX_API_KEY:
             secret: SONIOX_API_KEY
@@ -1096,6 +1102,7 @@ overlay:
         env:
           SONIOX_ORDERED_FINALIZE: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
+          RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
           RECORD_WAL_DUPLICATE_SHADOW_PRE_FENCE: {value: 'true', category: rollout}
           RECORD_WAL_DUPLICATE_SHADOW_EPOCH: {value: '1795738890', category: rollout}
           NOTES_SHORT_CLIP_FLOOR: {value: 'false', category: rollout}
@@ -1562,6 +1569,10 @@ overlay:
         - CONVERSATION_LLM_INPUT_DEDUPE_ENABLED
         - SYNC_REPROCESS_COALESCE_ENABLED
         - REPEAT_WORK_REVISION_ENABLED
+        # SCA-5315: the Dream state pass was deleted on 2026-11-16; its shadow value stayed on the service.
+        - DREAM_STATE_PASS_MODE
+        # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
+        - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
           OBJECT_LAKE_WRITE_PERCENT: {value: '0', category: rollout}
           OBJECT_LAKE_WRITE_ENABLED: {value: 'false', category: rollout}
@@ -1571,6 +1582,7 @@ overlay:
           SUMMARY_DEBT_REPAIR_ENABLED: {value: 'false', category: rollout}
           SONIOX_ORDERED_FINALIZE: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
+          RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
           PROVIDER_STT_TASKS_QUEUE: {value: 'provider-stt', category: rollout}
           PROVIDER_STT_TASKS_OIDC_AUDIENCE: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app', category: rollout}
           PROVIDER_STT_TASKS_HANDLER_URL: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app', category: rollout}
@@ -1997,6 +2009,8 @@ overlay:
         - CONVERSATION_LLM_INPUT_DEDUPE_ENABLED
         - REPEAT_WORK_REVISION_ENABLED
         - HOSTED_DIARIZATION_API_URL
+        # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
+        - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
           TYPESENSE_HOST_PORT: {value: '443', category: rollout}
           SYNC_LINEAGE_RESOLVE_ENABLED: {value: 'true', category: rollout}
