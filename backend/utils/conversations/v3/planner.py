@@ -517,7 +517,7 @@ def windows(
             sections = [
                 s['first_line'] - 1 - begin for s in entry.get('sections', []) if isinstance(s.get('first_line'), int)
             ]
-            capped = _capped(lines, sections, ownership, size_cap=size_cap, **args)
+            capped = _capped(lines, sections, ownership, size_cap=size_cap or args['budget'] is not None, **args)
             for part_index, part in enumerate(capped):
                 candidate = {
                     **entry,

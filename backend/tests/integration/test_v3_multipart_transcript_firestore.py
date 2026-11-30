@@ -453,7 +453,8 @@ def test_serving_decoder_reads_complete_manifest_with_writer_off(store, monkeypa
         transcript_pointer.clear_memo()
 
 
-def test_serving_projection_publishes_parts_and_claims_together(store, monkeypatch):
+@pytest.mark.parametrize('second_batch', [False, True])
+def test_serving_projection_publishes_parts_and_claims_together(store, monkeypatch, second_batch):
     from database import (
         conversations,
         conversations_v3,
@@ -492,10 +493,24 @@ def test_serving_projection_publishes_parts_and_claims_together(store, monkeypat
     monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', 'on')
     monkeypatch.setattr(transcript_multipart, 'get_data_plane_firestore_client', lambda: client)
 
+    rows = [row]
+    if second_batch:
+        monkeypatch.setattr(conversations_v3, 'BATCH_ROW_BYTES', 1)
+        rows.append(
+            {
+                **row,
+                'id': 'another-conversation',
+                'transcript_segments': [turn(500)],
+                'v3_recording_ids': [],
+                '_v3_claims': {},
+            }
+        )
     assert (
-        conversations_v3.commit_projection(uid, token, {source.id: recording}, {}, [row], [], firestore_client=client)
+        conversations_v3.commit_projection(uid, token, {source.id: recording}, {}, rows, [], firestore_client=client)
         == set()
     )
+    if second_batch:
+        assert coll.document('another-conversation').get().exists
     raw = card.get().to_dict()
     manifest = transcript_multipart.Manifest.parse(raw['transcript_segments'])
     assert len(manifest.parts) == 3
@@ -508,13 +523,14 @@ def test_serving_projection_publishes_parts_and_claims_together(store, monkeypat
     prior = conversations_v3.decode_row(uid, card.get())
     late = turn(10)
     late_transcript = [transcript[0], late, *transcript[1:]]
+    late_with_link = {**late, 'recurring_voice_id': 'synthetic-revocable-link'}
     assert (
         conversations_v3.commit_projection(
             uid,
             token,
             {source.id: conversations_v3.recording_input(uid, source.get())},
             {card.id: prior},
-            [{**row, 'transcript_segments': late_transcript}],
+            [{**row, 'transcript_segments': [transcript[0], late_with_link, *transcript[1:]]}],
             [],
             firestore_client=client,
         )
@@ -532,10 +548,44 @@ def test_serving_projection_publishes_parts_and_claims_together(store, monkeypat
         for actual, expected in zip(decoded, transcript, strict=True):
             assert {field: actual[field] for field in expected} == expected
         latest = conversations.decode_transcript_segments_verified(uid, changed, True)
+        assert all('recurring_voice_id' not in segment for segment in latest)
         for actual, expected in zip(latest, late_transcript, strict=True):
             assert {field: actual[field] for field in expected} == expected
+        decoded_row = conversations_v3.decode_row(uid, card.get())
+        assert (
+            conversations_v3.commit_projection(
+                uid,
+                token,
+                {source.id: conversations_v3.recording_input(uid, source.get())},
+                {card.id: decoded_row},
+                [{**row, 'title': 'Metadata edit', 'transcript_segments': decoded_row['transcript_segments']}],
+                [],
+                firestore_client=client,
+            )
+            == set()
+        )
+        assert card.get().get('transcript_segments') == changed
+        assert card.get().get('title') == 'Metadata edit'
     finally:
         transcript_pointer.clear_memo()
+
+
+def test_inline_evidence_overflow_selects_parts(store):
+    from database import transcript_multipart
+    from database.conversations_v3_row_codec import CHECKED_ENCODING
+    from utils.conversations.v3 import size_check
+
+    _, owner, card = store
+    row = {
+        'id': card.id,
+        'data_protection_level': 'enhanced',
+        'transcript_segments': [turn(offset) for offset in range(300)],
+    }
+    over, hard = size_check.check(owner.id, [row], {}, multipart=True)
+    assert not over and not hard
+    encoded = row[CHECKED_ENCODING]
+    assert len(encoded['transcript_segments']) < transcript_multipart.INLINE_TARGET
+    assert transcript_multipart.prepare_write(owner.id, row, {}, encoded)['writes']
 
 
 def test_post_root_account_erasure_removes_orphan_parts(store, monkeypatch):
@@ -564,10 +614,13 @@ def test_background_load_defers_unmatched_multipart_parts(store, monkeypatch):
     coll = conversations_v3.user_conversations(client, uid)
     card = coll.document('cold-multipart')
     at = datetime(2026, 11, 29, tzinfo=timezone.utc)
-    head, tail = turn(0), turn(10)
-    blob = encode_fixture(uid, [head])['transcript_segments']
-    key = transcript_multipart.part_id(blob)
-    card.collection(transcript_multipart.COLLECTION).document(key).set({'blob': blob})
+    heads, tail = [turn(offset) for offset in range(9)], turn(10)
+    keys = []
+    for head in heads:
+        blob = encode_fixture(uid, [head])['transcript_segments']
+        key = transcript_multipart.part_id(blob)
+        card.collection(transcript_multipart.COLLECTION).document(key).set({'blob': blob})
+        keys.append(key)
     card.set(
         {
             'v3_derived': True,
@@ -579,8 +632,9 @@ def test_background_load_defers_unmatched_multipart_parts(store, monkeypatch):
             'transcript_segments': {
                 'format': transcript_multipart.FORMAT,
                 'conversation_id': card.id,
-                'parts': [key],
+                'parts': keys,
                 'tail': encode_fixture(uid, [tail])['transcript_segments'],
+                'decoded_sizes': [4096] * (len(keys) + 1),
             },
         }
     )
@@ -608,7 +662,7 @@ def test_background_load_defers_unmatched_multipart_parts(store, monkeypatch):
         assert not part_reads
 
         conversations_v3.hydrate_multipart_candidates(uid, existing, [{'lines': [{'start': at, 'end': at}]}])
-        assert len(part_reads) == 1
-        assert existing[card.id]['transcript_segments'] == [head, tail]
+        assert len(part_reads) == len(keys)
+        assert existing[card.id]['transcript_segments'] == [*heads, tail]
     finally:
         transcript_pointer.clear_memo()

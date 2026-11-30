@@ -20,6 +20,7 @@ COLLECTION = 'transcript_parts'
 MAX_PARTS = 128
 MAX_PART_BYTES = 384 * 1024
 MAX_DECODED_PART_BYTES = 2 * 1024 * 1024
+MAX_DECODED_TRANSCRIPT_BYTES = 16 * 1024 * 1024
 _DIGEST = re.compile(r'[0-9a-f]{64}')
 
 
@@ -40,7 +41,7 @@ def part_id(blob):
     return sha256(value.encode() if isinstance(value, str) else value).hexdigest()
 
 
-def decode_part(uid, blob):
+def _decode_part(uid, blob, limit):
     from utils.encryption import decrypt
 
     value = _blob(blob)
@@ -50,13 +51,13 @@ def decode_part(uid, blob):
             raise InvalidMultipartTranscript('multipart transcript decryption failed')
         value = bytes.fromhex(plaintext)
     inflater = zlib.decompressobj()
-    decoded = inflater.decompress(value, MAX_DECODED_PART_BYTES + 1)
-    if len(decoded) > MAX_DECODED_PART_BYTES or not inflater.eof or inflater.unused_data or inflater.unconsumed_tail:
+    decoded = inflater.decompress(value, limit + 1)
+    if len(decoded) > limit or not inflater.eof or inflater.unused_data or inflater.unconsumed_tail:
         raise InvalidMultipartTranscript('multipart transcript exceeds its decoded budget')
     segments = json.loads(decoded)
     if not isinstance(segments, list) or any(not isinstance(segment, dict) for segment in segments):
         raise InvalidMultipartTranscript('invalid multipart transcript turns')
-    return segments
+    return segments, len(decoded)
 
 
 def is_multipart(value):
@@ -68,6 +69,7 @@ class Manifest:
     conversation_id: str
     parts: tuple[str, ...]
     tail: str | bytes
+    decoded_sizes: tuple[int, ...]
 
     @classmethod
     def parse(cls, value):
@@ -81,7 +83,23 @@ class Manifest:
             or len(set(parts)) != len(parts)
         ):
             raise InvalidMultipartTranscript('invalid multipart transcript part index')
-        return cls(cid, tuple(parts), _blob(value.get('tail')))
+        sizes = value.get('decoded_sizes')
+        if sizes is None:
+            sizes = [MAX_DECODED_PART_BYTES] * (len(parts) + 1)
+        if (
+            not isinstance(sizes, list)
+            or len(sizes) != len(parts) + 1
+            or any(type(size) is not int or not 0 < size <= MAX_DECODED_PART_BYTES for size in sizes)
+        ):
+            raise InvalidMultipartTranscript('invalid multipart transcript size index')
+        return cls(cid, tuple(parts), _blob(value.get('tail')), tuple(sizes))
+
+    def decode(self, uid):
+        remaining = MAX_DECODED_TRANSCRIPT_BYTES
+        for blob, size in zip(self.load_encoded(uid), self.decoded_sizes, strict=True):
+            segments, decoded_bytes = _decode_part(uid, blob, min(remaining, size))
+            remaining -= decoded_bytes
+            yield segments
 
     def load_encoded(self, uid, *, firestore_client=None):
         client = firestore_client or get_data_plane_firestore_client()
@@ -126,8 +144,28 @@ def parts_for_removal(transaction, conversations, rows, *, limit):
 # after that fence, and never escape that transaction independently.
 STAGED_FIELD = '_v3_staged_multipart'
 PRIOR_FIELD = '_v3_prior_multipart'
+EVIDENCE_OVERFLOW = '_v3_multipart_evidence_overflow'
 INLINE_TARGET = 768 * 1024
 _SEGMENTS_PER_PART = 96
+
+
+def has_recurring_links(row):
+    return any(
+        isinstance(segment, dict) and 'recurring_voice_id' in segment
+        for segment in row.get('transcript_segments') or []
+    )
+
+
+def should_partition(row, prior, encoded):
+    inline = encoded.get('transcript_segments')
+    return bool(
+        row.get('transcript_segments')
+        and isinstance(inline, (str, bytes))
+        and (
+            is_multipart((prior or {}).get(PRIOR_FIELD))
+            or ((len(inline) > INLINE_TARGET or row.get(EVIDENCE_OVERFLOW)) and not has_recurring_links(row))
+        )
+    )
 
 
 def prepare_write(uid, row, prior, encoded):
@@ -142,23 +180,19 @@ def prepare_write(uid, row, prior, encoded):
     from utils.encryption import derive_key
 
     old = prior.get(PRIOR_FIELD, prior.get('transcript_segments'))
-    inline = encoded.get('transcript_segments')
-    if not is_multipart(old) and (not isinstance(inline, (str, bytes)) or len(inline) <= INLINE_TARGET):
+    if not should_partition(row, prior, encoded):
         return None
-    if not isinstance(inline, (str, bytes)):
-        raise InvalidMultipartTranscript('multipart conversion requires encoded inline content')
 
     segments = deepcopy(row.get('transcript_segments'))
-    if (
-        not isinstance(segments, list)
-        or not segments
-        or any(not isinstance(segment, dict) or 'recurring_voice_id' in segment for segment in segments)
-    ):
+    if not isinstance(segments, list) or any(not isinstance(segment, dict) for segment in segments):
         raise InvalidMultipartTranscript('multipart conversion requires supported transcript evidence')
     if any('original_text' in segment for segment in segments):
         segments = originals(segments)
     for segment in segments:
         segment.pop(match_scores.FIELD, None)
+        # Recurring voice pointers are revocable. Existing multipart rows may
+        # take more speech, but these optional pointers only persist inline.
+        segment.pop('recurring_voice_id', None)
     segments = canonicalize_transcript_segments_for_storage(segments)
     level = row.get('data_protection_level') or 'standard'
     if level not in {'standard', 'enhanced'}:
@@ -166,13 +200,13 @@ def prepare_write(uid, row, prior, encoded):
 
     old_parts = {}
     old_starts = []
-    if is_multipart(old):
-        previous = Manifest.parse(old)
+    previous = Manifest.parse(old) if is_multipart(old) else None
+    if previous is not None:
         if previous.conversation_id != row['id']:
             raise InvalidMultipartTranscript('multipart transcript conversation changed')
         fingerprints = old.get('fingerprints')
         if isinstance(fingerprints, list) and all(isinstance(item, str) for item in fingerprints):
-            old_parts = dict(zip(fingerprints, previous.parts))
+            old_parts = dict(zip(fingerprints, zip(previous.parts, previous.decoded_sizes)))
         starts = old.get('starts')
         if (
             isinstance(starts, list)
@@ -185,18 +219,19 @@ def prepare_write(uid, row, prior, encoded):
     writes = {}
     fingerprints = []
     keys = []
+    decoded_sizes = []
     secret = derive_key(uid)
 
     def partition(batch):
         protected = deepcopy(batch)
         speaker_grouping_storage.protect_segments(protected, uid)
         verified = deepcopy(protected)
-        if not speaker_grouping_storage.reveal_segments(verified, uid, report_rejection=False):
-            raise InvalidMultipartTranscript('multipart speaker binding could not be verified')
-        for before, after in zip(batch, verified):
-            if before.get('provider_speaker') and before['provider_speaker'] != after.get('provider_speaker'):
-                raise InvalidMultipartTranscript('multipart speaker binding could not be retained')
-        if len(json.dumps(protected).encode()) <= MAX_DECODED_PART_BYTES:
+        placements_kept = speaker_grouping_storage.reveal_segments(verified, uid, report_rejection=False) and all(
+            not before.get('provider_speaker') or before['provider_speaker'] == after.get('provider_speaker')
+            for before, after in zip(batch, verified, strict=True)
+        )
+        decoded_size = len(json.dumps(protected).encode())
+        if placements_kept and decoded_size <= MAX_DECODED_PART_BYTES:
             blob = conversations._protect_json_value(protected, uid, level)  # pyright: ignore[reportPrivateUsage]
         else:
             blob = None
@@ -204,10 +239,12 @@ def prepare_write(uid, row, prior, encoded):
             for segment in verified:
                 segment.pop(speaker_grouping_storage.FIELD, None)
             plain = json.dumps([level, verified], sort_keys=True, separators=(',', ':')).encode()
-            yield digest(secret, plain, 'sha256').hex(), blob, batch[0]['start']
+            yield digest(secret, plain, 'sha256').hex(), blob, batch[0]['start'], decoded_size
             return
         if len(batch) == 1:
-            raise InvalidMultipartTranscript('an atomic transcript segment exceeds its part budget')
+            raise InvalidMultipartTranscript(
+                'an atomic transcript segment or its speaker evidence exceeds its part budget'
+            )
         middle = len(batch) // 2
         yield from partition(batch[:middle])
         yield from partition(batch[middle:])
@@ -223,29 +260,36 @@ def prepare_write(uid, row, prior, encoded):
         for offset in range(0, len(group), _SEGMENTS_PER_PART)
         for item in partition(group[offset : offset + _SEGMENTS_PER_PART])
     ]
-    if len(parts) == 1 and is_multipart(old):
+    if len(parts) == 1 and previous is not None:
         # A correction may shrink the transcript. Prior immutable parts stay
         # under this card for its eventual fenced erasure.
         return None
     if not 2 <= len(parts) <= MAX_PARTS + 1:
         raise InvalidMultipartTranscript('multipart transcript exceeds its routing budget')
-    fingerprint, tail, tail_start = parts.pop()
-    if is_multipart(old) and old.get('tail_fingerprint') == fingerprint:
+    fingerprint, tail, tail_start, tail_size = parts.pop()
+    if previous is not None and old.get('tail_fingerprint') == fingerprint:
         tail = _blob(old.get('tail'))
-    for logical_hash, blob, _ in parts:
-        key = old_parts.get(logical_hash)
-        if key is None:
+        tail_size = previous.decoded_sizes[-1]
+    for logical_hash, blob, _, size in parts:
+        if logical_hash in old_parts:
+            key, size = old_parts[logical_hash]
+        else:
             key = part_id(blob)
             writes[key] = blob
         keys.append(key)
         fingerprints.append(logical_hash)
+        decoded_sizes.append(size)
+    decoded_sizes.append(tail_size)
+    if sum(decoded_sizes) > MAX_DECODED_TRANSCRIPT_BYTES:
+        raise InvalidMultipartTranscript('multipart transcript exceeds its decoded budget')
     manifest = {
         'format': FORMAT,
         'conversation_id': row['id'],
         'parts': keys,
         'tail': tail,
         'fingerprints': fingerprints,
-        'starts': [*(start for _, _, start in parts), tail_start],
+        'starts': [*(start for _, _, start, _ in parts), tail_start],
+        'decoded_sizes': decoded_sizes,
         'tail_fingerprint': fingerprint,
     }
     Manifest.parse(manifest)

@@ -251,9 +251,7 @@ def hydrate_multipart_candidates(uid, existing, groups):
 def _projection_transcript_bytes(row):
     if _DEFERRED_PARTS in row:
         manifest = transcript_multipart.Manifest.parse(row[transcript_multipart.PRIOR_FIELD])
-        # The marker promises a decode later, so still charge the decoded
-        # ceiling to the existing closure budget before loading its parts.
-        return (1 + len(manifest.parts)) * transcript_multipart.MAX_DECODED_PART_BYTES
+        return sum(manifest.decoded_sizes)
     return _encoded_bytes(row.get('transcript_segments') or [])
 
 
@@ -1564,9 +1562,17 @@ def commit_projection(
             # A metadata-only candidate must never publish an empty tail.
             raise Conflict('recording_decode_unavailable')
         prior = existing.get(row['id']) or {}
+        stored_multipart = prior.get(transcript_multipart.PRIOR_FIELD)
         # Reuse the precise payload validated by the planner on the inline path.
         checked = row.get(CHECKED_ENCODING)
-        encoded = copy.deepcopy(checked) if checked is not None else encode_row(uid, row, prior)
+        if checked is not None:
+            encoded = copy.deepcopy(checked)
+        elif multipart_writes or stored_multipart is not None:
+            encoded = encode_row(uid, row, prior, allow_offload=False)
+        else:
+            encoded = encode_row(uid, row, prior)
+        if stored_multipart is not None or prior.get('transcript_parts_present'):
+            encoded['transcript_parts_present'] = True
         if multipart_writes and not row.get('deleted'):
             try:
                 candidate = transcript_multipart.prepare_write(uid, row, prior, encoded)
@@ -1574,10 +1580,13 @@ def commit_projection(
                 raise Conflict('v3_multipart_budget') from error
             if candidate is not None:
                 encoded[transcript_multipart.STAGED_FIELD] = candidate
-        elif transcript_multipart.PRIOR_FIELD in prior and not row.get('deleted'):
-            # Rollback leaves existing multipart speech readable and pending.
-            # A legacy inline rewrite cannot replace the committed manifest.
-            raise Conflict('v3_multipart_writer_disabled')
+        elif stored_multipart is not None and not row.get('deleted'):
+            if row.get('transcript_segments') != prior.get('transcript_segments') or encoded.get(
+                'data_protection_level', 'standard'
+            ) != prior.get('data_protection_level', 'standard'):
+                # Rollback leaves changed speech pending and the stored manifest readable.
+                raise Conflict('v3_multipart_writer_disabled')
+            encoded[transcript_multipart.STAGED_FIELD] = {'manifest': stored_multipart, 'writes': {}}
         return encoded
 
     encrypted_cache = encrypt(json.dumps(cache, default=str), uid)
@@ -1702,7 +1711,8 @@ def commit_projection(
         # Filtering can mutate the encoded payload; every attempt needs its original input.
         batch_prepared = [dict(row) for row in batch_prepared]
         for row in batch_prepared:
-            filter_processing_write(tx, user, row)
+            if transcript_multipart.STAGED_FIELD not in row:
+                filter_processing_write(tx, user, row)
         watch.phase('commit')
         skipped_ids = set()
         skipped_patches, written = set(), set()
@@ -1716,9 +1726,10 @@ def commit_projection(
             if count_row:
                 written.add(ref.id)
 
-        for raw, row in zip(batch_rows, batch_prepared):
+        for raw, prepared_row in zip(batch_rows, batch_prepared):
             if raw.get('deleted'):
                 continue
+            row = prepared_row
             if final and row['id'] in retire:
                 # A live re-derive survivor's bridge list lands with the bridges it names.
                 row = {**row, **retire[row['id']]}
@@ -1729,6 +1740,10 @@ def commit_projection(
             if candidate is not None:
                 row['transcript_segments'] = candidate['manifest']
                 row['transcript_parts_present'] = True
+                # The next batch checks exactly what this attempt published.
+                prepared_row.pop(transcript_multipart.STAGED_FIELD)
+                prepared_row['transcript_segments'] = row['transcript_segments']
+                prepared_row['transcript_parts_present'] = True
                 card_ref = coll.document(cid)
                 if estimate_firestore_document_bytes(row, card_ref.path) > 900 * 1024:
                     raise Conflict('v3_multipart_budget')
