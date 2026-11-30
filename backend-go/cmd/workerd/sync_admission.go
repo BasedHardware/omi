@@ -56,7 +56,7 @@ func (h syncAdmissionEndpoint) recoverCustody(w http.ResponseWriter, r *http.Req
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&req); err != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) ||
-		!validIntakeID(req.Owner) || !validIntakeID(req.Conversation) || req.Revision <= 0 || req.Epoch <= 0 {
+		!validStatusID(req.Owner) || !validStatusID(req.Conversation) || req.Revision <= 0 || req.Epoch <= 0 {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}

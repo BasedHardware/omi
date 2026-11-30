@@ -51,7 +51,7 @@ func (s Store) withFoldedJob(ctx context.Context, g queue.Guarded, claim finaliz
 	}
 	now := s.Clock.Now().UTC()
 	attempts, err := s.Docs.FencedLimited(ctx, g, intent.Ref.Owner, foldedTxnAttempts, func(tx *docstore.Tx) error {
-		ref, row, version, err := boundConversation(tx, claim)
+		ref, row, err := boundConversation(tx, claim)
 		if err != nil {
 			return err
 		}
@@ -68,7 +68,7 @@ func (s Store) withFoldedJob(ctx context.Context, g queue.Guarded, claim finaliz
 		if gen := dispatchGeneration(job); gen > 1 && field[int64](job, goGeneration) != gen {
 			return queue.Classify(errForeignGeneration, queue.Fence(CauseForeignLease))
 		}
-		bound := func() boundSnapshot { return boundSnapshot{ref: ref, row: row, version: version} }
+		bound := func() boundSnapshot { return boundSnapshot{ref: ref, row: row} }
 		return fn(tx, jobTarget{ref: ref, folded: true}, job, now, bound)
 	})
 	if s.ObserveFoldedAttempts != nil {
