@@ -493,6 +493,9 @@ overlay:
     config_map:
       entries:
         BATCH_FINAL_PASS_ENABLED: {source: literal, value: 'true'}
+        # 2026-11-30 (#26708): backend-listen schedules late-audio conversations and pusher schedules
+        # merge survivors with this value, so the 120 s notes wait needs it on the GKE hosts too.
+        SYNC_PROCESSING_QUIET_SECONDS: {source: literal, value: '120'}
         STT_SERVICE_MODELS:
           value: parakeet-window,modulate-velma-2,soniox
           source: literal
