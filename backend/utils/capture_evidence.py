@@ -245,7 +245,14 @@ def parse_live_frame(payload: dict, byte_length: int) -> dict | None:
             return None
     except (KeyError, ValueError, TypeError, AttributeError):
         return None
-    return {'capture_root': root, 'clock_epoch': epoch, 'source_frame': ordinal}
+    result = {'capture_root': root, 'clock_epoch': epoch, 'source_frame': ordinal}
+    if 'ring_mark' in payload or 'mic_sample' in payload:
+        from config.record_wal_duplicate import positions_enabled
+        from utils.wal_source_positions import live_fields
+
+        if positions_enabled():
+            result.update(live_fields(payload, ordinal))
+    return result
 
 
 class SourcePositionMap:

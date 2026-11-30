@@ -400,6 +400,8 @@ class VendorAttempt:
     outcome: VendorAttemptOutcome = VendorAttemptOutcome.RUNNING
     settled_at: float | None = None
     audio_seconds: float = 0.0  # duration sent to the vendor; 0 when no POST was made
+    eligible_at: float | None = None
+    eligibility_source: str | None = None
 
     @property
     def billable(self) -> bool:
@@ -408,7 +410,7 @@ class VendorAttempt:
         return self.outcome not in UNBILLED_OUTCOMES
 
     def to_dict(self) -> dict:
-        return {
+        value = {
             'attempt': self.attempt,
             'service': self.service,
             'token': self.token,
@@ -419,6 +421,13 @@ class VendorAttempt:
             'settled_at': self.settled_at,
             'audio_seconds': self.audio_seconds,
         }
+        # Old attempts remain explicitly unknown; do not synthesize an eligibility clock when
+        # reading and re-serializing a pre-deployment attempt.
+        if self.eligible_at is not None:
+            value['eligible_at'] = self.eligible_at
+        if self.eligibility_source is not None:
+            value['eligibility_source'] = self.eligibility_source
+        return value
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> 'VendorAttempt':
@@ -439,6 +448,8 @@ class VendorAttempt:
             outcome=VendorAttemptOutcome(raw['outcome']),
             settled_at=raw.get('settled_at'),
             audio_seconds=raw.get('audio_seconds', 0.0),
+            eligible_at=raw.get('eligible_at'),
+            eligibility_source=raw.get('eligibility_source'),
         )
         if (attempt.outcome is VendorAttemptOutcome.RUNNING) != (attempt.settled_at is None):
             raise ValueError('an attempt is running exactly when it is unsettled')

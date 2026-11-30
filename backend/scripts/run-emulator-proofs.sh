@@ -59,6 +59,8 @@ run_proof() {
 # ordinary unit shards intentionally do not stand up emulator services.
 run_proof "v3 Finish (bounded source query and concurrent window fence)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_finish_emulator.py
+run_proof "v3 multipart transcripts (atomic claims, bounded parts, and erasure)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_v3_multipart_transcript_firestore.py
 run_proof "PL-158 quiet discovery and admission speech clock" \
   env GOOGLE_CLOUD_PROJECT=demo-pl158-quiet-clock GCLOUD_PROJECT=demo-pl158-quiet-clock FIREBASE_PROJECT_ID=demo-pl158-quiet-clock \
   "$PYTHON" -m scripts.quiet_speech_clock_emulator_test

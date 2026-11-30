@@ -26,7 +26,7 @@ import zlib
 from cachetools import TTLCache
 
 from config import object_lake as config
-from database import _client
+from database import _client, transcript_multipart
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
 from utils import encryption
 from utils.other import object_lake, space_keys
@@ -197,6 +197,11 @@ def clear_memo() -> None:
 
 
 def _ref(uid, pointer):
+    if transcript_multipart.is_multipart(pointer):
+        try:
+            return transcript_multipart.Manifest.parse(pointer)
+        except transcript_multipart.InvalidMultipartTranscript as error:
+            raise TranscriptPointerFetchError('Invalid multipart transcript manifest') from error
     ref = object_lake.LakeObjectRef.from_pointer_dict(dict(pointer))
     if ref.key.split('/')[2] != uid or ref.data_class != 'transcript':
         raise object_lake.LakeObjectCorrupt('Transcript pointer owner or class mismatch')
@@ -213,12 +218,32 @@ def _memo_key(uid, ref):
     return uid, ref
 
 
+def _document_key(uid, ref):
+    if isinstance(ref, transcript_multipart.Manifest):
+        return uid, 'firestore', ref.conversation_id
+    return uid, ref.bucket, ref.key.rsplit('/', 1)[0]
+
+
+def _enabled_pointer(uid, pointer):
+    if not transcript_multipart.is_multipart(pointer) and not config.read_enabled():
+        raise TranscriptPointerFetchError('Transcript lake resolution is disabled')
+    return _ref(uid, pointer)
+
+
 def preload_pointer(uid, pointer) -> None:
     if _client.in_transaction_body():
         raise TranscriptPointerUnloaded(uid, pointer)
-    if not config.read_enabled():
-        raise TranscriptPointerFetchError('Transcript lake resolution is disabled')
-    ref = _ref(uid, pointer)
+    ref = _enabled_pointer(uid, pointer)
+    if isinstance(ref, transcript_multipart.Manifest):
+        from utils.conversations.speaker_grouping_storage import MultipartSegments
+
+        try:
+            value = MultipartSegments(ref.decode(uid))
+        except (ValueError, TypeError, RecursionError, zlib.error) as error:
+            raise TranscriptPointerFetchError('Multipart transcript could not be verified') from error
+        _memo().decoded[_memo_key(uid, ref)] = value
+        return
+
     try:
         plaintext = object_lake.get_space_object(ref)
         value = json.loads(plaintext)
@@ -235,9 +260,7 @@ def preload_pointer(uid, pointer) -> None:
 
 
 def resolve_pointer(uid: str, pointer: Mapping) -> list:
-    if not config.read_enabled():
-        raise TranscriptPointerFetchError('Transcript lake resolution is disabled')
-    ref = _ref(uid, pointer)
+    ref = _enabled_pointer(uid, pointer)
     key = _memo_key(uid, ref)
     memo = _memo()
     try:
@@ -423,15 +446,11 @@ def run_preloaded_operation(operation, *args, **kwargs):
             except TranscriptPointerUnloaded as error:
                 unloaded = error
                 ref = _ref(error.uid, error.pointer)
-                document = error.uid, ref.bucket, ref.key.rsplit('/', 1)[0]
+                document = _document_key(error.uid, ref)
                 # Undo/merge may intentionally read multiple historical versions
                 # of one document. Keep every version used by this attempt;
                 # only an unused predecessor can be superseded by a new ref.
-                superseded = [
-                    key
-                    for key in preloaded
-                    if (key[0], key[1].bucket, key[1].key.rsplit('/', 1)[0]) == document and key not in memo.resolved
-                ]
+                superseded = [key for key in preloaded if _document_key(*key) == document and key not in memo.resolved]
                 if superseded:
                     content_changes += 1
                     for key in superseded:

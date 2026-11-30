@@ -196,6 +196,8 @@ def test_provider_unit_is_admitted_outside_the_gpu_ring(world, monkeypatch):
     admit(monkeypatch, store, [item('p1', 10)], 'content-p', JA)
     row = job(store, 'p1')
     assert row['state'] == PENDING and row['merge_pending'] is True
+    assert row['provider_eligible_at'] == 100.0
+    assert row['provider_eligibility_source'] == 'provider_admission'
     assert row['stt_route'] == {
         'stt_route': 'provider',
         'provider_reason': 'unsupported_language',
@@ -275,6 +277,9 @@ def test_one_paid_call_then_result_ready_and_merge_in_capture_order(world, monke
     # Route proof the rollout observer reads from the job doc (no worker route log on this path).
     assert row['stt_route']['stt_route'] == 'provider' and row['stt_route']['provider_service'] == 'modulate'
     assert row['provider_intent']['token'] and 'failure' not in row['provider_intent']
+    assert row['provider_intent']['eligible_at'] == 100.0
+    assert row['provider_attempts'][0]['eligible_at'] == 100.0
+    assert row['provider_attempts'][0]['eligibility_source'] == 'provider_admission'
     provider_entry = merge.commit_next(OWNER, 201.0)
     # Vendor speaker labels are used directly, so projection needs the recovered-result marker.
     assert provider_entry['segment_id'] == 'p1' and provider_entry['recovery_version'] == 1
@@ -302,6 +307,25 @@ def test_unfunded_owner_is_deferred_without_download_or_spend(world, monkeypatch
     assert (outcome.outcome, outcome.reason, outcome.available_at) == ('deferred', 'not_due', 260.0)
     assert artifacts.fetches == 0 and vendor.calls == 0
     assert job(store, 'p1')['state'] == PENDING
+    assert job(store, 'p1')['provider_eligible_at'] == 260.0
+    assert job(store, 'p1')['provider_eligibility_source'] == 'eligibility_deferred_until'
+
+
+def test_funding_reeligibility_uses_the_persisted_due_boundary(world, monkeypatch):
+    _, store = world
+    admit(monkeypatch, store, [item('p1', 10)], 'content-p', JA)
+    artifacts, vendor = Artifacts(), Vendor()
+    denied = stage(store, artifacts, vendor, allowed=lambda *_: _DENIED).run('p1')
+    assert denied.outcome == 'deferred'
+    assert job(store, 'p1')['provider_eligible_at'] == 2000.0
+    assert job(store, 'p1')['provider_eligibility_source'] == 'eligibility_deferred_until'
+
+    assert stage(store, artifacts, vendor, now=2050.0).run('p1').reason == 'processed'
+    row = job(store, 'p1')
+    assert row['provider_intent']['eligible_at'] == 2000.0
+    assert row['provider_intent']['eligibility_source'] == 'eligibility_deferred_until'
+    assert row['provider_attempts'][0]['eligible_at'] == 2000.0
+    assert row['provider_attempts'][0]['started_at'] == 2050.0
 
 
 @pytest.mark.parametrize('reason', ['allowance_exhausted', 'budget_exhausted'])
@@ -420,6 +444,7 @@ def test_crash_after_paid_call_reconciles_without_a_second_call(world, monkeypat
         200.0 + ABANDON_SECONDS,
     )
     assert vendor.calls == 1
+    assert job(store, 'p1')['provider_attempts'][0]['eligible_at'] == 100.0
 
     # The killed delivery had in fact persisted the deterministic object: settle from it.
     token = job(store, 'p1')['provider_intent']['token']

@@ -201,7 +201,8 @@ def test_locked_refinement_refuses_a_downgrade_after_source_protection_changes()
     assert refinement.candidate([window], existing, recordings) is None
 
 
-def test_outline_prompt_uses_configured_silence_threshold():
+def test_outline_prompt_uses_configured_silence_threshold(monkeypatch):
+    monkeypatch.setenv('CONVERSATIONS_V3_SITDOWN_AT_DEFAULT', 'off')  # hard topic boundaries at the default gap
     window, _, recordings = _locked_pair()
     group = {
         'lines': window['lines'],
