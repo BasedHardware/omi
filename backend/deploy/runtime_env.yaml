@@ -3911,6 +3911,7 @@ environments:
           - BASIC_TIER_MEMORIES_CREATED_LIMIT_PER_MONTH
           - CONVERSATION_LLM_INPUT_DEDUPE_ENABLED
           - REPEAT_WORK_REVISION_ENABLED
+          - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
           capabilities:
           - conversation.finalize.persisted
           - memory.canonical.mutate
@@ -5189,6 +5190,8 @@ environments:
           - CONVERSATION_LLM_INPUT_DEDUPE_ENABLED
           - SYNC_REPROCESS_COALESCE_ENABLED
           - REPEAT_WORK_REVISION_ENABLED
+          - DREAM_STATE_PASS_MODE
+          - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
           service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
         backend-sync-backfill:
           secrets:
@@ -5775,6 +5778,8 @@ environments:
           - CONVERSATION_LLM_INPUT_DEDUPE_ENABLED
           - SYNC_REPROCESS_COALESCE_ENABLED
           - REPEAT_WORK_REVISION_ENABLED
+          - DREAM_STATE_PASS_MODE
+          - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
           service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
         backend-integration:
           flags:
@@ -6311,6 +6316,7 @@ environments:
           - CONVERSATION_LLM_INPUT_DEDUPE_ENABLED
           - REPEAT_WORK_REVISION_ENABLED
           - HOSTED_DIARIZATION_API_URL
+          - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
           service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
         backend-projection-pump:
           flags:
@@ -6844,6 +6850,7 @@ environments:
           - CONVERSATION_LLM_INPUT_DEDUPE_ENABLED
           - REPEAT_WORK_REVISION_ENABLED
           - HOSTED_DIARIZATION_API_URL
+          - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
           - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_ENABLED
           - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_PERCENT
           - BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED
