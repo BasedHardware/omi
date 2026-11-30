@@ -7,7 +7,6 @@ codec; cached outlines are encrypted. Nothing is cleared after a lost race.
 import hashlib
 import json
 import functools
-import itertools
 import logging
 import os
 import time
@@ -1038,11 +1037,11 @@ def _mark_successor_pending(coll, recordings, *, uid=None, firestore_client=None
     """Keep the open stretch open while a recording after one of its sources is captured or transcribed.
 
     Batch recordings get no transcript until they seal. Two seals cut speech that can go on in the next recording:
-    listen rotation (the latest recording carries the cap stamp: main's lookup and hold, ``_hold_on_rotation``) and,
-    under capture continuity, a seal that cut live speech, such as a socket reconnect (``_live_cut``). Each such seal
-    gets its own lookup anchored at its last line, most recent first: only batch captures from its device that open
-    within policy.LIVE_SEAL_GAP of that line count, read in pages so other rows cannot hide them, and all the lookups
-    of a pass read at most SUCCESSOR_READS documents; a successor the user ended fences off later captures
+    listen rotation (the latest recording carries the cap stamp; main's lookup and hold, unchanged) and, under capture
+    continuity, a seal that cut live speech, such as a socket reconnect (``_live_cut``). Each such live seal gets its
+    own lookup anchored at its last line, most recent first: only batch captures from its device that open within
+    policy.LIVE_SEAL_GAP of that line count, read in pages so other rows cannot hide them, and all the lookups of a
+    pass read at most SUCCESSOR_READS documents; a successor the user ended fences off later captures
     (``_hold_on_first``). A held source carries outline.SUCCESSOR_HOLD: the last stretch holding it stays open
     whichever device spoke last. Waits: policy.successor_hold_until.
     """
@@ -1061,13 +1060,6 @@ def _mark_successor_pending(coll, recordings, *, uid=None, firestore_client=None
     if latest.get('_v3_page_continues'):
         return
     now = datetime.now(timezone.utc)
-    memo = {}
-
-    def landed(cid, raw):
-        if cid not in memo:
-            memo[cid] = _capture_landed(uid, cid, raw, firestore_client)
-        return memo[cid]
-
     cap = latest.get(policy.ROTATION_CAP_FIELD)
     if type(cap) in (int, float) and 0 < cap <= 3600:
         silence_gap = timedelta(seconds=boundary_seconds(cohesion=stretch_cohesion_enabled())[0])
@@ -1077,14 +1069,31 @@ def _mark_successor_pending(coll, recordings, *, uid=None, firestore_client=None
             .order_by('started_at')
             .select(SUCCESSOR_FIELDS)
         )
-
-        def inside_gap(doc):  # main's rule: the first successor past the silence gap ends the lookup
-            start = (doc.to_dict() or {}).get('started_at')
-            return bool(start) and start - end < silence_gap
-
-        _hold_on_rotation(latest, itertools.takewhile(inside_gap, query.limit(8).stream()), cap, now, landed)
+        for doc in query.limit(8).stream():
+            raw = doc.to_dict() or {}
+            start = raw.get('started_at')
+            if not start or start - end >= silence_gap:
+                break
+            if (
+                doc.id != latest['id']
+                and raw.get('recording') is True
+                and not raw.get('deleted')
+                and not (bounded_pending_enabled() and raw.get('discarded'))
+                and not raw.get('sync_merged_into')
+                and raw.get('data_protection_level') != 'private'
+                and policy.awaiting_transcript(raw, now, cap)
+            ):
+                latest['_v3_page_continues'] = True
+                return
     if not capture_continuity_enabled():
         return
+    memo = {}
+
+    def landed(cid, raw):
+        if cid not in memo:
+            memo[cid] = _capture_landed(uid, cid, raw, firestore_client)
+        return memo[cid]
+
     cuts = [(cut, row) for row in spoken if (cut := _live_cut(row, now)) is not None]
     reads = 0
     for cut, source in sorted(cuts, key=lambda item: item[0], reverse=True):
@@ -1106,32 +1115,6 @@ def _mark_successor_pending(coll, recordings, *, uid=None, firestore_client=None
             if len(page) < limit:
                 break
             cursor = page[-1]
-
-
-def _hold_on_rotation(latest, docs, cap, now, landed):
-    """main's rotation hold on the first successor that still awaits its transcript, unchanged: a capturing row within
-    the cap, a processing row within TRANSCRIPT_WAIT of ``finished_at``, marked as a page continuation. Where main
-    lets go, a capture that closed inside the cap window still waits for its transcript on trusted stamps."""
-    for doc in docs:
-        raw = doc.to_dict() or {}
-        if (
-            doc.id == latest['id']
-            or raw.get('recording') is not True
-            or raw.get('deleted')
-            or (bounded_pending_enabled() and raw.get('discarded'))
-            or raw.get('sync_merged_into')
-            or raw.get('data_protection_level') == 'private'
-        ):
-            continue
-        if policy.awaiting_transcript(raw, now, cap):
-            latest['_v3_page_continues'] = True
-            return
-        until = policy.successor_hold_until(
-            raw, now, timedelta(seconds=cap + 15), functools.partial(landed, doc.id, raw)
-        )
-        if until is not None:
-            latest[SUCCESSOR_HOLD] = until
-            return
 
 
 def _hold_on_first(source, docs, device, now, landed):

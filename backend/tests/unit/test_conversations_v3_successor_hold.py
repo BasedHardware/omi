@@ -592,6 +592,26 @@ async def test_rotation_joins_a_successor_still_in_finalization_past_the_cap(str
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('continuity', ['on', 'off'])
+async def test_rotation_lets_a_closed_capture_from_another_device_go_as_main_does(strict, monkeypatch, continuity):
+    # A rotated at 300 s and landed; B opened then on another device and closed at 400 s into the server-batch
+    # handoff (completed, home_transcription_pending_at, no speech yet). main queues A's notes at 621 s.
+    monkeypatch.setenv('CONVERSATIONS_V3_CAPTURE_CONTINUITY', continuity)
+    a_end = T0 + timedelta(seconds=300)
+    strict.rows[path('a')] = recording_row('a', T0, finished_at=a_end, v3_rotation_cap_seconds=240.0)
+    land(strict, 'a', speech(10), a_end + timedelta(seconds=10))
+    seal(strict, 'a', a_end)
+    closed = T0 + timedelta(seconds=400)
+    strict.rows[path('b')] = recording_row('b', a_end, client_device_id=OTHER, status='completed', finished_at=closed)
+    strict.rows[path('b')].update(finalization_status='completed', home_transcription_pending_at=closed)
+    strict.rows[path('b')].update(v3_pending=False, v3_speech_landed_at=a_end)
+    loader = real_loader(strict, monkeypatch)
+    for seconds in (310, 621):
+        await reconcile_at(strict, monkeypatch, T0 + timedelta(seconds=seconds), loader=loader)
+    assert cards(strict) == [(['a'], False, True)]
+
+
+@pytest.mark.asyncio
 async def test_another_device_speaking_last_keeps_the_phone_hold(strict, monkeypatch):
     a_end = T0 + timedelta(seconds=178)
     reconnect(strict, a_end)
