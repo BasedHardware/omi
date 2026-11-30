@@ -3746,6 +3746,9 @@ environments:
           BATCH_FINAL_PASS_ENABLED:
             source: literal
             value: 'true'
+          SYNC_PROCESSING_QUIET_SECONDS:
+            source: literal
+            value: '120'
           ACCOUNT_DELETION_HANDLER_URL:
             source: environment
           MCP_OAUTH_CLAUDE_CLIENT_ID:
@@ -6063,6 +6066,7 @@ environments:
             CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS:
               value: '1000000000'
               category: config
+            CONVERSATIONS_V3_FAST_FINISH_SONIOX_PERCENT: {value: '100', category: rollout}
             CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
             BATCH_PIPELINE_SERVING_SWEEP_PAGE_ROWS: {value: '200', category: rollout}
             BATCH_PIPELINE_SERVING_TICK_SECONDS: {value: '20', category: rollout}
@@ -6598,6 +6602,7 @@ environments:
             CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS:
               value: '7200'
               category: config
+            CONVERSATIONS_V3_FAST_FINISH_SONIOX_PERCENT: {value: '100', category: rollout}
             CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
             BATCH_PIPELINE_SERVING_SWEEP_PAGE_ROWS: {value: '200', category: rollout}
             BATCH_PIPELINE_SERVING_TICK_SECONDS: {value: '10', category: rollout}

@@ -132,17 +132,39 @@ class LivePreflightTest(unittest.TestCase):
         if url.hostname == 'monitoring.googleapis.com':
             query = parse_qs(url.query)['query'][0]
             self.queries.append(query)
-            return self.up if query.startswith('min(up') else self.clean
+            if query.startswith('timestamp(up{'):
+                return self.scrape_reply(raw=True)
+            if query.startswith('up{'):
+                return self.scrape_reply()
+            return self.clean
         if '/manifests/' in request.full_url:
             return self.evidence['manifest']
         if '/blobs/' in request.full_url:
             return self.evidence['config']
         self.fail('Unexpected HTTP call')
 
+    def scrape_reply(self, raw=False):
+        """A range reply at *now*: the evaluation stamp is fresh even when the
+        reused sample is not, and only `timestamp(up)` names the raw stamp."""
+        now = time.time()
+        result = []
+        for series in self.up['data']['result']:
+            points = series.get('values') or []
+            if not points:
+                continue
+            stamp, value = points[-1]
+            result.append(
+                {
+                    'metric': series.get('metric') or {},
+                    'values': [[now, str(stamp) if raw else value]],
+                }
+            )
+        return {'status': 'success', 'data': {'resultType': 'matrix', 'result': result}}
+
     def refresh_scrape_timestamps(self, age=0):
         now = time.time()
         for series in self.up['data']['result']:
-            series['values'] = [[now - age, value] for _, value in series['values']]
+            series['values'] = [[now - age, series['values'][-1][1]]]
 
     def check(self, key='feature', **kw):
         return lp.preflight(key, 25, self.repo, runner=self.runner, fetch=self.fetch, **kw)
@@ -204,7 +226,14 @@ class LivePreflightTest(unittest.TestCase):
         self.assertEqual(token, 'pass')
         self.assertEqual(detail['oldest_serving'], self.b[:7])
         self.assertEqual(detail['series'], 1)
-        self.assertEqual(self.queries, ['min(up{job="cloud-run-application-metrics"})', 'omi_example_total'])
+        self.assertEqual(
+            self.queries,
+            [
+                'up{job="cloud-run-application-metrics"}',
+                'timestamp(up{job="cloud-run-application-metrics"})',
+                'omi_example_total',
+            ],
+        )
 
     def test_fetches_new_remote_reader_before_roster_and_commit_checks(self):
         # Initially only the backend family contains the router reader.
@@ -418,11 +447,77 @@ class LivePreflightTest(unittest.TestCase):
         # A target that stops reporting keeps its last value; age is the answer.
         self.refresh_scrape_timestamps(age=600)
         result = self.check()
-        self.assertEqual(result[1], 'scrape_dead')
-        self.assertEqual(result[2]['stale'], 1)
-        self.assertEqual(result[2]['up'], 1.0)
+        self.assertEqual(result[1], 'scrape_targets_missing')
+        self.assertEqual((result[2]['expected'], result[2]['missing'], result[2]['stale']), (1, 1, 1))
         self.refresh_scrape_timestamps()
         self.assertTrue(self.check()[0])
+
+    def test_fresh_evaluation_step_cannot_launder_an_old_raw_sample(self):
+        # A range reply stamps every point with the step time and reuses the last
+        # raw sample, so this fixture answers at "now" with an up=1 whose raw
+        # sample is 20 minutes old. Only the raw stamp may let it testify.
+        now = time.time()
+        self.up['data']['result'] = [{'metric': {}, 'values': [[now - 1200, '1']]}]
+        result = self.check()
+        self.assertEqual(result[1], 'scrape_targets_missing')
+        self.assertEqual((result[2]['expected'], result[2]['missing'], result[2]['stale']), (1, 1, 1))
+        self.assertIn('timestamp(up{job="cloud-run-application-metrics"})', self.queries)
+
+    def gke_with_up_series(self, up_series):
+        """batch-pipeline-worker runtime with an explicit per-pod up window."""
+        self.update(
+            'backend/runtime_images.json',
+            {'services': {'batch-pipeline-worker': {'platform': 'gke', 'current_image': 'batch-pipeline-worker'}}},
+        )
+        for index, pod in enumerate(self.evidence['pods']['items']):
+            pod['metadata'] = {'name': f'batch-pipeline-worker-{index}'}
+            for container in pod['spec']['containers']:
+                container['image'] = 'gcr.io/based-hardware/batch-pipeline-worker:' + self.serving[:7]
+        self.up['data']['result'] = up_series
+        self.refresh_scrape_timestamps()
+
+    def test_stale_sample_beside_healthy_siblings_refuses(self):
+        # Two live pods, two up series: one fresh, one hours old. An aggregate
+        # min(up) would report 1 and hide the stale target.
+        pods = self.evidence['pods']['items']
+        pods.append(copy.deepcopy(pods[0]))
+        self.gke_with_up_series([{'metric': {}, 'values': [[1, '1']]}])
+        now = time.time()
+        self.up['data']['result'] = [
+            {'metric': {'pod': 'batch-pipeline-worker-0'}, 'values': [[now, '1']]},
+            {'metric': {'pod': 'batch-pipeline-worker-1'}, 'values': [[now - 4000, '1']]},
+        ]
+        result = self.check()
+        self.assertEqual(result[1], 'scrape_targets_missing')
+        self.assertEqual((result[2]['expected'], result[2]['missing'], result[2]['stale']), (2, 1, 1))
+
+    def test_missing_target_beside_healthy_siblings_refuses(self):
+        # Two live pods but only one up series: the vanished target has no series
+        # at all, which an aggregate cannot distinguish from a healthy job.
+        pods = self.evidence['pods']['items']
+        pods.append(copy.deepcopy(pods[0]))
+        self.gke_with_up_series([])
+        now = time.time()
+        self.up['data']['result'] = [{'metric': {'pod': 'batch-pipeline-worker-0'}, 'values': [[now, '1']]}]
+        result = self.check()
+        self.assertEqual(result[1], 'scrape_targets_missing')
+        self.assertEqual((result[2]['expected'], result[2]['missing'], result[2]['series']), (2, 1, 1))
+
+    def test_presence_matches_pod_label_not_instance(self):
+        # A GKE target's `instance` is its address, not the pod name; presence
+        # must read the scrape configuration's `pod` label or a healthy scrape
+        # with instance=IP:port reads as missing (F1).
+        self.gke_with_up_series([])
+        now = time.time()
+        self.up['data']['result'] = [
+            {
+                'metric': {'pod': 'batch-pipeline-worker-0', 'instance': '10.44.2.7:9100'},
+                'values': [[now, '1']],
+            }
+        ]
+        result = self.check()
+        self.assertTrue(result[0], result[1])
+        self.assertEqual(result[2]['series'], 1)
 
     def test_metric_empty_zero_and_non_matrix(self):
         for result in ([], [{'values': [[1, '0']]}]):
@@ -439,12 +534,12 @@ class LivePreflightTest(unittest.TestCase):
         with redirect_stdout(output):
             self.assertTrue(self.check()[0])
         self.assertIn('RAMP_PREFLIGHT NOTE metric_unparsed key=feature', output.getvalue())
-        self.assertEqual(len(self.queries), 1)
+        self.assertEqual(len(self.queries), 2)
 
     def test_no_ramp_only_checks_scrapes(self):
         self.update('config/feature-flags.yaml', {'flags': [{'key': 'feature'}]})
         self.assertTrue(self.check()[0])
-        self.assertEqual(len(self.queries), 1)
+        self.assertEqual(len(self.queries), 2)
 
     def test_missing_inventory_job_refused_and_overridable(self):
         self.update('backend/charts/monitoring/expected-targets.prod.yaml', {'scrape_jobs': []})
@@ -805,7 +900,7 @@ class LivePreflightTest(unittest.TestCase):
             },
         )
         self.assertTrue(self.check()[0])
-        self.assertEqual(self.queries[0], 'min(up{job=~"omi-cloud-run-application-metrics"})')
+        self.assertEqual(self.queries[0], 'up{job=~"omi-cloud-run-application-metrics"}')
 
     def test_runtime_roster_fixture(self):
         inventory = json.loads((FIXTURES / 'roster.json').read_text())

@@ -66,7 +66,8 @@ intent or receipt retry stays in `batch_privacy_late_sweeps` with a
 `omi-batch-privacy-erasure-dead-letter` watches increases in
 `omi_batch_pipeline_privacy_post_window_dead_letters_total`.
 `omi-batch-privacy-erasure-dead-stock` tracks retained dead letters from
-`omi_batch_pipeline_privacy_post_window_dead_letter_units`.
+`omi_batch_pipeline_privacy_post_window_dead_letter_units`, using the newest
+paired observation younger than 15 minutes across publishers.
 `omi-batch-privacy-erasure-stock-stale` fires when the stock observation stays
 missing or at least 15 minutes old for five minutes. A single publisher admitted
 through a shared Redis cooldown counts the indexed timestamps at most every
@@ -135,8 +136,8 @@ scenario assumes much wider proven sink coverage and GPU connectivity.
    production Firestore history window and SDK path, measure queued intents
    and their age, budget the second owner-wide discovery scan, and confirm
    that the dead-letter alerts have been provisioned and see their sources.
-   Before setting `bpp_late_erasure_execute` above `0`, require a stock
-   observation younger than 15 minutes with stock equal to `0`.
+   Before setting `bpp_late_erasure_execute` above `0`, require the
+   [paired zero-stock gate](#paired-zero-stock-gate).
 4. When execution is verified, set `bpp_tokenless_write_shadow=0` on the
    scoped integration canary and enable the approved
    `bpp_tokenless_write_cache` cohort with `bpp_tokenless_write_audit=100`.
@@ -192,3 +193,36 @@ app cohort in the SCA-3891 cut spec.
 Include reads under
 `job:batch_tokenless_write_audit_probe` and `job:batch_tokenless_write_audit_lease`
 in the net savings readback.
+
+### Paired zero-stock gate
+
+Release checks this gate during activation qualification and repeats it
+immediately before enabling erasure execution. In Grafana, verify
+`omi-batch-privacy-erasure-stock-stale` is enabled, healthy, and Normal.
+Run this instant query in Grafana Explore on `gmp-cloud-run`. Require a result
+of `1` as well as the Normal rule state. An empty result or query error keeps
+execution paused, including during the five-minute staleness alert hold.
+
+```promql
+(
+  count(
+    omi_batch_pipeline_privacy_post_window_dead_letter_units{project_id="based-hardware"}
+    and (omi_batch_pipeline_privacy_post_window_dead_letter_observed_at_seconds{project_id="based-hardware"} > 0)
+    and (time() - omi_batch_pipeline_privacy_post_window_dead_letter_observed_at_seconds{project_id="based-hardware"} < 900)
+  ) > bool 0
+)
+and
+(
+  (
+    max(
+      omi_batch_pipeline_privacy_post_window_dead_letter_units{project_id="based-hardware"}
+      and topk by (project_id) (
+        1,
+        (omi_batch_pipeline_privacy_post_window_dead_letter_observed_at_seconds{project_id="based-hardware"} > 0)
+        and (time() - omi_batch_pipeline_privacy_post_window_dead_letter_observed_at_seconds{project_id="based-hardware"} < 900)
+        and omi_batch_pipeline_privacy_post_window_dead_letter_units{project_id="based-hardware"}
+      )
+    ) or vector(0)
+  ) == 0
+)
+```
