@@ -3237,6 +3237,8 @@ FIELD_SITES = {
                 'policy',
                 'policy_source',
                 'protocol_version',
+                'provider_eligibility_source',
+                'provider_eligible_at',
                 'state',
                 'stt_route',
                 'token',

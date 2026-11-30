@@ -317,15 +317,15 @@ def test_funding_reeligibility_uses_the_persisted_due_boundary(world, monkeypatc
     artifacts, vendor = Artifacts(), Vendor()
     denied = stage(store, artifacts, vendor, allowed=lambda *_: _DENIED).run('p1')
     assert denied.outcome == 'deferred'
-    assert job(store, 'p1')['provider_eligible_at'] == 260.0
+    assert job(store, 'p1')['provider_eligible_at'] == 2000.0
     assert job(store, 'p1')['provider_eligibility_source'] == 'eligibility_deferred_until'
 
-    assert stage(store, artifacts, vendor, now=300.0).run('p1').reason == 'processed'
+    assert stage(store, artifacts, vendor, now=2050.0).run('p1').reason == 'processed'
     row = job(store, 'p1')
-    assert row['provider_intent']['eligible_at'] == 260.0
+    assert row['provider_intent']['eligible_at'] == 2000.0
     assert row['provider_intent']['eligibility_source'] == 'eligibility_deferred_until'
-    assert row['provider_attempts'][0]['eligible_at'] == 260.0
-    assert row['provider_attempts'][0]['started_at'] == 300.0
+    assert row['provider_attempts'][0]['eligible_at'] == 2000.0
+    assert row['provider_attempts'][0]['started_at'] == 2050.0
 
 
 @pytest.mark.parametrize('reason', ['allowance_exhausted', 'budget_exhausted'])
