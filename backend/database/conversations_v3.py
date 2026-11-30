@@ -83,7 +83,15 @@ from utils.conversations.v3.outline import (
     utc,
 )
 from utils.conversations import terminal_settled
-from utils.conversations.v3 import Conflict, UnlockedPage, metrics, policy, preview_wakes, request_log_trace_id
+from utils.conversations.v3 import (
+    Conflict,
+    SiblingReads,
+    UnlockedPage,
+    metrics,
+    policy,
+    preview_wakes,
+    request_log_trace_id,
+)
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -843,18 +851,9 @@ def _select_unlocked(state, existing, limit, page):
     return ordered[: min(limit, DERIVED_LIMIT)]
 
 
-# One builder pass reads at most SIBLING_READS pending capture-index documents for every held device-sync cluster
-# together, across all of its load attempts (a query counts one read even when it returns nothing), SIBLING_PAGE at a
-# time.
+# The held-sibling lookup reads SIBLING_PAGE pending capture-index documents at a time, against the pass's
+# SiblingReads allowance (a query counts one read even when it returns nothing).
 SIBLING_PAGE = 16
-SIBLING_READS = 32
-
-
-class SiblingReads:
-    """The held-sibling read allowance of one builder pass, shared by every load attempt in it."""
-
-    def __init__(self, limit=SIBLING_READS):
-        self.left = limit
 
 
 def _hold_for_pending_siblings(

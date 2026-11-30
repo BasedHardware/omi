@@ -16,7 +16,7 @@ import yaml
 
 from database import conversations_v3 as store
 from database.transcript_pointer import TranscriptPointerFetchError, TranscriptSegmentsDecodeError
-from utils.conversations.v3 import outline, policy, preview_wakes, service, triggers
+from utils.conversations.v3 import SIBLING_READS, outline, policy, preview_wakes, service, triggers
 from tests.unit.test_conversations_v3_claim_growth import strict, owners_import, path, UID  # noqa: F401
 from tests.unit.test_conversations_v3_live_passes import (
     T0,
@@ -610,7 +610,7 @@ def test_a_sibling_lookup_the_read_budget_cannot_finish_marks_f2_unloaded(monkey
     prefix = f'/users/{UID}/conversations/'
     rows = {}
     # More pending captures than the lookup's read budget start inside F2's capture-time window, ahead of F1 at T0.
-    for index in range(store.SIBLING_READS + 8):
+    for index in range(SIBLING_READS + 8):
         rid = f'early-{index:03d}'
         start = at(-1100 + index * 20)
         rows[prefix + rid] = talk(
@@ -786,7 +786,7 @@ def test_every_held_sync_cluster_shares_one_small_read_budget(monkeypatch):
         )
     result, _, _ = store.load(UID, pending_limit=32, firestore_client=MemoryQuery(as_documents(rows)))
     assert len(result) == 32
-    assert len(reads) <= store.SIBLING_READS + 1
+    assert len(reads) <= SIBLING_READS + 1
     # A cluster the budget did not finish waits for its sibling (bounded) instead of settling without it.
     assert all(result[f'seed-{group}'].get(outline.UNLOADED_PENDING_SIBLING) for group in range(32))
 
@@ -979,7 +979,7 @@ def test_failed_sibling_streams_are_charged_to_the_pass_budget(monkeypatch):
     monkeypatch.setattr(MemoryQuery, 'stream', stream)
     loaded, _, _ = store.load(UID, pending_limit=32, firestore_client=MemoryQuery(as_documents(held_clusters(17, 400))))
     assert len(loaded) == 32
-    assert len(received) <= store.SIBLING_READS
+    assert len(received) <= SIBLING_READS
 
 
 def test_the_load_ladder_shares_one_sibling_budget_per_pass(monkeypatch):
@@ -1022,7 +1022,7 @@ def test_the_load_ladder_shares_one_sibling_budget_per_pass(monkeypatch):
     monkeypatch.setattr(service.leases, 'renew', lambda *args: None)
     _, _, _, limit = asyncio.run(service._load_live_batch(UID, 'synthetic', None))
     assert limit == 1 and [size for size, _ in by_page] == [32, 8, 1]
-    assert len(consumed) <= store.SIBLING_READS
+    assert len(consumed) <= SIBLING_READS
 
 
 def neighbour_fault_rows():

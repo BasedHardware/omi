@@ -61,6 +61,7 @@ from models.conversation_enums import ConversationStatus
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
 from utils.conversations.v3 import (
     Conflict,
+    SiblingReads,
     UnlockedPage,
     outline,
     planner,
@@ -393,7 +394,7 @@ async def _load_live_batch(uid, token, parked, unlocked_page=None, seed_ceiling=
 
     ``seed_ceiling`` is the retry after a commit-time locked-closure batch cap: only the ladder's attempts
     within that (pending, unlocked, total) ceiling run. Every attempt shares the pass's ``sibling_reads``."""
-    sibling_reads = sibling_reads or store.SiblingReads()
+    sibling_reads = sibling_reads or SiblingReads()
     if parked in store.BOUNDED_RETRY_REASONS:
         # Spend a legacy park's one early attempt under this lease before any paid work.
         await run_blocking(db_executor, store.mark_bounded_attempt, uid, token)
@@ -1253,7 +1254,7 @@ async def reconcile(
     moved = set()
     deferred: dict[str, datetime] = {}
     # One held-sibling read allowance for the whole pass: every load attempt and its batch-cap retry share it.
-    sibling_reads = _sibling_reads or store.SiblingReads()
+    sibling_reads = _sibling_reads or SiblingReads()
     if not on_open and not derive:
         backoff, parked = await run_blocking(db_executor, store.backoff_state, uid)
         # A batch-cap retry (_seed_ceiling) belongs to a pass that already got past this gate. Its own early attempt

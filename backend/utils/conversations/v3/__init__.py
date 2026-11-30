@@ -48,6 +48,18 @@ class UnlockedPage:
     neighbours: dict[str, frozenset[str]] = field(default_factory=dict)
 
 
+# One builder pass reads at most SIBLING_READS pending capture-index documents to find the off-page siblings of every
+# held device-sync file together (database.conversations_v3._hold_for_pending_siblings), across all its load attempts.
+SIBLING_READS = 32
+
+
+@dataclass
+class SiblingReads:
+    """The held-sibling read allowance of one builder pass, shared by every load attempt in it."""
+
+    left: int = SIBLING_READS
+
+
 def preview_wakes(rows, recordings) -> dict[str, datetime]:
     """Keep one recording pending per preview, each source a held Finish waits on, and each source of a
     settling older stretch, until its deadline."""
