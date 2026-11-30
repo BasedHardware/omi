@@ -272,7 +272,13 @@ is measured where it executes, not at the later consuming wait. `pump_cycle` con
 whole pass; `worker_flight` contains worker leaves and CUDA synchronization.
 Do not add parent and child sums. Model leaves measure host-observed wall time,
 not isolated CUDA kernel occupancy. Unattributed worker time includes validation,
-packing and policy callbacks. No owner, segment, URI, or exception labels exist.
+packing and policy callbacks. Four contiguous phases split each GPU chain group:
+`chain_vad_phase` (decode wait, VAD, windows), `chain_asr_phase` (left context,
+admission, ASR, word clocks), `chain_assemble_phase` (word assembly, padded retry,
+silence disposition, single-speaker triage) and `chain_diarize_phase` (diarization
+and persist hand-off). A phase minus its leaves is host work that still holds the
+GPU lock. `prefetch_wait` is the chain's wait on an IO-pool decode, separate from
+the `fetch_decode` time measured on the IO thread. No owner, segment, URI, or exception labels exist.
 Divide a stage's rate of `_sum` by the worker-scoped leased-event rate for an
 amortized seconds-per-leased-job view; use its `_count` for per-call means.
 
