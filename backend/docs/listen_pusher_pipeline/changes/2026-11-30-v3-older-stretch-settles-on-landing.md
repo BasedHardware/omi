@@ -19,7 +19,9 @@ speech landed. Settling on landing, which exists so that "an offline batch whose
 the moment it arrives", therefore protected only the newest stretch. Device sync uploads an older talk file by file,
 often after newer speech has landed: each file's stretch finished on arrival, and the next file of the same talk,
 landing a minute later, could not move the published boundary (`planner.preserve_finished_windows`) and became a card
-of its own.
+of its own. Late-speech absorption (`CONVERSATIONS_V3_ABSORB_LATE_SPEECH`, #26769) joins an earlier file to a later
+published card, backward only; a later file after a published card still became its own card, and the reverse order
+cost a published partial card and a notes rewrite.
 
 Production, 24 h to 2026-11-30 04:22 UTC, metadata only: 110 adjacent v3 card pairs with no gap, disjoint
 recordings, no manual cut and 50+ words each side. 53 involve a recording that arrived through device sync; in 21 of
