@@ -97,10 +97,10 @@ class Manifest:
             raise InvalidMultipartTranscript('invalid multipart transcript size index')
         return cls(cid, tuple(parts), _blob(value.get('tail')), tuple(sizes))
 
-    def paging_revision(self, *, enhanced, compressed):
+    def paging_revision(self, *, enhanced, compressed, correction_digest):
         # The tail type affects decoding independently of its bytes.
         identity = [
-            'omi-mcp-multipart-paging-v1',
+            'omi-mcp-multipart-paging-v2',
             FORMAT,
             self.conversation_id,
             self.parts,
@@ -109,6 +109,7 @@ class Manifest:
             self.decoded_sizes,
             enhanced,
             compressed,
+            correction_digest,
         ]
         return sha256(json.dumps(identity, separators=(',', ':')).encode()).hexdigest()
 

@@ -669,14 +669,20 @@ def test_background_load_defers_unmatched_multipart_parts(store, monkeypatch):
 
 
 def test_multipart_detail_cursor_tracks_transcript_and_skips_stale_children(store, measure_operations, monkeypatch):
-    from database import conversations, transcript_multipart, transcript_pointer
+    from fastapi import HTTPException
+
+    from database import conversations, review_store, transcript_multipart, transcript_pointer
+    from routers import mcp as rest
     from utils.mcp_server.detail_cursors import encode_detail_cursor
     from utils.mcp_server.errors import ToolExecutionError
     from utils.mcp_server.handlers import conversations as detail
+    from utils.mcp_server.handlers import transcripts as search
 
     client, synthetic, _ = store
     uid = synthetic.id
-    card = client.collection('users').document(uid).collection('conversations').document('multipart-pages')
+    owner = client.collection('users').document(uid)
+    card = owner.collection('conversations').document('multipart-pages')
+    legacy_overlay = owner.collection('transcript_corrections').document(card.id)
     children = card.collection(transcript_multipart.COLLECTION)
     monkeypatch.setattr(conversations, 'get_firestore_client', lambda: client)
     monkeypatch.setattr(transcript_multipart, 'get_data_plane_firestore_client', lambda: client)
@@ -757,14 +763,64 @@ def test_multipart_detail_cursor_tracks_transcript_and_skips_stale_children(stor
         cursor = read(2)['next_cursor']
         assert cursor
 
+        correction = {
+            'segment_id': tail['id'],
+            'segment_index': 1,
+            'start': tail['start'],
+            'before': 'Corrected tail',
+            'after': 'Overlay edit',
+            'kind': 'transcript',
+            'undone': False,
+        }
+        active_overlay = review_store.encode_doc(uid, {'source': [correction]})
+        undone_overlay = review_store.encode_doc(uid, {'source': [{**correction, 'undone': True}]})
+        card.update({'has_transcript_corrections': True, 'transcript_correction_overlay': active_overlay})
+        read(1, cursor, restart)
+        cursor = read(2)['next_cursor']
+        assert read(2, cursor)['conversation']['transcript_segments'][0]['text'] == 'Overlay edit'
+        card.update({'transcript_correction_overlay': undone_overlay})
+        read(1, cursor, restart)
+
+        legacy_overlay.set(active_overlay)
+        card.update({'transcript_correction_overlay': firestore.DELETE_FIELD})
+        cursor = read(3)['next_cursor']
+        assert read(3, cursor)['conversation']['transcript_segments'][0]['text'] == 'Overlay edit'
+        legacy_overlay.set(undone_overlay)
+        read(2, cursor, restart)
+        cursor = read(3)['next_cursor']
+        assert read(3, cursor)['conversation']['transcript_segments'][0]['text'] == 'Corrected tail'
+        assert card.get().get('transcript_segments') == manifest
+
+        card.update({'has_transcript_corrections': firestore.DELETE_FIELD})
+        cursor = read(2)['next_cursor']
         card.update({'is_locked': True})
         read(1, cursor, 'paid plan is required')
         card.update({'is_locked': False})
         children.document(key).delete()
-        read(2, error='Transcript revision is temporarily unavailable')
+        unavailable = 'Transcript revision is temporarily unavailable'
+        read(2, error=unavailable)
+        read(2, cursor, unavailable)
+
+        def unavailable_rest_detail():
+            transcript_pointer.clear_memo()
+            with pytest.raises(HTTPException, match=unavailable) as error:
+                rest.get_conversation_by_id(card.id, uid=uid)
+            assert error.value.status_code == 503
+            assert 'Retry-After' in (error.value.headers or {})
+            return Operations(2, 0)
+
+        def unavailable_search():
+            transcript_pointer.clear_memo()
+            with pytest.raises(ToolExecutionError, match=unavailable) as error:
+                search.search_transcripts(uid, {'conversation_id': card.id, 'query': 'tail', 'timezone': 'UTC'})
+            assert error.value.code == -32603
+            return Operations(2, 0)
+
+        measure_operations(unavailable_rest_detail)
+        measure_operations(unavailable_search)
 
         card.update({'transcript_segments': {**manifest, 'parts': ['invalid']}})
-        read(1, error='Transcript revision is temporarily unavailable')
+        read(1, error=unavailable)
         card.update({'transcript_segments': encode_fixture(uid, [first, tail])['transcript_segments']})
         read(1, cursor, restart)
         assert read(1)['next_cursor']
@@ -773,6 +829,7 @@ def test_multipart_detail_cursor_tracks_transcript_and_skips_stale_children(stor
         read(1, cursor, 'Conversation not found')
     finally:
         transcript_pointer.clear_memo()
+        legacy_overlay.delete()
         client.recursive_delete(card)
 
 

@@ -819,6 +819,10 @@ def get_conversation_by_id(
     if conversation.get('is_locked', False):
         raise HTTPException(status_code=402, detail="A paid plan is required to access this conversation.")
 
+    try:
+        mcp_conversation_handlers.require_available_transcript(conversation)
+    except ToolExecutionError as error:
+        raise _http_error_from_tool_error(error) from error
     populate_speaker_names(uid, [conversation])
 
     # The shared bounded reader keeps released clients' full-transcript reads

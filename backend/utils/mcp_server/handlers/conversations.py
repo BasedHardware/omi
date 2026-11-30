@@ -252,6 +252,11 @@ def fetch_conversation_for_detail(
     return transcribing_hold.project(conversations[0]) if conversations else None
 
 
+def require_available_transcript(conversation: Dict[str, Any]) -> None:
+    if conversation.get('_mcp_transcript_unavailable'):
+        raise ToolExecutionError('Transcript revision is temporarily unavailable.', code=-32603, http_status=503)
+
+
 def get_conversations(
     uid: str,
     arguments: Dict[str, Any],
@@ -445,6 +450,8 @@ def get_conversation_by_id(
     if conversation.get('is_locked', False):
         raise ToolExecutionError("A paid plan is required to access this conversation.", code=-32002)
 
+    if view == 'outline' or not filters['summary_only']:
+        require_available_transcript(conversation)
     if has_cursor and revision != conversation.get('_mcp_multipart_revision'):
         raise ToolExecutionError('Transcript changed. Discard previous pages and restart without cursor.', code=-32602)
 
@@ -546,9 +553,9 @@ def _conversation_detail_page(
     card: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     summary_only = filters['summary_only']
+    if not summary_only:
+        require_available_transcript(conversation)
     revision = conversation.get('_mcp_multipart_revision')
-    if not summary_only and '_mcp_multipart_revision' in conversation and not revision:
-        raise ToolExecutionError('Transcript revision is temporarily unavailable.', code=-32603)
     page = transcript_page(
         conversation.get('transcript_segments'),
         max_segments=page_segments or filters['max_segments'],
