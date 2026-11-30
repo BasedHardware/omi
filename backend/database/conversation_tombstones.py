@@ -2,8 +2,9 @@
 
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterator, List, Optional, Tuple
+from uuid import uuid4
 
 from google.api_core.exceptions import AlreadyExists, NotFound
 
@@ -149,6 +150,8 @@ def accept_deletion(
             return
         owed_fields = accept_fields(uid, conversation_id, audio_source_ids=sources)
         if owed.exists:
+            # The acceptance owes a full cascade. An earlier response-time audio purge cannot settle it.
+            owed_fields['audio_purge_revision'] = None
             transaction.update(obligation_ref, owed_fields)  # generation/attempts/lease survive a re-accept
         else:
             transaction.set(obligation_ref, owed_fields)
@@ -185,9 +188,67 @@ def defer_audio_erasure(uid: str, conversation_id: str, *, source_ids: List[str]
         prior_sources = [str(source) for source in owed.get('audio_source_ids') or []]
         sources = list(dict.fromkeys(prior_sources + source_ids))
         transaction.update(tombstone_ref, {'legal_hold_deferred': True, 'erasure_armed': True})
-        transaction.set(obligation_ref, accept_fields(uid, conversation_id, audio_source_ids=sources), merge=True)
+        fields = accept_fields(uid, conversation_id, audio_source_ids=sources)
+        fields['audio_purge_revision'] = None
+        transaction.set(obligation_ref, fields, merge=True)
 
     _in_transaction(client, body)
+
+
+def owe_audio_purge(uid: str, conversation_id: str, *, source_ids: List[str], due_in_seconds: int) -> str | None:
+    """Owe a delete's audio purge before the delete is acknowledged.
+
+    A lost worker or a failed purge leaves it to the erasure runner. Only an audio
+    obligation gets a revision that the response-time purge is allowed to settle.
+    """
+    from database._client import get_firestore_client
+    from database.conversation_batch_purge_jobs import accept_fields, erasure_job_ref
+
+    client = get_firestore_client()
+    obligation_ref = erasure_job_ref(client, uid, conversation_id)
+    revision = uuid4().hex
+
+    def body(transaction):
+        owed = obligation_ref.get(transaction=transaction).to_dict() or {}
+        prior_sources = [str(source) for source in owed.get('audio_source_ids') or []]
+        fields = accept_fields(uid, conversation_id, audio_source_ids=list(dict.fromkeys(prior_sources + source_ids)))
+        can_settle = not owed or owed.get('audio_purge_revision') is not None
+        if can_settle:
+            fields['audio_purge_revision'] = revision
+        if owed.get('due_at') is None:
+            fields['due_at'] += timedelta(seconds=due_in_seconds)
+        else:
+            del fields['due_at']  # an earlier arm keeps its schedule
+        transaction.set(obligation_ref, fields, merge=True)
+        return revision if can_settle else None
+
+    return _in_transaction(client, body)
+
+
+def settle_audio_purge(uid: str, conversation_id: str, *, revision: str, source_ids: List[str]) -> bool:
+    """Retire the arm ``owe_audio_purge`` wrote once its purge succeeded; a later, wider or running arm stays owed."""
+    from database._client import get_firestore_client
+    from database.conversation_batch_purge_jobs import erasure_job_ref
+
+    client = get_firestore_client()
+    obligation_ref = erasure_job_ref(client, uid, conversation_id)
+
+    def body(transaction):
+        snapshot = obligation_ref.get(transaction=transaction)
+        if not snapshot.exists:
+            return False
+        owed = snapshot.to_dict() or {}
+        lease_until = owed.get('lease_until')
+        if owed.get('audio_purge_revision') != revision or (
+            lease_until is not None and lease_until > datetime.now(timezone.utc)
+        ):
+            return False
+        if not {str(source) for source in owed.get('audio_source_ids') or []} <= set(source_ids):
+            return False
+        transaction.delete(obligation_ref)
+        return True
+
+    return _in_transaction(client, body)
 
 
 def _in_transaction(client: Any, body: Any) -> Any:
