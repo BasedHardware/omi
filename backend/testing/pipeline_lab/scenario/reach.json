@@ -1,8 +1,8 @@
 {
  "schema": 1,
  "measured_at": "2026-11-30",
- "ref": "e32b86fc36be2e443f51a4f9261684256ff9a82d",
- "dirty": false,
+ "ref": "940424e363fe9079b56412d1b314ba1da36c5e78",
+ "dirty": true,
  "how": "scenario run --trace-calls, then scenario reach (scenario/reach.py)",
  "common": [
   "backend/config/app_channel.py",
