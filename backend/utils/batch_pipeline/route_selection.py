@@ -234,12 +234,16 @@ def select_route(
     uid: str,
     batch_percent: float,
     vendor_eligible: bool,
+    gpu_saturated: Any = None,
 ) -> RouteDecision:
     """The admission route for one upload. Never raises past today's routing.
 
     ``vendor_eligible`` is false while the owner's legacy sync is on: the provider route only
     exists once legacy is draining or dark (intake), so those owners keep today's routing.
+    ``gpu_saturated`` is retired (SCA-5986: overflow is the pump's, never admission's); it is
+    accepted and ignored so pinned older intake callers (sync parity tests) still route.
     """
+    del gpu_saturated
     try:
         if not vendor_routing_enabled():
             decision = _builtin(language, byok, VendorRouteReason.KILL_SWITCH)
