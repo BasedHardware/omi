@@ -1,12 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 
-import 'package:provider/provider.dart';
-
-import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
-import 'package:omi/providers/conversations_v3_provider.dart';
+import 'package:omi/pages/conversations/home/home_model.dart' show homeTileState;
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/conversations/early_title.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -23,11 +21,10 @@ class ConversationStateTile extends StatefulWidget {
 
   final ServerConversation conversation;
 
-  /// The tile's side: 36pt, or 44pt in the experimental design.
-  static double extentOf(BuildContext context) => ExperimentalDesign.of(context) ? 44 : 36;
+  static const double extent = 36;
 
-  /// The tile's fill and corners. In the experimental design a hairline in the border colour
-  /// outlines it, so the tile keeps its edge on the bare page and under a pressed row.
+  static double extentOf(BuildContext context) => ExperimentalDesign.of(context) ? 44 : extent;
+
   static BoxDecoration decorationOf(BuildContext context) => BoxDecoration(
         color: OmiColors.surface2,
         borderRadius: OmiRadius.mdAll,
@@ -51,8 +48,7 @@ class _ConversationStateTileState extends State<ConversationStateTile> {
   Widget build(BuildContext context) {
     final conversation = widget.conversation;
     final l10n = context.l10n;
-    final v3On = context.select<ConversationsV3Provider?, bool>((p) => p?.v3 ?? false);
-    final state = v3On ? conversation.v3?.tileState : null;
+    final state = homeTileState(conversation);
     final previous = _shown;
     _shown = state;
     if (state == ConversationTileState.done &&
@@ -78,10 +74,22 @@ class _ConversationStateTileState extends State<ConversationStateTile> {
         ),
       ConversationTileState.failed => (
           Icon(Icons.error_outline_rounded,
-              key: const Key('conversation_tile_failed'), size: 20, color: OmiColors.warning),
+              key: const Key('conversation_tile_failed'), size: 20, color: OmiColors.danger),
           l10n.conversationSummaryFailed,
         ),
-      _ => (_emoji(context, conversation.structured.getEmoji()), null),
+      _ => (
+          Text(
+            conversation.structured.getEmoji(),
+            key: const Key('conversation_tile_emoji'),
+            style: OmiType.title3.copyWith(
+              fontSize: ExperimentalDesign.of(context) ? 24 : null,
+              fontWeight: FontWeight.w500,
+              height: ExperimentalDesign.of(context) ? 1 : null,
+              leadingDistribution: ExperimentalDesign.of(context) ? TextLeadingDistribution.even : null,
+            ),
+          ),
+          null,
+        ),
     };
     final tile = Container(
       width: ConversationStateTile.extentOf(context),
@@ -96,29 +104,6 @@ class _ConversationStateTileState extends State<ConversationStateTile> {
     );
     return label == null ? tile : Semantics(label: label, child: tile);
   }
-}
-
-Widget _emoji(BuildContext context, String emoji) {
-  const key = Key('conversation_tile_emoji');
-  if (!ExperimentalDesign.of(context)) {
-    return Text(emoji, key: key, style: OmiType.title3.copyWith(fontWeight: FontWeight.w500));
-  }
-  // The system emoji font draws its glyph at the left of an advance wider than the glyph:
-  // measured on an iPhone at this size, the picture sits 1pt left of the tile's centre.
-  // The offset puts the picture, not its text box, in the centre.
-  return Transform.translate(
-    offset: const Offset(1, 0),
-    child: Text(
-      emoji,
-      key: key,
-      textAlign: TextAlign.center,
-      style: OmiType.title3.copyWith(
-          fontSize: 24, // omi-ux-allow: font-size-literal -- an emoji glyph sized to its tile, not text
-          fontWeight: FontWeight.w400,
-          height: 1,
-          leadingDistribution: TextLeadingDistribution.even),
-    ),
-  );
 }
 
 /// The pen that marks a summary being written, on the Home tile and on the conversation page. It

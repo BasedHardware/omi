@@ -15,11 +15,7 @@ from models.memories import MemoryCategory
 from utils.memory.product_authorization import ProductAuthorizationContext
 from utils.mcp_server.constants import (
     MCP_CONVERSATION_BATCH_MAX_IDS,
-    MCP_CONVERSATION_FETCH_DEFAULT_MAX_CHARS,
-    MCP_CONVERSATION_FETCH_DEFAULT_MAX_SEGMENTS,
     conversation_fetch_default_max_segments,
-    MCP_CONVERSATION_FETCH_MAX_CHARS,
-    MCP_CONVERSATION_FETCH_MAX_SEGMENTS,
     MCP_CONVERSATION_LIST_MAX_LIMIT,
     MCP_MEMORY_BATCH_MAX_ITEMS,
     MCP_MEMORY_LIST_DEFAULT_LIMIT,
@@ -132,6 +128,8 @@ _DETAIL_CARD_FIELDS: Dict[str, Any] = {
     'transcript': detail_views.LINES_OUTPUT,
     'transcript_range': detail_views.RANGE_OUTPUT,
 }
+
+_LIST_CARD_FIELDS: Dict[str, Any] = {**_DETAIL_CARD_FIELDS, **detail_views.LIST_TRANSCRIPT_OUTPUT}
 
 _ACTION_ITEM_TIMESTAMPS: Dict[str, Any] = {
     "created_at": _DATETIME_OR_NULL,
@@ -548,8 +546,15 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         title="Get conversations",
         description=(
             "First choice for recency questions such as today, yesterday, or last week: pass start_date and "
-            "end_date. Returns small conversation cards only. Deep-read only a few relevant ids with "
-            "get_conversation_by_id."
+            "end_date. Returns conversation cards, newest first. A card's title and overview are summaries Omi "
+            "wrote, not what was said. To answer a question, deep-read a few relevant ids with "
+            "get_conversations_by_ids. To copy or sync the user's conversations verbatim (into notes, a repo, "
+            "another system), pass include_transcript=true (format=lines is about a third of the size): each card "
+            "then carries its transcript; page with next_cursor until has_more is false, continue a card whose "
+            "transcript_truncated is true with get_conversation_by_id(cursor=transcript_next_cursor), and remove "
+            "deletions listed by get_deleted_conversations. Conversations are listed only once complete, ordered by "
+            "created_at, so a long or late-synced one can appear behind cards you hold: each pass, re-read a few days "
+            "back from your newest card and dedupe by id. Pages with transcripts may hold fewer cards than limit."
         ),
         annotations=_read_annotations("Get conversations"),
         input_schema={
@@ -586,12 +591,22 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
                     "maximum": 100000,
                 },
                 "cursor": _CURSOR_INPUT,
+                "include_transcript": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Attach each card's verbatim transcript (bounded by max_segments/max_chars)",
+                },
+                "format": detail_views.FORMAT_INPUT,
+                **detail_views.transcript_bounds_input(
+                    "With include_transcript: maximum transcript segments per card",
+                    "With include_transcript: maximum transcript text characters per card",
+                ),
             },
         },
         output_schema=_output_schema(
             _object_schema(
                 ["conversations"],
-                conversations=_object_array_with(**_CONVERSATION_CARD_FIELDS),
+                conversations=_object_array_with(**_LIST_CARD_FIELDS),
                 has_more={"type": "boolean"},
                 effective_limit={"type": "integer"},
                 next_cursor=_NEXT_CURSOR_OUTPUT,
@@ -659,20 +674,9 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
                     "type": "string",
                     "description": "Opaque next_cursor from this conversation detail or its batch item; keep all options unchanged.",
                 },
-                "max_segments": {
-                    "type": "integer",
-                    "description": "Maximum transcript segments to return",
-                    "default": MCP_CONVERSATION_FETCH_DEFAULT_MAX_SEGMENTS,
-                    "minimum": 1,
-                    "maximum": MCP_CONVERSATION_FETCH_MAX_SEGMENTS,
-                },
-                "max_chars": {
-                    "type": "integer",
-                    "description": "Maximum total transcript text characters to return",
-                    "default": MCP_CONVERSATION_FETCH_DEFAULT_MAX_CHARS,
-                    "minimum": 1,
-                    "maximum": MCP_CONVERSATION_FETCH_MAX_CHARS,
-                },
+                **detail_views.transcript_bounds_input(
+                    "Maximum transcript segments to return", "Maximum total transcript text characters to return"
+                ),
             },
             "required": ["conversation_id"],
         },
@@ -728,20 +732,10 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
                     "maxItems": MCP_CONVERSATION_BATCH_MAX_IDS,
                     "items": {"type": "string", "minLength": 1},
                 },
-                "max_segments": {
-                    "type": "integer",
-                    "description": "Maximum transcript segments to return per conversation",
-                    "default": MCP_CONVERSATION_FETCH_DEFAULT_MAX_SEGMENTS,
-                    "minimum": 1,
-                    "maximum": MCP_CONVERSATION_FETCH_MAX_SEGMENTS,
-                },
-                "max_chars": {
-                    "type": "integer",
-                    "description": "Maximum total transcript text characters to return per conversation",
-                    "default": MCP_CONVERSATION_FETCH_DEFAULT_MAX_CHARS,
-                    "minimum": 1,
-                    "maximum": MCP_CONVERSATION_FETCH_MAX_CHARS,
-                },
+                **detail_views.transcript_bounds_input(
+                    "Maximum transcript segments to return per conversation",
+                    "Maximum total transcript text characters to return per conversation",
+                ),
             },
             "required": ["conversation_ids"],
         },
@@ -824,7 +818,8 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         description=(
             "Search for a topic inside the user's conversations, preferably with start_date and end_date. "
             "Searches summaries by meaning and titles/overviews by keyword; match_basis says which matched, and "
-            "only match_snippets quote the transcript. Returns small cards; deep-read a few ids with "
+            "only match_snippets quote the transcript. Returns small cards whose title and overview are Omi-written "
+            "summaries, not transcript; deep-read a few ids with "
             "get_conversation_by_id, from a snippet's segment_index as offset. For a detail said in passing, use "
             "search_transcripts. Empty results do not establish absence: use date-window listing for unindexed content."
         ),

@@ -167,11 +167,11 @@ recording's language and writes the result with `update_conversation_segments`. 
 recording pending and wakes reconcile, and the stored manual end cuts the window, so notes start
 without waiting for the batch merge and delivery. The batch record projection later replaces the
 provisional segments; once `record_projection_revision` is set the fast write is refused. Recordings
-of more than nine chunks (about 44 minutes) or eight units, partial records, custom STT, locked rows and
+of more than 36 chunks (about 2 h 58 min) or eight units, partial records, custom STT, locked rows and
 private rows are skipped. `CONVERSATIONS_V3_FAST_FINISH_CHUNKED` (default `on`) splits each unit into
 chunks of at most five minutes, cut at retained-audio silences where possible and otherwise at even
-offsets with a 3 s overlap, and sends them to the provider concurrently on the six-worker
-`fast_finish_chunk` pool: four in flight, three for a recording over 20 minutes. Only audio over 20
+offsets with a 3 s overlap, and sends them to the provider concurrently on the sixteen-worker
+`fast_finish_chunk` pool: four in flight, twelve for a recording over 20 minutes. Only audio over 20
 minutes makes a pass long, never its chunk count; a long pass takes its own pass slot, so it never holds
 a short Finish's slot, and a short Finish waits up to 10 s for a slot instead of answering `busy`. Length,
 canary and cap refusals are counted before any slot is taken. Each chunk asks the batch privacy fence
@@ -224,8 +224,16 @@ the `v3-recording-rotation` rollout cohort (`scripts/rollout_cohort.py --add`, n
 rotates every v3 owner. Changing the env rolls backend-listen. The successor opens
 first and the archive retargets late frames to it, so the sealed recording's custody
 is final before it seals. A rotation-sealed recording carries
-`v3_rotation_cap_seconds`; only then does a later recording still capturing (under
-the cap) or sealed and untranscribed (up to 15 minutes) hold its stretch open. The
+`v3_rotation_cap_seconds`; then a later recording still capturing (under
+the cap) or sealed and untranscribed (up to 15 minutes) holds its stretch open.
+Under `CONVERSATIONS_V3_CAPTURE_CONTINUITY`, a recording whose server seal came
+within 90 s of its last line (a reconnect cut the speech; quiet seals come later)
+holds the last stretch holding it, whichever device spoke last, for the next batch
+recording from the same device opened within 90 s of that line. The hold lasts up to
+15 minutes while that recording captures, then, if it closed in that window, up to
+15 minutes after its first close (5 after the Finish request on it). It ends once it is
+proven silent or batch projection stamps its latest seal landed
+(`record_units_landed_seal_at`, written with the sibling completion). The
 two-hour cap still bounds each resulting window. Missing transcript is not
 proof of acoustic silence; qualify transcript completeness separately.
 
@@ -255,10 +263,26 @@ outline and the loaded source claims cover the complete merge.
 before its estimated encoded `transcript_segments` (enhanced encryption included) passes
 900 KiB, below Firestore's 1,048,487-byte per-field limit. Splits use the duration cap's
 continuation path; only unpublished windows split, and locked rows keep their boundaries.
+The estimate over-counts ordinary speech several times, so its budget is 2 x 900 KiB, and a part also ends
+before its speaker evidence, counted exactly as the speaker storage's timing fallback writes it, passes 95% of
+that fallback's hard caps (or a segment id it already holds), logged as `event=v3_transcript_evidence_cap_split`. Every row is sized with the commit codec before it is
+written; a stretch with a row over 768 KiB field or 900 KiB document is planned with main's 900 KiB budget
+(`event=v3_transcript_size_check`), never shrinking a published row unless that row would then pass Firestore's hard
+limits: an open card then loses its stored extent and outline protection and is cut by main's 900 KiB budget and its topics,
+as main would (`outcome=recut`). A locked row appends late speech as
+on main unless the grown row would pass Firestore's hard limits or lose speaker evidence; then it keeps the new turns
+inside its own claimed audio and only the rest goes to continuation rows (`event=v3_locked_late_append`), shown on Home
+as their owner is, whatever their classification (`v3_home_owner`); when only evidence overflows, speech Home would
+hide as its own row stays on the visible row, each turn with its own placement where the storage's capacity rules
+keep it at no cost to the row's (one real-codec check of the committed bytes; bytes past a hard limit send those
+turns to visible continuations instead, never a park). A continuation never takes its owner's End; its owner is read
+by id on narrow loads, and the link clears once the owner is deleted. If even that
+passes a hard limit the row grows as on main and the commit parks.
 Count `event=v3_transcript_size_cap_split` log lines to see splits. A commit Firestore still
 rejects for size (whole document or one property) parks the owner as `document_too_large`
 instead of retrying. To roll back, set `CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP=off` on builder
-and backfill runners.
+and backfill runners: planning, late appends and the writer are then main's, with only the commit's staged hard-limit
+guard.
 
 The cap budgets `transcript_segments` only. A finished row that predates it, a source recording
 already at 1 MiB, or recording aliases can still fill a document. `CONVERSATIONS_V3_SIZE_QUARANTINE`

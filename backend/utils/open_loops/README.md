@@ -22,7 +22,7 @@ served yet; Review surfacing and the mobile UI arrive in PR 3.
 - `card.py` — `build_card` (deterministic template, no model) and
   `build_review_card` (same interface, optional single polish call behind
   `OPEN_LOOPS_CARD_POLISH_ENABLED`, default off, feature key `open_loop_card`
-  on gpt-5-nano with usage tracking). A card must be self-contained: names who
+  on gpt-6-luna with usage tracking). A card must be self-contained: names who
   and what in recognizable words, says which conversation and weekday it came
   from, and why now ("due Monday", "no follow-up since Tue"); question +
   context stay within ~180 characters, with no internal jargon and no

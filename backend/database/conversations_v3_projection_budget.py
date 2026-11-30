@@ -3,6 +3,7 @@
 import json
 import logging
 
+from database import transcript_multipart
 from utils.conversations.v3 import Conflict
 
 logger = logging.getLogger(__name__)
@@ -53,22 +54,27 @@ def partition_rows(
     if removals and fixed_writes + bool(rows) > max_writes:
         raise Conflict('backfill_partition_budget')
     max_rows = max(1, max_writes - fixed_writes)
-    batches, current, size, pointers = [], [], 0, 0
+    batches, current, size, pointers, writes = [], [], 0, 0, 0
     for raw, encoded in zip(rows, prepared):
+        candidate = encoded.get(transcript_multipart.STAGED_FIELD)
+        extra = 0 if candidate is None else len(candidate['writes'])
         amount = encoded_bytes(encoded)
+        if candidate is not None and (fixed + amount > max_bytes or 1 + extra > max_rows):
+            raise Conflict('v3_multipart_budget')
         # Privacy filtering resolves each prepared pointer before the first write.
         pointer = isinstance(encoded.get('transcript_segments'), dict)
         if current and (
             size + amount > row_bytes
             or fixed + size + amount > max_bytes
-            or len(current) >= max_rows
+            or writes + 1 + extra > max_rows
             or (pointer and pointers >= max_pointers)
         ):
             batches.append(current)
-            current, size, pointers = [], 0, 0
+            current, size, pointers, writes = [], 0, 0, 0
         current.append((raw, encoded))
         size += amount
         pointers += pointer
+        writes += 1 + extra
     if current or not batches:
         batches.append(current)
     if settle and (len(batches) != 1 or fixed_writes + len(rows) > max_writes or fixed + size > max_bytes):

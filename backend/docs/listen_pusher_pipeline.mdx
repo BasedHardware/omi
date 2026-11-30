@@ -41,8 +41,12 @@ Server-authored `upload_arrived_at` and `upload_entitlement` survive original
 intakes and merged completion. Entitlement labels are only paid/trial/free/unknown.
 `omi_batch_pipeline_created_units_total` counts first non-shadow unit admission;
 `omi_batch_pipeline_upload_to_transcript_seconds` measures each accepted original
-request through first durable transcript publication, not time on the phone,
-pre-accept retries, client receipt or notes. Its bounded `hold_state` label is
+through first durable transcript publication. Select `timing_origin=""` for
+request-arrival counts and latency. With a valid `X-Omi-Upload-Wal-Seal-Age-Ms`
+and explicit hold state, iOS uploads also contribute to `timing_origin="wal_seal"`.
+This includes device time from the oldest WAL's seal to send plus server time
+from HTTP arrival through commit. The `app_platform` label is `ios` or `unknown`.
+Its bounded `hold_state` label is
 `none|bg300|fg_preview300|fg60|unknown`, with absent or unrecognized headers
 reported as `unknown`. It covers ordinary and server-coalesced uploads.
 `omi_batch_pipeline_inter_upload_gap_seconds` records
@@ -98,7 +102,18 @@ capture origin `external_data.recording_origin_id`, a new `recording_session_id`
 name one), the stream gap between them, up to 10 minutes, is missing audio, not silence, for v3 grouping.
 A manual-end cut waits, at most 5 minutes after the cut, while its own recording or a preceding batch
 recording sealed by the Finish that joins the finished speech has no transcript yet. A held cut stays a
-boundary: its window stays open and unlocked, and later speech waits. Set it to `off` on the v3 builder
+boundary: its window stays open and unlocked, and later speech waits. A recording whose server seal
+(`record_sealed_at`, else `home_transcription_pending_at`) came within 90 s of its last line cut live speech,
+such as a reconnect; a quiet seal comes at least 120 s after the last speech. The last stretch holding such a
+recording stays open while the next batch recording from the same `client_device_id`, opened within 90 s of
+that line, is still capturing (at most 15 minutes after it opened) or closed inside that window and not yet
+fully transcribed (at most 15 minutes after its first close, 5 after the Finish request `v3_finish_requested.at`).
+Fully transcribed means proven silent, or `record_units_landed_seal_at` equal to the latest `record_sealed_at`: batch
+projection writes that seal with the sibling completion, once every unit landed. A seal completed before that proof
+existed can still show its ledger `transcribed` transition. A Finish on that recording fences later captures off,
+even once it is discarded. A rotation seal (`v3_rotation_cap_seconds`) is never such a cut: rotation keeps its own
+wait under either setting, and a processing successor holds until 15 minutes after `finished_at`.
+Set it to `off` on the v3 builder
 to restore the previous cut and silence rules; rows already written keep their boundaries.
 
 `CONVERSATIONS_V3_FINISH_NO_POINTER` defaults to `on`. When the existing in-progress
@@ -133,17 +148,33 @@ speech (`auto`, so the silence that closed it is included). Rewrites and backfil
 It leaves backend-sync with the other builder metrics; `finish_to_visible` above covers only a Finish that
 named a live window, this one covers every way a conversation ends.
 
+`omi_batch_pipeline_capture_to_text_seconds{rollout=all|some|none}` observes each batch unit part whose
+transcript was just committed into a conversation, measured from the end of its captured audio, so it spans
+the phone's upload, admission, transcription and the write. Silence, replays, holds and quarantines are not
+observed. `rollout` is how many of the recording-reliability rollouts
+(`config/reliability_experiments.py`) the owner is admitted to; the flag store buckets each rule separately,
+so a partial percentage reads mostly `some`, and an allow-list stage or a full rollout reads `all` against `none`.
+
+`omi_batch_pipeline_admitted_to_text_seconds{arrival=on_time|late|backlog, rollout}` is the server's share of
+that wait for the same units: admission of the upload (`enqueued_at` on the job row) to the commit. `arrival` is
+the age of the audio at admission: `on_time` within the 10-minute fresh bar, `late` up to 6 hours, `backlog`
+older. Read `late` and `backlog` to see how fast audio that a phone or pendant held and then sent together
+becomes text; capture-to-text cannot show it, because for such audio it is almost all time on the device.
+
 `CONVERSATIONS_V3_FAST_FINISH` defaults to `cohort` (the `v3-fast-finish` rollout cohort, empty
 until a member is added). For a member, or for every v3 owner with `on`, a manually
 finished v3 recording of up to 20 minutes is transcribed once through the prerecorded provider
 when record admission stages its sealed audio, and written as a provisional transcript that the
 batch record projection later replaces. `CONVERSATIONS_V3_FAST_FINISH_CHUNKED` (default `on`, an
 ops kill switch) splits every unit into chunks of at most five minutes, sends them concurrently inside
-a 45 s end-to-end deadline and stitches them in order, for recordings of up to nine chunks (about 44
-minutes). Recordings over 20 minutes take that path only for `CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT`
+a 45 s end-to-end deadline and stitches them in order, for recordings of up to 36 chunks (about 2 h
+58 min). Recordings over 20 minutes take that path only for `CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT`
 (default 25) of owners and up to `CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS` (default 7200) of
 their audio per UTC day across the fleet; each chunk retry reserves its own seconds before it sends and
 is skipped (`retry_cap`) when they do not fit. `off` restores one serial request per unit and the 20-minute bound.
+`CONVERSATIONS_V3_FAST_FINISH_SONIOX_PERCENT` (default 0, production 100 on `backend-integration`) sends
+those chunks to the Soniox file API first, which answers in about half the time; after a pass's first
+Soniox failure the rest of that pass uses the default provider.
 
 `CONVERSATIONS_V3_MAX_WINDOW_SECONDS` defaults to 10800. A transcript line
 starting at or after that elapsed time starts a separate v3 stretch. Set the
@@ -6837,19 +6868,17 @@ FLAC. v1/v2 offline intake archives original uploaded files before decode and
 acceptance (still behind `AUDIO_ARCHIVE_SYNC_ENABLED`). Raw metadata records
 unknown legacy provenance explicitly; storage consent never authorizes training.
 
-PCM remains available in dual-write. READ prefers complete, checksum-verified
-raw spans; STOP_PCM (default off, ramps on `AUDIO_ARCHIVE_STOP_PCM_PERCENT`,
-never the shared `AUDIO_ARCHIVE_PERCENT` that COALESCE pins at 100) skips a
-batch only when committed raw reconstructs every PCM range, verified by
-capture-PCM hash or byte-identical decode. Missing spans,
-checksum failures or identity mismatches keep today's
-path. Rollback STOP_PCM first; retain READ for raw-only history until verified
-PCM regeneration. Archive tail flushing runs after STT drain, outside its deadline.
+PCM remains available in dual-write: the pusher always writes the decoded PCM16
+chunk, even when committed raw covers it (the dark phase that skipped that write
+was retired on 2026-11-30, superseded by the durable audio outbox and lossless
+PCM compaction). READ prefers complete, checksum-verified raw spans; missing
+spans, checksum failures or identity mismatches keep the PCM path. Retain READ
+for raw-only history. Archive tail flushing runs after STT drain, outside its deadline.
 Regional cache routing never relocates canonical capture. Account and conversation
 deletion purge live and noncurrent generations across configured buckets.
 
 The [archive runbook](runbooks/sync-ingest-archive.md) owns flag phases, bucket
-provisioning, C023 estimates, playback/byte/deletion canaries and the STOP_PCM
+provisioning, C023 estimates, playback/byte/deletion canaries and the per-phase
 ≤5%/≥12h ramp.
 ### Recent LEGACY offline-sync admission
 
@@ -8586,7 +8615,7 @@ remain off; this source change does not activate the cap cohort.
 
 ## Operator minimal sync redrive
 
-Operator redrive payloads may carry `redrive_mode: 'minimal'` to re-transcribe preserved legacy sync audio at minimum cost: Parakeet-only pre-recorded STT with no Modulate recovery, attach-first assignment to a compatible row within 10 minutes through the normal lifecycle owner, and one gpt-5-nano title per newly created row instead of conversation processing. Details and the kill switch live in `backend/utils/sync/ARCHITECTURE.md`.
+Operator redrive payloads may carry `redrive_mode: 'minimal'` to re-transcribe preserved legacy sync audio at minimum cost: Parakeet-only pre-recorded STT with no Modulate recovery, attach-first assignment to a compatible row within 10 minutes through the normal lifecycle owner, and one gpt-6-luna title per newly created row instead of conversation processing. Details and the kill switch live in `backend/utils/sync/ARCHITECTURE.md`.
 
 Runtime STT-cap and ladder execution scope shares the 60-second, environment-fenced
 Firestore token cache; session admission does not wait for it. Existing live sessions
@@ -10227,7 +10256,7 @@ transcript/projection/composition outcome.
 
 ### Native record WAL custody handoff (phase 1)
 
-`RECORD_WAL_HANDOFF_ENABLED` defaults **off** (`config_switch`); unset, false/0/off/no (or an unknown value)
+`RECORD_WAL_HANDOFF_ENABLED` defaults **on** (`ops_kill`, SCA-5807); false/0/off/no
 refuses new handoffs through the existing strict coverage path. Admission is
 limited to consented `batch_live_v1` owners with matching source/device and a
 fresh privacy/deletion fence. It does not enable token leases or provider work.
@@ -10267,10 +10296,65 @@ completed privacy erasure releases phase-1 capacity. Both purge flows sweep all
 conversation-prefix generations and crash orphans in the configured private
 archive bucket before releasing metadata/quota. See the [dated rollout and
 capacity contract](listen_pusher_pipeline/changes/2026-11-15-record-wal-handoff.md).
-No metric label contains an identity. Phase 2 will map source frames, prove
-redundancy/missing intervals, reserve only missing work under the canonical
-owner, and settle status after projection. Custody acceptance alone proves no
+No metric label contains an identity. Custody acceptance alone proves no
 recovered speech.
+
+### Native record WAL custody handoff (phase 2: settlement)
+
+`RECORD_WAL_HANDOFF_SETTLE_ENABLED` defaults **on** in code (`ops_kill`); false/0/off/no
+holds every admitted original exactly as phase 1. Production pins both
+`RECORD_WAL_HANDOFF_ENABLED` and this switch to `false` until Release approves
+activation. Before handoff, the sync route
+decodes the upload and compares 10 ms RMS envelopes with the record's committed
+units (`utils/batch_pipeline/record_wal_settle.py`), on a closed record only.
+Each decoded unit gets one clock offset within 0.3 s; at that offset every
+100 ms upload window above -45 dBFS needs the record's median level over the
+same 100 ms to be above -45 dBFS or within 15 dB of the window. Quiet windows
+need no record audio.
+Outcomes: `covered`, `speech_outside_record`, `record_quiet_where_wal_speech`,
+`no_record_units`, `check_failed` (never memoized; uncovered outcomes are
+memoized under the coverage-wait key with an `envelope_v1:` prefix).
+
+- **Covered:** phase 1 commits every exact original first, then one transaction
+  re-checks owner authority, the privacy generation and data protection level,
+  marks each pending obligation `settled`, drops its outbox and pending-since
+  fields, releases its capacity reservation and stamps the bundle `settled_at`.
+  The route answers the empty covered **200**, and status for the `bp_wh_` handle
+  answers `completed`, reason `source_alignment_settled`. Originals stay
+  retained (no routine TTL; privacy erasure still deletes them and releases
+  nothing twice). A wrong covered answer can cost transcript, never audio.
+- **Uncovered, record closed:** held as phase 1 (202, `processing`).
+- **Record open, or closed with a unit not yet committed:** never settled
+  (`deferred_open_record`, `record_jobs_pending`). Without a prior handoff the
+  upload takes the existing strict path, unchanged: an exact byte match still
+  aliases, anything else gets the 503 that keeps phone custody. With one, the
+  route answers that 503 directly. Either way the phone's retry settles once
+  the record is closed and committed.
+- **Source positions present:** when the upload carries source positions
+  (`RECORD_WAL_SOURCE_POSITIONS_ENABLED`) and that proof is in settle mode or
+  found a conflicting span, the envelope check never runs and never settles
+  (`position_proof_required`). With a prior handoff the route answers the
+  pending 503. Without one the upload takes the existing strict path,
+  unchanged: only a byte-identical match against committed record audio can
+  alias and answer covered; anything else gets the 503 that keeps phone
+  custody. A failed position proof never reaches an envelope settlement.
+- **Partially covered bundle:** every file of the bundle must be covered; one
+  uncovered file keeps the whole bundle held and the phone copy unreleased.
+- A privacy or authority change between handoff and settlement leaves the
+  files held.
+
+Uncovered held originals are recovered by the phone, not the server: the 202
+`processing` receipt is non-terminal, so the phone keeps its WAL until the
+receipt settles, and until then nothing is released. Server-side transcription
+of uncovered spans (phase 2b) is not built; until it is, the switches stay off
+in production.
+
+`omi_record_wal_handoff_settlements_total{outcome}` counts settlement outcomes
+(plus `memo_uncovered`, `deferred_open_record`, `record_jobs_pending`, `position_proof_required` and `write_failed`), and
+`omi_record_wal_handoff_settled_speech_seconds_total` the speech the record
+already heard. Transcribing uncovered gaps of held originals is not built yet;
+they hold capacity until erased. See the
+[settlement change note](listen_pusher_pipeline/changes/2026-11-30-record-wal-handoff-settlement.md).
 
 ### Mobile server-batch reconnect grace
 

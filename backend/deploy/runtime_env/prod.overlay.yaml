@@ -161,8 +161,6 @@ overlay:
           value: based-hardware-batch-pipeline-staging
         AUDIO_ARCHIVE_PERCENT:
           value: '100'
-        AUDIO_ARCHIVE_STOP_PCM_PERCENT:
-          value: '0'
         AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
           value: '0'
         LIVE_CAPTURE_WINDOW_MERGE_UNION:
@@ -377,8 +375,6 @@ overlay:
         OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
         AUDIO_ARCHIVE_PERCENT:
           value: '100'
-        AUDIO_ARCHIVE_STOP_PCM_PERCENT:
-          value: '0'
         AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
           value: '0'
         LIVE_CAPTURE_WINDOW_MERGE_UNION:
@@ -493,6 +489,9 @@ overlay:
     config_map:
       entries:
         BATCH_FINAL_PASS_ENABLED: {source: literal, value: 'true'}
+        # 2026-11-30 (#26708): backend-listen schedules late-audio conversations and pusher schedules
+        # merge survivors with this value, so the 120 s notes wait needs it on the GKE hosts too.
+        SYNC_PROCESSING_QUIET_SECONDS: {source: literal, value: '120'}
         STT_SERVICE_MODELS:
           value: parakeet-window,modulate-velma-2,soniox
           source: literal
@@ -583,7 +582,7 @@ overlay:
       backend:
         forbidden_env:
         # Cloud Run preserves omitted env entries. Remove the retired rollout keys.
-        # SCA-4102: keep named Home owners dark until the serving and parity gates clear.
+        # SCA-4102: named Home owners stay unused; TestFlight admission is OMI_HOME_VISIBILITY_INDEX_STAGE.
         - OMI_HOME_VISIBILITY_INDEX_OWNERS
         - BATCH_HELD_POLL_SKIP_ENABLED
         - BATCH_PROJECTION_FINISH_BACKOFF_ENABLED
@@ -599,6 +598,8 @@ overlay:
         # removes live leftovers so the env never restates the default.
         - CONVERSATION_LLM_INPUT_DEDUPE_ENABLED
         - REPEAT_WORK_REVISION_ENABLED
+        # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
+        - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
           CONVERSATIONS_V3_LIVE_RECAP_COHORT:
             secret: CONVERSATIONS_V3_LIVE_RECAP_COHORT
@@ -653,6 +654,12 @@ overlay:
           HTTP_DEFAULT_TIMEOUT: {value: '600', category: rollout}
           HTTP_AUDIO_MERGE_RUN_TIMEOUT: {value: '600', category: rollout}
           HOME_FEED_ENABLED: {value: 'false', category: rollout}
+          # SCA-4102, David 2026-11-30: TestFlight owners get the indexed Home read; every other v3 owner's
+          # legacy pages run the bit audit. Both wait for OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT,
+          # which stays unset until every conversation writer serves the stamping code (no cutoff before it).
+          # Rollback: OMI_HOME_VISIBILITY_INDEX_ENABLED 'false' in one config train.
+          OMI_HOME_VISIBILITY_INDEX_STAGE: {value: beta, category: rollout}
+          OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT: {value: '100', category: rollout}
           FAIR_USE_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
           AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}
@@ -781,8 +788,6 @@ overlay:
             value: syncing-local
           AUDIO_ARCHIVE_PERCENT:
             value: '100'
-          AUDIO_ARCHIVE_STOP_PCM_PERCENT:
-            value: '0'
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
             value: '5'
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
@@ -1083,6 +1088,10 @@ overlay:
         - CONVERSATION_LLM_INPUT_DEDUPE_ENABLED
         - SYNC_REPROCESS_COALESCE_ENABLED
         - REPEAT_WORK_REVISION_ENABLED
+        # SCA-5315: the Dream state pass was deleted on 2026-11-16; its shadow value stayed on the service.
+        - DREAM_STATE_PASS_MODE
+        # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
+        - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
           SONIOX_API_KEY:
             secret: SONIOX_API_KEY
@@ -1093,6 +1102,7 @@ overlay:
         env:
           SONIOX_ORDERED_FINALIZE: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
+          RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
           RECORD_WAL_DUPLICATE_SHADOW_PRE_FENCE: {value: 'true', category: rollout}
           RECORD_WAL_DUPLICATE_SHADOW_EPOCH: {value: '1795738890', category: rollout}
           NOTES_SHORT_CLIP_FLOOR: {value: 'false', category: rollout}
@@ -1239,8 +1249,6 @@ overlay:
             value: based-hardware-batch-pipeline-staging
           AUDIO_ARCHIVE_PERCENT:
             value: '100'
-          AUDIO_ARCHIVE_STOP_PCM_PERCENT:
-            value: '0'
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
             value: '5'
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
@@ -1559,6 +1567,10 @@ overlay:
         - CONVERSATION_LLM_INPUT_DEDUPE_ENABLED
         - SYNC_REPROCESS_COALESCE_ENABLED
         - REPEAT_WORK_REVISION_ENABLED
+        # SCA-5315: the Dream state pass was deleted on 2026-11-16; its shadow value stayed on the service.
+        - DREAM_STATE_PASS_MODE
+        # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
+        - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
           OBJECT_LAKE_WRITE_PERCENT: {value: '0', category: rollout}
           OBJECT_LAKE_WRITE_ENABLED: {value: 'false', category: rollout}
@@ -1568,6 +1580,7 @@ overlay:
           SUMMARY_DEBT_REPAIR_ENABLED: {value: 'false', category: rollout}
           SONIOX_ORDERED_FINALIZE: {value: 'false', category: rollout}
           RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
+          RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
           PROVIDER_STT_TASKS_QUEUE: {value: 'provider-stt', category: rollout}
           PROVIDER_STT_TASKS_OIDC_AUDIENCE: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app', category: rollout}
           PROVIDER_STT_TASKS_HANDLER_URL: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app', category: rollout}
@@ -1702,8 +1715,6 @@ overlay:
             value: based-hardware-batch-pipeline-staging
           AUDIO_ARCHIVE_PERCENT:
             value: '100'
-          AUDIO_ARCHIVE_STOP_PCM_PERCENT:
-            value: '0'
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
             value: '5'
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
@@ -1994,6 +2005,8 @@ overlay:
         - CONVERSATION_LLM_INPUT_DEDUPE_ENABLED
         - REPEAT_WORK_REVISION_ENABLED
         - HOSTED_DIARIZATION_API_URL
+        # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
+        - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
           TYPESENSE_HOST_PORT: {value: '443', category: rollout}
           SYNC_LINEAGE_RESOLVE_ENABLED: {value: 'true', category: rollout}
@@ -2021,6 +2034,9 @@ overlay:
           # still fails closed; this daily cap is non-binding in normal traffic.
           CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT: {value: '100', category: rollout}
           CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS: {value: '1000000000', category: config}
+          # Fast first transcript chunks go to the Soniox file API first (about 9 s per five-minute chunk,
+          # 17 s or more on the default provider); a pass falls back on its first Soniox failure. Rollback: '0'.
+          CONVERSATIONS_V3_FAST_FINISH_SONIOX_PERCENT: {value: '100', category: rollout}
           CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED:
             value: 'off'
             category: rollout
@@ -2193,8 +2209,6 @@ overlay:
             value: based-hardware-batch-pipeline-staging
           AUDIO_ARCHIVE_PERCENT:
             value: '100'
-          AUDIO_ARCHIVE_STOP_PCM_PERCENT:
-            value: '0'
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
             value: '5'
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:

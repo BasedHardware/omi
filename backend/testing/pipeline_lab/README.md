@@ -188,7 +188,7 @@ taps of the same button with `again_at`), real voices and an enrolled gallery (`
 floor, media, raw recording and discarded rows, in runs), an `env` overlay on top of this checkout's
 production `backend-sync` profile, an operation `budget`, and `expect` rows. A row targets
 `conversation_of` a label or `@finish` (`recordings`, `recordings_include`, `visible`, `on_home`,
-`manual_end`, `hidden_reason`, `min_words`, `kind`, `titled`, `has_notes`, `home_titled`, `home_has_notes`,
+`manual_end`, `hidden_reason`, `min_words`, `max_words`, `lines` (transcript lines with text: a repeated capture shows as extra lines), `kind`, `titled`, `has_notes`, `home_titled`, `home_has_notes`,
 `holders`, `speakers`: see [Speakers in scenarios](#speakers-in-scenarios)), `no_hidden_with`, `recording` (its `fast_finish` outcome), `finish_response` (what tap N
 answered: `outcome`, `titled`, `has_notes`, `discarded`, `recordings`) or `home_paging` (`visible_once`:
 Home paged to its end shows every visible conversation once). Each row is optionally checked at an instant
@@ -262,9 +262,9 @@ hash is not a committed public corpus file). To commit one, record it with `--st
 | Capture admission, recording rows | `triggers.mark_new`, `upsert_conversation_with_lifecycle` | none |
 | Finish tap | `retrieve_in_progress_conversation` picks the branch; with nothing in progress, `finish.finish_live_window` | Capture in progress: the finalization job's capture close is written as its outcome at the seal; the job does not run. |
 | Record admission, fast finish | `batch_pipeline.live._manual_finish_admitted` -> `promote_manual_end` -> `fast_finish.run` | `admit_recording` does not run; one unit over the whole recording (one retained reference, read as silence), a privacy check that allows, funding open. STT returns the recording's lines: scripted, or the cassette words of an audio recording; per chunk (`_transcribe_words`, the lines inside the chunk's window, no language probe) on the chunked path that ships, per unit (`_transcribe`) on the kill-switch path. |
-| Batch transcript landing | `update_conversation_segments`, `triggers.committed_sync_assignment` | The projection transaction (`replace_record`, its manual-end promotion, receipts) does not run, nor does the native completion that writes the sync-content ledger and consumes a recording-scoped Finish intent. So a Finish after a batch transcript landed is answered `requested` in the lab (`_native_projection_state` reads no ledger: `pending`) where production cuts, and a recording-scoped intent (#26288 fallback) is never consumed: scenarios do not judge `manual_end` in those two shapes. |
+| Batch transcript landing | `update_conversation_segments`, `triggers.committed_sync_assignment` | The landing stamps `record_projection_revision` and the sibling completion's seal proof (`record_units_landed_seal_at`). The projection transaction (`replace_record`, its manual-end promotion, receipts) does not run, nor does the native completion that writes the sync-content ledger and consumes a recording-scoped Finish intent. So a Finish after a batch transcript landed is answered `requested` in the lab (`_native_projection_state` reads no ledger: `pending`) where production cuts, and a recording-scoped intent (#26288 fallback) is never consumed: scenarios do not judge `manual_end` in those two shapes. |
 | Account settings | `users.set_user_private_cloud_sync_enabled` (start, `sync_off_at`) | The fast-finish privacy check reads that setting through `users.get_user_private_cloud_sync_enabled` instead of the batch privacy fence's generation read; the in-transaction fence of the write is the product's. |
-| Device-sync fragment | `mark_new`, `upsert_conversation_with_lifecycle`, `committed_sync_assignment` | `/v2/sync-local-files` intake and its job do not run. |
+| Device-sync fragment | `mark_new`, `upsert_conversation_with_lifecycle`, `committed_sync_assignment` | `/v2/sync-local-files` intake and its job do not run, so a fragment is always its own recording (production can also append it to the live recording it overlaps; that shape is covered by `tests/unit/test_sync_live_repeat_lines.py`). Its lines carry the `sync:` speaker scope the sync pipeline stamps. |
 | Reconcile, planner, notes, Home | `service.reconcile`, `service.sweep`, loopback named Cloud Tasks, the Home routes | Every LLM answer is the lab's fake gateway: one conversation per stretch, a new one at a line containing `switching topics`. |
 
 ### Speakers in scenarios
@@ -421,11 +421,13 @@ about 130 s, on a busier host; the five before those: 35 s); `.github/ci-budget.
 | `finish_after_reconnect_late_transcript`, `finish_after_long_reconnect_gap`, `finish_transcript_never_lands` | Finish after a reconnect; a predecessor transcript late or never | SCA-4385, #26304 |
 | `finish_next_opens_before_close` | a pendant pause: the next recording opens before the current one closes, then Finish | SCA-4385 class |
 | `finish_after_second_close` | A closes, B closes two minutes later, then Finish must finish B, not A's still-live window | #26288, SCA-4434 |
+| `reconnect_successor_lands_late` | a reconnect mid-speech: the next recording's transcript lands 11 minutes later and joins the open conversation, with no notes before it lands | #26749 |
 | `finish_on_visible_conversation` | Finish on a closed conversation already on Home: a 404, and Home keeps its title and notes | #26241, #26242 |
 | `finish_double_tap` | two Finish taps: one conversation, one fast-finish STT call | #26208 |
 | `finish_no_closed_recording` | Finish with nothing to finish does not cut the next recording | #26288 |
 | `finish_cloud_audio_off` | cloud audio off (live lane): Finish finishes the recording with no STT call | #26296 |
 | `finish_privacy_refused_fast_finish` | the owner turns sync off before fast finish: `privacy_blocked`, zero STT calls | #26344 |
+| `late_sync_joins_published_card` | a device sync lands after the card it continues was published: it joins that card instead of becoming a second one | SCA-4537 |
 | `home_paging_past_hidden_runs` | Home paged past runs of hidden rows shows every visible conversation once | #25721, #25725, #26193 |
 | `speaker_owner_and_person_finish` | real voices (public LibriSpeech): the owner and an enrolled person, Finish while capturing; owner and person named, attribution high (`receipts: processed`) | speaker scenarios |
 | `speaker_owner_absent` | an enrolled person and a stranger, the owner silent: no word labelled as the owner, the person named, the stranger unnamed (`receipts: processed`) | speaker scenarios |
