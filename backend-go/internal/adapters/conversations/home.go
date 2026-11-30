@@ -4,8 +4,14 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 
+	"github.com/BasedHardware/omi/backend-go/internal/finalization"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
+
+// StageSyncBind commits the owner binding with the existing Home invalidation.
+func StageSyncBind(tx *docstore.Tx, ref finalization.Ref, path docstore.Ref, fields map[string]any) error {
+	return updateWithHome(tx, Ref(ref), path, fields, false)
+}
 
 const homeControlID = "home_feed_control"
 

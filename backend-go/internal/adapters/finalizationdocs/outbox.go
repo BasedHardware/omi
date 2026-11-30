@@ -38,6 +38,8 @@ type Store struct {
 	SyncOnly        bool
 	// ObserveFoldedAttempts receives attempt counts per transaction phase.
 	ObserveFoldedAttempts func(phase string, attempts int)
+	// StageSyncBind stages the owner bind and existing Home receipt writes.
+	StageSyncBind func(*docstore.Tx, finalization.Ref, docstore.Ref, map[string]any) error
 }
 
 // ErrUnsupported identifies admission paths needing recovery or backfill evidence

@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	foldedCustodyField = "go_finalization_custody"
+	foldedCustodyField = finalization.FoldedCustodyField
 	foldedGeneration   = "conversation_v1"
 	foldedTxnAttempts  = 3
 )
@@ -57,7 +57,10 @@ func (s Store) withFoldedJob(ctx context.Context, g queue.Guarded, claim finaliz
 		}
 		job := field[map[string]any](row, foldedCustodyField)
 		if job == nil {
-			return finalization.ErrFoldedUnbound
+			if claim.Initializing {
+				return finalization.ErrFoldedUnbound
+			}
+			return finalization.ErrStale
 		}
 		if !matchesFoldedJob(intent, row, job) {
 			return finalization.ErrStale
@@ -88,5 +91,6 @@ func matchesFoldedJob(intent finalization.Intent, row, job document) bool {
 	}
 	legacyFields, err := readIntent(intent.Ref, job, intent.JobID, intent.Revision)
 	legacyFields.OwnerEpoch = intent.OwnerEpoch
+	legacyFields.SourceRevision = field[int64](job, "source_revision")
 	return err == nil && legacyFields == intent
 }

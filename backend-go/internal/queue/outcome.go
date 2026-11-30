@@ -197,6 +197,13 @@ type later struct {
 
 type parked struct{}
 
+type initialization struct{ activate bool }
+
+// RecoverInitialization keeps an unsealed initialization scheduled for
+// reconciliation. If the subject is already bound, it activates the same job.
+// The subject store must durably refuse a late bind before returning Fenced.
+func RecoverInitialization(activate bool) Resolution { return initialization{activate: activate} }
+
 // Resolved finishes the job successfully: the work turned out to be done.
 func Resolved() Resolution { return done{cause: CauseNone} }
 
@@ -235,6 +242,25 @@ func (f fenced) resolve(ctx context.Context, r *Run) error { return f.apply(ctx,
 func (aborted) resolve(context.Context, *Run) error { return nil }
 
 func (parked) resolve(ctx context.Context, r *Run) error { return r.park(ctx) }
+
+func (i initialization) resolve(ctx context.Context, r *Run) error {
+	if !r.job.Initializing || r.job.Gated {
+		return ErrState
+	}
+	if !i.activate {
+		// The external initialization decision is still unknown. Keep the
+		// reconciliation intent and use a fixed floor for dependency outages.
+		return r.transition(ctx, `state='waiting',lease_until=NULL,
+ready_at=clock_timestamp()+$3*interval '1 microsecond'`, max(r.backoff(), 30*time.Second).Microseconds())
+	}
+	err := r.transition(ctx, `state='ready',initializing=false,lease_until=NULL,
+ready_at=clock_timestamp(),attempts=0,deterministic_attempts=0,reconcile_attempts=0,
+intent=NULL,intent_transient=false`)
+	if err == nil {
+		r.store.signal()
+	}
+	return err
+}
 
 func (l later) resolve(ctx context.Context, r *Run) error {
 	switch rules.AfterLater(r.job.ReconcileAttempts, r.store.cfg.ReconcileMax) {

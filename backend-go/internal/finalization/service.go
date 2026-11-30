@@ -13,6 +13,7 @@ import (
 type Service struct {
 	Queue        *queue.Store
 	Outbox       Outbox
+	Folded       FoldedAdmission
 	Documents    Documents
 	Lifecycle    Lifecycle
 	Replay       ReplayStore
@@ -35,6 +36,12 @@ func (s *Service) Admit(ctx context.Context, req AdmissionRequest) (Intent, erro
 	}
 	if (req.RequiresDispatch || req.Trigger == rules.SilentBackfill) && !req.DispatchAvailable {
 		return Intent{}, ErrDispatchUnavailable
+	}
+	if req.Trigger == rules.SyncUpdate {
+		if req.RequiresBYOK || !req.DispatchAvailable || s.Folded == nil {
+			return Intent{}, ErrDispatchUnavailable
+		}
+		return s.admitFoldedSync(ctx, req.Ref)
 	}
 	if req.Trigger == rules.SilentBackfill && (req.BackfillRunID == "" || req.ExpectedUpdateTime.IsZero() || req.RequiresBYOK) {
 		return Intent{}, ErrInvalid
@@ -114,7 +121,8 @@ func (s *Service) Work(ctx context.Context, run *queue.Run) queue.Outcome {
 	if err != nil {
 		return queue.Fail(CauseInvalid)
 	}
-	claim := Claim{Intent: in, Epoch: run.Job().Token, BudgetRequeues: run.Job().BudgetRequeues, LiveBYOK: run.Secret() != ""}
+	claim := Claim{Intent: in, Epoch: run.Job().Token, BudgetRequeues: run.Job().BudgetRequeues,
+		LiveBYOK: run.Secret() != "", Initializing: run.Job().Initializing}
 	state, snapshot, err := s.beginWork(ctx, run, claim)
 	if err != nil {
 		return s.workError(ctx, run, claim, err)
@@ -265,7 +273,21 @@ func (s *Service) Exhausted(ctx context.Context, run *queue.Reconcile) queue.Res
 	if err != nil {
 		return queue.Park()
 	}
-	claim := Claim{Intent: in, Epoch: run.Job().Token, BudgetRequeues: run.Job().BudgetRequeues, LiveBYOK: run.Secret() != "", Reconcile: true}
+	if in.FoldedSync() && run.Job().Initializing && s.Folded != nil {
+		expired, expireErr := s.expireFoldedSync(ctx, run, in)
+		if errors.Is(expireErr, queue.ErrLease) || errors.Is(expireErr, context.Canceled) {
+			return queue.Dropped()
+		}
+		if expireErr != nil {
+			return queue.RecoverInitialization(false)
+		}
+		if expired {
+			return queue.Fenced(CauseStale)
+		}
+		return queue.RecoverInitialization(true)
+	}
+	claim := Claim{Intent: in, Epoch: run.Job().Token, BudgetRequeues: run.Job().BudgetRequeues,
+		LiveBYOK: run.Secret() != "", Reconcile: true, Initializing: run.Job().Initializing}
 	state, err := s.begin(ctx, run, claim)
 	if errors.Is(err, ErrFoldedUnbound) && run.Job().Initializing {
 		return queue.Fenced(CauseStale)

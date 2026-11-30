@@ -30,7 +30,9 @@ func workerdKinds() []queue.Kind {
 	causes := append(finalizationdocs.Causes(), conversations.Causes()...)
 	causes = append(causes, integrationfanout.Causes()...)
 	causes = append(causes, llmgateway.Causes()...)
-	return []queue.Kind{finalization.Declaration(causes...)}
+	kind := finalization.Declaration(causes...)
+	kind.Formats = append(kind.Formats, finalization.FoldedSyncFormat)
+	return []queue.Kind{kind}
 }
 
 func workerdHandlers(family *finalization.Service) map[string]queue.Handler {
