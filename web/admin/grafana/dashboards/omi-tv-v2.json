@@ -44,10 +44,10 @@
             "url_options": {
               "method": "GET"
             },
-            "root_selector": "$sift(frames, function($v, $k){$k = $keys($$.frames)[0]}).{\"text\": ($exists($$.frames.costSource) and $$.frames.variableMarginSource[0].text = \"Ledger unavailable\") ? \"Cost vs revenue \u00b7 Ledger unavailable\" : \"Cost vs revenue\"}",
+            "root_selector": "frames.variableMarginSource",
             "columns": [
               {
-                "selector": "text",
+                "selector": "costTitle",
                 "text": "text",
                 "type": "string"
               }

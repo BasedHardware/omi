@@ -101,7 +101,7 @@ COST_TITLES = {
     "legacy": "Cost vs revenue",
     "ledger": "Cost vs revenue",
     "no_usable_day": "Cost vs revenue",
-    "ledger_unavailable": "Cost vs revenue · Ledger unavailable",
+    "ledger_unavailable": "Ledger unavailable",
 }
 LEDGER_STATUS = {
     "ledger": "Settled · Nov 26",
@@ -116,10 +116,15 @@ class Fixtures(http.server.BaseHTTPRequestHandler):
         if mode not in FIXTURES and mode not in LEDGER_STATUS:
             self.send_error(404)
             return
-        frames = {"cost": FIXTURES.get(mode, [])}
+        frames = {
+            "cost": FIXTURES.get(mode, []),
+            "variableMarginSource": [{
+                "text": LEDGER_STATUS.get(mode, "Settled · Nov 26"),
+                "costTitle": COST_TITLES.get(mode, "Cost vs revenue"),
+            }],
+        }
         if mode in LEDGER_STATUS:
             frames["costSource"] = [{"source": "ledger", "basis": "2026-11-28.1"}]
-            frames["variableMarginSource"] = [{"text": LEDGER_STATUS[mode]}]
             detail = "Ledger basis 2026-11-28.1"
             if mode == "ledger_unavailable":
                 detail = "Ledger unavailable: omi_finops.margin_daily not read or returned no rows"

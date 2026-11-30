@@ -781,12 +781,10 @@ def help_variable(name, ledger, legacy):
 
 def cost_title_variable():
     # A chart with no fields cannot display a field's noValue setting.
-    # Put the existing ledger status in the title so it is visible even then.
-    selector = ('$sift(frames, function($v, $k){$k = $keys($$.frames)[0]})'
-                '.{"text": ($exists($$.frames.costSource) and '
-                '$$.frames.variableMarginSource[0].text = "Ledger unavailable") '
-                '? "Cost vs revenue · Ledger unavailable" : "Cost vs revenue"}')
-    variable = health_text_variable("costTitle", selector, "Cost vs revenue title from the ledger status")
+    # The health response always provides a title row for the empty chart.
+    variable = health_text_variable("costTitle", "frames.variableMarginSource",
+                                    "Cost vs revenue title from the ledger status")
+    variable["query"]["infinityQuery"]["columns"][0]["selector"] = "costTitle"
     variable["current"] = {"text": "Cost vs revenue", "value": "Cost vs revenue"}
     return variable
 

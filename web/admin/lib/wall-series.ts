@@ -1309,7 +1309,9 @@ export function healthFrames(
             ]
           : []
       ),
-    variableMarginSource: [{ text: marginSource }],
+    variableMarginSource: [
+      { text: marginSource, costTitle: "Cost vs revenue" },
+    ],
     marginLive: liveHead
       ? [
           {
@@ -1384,7 +1386,15 @@ function ledgerHealthFrames(
     // The ledger carries no dated constants to age out.
     estimates: [] as Row[],
     variableMargin: margin.rows,
-    variableMarginSource: [{ text: margin.source }],
+    variableMarginSource: [
+      {
+        text: margin.source,
+        costTitle:
+          margin.source === "Ledger unavailable"
+            ? "Ledger unavailable"
+            : "Cost vs revenue",
+      },
+    ],
     // Settled ledger days only: no live estimate, no meter.
     marginLive: [] as Row[],
     marginLiveStatus: [
