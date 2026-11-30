@@ -722,7 +722,7 @@ async def _after_projection(
         await run_blocking(db_executor, enqueue, uid, at=max(min(holds), now + timedelta(minutes=1)))
     settling = [r[outline.SETTLE_UNTIL] for r in recordings.values() if r.get(outline.SETTLE_UNTIL) is not None]
     if settling and not derive:
-        # An older stretch left out while its speech settles is planned when its wait ends.
+        # A stretch left out while its speech settles is planned when its wait ends.
         metrics.safe_metric(lambda: metrics.SETTLE_OLDER.inc())
         await run_blocking(db_executor, enqueue, uid, at=min(settling), settlement=True)
     for row in rows:
@@ -1178,17 +1178,19 @@ async def _plan_projection(
             logger.info('event=v3_locked_late_append outcome=choice_over_limit rows=%d', len(hard & chose))
             plain |= hard & chose
             continue
+        if not last and over - fallback.keys():
+            # A large candidate may have crossed a hard limit by adding new speech to a storable card.
+            # Try the smaller plan, including any pinned prior extent, before recutting published speech.
+            logger.info('event=v3_transcript_size_check outcome=replan stretches=%d', len(over - fallback.keys()))
+            fallback.update(dict.fromkeys(over, planner.MAIN_TRANSCRIPT_BUDGET))
+            continue
         loose = {rid for rid in hard - ownership.released if planner.is_unlocked(existing.get(rid) or {})}
         if loose and not last:
             logger.info('event=v3_transcript_size_check outcome=recut rows=%d', len(loose))
             ownership.locked_ids -= loose
             ownership.released |= loose
-            fallback.update(dict.fromkeys(over, planner.MAIN_TRANSCRIPT_BUDGET))  # cut by main's budget, with topics
             continue
-        if last or over <= fallback.keys():
-            break
-        logger.info('event=v3_transcript_size_check outcome=replan stretches=%d', len(over - fallback.keys()))
-        fallback.update(dict.fromkeys(over, planner.MAIN_TRANSCRIPT_BUDGET))
+        break
     for effect in effects:
         await run_blocking(db_executor, effect)
     return rows

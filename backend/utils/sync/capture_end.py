@@ -264,6 +264,16 @@ def seal_barrier(row: Mapping[str, Any]) -> str | None:
     return None
 
 
+def closed_live_seal(row: Mapping[str, Any]) -> bool:
+    """Whether this live batch recording has a closed audio manifest and a server seal."""
+    sealed_at = _seconds(row.get('record_sealed_at'))
+    return (
+        row.get('record_lane_owner') == 'batch_live_v1'
+        and row.get('record_audio_closed') is True
+        and 0 < sealed_at < math.inf
+    )
+
+
 def units_settled(row: Mapping[str, Any]) -> bool:
     """Whether projection marked every unit of the row's latest seal landed or held for recovery.
 

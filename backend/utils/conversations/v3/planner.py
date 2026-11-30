@@ -20,12 +20,12 @@ from typing import Any
 from utils.conversations.final_pass_split import unsplit_lines
 from utils.conversations import speaker_grouping_storage as grouping_storage
 
-CAP = timedelta(hours=2)
-# The estimate below over-counts stored speech several times. Twice main's original 900 KiB keeps ordinary long
-# conversations whole; every row is still sized with the commit codec before it is written, and a stretch with a
-# row that would not store is planned with MAIN_TRANSCRIPT_BUDGET instead (v3/size_check).
+CAP = policy.CARD_CAP
+# The estimate below over-counts stored speech several times. Four times main's original 900 KiB keeps dense
+# two-hour conversations whole. The exact commit codec still checks every candidate and replans stretches that
+# exceed the storage limits or lose evidence with MAIN_TRANSCRIPT_BUDGET (v3/size_check).
 MAIN_TRANSCRIPT_BUDGET = 900 * 1024
-TRANSCRIPT_BUDGET = 2 * MAIN_TRANSCRIPT_BUDGET
+TRANSCRIPT_BUDGET = 4 * MAIN_TRANSCRIPT_BUDGET
 # A row also cuts before its speaker evidence, counted exactly as the storage's timing fallback serializes it,
 # passes this share of each of the fallback's hard caps, so a longer row never drops provenance a smaller one keeps.
 EVIDENCE_SHARE = 0.95
@@ -339,8 +339,9 @@ def _join_sitdown(lines: list, entries: list[dict[str, Any]]) -> list[dict[str, 
     """One sit-down is one conversation: neighbouring conversation entries of a stretch join.
 
     Under a long silence gap a stretch already ends where the sit-down does, so talk inside it with the
-    same kind is one card; topics become sections. Entries that both name people and share none stay
-    apart. Short dictation between two conversation entries (under the Home word minimum) joins as a
+    same kind is one card; topics become sections. An explicit continuation can name different
+    subsets of the same group. Otherwise entries that both name people and share none stay apart.
+    Short dictation between two conversation entries (under the Home word minimum) joins as a
     section too; media, background and longer dictation stay their own cards.
     """
     starts = [entry['first_line'] - 1 for entry in entries]
@@ -354,7 +355,12 @@ def _join_sitdown(lines: list, entries: list[dict[str, Any]]) -> list[dict[str, 
             and entries[index - 1]['kind'] == 'conversation'
             and entries[index + 1]['kind'] == 'conversation'
         )
-        if joinable and runs and runs[-1][-1].get('_sitdown_joinable') and not _different_people(runs[-1][-1], entry):
+        previous = runs[-1][-1] if runs else {}
+        if (
+            joinable
+            and previous.get('_sitdown_joinable')
+            and (entry.get('resumes_previous') or not _different_people(previous, entry))
+        ):
             runs[-1].append({**entry, '_sitdown_joinable': True})
         else:
             runs.append([{**entry, '_sitdown_joinable': joinable}])

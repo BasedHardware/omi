@@ -16,6 +16,7 @@ import yaml
 
 from database import conversations_v3 as store
 from utils.conversations.v3 import outline, policy, preview_wakes, service
+from utils.sync import capture_end
 from tests.unit.test_conversations_v3_claim_growth import strict, owners_import, path, UID  # noqa: F401
 from tests.unit.test_conversations_v3_live_passes import (
     T0,
@@ -27,6 +28,7 @@ from tests.unit.test_conversations_v3_live_passes import (
 
 LOCK = timedelta(seconds=300)
 ARRIVAL = T0 + timedelta(hours=2)  # the phone uploads the older talk two hours after it was said
+SEALED_AT = (ARRIVAL - timedelta(minutes=10)).timestamp()
 
 
 def talk(rid, start, seconds, landed, **updates):
@@ -161,6 +163,18 @@ def test_the_newest_stretch_is_never_left_out():
         ({'record_lane_owner': None, 'record_projection_revision': None}, False),
         ({'recorded_end': T0 + timedelta(seconds=200)}, False),
         ({'finished_at': None, 'recorded_end': T0 + timedelta(seconds=440)}, True),
+        ({'record_audio_closed': True}, True),
+        ({'record_sealed_at': SEALED_AT}, True),
+        ({'record_audio_closed': True, 'record_sealed_at': 0}, True),
+        ({'record_audio_closed': True, 'record_sealed_at': SEALED_AT}, False),
+        (
+            {
+                'record_audio_closed': True,
+                'record_sealed_at': SEALED_AT,
+                capture_end.UNITS_LANDED_FIELD: SEALED_AT,
+            },
+            True,
+        ),
         ({}, True),
     ],
 )
@@ -182,6 +196,70 @@ def test_only_resolved_transcription_can_prove_recorded_silence(overrides, cover
     groups = stretches([first, silence, newer], ARRIVAL, settle_older=True)
     assert (outline.SETTLE_UNTIL not in first) == covered
     assert [outline.group_rids(group) for group in groups] == ([{'f1'}, {'live'}] if covered else [{'live'}])
+
+
+@pytest.mark.parametrize('release', ['landed', 'settled', 'deadline'])
+def test_sealed_batch_holds_unplaced_stretches_until_receipt_or_deadline(release):
+    source = talk(
+        'batch',
+        T0,
+        1200,
+        ARRIVAL,
+        record_lane_owner='batch_live_v1',
+        record_audio_closed=True,
+        record_sealed_at=SEALED_AT,
+        record_projection_revision=2,
+        **{capture_end.UNITS_LANDED_FIELD: SEALED_AT - 1},  # A receipt from the previous seal.
+    )
+    source['transcript_segments'] = source['transcript_segments'][:6] + source['transcript_segments'][-6:]
+    assert not stretches([source], ARRIVAL, settle_older=True)
+    assert source[outline.SETTLE_UNTIL] == ARRIVAL + LOCK
+    source[policy.SETTLE_UNTIL_FIELD] = source[outline.SETTLE_UNTIL]
+
+    if release == 'landed':
+        source[capture_end.UNITS_LANDED_FIELD] = SEALED_AT
+    if release == 'settled':
+        source[capture_end.HOLD_FIELD] = {capture_end.UNITS_SETTLED_FIELD: SEALED_AT}
+    now = ARRIVAL + (LOCK if release == 'deadline' else timedelta(seconds=1))
+    older, tail = stretches([source], now, settle_older=True)
+    assert older['finished']
+    assert tail['finished'] == (release == 'deadline')
+    assert outline.SETTLE_UNTIL not in source
+
+
+def test_first_and_only_unit_does_not_get_a_settlement_hold():
+    source = talk(
+        'batch',
+        T0,
+        120,
+        ARRIVAL,
+        record_lane_owner='batch_live_v1',
+        record_audio_closed=True,
+        record_sealed_at=SEALED_AT,
+        record_projection_revision=1,
+        **{capture_end.UNITS_LANDED_FIELD: SEALED_AT},
+    )
+    (group,) = stretches([source], ARRIVAL, settle_older=True)
+    assert not group['finished']
+    assert outline.SETTLE_UNTIL not in source
+
+
+def test_batch_claim_on_one_stretch_does_not_release_other_stretches():
+    source = talk(
+        'batch',
+        T0,
+        1200,
+        ARRIVAL,
+        record_lane_owner='batch_live_v1',
+        record_audio_closed=True,
+        record_sealed_at=SEALED_AT,
+        record_projection_revision=2,
+        claims=[{'conversation_id': 'placed', 'start': T0, 'end': T0 + timedelta(seconds=120)}],
+    )
+    source['transcript_segments'] = source['transcript_segments'][:6] + source['transcript_segments'][-6:]
+    (placed,) = stretches([source], ARRIVAL, settle_older=True)
+    assert placed['lines'][0]['start'] == T0
+    assert source[outline.SETTLE_UNTIL] == ARRIVAL + LOCK
 
 
 @pytest.mark.asyncio
