@@ -228,7 +228,7 @@ def owe_audio_purge(uid: str, conversation_id: str, *, source_ids: List[str], du
 def settle_audio_purge(uid: str, conversation_id: str, *, revision: str, source_ids: List[str]) -> bool:
     """Retire the arm ``owe_audio_purge`` wrote once its purge succeeded; a later, wider or running arm stays owed."""
     from database._client import get_firestore_client
-    from database.conversation_batch_purge_jobs import _now, erasure_job_ref
+    from database.conversation_batch_purge_jobs import erasure_job_ref
 
     client = get_firestore_client()
     obligation_ref = erasure_job_ref(client, uid, conversation_id)
@@ -239,7 +239,9 @@ def settle_audio_purge(uid: str, conversation_id: str, *, revision: str, source_
             return False
         owed = snapshot.to_dict() or {}
         lease_until = owed.get('lease_until')
-        if owed.get('audio_purge_revision') != revision or (lease_until is not None and lease_until > _now()):
+        if owed.get('audio_purge_revision') != revision or (
+            lease_until is not None and lease_until > datetime.now(timezone.utc)
+        ):
             return False
         if not {str(source) for source in owed.get('audio_source_ids') or []} <= set(source_ids):
             return False

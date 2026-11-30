@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
 import pytest
@@ -557,6 +558,16 @@ def test_audio_purge_cannot_retire_a_full_cascade_obligation(plane):
     assert conversation_tombstones.owe_audio_purge(UID, 'c1', source_ids=['a'], due_in_seconds=600) is None
     assert not conversation_tombstones.settle_audio_purge(UID, 'c1', revision=revision, source_ids=['a'])
     assert _erasure(plane, 'c1')['audio_source_ids'] == ['a']
+
+
+def test_audio_purge_cannot_retire_a_job_with_an_active_lease(plane):
+    revision = conversation_tombstones.owe_audio_purge(UID, 'c1', source_ids=[], due_in_seconds=600)
+    assert revision is not None
+    owed = _erasure(plane, 'c1')
+    owed['lease_until'] = datetime.now(timezone.utc) + timedelta(seconds=60)
+
+    assert not conversation_tombstones.settle_audio_purge(UID, 'c1', revision=revision, source_ids=[])
+    assert _erasure(plane, 'c1') is not None
 
 
 def test_failed_response_audio_purge_without_dispatch_only_logs(plane, cascade, monkeypatch):
