@@ -5,6 +5,7 @@ import json
 import importlib.util
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -1040,14 +1041,103 @@ class RegistryFixture(unittest.TestCase):
 
     def test_cli_as_of_prints_machine_report_before_deadline_errors(self) -> None:
         self.write_flags([flag(review_by="2026-11-01")])
-        checker = Path(__file__).with_name("check_feature_flag_registry.py")
-        import sys
-        result = subprocess.run(
-            [sys.executable, str(checker), "--root", str(self.root), "--skip-render", "--as-of", "2026-11-09"],
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-        )
+        result = self.run_checker("--scope", "all", combine_output=True)
         self.assertEqual(1, result.returncode)
         self.assertLess(result.stdout.index("FLAG_OVERDUE_COUNT"), result.stdout.index("review overdue beyond"))
+
+    def run_checker(
+        self,
+        *args: str,
+        event: str = "",
+        workflow: str = "",
+        changed: tuple[str, ...] | None = None,
+        combine_output: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        checker = Path(__file__).with_name("check_feature_flag_registry.py")
+        command = [sys.executable, str(checker), "--root", str(self.root), "--skip-render", "--as-of", "2026-11-09"]
+        if changed is not None:
+            self.write("changed-files.txt", "\n".join(changed))
+            command.extend(["--changed-files", str(self.root / "changed-files.txt")])
+        return subprocess.run(
+            command + list(args),
+            env={**os.environ, "GITHUB_EVENT_NAME": event, "GITHUB_WORKFLOW": workflow},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT if combine_output else subprocess.PIPE,
+            text=True,
+        )
+
+    def test_unrelated_pr_and_pre_push_report_overdue_rows(self) -> None:
+        self.write_flags([
+            flag(review_by="2026-11-01", ramp=ramp_plan(done_by="2026-11-01")),
+            flag("DECIDED_ENABLED", review_by="2026-11-01", decision="kill"),
+        ])
+        for event in ("pull_request", ""):
+            with self.subTest(event=event):
+                result = self.run_checker(event=event, changed=("backend/unrelated.py",))
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertIn("WARNING: review overdue beyond the 7-day grace: EXAMPLE_ENABLED", result.stderr)
+                self.assertIn("WARNING: ramp overdue beyond the 7-day grace: EXAMPLE_ENABLED", result.stderr)
+                self.assertIn("WARNING: DECIDED_ENABLED decided kill but code still reads it", result.stderr)
+
+    def test_pr_reader_path_blocks_only_its_overdue_flag_including_aliases(self) -> None:
+        self.write_flags([
+            flag(review_by="2026-11-01", decision="graduate", aliases=["OLD_EXAMPLE_ENABLED"]),
+            flag("UNRELATED_ENABLED", review_by="2026-11-01"),
+        ])
+        self.write("backend/legacy.py", "import os\nos.getenv('OLD_EXAMPLE_ENABLED')\n")
+        result = self.run_checker(event="pull_request", changed=("backend/legacy.py",))
+        self.assertEqual(1, result.returncode)
+        self.assertIn("\nEXAMPLE_ENABLED decided graduate but code still reads it", result.stderr)
+        self.assertIn("WARNING: review overdue beyond the 7-day grace: UNRELATED_ENABLED", result.stderr)
+
+    def test_pr_declaration_path_blocks_its_overdue_flag(self) -> None:
+        self.write_flags([flag(review_by="2026-11-01")])
+        path = "backend/deploy/runtime_env/_base.yaml"
+        self.write(
+            path,
+            "environment_shared:\n  cloud_run:\n    services:\n      backend:\n        env:\n"
+            "          EXAMPLE_ENABLED:\n            value: false\n",
+        )
+        result = self.run_checker(event="pull_request", changed=(path,))
+        self.assertEqual(1, result.returncode)
+        self.assertIn("\nreview overdue beyond the 7-day grace: EXAMPLE_ENABLED", result.stderr)
+
+    def test_pr_registry_or_rendered_doc_change_blocks_overdue_rows(self) -> None:
+        self.write_flags([flag(review_by="2026-11-01")])
+        for path in ("config/feature-flags.yaml", "backend/docs/feature-flag-registry.md"):
+            with self.subTest(path=path):
+                result = self.run_checker(event="pull_request", changed=(path,))
+                self.assertEqual(1, result.returncode)
+                self.assertIn("\nreview overdue beyond the 7-day grace: EXAMPLE_ENABLED", result.stderr)
+
+    def test_structural_error_blocks_unrelated_pr(self) -> None:
+        self.write_flags([flag(review_by="2026-11-01"), flag()])
+        result = self.run_checker(event="pull_request", changed=("backend/unrelated.py",))
+        self.assertEqual(1, result.returncode)
+        self.assertIn("duplicate key or alias: EXAMPLE_ENABLED", result.stderr)
+
+    def test_scope_all_restores_blocking_for_unrelated_pr(self) -> None:
+        self.write_flags([flag(review_by="2026-11-01")])
+        result = self.run_checker("--scope", "all", event="pull_request", changed=("backend/unrelated.py",))
+        self.assertEqual(1, result.returncode)
+        self.assertIn("\nreview overdue beyond the 7-day grace: EXAMPLE_ENABLED", result.stderr)
+
+    def test_missing_diff_and_main_push_report_only(self) -> None:
+        self.write_flags([flag(review_by="2026-11-01")])
+        for event, changed in (("pull_request", None), ("push", ("config/feature-flags.yaml",)), ("schedule", None)):
+            with self.subTest(event=event):
+                result = self.run_checker(event=event, changed=changed)
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertIn("WARNING: review overdue beyond the 7-day grace: EXAMPLE_ENABLED", result.stderr)
+
+    def test_daily_deadline_workflow_preserves_output_and_status(self) -> None:
+        self.write_flags([flag(review_by="2026-11-01"), flag("SOON_ENABLED", review_by="2026-11-02")])
+        daily = self.run_checker(event="schedule", workflow="Feature Flag Deadlines")
+        strict = self.run_checker("--scope", "all")
+        self.assertEqual(1, daily.returncode)
+        self.assertIn("FLAG_DUE_SOON key=SOON_ENABLED", daily.stdout)
+        self.assertEqual(strict.stdout, daily.stdout)
+        self.assertEqual(strict.stderr, daily.stderr)
 
     def test_rendered_rules_and_overdue_respect_row_extension(self) -> None:
         registry = {"flags": [flag(review_by="2026-11-01", extension=extension())], "ignore": [], "retired": []}
@@ -1312,6 +1402,8 @@ class RegistryFixture(unittest.TestCase):
             "--root",
             str(self.root),
             "--skip-render",
+            "--scope",
+            "all",
             "--as-of",
         ]
         early = subprocess.run(command + ["2026-10-20"], capture_output=True, text=True)
