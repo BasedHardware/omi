@@ -1,6 +1,6 @@
 """Boundary and late-speech policy for derived conversations."""
 
-from config.conversations_v3 import transcript_size_cap_enabled
+from config.conversations_v3 import absorb_late_speech_enabled, transcript_size_cap_enabled
 from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
 from utils.conversations.v3 import policy, visibility
@@ -886,8 +886,9 @@ def preserve_finished_windows(
     """Late speech cannot move a published finished conversation's boundaries.
 
     ``ownership``: the plan's ``Ownership`` (the one the two-hour cap used); built here when omitted.
-    ``absorb_late``: late speech planned before or inside a published card joins it (``_absorb_unowned``);
-    the live builder passes ``absorb_late_speech_enabled()``, re-derive and backfill never absorb.
+    ``absorb_late``: the live builder passes True (re-derive and backfill never absorb): while
+    ``absorb_late_speech_enabled``, late speech planned before or inside a published card joins it
+    (``_absorb_unowned``).
     """
     finished = [
         row
@@ -929,7 +930,7 @@ def preserve_finished_windows(
     retained, fresh = {}, []
     published_partitions = set()
     fresh_metadata = {'_published': published, '_published_ids': published_ids}
-    absorb = absorb_late
+    absorb = absorb_late and absorb_late_speech_enabled()
     for window in planned:
         gaps = []
         partition = window.get('_stretch_partition')
