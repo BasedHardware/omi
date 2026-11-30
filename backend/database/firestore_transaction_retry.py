@@ -20,7 +20,9 @@ under those bounds; with no deadline in scope they keep the three-fresh-chain
 ceiling of the inner ``run_transactional`` default.
 """
 
+from collections import deque
 import logging
+import math
 import random
 import time
 from contextlib import contextmanager
@@ -53,6 +55,7 @@ T = TypeVar("T")
 DEFAULT_MAX_ATTEMPTS = 5
 _INITIAL_MAX_DELAY_SECONDS = 0.2
 _MAX_DELAY_SECONDS = 1.0
+_MAX_EXPONENT = 10
 # Firestore retires any transaction chain after 270 seconds (the documented
 # transaction lifetime quota — the same retirement that surfaces as
 # "transaction has expired"), so an attempt that already started cannot run
@@ -97,15 +100,56 @@ def _is_expired_transaction(error: BaseException) -> bool:
     )
 
 
-def _is_transaction_contention(error: BaseException) -> bool:
-    current: BaseException | None = error
+def _as_base_exception(val: object) -> BaseException | None:
+    return val if isinstance(val, BaseException) else None
+
+
+def is_transaction_contention(error: BaseException) -> bool:
+    """Return True if error or any explicit wrapped cause signals Firestore transaction contention.
+
+    Strictly matches ``FirestoreAborted`` or expired transaction chains while traversing
+    explicit ``__cause__``, SDK ``RetryError.cause``, and PEP 654 ``ExceptionGroup`` children
+    via BFS. Never traverses implicit ``__context__``.
+    """
+    root = _as_base_exception(error)
+    if root is None:
+        return False
+
+    queue: deque[BaseException] = deque([root])
     seen: set[int] = set()
-    while current is not None and id(current) not in seen:
-        if isinstance(current, FirestoreAborted) or _is_expired_transaction(current):
+
+    while queue:
+        curr = queue.popleft()
+        curr_id = id(curr)
+        if curr_id in seen:
+            continue
+        seen.add(curr_id)
+
+        if isinstance(curr, FirestoreAborted) or _is_expired_transaction(curr):
             return True
-        seen.add(id(current))
-        current = current.__cause__
+
+        # Explicit cause (__cause__)
+        cause = _as_base_exception(getattr(curr, "__cause__", None))
+        if cause is not None and id(cause) not in seen:
+            queue.append(cause)
+
+        # SDK wrapper cause (e.g. google.api_core.exceptions.RetryError.cause)
+        sdk_cause = _as_base_exception(getattr(curr, "cause", None))
+        if sdk_cause is not None and id(sdk_cause) not in seen:
+            queue.append(sdk_cause)
+
+        # PEP 654 ExceptionGroup / BaseExceptionGroup children
+        exceptions: object = getattr(curr, "exceptions", None)
+        if isinstance(exceptions, (tuple, list)):
+            for raw_sub in exceptions:  # type: ignore[reportUnknownVariableType]
+                sub_exc = _as_base_exception(raw_sub)
+                if sub_exc is not None and id(sub_exc) not in seen:
+                    queue.append(sub_exc)
+
     return False
+
+
+_is_transaction_contention = is_transaction_contention
 
 
 def is_transaction_retry_failure(error: BaseException) -> bool:
@@ -167,18 +211,61 @@ def transaction_retry_deadline_scope(deadline: float | None) -> Iterator[None]:
             pass
 
 
+def _validate_positive_int(val: object, name: str) -> int:
+    if isinstance(val, bool) or not isinstance(val, int) or val < 1:
+        raise ValueError(f"{name} must be positive")
+    return val
+
+
+def _validate_retry_inputs(
+    max_attempts: object,
+    operation_name: object,
+    transaction_factory: object,
+    operation: object,
+    sleep: object,
+    random_value: object,
+    monotonic: object,
+    on_retry: object,
+) -> str:
+    _validate_positive_int(max_attempts, "max_attempts")
+    if not isinstance(operation_name, str) or not operation_name.strip():
+        raise ValueError("operation_name must be a non-empty string")
+    if not callable(transaction_factory):
+        raise TypeError("transaction_factory must be callable")
+    if not callable(operation):
+        raise TypeError("operation must be callable")
+    if not callable(sleep):
+        raise TypeError("sleep must be callable")
+    if not callable(random_value):
+        raise TypeError("random_value must be callable")
+    if not callable(monotonic):
+        raise TypeError("monotonic must be callable")
+    if on_retry is not None and not callable(on_retry):
+        raise TypeError("on_retry must be callable")
+    return operation_name.strip()
+
+
 def equal_jitter_delay(attempt: int, random_value: Callable[[], float] = random.random) -> float:
     """Equal-jitter delay for one failed attempt. ``attempt`` is 1-based.
 
     Two delays at the default schedule stay under half a second, so a
     three-attempt caller finishes well inside a few seconds.
     """
-    if attempt < 1:
-        raise ValueError("attempt must be positive")
-    high_delay = min(_INITIAL_MAX_DELAY_SECONDS * (2 ** (attempt - 1)), _MAX_DELAY_SECONDS)
+    valid_attempt = _validate_positive_int(attempt, "attempt")
+    attempt_exp = min(valid_attempt - 1, _MAX_EXPONENT)
+    high_delay = min(_INITIAL_MAX_DELAY_SECONDS * (2**attempt_exp), _MAX_DELAY_SECONDS)
     low_delay = high_delay / 2
-    jitter = min(max(random_value(), 0.0), 1.0)
-    return low_delay + ((high_delay - low_delay) * jitter)
+    try:
+        raw_rnd = float(random_value())
+        if math.isnan(raw_rnd) or math.isinf(raw_rnd):
+            raw_rnd = 0.5
+    except (TypeError, ValueError, OverflowError):
+        raw_rnd = 0.5
+    jitter = min(max(raw_rnd, 0.0), 1.0)
+    delay = low_delay + ((high_delay - low_delay) * jitter)
+    if math.isnan(delay) or math.isinf(delay) or delay < 0.0:
+        return low_delay
+    return delay
 
 
 def run_with_transaction_contention_retry(
@@ -192,6 +279,7 @@ def run_with_transaction_contention_retry(
     sleep: Callable[[float], None] = time.sleep,
     random_value: Callable[[], float] = random.random,
     monotonic: Callable[[], float] = time.monotonic,
+    on_retry: Callable[[int, BaseException, float], None] | None = None,
 ) -> T:
     """Run a decorated Firestore transaction with bounded equal-jitter retry.
 
@@ -222,8 +310,9 @@ def run_with_transaction_contention_retry(
     ``reserve_retry_time=False`` to retry in any remaining time.
     """
 
-    if max_attempts < 1:
-        raise ValueError("max_attempts must be positive")
+    op_name = _validate_retry_inputs(
+        max_attempts, operation_name, transaction_factory, operation, sleep, random_value, monotonic, on_retry
+    )
 
     if deadline is None:
         deadline = _retry_deadline.get()
@@ -238,14 +327,14 @@ def run_with_transaction_contention_retry(
                 logger.error(
                     "firestore_transaction_contention operation=%s attempt=%d/%d outcome=deadline_exhausted "
                     "remaining_ms=%d reserve_ms=%d",
-                    operation_name,
+                    op_name,
                     attempt,
                     max_attempts,
                     round(remaining * 1000),
                     round(reserve * 1000),
                 )
                 error = FirestoreContentionExhausted(
-                    f"Firestore transaction retry deadline exhausted for {operation_name}",
+                    f"Firestore transaction retry deadline exhausted for {op_name}",
                     reason="deadline_exhausted",
                 )
                 if last_error is not None:
@@ -257,7 +346,7 @@ def run_with_transaction_contention_retry(
             if attempt > 1:
                 logger.info(
                     "firestore_transaction_contention operation=%s attempt=%d/%d outcome=recovered",
-                    operation_name,
+                    op_name,
                     attempt,
                     max_attempts,
                 )
@@ -276,12 +365,12 @@ def run_with_transaction_contention_retry(
                 # the expired-chain ceiling at today's run_transactional default.
                 logger.error(
                     "firestore_transaction_contention operation=%s attempt=%d/%d outcome=exhausted",
-                    operation_name,
+                    op_name,
                     attempt,
                     max_attempts,
                 )
                 raise FirestoreContentionExhausted(
-                    f"Firestore transaction contention exhausted for {operation_name}"
+                    f"Firestore transaction contention exhausted for {op_name}"
                 ) from error
 
             delay = equal_jitter_delay(attempt, random_value)
@@ -291,23 +380,28 @@ def run_with_transaction_contention_retry(
                 logger.error(
                     "firestore_transaction_contention operation=%s attempt=%d/%d outcome=deadline_exhausted "
                     "remaining_ms=%d delay_ms=%d",
-                    operation_name,
+                    op_name,
                     attempt,
                     max_attempts,
                     round((deadline - monotonic()) * 1000),
                     round(delay * 1000),
                 )
                 raise FirestoreContentionExhausted(
-                    f"Firestore transaction retry deadline exhausted for {operation_name}",
+                    f"Firestore transaction retry deadline exhausted for {op_name}",
                     reason="deadline_exhausted",
                 ) from error
             logger.warning(
                 "firestore_transaction_contention operation=%s attempt=%d/%d outcome=retry delay_ms=%d",
-                operation_name,
+                op_name,
                 attempt,
                 max_attempts,
                 round(delay * 1000),
             )
+            if on_retry is not None:
+                try:
+                    on_retry(attempt, error, delay)
+                except Exception as cb_err:
+                    logger.warning("firestore_transaction_on_retry_failed error=%s", type(cb_err).__name__)
             sleep(delay)
 
     raise AssertionError("unreachable")
