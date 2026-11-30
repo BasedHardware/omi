@@ -894,8 +894,11 @@ async def _plan_projection(
             )
             # A continuation the hard limits required shows on Home as its owner does (main appended there).
             locked_append.shown_as_owner(row, window, planned, existing)
+            inline_voice_links = multipart and any(
+                'recurring_voice_id' in segment for segment in row['transcript_segments']
+            )
             if (
-                (size_cap or (multipart and transcript_multipart.has_recurring_links(row)))
+                (size_cap or inline_voice_links)
                 and prior
                 and not planner.is_unlocked(prior)
                 and not prior.get('deleted')
