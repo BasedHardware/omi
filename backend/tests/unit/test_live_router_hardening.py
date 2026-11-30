@@ -794,8 +794,8 @@ def test_missing_or_invalid_stage_never_defaults_to_prod(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('recovery', [False, True])
-async def test_engine_mismatch_static_retry_keeps_restricted_family_denied(monkeypatch, recovery):
-    monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', 'true' if recovery else 'false')
+async def test_engine_mismatch_static_retry_keeps_restricted_family_denied(pin_stt_recovery, monkeypatch, recovery):
+    pin_stt_recovery(recovery)
     monkeypatch.setenv('STT_ROUTING_MODE', 'on')
     monkeypatch.setenv('STT_ROUTING_ON_PERCENT', '100')
     monkeypatch.setenv(
@@ -851,8 +851,8 @@ async def test_engine_mismatch_static_retry_keeps_restricted_family_denied(monke
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('recovery', [False, True])
-async def test_engine_mismatch_static_retry_still_serves_partial_ramp_cohort(monkeypatch, recovery):
-    monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', 'true' if recovery else 'false')
+async def test_engine_mismatch_static_retry_still_serves_partial_ramp_cohort(pin_stt_recovery, monkeypatch, recovery):
+    pin_stt_recovery(recovery)
     monkeypatch.setenv('STT_ROUTING_MODE', 'on')
     monkeypatch.setenv('STT_ROUTING_ON_PERCENT', '100')
     monkeypatch.setenv(
@@ -1615,11 +1615,11 @@ async def test_leg_transcript_outcome_scopes_custom_endpoint_only(monkeypatch, i
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('recovery', [False, True])
-async def test_endpoint_evidence_isolates_siblings_and_default(monkeypatch, isolated, recovery):
+async def test_endpoint_evidence_isolates_siblings_and_default(pin_stt_recovery, monkeypatch, isolated, recovery):
     pod = isolated
     monkeypatch.setenv('STT_ROUTING_MODE', 'on')
     monkeypatch.setenv('STT_ROUTING_ON_PERCENT', '100')
-    monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', 'true' if recovery else 'false')
+    pin_stt_recovery(recovery)
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     monkeypatch.setenv('MODULATE_API_KEY', 'synthetic-credential')
     monkeypatch.setattr(live_session, 'health', pod)
@@ -1664,11 +1664,11 @@ async def test_endpoint_evidence_isolates_siblings_and_default(monkeypatch, isol
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('recovery', [False, True])
-async def test_endpoint_serving_death_scopes_custom_endpoint_only(monkeypatch, isolated, recovery):
+async def test_endpoint_serving_death_scopes_custom_endpoint_only(pin_stt_recovery, monkeypatch, isolated, recovery):
     pod = isolated
     monkeypatch.setenv('STT_ROUTING_MODE', 'on')
     monkeypatch.setenv('STT_ROUTING_ON_PERCENT', '100')
-    monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', 'true' if recovery else 'false')
+    pin_stt_recovery(recovery)
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     monkeypatch.setenv('MODULATE_API_KEY', 'synthetic-credential')
     monkeypatch.setattr(live_session, 'health', pod)
@@ -1698,11 +1698,11 @@ async def test_endpoint_serving_death_scopes_custom_endpoint_only(monkeypatch, i
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('recovery', [False, True])
-async def test_account_rejection_protects_siblings_and_default(monkeypatch, isolated, recovery):
+async def test_account_rejection_protects_siblings_and_default(pin_stt_recovery, monkeypatch, isolated, recovery):
     pod = isolated
     monkeypatch.setenv('STT_ROUTING_MODE', 'on')
     monkeypatch.setenv('STT_ROUTING_ON_PERCENT', '100')
-    monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', 'true' if recovery else 'false')
+    pin_stt_recovery(recovery)
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     monkeypatch.setenv('MODULATE_API_KEY', 'synthetic-credential')
     endpoint_a, endpoint_b = 'wss://a.invalid/stream', 'wss://b.invalid/stream'
@@ -1953,8 +1953,10 @@ def test_target_circuit_full_mixed_bench_keeps_family_default_unaffected(monkeyp
 @pytest.mark.asyncio
 @pytest.mark.parametrize('recovery', [False, True])
 @pytest.mark.parametrize('static_fails', [False, True])
-async def test_saturated_target_circuits_keep_static_chain(monkeypatch, isolated, recovery, static_fails):
-    monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', 'true' if recovery else 'false')
+async def test_saturated_target_circuits_keep_static_chain(
+    pin_stt_recovery, monkeypatch, isolated, recovery, static_fails
+):
+    pin_stt_recovery(recovery)
     monkeypatch.setenv('STT_ROUTING_MODE', 'on')
     monkeypatch.setenv('STT_ROUTING_ON_PERCENT', '100')
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
@@ -2330,8 +2332,8 @@ async def test_serve_death_endpoint_controls_and_account_family_scope(monkeypatc
 @pytest.mark.asyncio
 @pytest.mark.parametrize('recovery', [False, True])
 @pytest.mark.parametrize('fault', ['cache', 'router'])
-async def test_canary_fault_fallback_preserves_registry_targets(monkeypatch, recovery, fault):
-    monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', 'true' if recovery else 'false')
+async def test_canary_fault_fallback_preserves_registry_targets(pin_stt_recovery, monkeypatch, recovery, fault):
+    pin_stt_recovery(recovery)
     monkeypatch.setenv('STT_ROUTING_MODE', 'on')
     monkeypatch.setenv('STT_ROUTING_ON_PERCENT', '100')
     _prime_chain(

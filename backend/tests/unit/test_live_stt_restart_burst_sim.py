@@ -410,11 +410,11 @@ async def test_no_same_target_retry_while_the_pod_drains(monkeypatch, draining):
 
 
 @pytest.mark.asyncio
-async def test_a_failed_mid_session_retry_redial_does_not_vote_again(monkeypatch):
+async def test_a_failed_mid_session_retry_redial_does_not_vote_again(pin_stt_recovery, monkeypatch):
     """The serving leg's pre-text death voted; the granted redial is the same blip."""
     from utils.stt.recovery_state import LiveRecoveryController, current_recovery
 
-    monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', 'true')
+    pin_stt_recovery(True)
     monkeypatch.setattr(provider_resilience, 'STT_FALLBACK_LIVENESS_GRACE_SECONDS', 0)
     votes = []
     monkeypatch.setattr(live_chain.health, 'record_session', lambda *args, **_kwargs: votes.append(args[2:]) or True)

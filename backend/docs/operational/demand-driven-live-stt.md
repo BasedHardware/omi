@@ -17,8 +17,8 @@ change (including the two-request / 35% GPU gates).
 | `STT_LIVE_DEMAND_MIN_DWELL_SECONDS` | `15`, valid range 5–300 |
 
 The global enable is required for either allocation or allowlisting. Invalid
-settings disable admission. `STT_FAILOVER_RECOVERY_ENABLED=true` is also required;
-legacy recovery sessions keep their existing routing. English must be declared
+settings disable admission. The session also needs the production Listen recovery
+policy. Sessions using legacy recovery keep their existing routing. English must be declared
 by the user, with single-language mode and exactly English in the expected
 language profile. Multi-language, non-English, BYOK, custom, multi-channel,
 onboarding and phone-call sessions retain their existing route.

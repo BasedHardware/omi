@@ -285,7 +285,6 @@ and an explicit empty literal renders as `''`.
 | `SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST` | Comma-separated UIDs; owner shadow enrollment and per-segment opaque-id decisions; empty by default | backend | env | closed | — | — | vi7SA9ckQCe4ccobWNxlbdcNdC23 (backend-listen (chart), gke/backend-listen, gke/pusher, pusher (chart)) | — | kill | off | 2026-12-05 | auditfix |
 | `SPEAKER_RECURRING_PERCENT` | Default 100; recurring voice UID cohort using the final-pass hash | backend | env | closed | — | — | — | — | graduate | on | 2026-11-17 | speaker rollout lead |
 | `STOREFRONT_LADDER_V1_ENABLED` | Default-off versioned unified plans presentation; exact true admits v2 only; installed-client endpoints unchanged | backend | env | closed | — | — | — | — | pending | undecided | 2026-11-13 | subscription lead |
-| `STT_FAILOVER_RECOVERY_ENABLED` | Enable live-STT failover recovery on prod listen | backend | env | closed | declared | false (backend-listen (chart), gke/backend-listen) | true (backend-listen (chart), gke/backend-listen) | — | graduate | on | 2026-11-18 | auditfix |
 | `STT_LEARNED_LANGUAGE_PROFILE` | Use a bounded per-user spoken-language history for live STT routing and Soniox hints | backend | env | closed | true | true (backend-listen (chart), gke/backend-listen) | true (backend-listen (chart), gke/backend-listen) | — | graduate | on | 2026-11-18 | auditfix |
 | `STT_LIVE_DEMAND_PERCENT` | Stable UID live demand allocation, default zero; lead caps first ramp at five percent with a twelve-hour bake | backend | env | closed | 0 | 0 (backend-listen (chart), gke/backend-listen) | 0 (backend-listen (chart), gke/backend-listen) | — | graduate | on | 2026-11-13 | auditfix |
 | `STT_NON_EN_MULTI_PREFER_HINTABLE_PERCENT` | Prefer Soniox for allocated non-English multilingual live sessions | backend | env | closed | 100 | 100 (backend-listen (chart), gke/backend-listen) | 0 (backend-listen (chart)); {value: '0', category: rollout} (gke/backend-listen) | — | graduate | on | 2026-11-18 | auditfix |
@@ -1717,6 +1716,7 @@ admission.
 
 | Key | Retired | Reason |
 | --- | --- | --- |
+| `STT_FAILOVER_RECOVERY_ENABLED` | 2026-11-30 | SCA-3682: production Listen pins recovery at admission. Dev Listen and unpinned callers retain legacy behavior. |
 | `clients_boundary_evidence` | 2026-11-22 | SCA-3689 retires the dormant macOS meeting boundary evidence producer. The server intake is retained for released builds. |
 | `DREAM_HUNT_BACKOFF_MODE` | 2026-11-22 | SCA-3686: Nov 17 retirement ruling; Nov 22 serving readback confirmed shadow defaults and no serving cohort. |
 | `DREAM_HUNT_BACKOFF_MODE_SERVE_PERCENT` | 2026-11-22 | SCA-3686: Nov 17 retirement ruling; Nov 22 serving readback confirmed shadow defaults and no serving cohort. |

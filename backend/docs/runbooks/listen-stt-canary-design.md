@@ -1,5 +1,9 @@
 # Listen canary ownership and image admission
 
+> Historical #20391 rollout record. Current recovery policy is set at
+> production Listen admission. The flag overrides below apply to the historical
+> images only. See [current operation](../operational/windowed-live-stt.md).
+
 `backend/scripts/render_listen_canary.py` renders **only** the chart's Deployment,
 renames it `prod-omi-backend-listen-canary`, pins a registry digest and fixes
 replicas. Prod requires an explicit coordinator-captured main Deployment

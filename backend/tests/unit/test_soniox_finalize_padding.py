@@ -274,9 +274,9 @@ async def test_idle_reopen_freezes_provider_origin_with_padding_and_separate_pcm
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('recovery', [False, True])
-async def test_on_off_byte_identical_audio_and_control_transcript(monkeypatch, recovery):
+async def test_on_off_byte_identical_audio_and_control_transcript(pin_stt_recovery, monkeypatch, recovery):
     receipts = []
-    monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', str(recovery).lower())
+    pin_stt_recovery(recovery)
     for enabled in (False, True):
         monkeypatch.setenv('SONIOX_WIRE_LEDGER', str(enabled).lower())
         receiver, _, _, _, leg, wire, _ = await managed(monkeypatch, True)

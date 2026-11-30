@@ -29,7 +29,9 @@ def render(image: str, mode: str, sessions: int, fault_after: float, order: str,
     values = {
         'OMI_STT_SOAK_ISOLATED': '1',
         'OMI_HARNESS_INSTANCE': 'live-stt-soak',
-        'OMI_ENV_STAGE': 'offline',
+        # The isolated factory skips dotenv hydration and uses demo emulators.
+        # Exercise production Listen policy with the offline provider wiring.
+        'OMI_ENV_STAGE': 'prod',
         'PROVIDER_MODE': 'offline',
         'OMI_ISOLATED_LOCAL_STACK': '1',
         'GOOGLE_CLOUD_PROJECT': PROJECT,
@@ -44,7 +46,6 @@ def render(image: str, mode: str, sessions: int, fault_after: float, order: str,
         'STT_ROUTING_MODE': 'shadow',
         'STT_ROUTING_ON_PERCENT': '0',
         'STT_SERVICE_MODELS': order,
-        'STT_FAILOVER_RECOVERY_ENABLED': 'true',
         'FAIR_USE_ENABLED': 'false',
         'CONVERSATION_APPS_OPT_IN_ONLY': 'true',
         'LISTEN_FINALIZATION_DISPATCH_MODE': 'inline',

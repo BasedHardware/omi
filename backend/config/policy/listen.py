@@ -389,7 +389,7 @@ def resolve_listen_policy(
         window_allocation_parse_valid=window_parse_valid,
         window_allocated=bool(uid) and cohort_bucket(uid, 'parakeet-window', bits=64) < window,
         service_models=configured,
-        failover_recovery_enabled=enabled('STT_FAILOVER_RECOVERY_ENABLED'),
+        failover_recovery_enabled=env.get('OMI_ENV_STAGE', '').strip().lower() == 'prod',
         fallback_liveness_grace_seconds=grace,
         paid_spillover_budget_enabled=enabled('STT_PAID_SPILLOVER_BUDGET_ENABLED'),
         paid_spillover_soniox_per_minute=paid_limits['soniox'],

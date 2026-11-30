@@ -1,5 +1,9 @@
 # Listen recovery: coordinator rollout card (#20391)
 
+> Historical #20391 rollout record. Current recovery policy is set at
+> production Listen admission. The flag overrides below apply to the historical
+> images only. See [current operation](../operational/windowed-live-stt.md).
+
 **Coordinator runs every cluster/build action. HOLD until Luna has reviewed the
 final #20391 diff and its default-off recovery flag. No production action was
 performed when writing this card.** Commands run from the repository root.

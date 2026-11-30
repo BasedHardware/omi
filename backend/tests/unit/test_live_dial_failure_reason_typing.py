@@ -71,14 +71,14 @@ def test_normalize_never_degrades_a_miss_to_the_other_bucket():
 
 
 @pytest.mark.asyncio
-async def test_failed_dial_hops_carry_a_typed_reason(monkeypatch):
+async def test_failed_dial_hops_carry_a_typed_reason(pin_stt_recovery, monkeypatch):
     enabled_live_targets(monkeypatch)
     events = []
 
     import utils.stt.live_failure as live_failure
 
     monkeypatch.setattr(live_failure, 'record_fallback', lambda **kw: events.append(kw))
-    monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', 'false')
+    pin_stt_recovery(False)
 
     serving = socket()
     _, actual = await live_chain.connect_configured_chain(

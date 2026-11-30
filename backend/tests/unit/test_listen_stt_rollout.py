@@ -15,7 +15,7 @@ import websockets
 import yaml
 from websockets.legacy.server import serve
 
-from config.live_stt_recovery import current_recovery_enabled, recovery_enabled
+from config.policy.listen import resolve_listen_policy
 from config.soniox_idle import idle_close_seconds
 from deploy.compose_runtime_env import compose_manifest
 from testing.live_stt_soak.manifest import render as soak_manifest
@@ -44,48 +44,17 @@ def runtime_manifest(request):
     return loader, manifest
 
 
-def test_stable_recovery_flag_is_scoped_to_prod_listen(runtime_manifest):
-    flag = 'STT_FAILOVER_RECOVERY_ENABLED'
+@pytest.mark.parametrize('environment', ['prod', 'dev'])
+def test_listen_deployment_stage_selects_recovery_policy(runtime_manifest, environment):
     loader, manifest = runtime_manifest
-
-    def declarations(node, path=()):
-        if isinstance(node, dict):
-            for key, value in node.items():
-                if key == flag:
-                    yield path, value
-                else:
-                    yield from declarations(value, (*path, key))
-        elif isinstance(node, list):
-            for index, value in enumerate(node):
-                yield from declarations(value, (*path, index))
-
-    # Exhaustive paths also reject declarations (even false/secret-backed) on
-    # pusher, sync, desktop-backend, jobs, shared config or any future service.
-    assert dict(declarations(manifest)) == {
-        ('environments', 'prod', 'gke', 'backend-listen', 'env'): {'value': 'true', 'category': 'rollout'},
-        ('environments', 'dev', 'gke', 'backend-listen', 'env'): {'value': 'false', 'category': 'rollout'},
-    }
-
-    for environment, expected in (('prod', 'true'), ('dev', 'false')):
-        values = yaml.load(
-            (ROOT / f'backend/charts/backend-listen/{environment}_omi_backend_listen_values.yaml').read_text(),
-            Loader=loader,
-        )
-        assert [entry for entry in values['env'] if entry['name'] == flag] == [{'name': flag, 'value': expected}]
-
-
-@pytest.mark.parametrize('value', [None, 'false'], ids=['unset', 'false'])
-def test_stable_recovery_code_default_remains_off(monkeypatch, value):
-    flag = 'STT_FAILOVER_RECOVERY_ENABLED'
-    if value is None:
-        monkeypatch.delenv(flag, raising=False)
-    else:
-        monkeypatch.setenv(flag, value)
-    token = current_recovery_enabled.set(None)
-    try:
-        assert recovery_enabled() is False
-    finally:
-        current_recovery_enabled.reset(token)
+    deployment_env = manifest['environments'][environment]['gke']['backend-listen']['env']
+    chart = yaml.load(
+        (ROOT / f'backend/charts/backend-listen/{environment}_omi_backend_listen_values.yaml').read_text(),
+        Loader=loader,
+    )
+    chart_env = {entry['name']: entry.get('value') for entry in chart['env']}
+    assert deployment_env['OMI_ENV_STAGE']['value'] == chart_env['OMI_ENV_STAGE'] == environment
+    assert resolve_listen_policy('owner', flags=chart_env).failover_recovery_enabled is (environment == 'prod')
 
 
 def test_idle_close_uses_code_default_in_every_environment(runtime_manifest):
@@ -135,7 +104,7 @@ def test_idle_close_code_default_is_on_with_kill_switch(monkeypatch, value, expe
 @pytest.mark.parametrize('environment', ['prod', 'dev'])
 @pytest.mark.skipif(shutil.which('helm') is None, reason='Helm render contract requires helm')
 def test_canary_renders_only_independent_pinned_deployment(environment):
-    candidate = renderer.render(environment, IMAGE, 2, {'STT_FAILOVER_RECOVERY_ENABLED': 'true'})
+    candidate = renderer.render(environment, IMAGE, 2, {'STT_ROUTING_ON_PERCENT': '10'})
     baseline = renderer.render(environment, IMAGE, 2, {})
     assert candidate['kind'] == 'Deployment'
     assert candidate['metadata']['name'] == f'{environment}-omi-backend-listen-canary'
@@ -156,8 +125,8 @@ def test_canary_renders_only_independent_pinned_deployment(environment):
     assert container['resources'] == baseline['spec']['template']['spec']['containers'][0]['resources']
     assert pod['spec']['terminationGracePeriodSeconds'] == 120
     assert container['lifecycle']['preStop']['exec']['command'] == ['sh', '-c', 'sleep 15']
-    assert [e for e in container['env'] if e['name'] == 'STT_FAILOVER_RECOVERY_ENABLED'] == [
-        {'name': 'STT_FAILOVER_RECOVERY_ENABLED', 'value': 'true'}
+    assert [e for e in container['env'] if e['name'] == 'STT_ROUTING_ON_PERCENT'] == [
+        {'name': 'STT_ROUTING_ON_PERCENT', 'value': '10'}
     ]
 
 
@@ -312,16 +281,16 @@ def test_live_control_snapshot_preserves_manual_runtime_overrides_and_is_not_mut
     container = control['spec']['template']['spec']['containers'][0]
     container['env'] = [
         {'name': 'STT_SERVICE_MODELS', 'value': 'live-reviewed-order'},
-        {'name': 'STT_FAILOVER_RECOVERY_ENABLED', 'value': 'false'},
+        {'name': 'STT_ROUTING_ON_PERCENT', 'value': '0'},
     ]
     container['resources']['limits']['memory'] = '4Gi'
     before = copy.deepcopy(control)
-    candidate = renderer.render('prod', IMAGE, 2, {'STT_FAILOVER_RECOVERY_ENABLED': 'true'}, control)
+    candidate = renderer.render('prod', IMAGE, 2, {'STT_ROUTING_ON_PERCENT': '10'}, control)
     out = candidate['spec']['template']['spec']['containers'][0]
     assert out['resources']['limits']['memory'] == '4Gi'
     assert out['env'] == [
         {'name': 'STT_SERVICE_MODELS', 'value': 'live-reviewed-order'},
-        {'name': 'STT_FAILOVER_RECOVERY_ENABLED', 'value': 'true'},
+        {'name': 'STT_ROUTING_ON_PERCENT', 'value': '10'},
     ]
     assert control == before
     control['metadata']['namespace'] = 'dev-omi-backend'

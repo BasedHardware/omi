@@ -18,8 +18,8 @@ from utils.stt.streaming import STTService
 @pytest.mark.asyncio
 @pytest.mark.parametrize('recovery', [False, True])
 @pytest.mark.parametrize('capacity', [False, True])
-async def test_all_breakers_protected_keeps_static_alias(monkeypatch, isolated, recovery, capacity):
-    monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', str(recovery).lower())
+async def test_all_breakers_protected_keeps_static_alias(pin_stt_recovery, monkeypatch, isolated, recovery, capacity):
+    pin_stt_recovery(recovery)
     monkeypatch.setenv('STT_ROUTING_MODE', 'on')
     monkeypatch.setenv('STT_ROUTING_ON_PERCENT', '100')
     monkeypatch.setenv('SYNTHETIC_FULL', str(capacity).lower())
@@ -292,7 +292,7 @@ def test_rebuild_cap_tracks_registry_without_changing_shadow(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_budget_denial_skipped_attempt_spends_no_admission(monkeypatch, isolated):
+async def test_budget_denial_skipped_attempt_spends_no_admission(pin_stt_recovery, monkeypatch, isolated):
     """A backoff-gated (skipped) paid promotion must not burn the Redis budget:
     admission is spent only after the backoff lease exists for a real dial."""
     from utils.stt import connect_backoff as connect_backoff_module
@@ -302,7 +302,7 @@ async def test_budget_denial_skipped_attempt_spends_no_admission(monkeypatch, is
     monkeypatch.setenv('STT_PAID_SPILLOVER_BUDGET_ENABLED', 'true')
     monkeypatch.setenv('PARAKEET_WINDOW_ALLOCATION_PERCENT', '100')
     monkeypatch.setenv('PARAKEET_FULL', 'true')
-    monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', 'true')
+    pin_stt_recovery(True)
     _prime_chain(
         monkeypatch,
         [

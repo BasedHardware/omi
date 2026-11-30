@@ -559,8 +559,8 @@ async def _wait_requests(client, count: int) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _recovery_on(monkeypatch):
-    monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', 'true')
+def _recovery_on(pin_stt_recovery):
+    pin_stt_recovery(True)
 
 
 def receiver():

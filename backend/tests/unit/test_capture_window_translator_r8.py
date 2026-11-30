@@ -83,9 +83,9 @@ class LocalTransport:
         pass
 
 
-async def recover(monkeypatch, enabled, provider, mode='paced'):
+async def recover(pin_stt_recovery, monkeypatch, enabled, provider, mode='paced'):
     monkeypatch.setenv(FLAG, 'true' if enabled else 'false')
-    monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', 'true')
+    pin_stt_recovery(True)
     receiver, callback, epoch, _, processor, store = harness(monkeypatch, False, provider)
     monkeypatch.setenv(FLAG, 'true' if enabled else 'false')
     receiver.host.stt_service = STTService(provider)
@@ -142,9 +142,13 @@ async def deliver(emit, segment):
 @pytest.mark.parametrize('enabled', [False, True])
 @pytest.mark.parametrize('phase', ['prefix', 'tail'])
 @pytest.mark.parametrize('mode', ['paced', 'legacy'])
-async def test_paced_raw_replay_prefix_and_live_tail_capture_mapping(monkeypatch, provider, enabled, phase, mode):
+async def test_paced_raw_replay_prefix_and_live_tail_capture_mapping(
+    pin_stt_recovery, monkeypatch, provider, enabled, phase, mode
+):
     before = counters()
-    receiver, epoch, transport, emit, processor, store = await recover(monkeypatch, enabled, provider, mode)
+    receiver, epoch, transport, emit, processor, store = await recover(
+        pin_stt_recovery, monkeypatch, enabled, provider, mode
+    )
     if phase == 'prefix':
         await deliver(emit, raw('prefix', 'Recovered prefix.', 0.2, 1.8))
     prefix_rows = await tick(receiver, processor, store)
@@ -320,8 +324,8 @@ async def test_gated_provider_axis_is_never_guessed(monkeypatch, enabled, provid
 
 @pytest.mark.parametrize('provider', PROVIDERS)
 @pytest.mark.parametrize('enabled', [False, True])
-async def test_delayed_prefix_final_never_borrows_live_tail_samples(monkeypatch, provider, enabled):
-    receiver, epoch, transport, emit, processor, store = await recover(monkeypatch, enabled, provider)
+async def test_delayed_prefix_final_never_borrows_live_tail_samples(pin_stt_recovery, monkeypatch, provider, enabled):
+    receiver, epoch, transport, emit, processor, store = await recover(pin_stt_recovery, monkeypatch, enabled, provider)
     tail = b'\2\0' * RATE
     receiver.capture_timeline.accept(tail, T0 + 6, 6)
     assert receiver.stt_socket.send(tail, start_sample=5 * RATE)

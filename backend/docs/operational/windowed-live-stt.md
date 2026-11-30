@@ -54,30 +54,24 @@ This rollout uses `/v1/transcribe`, never the RNNT `/v3/stream` path for the
 | `STT_CIRCUIT_HALF_OPEN_PROBES` | `1` | `1` | `1` |
 | `SONIOX_CIRCUIT_FAILURE_THRESHOLD` | `3` | `3` | `3` |
 | `SONIOX_CIRCUIT_COOLDOWN_SECONDS` | `30` | `30` | `30` |
-| `STT_FAILOVER_RECOVERY_ENABLED` | `false` | `false` | `true` |
 
-**Failover-recovery gate.** `STT_FAILOVER_RECOVERY_ENABLED` selects the session
-mode once at listen-session start; the pin survives mid-session environment
-changes, delayed component construction, successor legs, and spawned writer
-tasks, so changing the value only affects new sessions or replacement pods.
-**Off** (the code default and dev listen setting) runs the pre-recovery
-paths: the 135-second capture cap, plain `asyncio.Queue` provider send queues
+**Failover recovery.** Production Listen resolves recovery on at session
+admission. The policy survives reconnects, delayed component construction,
+successor legs, and spawned writer tasks. Dev Listen and shared callers
+without a recovery pin use the legacy paths: the 135-second capture cap,
+plain `asyncio.Queue` provider send queues
 without writer pacing, the legacy finalize/EOS order, legacy circuit
 rejection semantics (429 records failure/selection bench; account protections
 are unchanged), and the unmanaged `_finishing` latch. The new recovery metrics (`omi_stt_replay_wall_seconds`,
 `omi_stt_replay_audio_seconds_total`, `omi_stt_replay_queue_high_water`,
 `omi_stt_replay_skipped_seconds_total`, `omi_stt_replay_successor_closed_total`,
 `omi_stt_recovery_attempts_total`, `omi_stt_connect_backoff_total`,
-`omi_live_session_terminal_after_text_total`) still register but never emit
-values in this mode. The baseline `omi_stt_replay_seconds_total` metric
-remains available. **On**, configured for prod listen
-with `STT_FAILOVER_RECOVERY_ENABLED=true`, the recovery
-state machine applies: `LiveRecoveryController`, the shared 60s
+`omi_live_session_terminal_after_text_total`) are zero-filled after the first recovery-enabled admission. The baseline `omi_stt_replay_seconds_total` metric
+remains available. Production Listen uses `LiveRecoveryController`, the shared 60s
 episode, 150s bounded replacement headroom, paced `AudioSendQueue` replay, and
-release-not-bench 429 probe handling. **Every recovery description in this
-document below applies only to flag-on sessions.**
+release-not-bench 429 probe handling. **The recovery details below apply to sessions with recovery enabled.**
 
-For the pre-flip canary comparison, set
+For the historical pre-graduation canary comparison, set
 `${canary_pods:regex}` to the escaped exact enabled-canary pod names and
 `${control_pods:regex}` to the escaped exact flag-off control pod names;
 refresh those lists after replacement. These are proposed watches, not executed

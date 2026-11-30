@@ -64,7 +64,7 @@ def test_resolver_equals_unpinned_getters(monkeypatch, mode, percent):
         'PARAKEET_WINDOW_ALLOCATION_PERCENT': percent,
         'STT_ROUTING_REDIS_TIMEOUT_SECONDS': '0.04',
         'STT_ROUTING_DISRUPTION_GATE': '0.09',
-        'STT_FAILOVER_RECOVERY_ENABLED': 'true',
+        'OMI_ENV_STAGE': 'prod',
         'STT_SHED_CONNECT_FAILURES': '5',
         'STT_CIRCUIT_HALF_OPEN_PROBES': '2',
         'STT_ACCOUNT_CIRCUIT_COOLDOWN_SECONDS': '70',
@@ -214,7 +214,9 @@ class Redis:
 @pytest.mark.asyncio
 async def test_restart_reconnect_loads_without_resolving(monkeypatch):
     redis = Redis()
-    original = resolve_listen_policy('owner', flags={'STT_ROUTING_MODE': 'on', 'STT_ROUTING_ON_PERCENT': '100'})
+    original = resolve_listen_policy(
+        'owner', flags={'OMI_ENV_STAGE': 'prod', 'STT_ROUTING_MODE': 'on', 'STT_ROUTING_ON_PERCENT': '100'}
+    )
     resolver = Mock(return_value=original)
     first, source = await store.load_listen_policy('owner', 'conversation', resolver=resolver, redis_client=redis)
     assert source == 'resolved'
@@ -223,8 +225,10 @@ async def test_restart_reconnect_loads_without_resolving(monkeypatch):
     resolver.side_effect = AssertionError('restart must load, never resolve')
     current_listen_policy.set(None)  # fresh pod / process
     monkeypatch.setenv('STT_ROUTING_MODE', 'off')
+    monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     second, source = await store.load_listen_policy('owner', 'conversation', resolver=resolver, redis_client=redis)
     assert source == 'redis' and second == first and second.routing_on
+    assert second.failover_recovery_enabled
     resolver.assert_not_called()
     assert redis.ttls[store.policy_key('owner', 'conversation')] == store.POLICY_TTL_SECONDS >= 4 * 3600
     assert store.policy_key('another-owner', 'conversation') != store.policy_key('owner', 'conversation')

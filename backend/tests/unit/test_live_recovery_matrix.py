@@ -74,8 +74,8 @@ from utils.stt.send_queue import AudioSendQueue, audio_send_deadline
 
 
 @pytest.fixture(autouse=True)
-def _stt_failover_recovery_on(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv('STT_FAILOVER_RECOVERY_ENABLED', 'true')
+def _stt_failover_recovery_on(pin_stt_recovery, monkeypatch: pytest.MonkeyPatch) -> None:
+    pin_stt_recovery(True)
     # The matrix pins source->successor replay across providers. A serving
     # source that dies before text would first get its one same-target
     # retry; that policy has its own tests (test_live_stt_restart_burst_sim,
