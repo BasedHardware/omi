@@ -29,7 +29,7 @@ from utils.other.audio_singleflight import coalesce_rebuild
 from utils.other.playback_cache import write_once, cached_manifest
 from utils.other.playback_identity import playback_manifest_recovery_enabled
 from config.repeat_work import playback_on_demand
-from utils.other.audio_archive_metrics import ARCHIVE_OBJECTS, ARCHIVE_BYTES, PCM_WRITES_AVOIDED
+from utils.other.audio_archive_metrics import ARCHIVE_OBJECTS, ARCHIVE_BYTES
 from utils.other.audio_raw_read_metrics import log_failure
 from utils.other.pcm_frames import align_pcm16_frames
 from utils.other.audio_framed_projection import upload_projection
@@ -38,7 +38,6 @@ from utils.other.audio_frame_playback import group_frame_jobs, read_frame_fragme
 from utils.other.raw_audio_read import (
     list_packs,
     read_pack,
-    verified_pcm_paths,
     pcm_for_span,
     pcm_for_projection,
     invalidate_pack_index,
@@ -996,21 +995,6 @@ def upload_audio_chunks_batch(
                 else None
             ),
         )
-
-    if audio_archive.admitted(uid, 'STOP_PCM') and audio_archive.admitted(uid, 'READ'):
-        try:
-            raw_paths = verified_pcm_paths(private_bucket, uid, conversation_id, sorted_chunks, sample_rate)
-            if raw_paths:
-                PCM_WRITES_AVOIDED.inc()
-                return raw_paths
-        except Exception:
-            record_fallback(
-                component='pusher',
-                from_mode='raw_audio',
-                to_mode='private_cloud_sync',
-                reason='decode_failed',
-                outcome='recovered',
-            )
 
     span = chunk_span(sorted_chunks[0])
     if span is not None and len(sorted_chunks) > 1:

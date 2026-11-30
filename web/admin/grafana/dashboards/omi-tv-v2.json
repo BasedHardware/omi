@@ -22,6 +22,56 @@
     "list": [
       {
         "type": "query",
+        "name": "costTitle",
+        "label": "costTitle",
+        "datasource": {
+          "type": "yesoreyeram-infinity-datasource",
+          "uid": "omi-admin-api"
+        },
+        "query": {
+          "queryType": "infinity",
+          "infinityQuery": {
+            "refId": "variable",
+            "datasource": {
+              "type": "yesoreyeram-infinity-datasource",
+              "uid": "omi-admin-api"
+            },
+            "type": "json",
+            "source": "url",
+            "format": "table",
+            "parser": "backend",
+            "url": "http://127.0.0.1:8899/api/omi/stats/wall/series/health",
+            "url_options": {
+              "method": "GET"
+            },
+            "root_selector": "frames.variableMarginSource",
+            "columns": [
+              {
+                "selector": "costTitle",
+                "text": "text",
+                "type": "string"
+              }
+            ]
+          },
+          "query": "",
+          "refId": "variable"
+        },
+        "definition": "Cost vs revenue title from the ledger status",
+        "hide": 2,
+        "skipUrlSync": true,
+        "refresh": 2,
+        "includeAll": false,
+        "multi": false,
+        "sort": 0,
+        "regex": "",
+        "options": [],
+        "current": {
+          "text": "Cost vs revenue",
+          "value": "Cost vs revenue"
+        }
+      },
+      {
+        "type": "query",
         "name": "healthHelp",
         "label": "healthHelp",
         "datasource": {
@@ -5792,7 +5842,7 @@
     },
     {
       "type": "timeseries",
-      "title": "Cost vs revenue",
+      "title": "${costTitle}",
       "description": "${costHelp}",
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
@@ -6066,7 +6116,7 @@
               "mode": "off"
             }
           },
-          "noValue": "Loading\u2026"
+          "noValue": "\u2014"
         },
         "overrides": [
           {
