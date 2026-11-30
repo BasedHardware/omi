@@ -7,6 +7,8 @@ import 'package:crypto/crypto.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/experiments/wal_source_positions.dart';
+import 'package:omi/services/wals/wal_ring_position.dart';
 import 'package:omi/services/wals/batch_ring_proof.dart';
 import 'package:omi/services/wals/ring_drain_policy.dart';
 export 'package:omi/services/wals/ring_drain_policy.dart' show ringDrainRecoveryEnabled;
@@ -423,6 +425,7 @@ Future<bool> _validateIndexedWal(CustodyWalRef ref, Wal? indexed, {Future<String
 }
 
 class LivePacketOrdinals {
+  final sourceMarks = RingSourceMarks();
   int? _lastCounter;
   int _nextOrdinal = 0;
   bool _broken = false;
@@ -806,6 +809,13 @@ class PendantRingCustody {
       state.evidenceBroken = true;
       return;
     }
+    if (WalSourcePositions.enabled && state.marks.isNotEmpty) {
+      final prev = state.marks.last;
+      // An ADVANCE past the earlier mark can resume a suppressed run.
+      if (state.checkpoint.reportedReadSeq <= prev.ringSeq && state.checkpoint.lastAdvancedSeq <= prev.ringSeq) {
+        state.ordinals.sourceMarks.bracket(prev.ringSeq, mark.ringSeq, prev.ordinalBoundary, boundary);
+      }
+    }
     state.liveAnchorSeq ??= mark.ringSeq;
     state.marks.add((ringSeq: mark.ringSeq, liveIndex: mark.liveIndex, ordinalBoundary: boundary));
     final batch = state.checkpoint._batchSessions[state.batchSessionId];
@@ -1179,6 +1189,21 @@ class PendantRingCustody {
   }
 
   bool isIncarnationInvalid(String deviceId, int epoch) => _state(deviceId, epoch)?.incarnationInvalid ?? false;
+
+  RingSourceMarks? sourceMarks(String deviceId, int? epoch, int? ring) {
+    final s = _devices[deviceId];
+    if (s == null ||
+        !s.connected ||
+        !s.liveEnabled ||
+        s.evidenceBroken ||
+        s.incarnationInvalid ||
+        s.epoch != epoch ||
+        ring == null ||
+        ring != s.checkpoint.ringId) {
+      return null;
+    }
+    return s.ordinals.sourceMarks;
+  }
 
   int? latestEpoch(String deviceId) {
     final s = _devices[deviceId];

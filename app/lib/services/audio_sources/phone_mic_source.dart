@@ -1,5 +1,7 @@
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
+import 'package:omi/services/experiments/wal_source_positions.dart';
+import 'package:uuid/uuid.dart';
 
 /// Audio source for the phone's built-in microphone.
 ///
@@ -10,6 +12,10 @@ import 'package:omi/services/audio_sources/audio_source.dart';
 ///
 /// Each frame gets a monotonic index (0-255 wrapping) as its sync key.
 class PhoneMicSource implements AudioSource {
+  var _root = const Uuid().v4();
+  bool _crossesBoundary = false;
+  int _nextSample = 0;
+
   /// Fixed frame size: 10ms at 16kHz, 16-bit mono = 320 bytes.
   static const int frameSize = 320;
 
@@ -25,10 +31,17 @@ class PhoneMicSource implements AudioSource {
   final List<int> _buffer = [];
   int _frameIndex = 0;
 
+  void noteDiscontinuity() {
+    _root = const Uuid().v4();
+    _nextSample = 0;
+    _crossesBoundary = _buffer.isNotEmpty;
+  }
+
   @override
   List<WalFrame> processBytes(List<int> rawBytes) {
     _buffer.addAll(rawBytes);
     final frames = <WalFrame>[];
+    final positioned = WalSourcePositions.enabled;
 
     while (_buffer.length >= frameSize) {
       final payload = _buffer.sublist(0, frameSize);
@@ -36,8 +49,12 @@ class PhoneMicSource implements AudioSource {
 
       frames.add(WalFrame(
         payload: payload,
+        micEpoch: positioned && !_crossesBoundary ? _root : null,
+        micSampleStart: positioned && !_crossesBoundary ? _nextSample : null,
         syncKey: FrameSyncKey.fromIndex(_frameIndex),
       ));
+      if (!_crossesBoundary) _nextSample += frameSize ~/ 2;
+      _crossesBoundary = false;
       // 1-byte index wraps at 256. This mirrors BLE firmware behavior where
       // packet IDs also repeat. markFrameSynced reverse-scans so the most
       // recent frame is always matched first. Safe because _chunk drains
