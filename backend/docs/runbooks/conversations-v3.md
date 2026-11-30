@@ -268,7 +268,9 @@ before its speaker evidence, counted exactly as the speaker storage's timing fal
 that fallback's hard caps (or a segment id it already holds), logged as `event=v3_transcript_evidence_cap_split`. Every row is sized with the commit codec before it is
 written; a stretch with a row over 768 KiB field or 900 KiB document is planned with main's 900 KiB budget
 (`event=v3_transcript_size_check`); a row within those limits whose speaker evidence the codec drops past its capacity
-is written whole with those bytes, as main's writer would (`outcome=evidence_degraded`). Fallback never shrinks a published row unless that row would then pass Firestore's hard
+is written whole with those bytes, as main's writer would (`outcome=evidence_degraded`, marked
+`v3_kept_whole_degraded`); late speech that would take such a card past the bounded transcript reader's limits goes to
+continuation rows (`event=v3_locked_late_append outcome=bounded_continuation`). Fallback never shrinks a published row unless that row would then pass Firestore's hard
 limits: an open card then loses its stored extent and outline protection and is cut by main's 900 KiB budget and its topics,
 as main would (`outcome=recut`). A locked row appends late speech as
 on main unless the grown row would pass Firestore's hard limits or lose speaker evidence; then it keeps the new turns
