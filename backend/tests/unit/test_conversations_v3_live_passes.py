@@ -2252,7 +2252,7 @@ async def test_a_large_stored_card_compares_equal_and_unchanged_rearms_write_not
     assert len(changed) == 1 and writes == [changed[0]['id']]  # it is written; the unchanged cards are not
 
 
-def degraded_sources(strict, sources, per_source, words, step, rng):
+def degraded_sources(strict, sources, per_source, words, step, rng, status='in_progress', shadow=False):
     """Sources whose lines carry device-sync placements (scope ``sync:<id>``) that only per-segment sidecars keep, so
     a row joining them loses that evidence to the codec's capacity. Returns the landing instant."""
     vocab = ['example', 'planning', 'practical', 'result', 'meeting', 'learning', 'analysis', 'shipping']
@@ -2269,6 +2269,7 @@ def degraded_sources(strict, sources, per_source, words, step, rng):
                 'is_user': True,
                 'person_id': 'synthetic-person',
                 'provider_speaker': {'provider': 'soniox', 'id': 0, 'scope': f'sync:{rid}-{i}', 'timing_store': 'sync'},
+                **({'speaker_grouping_shadow': {'incumbent': 'example'}} if shadow else {}),
             }
             for i in range(per_source)
         ]
@@ -2277,7 +2278,7 @@ def degraded_sources(strict, sources, per_source, words, step, rng):
             rid,
             T0 + timedelta(seconds=index * per_source * step),
             segments,
-            status='in_progress',
+            status=status,
             landed=landed,
         )
         strict.rows[path(rid)] = REAL_PREPARE(strict.rows[path(rid)], UID, 'standard', allow_offload=False)
@@ -2315,7 +2316,7 @@ async def test_a_degraded_row_keeps_its_revision_until_its_content_changes(stric
     loader = production_loader(strict, monkeypatch)
     writes = count_derived_writes(monkeypatch)
     sources = ('a', 'b', 'c', 'd')
-    landed = degraded_sources(strict, sources, 140, 67, 4, random.Random(26786))
+    landed = degraded_sources(strict, sources, 140, 50, 4, random.Random(26786))
     assert await reconcile_at(strict, monkeypatch, landed + timedelta(seconds=20), loader=loader) == 'committed'
     (card,) = derived(strict)
     assert len(decoded(card)) == 560 and sum(placements_of([card])) == 0 and card['sync_content_revision'] == 1
@@ -2373,4 +2374,71 @@ async def test_a_degraded_row_past_the_bounded_read_limits_keeps_main_cuts(stric
             )
             assert same_conversation(UID, card, card)
         if j:
+            assert writes == []
+
+
+def bounded_readable(card):
+    from database import conversations
+
+    try:
+        conversations._decode_public_transcript_segments_bounded(  # pyright: ignore[reportPrivateUsage]
+            UID,
+            card['transcript_segments'],
+            compressed=card.get('transcript_segments_compressed') is True,
+            retain_anchors=True,
+        )
+    except ValueError:
+        return False
+    return True
+
+
+@pytest.mark.asyncio
+async def test_late_speech_in_a_locked_cards_claims_stays_within_the_bounded_reader(strict, monkeypatch):
+    """#26786 round 2: a 560-line degraded card decoding to 451 KB was admitted whole; after it locked, 120 late turns
+    inside its claims grew it (as main appends) to 680 lines and 573 KB decoded, past the bounded reader's 512 KiB:
+    shared chat rejected it and every unchanged re-arm rewrote it. A degraded row is admitted only within the soft
+    share of the bounded reader, so this stretch takes main's cuts (286 + 394 after the late speech, as main), every
+    card stays readable, and unchanged re-arms write nothing."""
+    from database import conversations
+    from database.conversations_v3_write_equality import same_conversation
+
+    size_cap_env(monkeypatch)
+    loader = production_loader(strict, monkeypatch)
+    writes = count_derived_writes(monkeypatch)
+    rng = random.Random(26786)
+    sources = ('a', 'b', 'c', 'd')
+    landed = degraded_sources(strict, sources, 140, 76, 4, rng, status='completed', shadow=True)
+    vocab = ['example', 'planning', 'practical', 'result', 'meeting', 'learning', 'analysis', 'shipping']
+    for j in range(4):
+        writes.clear()
+        if j:
+            for rid in sources:
+                strict.rows[path(rid)].update(v3_pending=True, v3_pending_since=landed)
+        if j == 1:  # late turns inside d's audio, which the first card already claims
+            old = strict.rows[path('d')]
+            segments = conversations.prepare_conversation_for_read(old, UID)['transcript_segments']
+            segments += [
+                {
+                    'id': f'd-late-{i}',
+                    'start': i * 4 + 3.1,
+                    'end': i * 4 + 3.9,
+                    'text': ' '.join(rng.choices(vocab, k=100)),
+                    'speaker': 'SPEAKER_00',
+                    'speaker_id': 0,
+                    'is_user': True,
+                    'person_id': 'synthetic-person',
+                }
+                for i in range(120)
+            ]
+            segments.sort(key=lambda segment: segment['start'])
+            put_source(
+                strict, 'd', old['started_at'], segments, status='completed', landed=landed + timedelta(minutes=11)
+            )
+            strict.rows[path('d')] = REAL_PREPARE(strict.rows[path('d')], UID, 'standard', allow_offload=False)
+        now = landed + timedelta(minutes=10 + j)
+        assert await reconcile_at(strict, monkeypatch, now, loader=loader) == 'committed'
+        cards = derived(strict)
+        assert [len(decoded(card)) for card in cards] == ([286, 274] if j == 0 else [286, 394])  # main's cards
+        assert all(bounded_readable(card) and same_conversation(UID, card, card) for card in cards)
+        if j > 1:
             assert writes == []

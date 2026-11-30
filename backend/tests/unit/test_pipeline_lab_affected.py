@@ -196,6 +196,14 @@ def test_scenario_reach_is_current():
     assert world.audio == set(AUDIO_SCENARIOS)
 
 
+def test_long_sync_evidence_scenario_is_selected_by_its_measured_reach(report):
+    """#26786: the size-check scenario is measured: a size-check change names it, the batch diarizer it never calls
+    does not."""
+    _, rows = report('backend/utils/conversations/v3/size_check.py', 'backend/diarizer/batch_pipeline.py')
+    assert 'long_sync_evidence_stays_whole' in rows['backend/utils/conversations/v3/size_check.py']['scenarios']
+    assert 'long_sync_evidence_stays_whole' not in rows['backend/diarizer/batch_pipeline.py']['scenarios']
+
+
 def test_unmeasured_scenario_is_named_for_anything_the_runner_imports(stage_map, monkeypatch):
     world = stage_map.world()
     names = [*world.names, 'zz_new_scenario']

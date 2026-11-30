@@ -33,6 +33,9 @@ logger = logging.getLogger(__name__)
 FIELD_LIMIT = 768 * 1024
 DOCUMENT_LIMIT = 900 * 1024
 __all__ = ['HARD_DOCUMENT_LIMIT', 'HARD_FIELD_LIMIT']
+# An evidence-degraded row is kept whole only within this share of the bounded transcript reader's limits: the share
+# the soft limits leave under the hard ones, as headroom for late speech a locked row appends (as main) in its claims.
+BOUNDED_SHARE = 0.75
 # Planning passes per reconcile: published-row locks and fallback stretches only grow.
 ATTEMPTS = 5
 
@@ -135,12 +138,15 @@ def prepare(uid, row, prior):
 
 
 def bounded(uid, encoded):
-    """Whether the bounded transcript reader (shared chat, v3 write equality) accepts the encoded transcript."""
+    """Whether the bounded transcript reader (shared chat, v3 write equality) accepts the encoded transcript with the
+    soft limits' headroom (``BOUNDED_SHARE``), so late speech a locked row appends as main stays readable as main's."""
     try:
         conversations._decode_public_transcript_segments_bounded(  # pyright: ignore[reportPrivateUsage]
             uid,
             encoded.get('transcript_segments'),
             compressed=encoded.get('transcript_segments_compressed') is True,
+            max_stored_bytes=int(BOUNDED_SHARE * getattr(conversations, '_PUBLIC_TRANSCRIPT_MAX_STORED_BYTES')),
+            max_decoded_bytes=int(BOUNDED_SHARE * getattr(conversations, '_PUBLIC_TRANSCRIPT_MAX_DECODED_BYTES')),
             retain_anchors=True,
         )
     except Exception:
@@ -169,7 +175,7 @@ def keep_revision(uid, row, prior, encoded):
 
 def check(uid, rows, existing):
     """(stretch keys to plan again with main's budget, ids of rows past a hard limit). Every row whose exact bytes are
-    storable and keep every speaker placement, or are within the soft and bounded-read limits, carries them."""
+    storable and keep every speaker placement, or are within the soft limits and ``bounded``, carries them."""
     over, hard = set(), set()
     for row in rows:
         row.pop(CHECKED_ENCODING, None)
