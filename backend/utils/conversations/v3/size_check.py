@@ -133,12 +133,13 @@ def check(uid, rows, existing):
         prior = existing.get(row['id'])
         row.pop(SUPPRESSED, None)
         encoded, field, document, kept, failed, seen = prepare(uid, row, prior)
-        if encoded is not None and kept and not failed and storable(field, document):
+        locked = prior is not None and not planner.is_unlocked(prior)
+        # A locked row appends as main, whose codec may drop evidence past capacity: its probed bytes are written.
+        if encoded is not None and (kept or locked) and not failed and storable(field, document):
             row[CHECKED_ENCODING] = encoded
             row[SUPPRESSED] = seen.suppressed if seen else []
         elif encoded is not None and not failed and not storable(field, document):
             hard.add(row['id'])
-        locked = prior is not None and not planner.is_unlocked(prior)
         # A codec that keeps failing is left to the normal writer (main's path); only a capacity loss or a size
         # past the soft limits replans the stretch.
         lost = encoded is not None and not kept and not failed

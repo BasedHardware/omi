@@ -5,20 +5,23 @@ hard limit, or losing a speaker placement to the storage's caps, the row keeps w
 inside its own claimed audio (only it can play them), as long as that is within the hard limits; the codec's compact
 timing fallback keeps placements past full-evidence capacity, as on main. Only the speech main's own append dedupe
 calls new and that lies outside the row's claims goes to continuations, cut by main's budget and the evidence budget,
-untitled, and shown on Home as their visible owner was; when only evidence overflows, a continuation Home would hide
-stays on the visible row instead, with its own placement unless that costs one the row keeps without it. A probe whose codec keeps failing leaves main's normal path.
+untitled, and shown on Home as their owner was; when only evidence overflows, a continuation Home would hide stays on
+the visible row instead, each line with its own placement unless that costs one the row already keeps. A probe whose codec keeps failing leaves main's normal path.
 """
 
 import logging
 from copy import deepcopy
 
 from models.transcript_segment import strip_grouping_internal_fields
-from utils.conversations.v3 import planner, size_check, visibility
+from utils.conversations.v3 import planner, size_check
 
 logger = logging.getLogger(__name__)
 
 # Transient (``_v3_``): a window of new late lines split off a locked row; it never time-matches a prior.
 CONTINUATION_FIELD = '_v3_late_continuation'
+# Persisted on a continuation the hard limits required: its owner, whose effective Home visibility it shows.
+OWNER_FIELD = 'v3_home_owner'
+HOME_FIELDS = ('home_hidden', 'home_hidden_reason')
 
 
 def split(window, prior):
@@ -69,6 +72,14 @@ def overflows(uid, row, prior):
     return 'evidence' if size_check.storable(field, document) else 'hard'
 
 
+def shown_as_owner(row, window, existing):
+    """Give a continuation its owner's effective Home visibility, on every build while the owner stands; its own
+    classification and End ownership are untouched."""
+    owner = existing.get(window.get(OWNER_FIELD) or row.get(OWNER_FIELD) or '')
+    if owner and not owner.get('deleted'):
+        row.update({field: owner.get(field) for field in HOME_FIELDS}, **{OWNER_FIELD: owner['id']})
+
+
 def unplaced(line):
     """``line`` without its own speaker placement, so appending it cannot cost the row's stored placements."""
     segment = deepcopy(line['segment'])
@@ -76,16 +87,12 @@ def unplaced(line):
     return {**line, 'segment': segment}
 
 
-def keeps_as_many(uid, row, bare, prior):
-    """Whether ``row`` (short turns with their own placement) stores within the hard limits and keeps every placement
-    ``bare`` (the same turns without it) keeps."""
+def placed(uid, row, prior):
+    """Line indices whose placement ``row``'s commit bytes keep, or None if they fail the codec or a hard limit."""
     encoded, field, document, _, failed, _ = size_check.prepare(uid, row, prior)
     if encoded is None or failed or not size_check.storable(field, document):
-        return False
-    bare_encoded, _, _, _, bare_failed, _ = size_check.prepare(uid, bare, prior)
-    with_own = size_check.placed(uid, row, encoded)
-    without = None if bare_encoded is None or bare_failed else size_check.placed(uid, bare, bare_encoded)
-    return with_own is not None and (without is None or without <= with_own)
+        return None
+    return size_check.placed(uid, row, encoded)
 
 
 def storable(uid, row, prior):
@@ -94,9 +101,10 @@ def storable(uid, row, prior):
     return encoded is None or failed or size_check.storable(field, document)
 
 
-def continuations(window, late, visible=False):
-    """Finished windows of only the new lines, cut by main's estimate and the evidence budget, untitled. ``visible``:
-    they show on Home as their visible owner does (the word gate already passed there), from their first write."""
+def continuations(window, late, owner=None):
+    """Finished windows of only the new lines, cut by main's estimate and the evidence budget, untitled. ``owner``:
+    the locked row the hard limits split them from; they show its effective Home visibility from their first write
+    (``OWNER_FIELD``, ``shown_as_owner``), whatever their own classification, as main's append to it would."""
     if not late:
         return []
     parts = planner._capped(  # pyright: ignore[reportPrivateUsage]
@@ -118,8 +126,8 @@ def continuations(window, late, visible=False):
             '_defer_lock': False,
             CONTINUATION_FIELD: True,
         }
-        if visible:
-            continuation['_stretch_words'] = max(planner.word_count(part), visibility.MIN_HOME_WORDS)
+        if owner is not None:
+            continuation[OWNER_FIELD] = owner['id']
         continuation.pop('existing_id', None)
         result.append(continuation)
     return result

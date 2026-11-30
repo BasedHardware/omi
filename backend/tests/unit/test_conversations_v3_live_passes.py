@@ -1426,9 +1426,18 @@ def assert_playable(rows, origins):
             assert any(a <= start and end <= b for a, b in pieces), (each['id'], segment['id'])
 
 
+# (originals stamped, in-claim turns, late turns stamped/not in order, sidecar capacity, late turns keeping their own)
+EVIDENCE_CASES = {
+    'unstamped': (False, 10, (None,), 25, ()),
+    'stamped': (True, 10, (True,), 25, (0,)),
+    'mixed': (True, 5, (True, False), 31, (0,)),
+    'alternating': (True, 5, (True, False, True, False), 32, (0, 1)),
+}
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize('originals', ['unstamped', 'stamped'])
-async def test_evidence_only_overflow_keeps_claim_bound_turns_on_the_locked_card(strict, monkeypatch, originals):
+@pytest.mark.parametrize('case', list(EVIDENCE_CASES))
+async def test_evidence_only_overflow_keeps_claim_bound_turns_on_the_locked_card(strict, monkeypatch, case):
     """Round-14 review, at a tenth: a locked card whose placements carry no timing stamps (only per-segment sidecars,
     MAX_SEGMENTS per row, keep them), then a same-length revision with ten distinct 0.7 s turns inside its claim and
     ten older turns omitted. The grown card loses evidence but is within the hard limits, so all ten stay on it, as
@@ -1437,15 +1446,19 @@ async def test_evidence_only_overflow_keeps_claim_bound_turns_on_the_locked_card
     (``below_word_minimum``): it stays on the visible card too, as main, 11/11 playable, on re-arm too.
     Round-16 review (``stamped``): the originals carry batch timing stamps and the late turn a valid stamp in its own
     unit, while the ten unstamped in-claim turns still overflow the sidecars. As on main, the committed bytes keep every
-    original placement and the late turn's own, on re-arm too."""
+    original placement and the late turn's own, on re-arm too.
+    Round-17 review (``mixed``: 250 + 5 + 2 lines, the sidecars hold 256; ``alternating``): late turns are chosen in
+    order, each keeping its own placement only if every placement already kept stays. The committed bytes keep every
+    original and in-claim placement plus exactly those late turns', on re-arm too."""
     from tests.unit.test_conversations_v3_engine import dinner_segments
     from utils.conversations import speaker_grouping_storage as storage
 
+    stamped, count, late_stamps, capacity, keeping = EVIDENCE_CASES[case]
     scaled_budgets(monkeypatch)
-    monkeypatch.setattr(storage, 'MAX_SEGMENTS', 25)
+    monkeypatch.setattr(storage, 'MAX_SEGMENTS', capacity)
     size_guard(monkeypatch, factor=10)
     first = dinner_segments(lines=25, minutes=10)
-    for index, segment in enumerate(first if originals == 'unstamped' else ()):
+    for index, segment in enumerate(() if stamped else first):
         segment['provider_speaker'] = {'provider': 'soniox', 'id': index % 3}  # no unit, no timing store
     last = T0 + timedelta(seconds=first[-1]['end'])
     put_recording(strict, first, status='completed', landed=last)
@@ -1456,23 +1469,29 @@ async def test_evidence_only_overflow_keeps_claim_bound_turns_on_the_locked_card
     stored = [s['id'] for s in decoded(strict.rows[path(card['id'])])]
     turns = [
         {**first[i], 'id': f'new-{i}', 'text': f'Distinct turn {i}.', 'start': first[i]['end'] + 0.5}
-        for i in range(12, 22)
+        for i in range(12, 12 + count)
     ]
     for turn in turns:
         turn['end'] = turn['start'] + 0.7
         turn['provider_speaker'] = {'provider': 'soniox', 'id': 1}  # no unit, no timing store
     put_recording(strict, sorted([*first[10:], *turns], key=lambda s: s['start']), status='completed', landed=last)
-    short = {'id': 'short', 'text': 'Okay see you there then.', 'start': 2.0, 'end': 3.5, 'is_user': True}
-    if originals == 'stamped':
-        short['provider_speaker'] = {
-            'provider': 'soniox',
-            'id': 2,
-            'scope': 'final:batch:late:0',
-            'timing_store': 'batch',
+    shorts = []
+    for index, stamp in enumerate(late_stamps):
+        short = {
+            'id': f'short-{index}',
+            'text': 'Okay see you there then.',
+            'start': 2.0 + 2 * index,
+            'end': 3.5 + 2 * index,
+            'is_user': True,
         }
+        if stamp is not None:
+            short['provider_speaker'] = {'provider': 'soniox', 'id': 2}
+        if stamp:
+            short['provider_speaker'].update(scope=f'final:batch:late:{index}', timing_store='batch')  # its own unit
+        shorts.append(short)
     at = last + timedelta(seconds=1)
-    put_source(strict, 'late0', at, [short], status='completed', landed=last, level='standard')
-    strict.rows[path('late0')]['audio_files'] = [{'id': 'fl', 'started_at': at, 'duration': 10}]
+    put_source(strict, 'late0', at, shorts, status='completed', landed=last, level='standard')
+    strict.rows[path('late0')]['audio_files'] = [{'id': 'fl', 'started_at': at, 'duration': 20}]
     for rearm in (False, True):
         if rearm:
             for rid in ('r', 'late0'):
@@ -1480,44 +1499,58 @@ async def test_evidence_only_overflow_keeps_claim_bound_turns_on_the_locked_card
         assert await run(strict, monkeypatch, last + timedelta(minutes=30 + 10 * rearm)) == 'committed'
         (kept,) = derived(strict)
         assert kept['id'] == card['id'] and not kept['home_hidden']
-        assert sorted(s['id'] for s in decoded(kept)) == sorted([*stored, *(t['id'] for t in turns), 'short'])
+        assert sorted(s['id'] for s in decoded(kept)) == sorted(
+            [*stored, *(t['id'] for t in turns), *(s['id'] for s in shorts)]
+        )
         assert_playable([kept], {'r': T0, 'late0': at})
-        if originals == 'stamped':
+        if stamped:
             segments = deepcopy(decoded(kept))
             assert storage.reveal_segments(segments, UID, report_rejection=False)
             placed = {s['id'] for s in segments if isinstance(s.get('provider_speaker'), dict)}
-            assert {*stored, 'short'} <= placed  # every original placement and the late turn's own
+            claimed = {t['id'] for t in turns} if count + len(keeping) + len(stored) <= capacity else set()
+            assert placed == {*stored, *claimed, *(shorts[index]['id'] for index in keeping)}, (case, rearm)
 
 
 @pytest.mark.asyncio
-async def test_a_required_continuation_shows_as_its_visible_owner(strict, monkeypatch):
-    """Round-16 review, at a twentieth: a visible End card grows from 35 to 54 lines, to 49,872 B field / 51,023 B
-    document (the review's 450 -> 777 lines, 1,043,824 / 1,045,746 B). Ten more turns, 140 words, from another late source would pass
-    the hard limits, so they need a continuation. Main shows them on its visible card at once; the continuation is
-    visible on its first committed write (as its own row Home would hide it as ``below_word_minimum``)."""
+@pytest.mark.parametrize('kind', ['conversation', 'media', 'background'])
+async def test_a_required_continuation_shows_as_its_visible_owner(strict, monkeypatch, kind):
+    """Round-16/17 reviews, at a twentieth: a visible End card grows from 35 to 54 lines, to 49,872 B field /
+    51,023 B document (the review's 450 -> 777 lines, 1,043,824 / 1,045,746 B). Ten more turns, 140 words, from
+    another late source would pass the hard limits, so they need a continuation. Main shows them on its visible card
+    at once; the continuation takes the owner's effective Home visibility on its first committed write, whatever
+    the classification (conversation, media, recognized background: each would hide it as its own row), keeps its
+    own classification, plays 10/10, and stays visible on re-arm."""
     from tests.unit.test_conversations_v3_engine import dinner_segments
 
     size_check = scaled_budgets(monkeypatch, 20)
     written = size_guard(monkeypatch, factor=20)
+    outline = [{'first_line': 1, 'kind': kind, 'title': 'Talk', 'line': '', 'people': [], 'sections': []}]
     first = dinner_segments(lines=35, minutes=15)
     last = T0 + timedelta(seconds=first[-1]['end'])
     put_recording(strict, first, status='completed', landed=last)
-    assert await run(strict, monkeypatch, last + timedelta(minutes=10)) == 'committed'
+    assert await run(strict, monkeypatch, last + timedelta(minutes=10), outline_entries=outline) == 'committed'
     (card,) = derived(strict)
     strict.rows[path(card['id'])].update({service.planner.CUT_FIELD: last + timedelta(seconds=280), 'manual_end': True})
     lines, row = late_recording('late0', last + timedelta(seconds=1), 19, 120, seed=0)
     strict.rows[path('late0')] = row
-    assert await run(strict, monkeypatch, last + timedelta(minutes=30)) == 'committed'
+    assert await run(strict, monkeypatch, last + timedelta(minutes=30), outline_entries=outline) == 'committed'
     (grown,) = derived(strict)
     assert grown['id'] == card['id'] and not grown['home_hidden'] and len(decoded(grown)) == 54
     assert size_check.FIELD_LIMIT < max(f for f, _ in written) <= size_check.HARD_FIELD_LIMIT
-    ten, row = late_recording('late1', last + timedelta(seconds=2), 10, 14, seed=1)
-    strict.rows[path('late1')] = row
-    assert await run(strict, monkeypatch, last + timedelta(minutes=40)) == 'committed'
-    rows = derived(strict)
-    (continuation,) = [r for r in rows if r['id'] != card['id']]
-    assert sorted(s['id'] for s in decoded(continuation)) == sorted(s['id'] for s in ten)
-    assert continuation['home_hidden'] is False  # on its first committed write
+    at = last + timedelta(seconds=2)
+    ten, row = late_recording('late1', at, 10, 14, seed=1)
+    strict.rows[path('late1')] = {**row, 'audio_files': [{'id': 'f1', 'started_at': at, 'duration': 60}]}
+    for rearm in (False, True):
+        if rearm:
+            strict.rows[path('late1')]['v3_pending'] = True
+        now = last + timedelta(minutes=40 + 10 * rearm)
+        assert await run(strict, monkeypatch, now, outline_entries=outline) == 'committed'
+        rows = derived(strict)
+        (continuation,) = [r for r in rows if r['id'] != card['id']]
+        assert sorted(s['id'] for s in decoded(continuation)) == sorted(s['id'] for s in ten)
+        assert continuation['home_hidden'] is False  # from its first committed write
+        assert continuation['kind'] == grown['kind'] and not continuation['manual_end'] or rearm
+        assert_playable([continuation], {'late1': at})
 
 
 def entropy_lines(prefix, count, words, seed, step=10.0):

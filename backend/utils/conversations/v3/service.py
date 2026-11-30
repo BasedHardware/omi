@@ -874,6 +874,8 @@ async def _plan_projection(
                 allocated=allocated,
                 manual_end_home_visible=manual_end_home_visible_enabled(),
             )
+            # A continuation the hard limits required shows on Home as its owner does (main appended there).
+            locked_append.shown_as_owner(row, window, existing)
             if (
                 size_cap
                 and prior
@@ -885,26 +887,27 @@ async def _plan_projection(
                 # evidence, keeps what it published plus the new turns inside its own claimed audio (only it can
                 # play them; past full-evidence capacity the codec's compact timing keeps their placements). The
                 # rest goes to continuation rows (v3/locked_append), except, when only evidence overflows, speech
-                # Home would hide on its own: it stays on the visible row (with its placement where that costs no
-                # other). If even that is
+                # Home would hide on its own: it stays on the visible row (each line with its own placement where that
+                # costs no other). If even that is
                 # past a hard limit the row grows as on main and the pass parks. Any row that stores intact appends
                 # as main.
                 held, late = locked_append.split(window, prior)
                 excess = late and await run_blocking(db_executor, locked_append.overflows, uid, row, prior)
                 if excess:
                     inside, rest = locked_append.claimed(late, recordings, prior['id'])
-                    # A continuation the hard limits require shows as its visible owner did (main appended there).
-                    visible = excess == 'hard' and prior.get('home_hidden') is False
-                    routed = locked_append.continuations(window, rest, visible=visible)
+                    routed = locked_append.continuations(window, rest, owner=prior if excess == 'hard' else None)
                     short = []
                     for part in list(routed) if excess == 'evidence' else ():
                         if planner.build(uid, part, recordings, None, allocated=allocated)['home_hidden']:
                             routed.remove(part)
                             short.extend(part['lines'])
 
-                    def retained(extra):
+                    def retained(own):
+                        # ``own``: the short lines that keep their own placement; the others are appended without.
                         keep = {id(line): line for line in held + inside}
-                        keep.update((id(line), extra(line)) for line in short)
+                        keep.update(
+                            (id(line), line if id(line) in own else locked_append.unplaced(line)) for line in short
+                        )
                         lines = [keep[id(line)] for line in window['lines'] if id(line) in keep]
                         kept = {**window, 'lines': lines}
                         return kept, (
@@ -920,14 +923,20 @@ async def _plan_projection(
                             else None
                         )
 
-                    kept, kept_row = retained(lambda line: line)
-                    if short:
-                        # Their own placement goes only if keeping it would cost a placement the row keeps without it.
-                        bare, bare_row = retained(locked_append.unplaced)
-                        if not await run_blocking(
-                            db_executor, locked_append.keeps_as_many, uid, kept_row, bare_row, prior
-                        ):
-                            kept, kept_row = bare, bare_row
+                    # Turn by turn, a short line keeps its own placement only if every placement already kept stays.
+                    own = set()
+                    kept, kept_row = retained(own)
+                    found = (
+                        await run_blocking(db_executor, locked_append.placed, uid, kept_row, prior) if short else None
+                    )
+                    for line in short:
+                        if found is None:
+                            break  # the stripped row itself fails the codec or a hard limit: main's path decides
+                        trial, trial_row = retained(own | {id(line)})
+                        more = await run_blocking(db_executor, locked_append.placed, uid, trial_row, prior)
+                        if more is not None and found <= more:
+                            own.add(id(line))
+                            kept, kept_row, found = trial, trial_row, more
                     if kept_row is None or await run_blocking(
                         db_executor, locked_append.storable, uid, kept_row, prior
                     ):
