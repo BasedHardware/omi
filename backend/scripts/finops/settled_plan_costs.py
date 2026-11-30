@@ -34,29 +34,31 @@ def plan_dates(rows: list[dict]) -> list[str]:
 
 
 def settlement_query(project: str, dataset: str, dates: list[str]) -> str:
+    """Select one warehouse snapshot and fingerprint the accounting inputs used for allocation."""
     check_date_bound(dates)
     scope = ", ".join(f"DATE '{dt.date.fromisoformat(day).isoformat()}'" for day in dates)
     table = f"{project}.{dataset}"
     return f"""
 WITH latest AS (
-  SELECT date, source, run_id, computed_at, line, usd, in_margin_basis, in_all_in
+  SELECT date, source, line, status, basis_version, basis_class, usd, in_margin_basis, in_all_in
   FROM `{table}.spend_daily`
   WHERE date IN ({scope}) AND status != 'provisional'
   QUALIFY run_id = FIRST_VALUE(run_id) OVER (
     PARTITION BY date, source ORDER BY computed_at DESC, run_id DESC)
 ), book AS (
-  SELECT date, plan, mrr_usd, run_id, computed_at
+  SELECT date, plan, mrr_usd
   FROM `{table}.plan_revenue_daily`
   WHERE date IN ({scope})
   QUALIFY run_id = FIRST_VALUE(run_id) OVER (
     PARTITION BY date ORDER BY computed_at DESC, run_id DESC)
 ), revisions AS (
-  SELECT date, TO_HEX(SHA256(TO_JSON_STRING(ARRAY_AGG(
-    STRUCT(source, run_id, computed_at) ORDER BY source, run_id, computed_at)))) AS revision
+  SELECT date, TO_HEX(SHA256(TO_JSON_STRING(ARRAY_AGG(payload ORDER BY payload)))) AS revision
   FROM (
-    SELECT DISTINCT date, CONCAT('spend:', source) AS source, run_id, computed_at FROM latest
+    SELECT date, TO_JSON_STRING(STRUCT('spend' AS kind, source, line, status, basis_version,
+      basis_class, in_margin_basis, in_all_in, CAST(usd AS STRING) AS usd)) AS payload FROM latest
     UNION ALL
-    SELECT DISTINCT date, 'revenue' AS source, run_id, computed_at FROM book
+    SELECT date, TO_JSON_STRING(STRUCT('revenue' AS kind, plan,
+      CAST(mrr_usd AS STRING) AS mrr_usd)) AS payload FROM book
   )
   GROUP BY date
 ), ledger_pools AS (

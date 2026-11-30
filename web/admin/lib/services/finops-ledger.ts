@@ -26,31 +26,33 @@ const PLAN_WINDOW = `date BETWEEN DATE_SUB(@today, INTERVAL 34 DAY) AND DATE_SUB
 /**
  * ONE statement, so the line rows and margin_daily's totals come from the same
  * table snapshot: two jobs could straddle a producer load and stack one run's
- * lines against another run's totals (review r1 P1). margin_daily is a view
- * over spend_daily; BigQuery reads every table of a statement at one time.
+ * lines against another run's totals. BigQuery reads all tables in a statement
+ * from one snapshot. The revision hashes the selected accounting rows and
+ * plan MRR. Mercury can rewrite an identical row under a new run ID without
+ * invalidating the allocation.
  */
 export const LEDGER_QUERY = `
 WITH latest AS (
-  SELECT date, line, source, status, usd, in_all_in, in_margin_basis, basis_class, basis_version, run_id, computed_at
+  SELECT date, line, source, status, usd, in_all_in, in_margin_basis, basis_class, basis_version
   FROM \`based-hardware.omi_finops.spend_daily\`
   WHERE ${WINDOW}
     AND status != 'provisional'
   QUALIFY run_id = FIRST_VALUE(run_id) OVER (
     PARTITION BY date, source ORDER BY computed_at DESC, run_id DESC)
 ), book AS (
-  SELECT date, plan, mrr_usd, run_id, computed_at
+  SELECT date, plan, mrr_usd
   FROM \`based-hardware.omi_finops.plan_revenue_daily\`
   WHERE ${PLAN_WINDOW}
   QUALIFY run_id = FIRST_VALUE(run_id) OVER (
     PARTITION BY date ORDER BY computed_at DESC, run_id DESC)
 ), revisions AS (
-  -- Same normalized source/run/compute-time identity as settled_plan_costs.py.
-  SELECT date, TO_HEX(SHA256(TO_JSON_STRING(ARRAY_AGG(
-    STRUCT(source, run_id, computed_at) ORDER BY source, run_id, computed_at)))) AS revision
+  SELECT date, TO_HEX(SHA256(TO_JSON_STRING(ARRAY_AGG(payload ORDER BY payload)))) AS revision
   FROM (
-    SELECT DISTINCT date, CONCAT('spend:', source) AS source, run_id, computed_at FROM latest
+    SELECT date, TO_JSON_STRING(STRUCT('spend' AS kind, source, line, status, basis_version,
+      basis_class, in_margin_basis, in_all_in, CAST(usd AS STRING) AS usd)) AS payload FROM latest
     UNION ALL
-    SELECT DISTINCT date, 'revenue' AS source, run_id, computed_at FROM book
+    SELECT date, TO_JSON_STRING(STRUCT('revenue' AS kind, plan,
+      CAST(mrr_usd AS STRING) AS mrr_usd)) AS payload FROM book
   )
   GROUP BY date
 ), plan_rows AS (

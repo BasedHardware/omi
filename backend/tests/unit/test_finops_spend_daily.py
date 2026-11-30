@@ -926,3 +926,17 @@ def test_coding_plan_memo_debits_engineering_once_and_leaves_one_time_memo(modul
     modules.assemble.split_coding_plans(split, DAY, 40.0, coding_one_time)
     assert split == previous
     assert 'coding-plan classification unavailable' in capsys.readouterr().err
+
+
+def test_plan_settlement_fingerprint_uses_the_same_accounting_payload_as_tv():
+    query = load("settled_plan_costs").settlement_query("example", "finops", [DAY])
+    tv = (FINOPS.parents[2] / "web/admin/lib/services/finops-ledger.ts").read_text()
+
+    def revisions(sql):
+        return sql.split("), revisions AS (", 1)[1].split("  GROUP BY date", 1)[0]
+
+    assert revisions(query) == revisions(tv)
+    assert "run_id" not in revisions(query)
+    assert "computed_at" not in revisions(query)
+    assert "plan," in revisions(query)
+    assert "CAST(usd AS STRING)" in revisions(query)
