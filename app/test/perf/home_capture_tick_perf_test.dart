@@ -26,7 +26,7 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
   @override
   bool get localPreviewAdmitted => false;
 
-  _Capture(this.live, {this.batch = false});
+  _Capture(this.live);
   @override
   LocalSttFailure? localSttFailure;
   int localRetries = 0;
@@ -43,7 +43,6 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
 
   final _Live live;
   final bool failure = false;
-  final bool batch;
 
   /// Phone capture marked `interrupted` by the controller.
   final bool interrupted = false;
@@ -98,7 +97,7 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
   }
 
   @override
-  int? get offlineRecordingElapsedSeconds => offlineElapsedOverride ?? (batch ? 125 : null);
+  int? get offlineRecordingElapsedSeconds => offlineElapsedOverride;
   @override
   bool get isPendantBatchRecording => live == _Live.pendantBatch;
   @override
@@ -122,7 +121,7 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
   @override
   List<ConversationPhoto> get photos => const [];
   @override
-  int? get offlineRecordingStartedAt => batch ? 1 : null;
+  int? get offlineRecordingStartedAt => null;
   @override
   Duration? get customSttBufferingDuration => null;
   @override
@@ -231,11 +230,10 @@ void main() {
       }
     });
   }
-  for (final batch in [false, true]) {
-    testWidgets('visible ${batch ? 'batch' : 'call'} clock ticks and catches up after a hidden tab', (tester) async {
-      SharedPreferencesUtil().batchModeEnabled = batch;
-      final capture = _Capture(_Live.pendant, batch: batch)..offlineElapsedOverride = 125;
-      final call = _Call(batch ? PhoneCallState.idle : PhoneCallState.active);
+  {
+    testWidgets('visible call clock ticks and catches up after a hidden tab', (tester) async {
+      final capture = _Capture(_Live.pendant)..offlineElapsedOverride = 125;
+      final call = _Call(PhoneCallState.active);
       final device = _Device(paired: false);
       final visible = ValueNotifier(true);
       addTearDown(capture.dispose);
@@ -260,16 +258,16 @@ void main() {
         ),
       ));
       LiveCaptureCard card() => tester.widget(find.byType(LiveCaptureCard));
-      final initial = batch ? 125 : 190;
+      const initial = 190;
       expect(card().elapsed?.inSeconds, initial);
       capture.offlineElapsedOverride = initial + 1;
-      call.callDuration = Duration(seconds: initial + 1);
+      call.callDuration = const Duration(seconds: initial + 1);
       await tester.pump(const Duration(seconds: 1));
       expect(card().elapsed?.inSeconds, initial + 1);
       visible.value = false;
       await tester.pump();
       capture.offlineElapsedOverride = initial + 6;
-      call.callDuration = Duration(seconds: initial + 6);
+      call.callDuration = const Duration(seconds: initial + 6);
       await tester.pump(const Duration(seconds: 5));
       expect(card().elapsed?.inSeconds, initial + 1, reason: 'hidden clock has no UI timer rebuild');
       visible.value = true;

@@ -38,7 +38,7 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
   @override
   bool get localPreviewAdmitted => false;
 
-  _Capture(this.live, {this.failure = false, this.batch = false});
+  _Capture(this.live, {this.failure = false});
 
   @override
   LocalSttFailure? localSttFailure;
@@ -56,7 +56,6 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
 
   final _Live live;
   final bool failure;
-  final bool batch;
 
   int pauses = 0;
   int resumes = 0;
@@ -96,7 +95,7 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
   }
 
   @override
-  int? get offlineRecordingElapsedSeconds => offlineElapsedOverride ?? (batch ? 125 : null);
+  int? get offlineRecordingElapsedSeconds => offlineElapsedOverride;
   @override
   bool get isPendantBatchRecording => live == _Live.pendantBatch;
   @override
@@ -494,51 +493,6 @@ void main() {
     });
   });
 
-  group('Transcribe Later card', () {
-    testWidgets('storage full: no Pause, a warning that explains, controls at least 44pt', (tester) async {
-      SharedPreferences.setMockInitialValues({'batchStorageFull': true, 'batchModeEnabled': true});
-      await SharedPreferencesUtil.init();
-      await pump(tester, const ConversationCaptureWidget(showsCall: true),
-          capture: _Capture(_Live.pendantBatch, batch: true));
-      expect(find.text(en.paused), findsOneWidget);
-      expect(find.textContaining(en.capturePhoneStorageFull), findsOneWidget);
-      expect(find.bySemanticsLabel(en.pause), findsNothing);
-      for (final label in [en.newRecording]) {
-        final size = tester.getSize(find.ancestor(of: find.text(label), matching: find.byType(TextButton)));
-        expect(size.height, greaterThanOrEqualTo(44));
-      }
-      await tester.tap(find.text(en.paused));
-      await tester.pumpAndSettle();
-      expect(find.text(en.transcribeLaterStorageFull), findsOneWidget);
-    });
-
-    testWidgets('unverified pendant batch keeps controls without claiming saved audio or elapsed time', (tester) async {
-      SharedPreferencesUtil().batchModeEnabled = true;
-      addTearDown(() => SharedPreferencesUtil().batchModeEnabled = false);
-      final capture = _Capture(_Live.pendantBatch)
-        ..verified = false
-        ..offlineElapsedOverride = 125;
-      await pump(tester, const ConversationCaptureWidget(showsCall: true), capture: capture);
-      expect(find.text(en.captureSourcePendant), findsOneWidget);
-      expect(find.text(en.pause), findsOneWidget);
-      expect(find.text(en.captureAudioSavedTranscribesLater), findsNothing);
-      expect(tester.widget<LiveCaptureCard>(find.byType(LiveCaptureCard)).elapsed, isNull);
-      await tester.pump(const Duration(minutes: 1));
-      expect(tester.widget<LiveCaptureCard>(find.byType(LiveCaptureCard)).elapsed, isNull);
-      await tester.pumpWidget(const SizedBox.shrink());
-    });
-
-    testWidgets('recording: the live card layout with an elapsed timer', (tester) async {
-      SharedPreferencesUtil().batchModeEnabled = true;
-      await pump(tester, const ConversationCaptureWidget(showsCall: true),
-          capture: _Capture(_Live.pendantBatch, batch: true));
-      expect(find.text(en.recording), findsOneWidget);
-      expect(find.text('2:05  ·  ${en.captureAudioSavedTranscribesLater}'), findsOneWidget);
-      expect(find.text(en.pause), findsOneWidget);
-      expect(find.text(en.transcribeLaterNote), findsNothing, reason: 'settings copy is not a status');
-    });
-  });
-
   testWidgets('unverified pendant keeps its transcript and controls without Listening or a timer', (tester) async {
     final capture = _Capture(_Live.pendant)..verified = false;
     await pump(tester, const ConversationCaptureWidget(showsCall: true), capture: capture);
@@ -582,50 +536,6 @@ void main() {
       final glyphs = tester.widgetList<BatteryGlyph>(find.byType(BatteryGlyph)).toList();
       expect(glyphs.map((g) => g.critical), [false, true]);
       expect(tester.getSize(find.byType(BatteryGlyph).first), const Size(20, 10));
-    });
-  });
-
-  group('Transcribe Later (batch) card controls', () {
-    setUp(() => SharedPreferencesUtil().batchModeEnabled = true);
-
-    testWidgets('tapping Pause in batch mode transitions button to Resume, clears spinner, and freezes elapsed timer',
-        (tester) async {
-      final capture = _Capture(_Live.pendantBatch, batch: true);
-      await pump(tester, const ConversationCaptureWidget(showsCall: true), capture: capture);
-      expect(find.text(en.recording), findsOneWidget);
-      expect(find.textContaining(en.captureAudioSavedTranscribesLater), findsOneWidget);
-      expect(find.text(en.pause), findsOneWidget);
-      expect(find.byType(OmiSpinner), findsNothing);
-
-      await tester.tap(find.text(en.pause));
-      await tester.pumpAndSettle();
-
-      expect(capture.offlineMuteToggles, 1);
-      expect(capture.offlineMuted, isTrue);
-      expect(find.text(en.paused), findsOneWidget);
-      expect(find.text(en.resume), findsOneWidget);
-      expect(find.byType(OmiSpinner), findsNothing);
-      expect(tester.widget<LiveCaptureCard>(find.byType(LiveCaptureCard)).elapsed, const Duration(seconds: 125));
-
-      // Advance time and verify timer remains frozen
-      await tester.pump(const Duration(seconds: 10));
-      expect(tester.widget<LiveCaptureCard>(find.byType(LiveCaptureCard)).elapsed, const Duration(seconds: 125));
-    });
-
-    testWidgets('tapping Resume in batch mode unpauses and restores recording state', (tester) async {
-      final capture = _Capture(_Live.pendantBatch, batch: true)..offlineMutedState = true;
-      await pump(tester, const ConversationCaptureWidget(showsCall: true), capture: capture);
-      expect(find.text(en.paused), findsOneWidget);
-      expect(find.text(en.resume), findsOneWidget);
-
-      await tester.tap(find.text(en.resume));
-      await tester.pumpAndSettle();
-
-      expect(capture.offlineMuteToggles, 1);
-      expect(capture.offlineMuted, isFalse);
-      expect(find.text(en.recording), findsOneWidget);
-      expect(find.text(en.pause), findsOneWidget);
-      expect(find.byType(OmiSpinner), findsNothing);
     });
   });
 }

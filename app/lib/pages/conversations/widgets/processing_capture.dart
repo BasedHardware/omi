@@ -16,16 +16,12 @@ import 'package:flutter/material.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
 
-import 'package:omi/backend/preferences.dart';
-import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/pages/episodes/episode_presentation.dart';
 import 'package:omi/pages/episodes/live_episode_page.dart';
 import 'package:omi/pages/capture/widgets/widgets.dart';
 import 'package:omi/pages/conversations/capture_state_labels.dart';
-import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/providers/capture_provider.dart';
-import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/enums.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/backend/schema/phone_call.dart';
@@ -34,26 +30,20 @@ import 'package:omi/pages/conversations/widgets/live_capture_card.dart';
 import 'package:omi/pages/conversations/widgets/live_conversation_pause_button.dart';
 import 'package:omi/pages/phone_calls/active_call_page.dart';
 import 'package:omi/ui/ui.dart';
-import 'package:omi/widgets/capture_sources.dart';
 
 class ConversationCaptureWidget extends StatefulWidget {
   const ConversationCaptureWidget({
     super.key,
     this.showsCall = false,
     this.deferStreamingToEpisode = false,
-    this.homeRowForTranscribeLater = false,
   });
 
   /// Home shows an Omi call on this card; the Conversations tab has its own call banner.
   final bool showsCall;
 
   /// Episodes on: a streaming capture is the live episode row in Today, so this card stays for the
-  /// states that are not an episode (a call or Transcribe Later).
+  /// states that are not an episode (a call).
   final bool deferStreamingToEpisode;
-
-  /// Home's Transcribe Later row uses the same shape as every other Home row; its actions live in
-  /// a sheet instead of under the status.
-  final bool homeRowForTranscribeLater;
 
   @override
   State<ConversationCaptureWidget> createState() => _ConversationCaptureWidgetState();
@@ -61,7 +51,6 @@ class ConversationCaptureWidget extends StatefulWidget {
 
 class _ConversationCaptureWidgetState extends State<ConversationCaptureWidget> {
   Timer? _offlineTicker;
-  int _offlineTick = 0;
 
   @override
   void initState() {
@@ -82,15 +71,6 @@ class _ConversationCaptureWidgetState extends State<ConversationCaptureWidget> {
               (!deferred &&
                   (provider.offlineRecordingStartedAt != null || provider.customSttBufferingDuration != null)))) {
         setState(() {}); // the elapsed time on the card
-      }
-      _offlineTick++;
-      // The pendant card is fed by prefs the native drain engine writes; reload
-      // periodically because the Dart prefs cache doesn't see native writes.
-      if (_offlineTick % 10 == 0 &&
-          SharedPreferencesUtil().batchModeEnabled &&
-          provider.recordingDevice?.type == DeviceType.limitless) {
-        await SharedPreferencesUtil.reload();
-        if (mounted && TickerMode.valuesOf(context).enabled) setState(() {});
       }
     });
   }
@@ -137,9 +117,8 @@ class _ConversationCaptureWidgetState extends State<ConversationCaptureWidget> {
 
     return Consumer<CaptureProvider>(
       builder: (context, provider, child) {
-        final batch = SharedPreferencesUtil().batchModeEnabled && provider.havingRecordingDevice;
         final systemAudio = provider.recordingState == RecordingState.systemAudioRecord;
-        if (provider.liveCaptureSource == null && !systemAudio && !batch) return const SizedBox.shrink();
+        if (provider.liveCaptureSource == null && !systemAudio) return const SizedBox.shrink();
         if (widget.deferStreamingToEpisode && EpisodePresentation.streamingSource(provider) != null) {
           return switch (provider.localSttFailure) {
             final failure? => LocalSttRecoveryNotice(
@@ -150,13 +129,6 @@ class _ConversationCaptureWidgetState extends State<ConversationCaptureWidget> {
           };
         }
 
-        if (widget.homeRowForTranscribeLater && batch) {
-          final isDeviceRecording = provider.liveCaptureSource != null && provider.liveCaptureSource != 'phone';
-          final noAudio = isDeviceRecording && !provider.isPaused && provider.pendantCaptureActionRequired;
-          final unverified = isDeviceRecording && !provider.isPaused && !provider.pendantCaptureVerified && !noAudio;
-          return _buildBatchRecordingUI(provider, homeRow: true, unverified: unverified);
-        }
-
         return Column(children: [
           if (provider.localSttFailure case final failure?)
             LocalSttRecoveryNotice(
@@ -165,7 +137,6 @@ class _ConversationCaptureWidgetState extends State<ConversationCaptureWidget> {
                 onSetup: () => routeToPage(context, const TranscriptionSettingsPage())),
           GestureDetector(
             onTap: () async {
-              if (batch) return;
               final isCaptureActive = provider.recordingState == RecordingState.record ||
                   provider.recordingState == RecordingState.systemAudioRecord ||
                   provider.recordingState == RecordingState.deviceRecord ||
@@ -184,10 +155,9 @@ class _ConversationCaptureWidgetState extends State<ConversationCaptureWidget> {
               routeToPage(context, LiveEpisodePage(topConversationId: provider.topConversationId));
             },
             child: Semantics(
-              button: !batch,
-              hint: batch ? null : context.l10n.liveTranscript,
-              child: _cardShell(_buildUnifiedRecordingUI(provider),
-                  padding: batch ? _liveCardPadding : EdgeInsets.zero, decorated: batch),
+              button: true,
+              hint: context.l10n.liveTranscript,
+              child: _cardShell(_buildUnifiedRecordingUI(provider), decorated: false),
             ),
           ),
         ]);
@@ -195,8 +165,8 @@ class _ConversationCaptureWidgetState extends State<ConversationCaptureWidget> {
     );
   }
 
-  /// The live card's glyph and 44pt Pause target carry their own air, so its edges are tighter
-  /// than the Transcribe Later card's; the status line keeps the width it needs on a 320pt phone.
+  /// The call card's glyph and 44pt target carry their own air, so its edges are tight; the status
+  /// line keeps the width it needs on a 320pt phone.
   EdgeInsets get _liveCardPadding =>
       ExperimentalDesign.of(context) ? const EdgeInsets.fromLTRB(4, 6, 0, 6) : const EdgeInsets.fromLTRB(14, 10, 8, 12);
 
@@ -227,13 +197,6 @@ class _ConversationCaptureWidgetState extends State<ConversationCaptureWidget> {
     // An exhausted recovery is not a wait: it reads as the failure it is.
     final noAudio = isDeviceRecording && !provider.isPaused && provider.pendantCaptureActionRequired;
     final unverified = isDeviceRecording && !provider.isPaused && !provider.pendantCaptureVerified && !noAudio;
-
-    // Offline/batch mode saves audio locally with no live
-    // transcription, so show a dedicated, self-explanatory card instead of the
-    // "Listening" + transcript UI.
-    if (isDeviceRecording && SharedPreferencesUtil().batchModeEnabled) {
-      return _buildBatchRecordingUI(provider, unverified: unverified);
-    }
 
     final systemAudio = provider.recordingState == RecordingState.systemAudioRecord;
     final isPaused = provider.isPaused && provider.recordingState == RecordingState.pause;
@@ -303,228 +266,8 @@ class _ConversationCaptureWidgetState extends State<ConversationCaptureWidget> {
           ],
         ],
       );
-    } else if (provider.havingRecordingDevice && SharedPreferencesUtil().batchModeEnabled) {
-      // Device connected in offline mode but not yet in the recording state above.
-      return _buildBatchRecordingUI(provider);
     }
     return const SizedBox.shrink();
-  }
-
-  /// Transcribe Later (batch) presentation. Home puts its controls in a sheet; other callers keep
-  /// the stacked card. There is no live transcript.
-  Widget _buildBatchRecordingUI(CaptureProvider provider, {bool homeRow = false, bool unverified = false}) {
-    final l10n = context.l10n;
-    final isLimitless = provider.recordingDevice?.type == DeviceType.limitless;
-    final prefs = SharedPreferencesUtil();
-    final muted = !isLimitless && provider.offlineMuted;
-    // Native low-storage flag: capture is paused, so the card must not look healthy.
-    // Read directly in build — CaptureController reloads prefs + notifies when it flips.
-    final storageFull = !isLimitless && prefs.getBool('batchStorageFull');
-    final source = provider.liveCaptureSource ?? (isLimitless ? 'limitless' : 'omi');
-    final elapsedSeconds = provider.offlineRecordingElapsedSeconds;
-
-    final CaptureCardCopy copy;
-    String? note;
-    if (isLimitless) {
-      final minutesStored = (prefs.pendantPagesStored * 1.4 / 60).round();
-      final almostFull = prefs.pendantStorageAlmostFull;
-      final detail = [
-        if (minutesStored > 0) l10n.pendantMinutesStored(minutesStored),
-        if (almostFull) l10n.captureStorageAlmostFull,
-      ].join('  ·  ');
-      copy = CaptureCardCopy(l10n.recording,
-          detail: detail.isEmpty ? null : detail, explanation: almostFull ? l10n.pendantStorageAlmostFull : null);
-      note = prefs.pendantDraining ? l10n.pendantSyncingRecordings : l10n.pendantRecordingNote;
-    } else if (storageFull) {
-      copy = CaptureCardCopy(l10n.paused,
-          detail: l10n.capturePhoneStorageFull, explanation: l10n.transcribeLaterStorageFull);
-    } else if (muted) {
-      copy = CaptureCardCopy(l10n.paused);
-    } else if (unverified) {
-      copy = CaptureCardCopy(l10n.captureSourcePendant);
-    } else {
-      copy = CaptureCardCopy(l10n.recording, detail: l10n.captureAudioSavedTranscribesLater);
-    }
-
-    final actions = <_OfflineAction>[
-      // Pause glyphs, as on the live card: mics belong to Ask Omi. Storage-full is already paused.
-      if (!isLimitless && !storageFull)
-        (
-          icon: muted ? Icons.play_arrow_rounded : Icons.pause_rounded,
-          label: muted ? l10n.resume : l10n.pause,
-          onTap: () async {
-            try {
-              await provider.toggleOfflineMute();
-            } catch (_) {
-              if (mounted) AppSnackbar.showSnackbar(context.l10n.somethingWentWrong);
-            }
-          },
-        ),
-      // Mute / New recording drive the native writer prefs, which the Limitless drain path doesn't
-      // use — that pendant records on its own.
-      if (!isLimitless)
-        (icon: Icons.add_circle_outline_rounded, label: l10n.newRecording, onTap: provider.startNewOfflineRecording),
-    ];
-
-    if (homeRow) {
-      final elapsedLabel = unverified || isLimitless || elapsedSeconds == null
-          ? null
-          : LiveCaptureCard.formatElapsed(Duration(seconds: elapsedSeconds));
-      final rowDetail = storageFull || unverified || isLimitless
-          ? copy.detail ?? (isLimitless ? note : null)
-          : muted
-              ? l10n.transcribeLaterPaused
-              : l10n.transcribeLaterTitle;
-      final subtitle = [
-        if (elapsedLabel != null) elapsedLabel,
-        if (rowDetail?.isNotEmpty == true) rowDetail!,
-      ].join('  ·  ');
-      final canOpenControls = actions.isNotEmpty || copy.explanation != null;
-
-      Future<void> showControls() => showOmiSheet<void>(
-            context: context,
-            title: l10n.transcribeLaterTitle,
-            builder: (sheetContext) => Padding(
-              padding: const EdgeInsets.only(bottom: OmiSpacing.md),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (copy.explanation case final explanation?) ...[
-                    Text(explanation, style: OmiType.body.copyWith(color: OmiColors.textSecondary)),
-                    if (actions.isNotEmpty) const SizedBox(height: OmiSpacing.lg),
-                  ],
-                  if (actions.isNotEmpty)
-                    _OfflineControls(
-                      actions: [
-                        for (final action in actions)
-                          (
-                            icon: action.icon,
-                            label: action.label,
-                            onTap: () {
-                              Navigator.of(sheetContext).pop();
-                              action.onTap();
-                            },
-                          ),
-                      ],
-                    ),
-                ],
-              ),
-            ),
-          );
-
-      final controlsButton = canOpenControls
-          ? SizedBox(
-              width: kOmiMinTapTarget,
-              height: kOmiMinTapTarget,
-              child: IconButton(
-                key: const Key('home_live_controls'),
-                tooltip: l10n.moreOptions,
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints.tightFor(width: kOmiMinTapTarget, height: kOmiMinTapTarget),
-                icon: const Icon(Icons.more_horiz_rounded),
-                onPressed: () => showControls(),
-              ),
-            )
-          : null;
-
-      return HomeRowShell(
-        key: const Key('home_live_row'),
-        tile: HomeRowTile(
-          outline: storageFull || unverified ? OmiColors.warning : null,
-          child: Icon(CaptureSources.icon(source), size: 18, color: OmiColors.textPrimary),
-        ),
-        title: copy.status,
-        subtitle: subtitle.isEmpty ? null : subtitle,
-        subtitleColor: storageFull || unverified ? OmiColors.warning : null,
-        semanticsLabel:
-            [CaptureSources.label(context, source), copy.status, if (subtitle.isNotEmpty) subtitle].join(', '),
-        semanticsHint: canOpenControls ? l10n.moreOptions : null,
-        trailing: controlsButton,
-        actionTrailing: controlsButton != null,
-        onTap: canOpenControls ? showControls : null,
-      );
-    }
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        LiveCaptureCard(
-          source: source,
-          status: copy.status,
-          detail: copy.detail,
-          explanation: copy.explanation,
-          elapsed: unverified || isLimitless || elapsedSeconds == null ? null : Duration(seconds: elapsedSeconds),
-          note: note,
-        ),
-        if (actions.isNotEmpty) ...[
-          const SizedBox(height: OmiSpacing.sm),
-          Padding(padding: const EdgeInsets.only(right: OmiSpacing.xxs), child: _OfflineControls(actions: actions)),
-        ],
-      ],
-    );
-  }
-}
-
-typedef _OfflineAction = ({IconData icon, String label, VoidCallback onTap});
-
-/// The Transcribe Later controls: the first two side by side when both labels fit whole at the
-/// current width and text size, otherwise one per row; Stop always takes its own row. Each is an
-/// [OmiButton] (a 44pt+ target).
-class _OfflineControls extends StatelessWidget {
-  const _OfflineControls({required this.actions});
-
-  final List<_OfflineAction> actions;
-
-  static const _gap = OmiSpacing.xs;
-
-  OmiButton _button(_OfflineAction a) => OmiButton.secondary(
-        key: ValueKey(a.label),
-        label: a.label,
-        icon: a.icon,
-        onPressed: a.onTap,
-        size: OmiButtonSize.compact,
-        expand: true,
-      );
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(builder: (context, constraints) {
-      final scaler = MediaQuery.textScalerOf(context);
-      final direction = Directionality.of(context);
-      // The ambient text style supplies the platform font the button label resolves to.
-      final labelStyle =
-          DefaultTextStyle.of(context).style.merge(OmiType.subhead.copyWith(fontWeight: FontWeight.w600));
-      // What a compact OmiButton needs to show its label whole: padding, glyph, gap and text.
-      double needed(String label) {
-        final painter = TextPainter(
-          text: TextSpan(text: label, style: labelStyle),
-          textDirection: direction,
-          textScaler: scaler,
-          maxLines: 1,
-        )..layout();
-        final width = painter.width;
-        painter.dispose();
-        return width + 2 * OmiSpacing.md + 16 + OmiSpacing.xs + 2;
-      }
-
-      final paired = actions.length >= 2 &&
-          actions.take(2).map((a) => needed(a.label)).reduce((a, b) => a > b ? a : b) * 2 + _gap <=
-              constraints.maxWidth;
-      final rows = <Widget>[
-        if (paired)
-          Row(children: [
-            Expanded(child: _button(actions[0])),
-            const SizedBox(width: _gap),
-            Expanded(child: _button(actions[1])),
-          ]),
-        for (final a in actions.skip(paired ? 2 : 0)) _button(a),
-      ];
-      return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        for (var i = 0; i < rows.length; i++) ...[if (i > 0) const SizedBox(height: _gap), rows[i]],
-      ]);
-    });
   }
 }
 

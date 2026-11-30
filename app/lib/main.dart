@@ -321,6 +321,8 @@ Future _init() async {
   }
 
   await PhysicalQualification.startupStage('shared_preferences', SharedPreferencesUtil.init);
+  // Before any capture reads it: the retired Transcribe Later opt-in is off from now on.
+  SharedPreferencesUtil().retireTranscribeLater();
   // The saved Developer Settings choice now; the account's flag once analytics knows who this is.
   ExperimentalDesign.start();
   // Persisted override must be live before auth resolution and product traffic.

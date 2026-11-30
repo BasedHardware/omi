@@ -720,6 +720,17 @@ class SharedPreferencesUtil {
 
   set batchModeSuspendedForOnboarding(bool value) => saveBool('batchModeSuspendedForOnboarding', value);
 
+  /// Transcribe Later is retired (SCA-4440, David 2026-11-30): new audio always uploads. Turns the
+  /// old opt-in off once, before capture starts. Recordings it already kept stay held for a manual
+  /// upload by their file marker (`BatchRecordingInfo.holdForUser`), never by this preference.
+  /// Returns whether it was on.
+  bool retireTranscribeLater() {
+    final wasOn = batchModeEnabled || batchModeSuspendedForOnboarding;
+    if (batchModeEnabled) batchModeEnabled = false;
+    if (batchModeSuspendedForOnboarding) batchModeSuspendedForOnboarding = false;
+    return wasOn;
+  }
+
   // Double tap behavior: 0 = end conversation (default), 1 = pause/mute, 2 = star ongoing conversation
   int get doubleTapAction => getInt('doubleTapAction');
 

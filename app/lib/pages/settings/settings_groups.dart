@@ -16,7 +16,6 @@ import 'package:omi/pages/settings/settings_search_index.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/appearance_provider.dart';
 import 'package:omi/providers/device_provider.dart';
-import 'package:omi/services/capture/capture_controller.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_service.dart';
@@ -175,25 +174,12 @@ class _RecordingGroupPageState extends State<RecordingGroupPage> with _GroupRows
     if (accepted && mounted) setState(() {});
   }
 
-  Future<void> _setTranscribeLater(bool value) async {
-    final accepted = await context.read<CaptureProvider>().setBatchMode(value);
-    if (!mounted) return;
-    if (!accepted) OmiFeedback.error(context, context.l10n.deviceNotCompatible);
-    setState(() {});
-  }
-
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final captureProvider = context.watch<CaptureProvider>();
     final backgroundEnabled = _prefs.backgroundModeEnabled;
     final canEnableBackground = captureProvider.hasNativeBackgroundStreamRoute;
-    final batchStorageFull = _prefs.getBool('batchStorageFull');
-    final knownDevice = captureProvider.recordingDevice ??
-        context.watch<DeviceProvider?>()?.capabilityNormalizedDevice ??
-        _prefs.btDevice;
-    final supportsTranscribeLater =
-        knownDevice.id.isEmpty || CaptureController.supportsTranscribeLater(knownDevice.type);
 
     return _GroupPage(
       pageKey: 'settings_page_recording',
@@ -236,25 +222,12 @@ class _RecordingGroupPageState extends State<RecordingGroupPage> with _GroupRows
             ),
           ],
         ),
-        const SizedBox(height: OmiSpacing.xl),
-
-        // Capture modes: two-state settings, so inline switches that apply immediately.
-        OmiSectionHeader(l10n.recording, trailing: SettingsTag(l10n.beta, OmiColors.warning)),
-        OmiSettingsGroup(
-          children: [
-            OmiSettingsRow.toggle(
-              key: const ValueKey('settings_row_transcribeLater'),
-              leading: const FaIcon(FontAwesomeIcons.floppyDisk),
-              title: l10n.transcribeLaterTitle,
-              subtitle: batchStorageFull
-                  ? l10n.transcribeLaterStorageFull
-                  : supportsTranscribeLater
-                      ? l10n.transcribeLaterDescription
-                      : l10n.deviceNotCompatible,
-              value: _prefs.batchModeEnabled,
-              onChanged: (_prefs.batchModeEnabled || supportsTranscribeLater) ? _setTranscribeLater : null,
-            ),
-            if (PlatformService.isAndroid)
+        // Background Mode is Android only. Transcribe Later is retired (SCA-4440): audio always uploads.
+        if (PlatformService.isAndroid) ...[
+          const SizedBox(height: OmiSpacing.xl),
+          OmiSectionHeader(l10n.recording, trailing: SettingsTag(l10n.beta, OmiColors.warning)),
+          OmiSettingsGroup(
+            children: [
               OmiSettingsRow.toggle(
                 key: const ValueKey('settings_row_backgroundMode'),
                 leading: const FaIcon(FontAwesomeIcons.towerBroadcast),
@@ -265,8 +238,9 @@ class _RecordingGroupPageState extends State<RecordingGroupPage> with _GroupRows
                 value: backgroundEnabled,
                 onChanged: (backgroundEnabled || canEnableBackground) ? _setBackgroundMode : null,
               ),
-          ],
-        ),
+            ],
+          ),
+        ],
       ],
     );
   }

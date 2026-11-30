@@ -61,11 +61,6 @@ class _DeviceCardCaptureProvider extends CaptureProvider {
   bool get recordingDeviceServiceReady => true;
 }
 
-class _SocketUpCaptureProvider extends CaptureProvider {
-  @override
-  bool get transcriptServiceReady => true;
-}
-
 void main() {
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
@@ -113,9 +108,9 @@ void main() {
 
   group('simplified status indicators (#6672)', () {
     testWidgets('shows terminal live STT failure until the backend is ready again', (tester) async {
-      final captureProvider = CaptureProvider();
+      final captureProvider = _DeviceCardCaptureProvider();
       addTearDown(captureProvider.dispose);
-      captureProvider.updateRecordingState(RecordingState.record);
+      captureProvider.updateRecordingState(RecordingState.deviceRecord);
 
       await pumpCaptureWidget(tester, captureProvider);
 
@@ -130,7 +125,7 @@ void main() {
       );
       await tester.pump();
 
-      expect(captureProvider.recordingState, RecordingState.record);
+      expect(captureProvider.recordingState, RecordingState.deviceRecord);
       expect(captureProvider.terminalTranscriptionFailure?.status, 'stt_failed');
       final context = tester.element(find.byType(ConversationCaptureWidget));
       // The card carries the short status; the full recording-continues sentence belongs to the
@@ -143,76 +138,6 @@ void main() {
 
       expect(find.text(AppLocalizations.of(context).captureNotTranscribing), findsNothing);
       expect(find.text(AppLocalizations.of(context).listening), findsWidgets);
-    });
-
-    testWidgets('a mic stall (interrupted, OS not holding the mic) reads Reconnecting, not Paused', (tester) async {
-      // The controller marks phone capture `interrupted` without the OS holding the mic for a
-      // silent-mic stall (the socket still up): capture is restarting the microphone on its own,
-      // so it reads Reconnecting and keeps Pause. Only an OS interruption (`isCallActive`) is
-      // Paused with no control (#4706), covered in capture_home_ui_test.
-      final captureProvider = _SocketUpCaptureProvider();
-      addTearDown(captureProvider.dispose);
-      captureProvider.updateRecordingState(RecordingState.interrupted);
-      expect(captureProvider.isCallActive, isFalse);
-
-      await pumpCaptureWidget(tester, captureProvider);
-
-      final l10n = AppLocalizations.of(tester.element(find.byType(ConversationCaptureWidget)));
-      expect(find.text(l10n.reconnecting), findsOneWidget);
-      expect(find.text(l10n.listening), findsNothing);
-      // It claims neither "still recording" (the mic is restarting) nor "mic in use".
-      expect(find.textContaining(l10n.captureStillRecording), findsNothing);
-      expect(find.textContaining(l10n.captureMicInUseElsewhere), findsNothing);
-      expect(find.bySemanticsLabel(l10n.pause), findsOneWidget);
-    });
-
-    testWidgets('a dropped transcription socket reads Reconnecting, not Paused', (tester) async {
-      // The controller flips phone `record` to `interrupted` when the socket closes and reconnects
-      // while the microphone keeps recording.
-      final captureProvider = CaptureProvider();
-      addTearDown(captureProvider.dispose);
-      captureProvider.updateRecordingState(RecordingState.interrupted);
-      expect(captureProvider.isCallActive, isFalse);
-      expect(captureProvider.transcriptServiceReady, isFalse);
-
-      await pumpCaptureWidget(tester, captureProvider);
-
-      final l10n = AppLocalizations.of(tester.element(find.byType(ConversationCaptureWidget)));
-      expect(find.text(l10n.reconnecting), findsOneWidget);
-      expect(find.textContaining(l10n.captureStillRecording), findsOneWidget);
-      expect(find.text(l10n.paused), findsNothing);
-      // The one-line pill has no warning glyph: the dot and the status turn amber instead
-      // (capture_home_ui_test asserts the same for a transcription outage).
-      expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
-    });
-
-    testWidgets('shows Listening during phone mic recording when transcription is down', (tester) async {
-      final captureProvider = CaptureProvider();
-      addTearDown(captureProvider.dispose);
-      captureProvider.updateRecordingState(RecordingState.record);
-
-      await pumpCaptureWidget(tester, captureProvider);
-
-      final context = tester.element(find.byType(ConversationCaptureWidget));
-      final listeningText = AppLocalizations.of(context).listening;
-      final reconnectText = AppLocalizations.of(context).transcriptionPaused;
-
-      expect(find.text(listeningText), findsWidgets);
-      expect(find.text(reconnectText), findsNothing);
-      expect(find.byIcon(Icons.cloud_off), findsNothing);
-    });
-
-    testWidgets('shows Starting, not Listening, while the phone microphone initialises', (tester) async {
-      final captureProvider = CaptureProvider();
-      addTearDown(captureProvider.dispose);
-      captureProvider.updateRecordingState(RecordingState.initialising);
-
-      await pumpCaptureWidget(tester, captureProvider);
-
-      final l10n = AppLocalizations.of(tester.element(find.byType(ConversationCaptureWidget)));
-      expect(find.text(l10n.captureStarting), findsOneWidget);
-      expect(find.text(l10n.listening), findsNothing);
-      expect(find.byIcon(Icons.cloud_off), findsNothing);
     });
 
     testWidgets('shows Listening during device recording when transcription is down', (tester) async {

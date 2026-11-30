@@ -41,9 +41,6 @@ enum HomeLiveKind {
 
   /// An Omi call.
   call,
-
-  /// Transcribe Later: audio saved on the phone with no live transcript.
-  transcribeLater,
 }
 
 @immutable
@@ -148,7 +145,6 @@ class HomeInputs {
     this.live,
     this.streaming = false,
     this.callActive = false,
-    this.transcribeLater = false,
     this.listeningSuppressed = false,
     this.finishing,
     this.saved = const [],
@@ -169,7 +165,6 @@ class HomeInputs {
   final ServerConversation? live;
   final bool streaming;
   final bool callActive;
-  final bool transcribeLater;
 
   /// Right after End, until speech or a new conversation brings the live row back.
   final bool listeningSuppressed;
@@ -208,12 +203,10 @@ HomeLiveKind? homeLiveKind({
   required ServerConversation? live,
   required bool streaming,
   required bool callActive,
-  required bool transcribeLater,
   required bool listeningSuppressed,
 }) {
   if (usableLiveConversation(live)) return HomeLiveKind.conversation;
   if (callActive) return HomeLiveKind.call;
-  if (transcribeLater) return HomeLiveKind.transcribeLater;
   if (streaming && !listeningSuppressed) return HomeLiveKind.capture;
   return null;
 }
@@ -314,7 +307,6 @@ HomeModel buildHome(HomeInputs i) {
       live: i.live,
       streaming: i.streaming,
       callActive: i.callActive,
-      transcribeLater: i.transcribeLater,
       listeningSuppressed: i.listeningSuppressed,
     );
     final top = <HomeRow>[

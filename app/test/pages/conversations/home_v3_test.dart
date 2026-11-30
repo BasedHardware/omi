@@ -101,8 +101,11 @@ class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
   @override
   BtDevice? get connectedDevice => null;
 
+  /// A paired wearable by default, so Home's connect-a-device prompt stays out of other layouts.
+  BtDevice? paired = BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceType.omi, rssi: -40);
+
   @override
-  BtDevice? get pairedDevice => null;
+  BtDevice? get pairedDevice => paired;
 
   @override
   bool get isConnected => false;
@@ -412,6 +415,7 @@ const _done = ConversationV3Fields(kind: 'conversation', tileState: Conversation
 /// Home for a v3 account: two finished conversations today (one still being written), one hidden
 /// from Home, one yesterday, and the conversation in progress from the live read.
 class _Home {
+  final device = _StubDeviceProvider();
   _Home({required this.v3, this.remembered = true});
 
   final bool v3;
@@ -582,7 +586,7 @@ Widget _app(_Home home,
           ChangeNotifierProvider<LocalRecordingsProvider>.value(value: _StubLocalRecordings(recordings)),
           ChangeNotifierProvider<FolderProvider>.value(value: FolderProvider(foldersFetcher: () async => <Folder>[])),
           ChangeNotifierProvider<HomeProvider>.value(value: HomeProvider()),
-          ChangeNotifierProvider<DeviceProvider>.value(value: _StubDeviceProvider()),
+          ChangeNotifierProvider<DeviceProvider>.value(value: home.device),
           ChangeNotifierProvider<PhoneCallProvider>.value(value: _StubPhoneCallProvider()),
           ChangeNotifierProvider<SpeakerTagPromptsProvider>.value(
             value: SpeakerTagPromptsProvider(
@@ -1949,7 +1953,12 @@ void main() {
         final palette = OmiColors.active;
         addTearDown(() => OmiColors.active = palette);
         OmiColors.active = OmiColors.forBrightness(Brightness.dark);
-        final home = await _pumpHome(tester, v3: true, boundary: boundary, theme: theme(), size: const Size(393, 852));
+        final home = await _pumpHome(tester,
+            v3: true,
+            boundary: boundary,
+            theme: theme(),
+            size: const Size(393, 852),
+            prepare: (home) => home.device.paired = null);
         home.capture.streaming = false;
         home.capture.notifyListeners();
         home.liveOpen = false;
