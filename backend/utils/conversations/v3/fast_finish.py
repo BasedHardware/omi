@@ -677,25 +677,13 @@ def join(previous: list[dict], entries: list[dict]) -> list[dict]:
     return seam(previous, candidates) + rest
 
 
-def _transcribe_words(
-    pcm: bytes,
-    language: str | None,
-    *,
-    route=None,
-    deadline: float | None = None,
-    soniox_failed: threading.Event | None = None,
-) -> list[dict]:
+def _transcribe_words(pcm: bytes, language: str | None, *, route=None, deadline: float | None = None) -> list[dict]:
     """One provider request. ``route`` reuses a pass's language decision; ``deadline`` caps its timeouts.
 
     Under ``verification_stt_deadline`` every HTTP timeout is the time left, an expired deadline
     raises before sending, and the provider's own retry and Soniox credit failover stay off: the
-    pass owns its one retry and yields to batch, which keeps both. ``soniox_failed`` is set on a pass
-    that sends to Soniox first (``fast_finish_soniox``) and tells whether one of its requests failed there.
+    pass owns its one retry and yields to batch, which keeps both.
     """
-    if soniox_failed is not None and deadline is not None and not soniox_failed.is_set():
-        words = fast_finish_soniox.words(pcm, language, route, deadline, soniox_failed, SAMPLE_RATE)
-        if words is not None:
-            return words
     with verification_stt_deadline(deadline) if deadline is not None else nullcontext():
         return (
             pre_recorded.prerecorded_from_bytes(
@@ -764,10 +752,8 @@ def _routed_transcriber(
         raise _Stopped('deadline') from error
     if stopped:
         raise _Stopped(stopped[0])
-    # One event per pass: its first Soniox failure moves the rest of the pass to the default provider.
-    return functools.partial(
-        _transcribe_words, route=route, deadline=deadline, soniox_failed=threading.Event() if soniox else None
-    )
+    call = functools.partial(_transcribe_words, route=route, deadline=deadline)
+    return fast_finish_soniox.first_then(call, route, deadline, SAMPLE_RATE) if soniox else call
 
 
 def _transcribe(pcm: bytes, language: str | None) -> list[dict]:

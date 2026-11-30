@@ -102,3 +102,17 @@ def words(pcm: bytes, language: str | None, route, deadline: float, failed: thre
     record_vendor_burn(ENDPOINT_STT, 'ok', duration, provider='soniox')
     REQUESTS.labels('soniox', 'ok').inc()
     return result
+
+
+def first_then(default, route, deadline: float, sample_rate: int):
+    """A pass's chunk call: Soniox until its first failure in this pass, then ``default(pcm, language)``."""
+    failed = threading.Event()
+
+    def call(pcm: bytes, language: str | None):
+        if not failed.is_set():
+            result = words(pcm, language, route, deadline, failed, sample_rate)
+            if result is not None:
+                return result
+        return default(pcm, language)
+
+    return call
