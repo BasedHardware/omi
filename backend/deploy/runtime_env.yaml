@@ -4286,6 +4286,8 @@ environments:
             HTTP_DEFAULT_TIMEOUT: {value: '600', category: rollout}
             HTTP_AUDIO_MERGE_RUN_TIMEOUT: {value: '600', category: rollout}
             HOME_FEED_ENABLED: {value: 'false', category: rollout}
+            OMI_HOME_VISIBILITY_INDEX_STAGE: {value: beta, category: rollout}
+            OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT: {value: '100', category: rollout}
             FAIR_USE_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
             AUDIO_MERGE_DISPATCH_MODE: {value: cloud_tasks, category: rollout}
