@@ -13,7 +13,8 @@ data, no credentials) and records the frames to
 - the pre-ledger panel and the new panel return the same legacy frame, field
   for field and value for value, with nonzero STT, fees and infra in the input;
 - the ledger target returns the ledger rows, the other target an empty frame;
-- an empty cost frame is no query error for either target.
+- an empty cost frame is no query error for either target;
+- the chart title distinguishes ledger unavailability from healthy, gap-only and legacy responses.
 
 With `--shell <chrome-headless-shell>` it also renders the pre-ledger and new
 panels on the legacy fixture and records whether the PNGs are pixel-identical,
@@ -96,15 +97,29 @@ def ledger_rows():
 FIXTURES = {"legacy": legacy_rows(), "one": legacy_rows()[:1], "ledger": ledger_rows(), "empty": []}
 
 
+COST_TITLES = {
+    "legacy": "Cost vs revenue",
+    "ledger": "Cost vs revenue",
+    "no_usable_day": "Cost vs revenue",
+    "ledger_unavailable": "Cost vs revenue · Ledger unavailable",
+}
+LEDGER_STATUS = {
+    "ledger": "Settled · Nov 26",
+    "no_usable_day": "No usable ledger day",
+    "ledger_unavailable": "Ledger unavailable",
+}
+
+
 class Fixtures(http.server.BaseHTTPRequestHandler):
     def do_GET(self):  # /<mode>/api/omi/stats/wall/series/health
         mode = self.path.strip("/").split("/")[0]
-        if mode not in FIXTURES:
+        if mode not in FIXTURES and mode not in LEDGER_STATUS:
             self.send_error(404)
             return
-        frames = {"cost": FIXTURES[mode]}
-        if mode == "ledger":  # ledger mode's marker frame (lib/wall-series.ts)
+        frames = {"cost": FIXTURES.get(mode, [])}
+        if mode in LEDGER_STATUS:
             frames["costSource"] = [{"source": "ledger", "basis": "2026-11-28.1"}]
+            frames["variableMarginStatus"] = [{"text": LEDGER_STATUS[mode]}]
         body = json.dumps({"name": "health", "frames": frames}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -241,7 +256,8 @@ def help_board(mode):
         panels, variables = [rewrite(dict(pinned[t]), "legacy") for t in HELP_PANELS], []
     else:
         wall = builder.build_wall_board()
-        panels = [rewrite(dict(p), mode) for p in wall["panels"] if p["title"] in HELP_PANELS]
+        descriptions = {f"${{{name}}}" for name in HELP_PANELS.values()}
+        panels = [rewrite(dict(p), mode) for p in wall["panels"] if p["description"] in descriptions]
         variables = rewrite(wall["templating"]["list"], mode)
     for i, p in enumerate(panels):
         p.update(id=i + 1, gridPos={"x": 8 * i, "y": 0, "w": 8, "h": 10})
@@ -302,7 +318,9 @@ def main():
         "-e", "GF_AUTH_DISABLE_LOGIN_FORM=true", GRAFANA)
     try:
         modes = list(FIXTURES)
-        panels = [at_mode(pre, "legacy", 1), at_mode(new, "legacy", 2)] + [
+        # The standalone frame/parity board has no template variables.
+        standalone = dict(new, title="Cost vs revenue")
+        panels = [at_mode(pre, "legacy", 1), at_mode(standalone, "legacy", 2)] + [
             at_mode(new, mode, 3 + i) for i, mode in enumerate(modes)]
         board = {"uid": "cost-verify", "title": "cost-verify", "schemaVersion": 39, "timezone": "utc",
                  "panels": panels, "time": {"from": "2026-11-18T00:00:00Z", "to": "2026-11-28T00:00:00Z"}}
@@ -336,6 +354,13 @@ def main():
                 if time.monotonic() > deadline:
                     raise SystemExit("Grafana or the Infinity plugin did not come up in 300 s")
                 time.sleep(3)
+        for mode, expected in COST_TITLES.items():
+            variable = rewrite(builder.cost_title_variable(), mode)
+            target = variable["query"]["infinityQuery"]
+            result = query({"targets": [target]})[target["refId"]]
+            if result != {"error": None, "frames": [{"text": [expected]}]}:
+                raise SystemExit(f"{mode}: unexpected cost title result: {result}")
+
         golden = {
             "generated_by": "web/admin/grafana/verify_cost_panel_local.py",
             "grafana": GRAFANA, "infinity": INFINITY,
