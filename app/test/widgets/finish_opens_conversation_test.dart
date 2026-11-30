@@ -551,6 +551,32 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  // Nik, 2026-11-30 (TestFlight 1.0.603 build 1658): End must take him to the conversation, which shows its
+  // title and then its summary, not back to Home.
+  testWidgets('experimental design with fast_end_feedback: Finish opens the conversation page', (tester) async {
+    ExperimentalDesign.debugOverride = true;
+    addTearDown(() => ExperimentalDesign.debugOverride = null);
+    ReliabilityExperiments.overrideForTesting({'fast_end_feedback'});
+    addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+    final harness = await _pump(
+      tester,
+      _Capture(
+        preview: _Preview(const [_line], 4),
+        closed: (
+          id: 'rec-closed',
+          at: DateTime.now().subtract(const Duration(seconds: 3)),
+          previewWords: 4,
+          previewSession: 1,
+        ),
+      ),
+    );
+
+    final page = await _finishAndCapturePushed(tester, harness.capture);
+
+    expect(page, isNotNull, reason: 'the ended conversation page replaces the live one');
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('experimental design: Finish closes the live page and returns to Home instead of opening a page',
       (tester) async {
     ExperimentalDesign.debugOverride = true;
