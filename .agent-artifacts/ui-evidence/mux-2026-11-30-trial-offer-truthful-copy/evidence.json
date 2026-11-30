@@ -6,7 +6,7 @@
       "platform": "mobile-ios",
       "description": "30-day offer sheet at AX5 before any scroll, widget render with SF Pro metrics. Top row 375x667, bottom row 320x568; columns en, de, ar, ja (Arabic and Japanese draw as fallback boxes, a worst-case width). Renewal terms, price, Claim and No Thanks all visible together.",
       "captured_by": "agent",
-      "source": "widget-render"
+      "source": "visual-audit"
     }
   ]
 }
