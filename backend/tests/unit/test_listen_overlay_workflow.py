@@ -97,6 +97,7 @@ EVIDENCE = {
 
 def qualify(doc):
     job = doc['jobs']['helm-upgrade']
+    assert job['if'] == "${{ inputs.mode != 'canary-permissions' }}"
     assert [s['name'] for s in job['steps']] == EXPECTED
     guard = job['steps'][2]
     assert guard['if'] == "${{ inputs.control_sha != '' }}"
@@ -125,7 +126,12 @@ def qualify(doc):
         else:
             assert expr.startswith("${{ inputs.mode != 'evidence' &&") or expr == "${{ inputs.mode != 'evidence' }}"
     for name, other in doc['jobs'].items():
-        if name not in {'helm-upgrade', 'runtime-reconstruction'}:
+        if name == 'canary-permission-readback':
+            assert other.get('if') == (
+                "${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'canary-permissions' }}"
+            )
+            assert 'needs' not in other and 'outputs' not in other
+        elif name not in {'helm-upgrade', 'runtime-reconstruction'}:
             assert "inputs.mode == 'deploy'" in other.get('if', '')
     assert job['environment'] == "${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}"
     assert doc['concurrency']['cancel-in-progress'] is False
@@ -149,6 +155,34 @@ def test_all_steps_and_downstream_jobs_refuse_evidence_writers():
     assert clean['run'].startswith('rm -rf -- "$RUNNER_TEMP/listen-overlay-evidence"')
 
 
+def test_canary_permission_readback_rejects_development_before_credentials():
+    doc = yaml.safe_load((ROOT / '.github/workflows/gcp_backend_listen_helm.yml').read_text())
+    readback = doc['jobs']['canary-permission-readback']
+    assert readback['environment'] == "${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}"
+    first = readback['steps'][0]
+    assert first['name'] == 'Require a pinned main dispatch'
+    assert first['env']['DISPATCH_ENVIRONMENT'] == '${{ inputs.environment }}'
+    env = {
+        **os.environ,
+        'EXPECTED_SHA': 'a' * 40,
+        'GITHUB_SHA': 'a' * 40,
+        'GITHUB_REF': 'refs/heads/main',
+        'GITHUB_RUN_ATTEMPT': '1',
+        'DISPATCH_BRANCH': 'main',
+        'BREAK_GLASS': 'false',
+    }
+    result = subprocess.run(
+        ['bash', '-c', first['run']],
+        env={**env, 'DISPATCH_ENVIRONMENT': 'development'},
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    assert result.returncode == 1
+    assert 'Listen canary permission readback requires environment=prod' in result.stdout
+    subprocess.run(['bash', '-c', first['run']], env={**env, 'DISPATCH_ENVIRONMENT': 'prod'}, check=True, timeout=5)
+
+
 def test_new_unclassified_step_fails_closed_even_if_name_sounds_safe():
     doc = yaml.safe_load((ROOT / '.github/workflows/gcp_backend_listen_helm.yml').read_text())
     doc['jobs']['helm-upgrade']['steps'].append({'name': 'Read-only preview', 'run': 'kubectl apply -f x'})
@@ -160,6 +194,9 @@ def test_evidence_uses_control_sha_and_exact_candidate_not_deploy_for_evidence()
     doc = yaml.safe_load((ROOT / '.github/workflows/gcp_backend_listen_helm.yml').read_text())
     steps = {s['name']: s for s in doc['jobs']['helm-upgrade']['steps']}
     assert steps['Checkout trusted overlay evidence controls']['with']['ref'] == '${{ github.workflow_sha }}'
+    scripts_tree = subprocess.check_output(['git', 'rev-parse', 'HEAD:.github/scripts'], cwd=ROOT, text=True).strip()
+    guard = steps['Verify staged evidence scripts before Python']['run']
+    assert f'reviewed_scripts_tree={scripts_tree}' in guard.splitlines()
     assert "inputs.expected_sha" in steps['Checkout']['with']['ref']
     assert 'LISTEN_PRIVATE_VALUES_YAML' not in steps['Reconstruct evidence runtime before credentials'].get('env', {})
     receipt = steps['Produce private-overlay effect receipt without mutation']
