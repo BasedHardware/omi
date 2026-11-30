@@ -44,6 +44,7 @@ ELIGIBILITY_SOURCE_FIELD = 'provider_eligibility_source'
 ELIGIBILITY_SOURCE_ADMISSION = 'provider_admission'
 ELIGIBILITY_SOURCE_REDRIVE = 'vendor_held_redrive'
 ELIGIBILITY_SOURCE_OBSERVED = 'eligibility_observed'
+ELIGIBILITY_SOURCE_DEFERRED = 'eligibility_deferred_until'
 
 SttRouteName = Literal['parakeet', 'provider']
 ProviderReason = Literal['none', 'byok', 'unsupported_language']

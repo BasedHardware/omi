@@ -110,6 +110,12 @@ def sample(
         eligible_at = _epoch(attempt.get('eligible_at'))
         source = attempt.get('eligibility_source')
         source = source if isinstance(source, str) and source else 'missing'
+        if source == 'eligibility_observed':
+            # Legacy releases stamped the provider start as eligibility, creating a false zero.
+            # Keep these attempts out of the production p95 and trusted-pair coverage.
+            missing += 1
+            provenance['untrusted_eligibility_observed'] = provenance.get('untrusted_eligibility_observed', 0) + 1
+            continue
         if started_at is None or eligible_at is None or eligible_at > started_at:
             missing += 1
             provenance['missing'] = provenance.get('missing', 0) + 1

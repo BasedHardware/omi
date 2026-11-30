@@ -83,6 +83,10 @@ def test_sample_pairs_and_deduplicates_attempts_without_emitting_identifiers():
             },
             {
                 'stt_route': {'stt_route': 'provider'},
+                'provider_attempts': [
+                    _attempt('private-c', 190),
+                    _attempt('private-d', 220, 100, 'eligibility_observed'),
+                ],
                 'provider_intent': _attempt('private-c', 190),
             },
         ]
@@ -90,16 +94,17 @@ def test_sample_pairs_and_deduplicates_attempts_without_emitting_identifiers():
 
     result = sample(client, stage='prod', since=100, until=250, page_size=10, max_pages=2)
 
-    assert result['deduplicated_attempt_count'] == 3
-    assert result['paired_count'] == 2 and result['missing_count'] == 1
+    assert result['deduplicated_attempt_count'] == 4
+    assert result['paired_count'] == 2 and result['missing_count'] == 2
     assert result['p95_wait_seconds'] == 50 and result['oldest_wait_seconds'] == 50
     assert result['truncated_passes'] == 0
     assert result['timestamp_provenance'] == {
         'missing': 1,
         'provider_admission': 1,
+        'untrusted_eligibility_observed': 1,
         'vendor_held_redrive': 1,
     }
-    assert all(token not in str(result) for token in ('private-a', 'private-b', 'private-c'))
+    assert all(token not in str(result) for token in ('private-a', 'private-b', 'private-c', 'private-d'))
     assert all(row_id not in str(result) for row_id in ('private-row-0', 'private-row-1'))
 
 

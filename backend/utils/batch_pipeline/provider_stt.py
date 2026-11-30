@@ -72,6 +72,7 @@ from utils.batch_pipeline.input_retention import TERMINAL_SECONDS, staged_enqueu
 from utils.batch_pipeline.provider_stt_admission import (
     ELIGIBILITY_SOURCE_FIELD,
     ELIGIBILITY_SOURCE_OBSERVED,
+    ELIGIBILITY_SOURCE_DEFERRED,
     ELIGIBILITY_SOURCE_REDRIVE,
     ELIGIBLE_AT_FIELD,
     PENDING,
@@ -298,16 +299,18 @@ class ProviderSttStore:
                 or not isinstance(eligible_at, (int, float))
                 or not math.isfinite(eligible_at)
                 or eligible_at > now
+                or eligibility_source == ELIGIBILITY_SOURCE_OBSERVED
             ):
-                # Existing unstamped rows first become measurable when this worker has
-                # completed its current policy and health checks. Historical attempts stay missing.
-                eligible_at = now
-                eligibility_source = ELIGIBILITY_SOURCE_OBSERVED
+                # A start-time observation is not an eligibility boundary. Keep legacy and
+                # otherwise unstamped attempts missing instead of manufacturing a zero wait.
+                job.pop(ELIGIBLE_AT_FIELD, None)
+                job.pop(ELIGIBILITY_SOURCE_FIELD, None)
+                eligible_at = None
+                eligibility_source = None
             elif not isinstance(eligibility_source, str) or not eligibility_source:
                 eligibility_source = 'unknown'
-            eligible_at = float(eligible_at)
-            job[ELIGIBLE_AT_FIELD] = eligible_at
-            job[ELIGIBILITY_SOURCE_FIELD] = eligibility_source
+            if eligible_at is not None:
+                eligible_at = float(eligible_at)
             attempt = VendorAttempt(
                 number,
                 service,
@@ -334,9 +337,10 @@ class ProviderSttStore:
                 'service': service,
                 'privacy_generation': binding.privacy_generation,
                 'started_at': now,
-                'eligible_at': eligible_at,
-                'eligibility_source': eligibility_source,
             }
+            if eligible_at is not None:
+                job['provider_intent']['eligible_at'] = eligible_at
+                job['provider_intent']['eligibility_source'] = eligibility_source
             if measurements:
                 job['provider_intent']['measured_vad_speech_seconds'] = max(measurements)
             if vendor_skipped:
@@ -499,17 +503,21 @@ class ProviderSttStore:
 
         return self.store.run(commit)
 
-    def invalidate_eligibility(self, segment_id: str) -> bool:
-        """Forget the active eligibility period when policy/funding parks a pending unit."""
+    def invalidate_eligibility(self, segment_id: str, *, eligible_at: float | None = None) -> bool:
+        """Clear a parked period, or persist the next period's scheduled eligibility boundary."""
 
         def commit(tx):
             job, _ = self.fence.checked(tx, segment_id)
             if job.get('state') != PENDING or job.get('result') or tx.get('results', segment_id):
                 return False
-            if ELIGIBLE_AT_FIELD not in job and ELIGIBILITY_SOURCE_FIELD not in job:
-                return True
-            job.pop(ELIGIBLE_AT_FIELD, None)
-            job.pop(ELIGIBILITY_SOURCE_FIELD, None)
+            if eligible_at is None:
+                if ELIGIBLE_AT_FIELD not in job and ELIGIBILITY_SOURCE_FIELD not in job:
+                    return True
+                job.pop(ELIGIBLE_AT_FIELD, None)
+                job.pop(ELIGIBILITY_SOURCE_FIELD, None)
+            else:
+                job[ELIGIBLE_AT_FIELD] = eligible_at
+                job[ELIGIBILITY_SOURCE_FIELD] = ELIGIBILITY_SOURCE_DEFERRED
             tx.put('jobs', segment_id, job)
             return True
 
@@ -1003,15 +1011,17 @@ class ProviderSttStage:
         # A BYOK unit was funded at admission; the keyless re-check would hold it forever.
         if route.provider_reason == 'byok':
             record_decision(DispatchPath.BATCH_PROVIDER, True, DispatchReason.BYOK)
-        elif (
-            wait := funding_retry_seconds(
+        else:
+            funding_now = self.clock()
+            wait = funding_retry_seconds(
                 self.allowed(item.owner_id, item.duration_seconds, route.provider_service),
                 job=job,
-                now=self.clock(),
+                now=funding_now,
             )
-        ) is not None:
-            self.protocol.invalidate_eligibility(segment_id)
-            return UnitOutcome('deferred', 'not_due', self.clock() + wait)
+            if wait is not None:
+                retry_at = funding_now + wait
+                self.protocol.invalidate_eligibility(segment_id, eligible_at=retry_at)
+                return UnitOutcome('deferred', 'not_due', retry_at)
         audio = self.artifacts.fetch_audio(item)
         inspected, failure = None, None
         try:
@@ -1020,19 +1030,17 @@ class ProviderSttStage:
             failure = {'stage': error.stage, 'reason': error.reason}
         # Download/inspection can queue behind other work. Recheck before the
         # one durable provider intent; denial must leave it unspent.
-        if (
-            route.provider_reason != 'byok'
-            and (
-                wait := funding_retry_seconds(
-                    self.allowed(item.owner_id, item.duration_seconds, route.provider_service),
-                    job=job,
-                    now=self.clock(),
-                )
+        if route.provider_reason != 'byok':
+            funding_now = self.clock()
+            wait = funding_retry_seconds(
+                self.allowed(item.owner_id, item.duration_seconds, route.provider_service),
+                job=job,
+                now=funding_now,
             )
-            is not None
-        ):
-            self.protocol.invalidate_eligibility(segment_id)
-            return UnitOutcome('deferred', 'not_due', self.clock() + wait)
+            if wait is not None:
+                retry_at = funding_now + wait
+                self.protocol.invalidate_eligibility(segment_id, eligible_at=retry_at)
+                return UnitOutcome('deferred', 'not_due', retry_at)
         attempts = attempts_of(job)
         candidates = self._candidates(route)
         open_services = [service for service in candidates if _can_attempt(attempts, service)]

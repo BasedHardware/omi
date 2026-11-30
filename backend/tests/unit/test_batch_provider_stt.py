@@ -307,22 +307,25 @@ def test_unfunded_owner_is_deferred_without_download_or_spend(world, monkeypatch
     assert (outcome.outcome, outcome.reason, outcome.available_at) == ('deferred', 'not_due', 260.0)
     assert artifacts.fetches == 0 and vendor.calls == 0
     assert job(store, 'p1')['state'] == PENDING
-    assert 'provider_eligible_at' not in job(store, 'p1')
+    assert job(store, 'p1')['provider_eligible_at'] == 260.0
+    assert job(store, 'p1')['provider_eligibility_source'] == 'eligibility_deferred_until'
 
 
-def test_funding_reeligibility_starts_a_new_clock_at_the_successful_check(world, monkeypatch):
+def test_funding_reeligibility_uses_the_persisted_due_boundary(world, monkeypatch):
     _, store = world
     admit(monkeypatch, store, [item('p1', 10)], 'content-p', JA)
     artifacts, vendor = Artifacts(), Vendor()
     denied = stage(store, artifacts, vendor, allowed=lambda *_: _DENIED).run('p1')
     assert denied.outcome == 'deferred'
-    assert 'provider_eligible_at' not in job(store, 'p1')
+    assert job(store, 'p1')['provider_eligible_at'] == 260.0
+    assert job(store, 'p1')['provider_eligibility_source'] == 'eligibility_deferred_until'
 
-    assert stage(store, artifacts, vendor, now=260.0).run('p1').reason == 'processed'
+    assert stage(store, artifacts, vendor, now=300.0).run('p1').reason == 'processed'
     row = job(store, 'p1')
     assert row['provider_intent']['eligible_at'] == 260.0
-    assert row['provider_intent']['eligibility_source'] == 'eligibility_observed'
-    assert row['provider_attempts'][0]['eligible_at'] == row['provider_intent']['started_at'] == 260.0
+    assert row['provider_intent']['eligibility_source'] == 'eligibility_deferred_until'
+    assert row['provider_attempts'][0]['eligible_at'] == 260.0
+    assert row['provider_attempts'][0]['started_at'] == 300.0
 
 
 @pytest.mark.parametrize('reason', ['allowance_exhausted', 'budget_exhausted'])
