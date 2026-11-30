@@ -212,6 +212,7 @@ from utils.sync.input_limits import (
 )
 from config.rollout_cohorts import warm_rollout_cohorts
 from utils.sync.recording_lineage import parse_s1_upload_claims
+from utils.batch_pipeline.record_wal_positions import observe_upload
 from utils.sync.files import (
     decode_files_to_wav,
     detect_source_from_filenames,
@@ -1304,7 +1305,10 @@ async def sync_local_files_v2(
             # synchronous record route, even outside today's admission cohort.
             record_response = RecordUploadRoute.BATCH
         else:
-            record_response = await registered_record_response(
+            record_response = await observe_upload(
+                registered_record_response,
+                x_omi_capture_evidence,
+                filenames,
                 uid=uid,
                 conversation_id=conversation_id if isinstance(conversation_id, str) else None,
                 content_id=content_id,

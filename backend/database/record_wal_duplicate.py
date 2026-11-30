@@ -89,6 +89,7 @@ class Request:
     content_id: str
     recording_session: str | None
     claim_digest: str | None
+    legacy_claim_digest: str | None = None
 
 
 @dataclass(frozen=True)
@@ -206,6 +207,15 @@ def _file_receipts(view, request, generation, source_digest, file_ids, required_
     return known
 
 
+def _same_claims(request, stored):
+    if request.claim_digest is None or request.claim_digest == stored.get('claim_digest'):
+        return True
+    if request.legacy_claim_digest is None:
+        return request.claim_digest == stored.get('legacy_claim_digest')
+    # A rollback may already have settled these exact bytes using only S1.
+    return 'legacy_claim_digest' not in stored and request.legacy_claim_digest == stored.get('claim_digest')
+
+
 def _read(view, reads, request, files, expected):
     uid, cid = request.uid, request.cid
     authority = _authority(view, reads, request, expected.generation if expected else None, replay=files is None)
@@ -220,7 +230,7 @@ def _read(view, reads, request, files, expected):
         return None
     incoming = tuple(handoff.file_identity(uid, cid, generation, entry) for entry in files) if files else ()
     if stored:
-        if request.claim_digest is not None and stored.get('claim_digest') != request.claim_digest:
+        if not _same_claims(request, stored):
             return None
         ids = stored.get('file_ids')
         if not isinstance(ids, list) or not 0 < len(ids) <= MAX_FILES:
@@ -416,6 +426,7 @@ def reconcile(store, reads, request, *, files=None, expected=None, placements=No
                     'privacy_generation': state.scope.generation,
                     'file_ids': list(state.file_ids),
                     'claim_digest': request.claim_digest,
+                    **({'legacy_claim_digest': request.legacy_claim_digest} if request.legacy_claim_digest else {}),
                 },
                 'expires_at': expires,
             },

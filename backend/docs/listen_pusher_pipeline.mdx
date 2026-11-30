@@ -10258,7 +10258,7 @@ transcript/projection/composition outcome.
 
 ### Native record WAL custody handoff (phase 1)
 
-`RECORD_WAL_HANDOFF_ENABLED` defaults **off** (`config_switch`); unset, false/0/off/no (or an unknown value)
+`RECORD_WAL_HANDOFF_ENABLED` defaults **on** (`ops_kill`, SCA-5807); false/0/off/no
 refuses new handoffs through the existing strict coverage path. Admission is
 limited to consented `batch_live_v1` owners with matching source/device and a
 fresh privacy/deletion fence. It does not enable token leases or provider work.
@@ -10298,10 +10298,65 @@ completed privacy erasure releases phase-1 capacity. Both purge flows sweep all
 conversation-prefix generations and crash orphans in the configured private
 archive bucket before releasing metadata/quota. See the [dated rollout and
 capacity contract](listen_pusher_pipeline/changes/2026-11-15-record-wal-handoff.md).
-No metric label contains an identity. Phase 2 will map source frames, prove
-redundancy/missing intervals, reserve only missing work under the canonical
-owner, and settle status after projection. Custody acceptance alone proves no
+No metric label contains an identity. Custody acceptance alone proves no
 recovered speech.
+
+### Native record WAL custody handoff (phase 2: settlement)
+
+`RECORD_WAL_HANDOFF_SETTLE_ENABLED` defaults **on** in code (`ops_kill`); false/0/off/no
+holds every admitted original exactly as phase 1. Production pins both
+`RECORD_WAL_HANDOFF_ENABLED` and this switch to `false` until Release approves
+activation. Before handoff, the sync route
+decodes the upload and compares 10 ms RMS envelopes with the record's committed
+units (`utils/batch_pipeline/record_wal_settle.py`), on a closed record only.
+Each decoded unit gets one clock offset within 0.3 s; at that offset every
+100 ms upload window above -45 dBFS needs the record's median level over the
+same 100 ms to be above -45 dBFS or within 15 dB of the window. Quiet windows
+need no record audio.
+Outcomes: `covered`, `speech_outside_record`, `record_quiet_where_wal_speech`,
+`no_record_units`, `check_failed` (never memoized; uncovered outcomes are
+memoized under the coverage-wait key with an `envelope_v1:` prefix).
+
+- **Covered:** phase 1 commits every exact original first, then one transaction
+  re-checks owner authority, the privacy generation and data protection level,
+  marks each pending obligation `settled`, drops its outbox and pending-since
+  fields, releases its capacity reservation and stamps the bundle `settled_at`.
+  The route answers the empty covered **200**, and status for the `bp_wh_` handle
+  answers `completed`, reason `source_alignment_settled`. Originals stay
+  retained (no routine TTL; privacy erasure still deletes them and releases
+  nothing twice). A wrong covered answer can cost transcript, never audio.
+- **Uncovered, record closed:** held as phase 1 (202, `processing`).
+- **Record open, or closed with a unit not yet committed:** never settled
+  (`deferred_open_record`, `record_jobs_pending`). Without a prior handoff the
+  upload takes the existing strict path, unchanged: an exact byte match still
+  aliases, anything else gets the 503 that keeps phone custody. With one, the
+  route answers that 503 directly. Either way the phone's retry settles once
+  the record is closed and committed.
+- **Source positions present:** when the upload carries source positions
+  (`RECORD_WAL_SOURCE_POSITIONS_ENABLED`) and that proof is in settle mode or
+  found a conflicting span, the envelope check never runs and never settles
+  (`position_proof_required`). With a prior handoff the route answers the
+  pending 503. Without one the upload takes the existing strict path,
+  unchanged: only a byte-identical match against committed record audio can
+  alias and answer covered; anything else gets the 503 that keeps phone
+  custody. A failed position proof never reaches an envelope settlement.
+- **Partially covered bundle:** every file of the bundle must be covered; one
+  uncovered file keeps the whole bundle held and the phone copy unreleased.
+- A privacy or authority change between handoff and settlement leaves the
+  files held.
+
+Uncovered held originals are recovered by the phone, not the server: the 202
+`processing` receipt is non-terminal, so the phone keeps its WAL until the
+receipt settles, and until then nothing is released. Server-side transcription
+of uncovered spans (phase 2b) is not built; until it is, the switches stay off
+in production.
+
+`omi_record_wal_handoff_settlements_total{outcome}` counts settlement outcomes
+(plus `memo_uncovered`, `deferred_open_record`, `record_jobs_pending`, `position_proof_required` and `write_failed`), and
+`omi_record_wal_handoff_settled_speech_seconds_total` the speech the record
+already heard. Transcribing uncovered gaps of held originals is not built yet;
+they hold capacity until erased. See the
+[settlement change note](listen_pusher_pipeline/changes/2026-11-30-record-wal-handoff-settlement.md).
 
 ### Mobile server-batch reconnect grace
 
