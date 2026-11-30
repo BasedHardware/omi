@@ -586,7 +586,7 @@ overlay:
       backend:
         forbidden_env:
         # Cloud Run preserves omitted env entries. Remove the retired rollout keys.
-        # SCA-4102: keep named Home owners dark until the serving and parity gates clear.
+        # SCA-4102: named Home owners stay unused; TestFlight admission is OMI_HOME_VISIBILITY_INDEX_STAGE.
         - OMI_HOME_VISIBILITY_INDEX_OWNERS
         - BATCH_HELD_POLL_SKIP_ENABLED
         - BATCH_PROJECTION_FINISH_BACKOFF_ENABLED
@@ -658,6 +658,12 @@ overlay:
           HTTP_DEFAULT_TIMEOUT: {value: '600', category: rollout}
           HTTP_AUDIO_MERGE_RUN_TIMEOUT: {value: '600', category: rollout}
           HOME_FEED_ENABLED: {value: 'false', category: rollout}
+          # SCA-4102, David 2026-11-30: TestFlight owners get the indexed Home read; every other v3 owner's
+          # legacy pages run the bit audit. Both wait for OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT,
+          # which stays unset until every conversation writer serves the stamping code (no cutoff before it).
+          # Rollback: OMI_HOME_VISIBILITY_INDEX_ENABLED 'false' in one config train.
+          OMI_HOME_VISIBILITY_INDEX_STAGE: {value: beta, category: rollout}
+          OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT: {value: '100', category: rollout}
           FAIR_USE_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
           AUDIO_MERGE_DISPATCH_MODE: {value: 'cloud_tasks', category: rollout}
