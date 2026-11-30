@@ -113,6 +113,8 @@ class LiveConversationEndButton extends StatefulWidget {
 
 class _LiveConversationEndButtonState extends State<LiveConversationEndButton> {
   bool _ended = false;
+  // Reliability experiment fast_end_feedback: an accepted End kept the page; the button is done there.
+  bool _kept = false;
   // Failure count when a successful close latched End; a later unsuccessful settlement releases it.
   int? _latchedFailures;
 
@@ -151,9 +153,12 @@ class _LiveConversationEndButtonState extends State<LiveConversationEndButton> {
       _latchedFailures = null;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _ended = false;
-        if (mounted) widget.onEndSuppressionChanged?.call(false);
+        if (!mounted) return;
+        if (_kept) setState(() => _kept = false);
+        widget.onEndSuppressionChanged?.call(false);
       });
     }
+    if (_kept) return const SizedBox.shrink();
     // The button whose End is waiting stays, though the conversation being ended is no longer "live".
     if (!mine && !_wait.locked) return const SizedBox.shrink();
     final label = context.l10n.endConversation;
@@ -216,11 +221,15 @@ class _LiveConversationEndButtonState extends State<LiveConversationEndButton> {
       }
       if (!context.mounted) return;
       final closes = started &&
+          // Reliability experiment fast_end_feedback: the page stays and becomes the ended conversation's
+          // page; its title, then its summary, arrive on the waiting requests the tap started.
+          !ReliabilityExperiments.enabled('fast_end_feedback') &&
           ModalRoute.of(context)?.isCurrent == true &&
           // A filtered Home cannot show the Processing row; the result lands on this detail instead.
           context.read<ConversationProvider?>()?.showsDefaultHome == true;
       if (!closes) {
         _wait.stop();
+        if (started && ReliabilityExperiments.enabled('fast_end_feedback')) setState(() => _kept = true);
         return;
       }
       // Closing: the button keeps its look and the words stay until the page is gone.

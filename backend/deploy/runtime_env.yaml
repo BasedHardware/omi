@@ -3746,6 +3746,9 @@ environments:
           BATCH_FINAL_PASS_ENABLED:
             source: literal
             value: 'true'
+          SYNC_PROCESSING_QUIET_SECONDS:
+            source: literal
+            value: '120'
           ACCOUNT_DELETION_HANDLER_URL:
             source: environment
           MCP_OAUTH_CLAUDE_CLIENT_ID:
