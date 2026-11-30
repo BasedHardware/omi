@@ -427,6 +427,7 @@ about 130 s, on a busier host; the five before those: 35 s); `.github/ci-budget.
 | `finish_no_closed_recording` | Finish with nothing to finish does not cut the next recording | #26288 |
 | `finish_cloud_audio_off` | cloud audio off (live lane): Finish finishes the recording with no STT call | #26296 |
 | `finish_privacy_refused_fast_finish` | the owner turns sync off before fast finish: `privacy_blocked`, zero STT calls | #26344 |
+| `late_sync_joins_published_card` | a device sync lands after the card it continues was published: it joins that card instead of becoming a second one | SCA-4537 |
 | `home_paging_past_hidden_runs` | Home paged past runs of hidden rows shows every visible conversation once | #25721, #25725, #26193 |
 | `speaker_owner_and_person_finish` | real voices (public LibriSpeech): the owner and an enrolled person, Finish while capturing; owner and person named, attribution high (`receipts: processed`) | speaker scenarios |
 | `speaker_owner_absent` | an enrolled person and a stranger, the owner silent: no word labelled as the owner, the person named, the stranger unnamed (`receipts: processed`) | speaker scenarios |

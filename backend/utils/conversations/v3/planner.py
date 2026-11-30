@@ -1,6 +1,6 @@
 """Boundary and late-speech policy for derived conversations."""
 
-from config.conversations_v3 import transcript_size_cap_enabled
+from config.conversations_v3 import absorb_late_speech_enabled, transcript_size_cap_enabled
 from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
 from utils.conversations.v3 import policy, visibility
@@ -674,8 +674,11 @@ def build(uid, window, recordings, existing=None, *, allocated=None, manual_end_
     lines = window['lines']
     start, end = lines[0]['start'], max(line['end'] for line in lines)
     if existing and (not is_unlocked(existing) or window.get('_held_provisional')):
-        held_end = end
+        held_end, held_start = end, start
         start, end = existing['started_at'], existing['finished_at']
+        if window.get('_absorbed_late'):
+            # Late speech joined this published card (``absorb_late_speech_enabled``): its bounds grow to it.
+            start, end = min(start, held_start), max(end, held_end)
         if isinstance(existing.get(CUT_FIELD), datetime) and existing.get('manual_end'):
             # Experiment end_open_conversation: speech from before the End that landed late is inside
             # this conversation, so its end follows that speech (it started before the stored cut).
@@ -698,6 +701,12 @@ def build(uid, window, recordings, existing=None, *, allocated=None, manual_end_
         held = [(c['start'], c['end']) for c in recording.get('claims') or [] if c['conversation_id'] == cid]
         if (retained or window.get('_held_provisional')) and held:
             spans = sorted(set(held))
+            if window.get('_absorbed_late'):
+                # Absorbed late speech of a recording this card already claims: claim the rest of it too,
+                # never speech another conversation claims.
+                others = [(c['start'], c['end']) for c in recording.get('claims') or [] if c['conversation_id'] != cid]
+                others.extend((allocated or {}).get(rid, ()))
+                spans = sorted({*spans, *_unowned_spans(left, right, [*others, *spans])})
         else:
             blocked_claims = [*occupied.get('claims', ()), *(allocated or {}).get(rid, ())]
             spans = list(_unowned_spans(left, right, blocked_claims))
@@ -729,6 +738,13 @@ def build(uid, window, recordings, existing=None, *, allocated=None, manual_end_
         # Finished copies own user edits and mixed-source merge speech. Append
         # new recorded lines rather than rebuilding away those edits/windows.
         old_segments = deepcopy(existing.get('transcript_segments') or [])
+        shift = (existing['started_at'] - start).total_seconds() if window.get('_absorbed_late') else 0.0
+        if shift:
+            # The card now starts at absorbed earlier speech: stored offsets move to the new start.
+            for old in old_segments:
+                old['start'] = float(old.get('start') or 0) + shift
+                if old.get('end') is not None:
+                    old['end'] = float(old['end']) + shift
         already_present = present_in(old_segments)
         segments = old_segments + [s for s in segments if not already_present(s)]
         segments.sort(key=lambda s: s['start'])
@@ -870,6 +886,10 @@ def build(uid, window, recordings, existing=None, *, allocated=None, manual_end_
             'emoji': structured.get('emoji') if title_locked else window.get('emoji', '💬'),
         },
     }
+    if existing:
+        # A card keeps what it was published with: speech absorbed before its first line never re-derives these.
+        kept = ('source', 'language', 'private_cloud_sync_enabled')
+        row.update({k: existing[k] for k in kept if existing.get(k) is not None})
     if transcript_size_cap_enabled() and not row.get(SIZE_EXTENDED_FIELD):
         if sum(_transcript_bytes({'segment': segment}) for segment in segments) > MAIN_TRANSCRIPT_BUDGET:
             row[SIZE_EXTENDED_FIELD] = True  # kept across live rewrites: the prior's fields carry into each build
@@ -1100,12 +1120,50 @@ def _contains_line(row, line, spans):
     return _holds_line(row, line)
 
 
+def _absorbing(owner, now):
+    """A published finished card that may take late speech: never a deleted or discarded one (its speech stays
+    gone), never one still open (``is_unlocked``: ordinary planning and the size check own its extent), and only
+    while its one late notes rewrite (``late_rewrite``) is still available, so absorbed speech reaches its notes."""
+    if owner is None or owner.get('deleted') or owner.get('discarded') or is_unlocked(owner):
+        return False
+    ended = owner.get('finished_at')
+    fresh = now is None or (ended is not None and timedelta(0) <= now - ended <= timedelta(days=1))
+    return owner.get('v3_rewrites', 0) == 0 and fresh
+
+
+def _absorb_unowned(owners, now=None):
+    """Give each unowned line of one planned window the next published owner after it in the window. The
+    outline planned the window as one conversation, so late speech before or inside a published card
+    belongs with it. Speech after the window's last published line stays its own (it is the live
+    continuation, not late speech). A deleted or discarded owner is a barrier: nothing joins it."""
+    result = list(owners)
+    carry = None
+    for index in range(len(owners) - 1, -1, -1):
+        owner = owners[index]
+        if owner is not None:
+            carry = owner if _absorbing(owner, now) else None
+        elif carry is not None:
+            result[index] = carry
+    return result
+
+
 def preserve_finished_windows(
-    planned, existing, recordings=None, *, protect_provisional=False, ownership=None, held=()
+    planned,
+    existing,
+    recordings=None,
+    *,
+    protect_provisional=False,
+    ownership=None,
+    held=(),
+    absorb_late=False,
+    now=None,
 ):
     """Late speech cannot move a published finished conversation's boundaries.
 
     ``ownership``: the plan's ``Ownership`` (the one the two-hour cap used); built here when omitted.
+    ``absorb_late``: the live builder passes True (re-derive and backfill never absorb): while
+    ``absorb_late_speech_enabled``, late speech planned before or inside a published card joins it
+    (``_absorb_unowned``).
     """
     finished = [
         row
@@ -1151,15 +1209,22 @@ def preserve_finished_windows(
     retained, fresh = {}, []
     published_partitions = set()
     fresh_metadata = {'_published': published, '_published_ids': published_ids}
+    absorb = absorb_late and absorb_late_speech_enabled()
     for window in planned:
         gaps = []
         partition = window.get('_stretch_partition')
+        owners = []
         for line in window['lines']:
             # The same owner the two-hour cap saw (Ownership). Only a protected owner retains the
             # line; one an open row owns stays in the planned window that row continues.
             owner = ownership.owner_of(line)
-            if owner is not None and owner['id'] not in protected:
-                owner = None
+            owners.append(owner if owner is not None and owner['id'] in protected else None)
+        absorbed = set()
+        if absorb and any(owners):
+            filled = _absorb_unowned(owners, now)
+            absorbed = {owner['id'] for before, owner in zip(owners, filled) if before is None and owner is not None}
+            owners = filled
+        for line, owner in zip(window['lines'], owners):
             if partition is not None and partition not in published_partitions:
                 spans = published.get(line['conversation_id'], {}).get('claims', ())
                 if owner or any(a < line['end'] and line['start'] < b for a, b in spans):
@@ -1195,6 +1260,8 @@ def preserve_finished_windows(
                 )
                 target.pop('_stretch_words', None)
                 target['lines'].append(line)
+                if owner['id'] in absorbed:
+                    target['_absorbed_late'] = True
                 target['finished'] = target['finished'] or window['finished']
                 if not window.get('_defer_lock'):
                     target['_defer_lock'] = False

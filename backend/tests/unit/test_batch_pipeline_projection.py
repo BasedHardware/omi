@@ -7,7 +7,7 @@ from copy import deepcopy
 from types import SimpleNamespace
 from config.policy import BatchUnitPolicy, ProjectionPolicy, resolve_batch_policy, resolve_stage_policy
 import logging
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 from google.api_core.exceptions import Aborted, InvalidArgument
 import pytest
@@ -1285,6 +1285,7 @@ def test_ordinary_upload_observes_first_durable_transcript_only(monkeypatch):
     from database import batch_pipeline_upload_metrics as metrics
 
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    monkeypatch.setattr(completion, 'time', lambda: 175.0)
     uid, cid = 'synthetic-owner', 'synthetic-conversation'
     db = StrictFirestore({('users', uid, 'conversations', cid): {'status': 'completed'}})
     settle_allowance = Mock(side_effect=[RuntimeError('synthetic post-commit failure'), None])
@@ -1292,7 +1293,12 @@ def test_ordinary_upload_observes_first_durable_transcript_only(monkeypatch):
         monkeypatch, db, uid, cid, 2, native_record=False, settle_allowance=settle_allowance
     )
     db.rows[ledger_path].update(
-        upload_arrived_at=100.0, upload_entitlement='free', upload_hold_state='bg300', upload_recovered=True
+        upload_arrived_at=100.0,
+        upload_entitlement='free',
+        upload_hold_state='bg300',
+        upload_recovered=True,
+        upload_app_platform='ios',
+        upload_wal_seal_age_ms=300_500,
     )
     delivered = Mock()
     monkeypatch.setattr(metrics, 'DELIVERED', delivered)
@@ -1301,8 +1307,11 @@ def test_ordinary_upload_observes_first_durable_transcript_only(monkeypatch):
         complete(172.0)
     assert db.rows[ledger_path]['status'] == 'completed'
     assert complete(200.0) is not None
-    delivered.labels.assert_called_once_with('free', 'bg300', 'true')
-    delivered.labels.return_value.observe.assert_called_once_with(72.0)
+    assert delivered.labels.call_args_list == [
+        call('free', 'bg300', 'true', 'ios', ''),
+        call('free', 'bg300', 'true', 'ios', 'wal_seal'),
+    ]
+    assert delivered.labels.return_value.observe.call_args_list == [call(72.0), call(375.5)]
 
 
 @pytest.mark.parametrize('marker_mode', ['on', 'off'])

@@ -302,7 +302,6 @@ def test_unset_invalid_and_off_preserve_legacy_selection_recovery_and_serving_fa
     monkeypatch.setattr(service.ready_discovery, 'page', lambda: None)
     monkeypatch.setattr(service, '_drain_ready_page', lambda: None)
     monkeypatch.setattr(service.merge, 'reoffer_marked', lambda drain: None)
-    service.allowance_hold_due = float('inf')
     service.reconcile(periodic=True)
     assert store.pages == [('leased', 100), ('retry', 100)]
     assert store.rows['jobs', 'recent-new']['state'] == 'ready'
