@@ -14,6 +14,9 @@ import pytest
 
 from database import conversations_v3 as store
 from utils.conversations.v3 import outline, policy
+from utils.sync import capture_end
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from tests.unit.test_batch_pipeline_projection import native_finish_completion
 from tests.unit.test_conversations_v3_claim_growth import strict, owners_import, path, UID  # noqa: F401
 from tests.unit.test_conversations_v3_live_passes import T0, derived, reconcile_at, speech
 from tests.unit.test_conversations_v3_review import AT, MemoryQuery, source
@@ -107,6 +110,12 @@ def ledger(*stages):
 SEALED_ONLY = ledger(('sealed', 700))
 TRANSCRIBED = ledger(('sealed', 700), ('transcribed', 760))
 RESEALED = ledger(('sealed', 640), ('transcribed', 650))  # transcribed before the latest seal: a retry is owed
+LANDED = {**UNIT, 'record_units_landed_seal_at': epoch(700)}  # projection's durable proof for this seal
+FINISHED = {**SEALED, 'v3_manual_end_requested': True}
+
+
+def finish(at_seconds):
+    return {'v3_finish_requested': {'at': at(at_seconds), 'path': 'finalization_job'}}
 
 
 @pytest.mark.parametrize(
@@ -120,17 +129,27 @@ RESEALED = ledger(('sealed', 640), ('transcribed', 650))  # transcribed before t
         (SEALED, 800, None, True),  # closed, its transcript still to land
         (SEALED, 700 + 899, None, True),
         (SEALED, 700 + 901, None, False),  # never landed: the wait ends 15 min after the close
+        ({**SEALED, 'record_admitted_at': epoch(700), 'record_sealed_at': epoch(1000)}, 1601, None, False),  # reseal
         (UNIT, 800, SEALED_ONLY, True),  # one unit projected proves nothing about the rest
         (UNIT, 800, TRANSCRIBED, False),  # every unit projected after the latest seal
         (UNIT, 800, RESEALED, True),  # transcribed before a reseal: a retry is owed
-        (UNIT, 800, None, False),  # no ledger to prove against: the receipt decides, as before
+        (UNIT, 800, None, True),  # no proof and no ledger: a first unit, silent or not, proves nothing
+        (LANDED, 800, SEALED_ONLY, False),  # the durable proof, though the ledger's transcribed never came
+        ({**UNIT, 'record_units_landed_seal_at': epoch(640)}, 800, TRANSCRIBED, True),  # proof of an older seal
+        ({**UNIT, 'sync_processing_hold': {'units_settled_seal_at': epoch(700)}}, 800, TRANSCRIBED, True),  # held
         ({**UNIT, **AUDIO, 'record_transcription_empty': empty_receipt(700)}, 800, SEALED_ONLY, False),  # silent
         ({**UNIT, **AUDIO, 'record_transcription_empty': empty_receipt(210)}, 800, SEALED_ONLY, True),  # silent start
         ({**SEALED, 'record_upload_failed': True}, 800, None, False),  # failure receipts end the wait
         ({'status': 'processing', 'record_upload_failed': True}, 200, None, False),
         ({**SEALED, 'finalization_status': 'dead_letter'}, 800, None, False),
-        ({**SEALED, 'v3_manual_end_requested': True}, 700 + 299, None, True),  # the user ended it: the Finish wait
-        ({**SEALED, 'v3_manual_end_requested': True}, 700 + 301, None, False),
+        (FINISHED, 700 + 299, None, True),  # the user ended it: the Finish wait, from its close without a request
+        (FINISHED, 700 + 301, None, False),
+        ({**FINISHED, **finish(300), 'record_sealed_at': epoch(460)}, 599, None, True),  # from the request
+        ({**FINISHED, **finish(300), 'record_sealed_at': epoch(460)}, 601, None, False),
+        ({**FINISHED, **finish(300), 'record_sealed_at': epoch(597)}, 670, None, False),  # a moved seal keeps it
+        ({**finish(300)}, 599, None, True),  # a Finish while still capturing
+        ({**finish(300)}, 601, None, False),
+        ({**finish(3600)}, 200, None, False),  # a Finish stamped in the future
         ({'created_at': at(3600)}, 200, None, False),  # stamps in the future never hold
         ({**SEALED, 'record_sealed_at': epoch(3600)}, 800, None, False),
         ({'client_device_id': OTHER}, 200, None, False),  # another device's capture
@@ -248,6 +267,7 @@ def test_two_reconnects_in_a_row_hold_through_the_second(monkeypatch):
         record_lane_owner='batch_live_v1',
         record_projection_revision=1,
         record_sealed_at=epoch(302),
+        record_units_landed_seal_at=epoch(302),
         transcript_segments=[{'text': 'the talk goes on', 'start': 1, 'end': 149}],
     )
     third = {'id': 'c', 'recording': True, 'status': 'in_progress', 'record_lane_owner': 'batch_live_v1'}
@@ -271,6 +291,118 @@ def test_an_end_still_ends_the_stretch(monkeypatch, end):
     assert group['manual_end'] and group['locked'] and group['finished']
 
 
+def test_a_finished_successor_fences_off_later_captures(monkeypatch):
+    # B is A's next capture and the user ended it at 228 s. C opens at 229 s, still inside A's window.
+    later = {'id': 'c', 'recording': True, 'status': 'in_progress', 'record_lane_owner': 'batch_live_v1'}
+    later.update(client_device_id=PHONE, started_at=at(229), created_at=at(229))
+    ended = {**FINISHED, **finish(228), 'record_sealed_at': epoch(228)}
+    assert held(mark(monkeypatch, scene(ended, extra=[later]), 500))  # B's Finish wait
+    assert not held(mark(monkeypatch, scene(ended, extra=[later]), 529))  # over, and C cannot take it over
+
+
+def crowd(count, *, kind='recording'):
+    """Other devices' captures and cards opening inside A's window before its successor."""
+    rows = []
+    for i in range(count):
+        start = at(139 + i * 60 / count)
+        if kind == 'card':
+            rows.append({'id': f'x{i}', 'v3_derived': True, 'started_at': start})
+        else:
+            rows.append(
+                {'id': f'o{i}', 'recording': True, 'status': 'in_progress', 'record_lane_owner': 'batch_live_v1'}
+            )
+            rows[-1].update(client_device_id=OTHER, started_at=start, created_at=start)
+    return rows
+
+
+def test_a_crowded_window_pages_to_the_successor_within_the_read_bound(monkeypatch):
+    successor = {'started_at': at(200), 'created_at': at(200)}
+    calls = []
+    rows = scene(successor, extra=[*crowd(24), *crowd(16, kind='card')])
+    assert held(mark(monkeypatch, rows, 230, calls=calls)) and len(calls) == 3  # pages of 16, 16 and 9
+    # Past SUCCESSOR_READS documents the lookup stops: A settles on its normal clock.
+    assert not held(mark(monkeypatch, scene(successor, extra=crowd(store.SUCCESSOR_READS + 6)), 230))
+
+
+def test_rotation_keeps_its_own_lookup_beside_a_crowded_earlier_cut(monkeypatch):
+    # A (an earlier live cut, no successor) has 32 other rows in its window; L rotated and R captures on.
+    rotated = source(
+        'l',
+        started_at=at(600),
+        finished_at=at(900),
+        v3_pending=False,
+        v3_rotation_cap_seconds=240.0,
+        transcript_segments=[{'text': 'rotated speech', 'start': 1, 'end': 299}],
+    )
+    after = {'id': 'r', 'recording': True, 'status': 'in_progress', 'started_at': at(900), 'created_at': at(900)}
+    recordings = mark(monkeypatch, scene(None, extra=[rotated, after, *crowd(32)]), 950, loaded=('a', 'l'))
+    assert held(recordings, 'l') and not held(recordings)
+
+
+def test_the_newest_cut_is_looked_up_before_an_older_crowded_one(monkeypatch):
+    # A's old window is crowded past the read bound; the active stretch's cut (A2, sealed at 902 s) comes first.
+    recent = source(
+        'a2',
+        started_at=at(700),
+        finished_at=at(902),
+        v3_pending=False,
+        client_device_id=PHONE,
+        record_lane_owner='batch_live_v1',
+        record_sealed_at=epoch(902),
+        transcript_segments=[{'text': 'speech for a synthetic plan', 'start': 0, 'end': 200}],
+    )
+    after = {'id': 'b2', 'recording': True, 'status': 'in_progress', 'record_lane_owner': 'batch_live_v1'}
+    after.update(client_device_id=PHONE, started_at=at(905), created_at=at(905))
+    rows = scene(None, extra=[recent, after, *crowd(store.SUCCESSOR_READS + 6)])
+    recordings = mark(monkeypatch, rows, 950, loaded=('a', 'a2'))
+    assert held(recordings, 'a2') and not held(recordings)
+
+
+def test_twelve_sources_matching_one_successor_read_its_ledger_once(monkeypatch):
+    sources = [
+        source(
+            f'a{i}',
+            started_at=at(i),
+            finished_at=at(i + 142),
+            v3_pending=False,
+            client_device_id=PHONE,
+            record_lane_owner='batch_live_v1',
+            record_sealed_at=epoch(i + 142),
+            transcript_segments=[{'text': 'speech for a synthetic plan', 'start': 0, 'end': 140}],
+        )
+        for i in range(12)
+    ]
+    reads = []
+    real = store.capture_end_store.load_ledger
+    monkeypatch.setattr(
+        store.capture_end_store, 'load_ledger', lambda *a, **kw: reads.append(kw.get('timeout')) or real(*a, **kw)
+    )
+    loaded = ('a', *(row['id'] for row in sources))
+    recordings = mark(monkeypatch, scene(UNIT, extra=sources), 800, loaded=loaded)
+    assert all(held(recordings, rid) for rid in loaded) and reads == [store.LEDGER_TIMEOUT]
+    reads.clear()
+    recordings = mark(monkeypatch, scene(LANDED, extra=sources), 800, loaded=loaded)
+    assert not any(held(recordings, rid) for rid in loaded) and reads == []  # the durable proof reads nothing
+
+
+@pytest.mark.parametrize('job_seal', [1234.5, 1000.0])
+def test_the_sibling_completion_stamps_the_seal_it_proves(monkeypatch, job_seal):
+    # The real completion transaction: a two-unit native record whose job carries the seal it was admitted at.
+    monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
+    uid, cid = 'synthetic-owner', 'capture'
+    row = ('users', uid, 'conversations', cid)
+    db = StrictFirestore({row: {'recording': True, 'status': 'completed', 'record_sealed_at': 1234.5}})
+    complete, _, receipts = native_finish_completion(monkeypatch, db, uid, cid, 2, job={'record_sealed_at': job_seal})
+    receipts[1]['state'] = 'persisted'  # the second unit is still owed
+    assert complete(2) is None and capture_end.UNITS_LANDED_FIELD not in db.rows[row]
+    receipts[1]['state'] = 'ready'
+    assert complete(3)['outcome'] == 'success'
+    # Only the seal the job covered: a job admitted before a reseal writes nothing, so a late completion of an
+    # older generation can never overwrite the newer one's proof.
+    assert (capture_end.UNITS_LANDED_FIELD in db.rows[row]) is capture_end.units_landed(db.rows[row])
+    assert capture_end.units_landed(db.rows[row]) is (job_seal == 1234.5)
+
+
 # ---- builder passes: the real loader, reconcile and commit --------------------------------------------------
 
 
@@ -290,8 +422,9 @@ def recording_row(cid, start, **fields):
     }
 
 
-def land(strict, cid, segments, when, *, revision=1):
-    """The batch projection of a unit: transcript, receipt, landing stamp and wake, in one write."""
+def land(strict, cid, segments, when, *, revision=1, whole=True):
+    """The batch projection of a unit: transcript, receipt, landing stamp and wake, in one write. The last unit's
+    sibling completion (``whole``) also stamps the seal it proves landed (batch_pipeline_projection)."""
     row = strict.rows[path(cid)]
     row.update(
         status='completed',
@@ -301,6 +434,8 @@ def land(strict, cid, segments, when, *, revision=1):
         v3_pending_since=when,
         v3_speech_landed_at=when,
     )
+    if whole and row.get('record_sealed_at'):
+        row['record_units_landed_seal_at'] = row['record_sealed_at']
 
 
 def seal(strict, cid, when, **fields):
@@ -369,22 +504,25 @@ async def test_speech_after_a_reconnect_joins_the_card_when_it_lands_eleven_minu
 
 
 @pytest.mark.asyncio
-async def test_a_silent_first_unit_holds_until_the_rest_of_the_capture_lands(strict, monkeypatch):
+@pytest.mark.parametrize('ledger_state', ['absent', 'transcribed', 'stale'])
+async def test_a_silent_first_unit_holds_until_the_rest_of_the_capture_lands(strict, monkeypatch, ledger_state):
+    # 'stale': the ledger never gets its best-effort transcribed; the sibling completion's proof releases on time.
     a_end = T0 + timedelta(seconds=178)
     reconnect(strict, a_end)
     closed = a_end + timedelta(minutes=10)
     seal(strict, 'b', closed, record_audio_closed=True)
-    strict.rows[('users', UID, 'pipeline_ledger', 'b')] = {'transitions': [{'stage': 'sealed', 'at': closed}]}
+    ledger_path = ('users', UID, 'pipeline_ledger', 'b')
+    if ledger_state != 'absent':
+        strict.rows[ledger_path] = {'transitions': [{'stage': 'sealed', 'at': closed}]}
     loader = real_loader(strict, monkeypatch)
     await reconcile_at(strict, monkeypatch, a_end + timedelta(seconds=30), loader=loader)
-    # B's first unit is silence: one receipt, no text. Its second unit, with speech, is still owed.
+    # B's first unit is silence: one receipt, no text, no proof. Its second unit, with speech, is still owed.
     strict.rows[path('b')].update(record_projection_revision=1)
     await reconcile_at(strict, monkeypatch, closed + timedelta(minutes=1), loader=loader)
     assert open_card(strict)
     land(strict, 'b', speech(20), closed + timedelta(minutes=3), revision=2)
-    strict.rows[('users', UID, 'pipeline_ledger', 'b')]['transitions'].append(
-        {'stage': 'transcribed', 'at': closed + timedelta(minutes=3)}
-    )
+    if ledger_state == 'transcribed':
+        strict.rows[ledger_path]['transitions'].append({'stage': 'transcribed', 'at': closed + timedelta(minutes=3)})
     await reconcile_at(strict, monkeypatch, closed + timedelta(minutes=3), loader=loader)
     await reconcile_at(strict, monkeypatch, closed + timedelta(minutes=9), loader=loader)
     assert cards(strict) == [(['a', 'b'], False, True)]
@@ -412,15 +550,18 @@ async def test_another_device_speaking_last_keeps_the_phone_hold(strict, monkeyp
 
 
 @pytest.mark.asyncio
-async def test_a_requested_finish_on_the_capture_bounds_the_hold(strict, monkeypatch):
+@pytest.mark.parametrize('close_delay', [0, 160])
+async def test_a_requested_finish_on_the_capture_bounds_the_hold(strict, monkeypatch, close_delay):
     # The owner-level End experiment is off: B's close carries only the requested Finish, and its text never lands.
+    # The wait runs from the request, however late the close comes after it.
     a_end = T0 + timedelta(seconds=178)
     reconnect(strict, a_end)
     loader = real_loader(strict, monkeypatch)
     await reconcile_at(strict, monkeypatch, a_end + timedelta(seconds=30), loader=loader)
-    closed = a_end + timedelta(minutes=2)
-    seal(strict, 'b', closed, v3_manual_end_requested=True)
-    await reconcile_at(strict, monkeypatch, closed + policy.FINISH_WAIT - timedelta(seconds=30), loader=loader)
+    requested = a_end + timedelta(minutes=2)
+    stamp = {'v3_finish_requested': {'at': requested, 'path': 'finalization_job'}}
+    seal(strict, 'b', requested + timedelta(seconds=close_delay), v3_manual_end_requested=True, **stamp)
+    await reconcile_at(strict, monkeypatch, requested + policy.FINISH_WAIT - timedelta(seconds=30), loader=loader)
     assert open_card(strict)
-    await reconcile_at(strict, monkeypatch, closed + policy.FINISH_WAIT + timedelta(seconds=30), loader=loader)
+    await reconcile_at(strict, monkeypatch, requested + policy.FINISH_WAIT + timedelta(seconds=30), loader=loader)
     assert cards(strict) == [(['a'], False, True)]

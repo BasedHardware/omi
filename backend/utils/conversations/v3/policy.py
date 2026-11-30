@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 from config.recorded_time_tolerances import CONTINUE_GAP_SECONDS
 from utils.conversations.fragment_visibility import BATCH_RECORD_OWNERS
+from utils.conversations.v3.finish_stamp import FINISH_STAMP_FIELD
 from utils.conversations.processing_trigger import ProcessingTrigger
 
 # Listen seals a live v3 recording at a pause this long (config/conversations_v3.py rotation_seconds).
@@ -293,19 +294,38 @@ def capture_clock(value):
 
 
 def capture_closed_at(row):
-    """When the server closed a capture: its record seal (the latest), else its capture completion. Never
-    finished_at, which is the last archived audio frame."""
+    """When the server last closed a capture: its latest record seal, else its capture completion. Never
+    finished_at, which is the last archived audio frame. A reseal moves it: right for a predecessor's cut."""
     return capture_clock(field(row, 'record_sealed_at')) or capture_clock(field(row, 'home_transcription_pending_at'))
+
+
+def capture_first_closed_at(row):
+    """When the server first closed a capture: the earliest of its first record seal (record_admitted_at), its
+    capture completion and its latest seal. A reseal moves only the last, so a wait anchored here never restarts."""
+    keys = ('record_admitted_at', 'home_transcription_pending_at', 'record_sealed_at')
+    return min((at for at in (capture_clock(field(row, key)) for key in keys) if at is not None), default=None)
+
+
+def finish_requested_at(row):
+    """The trusted instant a Finish was requested on this capture (``v3_finish_requested.at``), or None."""
+    stamp = field(row, FINISH_STAMP_FIELD)
+    return capture_clock(stamp.get('at')) if isinstance(stamp, Mapping) else None
+
+
+def explicitly_ended(row):
+    """The user ended this capture (a requested or applied Finish): no later capture continues its predecessor."""
+    return bool(flag(row, 'v3_manual_end_requested') or flag(row, 'v3_manual_end') or finish_requested_at(row))
 
 
 def successor_hold_until(row, now, live_wait, landed):
     """Until when a successor capture keeps the stretch it may continue open, or None.
 
-    Deadlines are absolute, on server stamps. The capture holds ``live_wait`` after it opened (a rotated row past
-    its cap has heard no speech: it would have sealed). A close inside that window then waits TRANSCRIPT_WAIT
-    (FINISH_WAIT when the user ended it), never past both windows. A close after the window starts no wait, so an
-    expired hold stays expired through a late close, a reseal or a retry. A failure receipt, a stamp in the future
-    or a landed capture never holds; ``landed()`` is asked last, only of a closed capture, as it may read.
+    Deadlines are absolute, on server stamps that do not move. The capture holds ``live_wait`` after it opened (a
+    rotated row past its cap has heard no speech: it would have sealed). A first close inside that window then
+    waits TRANSCRIPT_WAIT, never past both windows. A close after the window starts no wait, so an expired hold
+    stays expired through a late close, a reseal or a retry. A Finish bounds every wait to FINISH_WAIT after its
+    request. A failure receipt, a stamp in the future or a landed capture never holds; ``landed()`` is asked last,
+    only of a closed capture, as it may read.
     """
     if transcription_failed(row):
         return None
@@ -314,14 +334,18 @@ def successor_hold_until(row, now, live_wait, landed):
         return None
     window = opened + live_wait
     status = field(row, 'status')
-    closed = capture_closed_at(row) if status in {'processing', 'completed'} else None
+    closed = capture_first_closed_at(row) if status in {'processing', 'completed'} else None
     if status == 'in_progress' or (status == 'processing' and closed is None):
         until = window  # capturing, or closing without a server close stamp yet
     elif closed is None or not opened - CAPTURE_SKEW <= closed <= min(window, now + CAPTURE_SKEW):
         return None
     else:
-        ended = flag(row, 'v3_manual_end_requested') or flag(row, 'v3_manual_end')
-        until = min(closed + (FINISH_WAIT if ended else TRANSCRIPT_WAIT), window + TRANSCRIPT_WAIT)
+        until = min(closed + TRANSCRIPT_WAIT, window + TRANSCRIPT_WAIT)
+    if explicitly_ended(row):
+        requested = finish_requested_at(row) or closed or opened
+        if requested > now + CAPTURE_SKEW:
+            return None
+        until = min(until, requested + FINISH_WAIT)
     if now >= until or (status != 'in_progress' and landed()):
         return None
     return until

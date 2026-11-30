@@ -308,7 +308,7 @@ class MemoryQuery:
     def document(self, name):
         return self.copy(path=self.path + '/' + name)
 
-    def get(self):
+    def get(self, **_options):
         from types import SimpleNamespace
 
         data = self.rows.get(self.path)

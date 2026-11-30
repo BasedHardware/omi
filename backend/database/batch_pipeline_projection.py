@@ -1244,6 +1244,21 @@ class ProjectionStore:
                     },
                 )
                 transaction.update(self.ref('jobs', sibling), {'client_status': 'completed', 'client_result': result})
+            landed_row = conversation_rows.get(cid) if cid else None
+            if (
+                binding.record_origin
+                and not binding.partial_record
+                and not source_deleted
+                and landed_row is not None
+                and sealed_at
+                and landed_row.get('record_sealed_at') == sealed_at
+                and landed_row.get(capture_end.UNITS_LANDED_FIELD) != sealed_at
+            ):
+                # Every unit of this seal landed, committed with the sibling completion: the durable proof the v3
+                # successor hold releases on (database/conversations_v3._capture_landed); the ledger's transcribed,
+                # written after this commit, is best-effort. Last in the transaction: the row was read above.
+                recording = self.client.collection('users').document(binding.owner_id).collection('conversations')
+                transaction.update(recording.document(cid), {capture_end.UNITS_LANDED_FIELD: sealed_at})
             return result, True, captured_seconds
 
         with (
