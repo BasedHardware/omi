@@ -484,7 +484,7 @@ class Prover:
             raise Unread('prometheus', 'invalid_sample')
         return values
 
-    def metric_latest(self, query: str) -> list[tuple[float, float]]:
+    def metric_latest(self, query: str) -> list[dict]:
         """Latest (value, age_seconds) per series.
 
         The write-boundary gate asks whether a target is up now; a single zero
@@ -507,13 +507,48 @@ class Prover:
         for series in data['data']['result']:
             points = series.get('values') or []
             if not points:
-                latest.append((float('nan'), float('inf')))
+                latest.append({'value': float('nan'), 'age': float('inf'), 'metric': series.get('metric') or {}})
                 continue
             value, stamp = float(points[-1][1]), float(points[-1][0])
             if not math.isfinite(value):
                 raise Unread('prometheus', 'invalid_sample')
-            latest.append((value, end - stamp))
+            latest.append({'value': value, 'age': end - stamp, 'metric': series.get('metric') or {}})
         return latest
+
+    def expected_targets(self, runtime: dict) -> int:
+        """Scrape targets the runtime currently advertises.
+
+        GKE roles are scraped per pod, so every live pod that is not terminating
+        is an expected target and a missing one has to be visible by name. The
+        Cloud Run job is a single synthetic exporter whose per-instance series
+        describe ephemeral instances rather than targets, so it reports no names
+        and its presence check is that the exporter answers now.
+        """
+        if runtime['platform'] != 'gke':
+            return []
+        name = runtime.get('deployed_as', runtime['name'])
+        pods = self.json_command(
+            [
+                'kubectl',
+                '--context',
+                f'gke_{self.project}_{self.region}_prod-omi-gke',
+                '-n',
+                'prod-omi-backend',
+                'get',
+                'pods',
+                '-l',
+                f'app.kubernetes.io/name={name}',
+                '-o',
+                'json',
+            ]
+        )['items']
+        return [
+            pod['metadata']['name']
+            for pod in pods
+            if pod.get('status', {}).get('phase') not in ('Succeeded', 'Failed')
+            and not pod.get('metadata', {}).get('deletionTimestamp')
+            and pod.get('metadata', {}).get('name')
+        ]
 
     def check(self, key: str) -> tuple[bool, str, dict]:
         if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_-]*', key):
@@ -638,24 +673,67 @@ class Prover:
             # its display name (parakeet already does); the name alone can query a
             # job that never exists and read every healthy scrape as dead.
             matcher = entry.get('job_matcher') or 'job=' + json.dumps(entry['name'])
-            samples = self.metric_latest('min(up{' + matcher + '})')
+            # Per target, never an aggregate: min(up{...}) collapses the series,
+            # so a dead or stale sibling hides behind a healthy one and the age of
+            # the aggregate says nothing about each expected target.
+            samples = self.metric_latest('up{' + matcher + '}')
             if not samples:
                 return (
                     False,
                     'scrape_dead',
                     {'key': key, 'job': entry['name'], 'matcher': matcher, 'up': 'absent'},
                 )
-            stale = [age for _, age in samples if age > SCRAPE_STALE_SECONDS]
-            if any(value != 1 for value, _ in samples) or stale:
+            fresh = [s for s in samples if s['value'] == 1 and s['age'] <= SCRAPE_STALE_SECONDS]
+            expected = self.expected_targets(runtime)
+            if expected:
+                # Presence per expected pod: a target whose series vanished, went
+                # down, or aged past the staleness window is missing by name, so a
+                # healthy sibling cannot stand in for it.
+                missing = [
+                    pod
+                    for pod in expected
+                    if not any(str(s['metric'].get('instance', '')).startswith(pod + ':') for s in fresh)
+                ]
+                if missing:
+                    return (
+                        False,
+                        'scrape_targets_missing',
+                        {
+                            'key': key,
+                            'job': entry['name'],
+                            'matcher': matcher,
+                            'expected': len(expected),
+                            'missing': len(missing),
+                            'series': len(samples),
+                            'stale': sum(1 for s in samples if s['age'] > SCRAPE_STALE_SECONDS),
+                        },
+                    )
+            else:
+                down = sum(1 for s in samples if s['value'] != 1)
+                if down:
+                    return (
+                        False,
+                        'scrape_dead',
+                        {
+                            'key': key,
+                            'job': entry['name'],
+                            'matcher': matcher,
+                            'down': down,
+                            'stale': sum(1 for s in samples if s['age'] > SCRAPE_STALE_SECONDS),
+                        },
+                    )
+            if not expected and not fresh:
                 return (
                     False,
-                    'scrape_dead',
+                    'scrape_targets_missing',
                     {
                         'key': key,
                         'job': entry['name'],
                         'matcher': matcher,
-                        'up': min(value for value, _ in samples),
-                        'stale': len(stale),
+                        'expected': 1,
+                        'missing': 1,
+                        'series': len(samples),
+                        'stale': sum(1 for s in samples if s['age'] > SCRAPE_STALE_SECONDS),
                     },
                 )
         rows = self.source('config/feature-flags.yaml')['flags']

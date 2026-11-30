@@ -132,7 +132,7 @@ class LivePreflightTest(unittest.TestCase):
         if url.hostname == 'monitoring.googleapis.com':
             query = parse_qs(url.query)['query'][0]
             self.queries.append(query)
-            return self.up if query.startswith('min(up') else self.clean
+            return self.up if query.startswith(('min(up', 'up{')) else self.clean
         if '/manifests/' in request.full_url:
             return self.evidence['manifest']
         if '/blobs/' in request.full_url:
@@ -204,7 +204,7 @@ class LivePreflightTest(unittest.TestCase):
         self.assertEqual(token, 'pass')
         self.assertEqual(detail['oldest_serving'], self.b[:7])
         self.assertEqual(detail['series'], 1)
-        self.assertEqual(self.queries, ['min(up{job="cloud-run-application-metrics"})', 'omi_example_total'])
+        self.assertEqual(self.queries, ['up{job="cloud-run-application-metrics"}', 'omi_example_total'])
 
     def test_fetches_new_remote_reader_before_roster_and_commit_checks(self):
         # Initially only the backend family contains the router reader.
@@ -418,11 +418,50 @@ class LivePreflightTest(unittest.TestCase):
         # A target that stops reporting keeps its last value; age is the answer.
         self.refresh_scrape_timestamps(age=600)
         result = self.check()
-        self.assertEqual(result[1], 'scrape_dead')
-        self.assertEqual(result[2]['stale'], 1)
-        self.assertEqual(result[2]['up'], 1.0)
+        self.assertEqual(result[1], 'scrape_targets_missing')
+        self.assertEqual((result[2]['expected'], result[2]['missing'], result[2]['stale']), (1, 1, 1))
         self.refresh_scrape_timestamps()
         self.assertTrue(self.check()[0])
+
+    def gke_with_up_series(self, up_series):
+        """batch-pipeline-worker runtime with an explicit per-pod up window."""
+        self.update(
+            'backend/runtime_images.json',
+            {'services': {'batch-pipeline-worker': {'platform': 'gke', 'current_image': 'batch-pipeline-worker'}}},
+        )
+        for index, pod in enumerate(self.evidence['pods']['items']):
+            pod['metadata'] = {'name': f'batch-pipeline-worker-{index}'}
+            for container in pod['spec']['containers']:
+                container['image'] = 'gcr.io/based-hardware/batch-pipeline-worker:' + self.serving[:7]
+        self.up['data']['result'] = up_series
+        self.refresh_scrape_timestamps()
+
+    def test_stale_sample_beside_healthy_siblings_refuses(self):
+        # Two live pods, two up series: one fresh, one hours old. An aggregate
+        # min(up) would report 1 and hide the stale target.
+        pods = self.evidence['pods']['items']
+        pods.append(copy.deepcopy(pods[0]))
+        self.gke_with_up_series([{'metric': {}, 'values': [[1, '1']]}])
+        now = time.time()
+        self.up['data']['result'] = [
+            {'metric': {'instance': 'batch-pipeline-worker-0:http'}, 'values': [[now, '1']]},
+            {'metric': {'instance': 'batch-pipeline-worker-1:http'}, 'values': [[now - 4000, '1']]},
+        ]
+        result = self.check()
+        self.assertEqual(result[1], 'scrape_targets_missing')
+        self.assertEqual((result[2]['expected'], result[2]['missing'], result[2]['stale']), (2, 1, 1))
+
+    def test_missing_target_beside_healthy_siblings_refuses(self):
+        # Two live pods but only one up series: the vanished target has no series
+        # at all, which an aggregate cannot distinguish from a healthy job.
+        pods = self.evidence['pods']['items']
+        pods.append(copy.deepcopy(pods[0]))
+        self.gke_with_up_series([])
+        now = time.time()
+        self.up['data']['result'] = [{'metric': {'instance': 'batch-pipeline-worker-0:http'}, 'values': [[now, '1']]}]
+        result = self.check()
+        self.assertEqual(result[1], 'scrape_targets_missing')
+        self.assertEqual((result[2]['expected'], result[2]['missing'], result[2]['series']), (2, 1, 1))
 
     def test_metric_empty_zero_and_non_matrix(self):
         for result in ([], [{'values': [[1, '0']]}]):
@@ -805,7 +844,7 @@ class LivePreflightTest(unittest.TestCase):
             },
         )
         self.assertTrue(self.check()[0])
-        self.assertEqual(self.queries[0], 'min(up{job=~"omi-cloud-run-application-metrics"})')
+        self.assertEqual(self.queries[0], 'up{job=~"omi-cloud-run-application-metrics"}')
 
     def test_runtime_roster_fixture(self):
         inventory = json.loads((FIXTURES / 'roster.json').read_text())
