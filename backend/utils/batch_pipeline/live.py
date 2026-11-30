@@ -422,8 +422,8 @@ _FAST_FINISH_STARTED_MAX = 4096
 # Bound whole passes, not provider requests. Each pass holds a storage thread as its coordinator and
 # up to its window of five-minute chunk buffers (9.6 MB each); its chunk requests run on the shared
 # fast-finish chunk pool, which caps provider requests for the process. Short and serial passes share
-# two slots (4 buffers each); a long pass (over 20 minutes of audio) takes its own single slot (3
-# buffers), so long recordings never hold a short Finish's slot: 11 buffers, about 106 MB, per process,
+# two slots (4 buffers each); a long pass (over 20 minutes of audio) takes its own single slot (12
+# buffers), so long recordings never hold a short Finish's slot: 20 buffers, about 192 MB, per process,
 # plus at most one buffer per pool worker for a request a stopped pass left running. With
 # CONVERSATIONS_V3_FAST_FINISH_CHUNKED=off every pass is serial and holds a whole recording of up to
 # 20 minutes instead, as before.

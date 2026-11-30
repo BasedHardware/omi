@@ -5,6 +5,8 @@ unit still goes through the worker's normal, current admission decision.
 """
 
 from datetime import datetime, timezone
+from concurrent.futures import as_completed
+import contextvars
 import hashlib
 import json
 import logging
@@ -21,6 +23,8 @@ from database.firestore_read_origin import read_origin
 
 CHECK_SECONDS = 300
 CLAIM_SECONDS = 120
+OWNER_BATCH_SIZE = 100
+OWNER_CHECK_CONCURRENCY = 32
 
 
 def generation(snapshot: dict, now: float) -> str:
@@ -64,7 +68,7 @@ class AllowanceHolds:
         self.entitlement = entitlement
 
     @read_origin('job:batch_allowance_hold:tick')
-    def tick(self, now: float, *, owners: int = 20, page_size: int = 100) -> int:
+    def tick(self, now: float, *, owners: int = OWNER_BATCH_SIZE, page_size: int = 100) -> int:
         page_size = max(1, min(page_size, 100))
         if not enabled():
             released = 0
@@ -90,13 +94,25 @@ class AllowanceHolds:
                     self._revoke(segment, now)
             return released
         released = 0
-        for key in self.store.allowance_owners(now, owners):
-            try:
-                released += self._owner(key, now, page_size)
-            except Exception as error:
-                logging.getLogger(__name__).warning(
-                    'event=batch_allowance_hold outcome=retry exception_type=%s', type(error).__name__
-                )
+        keys = self.store.allowance_owners(now, owners)
+        if keys:
+            # The maintenance caller runs on sync_executor. Fan out only the
+            # customer reads and per-owner transactions to the shared DB pool,
+            # with a small fixed window so the controller cannot flood it.
+            from utils.executors import db_executor
+
+            for start in range(0, len(keys), OWNER_CHECK_CONCURRENCY):
+                futures = []
+                for key in keys[start : start + OWNER_CHECK_CONCURRENCY]:
+                    context = contextvars.copy_context()
+                    futures.append(db_executor.submit(context.run, self._owner, key, now, page_size))
+                for future in as_completed(futures):
+                    try:
+                        released += future.result()
+                    except Exception as error:
+                        logging.getLogger(__name__).warning(
+                            'event=batch_allowance_hold outcome=retry exception_type=%s', type(error).__name__
+                        )
         return released
 
     def _revoke(self, segment: str, now: float) -> None:
