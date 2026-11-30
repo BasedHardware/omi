@@ -216,7 +216,7 @@ class _EndConversationDemoState extends State<EndConversationDemo> with SingleTi
             context.l10n.deviceOnboardingEndConversationSaved,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: OmiColors.success, fontSize: 14, fontWeight: FontWeight.w600),
+            style: OmiType.subhead.copyWith(color: OmiColors.success, fontWeight: FontWeight.w600),
           ),
         ),
       ],
