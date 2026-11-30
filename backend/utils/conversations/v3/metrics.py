@@ -151,6 +151,11 @@ FINISH_HELD = Counter(
     'Builder passes that kept a manual-end cut open while its own or a preceding batch transcript was pending',
 )
 
+SETTLE_OLDER = Counter(
+    'omi_conversations_v3_settle_older_total',
+    'Builder passes that left an older, unplaced stretch out while its recently landed speech settled',
+)
+
 # One sample per first stored summary: the conversation's end (the End a person pressed, else its last
 # speech, so an automatic close includes the silence that closed it) to the summary write. Rewrites and
 # backfilled rows are not observed: their end is old by construction.

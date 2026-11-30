@@ -366,7 +366,11 @@ from the later of the stretch's last speech and when that speech landed
 live transcript write and sync assignment, and only when the speech changed). A
 batch of old speech from
 offline sync then waits the lock delay after landing instead of locking on
-arrival. Custom timing (either setting differs from 300) always uses this clock.
+arrival. That holds for an older stretch too: only the newest stretch may stay
+open, so when old speech lands behind newer speech and nothing has placed it yet,
+live passes leave it out and keep its recordings pending until the lock delay after
+its last landing, then plan it finished (`omi_conversations_v3_settle_older_total`
+counts those passes). Custom timing (either setting differs from 300) always uses this clock.
 At the default timing, `CONVERSATIONS_V3_SETTLE_ON_LANDING` (default on) selects it;
 set it to `off` to count from the last speech again. Backfill and re-derive keep the
 recorded clock.

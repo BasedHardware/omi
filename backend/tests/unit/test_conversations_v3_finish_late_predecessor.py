@@ -163,6 +163,11 @@ async def test_predecessor_beyond_the_silence_gap_of_another_origin_stays_separa
     b, a = schedule
     b_landed = b[1] + timedelta(seconds=40)  # B's provisional transcript, after its audio sealed
     await land(strict, monkeypatch, [(*b[:3], b_landed), (*a[:3], b_landed + timedelta(seconds=15))])
+    if lock == 300:
+        # A's transcript is speech older than the lock delay that landed after B: it waits its lock delay after
+        # landing, as the newest stretch would (outline._settle_older), then is planned on its own.
+        assert not by_recording(derived(strict), 'rec-a')
+        assert await reconcile_at(strict, monkeypatch, b_landed + timedelta(seconds=15 + 300 + 30)) == 'committed'
     rows = derived(strict)
     assert shape(rows)[1][:2] == (['rec-b'], True)
     assert by_recording(rows, 'rec-a') and 'rec-b' not in by_recording(rows, 'rec-a')[0]['v3_recording_ids']

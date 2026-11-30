@@ -1,0 +1,41 @@
+{
+  "name": "sync_files_after_newer_speech",
+  "description": "Production shape 2026-11-29 (device sync), synthetic. The phone uploads an older four-minute talk, recorded offline, as two files a minute apart, after newer speech has landed: a ten-minute capture whose batch transcript landed at 1215 s. Only the newest stretch may stay open, so main finished the first file's conversation on arrival at 1260 s and the second file, at 1320 s, became a second conversation. The older talk must wait its own lock delay after its last file lands, then be one conversation with notes; the newer talk stays its own.",
+  "origins": [{"id": "O", "source": "omi"}],
+  "recordings": [
+    {
+      "id": "L",
+      "origin": "O",
+      "session": "S1",
+      "audio": [600, 1200],
+      "sealed_at": 1200,
+      "transcript_at": 1215,
+      "speech": [{"fill": [601, 1199], "every": 4, "words": 10, "speakers": ["SPEAKER_00", "SPEAKER_01"]}]
+    }
+  ],
+  "sync": [
+    {
+      "id": "F1",
+      "origin": "O",
+      "audio": [0, 120],
+      "arrives_at": 1260,
+      "speech": [{"fill": [1, 119], "every": 4, "words": 10, "speakers": ["SPEAKER_00", "SPEAKER_01"]}]
+    },
+    {
+      "id": "F2",
+      "origin": "O",
+      "audio": [121, 240],
+      "arrives_at": 1320,
+      "speech": [{"fill": [122, 239], "every": 4, "words": 10, "speakers": ["SPEAKER_00", "SPEAKER_01"]}]
+    }
+  ],
+  "expect": [
+    {"label": "older_talk_one_conversation", "conversation_of": "F1", "recordings": ["F1", "F2"], "visible": true, "has_notes": true, "holders": 1},
+    {"label": "newer_talk_apart", "conversation_of": "L", "recordings": ["L"], "visible": true, "holders": 1},
+    {"no_hidden_with": "F2"}
+  ],
+  "budget": {
+    "reads": 470, "writes": 116, "deletes": 2, "noop_writes": 13, "vendor_calls": {"stt": 0, "llm": 15},
+    "note": "Measured 2026-11-30 on the fix (428 reads, 105 writes, 2 deletes, 13 no-op, 0 STT, 13 LLM; caps about +10%). origin/main on this file: 470 reads, 118 writes, 3 deletes, 17 LLM, and two conversations for the older talk. noop_writes=13 is the current count, not a target: every one is database/conversations_v3_leases.py renew (service.reconcile run_blocking renew) rewriting the lease until at the instant it was claimed, a lab-clock repeat as in the other scenarios."
+  }
+}

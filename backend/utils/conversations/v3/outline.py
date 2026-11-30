@@ -149,6 +149,9 @@ FINISH_PREDECESSORS = '_v3_finish_predecessors'
 # Set by ``stretches`` on every source a held Finish depends on (its own recording, and recordings whose
 # speech after the cut waits): the commit keeps them pending until then (``preview_wakes``).
 HOLD_UNTIL = '_v3_hold_until'
+# Set by ``stretches`` on the sources of an older stretch it leaves out while that speech settles
+# (``_settle_older``): the commit keeps them pending until then (``preview_wakes``).
+SETTLE_UNTIL = '_v3_settle_until'
 # Set by the loader on a source whose next capture may still carry the stretch's speech (a rotation, or a seal
 # that cut live speech): the last stretch holding that source stays open, whichever source spoke last.
 SUCCESSOR_HOLD = '_v3_successor_hold'
@@ -259,6 +262,7 @@ def stretches(
     max_window=timedelta(0),
     manual_cuts=(),
     continuity=False,
+    settle_older=False,
 ):
     """``manual_cuts`` are owner-level end instants (experiment ``end_open_conversation``); empty is the baseline.
 
@@ -270,6 +274,9 @@ def stretches(
     is not silence, and a manual-end cut waits for a pending transcript (``_held_cuts``). An End that
     stored an owner-level cut does not wait: the cut applies at the End time at once, and speech from
     before it that lands later joins the ended conversation (``planner.Ownership``).
+
+    ``settle_older`` (live builder passes, with ``settle_on_landing``): an older stretch of old speech that has just
+    landed, and that nothing has placed yet, is left out while it settles (``_settle_older``).
     """
     lines = []
     seen = []
@@ -385,6 +392,7 @@ def stretches(
     rows = {row['id']: row for row in members} if continuity else {}
     for row in members:
         row.pop(HOLD_UNTIL, None)
+        row.pop(SETTLE_UNTIL, None)
     held = _held_cuts(members, lines, now, silence_gap, continuity)
     # Experiment end_open_conversation: the End behind an owner-level cut is applied now, not held for a
     # pending transcript. Its late speech joins the ended conversation instead of delaying its notes.
@@ -548,7 +556,46 @@ def stretches(
                 sort_keys=True,
             ).encode()
         ).hexdigest()
+    if settle_older and settle_on_landing:
+        groups = _settle_older(groups, members, now, lock_delay)
     return groups
+
+
+def _settle_older(groups, members, now, lock_delay):
+    """The stretches to plan now: an older one of old speech that landed recently waits while it settles.
+
+    Only the newest stretch may stay open, so every older one finishes at once, however recently its speech landed.
+    Device sync delivers old audio file by file, often after newer speech: each file's stretch then finished on
+    arrival, and the next file of the same talk, landing a minute later, became a card of its own. A stretch that
+    is old by its speech clock but not yet by its landing clock is left out until its own lock delay has passed after
+    its last landing, as the newest stretch waits, with its sources pending until then (SETTLE_UNTIL); a file
+    landing meanwhile joins it. A stretch with a placed source (claims), a source it shares with another stretch, or
+    a manual-end or window-cap bound is planned as before.
+    """
+    by_id = {row['id']: row for row in members}
+    stretch_of = {}
+    for index, group in enumerate(groups):
+        for rid in group_rids(group):
+            stretch_of.setdefault(rid, set()).add(index)
+    kept = []
+    for index, group in enumerate(groups):
+        rids = group_rids(group)
+        if (
+            index + 1 < len(groups)
+            # Settled by its speech clock, not yet by its landing clock (an older stretch is only locked once that
+            # delay has passed or a manual end cut it): old speech that has just landed.
+            and now - group['end'] >= lock_delay
+            and not group['locked']
+            and not group.get('after_manual_end')
+            and not group.get('window_cap_end')
+            and not group.get('after_window_cap')
+            and all(not by_id[rid].get('claims') and stretch_of[rid] == {index} for rid in rids)
+        ):
+            for rid in rids:
+                by_id[rid][SETTLE_UNTIL] = group['settle_from'] + lock_delay
+            continue
+        kept.append(group)
+    return kept
 
 
 def wanted(groups, cache):

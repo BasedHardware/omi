@@ -720,6 +720,11 @@ async def _after_projection(
         # A held manual-end cut applies when its wait ends, even if no transcript lands.
         metrics.safe_metric(lambda: metrics.FINISH_HELD.inc())
         await run_blocking(db_executor, enqueue, uid, at=max(min(holds), now + timedelta(minutes=1)))
+    settling = [r[outline.SETTLE_UNTIL] for r in recordings.values() if r.get(outline.SETTLE_UNTIL) is not None]
+    if settling and not derive:
+        # An older stretch left out while its speech settles is planned when its wait ends.
+        metrics.safe_metric(lambda: metrics.SETTLE_OLDER.inc())
+        await run_blocking(db_executor, enqueue, uid, at=max(min(settling), now + timedelta(minutes=1)))
     for row in rows:
         prior = existing.get(row['id']) or {}
         if (
@@ -1335,6 +1340,7 @@ async def reconcile(
                 **({'manual_cuts': owner_cuts} if owner_cuts else {}),
                 # Live passes only: backfill and re-derive keep their windowing (cuts there are long settled).
                 continuity=capture_continuity_enabled() and not derive,
+                settle_older=not (derive or on_open),
             )
         if live and any(not g['finished'] or (g.get('window_cap_end') and not g['locked']) for g in groups):
             # Speech within five minutes of now is still the live builder's; refuse before any paid call.

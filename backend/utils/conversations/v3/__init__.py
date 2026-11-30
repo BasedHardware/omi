@@ -49,7 +49,8 @@ class UnlockedPage:
 
 
 def preview_wakes(rows, recordings) -> dict[str, datetime]:
-    """Keep one recording pending per preview, and each source a held Finish waits on, until its deadline."""
+    """Keep one recording pending per preview, each source a held Finish waits on, and each source of a
+    settling older stretch, until its deadline."""
     wakes: dict[str, datetime] = {}
     for row in rows:
         due = row.get('_v3_preview_due_at')
@@ -69,6 +70,11 @@ def preview_wakes(rows, recordings) -> dict[str, datetime]:
     # until the hold ends (outline.HOLD_UNTIL): the next load still finds the cut and that speech.
     for rid, recording in recordings.items():
         due = recording.get('_v3_hold_until')
+        if isinstance(due, datetime) and not recording.get('deleted'):
+            wakes[rid] = min(due, wakes.get(rid, due))
+    # An older stretch left out while its speech settles (outline.SETTLE_UNTIL) keeps its sources pending until then.
+    for rid, recording in recordings.items():
+        due = recording.get('_v3_settle_until')
         if isinstance(due, datetime) and not recording.get('deleted'):
             wakes[rid] = min(due, wakes.get(rid, due))
     return wakes
