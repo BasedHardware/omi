@@ -30,7 +30,11 @@ from utils.llm.meeting_notes_rich_prompts import NotesFrameImage
 from utils.llm.notes_output_contract import check_notes, nested_bullet_count, repair_notes
 from utils.llm.notes_identity import NotesIdentity
 from utils.llm.gateway_client import GatewayContextChatOpenAI
-from utils.llm.finalization_notes_operation import admit_v2_notes, finalization_notes_operation
+from utils.llm.finalization_notes_operation import (
+    admit_v2_notes,
+    finalization_notes_operation,
+    notes_v2_operation_id,
+)
 
 FIXTURE = Path(__file__).parent / 'fixtures' / 'notes_agent' / 'weekly_sync_replay.json'
 OWNER = 'synthetic-owner'
@@ -837,6 +841,12 @@ def test_writer_keeps_one_shot_when_agent_declines(monkeypatch, words, meeting, 
     assert managed_calls == [pinned]
     assert bool(agent_calls) is not pinned
     assert structured.title == 'One shot' and len(one_shot) == 1 and not one_shot[0].tools
+
+
+def test_notes_v2_operation_id_matches_go():
+    job_id = '12345678-1234-4234-9234-123456789abc'
+    assert notes_v2_operation_id(job_id, 4) == 'c229c0fc-45af-4f25-8906-0feaedaa012a'
+    assert notes_v2_operation_id(job_id, 5) != notes_v2_operation_id(job_id, 4)
 
 
 def test_managed_admission_requires_agent_disabled(monkeypatch):

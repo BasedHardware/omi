@@ -3334,7 +3334,10 @@ through redelivery and redrive, including after admission is disabled or
 agentic notes are re-enabled.
 
 Pinned one-shot managed notes use `POST /v1/chat/completions/operations-v2`
-with an `Idempotency-Key` bound to the job, content revision, and request.
+with an `Idempotency-Key` bound to the original job and positive source
+revision. The gateway checks the request fingerprint separately. Jobs without
+a positive source revision retain the body-derived identity and cannot
+participate in Go handback.
 A successful response must acknowledge that key. A match on a committed
 operation returns the saved result without another provider dispatch.
 

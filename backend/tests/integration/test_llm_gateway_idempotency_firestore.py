@@ -548,6 +548,7 @@ async def test_v2_finalization_redelivery_and_admission_rollback(db, headers, mo
     from utils.llm.idempotency_request import NOTES_V2_ROUTE
     from utils.llm.finalization_notes_operation import (
         notes_input_revision,
+        notes_v2_operation_id,
         route_notes_operation,
         verify_notes_receipt,
     )
@@ -649,7 +650,7 @@ async def test_v2_finalization_redelivery_and_admission_rollback(db, headers, mo
     assert job.get().get('lease_epoch') == 2
     assert len(provider.calls) == rollup.get().get('attempts') == 1
     assert operations[:2] == [operations[0]] * 2
-    assert operations[0][0] == NOTES_V2_ROUTE
+    assert operations[0] == (NOTES_V2_ROUTE, notes_v2_operation_id(job_id, 1))
 
     # Simulate a later dispatch generation with updated input and the same job pin.
     replay = jobs.claim_finalization_replay(job_id, stale_after=timedelta(0), firestore_client=db)

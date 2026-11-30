@@ -56,6 +56,12 @@ def notes_operation_active() -> bool:
     return _job_id.get() is not None
 
 
+def notes_v2_operation_id(job_id: str, input_revision: int) -> str:
+    """Match finalization.NotesV2OperationID in the Go worker."""
+    identity = f'omi:finalization:notes:v2\0{job_id}\0{input_revision}'.encode('utf-8')
+    return str(UUID(bytes=sha256(identity).digest()[:16], version=4))
+
+
 async def route_notes_operation(request: httpx.Request) -> None:
     job_id = _job_id.get()
     if job_id is None:
@@ -65,10 +71,15 @@ async def route_notes_operation(request: httpx.Request) -> None:
     body = json.loads(request.content)
     if body.get('model') != 'omi:auto:conv-structure' or body.get('stream', False) is not False:
         raise RuntimeError('unexpected managed notes operation request')
-    request_identity = json.dumps(
-        [job_id, _input_revision.get(), body], sort_keys=True, separators=(',', ':'), allow_nan=False
-    )
-    key = str(UUID(bytes=sha256(request_identity.encode()).digest()[:16], version=4))
+    revision = _input_revision.get()
+    if revision is not None and revision > 0:
+        key = notes_v2_operation_id(job_id, revision)
+    else:
+        # Older captures lack a durable source revision. They cannot hand back.
+        request_identity = json.dumps(
+            [job_id, revision, body], sort_keys=True, separators=(',', ':'), allow_nan=False
+        )
+        key = str(UUID(bytes=sha256(request_identity.encode()).digest()[:16], version=4))
     request.url = request.url.copy_with(path=request.url.path.removesuffix('/v1/chat/completions') + NOTES_V2_ROUTE)
     request.headers['Idempotency-Key'] = key
 
