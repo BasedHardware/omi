@@ -30,7 +30,7 @@ from utils.llm.meeting_notes_rich_prompts import NotesFrameImage
 from utils.llm.notes_output_contract import check_notes, nested_bullet_count, repair_notes
 from utils.llm.notes_identity import NotesIdentity
 from utils.llm.gateway_client import GatewayContextChatOpenAI
-from utils.llm.finalization_notes_operation import finalization_notes_operation
+from utils.llm.finalization_notes_operation import admit_v2_notes, finalization_notes_operation
 
 FIXTURE = Path(__file__).parent / 'fixtures' / 'notes_agent' / 'weekly_sync_replay.json'
 OWNER = 'synthetic-owner'
@@ -795,11 +795,12 @@ def test_synthetic_replay_through_shaped_notes_writer(monkeypatch, async_steps):
 
 
 @pytest.mark.parametrize(
-    'words,meeting,managed',
-    [(2, False, True), (2000, False, False), (400, True, False)],
+    'words,meeting,pinned',
+    [(2, False, True), (2000, False, False), (400, True, False), (2000, False, True), (400, True, True)],
 )
-def test_writer_keeps_one_shot_when_agent_declines(monkeypatch, words, meeting, managed):
-    monkeypatch.setattr(notes, 'agentic_notes_payload', lambda **kwargs: None)
+def test_writer_keeps_one_shot_when_agent_declines(monkeypatch, words, meeting, pinned):
+    agent_calls = []
+    monkeypatch.setattr(notes, 'agentic_notes_payload', lambda **kwargs: agent_calls.append(kwargs))
     one_shot = []
     managed_calls = []
     monkeypatch.setattr(serving, 'transport_skip_reason', lambda uid, model: None)
@@ -823,7 +824,7 @@ def test_writer_keeps_one_shot_when_agent_declines(monkeypatch, words, meeting, 
         timezone_name='UTC',
         language_code='en',
     )
-    with finalization_notes_operation('job', 2, START):
+    with finalization_notes_operation('job', 2 if pinned else None, START):
         structured = notes._get_shaped_conversation_notes(
             prefix,
             uid=OWNER,
@@ -833,8 +834,17 @@ def test_writer_keeps_one_shot_when_agent_declines(monkeypatch, words, meeting, 
             task_intelligence_capture=False,
             desktop_meeting_capture=meeting,
         )
-    assert managed_calls == [managed]
+    assert managed_calls == [pinned]
+    assert bool(agent_calls) is not pinned
     assert structured.title == 'One shot' and len(one_shot) == 1 and not one_shot[0].tools
+
+
+def test_managed_admission_requires_agent_disabled(monkeypatch):
+    monkeypatch.setenv('LISTEN_FINALIZATION_NOTES_V2_ADMISSION', 'on')
+    monkeypatch.delenv('CONVERSATION_NOTES_AGENT_ENABLED', raising=False)
+    assert not admit_v2_notes()
+    monkeypatch.setenv('CONVERSATION_NOTES_AGENT_ENABLED', 'off')
+    assert admit_v2_notes()
 
 
 # ---------------------------------------------------------------- naming the other speaker (v5 regression)

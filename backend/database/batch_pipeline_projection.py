@@ -10,11 +10,13 @@ from database.batch_pipeline_upload_metrics import observe_completion
 from contextlib import nullcontext
 from datetime import datetime, timezone
 import logging
+from time import time
 from typing import Any
 
 from google.cloud import firestore
 
 from config.batch_pipeline import projection_followup_page_enabled, projection_source_deleted_enabled
+from config.firestore_read_levers import lever_enabled
 from config.record_latency import recent_native_record_notes, record_notes_eager_enabled
 from config.reliability_experiments import enabled as experiment
 from utils.enrichment import outbox as reprocess
@@ -47,6 +49,8 @@ from database.batch_pipeline_projection_finish import (
     PROJECTION_FINISH_DUE_FIELD,
     PROJECTION_FINISH_STATES,
     projection_finish_state_fields,
+    count_hold_field_changes,
+    record_hold_field_changes,
 )
 from database.batch_pipeline_privacy import assert_batch_write_allowed, BatchPrivacyBlocked, BatchPrivacyReason
 from database.batch_pipeline_projection_privacy import HOLD_REASONS
@@ -71,6 +75,7 @@ from database.batch_pipeline_projection_protocol import (
     PROJECTION_HEAD_BLOCKED_SINCE,
     ProjectionBlocked as ProjectionBlocked,
     ProjectionReplay as ProjectionReplay,
+    binding_from_hint,
     normalized_binding,
 )
 from database.batch_pipeline_projection_session import ProjectionSession as ProjectionSession, SOURCE_DELETED_JOBS
@@ -218,9 +223,7 @@ class ProjectionStore:
                     'policy_parts': {**(job.get('policy_parts') or {}), 'projection': ProjectionPolicy().to_dict()},
                 }
         entry = self.ref('results', segment_id).get().to_dict() or {}
-        if not entry or not job.get('projection_binding'):
-            raise ProjectionBlocked('committed result and durable intake binding required')
-        return job, entry, normalized_binding(job['projection_binding'])
+        return job, entry, binding_from_hint(job, entry)
 
     def projection_watermark(self, hashed_owner: str) -> str | None:
         # A fetch hint only; assignment rereads the watermark transactionally.
@@ -260,7 +263,9 @@ class ProjectionStore:
     def check(self, session):
         @firestore.transactional
         def read(transaction):
-            session.prepare(transaction)
+            session.prepare(
+                transaction, lazy_owner=lever_enabled('projection_check_lazy_owner', session.binding.owner_id)
+            )
 
         self.run(read, policy=session.policy)
 
@@ -580,7 +585,7 @@ class ProjectionStore:
             session = self.session(segment_id, binding, now, policy=policy)
             session.prepare(transaction, replay=False)
             if session.receipt().get('state') != 'ready':
-                return False
+                return False, {}
             held = False
             unsettled = False
             ready = []
@@ -622,6 +627,7 @@ class ProjectionStore:
                         (
                             self.ref('results', sibling),
                             ProjectionPolicy.from_dict((job.get('policy_parts') or {}).get('projection') or {}),
+                            result,
                         )
                     )
             writes = []
@@ -662,19 +668,20 @@ class ProjectionStore:
             if held:
                 # Ready receipts have completed their follow-ups even when a
                 # sibling is held. Settle their hints without inventing holds.
-                for ref, ready_policy in ready if group_ready else [(session.result_ref, policy)]:
-                    transaction.update(
-                        ref,
-                        {
-                            'projection_state': 'ready',
-                            **projection_finish_state_fields(
-                                'ready', now, async_projection=ready_policy.async_projection
-                            ),
-                        },
-                    )
-            return held
+                field_diffs: dict[str, int] = {}
+                rows = ready if group_ready else [(session.result_ref, policy, session.entry)]
+                for ref, ready_policy, before in rows:
+                    fields = {
+                        'projection_state': 'ready',
+                        **projection_finish_state_fields('ready', now, async_projection=ready_policy.async_projection),
+                    }
+                    transaction.update(ref, fields)
+                    count_hold_field_changes(field_diffs, before, fields)
+                return held, field_diffs
+            return held, {}
 
-        held = self.run(commit, policy=policy)
+        held, field_diffs = self.run(commit, policy=policy)
+        record_hold_field_changes(field_diffs)
         for row_id, token in notes_wakes:
             self._wake_notes(outbox, row_id, token)
         self._mirror(binding)
@@ -1238,6 +1245,21 @@ class ProjectionStore:
                     },
                 )
                 transaction.update(self.ref('jobs', sibling), {'client_status': 'completed', 'client_result': result})
+            landed_row = conversation_rows.get(cid) if cid else None
+            if (
+                binding.record_origin
+                and not binding.partial_record
+                and not source_deleted
+                and landed_row is not None
+                and sealed_at
+                and landed_row.get('record_sealed_at') == sealed_at
+                and landed_row.get(capture_end.UNITS_LANDED_FIELD) != sealed_at
+            ):
+                # Every unit of this seal landed, committed with the sibling completion: the durable proof the v3
+                # successor hold releases on (database/conversations_v3._capture_landed); the ledger's transcribed,
+                # written after this commit, is best-effort. Last in the transaction: the row was read above.
+                recording = self.client.collection('users').document(binding.owner_id).collection('conversations')
+                transaction.update(recording.document(cid), {capture_end.UNITS_LANDED_FIELD: sealed_at})
             return result, True, captured_seconds
 
         with (
@@ -1255,6 +1277,7 @@ class ProjectionStore:
             changed=changed,
             result=result,
             now=now,
+            published_at=time(),
         )
         if changed and not binding.native_record and experiment('receipt_long_poll', binding.owner_id):
             # Experiment receipt_long_poll: the upload's durable status just became completed.

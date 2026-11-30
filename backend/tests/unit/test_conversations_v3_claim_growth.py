@@ -82,12 +82,12 @@ def speech(count, step=30):
     ]
 
 
-def seed(strict, *, a_claims):
-    strict.rows[path('a')] = recording('a', T0, speech(20), a_claims)
+def seed(strict, *, a_claims, at=T0):
+    strict.rows[path('a')] = recording('a', at, speech(20), a_claims)
     # "b" synced late: it starts a minute before "x" and overlaps its first twenty seconds.
     strict.rows[path('b')] = recording(
         'b',
-        T0 - timedelta(seconds=60),
+        at - timedelta(seconds=60),
         [{'text': 'Synthetic late speech', 'start': 0, 'end': 80, 'is_user': True}],
         [],
         v3_pending=True,
@@ -97,8 +97,8 @@ def seed(strict, *, a_claims):
         'v3_derived': True,
         'status': 'completed',
         'tile_state': 'done',
-        'started_at': T0,
-        'finished_at': T0 + timedelta(seconds=590),
+        'started_at': at,
+        'finished_at': at + timedelta(seconds=590),
         'v3_recording_ids': ['a'],
         'transcript_segments': [],
         'structured': {'title': 'Earlier'},
@@ -153,6 +153,8 @@ def claim_keys(cid, strict):
 
 @pytest.mark.asyncio
 async def test_late_overlapping_recording_never_plans_a_finished_conversation_twice(strict, monkeypatch):
+    # Kill-switch path; test_conversations_v3_late_speech_absorb covers the default (the late speech joins x).
+    monkeypatch.setenv('CONVERSATIONS_V3_ABSORB_LATE_SPEECH', 'off')
     seed(strict, a_claims=[{'conversation_id': 'x', 'start': T0, 'end': T0 + timedelta(seconds=590)}])
     for _ in range(4):
         committed = await run_pass(strict, monkeypatch, ['a', 'b'])
@@ -165,6 +167,31 @@ async def test_late_overlapping_recording_never_plans_a_finished_conversation_tw
     assert strict.rows[path('x')]['started_at'] == T0
     late = strict.rows[path(keys[0][0])]
     assert late['v3_derived'] and late['v3_recording_ids'] == ['b']
+
+
+@pytest.mark.asyncio
+async def test_late_overlapping_recording_joins_the_finished_conversation(strict, monkeypatch):
+    # Default (CONVERSATIONS_V3_ABSORB_LATE_SPEECH): the late speech the outline planned with x joins x.
+    # Within a day of x's end, while its one late rewrite is still available (planner._absorbing).
+    t0 = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(hours=1)
+    seed(strict, a_claims=[{'conversation_id': 'x', 'start': t0, 'end': t0 + timedelta(seconds=590)}], at=t0)
+    strict.rows[path('x')]['language'] = 'es'
+    for _ in range(4):
+        committed = await run_pass(strict, monkeypatch, ['a', 'b'])
+        assert committed and all(len(ids) == len(set(ids)) for ids in committed), committed
+    assert claim_keys('a', strict) == [('x', t0, t0 + timedelta(seconds=590))]
+    # One bounded claim on b, held by x: no fresh card, no doubling across passes.
+    assert claim_keys('b', strict) == [('x', t0 - timedelta(seconds=60), t0 + timedelta(seconds=20))]
+    x = strict.rows[path('x')]
+    assert x['started_at'] == t0 - timedelta(seconds=60)
+    assert x['finished_at'] == t0 + timedelta(seconds=590)
+    assert sorted(x['v3_recording_ids']) == ['a', 'b']
+    assert x['language'] == 'es'  # absorbed earlier speech never re-derives the published card's language
+    segments = x['transcript_segments']
+    assert segments[0]['start'] == 0 and segments == sorted(segments, key=lambda s: s['start'])
+    assert len({(s['start'], s['end']) for s in segments}) == len(segments)
+    others = [r for p, r in strict.rows.items() if p[2] == 'conversations' and r.get('v3_derived') and p[3] != 'x']
+    assert not [r for r in others if not r.get('deleted') and not r.get('discarded')]
 
 
 @pytest.mark.asyncio

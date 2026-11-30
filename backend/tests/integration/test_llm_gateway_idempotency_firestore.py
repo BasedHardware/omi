@@ -559,6 +559,7 @@ async def test_v2_finalization_redelivery_and_admission_rollback(db, headers, mo
     user = db.collection('users').document(uid)
     row = user.collection('conversations').document('capture')
     row.set({'status': 'in_progress', 'sync_content_revision': 1, 'has_content': True})
+    monkeypatch.setenv('CONVERSATION_NOTES_AGENT_ENABLED', 'off')
     monkeypatch.setenv('LISTEN_FINALIZATION_NOTES_V2_ADMISSION', 'on')
     intent = jobs.create_or_get_finalization_intent(
         uid,
@@ -659,7 +660,9 @@ async def test_v2_finalization_redelivery_and_admission_rollback(db, headers, mo
     assert operations[2][0] == NOTES_V2_ROUTE and operations[2][1] != operations[0][1]
     assert len(provider.calls) == rollup.get().get('attempts') == 2
     assert job.get().get('notes_gateway_protocol') == 2
-    next_capture = user.collection('conversations').document('after-rollback')
+    monkeypatch.setenv('LISTEN_FINALIZATION_NOTES_V2_ADMISSION', 'on')
+    monkeypatch.setenv('CONVERSATION_NOTES_AGENT_ENABLED', 'on')
+    next_capture = user.collection('conversations').document('agent-enabled')
     next_capture.set({'status': 'in_progress', 'has_content': True})
     next_job = jobs.create_or_get_finalization_intent(
         uid,

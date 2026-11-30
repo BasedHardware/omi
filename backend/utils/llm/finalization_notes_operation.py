@@ -11,6 +11,7 @@ from uuid import UUID
 import httpx
 
 from utils.llm.idempotency_request import NOTES_V2_ROUTE
+from utils.llm.notes_agent_policy import enabled as notes_agent_enabled
 
 _input_revision: ContextVar[int | None] = ContextVar('finalization_notes_input_revision', default=None)
 _job_created_at: ContextVar[datetime | None] = ContextVar('finalization_notes_created_at', default=None)
@@ -18,7 +19,9 @@ _job_id: ContextVar[str | None] = ContextVar('finalization_notes_v2_job', defaul
 
 
 def admit_v2_notes() -> bool:
-    return os.getenv('LISTEN_FINALIZATION_NOTES_V2_ADMISSION', '').strip().lower() == 'on'
+    # Agent eligibility depends on evidence assembled after the job is created.
+    # Only pin jobs created while agentic notes are disabled.
+    return not notes_agent_enabled() and os.getenv('LISTEN_FINALIZATION_NOTES_V2_ADMISSION', '').strip().lower() == 'on'
 
 
 @contextmanager

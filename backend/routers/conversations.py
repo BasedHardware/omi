@@ -33,6 +33,7 @@ from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.users as users_db
 from utils.agent_capabilities.errors import TRANSCRIPT_EDIT_HTTP_ERRORS
 from database import conversation_tombstones, home_visibility_index
+from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.legal_holds import (
     DestructiveGateTakeover,
     DestructiveOperationInProgress,
@@ -92,6 +93,7 @@ from models.conversation import (
 from utils.sync.bridge_pending import hidden_from_default_detail
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.processing_trigger import ProcessingTrigger
+from utils.conversations.processing_retry import ProcessingNotCompleted
 from utils.conversations.reprocess_contract import DERIVED_EFFECTS_TRANSCRIPT_FIELD, FIRST_PARTY_SUMMARY_SOURCE
 from utils.conversations.analytics import build_conversation_analytics
 from utils.conversations.render import (
@@ -154,10 +156,20 @@ from utils.conversations.search import (
     search_conversations,
 )
 from utils.llm.conversation_processing import SummaryProviderError, generate_summary_with_prompt
+from utils.llm.gateway_error_contract import (
+    reprocess_not_completed_http_exception,
+    reprocess_request_budget_http_exception,
+)
 from utils.speaker_assignment_teaching import commit_manual_assignment
 from utils.ignored_voice_markers import record_exclusion_markers, retire_exclusion_markers
 from utils.speaker_learning_jobs import schedule_reprocessed_learning
 from utils.other import endpoints as auth
+from utils.other.request_deadline import (
+    REPROCESS_REQUEST_BUDGET_SECONDS,
+    RequestDeadlineExceeded,
+    reset_request_deadline,
+    set_request_deadline,
+)
 from utils.other.storage import get_conversation_recording_if_exists
 from utils.app_integrations import trigger_external_integrations
 from utils.request_validation import NonNegativeOffset, PositiveLimit
@@ -1028,7 +1040,8 @@ def get_conversation_finalization_status(
         },
         502: {'description': 'The selected app produced no summary (detail code app_result_failed)'},
         503: {
-            'description': 'Transient provider failure; the in-progress conversation is recoverable and may be retried',
+            'description': 'Transient provider failure or a refused processing write (stale source, lost lease, '
+            'or another writer); the conversation is recoverable and may be retried',
             'content': {
                 'application/json': {
                     'schema': {
@@ -1124,6 +1137,13 @@ def reprocess_conversation(
         # summary; another writer still owns this conversation. Every released
         # client treats a non-200 reprocess answer as failure.
         raise HTTPException(status_code=409, detail=REPROCESS_IN_PROGRESS_ERROR_DETAIL)
+    # The mobile client abandons this request at 180 s (reprocessRequestTimeout in
+    # app/lib/backend/http/api/conversations.dart); bound the synchronous pipeline
+    # below that so the typed retryable answer reaches the caller instead of a
+    # closed socket. The notes loop and the step guards derive their own timeouts
+    # from this one absolute deadline.
+    started = time.monotonic()
+    deadline_token = set_request_deadline(REPROCESS_REQUEST_BUDGET_SECONDS)
     try:
         result = execute_reprocess(
             uid,
@@ -1146,9 +1166,17 @@ def reprocess_conversation(
             detail={'code': 'recording_restore_retry_required', 'message': 'Recording restore needs a retry'},
             headers={'Retry-After': '1'},
         ) from error
+    except (ProcessingNotCompleted, ProcessingPersistenceFenced) as error:
+        attention_db.finish(uid, operation, 'failed')
+        raise reprocess_not_completed_http_exception(error) from error
+    except RequestDeadlineExceeded as error:
+        attention_db.finish(uid, operation, 'failed')
+        raise reprocess_request_budget_http_exception(elapsed_seconds=time.monotonic() - started) from error
     except Exception:
         attention_db.finish(uid, operation, 'failed')
         raise
+    finally:
+        reset_request_deadline(deadline_token)
     attention_db.finish(uid, operation, 'succeeded' if _reprocess_succeeded(result, app_id) else 'failed')
     return result
 
@@ -2056,6 +2084,8 @@ CONVERSATION_DELETE_GATE_WAIT_SECONDS = 20.0
 # The obligation runner's erasure waits this long behind same-account erasures (lease is 300 s);
 # the reconciler sends at most MAX_ERASURES_PER_ACCOUNT per pass, which fit inside it.
 ACCEPTED_ERASURE_GATE_WAIT_SECONDS = 45.0
+# A response-time audio purge normally settles within seconds; only an unsettled one reaches the runner.
+AUDIO_PURGE_REDRIVE_SECONDS = 600
 
 
 def _same_account_delete_running(uid: str, db_client) -> bool:
@@ -2181,7 +2211,9 @@ def erase_accepted_conversation(uid: str, conversation_id: str, audio_source_ids
         func(*args, **kwargs)
 
 
-def _delete_privacy_audio_after_response(uid: str, conversation_id: str, *, source_ids: List[str]) -> None:
+def _delete_privacy_audio_after_response(
+    uid: str, conversation_id: str, *, source_ids: List[str], owed_revision: str | None = None
+) -> None:
     from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, StoragePrefixPurgeError
 
     try:
@@ -2191,7 +2223,9 @@ def _delete_privacy_audio_after_response(uid: str, conversation_id: str, *, sour
         # resume even if the hold releases before this write reaches support's scan.
         conversation_tombstones.defer_audio_erasure(uid, conversation_id, source_ids=source_ids)
         logger.info('event=conversation_audio_purge outcome=held_deferred')
+        return
     except StoragePrefixPurgeError as error:
+        # A purge owed before the 204 stays owed: the erasure runner retries it.
         logger.error(
             'event=conversation_audio_purge uid=%s conversation_id=%s outcome=%s reason=%s',
             uid,
@@ -2199,6 +2233,9 @@ def _delete_privacy_audio_after_response(uid: str, conversation_id: str, *, sour
             'blocked' if isinstance(error, StoragePrefixPurgeBlocked) else 'failed',
             sanitize(error),
         )
+        return
+    if owed_revision is not None:
+        conversation_tombstones.settle_audio_purge(uid, conversation_id, revision=owed_revision, source_ids=source_ids)
 
 
 def _delete_conversation_under_gate(
@@ -2279,8 +2316,17 @@ def _delete_conversation_under_gate(
             except Exception as error:
                 raise HTTPException(503, 'Conversation storage deletion is busy, please retry') from error
             source_ids = (raw or {}).get('sync_merged_from', [])
+        purge_kwargs: dict = {'source_ids': source_ids}
+        if record_event and accepts_conversation_deletes():
+            # Owe the purge before the 204, so a lost worker or a failed purge still leaves the runner a job.
+            try:
+                purge_kwargs['owed_revision'] = conversation_tombstones.owe_audio_purge(
+                    uid, conversation_id, source_ids=source_ids, due_in_seconds=AUDIO_PURGE_REDRIVE_SECONDS
+                )
+            except Exception as error:
+                raise HTTPException(503, 'Conversation storage deletion is busy, please retry') from error
         purge_audio = _delete_privacy_audio_after_response if record_event else delete_privacy_conversation_audio
-        background_tasks.add_task(purge_audio, uid, conversation_id, source_ids=source_ids)
+        background_tasks.add_task(purge_audio, uid, conversation_id, **purge_kwargs)
 
     # Screen frames (meeting-note screenshots) are primary conversation
     # content, not cascade-only derived data, so this runs unconditionally

@@ -20,7 +20,7 @@ import sys
 
 UNCERTAIN_AFTER_WRITE = "UNCERTAIN_AFTER_WRITE"
 FINAL = {"PASS", "HOLD", "REVERSED"}
-BASELINE = "gcr.io/based-hardware/pusher@sha256:f26e8757759fe6907a9ef0e4c31d0a08a8ed527d777db5f472b33bffcff6d925"
+BASELINE = "gcr.io/based-hardware/pusher@sha256:fd5fb969da159ef1fad24acf521b6271c99c7a3ec108c2a82368102a65726bf2"
 NAMESPACE = "prod-omi-backend"
 TARGET = "prod-omi-pusher"
 RUNBOOK = "backend/docs/runbooks/pusher-image-preservation-proposal.md"

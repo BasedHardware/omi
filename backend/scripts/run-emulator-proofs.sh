@@ -59,6 +59,8 @@ run_proof() {
 # ordinary unit shards intentionally do not stand up emulator services.
 run_proof "v3 Finish (bounded source query and concurrent window fence)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_finish_emulator.py
+run_proof "v3 multipart transcripts (atomic claims, bounded parts, and erasure)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_v3_multipart_transcript_firestore.py
 run_proof "PL-158 quiet discovery and admission speech clock" \
   env GOOGLE_CLOUD_PROJECT=demo-pl158-quiet-clock GCLOUD_PROJECT=demo-pl158-quiet-clock FIREBASE_PROJECT_ID=demo-pl158-quiet-clock \
   "$PYTHON" -m scripts.quiet_speech_clock_emulator_test
@@ -113,6 +115,9 @@ run_proof "summary task recovery, concurrency and expiry" \
   tests/integration/test_summary_debt_repair_firestore.py \
   tests/integration/test_summary_task_promotion_emulator.py \
   tests/integration/test_candidate_accept_expiry_emulator.py -q
+run_proof "unreadable transcript (terminal park, ciphertext custody, operation budget)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider \
+  tests/integration/test_enrichment_unreadable_transcript_firestore.py
 run_proof "v3 reconcile write elision (unchanged pass, Home receipts, kill switch)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_unchanged_writes_firestore.py
 # The regression guards only. The full cost matrix (the 1,976- and 1,645-row shapes) runs locally with

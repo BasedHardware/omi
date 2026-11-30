@@ -203,3 +203,37 @@ def test_exporter_chart_does_not_render_kubernetes_rbac():
         "ServiceMonitor",
     }
     assert not any(resource["apiVersion"].startswith("rbac.authorization.k8s.io/") for resource in resources)
+
+
+def _render_exporter_image(*image_args: str) -> subprocess.CompletedProcess:
+    repo_root = Path(__file__).resolve().parents[3]
+    chart = repo_root / "backend/charts/monitoring/neg-coverage-exporter"
+    return subprocess.run(
+        ["helm", "template", "prod-omi-neg-coverage-exporter", str(chart), "--namespace", "prod-omi-monitoring"]
+        + ["-f", str(chart / "prod-values.yaml"), *image_args],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+    )
+
+
+def _exporter_image(result: subprocess.CompletedProcess) -> str:
+    deployments = [doc for doc in yaml.safe_load_all(result.stdout) if doc and doc["kind"] == "Deployment"]
+    assert len(deployments) == 1
+    return deployments[0]["spec"]["template"]["spec"]["containers"][0]["image"]
+
+
+def test_exporter_chart_pins_the_image_by_digest_and_keeps_the_tag_form():
+    digest = "sha256:" + "a" * 64
+    # The Listen workflow's exact pin: a digest, with the tag cleared.
+    by_digest = _render_exporter_image("--set-string", f"image.digest={digest}", "--set-string", "image.tag=")
+    assert by_digest.returncode == 0, by_digest.stderr
+    assert _exporter_image(by_digest) == f"gcr.io/based-hardware/backend@{digest}"
+
+    by_tag = _render_exporter_image("--set-string", "image.tag=abc1234")
+    assert by_tag.returncode == 0, by_tag.stderr
+    assert _exporter_image(by_tag) == "gcr.io/based-hardware/backend:abc1234"
+
+    unpinned = _render_exporter_image()
+    assert unpinned.returncode != 0
+    assert "image.tag is required" in unpinned.stderr

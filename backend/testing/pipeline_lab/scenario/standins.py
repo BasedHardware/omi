@@ -101,7 +101,8 @@ def stand_in_notes(result: Mapping[str, Any]) -> list[dict[str, Any]]:
         elif name == PROJECTION:
             text = (
                 'The batch transcript landed through the live transcript writer (update_conversation_segments) '
-                'and stamped record_projection_revision; the projection transaction (replace_record, its '
+                'and stamped record_projection_revision and the completion\'s seal proof; the projection '
+                'transaction (replace_record, its '
                 f'manual-end promotion, receipts) did not run. Its segments were {_words_from(sources, lane="batch")}.'
             )
             if result.get('speakers'):

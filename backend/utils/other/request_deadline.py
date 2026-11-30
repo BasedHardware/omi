@@ -17,13 +17,19 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import time
-from concurrent.futures import TimeoutError as FuturesTimeoutError
+from concurrent.futures import Future, TimeoutError as FuturesTimeoutError
 from typing import Any, AsyncIterator, Callable, Coroutine, TypeVar
 
 # The client's own HTTP pool gives up at 30 s per attempt; answering a retryable
 # error before that is what makes the retry useful. Leave headroom for response
 # serialization and the middleware.
 FROM_SEGMENTS_REQUEST_BUDGET_SECONDS = 25.0
+# A user reprocess runs the whole summary pipeline synchronously, and the mobile
+# client's own request pool gives up at 180 s (``reprocessRequestTimeout`` in
+# app/lib/backend/http/api/conversations.dart). Answer the typed retryable error
+# before that. The headroom covers the failure-settlement write, attention
+# settlement, response serialization and the transport.
+REPROCESS_REQUEST_BUDGET_SECONDS = 165.0
 # A spent budget must still produce a deadline the notes loop accepts (> 0).
 MINIMUM_DEADLINE_SECONDS = 0.05
 
@@ -69,6 +75,24 @@ def request_deadline_exceeded() -> bool:
 def require_request_budget() -> None:
     if request_deadline_exceeded():
         raise RequestDeadlineExceeded('request budget spent before the next step')
+
+
+def future_result_within_request_deadline(future: Future[T]) -> T:
+    """Wait for a worker only while the current request budget remains."""
+    remaining = request_deadline_remaining_seconds()
+    if remaining is None:
+        return future.result()
+    if remaining <= 0.0:
+        raise RequestDeadlineExceeded('request budget spent while waiting for a worker')
+
+    try:
+        return future.result(timeout=remaining)
+    except FuturesTimeoutError as error:
+        # A worker can itself raise TimeoutError. If it completed at the same
+        # instant the wait expired, preserve that result or exception.
+        if future.done():
+            return future.result()
+        raise RequestDeadlineExceeded('request budget spent while waiting for a worker') from error
 
 
 async def await_within_request_deadline(awaitable_factory: Callable[[], Coroutine[Any, Any, T]]) -> T:

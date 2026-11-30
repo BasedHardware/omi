@@ -142,6 +142,8 @@ class WalSyncs implements IWalSync {
     return usesIndependentRingDrain ? 'on' : 'holdout';
   }
 
+  String? get fleetRingDeviceId => isRingBufferFirmware(_resolvedFirmware) ? _device?.id : null;
+
   void configureRingDrain(
     bool Function() shouldDrain, {
     bool independentDrainAllowed = true,
@@ -229,7 +231,7 @@ class WalSyncs implements IWalSync {
       try {
         if (!current()) return false;
         DebugLogManager.logInfo('Sync Phase 0: Ring-buffer sync', {'fw': _resolvedFirmware ?? ''});
-        await ring.syncAll();
+        await ring.syncAll(manual: manual);
         completedRange = current() && (await ring.getMissingWals()).isEmpty;
         return completedRange;
       } finally {

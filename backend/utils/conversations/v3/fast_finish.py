@@ -23,6 +23,8 @@ Constraints it upholds:
   (a Redis counter; when Redis cannot answer, long passes are refused). A long pass reserves its
   first sends and probe at admission and each chunk retry just before it sends; a retry that does
   not fit is skipped (``retry_cap``). No audio leaves that was not reserved.
+- Provider: ``CONVERSATIONS_V3_FAST_FINISH_SONIOX_PERCENT`` of owners send their chunks to Soniox
+  first (``fast_finish_soniox``); a pass falls back to the default provider on its first failure there.
 """
 
 import functools
@@ -44,6 +46,7 @@ from config.policy.batch import cohort_bucket
 from config.refactor_modes import default_on
 from config.rollout_cohorts import in_rollout_cohort
 from database import redis_db
+from utils.conversations.v3 import fast_finish_soniox
 from utils.executors import get_fast_finish_chunk_executor, get_fast_finish_io_executor
 from utils.stt import pre_recorded
 from utils.stt.batch_language import MAX_PROBE_SECONDS
@@ -71,10 +74,11 @@ MIN_SILENCE_SECONDS = 1.0
 PASS_DEADLINE_SECONDS = 45.0
 # A short pass (at most this many chunks, about 19.8 minutes) is one round: every chunk in flight at once.
 PASS_CHUNK_WINDOW = 4
-# A long pass keeps fewer in flight, so the six-worker chunk pool always has three workers for short
-# Finishes, and must fit three rounds inside the deadline: at most 9 chunks, about 44.6 minutes.
-LONG_PASS_WINDOW = 3
-LONG_MAX_CHUNKS = 9
+# A long pass keeps twelve in flight, so the sixteen-worker chunk pool always has four workers (one whole
+# short round) for short Finishes, and must fit three rounds inside the deadline: at most 36 chunks,
+# about 2 h 58 min. Up to about 59 minutes is one round.
+LONG_PASS_WINDOW = 12
+LONG_MAX_CHUNKS = 36
 # A failed chunk is sent once more only if this much of the deadline is left.
 RETRY_MIN_SECONDS = 10.0
 # A chunk's first request is sent only if this much of the deadline is left: with less it would almost
@@ -697,7 +701,9 @@ def _transcribe_words(pcm: bytes, language: str | None, *, route=None, deadline:
         )
 
 
-def _routed_transcriber(pcm: bytes, language: str | None, deadline: float, privacy, sent: '_Sent', path: str):
+def _routed_transcriber(
+    pcm: bytes, language: str | None, deadline: float, privacy, sent: '_Sent', path: str, soniox: bool = False
+):
     """The pass's provider call, with the language resolved once, on its first chunk's audio.
 
     Resolving may post up to 30 s of that audio to the vendor (or self-hosted) language probe. The
@@ -746,7 +752,8 @@ def _routed_transcriber(pcm: bytes, language: str | None, deadline: float, priva
         raise _Stopped('deadline') from error
     if stopped:
         raise _Stopped(stopped[0])
-    return functools.partial(_transcribe_words, route=route, deadline=deadline)
+    call = functools.partial(_transcribe_words, route=route, deadline=deadline)
+    return fast_finish_soniox.first_then(call, route, deadline, SAMPLE_RATE) if soniox else call
 
 
 def _transcribe(pcm: bytes, language: str | None) -> list[dict]:
@@ -1113,7 +1120,7 @@ def _chunk_job(
 
 
 def _chunked_segments(
-    jobs, units, read, language, origin, privacy, transcribe_words, deadline, path, sent: _Sent
+    jobs, units, read, language, origin, privacy, transcribe_words, deadline, path, sent: _Sent, soniox: bool = False
 ) -> list[dict]:
     """Every chunk sent concurrently within the deadline, then stitched in order.
 
@@ -1166,7 +1173,7 @@ def _chunked_segments(
             reading += time.monotonic() - read_started
             if batch and call is None:
                 try:
-                    call = _routed_transcriber(batch[0], language, deadline, privacy, sent, path)
+                    call = _routed_transcriber(batch[0], language, deadline, privacy, sent, path, soniox)
                 except _Stopped:
                     raise
                 except Exception as error:
@@ -1375,7 +1382,17 @@ def _run(
         if chunked:
             path = 'long' if long_audio else 'short'
             segments = _chunked_segments(
-                jobs, units, read, row.get('language'), origin, privacy, transcribe_words, deadline, path, sent
+                jobs,
+                units,
+                read,
+                row.get('language'),
+                origin,
+                privacy,
+                transcribe_words,
+                deadline,
+                path,
+                sent,
+                fast_finish_soniox.first(uid),
             )
         else:
             segments = _serial_segments(units, read, row.get('language'), origin, privacy, transcribe)

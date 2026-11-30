@@ -723,7 +723,9 @@ def cost_vs_revenue():
     # one frame (the inactive target has no fields), and the legacy render is
     # pixel-identical to the pre-ledger panel (verify_cost_panel_local.py).
     panel["transformations"] = [{"id": "merge", "options": {}}, organize(COST_ORDER)]
+    panel["title"] = "${costTitle}"
     panel["description"] = "${costHelp}"
+    panel["fieldConfig"]["defaults"]["noValue"] = "—"
     return panel
 
 
@@ -761,16 +763,30 @@ def help_selector(ledger, legacy):
             f': {json.dumps(legacy, ensure_ascii=False)}}}')
 
 
-def help_variable(name, ledger, legacy):
+def health_text_variable(name, selector, definition):
     query = target("health", "costSource", [("text", "text", "string")], "variable")
-    query["root_selector"] = help_selector(ledger, legacy)
+    query["root_selector"] = selector
     return {"type": "query", "name": name, "label": name, "datasource": DS,
             "query": {"queryType": "infinity", "infinityQuery": query, "query": "", "refId": "variable"},
-            "definition": f"{name}: help text for the serving cost model",
+            "definition": definition,
             # Hidden, kept out of the URL (kiosk links), re-read with the
             # board so a rollback switches the text on the next refresh.
             "hide": 2, "skipUrlSync": True, "refresh": 2, "includeAll": False, "multi": False,
             "sort": 0, "regex": "", "options": [], "current": {}}
+
+
+def help_variable(name, ledger, legacy):
+    return health_text_variable(name, help_selector(ledger, legacy), f"{name}: help text for the serving cost model")
+
+
+def cost_title_variable():
+    # A chart with no fields cannot display a field's noValue setting.
+    # The health response always provides a title row for the empty chart.
+    variable = health_text_variable("costTitle", "frames.variableMarginSource",
+                                    "Cost vs revenue title from the ledger status")
+    variable["query"]["infinityQuery"]["columns"][0]["selector"] = "costTitle"
+    variable["current"] = {"text": "Cost vs revenue", "value": "Cost vs revenue"}
+    return variable
 
 
 def disconnect_after(days):
@@ -878,7 +894,7 @@ def build_wall_board():
         assert y == WALL_H, (name, y)  # every column fills the TV exactly, no scroll
     return _board("omi-tv-v2", "Omi TV · v3", panels,
                   "Growth → Activation → Retention → Revenue → Health. Stats above native charts; v2 metric definitions via /api/omi/stats/wall/series. Every chart's latest point is the stat above it. The data-through day is the line under Health.",
-                  [help_variable(name, *texts) for name, texts in help_texts().items()])
+                  [cost_title_variable(), *[help_variable(name, *texts) for name, texts in help_texts().items()]])
 
 
 def build_funnel_board():

@@ -228,7 +228,10 @@ async def lookup(caller: ServiceCaller, value: str, *, v2: bool = False) -> Resp
         operation = Operation.for_caller(caller, key, environment)
         response = await _storage(run_blocking(gateway_idempotency_executor, _lookup, operation, v2))
         if response.status != 200:
-            # A deterministic error can be replayed by POST, but has no completion.
+            # A settled error has no completion, but v2 handback must distinguish
+            # it from an absent reservation in the same authenticated scope.
+            if v2:
+                raise IdempotencyError(409, 'idempotency_no_completion')
             raise IdempotencyError(404, 'idempotency_not_found')
         OUTCOMES.labels('lookup', 'hit').inc()
         return _replay(key, response)

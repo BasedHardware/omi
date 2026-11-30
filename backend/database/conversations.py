@@ -88,7 +88,7 @@ from utils.conversations.home_titles import (
 from utils.conversations import transcribing_hold
 from database.mcp_read_queries import MCP_CONVERSATION_CARD_FIELD_PATHS, MCP_CONVERSATION_TRANSCRIPT_FIELD_PATHS
 from database.quiet_check_retirement import restore_quiet_check_in_transaction, stop_quiet_check_for_conversation
-from database import transcript_pointer
+from database import transcript_multipart, transcript_pointer
 from utils.home_feed.projection import DISPLAY_FIELDS, stamp as stamp_home_display
 from database.transcript_pointer import (
     TranscriptSegmentsDecodeError,
@@ -1643,7 +1643,6 @@ def upsert_conversation_with_lifecycle(uid: str, conversation_data: dict):
         write_data.pop('record_audio_partial', None)
         # Capture-group membership has one writer (database.capture_groups).
         write_data.pop(CAPTURE_GROUP_FIELD, None)
-        conversation_recorded_time.adopt_membership(transaction, user_ref, write_data)
         existing_snapshot = conversation_ref.get(transaction=transaction)
         source_revision = pipeline_ledger.source_revision(existing_snapshot)
         if getattr(existing_snapshot, 'exists', False):
@@ -2956,6 +2955,9 @@ def get_mcp_conversations_by_id(
             continue
         if not is_visible_conversation(data, include_discarded=include_discarded, presentation=True):
             continue
+        if transcript_multipart.is_multipart(data.get('transcript_segments')):
+            revision = firestore_revision_datetime(doc.update_time)
+            data['_mcp_multipart_revision'] = revision.isoformat() if revision else None
         data.setdefault('id', doc.id)
         conversations_by_id[str(data['id'])] = data
     return [
