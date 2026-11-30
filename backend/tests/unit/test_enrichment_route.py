@@ -21,11 +21,13 @@ from google.api_core.exceptions import Aborted
 
 from database import _client as firestore_client
 from database import firestore_transaction_retry
+from database.legal_holds import DestructiveOperationInProgress
 from database.outbox_firestore import ENRICHMENT_OUTBOX
 from database.summary_processing import EmptyFailureOutcome
 import database.summary_processing as summary_processing
 from routers import enrichment as route
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from tests.unit.test_conversation_smart_merge import UID as MERGE_UID, world  # noqa: F401
 from tests.unit.test_sync_reprocess_coalesce import state, sweep_query  # noqa: F401
 from utils.enrichment import callback  # noqa: F401 (heavy import at collection time, not in a test call)
 from utils.enrichment.admission import TRANSCRIPT_DECODE_FAILURES
@@ -86,6 +88,43 @@ def test_callback_pending_is_a_409_retry_that_keeps_the_wake(rows, client, monke
     assert response.status_code == 409
     assert response.json() == {'status': 'retry', 'reason': 'callback_pending'}
     assert rows[0][KEY]['lease_until'] == 0 and rows[0][KEY]['task_token'] == token  # the queue retry reclaims
+
+
+def test_survivor_vector_retries_after_the_account_gate_clears(rows, client, world, monkeypatch):  # noqa: F811
+    survivor = world.add(
+        'survivor',
+        0,
+        10,
+        smart_merge={'role': 'survivor', 'revision': 1, 'refreshed_revision': 0},
+        sync_content_revision=1,
+    )
+    monkeypatch.setattr(callback, 'get_firestore_client', lambda: world.store)
+    monkeypatch.setattr(callback, 'claim_from_snapshot', lambda *_args: True)
+    monkeypatch.setenv('SYNC_PROCESSING_HOLD_ENABLED', 'true')
+    reprocess.mark(MERGE_UID, survivor['id'], 'en', now=0, sync_hold=True)
+    key = reprocess.key(MERGE_UID, survivor['id'])
+    token = rows[0][key]['task_token']
+    payload = {'kind': 'enrichment', 'key': key, 'task_token': token}
+    world.vector_error = DestructiveOperationInProgress('synthetic account gate')
+
+    response = client.post('/v2/enrichment/run', json=payload)
+
+    assert response.status_code == 409
+    assert response.json() == {'status': 'retry', 'reason': 'account_gate_busy'}
+    assert rows[0][key]['lease_until'] == 0 and rows[0][key]['task_token'] == token
+    state = world.raw(survivor['id'])['smart_merge']
+    assert state['processed_revision'] == 1 and state['refreshed_revision'] == 0
+    assert 'refresh_lease' not in state
+    assert world.vectors == []
+
+    world.vector_error = None
+    response = client.post('/v2/enrichment/run', json=payload)
+
+    assert response.status_code == 200
+    assert response.json() == {'status': 'done', 'reason': 'processed'}
+    assert world.vectors == [survivor['id']]
+    assert [cid for cid, _ in world.processed] == [survivor['id']]
+    assert world.raw(survivor['id'])['smart_merge']['refreshed_revision'] == 1
 
 
 @pytest.fixture

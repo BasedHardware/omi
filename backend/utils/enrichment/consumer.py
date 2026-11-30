@@ -15,6 +15,7 @@ Mirrors ``utils.enrichment.outbox.run`` outcome for outcome, with every settleme
 | empty first summary | DEFERRED not_due (``empty_output``) | ``defer`` at +``ENRICHMENT_EMPTY_OUTPUT_BACKOFF_SECONDS`` (120s) |
 | unreadable transcript | DISCARDED transcript_unreadable | ``ack`` parks dormant; ciphertext untouched |
 | callback pending | RETRY callback_pending | ``release``: 409, the queue retry claims again |
+| survivor vector blocked by the account gate | RETRY account_gate_busy | ``release``: 409, the queue retry claims again |
 | transient Firestore / gateway fault | RETRY dependency_warming | ``release``: 409, the queue retry claims again |
 
 A consumer-side write leaves nothing for ``run_push`` to settle, so it reports STALE: this delivery no
@@ -39,6 +40,7 @@ from config.sync_reprocess import empty_output_backoff_seconds
 from utils.enrichment.outbox import EMPTY_OUTPUT_DEFER_REASON, LIVE_DEFER_SECONDS, V3_CUSTODY_MAX_DEFERS
 from utils.observability.reasons import ConsumerReason, RetryReason
 from utils.workers.consumer import Result, Role
+from utils.workers.retry import ExpectedRetry
 from utils.sync import processing_hold
 from utils.sync.assignment_errors import SyncAssignmentConflict, SyncAssignmentConflictReason
 from database.firestore_transaction_retry import is_transaction_retry_failure
@@ -213,6 +215,8 @@ class EnrichmentConsumer:
         # A consumer-side write that already moved ownership makes the release refuse, so that settles STALE.
         try:
             return self._deliver(claim, heartbeat)
+        except ExpectedRetry as error:
+            return Result(Outcome.RETRY, error.reason, available_at=time.time())
         except Exception as error:
             if isinstance(error, SyncAssignmentConflict) and error.subtype == SyncAssignmentConflictReason.V3_CUSTODY:
                 reason = ConsumerReason.V3_CUSTODY_CONFLICT

@@ -121,6 +121,10 @@ class SmartMergeIncomplete(RuntimeError):
     """An absorb committed but its cleanup or survivor refresh did not finish; retry the job."""
 
 
+class SurvivorVectorGateBusy(SmartMergeIncomplete):
+    """The account's destructive-operation gate refused the survivor vector write."""
+
+
 # --------------------------------------------------------------------------- entry
 
 
@@ -998,6 +1002,8 @@ def _refresh_claimed(uid: str, survivor_id: str, claimed: int, *, owner: str, sk
 
         if not lazy_enrichment_enabled(uid):
             save_structured_vector(uid, processed)
+    except DestructiveOperationInProgress as error:
+        raise SurvivorVectorGateBusy('account_gate_busy') from error
     except Exception as error:
         logger.warning(
             'event=smart_merge outcome=vector_failed exception_type=%s uid=%s survivor=%s',
