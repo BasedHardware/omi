@@ -167,11 +167,11 @@ recording's language and writes the result with `update_conversation_segments`. 
 recording pending and wakes reconcile, and the stored manual end cuts the window, so notes start
 without waiting for the batch merge and delivery. The batch record projection later replaces the
 provisional segments; once `record_projection_revision` is set the fast write is refused. Recordings
-of more than nine chunks (about 44 minutes) or eight units, partial records, custom STT, locked rows and
+of more than 36 chunks (about 2 h 58 min) or eight units, partial records, custom STT, locked rows and
 private rows are skipped. `CONVERSATIONS_V3_FAST_FINISH_CHUNKED` (default `on`) splits each unit into
 chunks of at most five minutes, cut at retained-audio silences where possible and otherwise at even
-offsets with a 3 s overlap, and sends them to the provider concurrently on the six-worker
-`fast_finish_chunk` pool: four in flight, three for a recording over 20 minutes. Only audio over 20
+offsets with a 3 s overlap, and sends them to the provider concurrently on the sixteen-worker
+`fast_finish_chunk` pool: four in flight, twelve for a recording over 20 minutes. Only audio over 20
 minutes makes a pass long, never its chunk count; a long pass takes its own pass slot, so it never holds
 a short Finish's slot, and a short Finish waits up to 10 s for a slot instead of answering `busy`. Length,
 canary and cap refusals are counted before any slot is taken. Each chunk asks the batch privacy fence
