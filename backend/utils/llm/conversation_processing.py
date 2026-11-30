@@ -1,5 +1,5 @@
 from utils.conversations.v3 import models as v3_models
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from types import SimpleNamespace
 import asyncio
 import json
@@ -579,13 +579,15 @@ def _shaped_notes_evidence(prefix, uid, context, words, rich_mode, frames, kwarg
 
 def _one_shot_notes_mount(uid, mount, evidence, packet, legacy_packet, rich_mode, kwargs):
     """Finalize the same serving instructions and parser for one provider turn."""
-    one_shot_packet = packet if serving_for('NOTES_PACKET_V2_MODE', uid) else legacy_packet
+    output_schema = _notes_output_schema(uid)
+    rich_sections = issubclass(output_schema, NotesOutput)
+    one_shot_packet = packet if rich_sections else legacy_packet
     one_shot_packet['screen_speaker_bindings'] = screen_speaker_bindings(kwargs['notes_identity'])
     evidence[0]['content'] = json.dumps(one_shot_packet, ensure_ascii=False, default=str)
-    extraction_parser = PydanticOutputParser(pydantic_object=_notes_output_schema(uid))
+    extraction_parser = PydanticOutputParser(pydantic_object=output_schema)
     format_instructions = extraction_parser.get_format_instructions()
     static_instructions = mount.instructions + '\n\n' + format_instructions
-    if not rich_mode and not serving_for('NOTES_PACKET_V2_MODE', uid):
+    if not rich_mode and not rich_sections:
         static_instructions = general_title_static_instructions(mount.instructions, format_instructions)
     mount = Mount(
         instructions=static_instructions,
@@ -594,7 +596,13 @@ def _one_shot_notes_mount(uid, mount, evidence, packet, legacy_packet, rich_mode
     return mount, extraction_parser
 
 
-def one_shot_notes_messages(prefix: ConversationPromptPrefix, uid: str, **inputs: Any) -> list[dict[str, str]] | None:
+@dataclass(frozen=True)
+class OneShotNotesPrompt:
+    messages: list[dict[str, str]]
+    rich_sections: bool
+
+
+def one_shot_notes_prompt(prefix: ConversationPromptPrefix, uid: str, **inputs: Any) -> OneShotNotesPrompt | None:
     """Render the serving text-only notes turn without constructing a provider client."""
     from utils.llm.notes_agent_policy import plan_notes_agent
 
@@ -606,11 +614,14 @@ def one_shot_notes_messages(prefix: ConversationPromptPrefix, uid: str, **inputs
     if escalated or plan_notes_agent(uid=uid, conversation_id=prefix.conversation_id, words=words).run:
         return None
     mount, evidence, packet, legacy_packet = _shaped_notes_evidence(prefix, uid, context, words, False, (), inputs)
-    mount, _ = _one_shot_notes_mount(uid, mount, evidence, packet, legacy_packet, False, inputs)
-    return [
-        {'role': 'system', 'text': mount.prefix()},
-        {'role': 'user', 'text': evidence[0]['content']},
-    ]
+    mount, parser = _one_shot_notes_mount(uid, mount, evidence, packet, legacy_packet, False, inputs)
+    return OneShotNotesPrompt(
+        messages=[
+            {'role': 'system', 'text': mount.prefix()},
+            {'role': 'user', 'text': evidence[0]['content']},
+        ],
+        rich_sections=issubclass(parser.pydantic_object, NotesOutput),
+    )
 
 
 def _shaped_conversation_notes_steps(

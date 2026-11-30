@@ -105,7 +105,7 @@ def test_empty_ordinary_sync_notes_use_python_discard_rule(monkeypatch, texts):
     monkeypatch.setattr(sync_notes_request, 'get_conversation_photos', lambda *args, **kwargs: [])
     monkeypatch.setattr(processor, 'calendar_overlap_retains_conversation', lambda *args: False)
     monkeypatch.setattr(
-        sync_notes_request, 'one_shot_notes_messages', lambda *args, **kwargs: pytest.fail('discard must skip notes')
+        sync_notes_request, 'one_shot_notes_prompt', lambda *args, **kwargs: pytest.fail('discard must skip notes')
     )
     now = datetime(2026, 1, 1, tzinfo=timezone.utc)
     conversation = Conversation(
