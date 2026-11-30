@@ -20,6 +20,7 @@ from config.refactor_modes import serving_for, shadow_or_serve
 from config.summary_guarantee import first_week_enabled, first_week_open
 import copy
 import hashlib
+import codecs
 import json
 import logging
 import math
@@ -163,6 +164,9 @@ _PUBLIC_TRANSCRIPT_MAX_STORED_BYTES = 256 * 1024
 _PUBLIC_TRANSCRIPT_MAX_DECODED_BYTES = 512 * 1024
 _PUBLIC_TRANSCRIPT_MAX_SEGMENTS = 4096
 _PUBLIC_TRANSCRIPT_MAX_SEGMENT_TEXT_CHARS = 24_000
+# A truncating read decrypts a stored field up to Firestore's per-field value limit (already read), then decodes only
+# the inline limits above of it.
+_TRUNCATED_TRANSCRIPT_MAX_FIELD_BYTES = 1_048_487
 
 
 def get_conversation_ids(uid: str) -> List[str]:
@@ -620,8 +624,14 @@ def _decode_public_transcript_segments_bounded(
     max_segment_text_chars: int = _PUBLIC_TRANSCRIPT_MAX_SEGMENT_TEXT_CHARS,
     decompressor_factory: Callable[[], Any] = zlib.decompressobj,
     retain_anchors: bool = False,
+    truncate: bool = False,
 ) -> List[Dict[str, Any]]:
-    """Decode only the bounded compressed transcript shape used by public chat."""
+    """Decode only the bounded compressed transcript shape used by public chat.
+
+    ``truncate``: a transcript past the stored, decoded or segment limits is not refused; at most ``max_stored_bytes``
+    of its compressed bytes are decompressed, to at most ``max_decoded_bytes``, and its leading complete segments
+    (at most ``max_segments``) are returned. Every returned segment passes the same checks.
+    """
 
     def invalid() -> ValueError:
         return ValueError('invalid bounded public transcript')
@@ -640,17 +650,18 @@ def _decode_public_transcript_segments_bounded(
             # Enhanced storage encrypts the hex-encoded compressed bytes. Check
             # the encoded representation before invoking the decryptor so a
             # malformed Firestore value cannot allocate without a fixed bound.
-            max_encrypted_chars = (((max_stored_bytes * 2) + 28 + 2) // 3) * 4
+            readable = _TRUNCATED_TRANSCRIPT_MAX_FIELD_BYTES if truncate else max_stored_bytes
+            max_encrypted_chars = (((readable * 2) + 28 + 2) // 3) * 4
             if not raw_segments.isascii() or len(raw_segments) > max_encrypted_chars:
                 raise invalid()
             decrypted_hex = encryption.decrypt(raw_segments, uid)
-            if len(decrypted_hex) > max_stored_bytes * 2 or len(decrypted_hex) % 2 != 0:
+            if len(decrypted_hex) > readable * 2 or len(decrypted_hex) % 2 != 0:
                 raise invalid()
-            compressed_bytes = bytes.fromhex(decrypted_hex)
+            compressed_bytes = bytes.fromhex(decrypted_hex[: max_stored_bytes * 2] if truncate else decrypted_hex)
         elif isinstance(raw_segments, (bytes, bytearray, memoryview)):
-            if len(raw_segments) > max_stored_bytes:
+            if len(raw_segments) > max_stored_bytes and not truncate:
                 raise invalid()
-            compressed_bytes = bytes(raw_segments)
+            compressed_bytes = bytes(raw_segments[:max_stored_bytes])
         else:
             raise invalid()
 
@@ -659,16 +670,23 @@ def _decode_public_transcript_segments_bounded(
 
         decompressor = decompressor_factory()
         decoded = decompressor.decompress(compressed_bytes, max_decoded_bytes + 1)
-        if (
+        whole = not (
             len(decoded) > max_decoded_bytes
             or decompressor.unconsumed_tail
             or not decompressor.eof
             or decompressor.unused_data
-        ):
+        )
+        if not whole and not (truncate and not decompressor.unused_data):
             raise invalid()
 
-        parsed = json.loads(decoded.decode('utf-8'))
-        if not isinstance(parsed, list) or len(parsed) > max_segments:
+        if whole:
+            parsed = json.loads(decoded.decode('utf-8'))
+        else:
+            parsed = _leading_json_segments(decoded[:max_decoded_bytes], max_segments)
+        if not isinstance(parsed, list) or (len(parsed) > max_segments and not truncate):
+            raise invalid()
+        parsed = parsed[:max_segments]
+        if truncate and not parsed:
             raise invalid()
 
         safe_segments: List[Dict[str, Any]] = []
@@ -704,6 +722,34 @@ def _decode_public_transcript_segments_bounded(
         if isinstance(exc, ValueError) and str(exc) == 'invalid bounded public transcript':
             raise
         raise invalid() from exc
+
+
+def _leading_json_segments(prefix: bytes, max_segments: int) -> List[Any]:
+    """The complete leading elements of a JSON array cut at ``prefix``'s end (strict UTF-8 up to the cut)."""
+    text = codecs.getincrementaldecoder('utf-8')().decode(prefix, final=False)
+    decoder = json.JSONDecoder()
+    index = len(text) - len(text.lstrip())
+    if not text.startswith('[', index):
+        raise ValueError('not a JSON array')
+    index += 1
+    segments: List[Any] = []
+    while len(segments) < max_segments:
+        while index < len(text) and text[index] in ' \t\r\n':
+            index += 1
+        if index < len(text) and text[index] == ']':
+            break
+        try:
+            value, index = decoder.raw_decode(text, index)
+        except json.JSONDecodeError:
+            break  # the element cut at the prefix's end
+        segments.append(value)
+        while index < len(text) and text[index] in ' \t\r\n':
+            index += 1
+        if index < len(text) and text[index] == ',':
+            index += 1
+        elif index >= len(text) or text[index] != ']':
+            break
+    return segments
 
 
 def raw_conversation_has_content(uid: str, conversation: Dict[str, Any], *, log_decode_failure: bool = True) -> bool:
@@ -2474,6 +2520,7 @@ def get_public_shared_conversation_bounded(
             raw.get('transcript_segments'),
             compressed=raw.get('transcript_segments_compressed') is True,
             retain_anchors=True,
+            truncate=True,  # a card past the inline limits is read to them: its leading segments, never a refusal
         )
     except ValueError:
         return None
@@ -2485,11 +2532,13 @@ def get_public_shared_conversation_bounded(
     try:
         projected = project(uid, public_conversation, firestore_client=client)
         segments = projected['transcript_segments']
-        if (
-            any(len(segment['text']) > _PUBLIC_TRANSCRIPT_MAX_SEGMENT_TEXT_CHARS for segment in segments)
-            or len(json.dumps(segments, ensure_ascii=False).encode()) > _PUBLIC_TRANSCRIPT_MAX_DECODED_BYTES
-        ):
+        if any(len(segment['text']) > _PUBLIC_TRANSCRIPT_MAX_SEGMENT_TEXT_CHARS for segment in segments):
             return None
+        while len(json.dumps(segments, ensure_ascii=False).encode()) > _PUBLIC_TRANSCRIPT_MAX_DECODED_BYTES:
+            # Projection can lengthen a truncated read past the inline limit: keep the leading segments that fit.
+            if len(segments) <= 1:
+                return None
+            del segments[max(1, len(segments) * 9 // 10) :]
         for segment in segments:
             for field in ('id', 'segment_id', 'start', 'end'):
                 segment.pop(field, None)

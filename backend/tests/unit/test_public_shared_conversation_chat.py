@@ -1230,3 +1230,98 @@ def test_shared_chat_cost_limits_are_pinned():
     assert shared_chat_limits.SIGNED_USER_DAILY_LIMIT == 30
     assert shared_chat_limits.SIGNED_GLOBAL_DAILY_LIMIT == 2_000
     assert shared_chat_limits.DAY_SECONDS == 86_400
+
+
+def _segments(count: int, words: int = 40) -> list[dict[str, object]]:
+    return [
+        {'id': f's{i}', 'text': ' '.join(['example', 'planning'] * (words // 2)), 'is_user': i % 2 == 0, 'start': i}
+        for i in range(count)
+    ]
+
+
+def _truncated(raw: object, **limits):
+    return conversations_db._decode_public_transcript_segments_bounded(
+        'owner-1', raw, compressed=True, retain_anchors=True, truncate=True, **limits
+    )
+
+
+@pytest.mark.parametrize('count', [0, 1, 300])
+def test_truncating_read_returns_a_card_within_the_inline_limits_exactly_as_main(count):
+    blob = zlib.compress(json.dumps(_segments(count)).encode())
+    expected = (
+        conversations_db._decode_public_transcript_segments_bounded(
+            'owner-1', blob, compressed=True, retain_anchors=True
+        )
+        if count
+        else None
+    )
+    if count:
+        assert _truncated(blob) == expected
+    else:
+        with pytest.raises(ValueError, match='bounded public transcript'):
+            _truncated(blob)  # an empty transcript has nothing to show
+
+
+def test_truncating_read_returns_the_leading_segments_of_a_large_card_in_bounded_memory():
+    """A card past 512 KiB decoded (here ~2.5 MB, 8,000 segments) is read to the inline limits: its leading complete
+    segments, each passing main's checks, with memory bounded by those limits, not the card."""
+    segments = _segments(8_000)
+    blob = zlib.compress(json.dumps(segments).encode())
+    assert len(zlib.decompress(blob)) > 2_000_000
+    with pytest.raises(ValueError, match='bounded public transcript'):
+        conversations_db._decode_public_transcript_segments_bounded('owner-1', blob, compressed=True)
+    tracemalloc.start()
+    try:
+        result = _truncated(blob)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert 0 < len(result) < len(segments)
+    assert result == [
+        {'text': s['text'], 'is_user': s['is_user'], 'id': s['id'], 'start': s['start']}
+        for s in segments[: len(result)]
+    ]
+    assert len(json.dumps(result).encode()) <= 512 * 1024
+    assert peak < 8 * 1024 * 1024, peak  # the 512 KiB prefix, its text and parsed segments
+
+
+def test_truncating_read_caps_the_segment_count():
+    blob = zlib.compress(json.dumps(_segments(50, words=2)).encode())
+    assert [s['id'] for s in _truncated(blob, max_segments=7)] == [f's{i}' for i in range(7)]
+
+
+def test_truncating_read_reads_only_the_stored_limit_of_a_large_field():
+    blob = zlib.compress(json.dumps(_segments(400)).encode())
+    result = _truncated(blob, max_stored_bytes=len(blob) // 2, max_decoded_bytes=10_000_000)
+    assert 0 < len(result) < 400 and result[-1]['id'] == f's{len(result) - 1}'
+
+
+@pytest.mark.parametrize(
+    'payload',
+    [
+        b'\0' * 50_000_000,  # a compression bomb: stops at the decoded limit, no JSON array
+        b'[' * 200_000,  # deep nesting within the limit
+        b'[' * 2_000_000,  # deep nesting past it (the truncated path)
+        b'[' + b'"' + b'x' * 600_000,  # one element never completes inside the limit
+        json.dumps([{'text': 'x' * 30_000}] * 40).encode(),  # a complete segment past the text cap
+        b'[{"text": "ok"}, ' + b'\xff\xfe' + b'x' * 600_000,  # invalid UTF-8 before the cut
+    ],
+)
+def test_truncating_read_still_refuses_hostile_input(payload):
+    blob = zlib.compress(payload)
+    tracemalloc.start()
+    try:
+        with pytest.raises(ValueError, match='bounded public transcript'):
+            _truncated(blob)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 8 * 1024 * 1024, peak
+
+
+def test_truncating_read_bounds_an_encrypted_field_before_decryption(monkeypatch):
+    calls: list[str] = []
+    monkeypatch.setattr(conversations_db.encryption, 'decrypt', lambda *_args: calls.append('decrypt') or '')
+    with pytest.raises(ValueError, match='bounded public transcript'):
+        _truncated('x' * 3_000_000)  # past what Firestore stores in one field
+    assert calls == []

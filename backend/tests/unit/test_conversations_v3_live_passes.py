@@ -2554,3 +2554,69 @@ async def test_a_whole_card_never_keeps_fewer_placements_than_main(strict, monke
         )
         == 560
     )
+
+
+def shared_chat_segments(row):
+    """The segments the production shared-chat lookup resolves for ``row`` shared, or None when it refuses."""
+    from database import conversations
+    from utils.conversations.shared_chat import SharedConversationUnavailable, resolve_shared_public_conversation
+
+    snapshot = SimpleNamespace(exists=True, to_dict=lambda: {**row, 'visibility': 'shared'})
+    doc = SimpleNamespace(get=lambda **kwargs: snapshot)
+    collection = SimpleNamespace(document=lambda key: doc)
+    doc.collection = lambda name: collection
+    client = SimpleNamespace(collection=lambda name: collection)
+    try:
+        return resolve_shared_public_conversation(
+            row['id'],
+            owner_lookup=lambda cid: UID,
+            conversation_lookup=lambda uid, cid: conversations.get_public_shared_conversation_bounded(
+                uid, cid, firestore_client=client
+            ),
+        ).conversation['transcript_segments']
+    except SharedConversationUnavailable:
+        return None
+
+
+@pytest.mark.asyncio
+async def test_shared_chat_reads_a_grown_whole_card_to_its_limits(strict, monkeypatch):
+    """#26786 round 6: seven device-sync sources (784 lines) kept as one card; 112 late 320-word turns inside its
+    claim on a grow it, as main appends, to 896 lines past public chat's inline 512 KiB decoded. Shared chat refused
+    it (HTTP 404). Its bounded read now returns the card's leading segments that fit the inline limits."""
+    from database import conversations
+
+    size_cap_env(monkeypatch)
+    loader = production_loader(strict, monkeypatch)
+    rng = random.Random(26786)
+    sources = tuple('abcdefg')
+    landed = degraded_sources(strict, sources, 112, 20, 4, rng, status='completed', shadow=True)
+    vocab = ['example', 'planning', 'practical', 'result', 'meeting', 'learning', 'analysis', 'shipping']
+    assert await reconcile_at(strict, monkeypatch, landed + timedelta(minutes=10), loader=loader) == 'committed'
+    assert [len(decoded(card)) for card in derived(strict)] == [784]
+    old = strict.rows[path('a')]
+    segments = conversations.prepare_conversation_for_read(old, UID)['transcript_segments']
+    segments += [
+        {
+            'id': f'a-late-{i}',
+            'start': i * 4 + 3.1,
+            'end': i * 4 + 3.9,
+            'text': ' '.join(rng.choices(vocab, k=320)),
+            'speaker': 'SPEAKER_00',
+            'speaker_id': 0,
+            'is_user': True,
+            'person_id': 'synthetic-person',
+        }
+        for i in range(112)
+    ]
+    segments.sort(key=lambda segment: segment['start'])
+    put_source(strict, 'a', old['started_at'], segments, status='completed', landed=landed + timedelta(minutes=11))
+    strict.rows[path('a')] = REAL_PREPARE(strict.rows[path('a')], UID, 'standard', allow_offload=False)
+    for rid in sources:
+        strict.rows[path(rid)].update(v3_pending=True, v3_pending_since=landed)
+    assert await reconcile_at(strict, monkeypatch, landed + timedelta(minutes=12), loader=loader) == 'committed'
+    (card,) = derived(strict)
+    lines = decoded(card)
+    assert len(lines) == 896 and len(json.dumps(lines).encode()) > 512 * 1024
+    shared = shared_chat_segments(card)
+    assert shared is not None and 0 < len(shared) < 896
+    assert [segment['text'] for segment in shared] == [line['text'] for line in lines[: len(shared)]]
