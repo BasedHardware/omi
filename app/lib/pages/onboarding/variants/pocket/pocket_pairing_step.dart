@@ -146,6 +146,7 @@ class _PocketPairingStepState extends State<PocketPairingStep> {
         return _onboardingPage(AccessoryPairingStep(
           onConnected: () => _finish(true),
           onSkip: () => _finish(false),
+          onBack: _back,
         ));
       case _PairingView.list:
         // The Home Connect page itself: same scan, device list and tap-to-connect as in the app.

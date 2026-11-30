@@ -4,7 +4,8 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
-import 'package:omi/pages/onboarding/variants/pocket/accessory_pairing_step.dart' show accessoryPairingFailureText;
+import 'package:omi/pages/onboarding/variants/pocket/accessory_pairing_step.dart'
+    show accessoryPairingFailureText, releaseAccessory;
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/devices/accessory_pairing_flow.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
@@ -41,6 +42,10 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> {
         ),
     connect: (device) =>
         widget.connect?.call(device) ?? context.read<OnboardingProvider>().connectAuthorizedDevice(device),
+    // Tests inject [connect]; only the real path gives a failed pick's access back.
+    release: (device) async {
+      if (widget.connect == null) await releaseAccessory(device);
+    },
     // Saved devices reconnect on their own; a set-up device the app no longer has saved (a reinstall,
     // a Forget whose removal failed) is used directly instead of an empty picker.
     skipKnown: _savedDeviceIds(),

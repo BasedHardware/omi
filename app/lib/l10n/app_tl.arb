@@ -9342,7 +9342,7 @@
     "@pairingTitleOmi": {
         "description": "Pairing title for Omi device"
     },
-    "pairingDescOmi": "Pindutin at panatilihin ang device hanggang sa mag-vibrate upang i-on ito.",
+    "pairingDescOmi": "Press the button until Omi vibrates. A red light means it's on and ready to pair.",
     "@pairingDescOmi": {
         "description": "Pairing description for Omi device"
     },
@@ -12358,9 +12358,8 @@
     "permissionPrimingLocationTitle": "Tandaan kung saan nangyari ang mga bagay",
     "firstMemoryFreeTalkTitle": "Ikuwento sa Omi ang linggo mo",
     "onTheWayMovingFromOmi": "Inililipat ang audio mula sa Omi mo papunta sa phone na ito. Lalabas ang mga pag-uusap habang dumarating ang mga ito.",
-    "pairingConnectFailed": "Hindi makakonekta. Panatilihing malapit at naka-on ang device mo, pagkatapos ay subukan ulit.",
+    "pairingConnectFailed": "Couldn't connect. Check that its light is red and it's next to your phone, or choose a different device.",
     "permissionPrimingLocationBody": "Itinatala ng Omi kung saan naganap ang bawat pag-uusap para mahanap mo ito sa ibang pagkakataon ayon sa lugar. Puwede mo itong baguhin anumang oras sa Mga Setting.",
-    "pairingWakeKeepClose": "Panatilihin itong malapit sa phone mo para sa susunod na hakbang.",
     "deviceOnboardingEndConversationSaved": "Na-save. Nagsimula na ang bagong pag-uusap.",
     "permissionPrimingNotificationsCta": "Payagan ang mga notification",
     "localAudioKeepUntilDeleted": "Hanggang burahin mo",
@@ -12372,5 +12371,25 @@
     "playbackSkipForward": "Sumulong ng {seconds} segundo",
     "accessoryPickerNearestName": "{name} · Pinakamalapit",
     "voiceProfileNotesOnTheWay": "Papunta na sa Home ang mga tala mo",
-    "permissionPrimingNotificationsBody": "Nagpapadala ang Omi ng mga buod ng pag-uusap, paalala sa gawain, at mga tugon mula sa mga app mo. Puwede mo itong baguhin anumang oras sa Mga Setting."
+    "permissionPrimingNotificationsBody": "Nagpapadala ang Omi ng mga buod ng pag-uusap, paalala sa gawain, at mga tugon mula sa mga app mo. Puwede mo itong baguhin anumang oras sa Mga Setting.",
+    "pairingWakeStepPress": "Press the button until Omi vibrates.",
+    "pairingWakeStepLight": "Look for a red light, steady or blinking. Red means it's on and ready to pair. Already red? You're set.",
+    "pairingWakeStepClose": "Keep it next to your phone, then tap Continue.",
+    "pairingChooseDifferentDevice": "Choose a different device",
+    "pairingStillConnecting": "Still connecting… Check that its light is red and it's right next to your phone.",
+    "pairingSwitchingDevice": "Stopping this device…",
+    "pairingHelpTitle": "Pairing help",
+    "pairingHelpLightTitle": "What the light means",
+    "pairingHelpLightRed": "Red: on and ready to pair",
+    "pairingHelpLightBlinking": "Blinking red: on, and waiting for your phone to set its clock",
+    "pairingHelpLightBlue": "Blue: connected to your phone",
+    "pairingHelpLightOff": "No light: off, or the battery is empty. Charge it for a few minutes.",
+    "pairingHelpPowerTitle": "Turning it on and off",
+    "pairingHelpTurnOn": "Turn on: press the button until Omi vibrates.",
+    "pairingHelpTurnOff": "Turn off: hold the button for 3 seconds.",
+    "pairingHelpWaitAfterOff": "Just turned it off? Wait a few seconds before turning it on again.",
+    "pairingHelpStillTitle": "Still not connecting?",
+    "pairingHelpKeepClose": "Keep Omi right next to your phone, with Bluetooth on.",
+    "pairingHelpRestart": "Turn Omi off and on again, then try again.",
+    "pairingHelpOtherDevices": "Using another device? See all supported devices"
 }

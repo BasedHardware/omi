@@ -11,30 +11,39 @@ import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
-import 'package:omi/widgets/connection_guide_sheet.dart';
+import 'package:omi/services/services.dart';
+import 'package:omi/widgets/omi_pairing_help_sheet.dart';
 
 /// "Hold Omi close to your phone", then Apple's accessory sheet (iOS 18+, AccessorySetupKit). The
 /// device the person picks is connected by its identifier through the same path as a tap in the list
 /// ([OnboardingProvider.connectAuthorizedDevice]), so saving, settling and failures behave the same.
 ///
 /// There is no scan list behind it: on iOS 18+ the sheet is the only way the app may find a new
-/// device. Closing the sheet, or a pick that does not connect, offers Try again; Not now and Having
+/// device. Closing the sheet offers Try again. A pick that does not connect offers Choose a different
+/// device first (a house can hold several pendants) and Try again for the same one; a connect that
+/// runs long says so and offers the same switch. Back returns to the wake screen; Not now and Having
 /// trouble stay available throughout.
 class AccessoryPairingStep extends StatefulWidget {
   const AccessoryPairingStep({
     super.key,
     required this.onConnected,
     required this.onSkip,
+    this.onBack,
     this.pick,
     this.connect,
+    this.release,
   });
 
   final VoidCallback onConnected;
   final VoidCallback onSkip;
 
+  /// Back to the wake screen; no back button without it.
+  final VoidCallback? onBack;
+
   /// Tests and the visual audit replace Apple's picker and the connect.
   final Future<AccessoryPick> Function()? pick;
   final Future<bool> Function(BtDevice device)? connect;
+  final Future<void> Function(BtDevice device)? release;
 
   @override
   State<AccessoryPairingStep> createState() => _AccessoryPairingStepState();
@@ -52,6 +61,10 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
         ),
     connect: (device) =>
         widget.connect?.call(device) ?? context.read<OnboardingProvider>().connectAuthorizedDevice(device),
+    // A wrong pick gives the device back: the connect stops and the picker can list it again.
+    // Tests that inject [connect] inject [release] too, or nothing is released.
+    release: (device) =>
+        widget.release?.call(device) ?? (widget.connect == null ? releaseAccessory(device) : Future<void>.value()),
     onPick: (pick) => PlatformManager.instance.analytics.track('Onboarding Accessory Picker', properties: {
       'outcome': pick.outcome.name,
       if (pick.device != null) 'device_type': pick.device!.type.name,
@@ -102,6 +115,8 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
     final retry = phase == AccessoryPairingPhase.cancelled || phase == AccessoryPairingPhase.failed;
     final status = switch (phase) {
       AccessoryPairingPhase.idle || AccessoryPairingPhase.picking => l10n.pairingLookingForOmi,
+      AccessoryPairingPhase.connecting when _flow.switching => l10n.pairingSwitchingDevice,
+      AccessoryPairingPhase.connecting when _flow.slow => l10n.pairingStillConnecting,
       AccessoryPairingPhase.connecting => l10n.pairingConnecting,
       AccessoryPairingPhase.connected => l10n.pairingConnected,
       AccessoryPairingPhase.cancelled => l10n.pairingPickerClosed,
@@ -111,6 +126,11 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
       card: OnboardingCard(
         crossAxisAlignment: CrossAxisAlignment.start,
         content: [
+          if (widget.onBack != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OmiBackButton(key: const Key('pairing_accessory_back'), onPressed: widget.onBack),
+            ),
           PressLoopIllustration(animation: _loop, connected: connected),
           const SizedBox(height: OmiSpacing.xl),
           Semantics(
@@ -140,12 +160,35 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
         ],
         footer: [
           const SizedBox(height: OmiSpacing.xl),
-          if (retry) ...[
+          if (_flow.canRetrySame) ...[
+            OmiButton(
+              key: const Key('pairing_accessory_choose_different'),
+              label: l10n.pairingChooseDifferentDevice,
+              expand: true,
+              onPressed: _flow.chooseDifferent,
+            ),
+            const SizedBox(height: OmiSpacing.xxs),
+            OmiButton.secondary(
+              key: const Key('pairing_accessory_try_again'),
+              label: l10n.tryAgain,
+              expand: true,
+              onPressed: _flow.retrySame,
+            ),
+            const SizedBox(height: OmiSpacing.xxs),
+          ] else if (retry) ...[
             OmiButton(
               key: const Key('pairing_accessory_try_again'),
               label: l10n.tryAgain,
               expand: true,
               onPressed: _flow.start,
+            ),
+            const SizedBox(height: OmiSpacing.xxs),
+          ] else if (phase == AccessoryPairingPhase.connecting && _flow.slow && !_flow.switching) ...[
+            OmiButton.secondary(
+              key: const Key('pairing_accessory_choose_different'),
+              label: l10n.pairingChooseDifferentDevice,
+              expand: true,
+              onPressed: _flow.chooseDifferent,
             ),
             const SizedBox(height: OmiSpacing.xxs),
           ],
@@ -157,7 +200,7 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
                     key: const Key('pairing_accessory_trouble'),
                     label: l10n.pairingHavingTrouble,
                     expand: true,
-                    onPressed: () => ConnectionGuideSheet.show(context),
+                    onPressed: () => OmiPairingHelpSheet.show(context),
                   ),
                 ),
                 Expanded(
@@ -184,4 +227,15 @@ String accessoryPairingFailureText(BuildContext context, AccessoryPairingFailure
     AccessoryPairingFailure.setupFailed => l10n.pairingSetupFailed,
     AccessoryPairingFailure.connectFailed || null => l10n.pairingConnectFailed,
   };
+}
+
+/// Gives up the app's access to a picked device that never connected: stops the connection attempt
+/// and removes its AccessorySetupKit authorization, so the picker lists it again later.
+Future<void> releaseAccessory(BtDevice device) async {
+  try {
+    await ServiceManager.instance().device.disconnectDevice(device.id);
+  } catch (_) {
+    // Best effort; the removal below is what frees the device.
+  }
+  await AccessorySetup.instance.remove(device.id);
 }

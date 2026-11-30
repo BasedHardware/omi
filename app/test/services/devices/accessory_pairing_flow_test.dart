@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
@@ -82,7 +83,8 @@ void main() {
     expect(skips[1], unorderedEquals(['SAVED-1', 'KNOWN-1']));
   });
 
-  test('a device picked in the sheet that failed is not skipped: the sheet already chose it', () async {
+  test('a device picked in the sheet that failed is never handed back on its own', () async {
+    // Failing there leaves it authorized; handing it back would trap the reader on a wrong pick.
     final skips = <List<String>>[];
     final flow = AccessoryPairingFlow(
       pick: (skip) async {
@@ -92,8 +94,116 @@ void main() {
       connect: (_) async => false,
     );
     await flow.start();
+    expect(flow.canRetrySame, isTrue);
     await flow.start();
-    expect(skips, [<String>[], <String>[]]);
+    expect(skips, [
+      <String>[],
+      ['ID-1']
+    ]);
+  });
+
+  test('Choose a different device gives the failed pick back and opens the picker', () async {
+    final released = <String>[];
+    var picks = 0;
+    final flow = AccessoryPairingFlow(
+      pick: (_) async => ++picks == 1 ? _picked('WRONG') : _picked('RIGHT'),
+      connect: (device) async => device.id == 'RIGHT',
+      release: (device) async => released.add(device.id),
+    );
+    await flow.start();
+    expect(flow.phase, AccessoryPairingPhase.failed);
+    await flow.chooseDifferent();
+    expect(released, ['WRONG']);
+    expect(picks, 2);
+    expect(flow.phase, AccessoryPairingPhase.connected);
+    expect(flow.device?.id, 'RIGHT');
+  });
+
+  test('a known device is skipped but never released: it belongs to an earlier setup', () async {
+    final released = <String>[];
+    final flow = AccessoryPairingFlow(
+      pick: (_) async => _picked('KNOWN', known: true),
+      connect: (_) async => false,
+      release: (device) async => released.add(device.id),
+    );
+    await flow.start();
+    await flow.chooseDifferent();
+    expect(released, isEmpty);
+  });
+
+  test('Try again reconnects the same device without the picker', () async {
+    var picks = 0;
+    var connects = 0;
+    final flow = AccessoryPairingFlow(
+      pick: (_) async {
+        picks++;
+        return _picked('ID-1');
+      },
+      connect: (_) async => ++connects == 2,
+    );
+    await flow.start();
+    expect(flow.phase, AccessoryPairingPhase.failed);
+    await flow.retrySame();
+    expect(picks, 1);
+    expect(connects, 2);
+    expect(flow.phase, AccessoryPairingPhase.connected);
+  });
+
+  test('a long connect turns slow, and switching mid-connect stops it, then picks again', () {
+    fakeAsync((async) {
+      final firstConnect = Completer<bool>();
+      final released = <String>[];
+      var picks = 0;
+      final flow = AccessoryPairingFlow(
+        slowAfter: const Duration(seconds: 20),
+        pick: (_) async => ++picks == 1 ? _picked('SLOW') : _picked('NEXT'),
+        connect: (device) => device.id == 'SLOW' ? firstConnect.future : Future.value(true),
+        release: (device) async {
+          released.add(device.id);
+          // Giving up access ends the attempt, as the real disconnect and removal do.
+          if (!firstConnect.isCompleted) firstConnect.complete(false);
+        },
+      );
+      flow.start();
+      async.flushMicrotasks();
+      expect(flow.phase, AccessoryPairingPhase.connecting);
+      expect(flow.slow, isFalse);
+      async.elapse(const Duration(seconds: 21));
+      expect(flow.slow, isTrue);
+
+      flow.chooseDifferent();
+      async.flushMicrotasks();
+      expect(released, ['SLOW']);
+      expect(picks, 2);
+      expect(flow.phase, AccessoryPairingPhase.connected);
+      expect(flow.device?.id, 'NEXT');
+      expect(flow.slow, isFalse);
+      flow.dispose();
+    });
+  });
+
+  test('leaving with a picked device that never connected gives it back', () async {
+    final released = <String>[];
+    final flow = AccessoryPairingFlow(
+      pick: (_) async => _picked('ID-1'),
+      connect: (_) async => false,
+      release: (device) async => released.add(device.id),
+    );
+    await flow.start();
+    flow.dispose();
+    await pumpEventQueue();
+    expect(released, ['ID-1']);
+
+    final kept = <String>[];
+    final connected = AccessoryPairingFlow(
+      pick: (_) async => _picked('ID-2'),
+      connect: (_) async => true,
+      release: (device) async => kept.add(device.id),
+    );
+    await connected.start();
+    connected.dispose();
+    await pumpEventQueue();
+    expect(kept, isEmpty, reason: 'a connected device stays');
   });
 
   test('a second start while picking is ignored; nothing runs after connected or dispose', () async {

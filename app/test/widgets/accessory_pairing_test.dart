@@ -80,6 +80,78 @@ void main() {
       expect(skipped, isTrue);
     });
 
+    testWidgets('a wrong pick leads with Choose a different device, which gives it back and opens the sheet',
+        (tester) async {
+      var picks = 0;
+      final released = <String>[];
+      await tester.pumpWidget(_host(AccessoryPairingStep(
+        onConnected: () {},
+        onSkip: () {},
+        pick: () async => _picked(++picks == 1 ? 'WRONG' : 'RIGHT'),
+        connect: (device) async => device.id == 'RIGHT',
+        release: (device) async => released.add(device.id),
+      )));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const Key('pairing_accessory_choose_different')), findsOneWidget);
+      expect(find.byKey(const Key('pairing_accessory_try_again')), findsOneWidget, reason: 'the same one, again');
+      await tester.tap(find.byKey(const Key('pairing_accessory_choose_different')));
+      await tester.pump();
+      await tester.pump();
+      expect(released, ['WRONG']);
+      expect(picks, 2);
+      expect(find.text(_l10n.pairingConnected), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1)); // the connected screen's hand-off
+    });
+
+    testWidgets('a connect that runs long says so and offers another device; back is always there', (tester) async {
+      final pending = Completer<bool>();
+      var back = false;
+      await tester.pumpWidget(_host(AccessoryPairingStep(
+        onConnected: () {},
+        onSkip: () {},
+        onBack: () => back = true,
+        pick: () async => _picked('ID-1'),
+        connect: (_) => pending.future,
+        release: (_) async {},
+      )));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text(_l10n.pairingConnecting), findsOneWidget);
+      expect(find.byKey(const Key('pairing_accessory_choose_different')), findsNothing);
+      await tester.pump(const Duration(seconds: 21));
+      expect(find.text(_l10n.pairingStillConnecting), findsOneWidget);
+      expect(find.byKey(const Key('pairing_accessory_choose_different')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('pairing_accessory_back')));
+      expect(back, isTrue);
+      pending.complete(false);
+      await tester.pump();
+    });
+
+    testWidgets('Having trouble opens Omi pairing help, with every other device one tap away', (tester) async {
+      await tester.pumpWidget(_host(AccessoryPairingStep(
+        onConnected: () {},
+        onSkip: () {},
+        pick: () async => const AccessoryPick(AccessoryPickOutcome.cancelled),
+        connect: (_) async => false,
+      )));
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('pairing_accessory_trouble')));
+      // The blinking-red sample never settles; step the sheet's entrance instead.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.text(_l10n.pairingHelpLightRed), findsOneWidget);
+      expect(find.text(_l10n.pairingHelpTurnOff), findsOneWidget);
+      expect(find.text('Bee'), findsNothing, reason: 'other brands wait behind the link');
+      await tester.scrollUntilVisible(find.byKey(const Key('pairing_help_other_devices')), 100,
+          scrollable: find.byType(Scrollable).last);
+      await tester.tap(find.byKey(const Key('pairing_help_other_devices')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.text(_l10n.connectionGuide), findsOneWidget);
+    });
+
     testWidgets('a sheet that cannot open says so instead of falling back to a scan', (tester) async {
       await tester.pumpWidget(_host(AccessoryPairingStep(
         onConnected: () {},

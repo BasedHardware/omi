@@ -14415,10 +14415,10 @@ abstract class AppLocalizations {
   /// **'Turn on Omi'**
   String get pairingTitleOmi;
 
-  /// Pairing description for Omi device
+  /// Instructions for turning on the Omi pendant, in the connection guide.
   ///
   /// In en, this message translates to:
-  /// **'Press and hold the device until it vibrates to turn it on.'**
+  /// **'Press the button until Omi vibrates. A red light means it\'s on and ready to pair.'**
   String get pairingDescOmi;
 
   /// Pairing title for Omi DevKit
@@ -27909,12 +27909,6 @@ abstract class AppLocalizations {
   /// **'Keep Omi working in the background'**
   String get permissionPrimingBackgroundTitle;
 
-  /// Line on the first-run 'Turn on Omi' screen, under how to turn the device on.
-  ///
-  /// In en, this message translates to:
-  /// **'Keep it close to your phone for the next step.'**
-  String get pairingWakeKeepClose;
-
   /// Button on the pairing screens that opens the connection guide.
   ///
   /// In en, this message translates to:
@@ -28035,10 +28029,10 @@ abstract class AppLocalizations {
   /// **'Looking for your device…'**
   String get pairingLookingForDevice;
 
-  /// Status line when the wearable chosen in Apple's accessory sheet did not connect. A Try Again button follows.
+  /// Shown on the pairing screen when the picked device did not connect.
   ///
   /// In en, this message translates to:
-  /// **'Couldn\'t connect. Keep your device close and turned on, then try again.'**
+  /// **'Couldn\'t connect. Check that its light is red and it\'s next to your phone, or choose a different device.'**
   String get pairingConnectFailed;
 
   /// Status line when Apple's accessory sheet (the system window for choosing a wearable to pair) could not be shown. A Try Again button follows.
@@ -28352,6 +28346,126 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Mute / unmute'**
   String get deviceOnboardingDoubleTapMute;
+
+  /// Step 1 of 3 on the 'Turn on Omi' onboarding screen, before pairing: how to switch the Omi pendant on.
+  ///
+  /// In en, this message translates to:
+  /// **'Press the button until Omi vibrates.'**
+  String get pairingWakeStepPress;
+
+  /// Step 2 of 3 on the 'Turn on Omi' screen: the pendant's light turns red when it is on but not yet connected to a phone. Reassures users that red is expected, not an error.
+  ///
+  /// In en, this message translates to:
+  /// **'Look for a red light, steady or blinking. Red means it\'s on and ready to pair. Already red? You\'re set.'**
+  String get pairingWakeStepLight;
+
+  /// Step 3 of 3 on the 'Turn on Omi' screen. 'Continue' is the button below.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep it next to your phone, then tap Continue.'**
+  String get pairingWakeStepClose;
+
+  /// Button on the pairing screen when the picked device did not connect (or is taking long): opens the system device picker again so the user can pick another device.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a different device'**
+  String get pairingChooseDifferentDevice;
+
+  /// Status line on the pairing screen when connecting to the picked Omi takes longer than about 20 seconds.
+  ///
+  /// In en, this message translates to:
+  /// **'Still connecting… Check that its light is red and it\'s right next to your phone.'**
+  String get pairingStillConnecting;
+
+  /// Status line on the pairing screen right after the user chose a different device while one was still connecting; the device picker opens next.
+  ///
+  /// In en, this message translates to:
+  /// **'Stopping this device…'**
+  String get pairingSwitchingDevice;
+
+  /// Title of the troubleshooting sheet opened from 'Having trouble?' while pairing an Omi pendant.
+  ///
+  /// In en, this message translates to:
+  /// **'Pairing help'**
+  String get pairingHelpTitle;
+
+  /// Section heading in the pairing help sheet: meanings of the pendant's light colors.
+  ///
+  /// In en, this message translates to:
+  /// **'What the light means'**
+  String get pairingHelpLightTitle;
+
+  /// Pairing help, light colors: a steady red light means the pendant is on but not connected to a phone yet.
+  ///
+  /// In en, this message translates to:
+  /// **'Red: on and ready to pair'**
+  String get pairingHelpLightRed;
+
+  /// Pairing help, light colors: a blinking red light means the pendant is on and needs to connect to a phone to set its clock.
+  ///
+  /// In en, this message translates to:
+  /// **'Blinking red: on, and waiting for your phone to set its clock'**
+  String get pairingHelpLightBlinking;
+
+  /// Pairing help, light colors: blue means connected.
+  ///
+  /// In en, this message translates to:
+  /// **'Blue: connected to your phone'**
+  String get pairingHelpLightBlue;
+
+  /// Pairing help, light colors: no light at all.
+  ///
+  /// In en, this message translates to:
+  /// **'No light: off, or the battery is empty. Charge it for a few minutes.'**
+  String get pairingHelpLightOff;
+
+  /// Section heading in the pairing help sheet.
+  ///
+  /// In en, this message translates to:
+  /// **'Turning it on and off'**
+  String get pairingHelpPowerTitle;
+
+  /// Pairing help: how to switch the pendant on.
+  ///
+  /// In en, this message translates to:
+  /// **'Turn on: press the button until Omi vibrates.'**
+  String get pairingHelpTurnOn;
+
+  /// Pairing help: how to switch the pendant off.
+  ///
+  /// In en, this message translates to:
+  /// **'Turn off: hold the button for 3 seconds.'**
+  String get pairingHelpTurnOff;
+
+  /// Pairing help: a press right after switching off is ignored for a moment.
+  ///
+  /// In en, this message translates to:
+  /// **'Just turned it off? Wait a few seconds before turning it on again.'**
+  String get pairingHelpWaitAfterOff;
+
+  /// Section heading in the pairing help sheet.
+  ///
+  /// In en, this message translates to:
+  /// **'Still not connecting?'**
+  String get pairingHelpStillTitle;
+
+  /// Pairing help tip.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep Omi right next to your phone, with Bluetooth on.'**
+  String get pairingHelpKeepClose;
+
+  /// Pairing help tip.
+  ///
+  /// In en, this message translates to:
+  /// **'Turn Omi off and on again, then try again.'**
+  String get pairingHelpRestart;
+
+  /// Link at the bottom of the Omi pairing help sheet that opens the list of every supported wearable (other brands).
+  ///
+  /// In en, this message translates to:
+  /// **'Using another device? See all supported devices'**
+  String get pairingHelpOtherDevices;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

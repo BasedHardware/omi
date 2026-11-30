@@ -9463,9 +9463,9 @@
     "@pairingTitleOmi": {
         "description": "Pairing title for Omi device"
     },
-    "pairingDescOmi": "Press and hold the device until it vibrates to turn it on.",
+    "pairingDescOmi": "Press the button until Omi vibrates. A red light means it's on and ready to pair.",
     "@pairingDescOmi": {
-        "description": "Pairing description for Omi device"
+        "description": "Instructions for turning on the Omi pendant, in the connection guide."
     },
     "pairingTitleOmiDevkit": "Put Omi DevKit in pairing mode",
     "@pairingTitleOmiDevkit": {
@@ -19471,10 +19471,6 @@
     "@permissionPrimingBackgroundTitle": {
         "description": "Title of the first-run Android screen that asks to allow background activity."
     },
-    "pairingWakeKeepClose": "Keep it close to your phone for the next step.",
-    "@pairingWakeKeepClose": {
-        "description": "Line on the first-run 'Turn on Omi' screen, under how to turn the device on."
-    },
     "pairingHavingTrouble": "Having trouble?",
     "@pairingHavingTrouble": {
         "description": "Button on the pairing screens that opens the connection guide."
@@ -19555,9 +19551,9 @@
     "@pairingLookingForDevice": {
         "description": "Status line while Apple's accessory sheet is open on the device Connect page, looking for a nearby wearable."
     },
-    "pairingConnectFailed": "Couldn't connect. Keep your device close and turned on, then try again.",
+    "pairingConnectFailed": "Couldn't connect. Check that its light is red and it's next to your phone, or choose a different device.",
     "@pairingConnectFailed": {
-        "description": "Status line when the wearable chosen in Apple's accessory sheet did not connect. A Try Again button follows."
+        "description": "Shown on the pairing screen when the picked device did not connect."
     },
     "pairingPickerUnavailable": "The pairing window couldn't open. Try again in a moment.",
     "@pairingPickerUnavailable": {
@@ -19852,5 +19848,85 @@
     "deviceOnboardingDoubleTapMute": "Mute / unmute",
     "@deviceOnboardingDoubleTapMute": {
         "description": "Option on the device tour's double-tap screen and its summary: double-tapping the Omi mutes or unmutes the microphone."
+    },
+    "pairingWakeStepPress": "Press the button until Omi vibrates.",
+    "@pairingWakeStepPress": {
+        "description": "Step 1 of 3 on the 'Turn on Omi' onboarding screen, before pairing: how to switch the Omi pendant on."
+    },
+    "pairingWakeStepLight": "Look for a red light, steady or blinking. Red means it's on and ready to pair. Already red? You're set.",
+    "@pairingWakeStepLight": {
+        "description": "Step 2 of 3 on the 'Turn on Omi' screen: the pendant's light turns red when it is on but not yet connected to a phone. Reassures users that red is expected, not an error."
+    },
+    "pairingWakeStepClose": "Keep it next to your phone, then tap Continue.",
+    "@pairingWakeStepClose": {
+        "description": "Step 3 of 3 on the 'Turn on Omi' screen. 'Continue' is the button below."
+    },
+    "pairingChooseDifferentDevice": "Choose a different device",
+    "@pairingChooseDifferentDevice": {
+        "description": "Button on the pairing screen when the picked device did not connect (or is taking long): opens the system device picker again so the user can pick another device."
+    },
+    "pairingStillConnecting": "Still connecting… Check that its light is red and it's right next to your phone.",
+    "@pairingStillConnecting": {
+        "description": "Status line on the pairing screen when connecting to the picked Omi takes longer than about 20 seconds."
+    },
+    "pairingSwitchingDevice": "Stopping this device…",
+    "@pairingSwitchingDevice": {
+        "description": "Status line on the pairing screen right after the user chose a different device while one was still connecting; the device picker opens next."
+    },
+    "pairingHelpTitle": "Pairing help",
+    "@pairingHelpTitle": {
+        "description": "Title of the troubleshooting sheet opened from 'Having trouble?' while pairing an Omi pendant."
+    },
+    "pairingHelpLightTitle": "What the light means",
+    "@pairingHelpLightTitle": {
+        "description": "Section heading in the pairing help sheet: meanings of the pendant's light colors."
+    },
+    "pairingHelpLightRed": "Red: on and ready to pair",
+    "@pairingHelpLightRed": {
+        "description": "Pairing help, light colors: a steady red light means the pendant is on but not connected to a phone yet."
+    },
+    "pairingHelpLightBlinking": "Blinking red: on, and waiting for your phone to set its clock",
+    "@pairingHelpLightBlinking": {
+        "description": "Pairing help, light colors: a blinking red light means the pendant is on and needs to connect to a phone to set its clock."
+    },
+    "pairingHelpLightBlue": "Blue: connected to your phone",
+    "@pairingHelpLightBlue": {
+        "description": "Pairing help, light colors: blue means connected."
+    },
+    "pairingHelpLightOff": "No light: off, or the battery is empty. Charge it for a few minutes.",
+    "@pairingHelpLightOff": {
+        "description": "Pairing help, light colors: no light at all."
+    },
+    "pairingHelpPowerTitle": "Turning it on and off",
+    "@pairingHelpPowerTitle": {
+        "description": "Section heading in the pairing help sheet."
+    },
+    "pairingHelpTurnOn": "Turn on: press the button until Omi vibrates.",
+    "@pairingHelpTurnOn": {
+        "description": "Pairing help: how to switch the pendant on."
+    },
+    "pairingHelpTurnOff": "Turn off: hold the button for 3 seconds.",
+    "@pairingHelpTurnOff": {
+        "description": "Pairing help: how to switch the pendant off."
+    },
+    "pairingHelpWaitAfterOff": "Just turned it off? Wait a few seconds before turning it on again.",
+    "@pairingHelpWaitAfterOff": {
+        "description": "Pairing help: a press right after switching off is ignored for a moment."
+    },
+    "pairingHelpStillTitle": "Still not connecting?",
+    "@pairingHelpStillTitle": {
+        "description": "Section heading in the pairing help sheet."
+    },
+    "pairingHelpKeepClose": "Keep Omi right next to your phone, with Bluetooth on.",
+    "@pairingHelpKeepClose": {
+        "description": "Pairing help tip."
+    },
+    "pairingHelpRestart": "Turn Omi off and on again, then try again.",
+    "@pairingHelpRestart": {
+        "description": "Pairing help tip."
+    },
+    "pairingHelpOtherDevices": "Using another device? See all supported devices",
+    "@pairingHelpOtherDevices": {
+        "description": "Link at the bottom of the Omi pairing help sheet that opens the list of every supported wearable (other brands)."
     }
 }

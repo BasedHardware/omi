@@ -7697,7 +7697,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String get pairingTitleOmi => 'روشن کردن Omi';
 
   @override
-  String get pairingDescOmi => 'دکمه را فشار دهید و نگاه دارید تا دستگاه لرزش پیدا کند.';
+  String get pairingDescOmi => 'Press the button until Omi vibrates. A red light means it\'s on and ready to pair.';
 
   @override
   String get pairingTitleOmiDevkit => 'قرار دادن Omi DevKit در حالت جفت‌کردن';
@@ -15821,9 +15821,6 @@ class AppLocalizationsFa extends AppLocalizations {
   String get permissionPrimingBackgroundTitle => 'اجازه دهید Omi در پس‌زمینه کار کند';
 
   @override
-  String get pairingWakeKeepClose => 'برای مرحله بعد، آن را نزدیک گوشی‌تان نگه دارید.';
-
-  @override
   String get pairingHavingTrouble => 'مشکلی پیش آمده؟';
 
   @override
@@ -15885,7 +15882,8 @@ class AppLocalizationsFa extends AppLocalizations {
   String get pairingLookingForDevice => 'در حال پیدا کردن دستگاه…';
 
   @override
-  String get pairingConnectFailed => 'اتصال برقرار نشد. دستگاه را روشن و نزدیک نگه دارید و دوباره تلاش کنید.';
+  String get pairingConnectFailed =>
+      'Couldn\'t connect. Check that its light is red and it\'s next to your phone, or choose a different device.';
 
   @override
   String get pairingPickerUnavailable => 'پنجره جفت‌سازی باز نشد. لحظه‌ای دیگر دوباره تلاش کنید.';
@@ -16094,4 +16092,66 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get deviceOnboardingDoubleTapMute => 'بی‌صدا / باصدا';
+
+  @override
+  String get pairingWakeStepPress => 'Press the button until Omi vibrates.';
+
+  @override
+  String get pairingWakeStepLight =>
+      'Look for a red light, steady or blinking. Red means it\'s on and ready to pair. Already red? You\'re set.';
+
+  @override
+  String get pairingWakeStepClose => 'Keep it next to your phone, then tap Continue.';
+
+  @override
+  String get pairingChooseDifferentDevice => 'Choose a different device';
+
+  @override
+  String get pairingStillConnecting =>
+      'Still connecting… Check that its light is red and it\'s right next to your phone.';
+
+  @override
+  String get pairingSwitchingDevice => 'Stopping this device…';
+
+  @override
+  String get pairingHelpTitle => 'Pairing help';
+
+  @override
+  String get pairingHelpLightTitle => 'What the light means';
+
+  @override
+  String get pairingHelpLightRed => 'Red: on and ready to pair';
+
+  @override
+  String get pairingHelpLightBlinking => 'Blinking red: on, and waiting for your phone to set its clock';
+
+  @override
+  String get pairingHelpLightBlue => 'Blue: connected to your phone';
+
+  @override
+  String get pairingHelpLightOff => 'No light: off, or the battery is empty. Charge it for a few minutes.';
+
+  @override
+  String get pairingHelpPowerTitle => 'Turning it on and off';
+
+  @override
+  String get pairingHelpTurnOn => 'Turn on: press the button until Omi vibrates.';
+
+  @override
+  String get pairingHelpTurnOff => 'Turn off: hold the button for 3 seconds.';
+
+  @override
+  String get pairingHelpWaitAfterOff => 'Just turned it off? Wait a few seconds before turning it on again.';
+
+  @override
+  String get pairingHelpStillTitle => 'Still not connecting?';
+
+  @override
+  String get pairingHelpKeepClose => 'Keep Omi right next to your phone, with Bluetooth on.';
+
+  @override
+  String get pairingHelpRestart => 'Turn Omi off and on again, then try again.';
+
+  @override
+  String get pairingHelpOtherDevices => 'Using another device? See all supported devices';
 }

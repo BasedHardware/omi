@@ -4,10 +4,12 @@ import 'package:omi/gen/assets.gen.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_card.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
-import 'package:omi/widgets/connection_guide_sheet.dart';
+import 'package:omi/widgets/omi_pairing_help_sheet.dart';
 
-/// Before pairing: turn the Omi on and keep it close. The press is shown as a loop so the reader
-/// knows what to do with the device in their hand; the scan starts on the next screen.
+/// Before pairing: turn the Omi on and keep it close. Three short steps, and the render shows the
+/// red light a switched-on, not-yet-connected pendant really shows, so a red light reads as "ready"
+/// rather than as a fault (and one that is already red needs nothing). The press is a loop so the
+/// reader knows what to do with the device in their hand; the scan starts on the next screen.
 class PocketWakeStep extends StatefulWidget {
   const PocketWakeStep({super.key, required this.onNext, required this.onSkip});
 
@@ -45,11 +47,10 @@ class _PocketWakeStepState extends State<PocketWakeStep> with SingleTickerProvid
           PressLoopIllustration(animation: _loop),
           const SizedBox(height: OmiSpacing.xl),
           Semantics(header: true, child: Text(l10n.pairingTitleOmi, style: OmiType.title1)),
-          const SizedBox(height: OmiSpacing.xs),
-          Text(l10n.pairingDescOmi, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, height: 1.45)),
-          const SizedBox(height: OmiSpacing.xs),
-          Text(l10n.pairingWakeKeepClose,
-              style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, height: 1.45)),
+          const SizedBox(height: OmiSpacing.md),
+          _WakeStep(number: 1, text: l10n.pairingWakeStepPress),
+          _WakeStep(number: 2, text: l10n.pairingWakeStepLight),
+          _WakeStep(number: 3, text: l10n.pairingWakeStepClose),
         ],
         footer: [
           const SizedBox(height: OmiSpacing.xl),
@@ -70,7 +71,7 @@ class _PocketWakeStepState extends State<PocketWakeStep> with SingleTickerProvid
                   key: const Key('pairing_wake_trouble'),
                   label: l10n.pairingHavingTrouble,
                   expand: true,
-                  onPressed: () => ConnectionGuideSheet.show(context),
+                  onPressed: () => OmiPairingHelpSheet.show(context),
                 ),
               ),
               Expanded(
@@ -89,14 +90,46 @@ class _PocketWakeStepState extends State<PocketWakeStep> with SingleTickerProvid
   }
 }
 
+/// One numbered line of the wake instructions.
+class _WakeStep extends StatelessWidget {
+  const _WakeStep({required this.number, required this.text});
+
+  final int number;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: OmiSpacing.sm),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 22,
+            height: 22,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(shape: BoxShape.circle, color: OmiColors.surface2),
+            child: Text('$number', style: OmiType.caption.copyWith(fontWeight: FontWeight.w600)),
+          ),
+          const SizedBox(width: OmiSpacing.sm),
+          Expanded(
+            child: Text(text, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, height: 1.45)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// The Omi with a ring that tightens and releases: a press, on a loop. Shared by the pairing
-/// screens so the device looks the same from "turn it on" to "connected".
+/// screens so the device looks the same from "turn it on" to "connected". The light matches the
+/// pendant's own: red while it is on and waiting for the phone, blue once connected.
 class PressLoopIllustration extends StatelessWidget {
   const PressLoopIllustration({super.key, required this.animation, this.connected = false});
 
   final Animation<double> animation;
 
-  /// Connected: the ring settles into a steady green outline.
+  /// Connected: blue light, and the ring settles into a steady green outline.
   final bool connected;
 
   @override
@@ -140,7 +173,7 @@ class PressLoopIllustration extends StatelessWidget {
             );
           },
           child: Image.asset(
-            Assets.images.omiWithoutRope.path,
+            connected ? Assets.images.omiWithoutRope.path : Assets.images.omiWithoutRopeRed.path,
             width: imageSize,
             height: imageSize,
             cacheWidth: (imageSize * pixelRatio).round(),

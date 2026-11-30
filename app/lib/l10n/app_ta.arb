@@ -9342,7 +9342,7 @@
     "@pairingTitleOmi": {
         "description": "Pairing title for Omi device"
     },
-    "pairingDescOmi": "சாதனம் நடுங்கும் வரை பொத்தானை அழுத்திப் பிடித்திருக்கவும்.",
+    "pairingDescOmi": "Press the button until Omi vibrates. A red light means it's on and ready to pair.",
     "@pairingDescOmi": {
         "description": "Pairing description for Omi device"
     },
@@ -12358,9 +12358,8 @@
     "permissionPrimingLocationTitle": "நிகழ்வுகள் நடந்த இடத்தை நினைவில் கொள்ளுங்கள்",
     "firstMemoryFreeTalkTitle": "இந்த வாரம் எப்படி இருந்தது என்று Omi-யிடம் சொல்லுங்கள்",
     "onTheWayMovingFromOmi": "உங்கள் Omi-யிலிருந்து இந்த ஃபோனுக்கு ஆடியோ நகர்கிறது. அது வந்துகொண்டிருக்கும்போதே உரையாடல்கள் தோன்றும்.",
-    "pairingConnectFailed": "இணைக்க முடியவில்லை. உங்கள் சாதனத்தை இயக்கி அருகில் வைத்துவிட்டு மீண்டும் முயற்சிக்கவும்.",
+    "pairingConnectFailed": "Couldn't connect. Check that its light is red and it's next to your phone, or choose a different device.",
     "permissionPrimingLocationBody": "ஒவ்வொரு உரையாடலும் நடந்த இடத்தை Omi குறித்துவைக்கும்; இதனால் பின்னர் இடத்தின் மூலம் அதைக் கண்டறியலாம். இதை அமைப்புகளில் எப்போது வேண்டுமானாலும் மாற்றலாம்.",
-    "pairingWakeKeepClose": "அடுத்த படிக்கு, அதை உங்கள் ஃபோனுக்கு அருகில் வைத்திருங்கள்.",
     "deviceOnboardingEndConversationSaved": "சேமிக்கப்பட்டது. புதிய உரையாடல் தொடங்கியது.",
     "permissionPrimingNotificationsCta": "அறிவிப்புகளை அனுமதி",
     "localAudioKeepUntilDeleted": "நீங்கள் நீக்கும் வரை",
@@ -12372,5 +12371,25 @@
     "playbackSkipForward": "{seconds} வினாடிகள் முன்னேறு",
     "accessoryPickerNearestName": "{name} · அருகிலுள்ளது",
     "voiceProfileNotesOnTheWay": "உங்கள் குறிப்புகள் முகப்புப் பக்கத்துக்கு அனுப்பப்படுகின்றன",
-    "permissionPrimingNotificationsBody": "Omi உரையாடல் சுருக்கங்கள், பணிகளுக்கான நினைவூட்டல்கள், உங்கள் ஆப்ஸிலிருந்து வரும் பதில்களை அனுப்பும். இதை அமைப்புகளில் எப்போது வேண்டுமானாலும் மாற்றலாம்."
+    "permissionPrimingNotificationsBody": "Omi உரையாடல் சுருக்கங்கள், பணிகளுக்கான நினைவூட்டல்கள், உங்கள் ஆப்ஸிலிருந்து வரும் பதில்களை அனுப்பும். இதை அமைப்புகளில் எப்போது வேண்டுமானாலும் மாற்றலாம்.",
+    "pairingWakeStepPress": "Press the button until Omi vibrates.",
+    "pairingWakeStepLight": "Look for a red light, steady or blinking. Red means it's on and ready to pair. Already red? You're set.",
+    "pairingWakeStepClose": "Keep it next to your phone, then tap Continue.",
+    "pairingChooseDifferentDevice": "Choose a different device",
+    "pairingStillConnecting": "Still connecting… Check that its light is red and it's right next to your phone.",
+    "pairingSwitchingDevice": "Stopping this device…",
+    "pairingHelpTitle": "Pairing help",
+    "pairingHelpLightTitle": "What the light means",
+    "pairingHelpLightRed": "Red: on and ready to pair",
+    "pairingHelpLightBlinking": "Blinking red: on, and waiting for your phone to set its clock",
+    "pairingHelpLightBlue": "Blue: connected to your phone",
+    "pairingHelpLightOff": "No light: off, or the battery is empty. Charge it for a few minutes.",
+    "pairingHelpPowerTitle": "Turning it on and off",
+    "pairingHelpTurnOn": "Turn on: press the button until Omi vibrates.",
+    "pairingHelpTurnOff": "Turn off: hold the button for 3 seconds.",
+    "pairingHelpWaitAfterOff": "Just turned it off? Wait a few seconds before turning it on again.",
+    "pairingHelpStillTitle": "Still not connecting?",
+    "pairingHelpKeepClose": "Keep Omi right next to your phone, with Bluetooth on.",
+    "pairingHelpRestart": "Turn Omi off and on again, then try again.",
+    "pairingHelpOtherDevices": "Using another device? See all supported devices"
 }
