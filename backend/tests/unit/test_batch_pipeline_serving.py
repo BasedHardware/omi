@@ -1247,12 +1247,27 @@ def test_allowance_hold_tick_uses_maintenance_lease_and_full_batch(monkeypatch):
     monkeypatch.setattr(serving, 'AllowanceHolds', factory)
 
     assert service.tick_allowance_holds() == controller.tick.return_value
+    assert service.tick_allowance_holds() == 0
 
     factory.assert_called_once_with(service.store, serving.entitlement)
-    service._maintenance_leader.assert_called_once_with(run_held_expiry=False)
-    service._leads.assert_called_once_with(True, leader='maintenance')
+    assert service._maintenance_leader.call_count == 2
+    assert service._leads.call_count == 2
     controller.tick.assert_called_once()
     assert controller.tick.call_args.kwargs['owners'] == serving.OWNER_BATCH_SIZE
+
+
+def test_skipped_expiry_maintenance_runs_allowance_hold_tick():
+    service = Serving(MemoryStore())
+    service.tick_allowance_holds = Mock()
+    service.projection_held_dead_letter.tick = Mock()
+    service.queue = Mock(return_value=SimpleNamespace(recover=Mock()))
+    service.ready_discovery.page = Mock(return_value=None)
+    service._drain_ready_page = Mock()
+    service.merge.reoffer_marked = Mock()
+
+    service._maintain(recover_quarantine=False, run_held_expiry=False)
+
+    service.tick_allowance_holds.assert_called_once_with()
 
 
 def test_serving_maintenance_fails_open_when_lease_store_errors():

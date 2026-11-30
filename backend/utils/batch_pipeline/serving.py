@@ -119,6 +119,9 @@ class Serving:
         self.held_partial_due = 0.0
         # Restore redrives are rarer still: one bounded page per slow tick.
         self.release_held_due = 0.0
+        # Share one cadence across the dedicated loop and skipped-expiry maintenance.
+        self.allowance_hold_due = 0.0
+        self.allowance_hold_lock = Lock()
         # (monotonic instant, reads charged) pairs: the hourly read governor.
         # Per serving instance; the maintenance lease usually pins one leader.
         self.held_partial_reads: list[tuple[float, int]] = []
@@ -235,6 +238,11 @@ class Serving:
         maintenance_leader = self._maintenance_leader(run_held_expiry=False)
         if not self._leads(True, leader=maintenance_leader):
             return 0
+        with self.allowance_hold_lock:
+            now = time.monotonic()
+            if now < self.allowance_hold_due:
+                return 0
+            self.allowance_hold_due = now + ALLOWANCE_HOLD_TICK_SECONDS
         return AllowanceHolds(self.store, entitlement).tick(time.time(), owners=OWNER_BATCH_SIZE)
 
     def refresh_serving_fresh_guard(self) -> bool:
@@ -408,6 +416,13 @@ class Serving:
         maintenance_leader=None,
     ):
         """Idempotent, transaction-fenced maintenance: cleanup, sweeps, discovery, recovery, drain."""
+        if not run_held_expiry:
+            try:
+                self.tick_allowance_holds()
+            except Exception as error:
+                logging.getLogger(__name__).warning(
+                    'event=batch_allowance_hold outcome=retry exception_type=%s', type(error).__name__
+                )
         leads = self.refresh_fresh_guard(leader=maintenance_leader)
         if self.metrics:
             if leads:
