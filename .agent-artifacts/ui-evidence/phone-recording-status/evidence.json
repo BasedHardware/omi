@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-home-offline.png",
+      "platform": "mobile-ios",
+      "description": "Home live row for automatic offline recovery, with elapsed time, upload policy and Stop",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-home-phone-only.png",
+      "platform": "mobile-ios",
+      "description": "Home live row for intentional phone-only capture, with elapsed time, privacy status and Stop",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-activity-upload-states.png",
+      "platform": "mobile-ios",
+      "description": "Activity separates upload failures and Retry from intentionally kept recordings and their upload action",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

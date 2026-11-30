@@ -16097,4 +16097,25 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Mein Omi prüfen';
+
+  @override
+  String get keepRecordingsOnPhone => 'Aufnahmen auf diesem Telefon behalten';
+
+  @override
+  String get recordingUploadsWhenConnected => 'Wird bei Verbindung hochgeladen';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'Nur auf diesem Telefon';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'Upload fehlgeschlagen · Bleibt auf diesem Telefon';
+
+  @override
+  String get recordingUploadProblems => 'Upload-Probleme';
+
+  @override
+  String get uploadToTranscribe => 'Zur Transkription hochladen';
+
+  @override
+  String get uploadAllToTranscribe => 'Alle zur Transkription hochladen';
 }

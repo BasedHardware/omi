@@ -4802,5 +4802,12 @@
     "homeRowCouldNotFinish": "“{title}”을(를) 완료하지 못했습니다",
     "homeRowCouldNotFinishUntitled": "대화를 완료하지 못했습니다",
     "homeRecordingCouldNotSend": "녹음을 전송하지 못했습니다",
-    "cancelCheckMyOmi": "내 Omi 확인"
+    "cancelCheckMyOmi": "내 Omi 확인",
+    "keepRecordingsOnPhone": "녹음을 이 휴대폰에 보관",
+    "recordingUploadsWhenConnected": "연결 시 업로드",
+    "recordingOnlyOnThisPhone": "이 휴대폰에만",
+    "recordingUploadFailedKeptOnPhone": "업로드 실패 · 이 휴대폰에 보관됨",
+    "recordingUploadProblems": "업로드 문제",
+    "uploadToTranscribe": "텍스트 변환을 위해 업로드",
+    "uploadAllToTranscribe": "텍스트 변환을 위해 모두 업로드"
 }

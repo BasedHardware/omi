@@ -12323,5 +12323,12 @@
     "homeRowCouldNotFinish": "לא ניתן היה לסיים את “{title}”",
     "homeRowCouldNotFinishUntitled": "לא ניתן היה לסיים שיחה",
     "homeRecordingCouldNotSend": "לא ניתן היה לשלוח הקלטה",
-    "cancelCheckMyOmi": "בדיקת ה-Omi שלי"
+    "cancelCheckMyOmi": "בדיקת ה-Omi שלי",
+    "keepRecordingsOnPhone": "לשמור הקלטות בטלפון הזה",
+    "recordingUploadsWhenConnected": "יועלה בעת התחברות",
+    "recordingOnlyOnThisPhone": "רק בטלפון הזה",
+    "recordingUploadFailedKeptOnPhone": "ההעלאה נכשלה · נשמרה בטלפון הזה",
+    "recordingUploadProblems": "בעיות העלאה",
+    "uploadToTranscribe": "העלאה לתמלול",
+    "uploadAllToTranscribe": "העלאת הכול לתמלול"
 }

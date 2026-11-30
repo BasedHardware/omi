@@ -4802,5 +4802,12 @@
     "homeRowCouldNotFinish": "Neizdevās pabeigt „{title}“",
     "homeRowCouldNotFinishUntitled": "Neizdevās pabeigt sarunu",
     "homeRecordingCouldNotSend": "Ierakstu nevarēja nosūtīt",
-    "cancelCheckMyOmi": "Pārbaudīt manu Omi"
+    "cancelCheckMyOmi": "Pārbaudīt manu Omi",
+    "keepRecordingsOnPhone": "Paturēt ierakstus šajā tālrunī",
+    "recordingUploadsWhenConnected": "Augšupielādēs, kad būs savienojums",
+    "recordingOnlyOnThisPhone": "Tikai šajā tālrunī",
+    "recordingUploadFailedKeptOnPhone": "Augšupielāde neizdevās · Paturēts šajā tālrunī",
+    "recordingUploadProblems": "Augšupielādes problēmas",
+    "uploadToTranscribe": "Augšupielādēt transkribēšanai",
+    "uploadAllToTranscribe": "Augšupielādēt visus transkribēšanai"
 }

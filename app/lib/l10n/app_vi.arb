@@ -4802,5 +4802,12 @@
     "homeRowCouldNotFinish": "Không thể hoàn tất “{title}”",
     "homeRowCouldNotFinishUntitled": "Không thể hoàn tất một cuộc trò chuyện",
     "homeRecordingCouldNotSend": "Không thể gửi một bản ghi âm",
-    "cancelCheckMyOmi": "Kiểm tra Omi của tôi"
+    "cancelCheckMyOmi": "Kiểm tra Omi của tôi",
+    "keepRecordingsOnPhone": "Lưu bản ghi âm trên điện thoại này",
+    "recordingUploadsWhenConnected": "Sẽ tải lên khi kết nối",
+    "recordingOnlyOnThisPhone": "Chỉ trên điện thoại này",
+    "recordingUploadFailedKeptOnPhone": "Tải lên thất bại · Đã lưu trên điện thoại này",
+    "recordingUploadProblems": "Sự cố tải lên",
+    "uploadToTranscribe": "Tải lên để chép thành văn bản",
+    "uploadAllToTranscribe": "Tải lên tất cả để chép thành văn bản"
 }

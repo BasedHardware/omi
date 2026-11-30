@@ -4898,5 +4898,12 @@
     "homeRowCouldNotFinish": "Nem sikerült befejezni: „{title}”",
     "homeRowCouldNotFinishUntitled": "Nem sikerült befejezni egy beszélgetést",
     "homeRecordingCouldNotSend": "Nem sikerült elküldeni egy felvételt",
-    "cancelCheckMyOmi": "Omim ellenőrzése"
+    "cancelCheckMyOmi": "Omim ellenőrzése",
+    "keepRecordingsOnPhone": "Felvételek megtartása ezen a telefonon",
+    "recordingUploadsWhenConnected": "Feltöltődik csatlakozás után",
+    "recordingOnlyOnThisPhone": "Csak ezen a telefonon",
+    "recordingUploadFailedKeptOnPhone": "Sikertelen feltöltés · Megtartva ezen a telefonon",
+    "recordingUploadProblems": "Feltöltési problémák",
+    "uploadToTranscribe": "Feltöltés átirathoz",
+    "uploadAllToTranscribe": "Összes feltöltése átirathoz"
 }

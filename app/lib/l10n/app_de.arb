@@ -4802,5 +4802,12 @@
     "homeRowCouldNotFinish": "„{title}“ konnte nicht abgeschlossen werden",
     "homeRowCouldNotFinishUntitled": "Eine Unterhaltung konnte nicht abgeschlossen werden",
     "homeRecordingCouldNotSend": "Eine Aufnahme konnte nicht gesendet werden",
-    "cancelCheckMyOmi": "Mein Omi prüfen"
+    "cancelCheckMyOmi": "Mein Omi prüfen",
+    "keepRecordingsOnPhone": "Aufnahmen auf diesem Telefon behalten",
+    "recordingUploadsWhenConnected": "Wird bei Verbindung hochgeladen",
+    "recordingOnlyOnThisPhone": "Nur auf diesem Telefon",
+    "recordingUploadFailedKeptOnPhone": "Upload fehlgeschlagen · Bleibt auf diesem Telefon",
+    "recordingUploadProblems": "Upload-Probleme",
+    "uploadToTranscribe": "Zur Transkription hochladen",
+    "uploadAllToTranscribe": "Alle zur Transkription hochladen"
 }

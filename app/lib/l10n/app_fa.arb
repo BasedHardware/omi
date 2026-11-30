@@ -12323,5 +12323,12 @@
     "homeRowCouldNotFinish": "«{title}» کامل نشد",
     "homeRowCouldNotFinishUntitled": "یک گفتگو کامل نشد",
     "homeRecordingCouldNotSend": "یک ضبط ارسال نشد",
-    "cancelCheckMyOmi": "بررسی Omi من"
+    "cancelCheckMyOmi": "بررسی Omi من",
+    "keepRecordingsOnPhone": "نگه‌داشتن ضبط‌ها روی این گوشی",
+    "recordingUploadsWhenConnected": "با اتصال بارگذاری می‌شود",
+    "recordingOnlyOnThisPhone": "فقط روی این گوشی",
+    "recordingUploadFailedKeptOnPhone": "بارگذاری ناموفق بود · روی این گوشی نگه داشته شد",
+    "recordingUploadProblems": "مشکلات بارگذاری",
+    "uploadToTranscribe": "بارگذاری برای رونویسی",
+    "uploadAllToTranscribe": "بارگذاری همه برای رونویسی"
 }

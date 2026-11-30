@@ -15984,4 +15984,25 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Провери мој Omi';
+
+  @override
+  String get keepRecordingsOnPhone => 'Задржи снимке на овом телефону';
+
+  @override
+  String get recordingUploadsWhenConnected => 'Отпремиће се при повезивању';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'Само на овом телефону';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'Неуспешно отпремање · Задржано на овом телефону';
+
+  @override
+  String get recordingUploadProblems => 'Проблеми са отпремањем';
+
+  @override
+  String get uploadToTranscribe => 'Отпреми за транскрипцију';
+
+  @override
+  String get uploadAllToTranscribe => 'Отпреми све за транскрипцију';
 }

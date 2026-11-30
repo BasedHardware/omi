@@ -12323,5 +12323,12 @@
     "homeRowCouldNotFinish": "“{title}” শেষ করা যায়নি",
     "homeRowCouldNotFinishUntitled": "একটি কথোপকথন শেষ করা যায়নি",
     "homeRecordingCouldNotSend": "একটি রেকর্ডিং পাঠানো যায়নি",
-    "cancelCheckMyOmi": "আমার Omi দেখুন"
+    "cancelCheckMyOmi": "আমার Omi দেখুন",
+    "keepRecordingsOnPhone": "এই ফোনে রেকর্ডিং রাখুন",
+    "recordingUploadsWhenConnected": "সংযুক্ত হলে আপলোড হবে",
+    "recordingOnlyOnThisPhone": "শুধু এই ফোনে",
+    "recordingUploadFailedKeptOnPhone": "আপলোড ব্যর্থ · এই ফোনে রাখা হয়েছে",
+    "recordingUploadProblems": "আপলোড সংক্রান্ত সমস্যা",
+    "uploadToTranscribe": "ট্রান্সক্রাইব করতে আপলোড করুন",
+    "uploadAllToTranscribe": "ট্রান্সক্রাইব করতে সবগুলো আপলোড করুন"
 }

@@ -16088,4 +16088,25 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'என் Omi-ஐ சரிபார்';
+
+  @override
+  String get keepRecordingsOnPhone => 'பதிவுகளை இந்தப் போனில் வைத்திருக்கவும்';
+
+  @override
+  String get recordingUploadsWhenConnected => 'இணைக்கப்பட்டதும் பதிவேற்றப்படும்';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'இந்தப் போனில் மட்டும்';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'பதிவேற்ற முடியவில்லை · இந்தப் போனில் சேமிக்கப்பட்டது';
+
+  @override
+  String get recordingUploadProblems => 'பதிவேற்றுவதில் சிக்கல்கள்';
+
+  @override
+  String get uploadToTranscribe => 'எழுத்துப்பெயர்க்க பதிவேற்றவும்';
+
+  @override
+  String get uploadAllToTranscribe => 'அனைத்தையும் எழுத்துப்பெயர்க்க பதிவேற்றவும்';
 }

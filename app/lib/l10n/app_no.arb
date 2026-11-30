@@ -4802,5 +4802,12 @@
     "homeRowCouldNotFinish": "Kunne ikke fullføre «{title}»",
     "homeRowCouldNotFinishUntitled": "En samtale kunne ikke fullføres",
     "homeRecordingCouldNotSend": "Et opptak kunne ikke sendes",
-    "cancelCheckMyOmi": "Sjekk min Omi"
+    "cancelCheckMyOmi": "Sjekk min Omi",
+    "keepRecordingsOnPhone": "Behold opptak på denne telefonen",
+    "recordingUploadsWhenConnected": "Lastes opp når tilkoblet",
+    "recordingOnlyOnThisPhone": "Kun på denne telefonen",
+    "recordingUploadFailedKeptOnPhone": "Kunne ikke laste opp · Beholdt på denne telefonen",
+    "recordingUploadProblems": "Opplastingsproblemer",
+    "uploadToTranscribe": "Last opp for transkripsjon",
+    "uploadAllToTranscribe": "Last opp alle for transkripsjon"
 }

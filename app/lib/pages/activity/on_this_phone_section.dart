@@ -1,7 +1,4 @@
-// Activity's On this phone section (SCA-5226): recordings kept only on this phone, waiting to be
-// transcribed or that could not be sent. Home shows a recording only while it is being sent or the
-// server is processing it, so this section is where waiting audio lives, and the bell stays lit
-// while any is here.
+// Activity distinguishes recordings intentionally kept on the phone from failed uploads.
 
 import 'package:flutter/material.dart';
 
@@ -23,13 +20,9 @@ List<LocalRecording> onThisPhoneRecordings(Iterable<LocalRecording> all) => [
         if (!r.isBusy) r,
     ];
 
-/// Whether Transcribe all sends [r]: one waiting (unless on-device transcription owns the waiting
-/// ones), or one that failed where sending again can help.
-bool sendableFromPhone(LocalRecording r, {required bool onDeviceActive}) => switch (r.state) {
-      LocalRecordingState.pending => !onDeviceActive,
-      LocalRecordingState.failed => r.retryCanHelp,
-      LocalRecordingState.uploading || LocalRecordingState.processing => false,
-    };
+/// Whether the bulk upload action sends [r]. Failed uploads have their own Retry action.
+bool sendableFromPhone(LocalRecording r, {required bool onDeviceActive}) =>
+    r.state == LocalRecordingState.pending && !onDeviceActive;
 
 /// Recordings kept only on this phone, in the same rows Home uses (play, Try Again, swipe to
 /// delete with a confirm), under a header that counts them and offers Transcribe all. Nothing when
@@ -37,9 +30,10 @@ bool sendableFromPhone(LocalRecording r, {required bool onDeviceActive}) => swit
 class OnThisPhoneSection extends StatefulWidget {
   const OnThisPhoneSection({super.key});
 
-  /// Whether the section draws anything.
-  static bool hasContent(LocalRecordingsProvider? recordings) =>
-      recordings != null && recordings.recordings.any((r) => !r.isBusy);
+  static bool hasContent(LocalRecordingsProvider? recordings) => recordings?.recordings.any((r) => !r.isBusy) ?? false;
+
+  static bool hasUploadFailure(LocalRecordingsProvider? recordings) =>
+      recordings?.recordings.any((r) => r.state == LocalRecordingState.failed) ?? false;
 
   @override
   State<OnThisPhoneSection> createState() => _OnThisPhoneSectionState();
@@ -78,36 +72,28 @@ class _OnThisPhoneSectionState extends State<OnThisPhoneSection> {
     if (provider == null) return const SizedBox.shrink();
     final recordings = onThisPhoneRecordings(provider.recordings);
     if (recordings.isEmpty) return const SizedBox.shrink();
+    final kept = recordings.where((r) => r.state == LocalRecordingState.pending).toList();
+    final failed = recordings.where((r) => r.state == LocalRecordingState.failed);
     final l = context.l10n;
     final onDevice = OnDeviceTranscriptionController.instance.isActive;
     final sendable = [
       for (final r in recordings)
         if (sendableFromPhone(r, onDeviceActive: onDevice)) r,
     ];
-    final largeText = MediaQuery.textScalerOf(context).scale(1) >= 1.6;
+    final count = MaterialLocalizations.of(context).formatDecimal(kept.length);
     final header = Semantics(
       header: true,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            l.activityOnThisPhone.toUpperCase(),
-            // The same header as Needs attention and Activity's day groups.
-            style: OmiType.footnote
-                .copyWith(fontWeight: FontWeight.w600, color: OmiColors.textSecondary, letterSpacing: 0.4),
-          ),
-          Text(
-            l.activityOnThisPhoneSummary(recordings.length),
-            style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
-          ),
-        ],
+      child: Text(
+        '${l.activityOnThisPhone.toUpperCase()} · $count',
+        style:
+            OmiType.footnote.copyWith(fontWeight: FontWeight.w600, color: OmiColors.textSecondary, letterSpacing: 0.4),
       ),
     );
     final transcribeAll = sendable.isEmpty
         ? null
         : OmiButton.tertiary(
             key: const Key('activity_transcribe_all'),
-            label: l.activityTranscribeAll,
+            label: l.uploadAllToTranscribe,
             isLoading: _sending,
             onPressed: _sending ? null : () => _transcribeAll(provider, sendable),
           );
@@ -115,19 +101,34 @@ class _OnThisPhoneSectionState extends State<OnThisPhoneSection> {
       key: const Key('activity_on_this_phone'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(OmiSpacing.xxs, OmiSpacing.md, 0, 0),
-          child: largeText
-              // At the accessibility text sizes the button moves under the header, as Needs
-              // attention's Retry all does, so the header keeps whole words.
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [header, if (transcribeAll != null) transcribeAll],
-                )
-              : Row(children: [Expanded(child: header), if (transcribeAll != null) transcribeAll]),
-        ),
-        for (final r in recordings)
-          RecordingListItem(key: ValueKey('activity_rec_${r.id}'), recording: r, margin: HomeRowShell.listMargin),
+        if (failed.isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(OmiSpacing.xxs, OmiSpacing.md, 0, 0),
+            child: Semantics(
+              header: true,
+              child: Text(
+                l.recordingUploadProblems.toUpperCase(),
+                style: OmiType.footnote
+                    .copyWith(fontWeight: FontWeight.w600, color: OmiColors.textSecondary, letterSpacing: 0.4),
+              ),
+            ),
+          ),
+          for (final r in failed)
+            RecordingListItem(key: ValueKey('activity_rec_${r.id}'), recording: r, margin: HomeRowShell.listMargin),
+        ],
+        if (kept.isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(OmiSpacing.xxs, OmiSpacing.md, 0, 0),
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: OmiSpacing.sm,
+              children: [header, if (transcribeAll != null) transcribeAll],
+            ),
+          ),
+          for (final r in kept)
+            RecordingListItem(key: ValueKey('activity_rec_${r.id}'), recording: r, margin: HomeRowShell.listMargin),
+        ],
       ],
     );
   }

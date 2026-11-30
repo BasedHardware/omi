@@ -15905,4 +15905,25 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'ตรวจสอบ Omi ของฉัน';
+
+  @override
+  String get keepRecordingsOnPhone => 'เก็บการบันทึกไว้ในโทรศัพท์เครื่องนี้';
+
+  @override
+  String get recordingUploadsWhenConnected => 'อัปโหลดเมื่อเชื่อมต่อ';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'อยู่ในโทรศัพท์เครื่องนี้เท่านั้น';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'อัปโหลดไม่สำเร็จ · เก็บไว้ในโทรศัพท์เครื่องนี้';
+
+  @override
+  String get recordingUploadProblems => 'ปัญหาการอัปโหลด';
+
+  @override
+  String get uploadToTranscribe => 'อัปโหลดเพื่อถอดเสียง';
+
+  @override
+  String get uploadAllToTranscribe => 'อัปโหลดทั้งหมดเพื่อถอดเสียง';
 }

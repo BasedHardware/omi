@@ -15973,4 +15973,25 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'আমার Omi দেখুন';
+
+  @override
+  String get keepRecordingsOnPhone => 'এই ফোনে রেকর্ডিং রাখুন';
+
+  @override
+  String get recordingUploadsWhenConnected => 'সংযুক্ত হলে আপলোড হবে';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'শুধু এই ফোনে';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'আপলোড ব্যর্থ · এই ফোনে রাখা হয়েছে';
+
+  @override
+  String get recordingUploadProblems => 'আপলোড সংক্রান্ত সমস্যা';
+
+  @override
+  String get uploadToTranscribe => 'ট্রান্সক্রাইব করতে আপলোড করুন';
+
+  @override
+  String get uploadAllToTranscribe => 'ট্রান্সক্রাইব করতে সবগুলো আপলোড করুন';
 }

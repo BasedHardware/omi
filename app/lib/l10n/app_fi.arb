@@ -4802,5 +4802,12 @@
     "homeRowCouldNotFinish": "Keskustelua ”{title}” ei saatu valmiiksi",
     "homeRowCouldNotFinishUntitled": "Keskustelua ei saatu valmiiksi",
     "homeRecordingCouldNotSend": "Nauhoitusta ei voitu lähettää",
-    "cancelCheckMyOmi": "Tarkista Omini"
+    "cancelCheckMyOmi": "Tarkista Omini",
+    "keepRecordingsOnPhone": "Säilytä nauhoitukset tällä puhelimella",
+    "recordingUploadsWhenConnected": "Ladataan yhteyden palattua",
+    "recordingOnlyOnThisPhone": "Vain tällä puhelimella",
+    "recordingUploadFailedKeptOnPhone": "Lataus epäonnistui · Säilytetty tällä puhelimella",
+    "recordingUploadProblems": "Latausongelmat",
+    "uploadToTranscribe": "Lataa transkriboitavaksi",
+    "uploadAllToTranscribe": "Lataa kaikki transkriboitavaksi"
 }

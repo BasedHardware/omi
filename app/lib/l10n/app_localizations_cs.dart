@@ -15975,4 +15975,25 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Zkontrolovat můj Omi';
+
+  @override
+  String get keepRecordingsOnPhone => 'Ponechat nahrávky v tomto telefonu';
+
+  @override
+  String get recordingUploadsWhenConnected => 'Odešle se po připojení';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'Jen v tomto telefonu';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'Odeslání se nepodařilo · Zůstává v tomto telefonu';
+
+  @override
+  String get recordingUploadProblems => 'Problémy s odesíláním';
+
+  @override
+  String get uploadToTranscribe => 'Odeslat k přepisu';
+
+  @override
+  String get uploadAllToTranscribe => 'Odeslat vše k přepisu';
 }

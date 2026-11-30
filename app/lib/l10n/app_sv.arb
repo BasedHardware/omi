@@ -4802,5 +4802,12 @@
     "homeRowCouldNotFinish": "Kunde inte slutföra ”{title}”",
     "homeRowCouldNotFinishUntitled": "En konversation kunde inte slutföras",
     "homeRecordingCouldNotSend": "En inspelning kunde inte skickas",
-    "cancelCheckMyOmi": "Kolla min Omi"
+    "cancelCheckMyOmi": "Kolla min Omi",
+    "keepRecordingsOnPhone": "Behåll inspelningar på den här telefonen",
+    "recordingUploadsWhenConnected": "Laddas upp vid anslutning",
+    "recordingOnlyOnThisPhone": "Endast på den här telefonen",
+    "recordingUploadFailedKeptOnPhone": "Det gick inte att ladda upp · Kvar på den här telefonen",
+    "recordingUploadProblems": "Problem med uppladdning",
+    "uploadToTranscribe": "Ladda upp för transkribering",
+    "uploadAllToTranscribe": "Ladda upp alla för transkribering"
 }

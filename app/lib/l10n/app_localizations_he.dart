@@ -15862,4 +15862,25 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'בדיקת ה-Omi שלי';
+
+  @override
+  String get keepRecordingsOnPhone => 'לשמור הקלטות בטלפון הזה';
+
+  @override
+  String get recordingUploadsWhenConnected => 'יועלה בעת התחברות';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'רק בטלפון הזה';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'ההעלאה נכשלה · נשמרה בטלפון הזה';
+
+  @override
+  String get recordingUploadProblems => 'בעיות העלאה';
+
+  @override
+  String get uploadToTranscribe => 'העלאה לתמלול';
+
+  @override
+  String get uploadAllToTranscribe => 'העלאת הכול לתמלול';
 }

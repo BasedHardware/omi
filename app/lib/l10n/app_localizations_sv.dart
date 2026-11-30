@@ -15987,4 +15987,25 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Kolla min Omi';
+
+  @override
+  String get keepRecordingsOnPhone => 'Behåll inspelningar på den här telefonen';
+
+  @override
+  String get recordingUploadsWhenConnected => 'Laddas upp vid anslutning';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'Endast på den här telefonen';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'Det gick inte att ladda upp · Kvar på den här telefonen';
+
+  @override
+  String get recordingUploadProblems => 'Problem med uppladdning';
+
+  @override
+  String get uploadToTranscribe => 'Ladda upp för transkribering';
+
+  @override
+  String get uploadAllToTranscribe => 'Ladda upp alla för transkribering';
 }

@@ -16008,4 +16008,25 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Verificar meu Omi';
+
+  @override
+  String get keepRecordingsOnPhone => 'Manter gravações neste telefone';
+
+  @override
+  String get recordingUploadsWhenConnected => 'Enviará ao conectar';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'Somente neste telefone';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'Falha ao enviar · Mantida neste telefone';
+
+  @override
+  String get recordingUploadProblems => 'Problemas de envio';
+
+  @override
+  String get uploadToTranscribe => 'Enviar para transcrever';
+
+  @override
+  String get uploadAllToTranscribe => 'Enviar todas para transcrever';
 }

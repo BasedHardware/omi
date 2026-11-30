@@ -15751,4 +15751,25 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => '내 Omi 확인';
+
+  @override
+  String get keepRecordingsOnPhone => '녹음을 이 휴대폰에 보관';
+
+  @override
+  String get recordingUploadsWhenConnected => '연결 시 업로드';
+
+  @override
+  String get recordingOnlyOnThisPhone => '이 휴대폰에만';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => '업로드 실패 · 이 휴대폰에 보관됨';
+
+  @override
+  String get recordingUploadProblems => '업로드 문제';
+
+  @override
+  String get uploadToTranscribe => '텍스트 변환을 위해 업로드';
+
+  @override
+  String get uploadAllToTranscribe => '텍스트 변환을 위해 모두 업로드';
 }

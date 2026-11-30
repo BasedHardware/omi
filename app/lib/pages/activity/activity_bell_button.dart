@@ -21,9 +21,7 @@ import 'package:omi/widgets/header_circle_button.dart';
 /// something new worth opening (see [ActivitySeen]). No count: nothing in Activity is owed.
 ///
 /// The dot announces new recaps, unseen capture problems, and other unseen attention items. Two more
-/// light its warning color, since Home no longer shows them (SCA-5226): a conversation that failed
-/// and that Activity has not shown yet, and, for as long as any is there, a recording kept only on
-/// this phone (it may be the only copy of the audio, so seeing it once is not enough).
+/// light its warning color: an unseen failed conversation or a local recording that failed to upload.
 class ActivityBellButton extends StatelessWidget {
   const ActivityBellButton({super.key, this.seen, this.pendingWork, this.captureMonitor, this.fillColor});
 
@@ -48,7 +46,7 @@ class ActivityBellButton extends StatelessWidget {
           for (final c in p?.conversations ?? const <ServerConversation>[])
             if (isFailedConversation(c) && !c.deleted && !c.discarded) c.id,
         ].join(','));
-    final onPhone = context.select<LocalRecordingsProvider?, bool>(OnThisPhoneSection.hasContent);
+    final localUploadFailed = context.select<LocalRecordingsProvider?, bool>(OnThisPhoneSection.hasUploadFailure);
     return ListenableBuilder(
       listenable:
           Listenable.merge([state.hasNew, store, monitor.hasUnseenCaptureAttention, store.failedConversationsSeen]),
@@ -61,7 +59,7 @@ class ActivityBellButton extends StatelessWidget {
         final attention = store.attention.any((item) => !item.seen) ||
             monitor.hasUnseenCaptureAttention.value ||
             failedUnseen ||
-            onPhone;
+            localUploadFailed;
         final hasNew = (state.hasNew.value && state.describesCurrentOwner) || attention;
         final button = HeaderCircleButton(
           key: const ValueKey('home_activity_button'),

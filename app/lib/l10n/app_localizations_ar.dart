@@ -15887,4 +15887,25 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'تحقّق من Omi';
+
+  @override
+  String get keepRecordingsOnPhone => 'الاحتفاظ بالتسجيلات على هذا الهاتف';
+
+  @override
+  String get recordingUploadsWhenConnected => 'سيُرفع عند توفر الاتصال';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'على هذا الهاتف فقط';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'فشل الرفع · محفوظ على هذا الهاتف';
+
+  @override
+  String get recordingUploadProblems => 'مشكلات الرفع';
+
+  @override
+  String get uploadToTranscribe => 'رفع للتفريغ النصي';
+
+  @override
+  String get uploadAllToTranscribe => 'رفع الكل للتفريغ النصي';
 }

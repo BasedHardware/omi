@@ -12323,5 +12323,12 @@
     "homeRowCouldNotFinish": "„{title}“ не можеше да се заврши",
     "homeRowCouldNotFinishUntitled": "Разговорот не можеше да се заврши",
     "homeRecordingCouldNotSend": "Записот не можеше да се испрати",
-    "cancelCheckMyOmi": "Провери го мојот Omi"
+    "cancelCheckMyOmi": "Провери го мојот Omi",
+    "keepRecordingsOnPhone": "Задржи записи на овој телефон",
+    "recordingUploadsWhenConnected": "Ќе се прикачи при поврзување",
+    "recordingOnlyOnThisPhone": "Само на овој телефон",
+    "recordingUploadFailedKeptOnPhone": "Прикачувањето не успеа · Задржан на овој телефон",
+    "recordingUploadProblems": "Проблеми со прикачување",
+    "uploadToTranscribe": "Прикачи за транскрипција",
+    "uploadAllToTranscribe": "Прикачи сè за транскрипција"
 }

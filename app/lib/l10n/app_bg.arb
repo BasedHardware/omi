@@ -4802,5 +4802,12 @@
     "homeRowCouldNotFinish": "Не можа да се завърши „{title}“",
     "homeRowCouldNotFinishUntitled": "Не можа да се завърши разговор",
     "homeRecordingCouldNotSend": "Не можа да се изпрати запис",
-    "cancelCheckMyOmi": "Провери моя Omi"
+    "cancelCheckMyOmi": "Провери моя Omi",
+    "keepRecordingsOnPhone": "Запазване на записите на този телефон",
+    "recordingUploadsWhenConnected": "Ще се качи при свързване",
+    "recordingOnlyOnThisPhone": "Само на този телефон",
+    "recordingUploadFailedKeptOnPhone": "Неуспешно качване · Запазено на този телефон",
+    "recordingUploadProblems": "Проблеми с качването",
+    "uploadToTranscribe": "Качване за транскрибиране",
+    "uploadAllToTranscribe": "Качване на всички за транскрибиране"
 }

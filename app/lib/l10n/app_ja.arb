@@ -4802,5 +4802,12 @@
     "homeRowCouldNotFinish": "「{title}」を完了できませんでした",
     "homeRowCouldNotFinishUntitled": "会話を完了できませんでした",
     "homeRecordingCouldNotSend": "録音を送信できませんでした",
-    "cancelCheckMyOmi": "Omiを確認"
+    "cancelCheckMyOmi": "Omiを確認",
+    "keepRecordingsOnPhone": "録音をこのスマホに残す",
+    "recordingUploadsWhenConnected": "接続時にアップロード",
+    "recordingOnlyOnThisPhone": "このスマホのみ",
+    "recordingUploadFailedKeptOnPhone": "アップロード失敗 · このスマホに保存済み",
+    "recordingUploadProblems": "アップロードの問題",
+    "uploadToTranscribe": "アップロードして文字起こし",
+    "uploadAllToTranscribe": "すべてアップロードして文字起こし"
 }

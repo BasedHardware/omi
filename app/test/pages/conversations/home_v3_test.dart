@@ -249,7 +249,15 @@ class _LiveCapture extends CaptureProvider {
         );
 
   @override
-  String? get liveCaptureSource => streaming ? 'omi' : null;
+  String? get liveCaptureSource => phoneBatch ? 'phone' : (streaming ? 'omi' : null);
+
+  bool phoneBatch = false;
+
+  @override
+  bool get isPhoneMicBatchRecording => phoneBatch;
+
+  @override
+  int? get offlineRecordingElapsedSeconds => phoneBatch ? 125 : null;
 
   bool streaming = true;
 
@@ -294,6 +302,7 @@ class _LiveCapture extends CaptureProvider {
   @override
   Future<bool> stopStreamRecording({String reason = 'user_stopped', bool resumeHandedOffPendant = true}) async {
     phoneStopCalls++;
+    phoneBatch = false;
     recordingState = RecordingState.stop;
     notifyListeners();
     return true;
@@ -3013,7 +3022,8 @@ void main() {
       );
     }
 
-    Future<_Home> pumpGallery(WidgetTester tester, Brightness brightness, {Size size = const Size(393, 1560)}) async {
+    Future<_Home> pumpGallery(WidgetTester tester, Brightness brightness,
+        {Size size = const Size(393, 1560), void Function(_Home)? prepare}) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
       final palette = OmiColors.active;
       addTearDown(() => OmiColors.active = palette);
@@ -3024,8 +3034,10 @@ void main() {
           theme: theme(brightness),
           size: size,
           recordings: _gallerySaved,
-          usage: _PlansUsage(),
-          prepare: _galleryRows);
+          usage: _PlansUsage(), prepare: (home) {
+        _galleryRows(home);
+        prepare?.call(home);
+      });
     }
 
     for (final brightness in Brightness.values) {
@@ -3079,18 +3091,50 @@ void main() {
         }
         expect(find.byKey(const ValueKey('activity_failed_g-failed')), findsOneWidget);
         expect(find.byKey(const Key('activity_on_this_phone')), findsOneWidget);
-        expect(find.text('2 recordings, kept only on this phone'), findsOneWidget);
+        expect(find.text('ON THIS PHONE · 1'), findsOneWidget);
+        expect(find.text('UPLOAD PROBLEMS'), findsOneWidget);
         expect(find.byKey(const Key('activity_transcribe_all')), findsOneWidget);
         expect(find.byKey(const ValueKey('activity_rec_s-pending')), findsOneWidget);
         expect(find.byKey(const ValueKey('activity_rec_s-failed')), findsOneWidget);
         expect(find.byKey(const ValueKey('activity_rec_s-processing')), findsNothing,
             reason: 'one being processed is on Home');
-        await shoot(tester, '006-mobile-ios-activity-needs-you');
+        await shoot(tester, '003-mobile-ios-activity-upload-states');
         await _dispose(tester, home);
         store.dispose();
         debugDefaultTargetPlatformOverride = null;
       });
     });
+
+    for (final autoUpload in [true, false]) {
+      testWidgets('phone batch capture shows its upload policy (automatic=$autoUpload)', (tester) async {
+        await withClock(Clock.fixed(_now), () async {
+          await SharedPreferencesUtil().saveBool('phoneBatchAuto', autoUpload);
+          final home = await pumpGallery(
+            tester,
+            Brightness.dark,
+            size: const Size(393, 852),
+            prepare: (home) {
+              home.liveOpen = false;
+              home.capture
+                ..phoneBatch = true
+                ..recordingState = RecordingState.record;
+            },
+          );
+          final row = find.byKey(const Key('home_live_row'));
+          expect(row, findsOneWidget);
+          expect(find.text('Recording · 2:05'), findsOneWidget);
+          expect(find.text(autoUpload ? 'Uploads when connected' : 'Only on this phone'), findsOneWidget);
+          final stop = find.byKey(const Key('home_live_stop'));
+          expect(stop, findsOneWidget);
+          await shoot(tester, autoUpload ? '001-mobile-ios-home-offline' : '002-mobile-ios-home-phone-only');
+          await tester.tap(stop);
+          await tester.pump();
+          expect(home.capture.phoneStopCalls, 1);
+          await _dispose(tester, home);
+          debugDefaultTargetPlatformOverride = null;
+        });
+      });
+    }
 
     testWidgets('a row that fails while Home is on screen says where it went', (tester) async {
       await withClock(Clock.fixed(_now), () async {

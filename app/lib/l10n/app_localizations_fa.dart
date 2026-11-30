@@ -15973,4 +15973,25 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'بررسی Omi من';
+
+  @override
+  String get keepRecordingsOnPhone => 'نگه‌داشتن ضبط‌ها روی این گوشی';
+
+  @override
+  String get recordingUploadsWhenConnected => 'با اتصال بارگذاری می‌شود';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'فقط روی این گوشی';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'بارگذاری ناموفق بود · روی این گوشی نگه داشته شد';
+
+  @override
+  String get recordingUploadProblems => 'مشکلات بارگذاری';
+
+  @override
+  String get uploadToTranscribe => 'بارگذاری برای رونویسی';
+
+  @override
+  String get uploadAllToTranscribe => 'بارگذاری همه برای رونویسی';
 }

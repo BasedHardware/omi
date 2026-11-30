@@ -4802,5 +4802,12 @@
     "homeRowCouldNotFinish": "“{title}” ประมวลผลไม่สำเร็จ",
     "homeRowCouldNotFinishUntitled": "บทสนทนาประมวลผลไม่สำเร็จ",
     "homeRecordingCouldNotSend": "ส่งการบันทึกไม่สำเร็จ",
-    "cancelCheckMyOmi": "ตรวจสอบ Omi ของฉัน"
+    "cancelCheckMyOmi": "ตรวจสอบ Omi ของฉัน",
+    "keepRecordingsOnPhone": "เก็บการบันทึกไว้ในโทรศัพท์เครื่องนี้",
+    "recordingUploadsWhenConnected": "อัปโหลดเมื่อเชื่อมต่อ",
+    "recordingOnlyOnThisPhone": "อยู่ในโทรศัพท์เครื่องนี้เท่านั้น",
+    "recordingUploadFailedKeptOnPhone": "อัปโหลดไม่สำเร็จ · เก็บไว้ในโทรศัพท์เครื่องนี้",
+    "recordingUploadProblems": "ปัญหาการอัปโหลด",
+    "uploadToTranscribe": "อัปโหลดเพื่อถอดเสียง",
+    "uploadAllToTranscribe": "อัปโหลดทั้งหมดเพื่อถอดเสียง"
 }

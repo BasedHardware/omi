@@ -15989,4 +15989,25 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Omi\'mi Kontrol Et';
+
+  @override
+  String get keepRecordingsOnPhone => 'Kayıtları bu telefonda tut';
+
+  @override
+  String get recordingUploadsWhenConnected => 'Bağlanınca yüklenecek';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'Yalnızca bu telefonda';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'Yükleme başarısız · Bu telefonda tutuluyor';
+
+  @override
+  String get recordingUploadProblems => 'Yükleme sorunları';
+
+  @override
+  String get uploadToTranscribe => 'Yazıya dökmek için yükle';
+
+  @override
+  String get uploadAllToTranscribe => 'Tümünü yazıya dökmek için yükle';
 }

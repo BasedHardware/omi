@@ -606,7 +606,7 @@ void main() {
     testWidgets('recording: the live card layout with a 0:14-style timer', (tester) async {
       await pump(tester, const ConversationCaptureWidget(showsCall: true), capture: _Capture(_Live.phone, batch: true));
       expect(find.text(en.recording), findsOneWidget);
-      expect(find.text('2:05  ·  ${en.captureAudioSavedTranscribesLater}'), findsOneWidget);
+      expect(find.text('2:05  ·  ${en.recordingOnlyOnThisPhone}'), findsOneWidget);
       expect(find.text(en.pause), findsOneWidget);
       expect(find.text(en.transcribeLaterNote), findsNothing, reason: 'settings copy is not a status');
     });
@@ -774,7 +774,7 @@ void main() {
   });
 
   group('Transcribe Later (batch) card controls', () {
-    testWidgets('Home uses a standard row and puts its controls in a sheet', (tester) async {
+    testWidgets('Home uses a standard row, with Stop on the row and other controls in a sheet', (tester) async {
       final capture = _Capture(_Live.phone, batch: true);
       await pump(
         tester,
@@ -785,24 +785,24 @@ void main() {
       expect(find.byType(HomeRowShell), findsOneWidget);
       expect(find.byType(LiveCaptureCard), findsNothing);
       expect(tester.getSize(find.byType(HomeRowShell)).height, 80);
-      expect(find.text('2:05  ·  ${en.transcribeLaterTitle}'), findsOneWidget);
+      expect(find.text('${en.recording} · 2:05'), findsOneWidget);
+      expect(find.text(en.recordingOnlyOnThisPhone), findsOneWidget);
       expect(find.text(en.pause), findsNothing);
       expect(find.text(en.newRecording), findsNothing);
-      expect(find.text(en.stop), findsNothing);
+      expect(find.byKey(const Key('home_live_stop')), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('home_live_controls')));
       await tester.pumpAndSettle();
-      expect(find.text(en.transcribeLaterTitle), findsOneWidget);
+      expect(find.text(en.recording), findsOneWidget);
       expect(find.text(en.pause), findsOneWidget);
       expect(find.text(en.newRecording), findsOneWidget);
-      expect(find.text(en.stop), findsOneWidget);
+      expect(find.byKey(ValueKey(en.stop)), findsNothing);
 
       await tester.tap(find.text(en.pause));
       await tester.pumpAndSettle();
       expect(capture.offlineMuteToggles, 1);
-      expect(find.text(en.transcribeLaterTitle), findsNothing);
-      expect(find.text(en.paused), findsOneWidget);
-      expect(find.textContaining(en.transcribeLaterPaused), findsOneWidget);
+      expect(find.text('${en.paused} · 2:05'), findsOneWidget);
+      expect(find.text(en.recordingOnlyOnThisPhone), findsOneWidget);
       await tester.tap(find.byKey(const Key('home_live_controls')));
       await tester.pumpAndSettle();
       expect(find.text(en.resume), findsOneWidget);
@@ -813,7 +813,7 @@ void main() {
       final capture = _Capture(_Live.pendantBatch, batch: true);
       await pump(tester, const ConversationCaptureWidget(showsCall: true), capture: capture);
       expect(find.text(en.recording), findsOneWidget);
-      expect(find.textContaining(en.captureAudioSavedTranscribesLater), findsOneWidget);
+      expect(find.textContaining(en.recordingOnlyOnThisPhone), findsOneWidget);
       expect(find.text(en.pause), findsOneWidget);
       expect(find.byType(OmiSpinner), findsNothing);
 

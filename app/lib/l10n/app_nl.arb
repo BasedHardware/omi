@@ -4802,5 +4802,12 @@
     "homeRowCouldNotFinish": "Kon ‘{title}’ niet voltooien",
     "homeRowCouldNotFinishUntitled": "Een gesprek kon niet worden voltooid",
     "homeRecordingCouldNotSend": "Een opname kon niet worden verzonden",
-    "cancelCheckMyOmi": "Mijn Omi controleren"
+    "cancelCheckMyOmi": "Mijn Omi controleren",
+    "keepRecordingsOnPhone": "Opnames op deze telefoon bewaren",
+    "recordingUploadsWhenConnected": "Wordt geüpload bij verbinding",
+    "recordingOnlyOnThisPhone": "Alleen op deze telefoon",
+    "recordingUploadFailedKeptOnPhone": "Uploaden mislukt · Bewaard op deze telefoon",
+    "recordingUploadProblems": "Uploadproblemen",
+    "uploadToTranscribe": "Uploaden om te transcriberen",
+    "uploadAllToTranscribe": "Alles uploaden om te transcriberen"
 }

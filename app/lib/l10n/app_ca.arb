@@ -4802,5 +4802,12 @@
     "homeRowCouldNotFinish": "No s'ha pogut completar «{title}»",
     "homeRowCouldNotFinishUntitled": "No s'ha pogut completar una conversa",
     "homeRecordingCouldNotSend": "No s'ha pogut enviar un enregistrament",
-    "cancelCheckMyOmi": "Comprova el meu Omi"
+    "cancelCheckMyOmi": "Comprova el meu Omi",
+    "keepRecordingsOnPhone": "Mantingueu les gravacions en aquest telèfon",
+    "recordingUploadsWhenConnected": "Es pujarà en connectar-se",
+    "recordingOnlyOnThisPhone": "Només en aquest telèfon",
+    "recordingUploadFailedKeptOnPhone": "No s'ha pogut pujar · Es manté en aquest telèfon",
+    "recordingUploadProblems": "Problemes de pujada",
+    "uploadToTranscribe": "Pugeu per transcriure",
+    "uploadAllToTranscribe": "Pugeu-ho tot per transcriure"
 }

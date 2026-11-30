@@ -15982,4 +15982,25 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Kiểm tra Omi của tôi';
+
+  @override
+  String get keepRecordingsOnPhone => 'Lưu bản ghi âm trên điện thoại này';
+
+  @override
+  String get recordingUploadsWhenConnected => 'Sẽ tải lên khi kết nối';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'Chỉ trên điện thoại này';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'Tải lên thất bại · Đã lưu trên điện thoại này';
+
+  @override
+  String get recordingUploadProblems => 'Sự cố tải lên';
+
+  @override
+  String get uploadToTranscribe => 'Tải lên để chép thành văn bản';
+
+  @override
+  String get uploadAllToTranscribe => 'Tải lên tất cả để chép thành văn bản';
 }

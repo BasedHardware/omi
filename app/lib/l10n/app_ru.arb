@@ -4837,5 +4837,12 @@
     "homeRowCouldNotFinish": "Не удалось завершить «{title}»",
     "homeRowCouldNotFinishUntitled": "Не удалось завершить разговор",
     "homeRecordingCouldNotSend": "Не удалось отправить запись",
-    "cancelCheckMyOmi": "Проверить мой Omi"
+    "cancelCheckMyOmi": "Проверить мой Omi",
+    "keepRecordingsOnPhone": "Хранить записи на этом телефоне",
+    "recordingUploadsWhenConnected": "Загрузится при подключении",
+    "recordingOnlyOnThisPhone": "Только на этом телефоне",
+    "recordingUploadFailedKeptOnPhone": "Не удалось загрузить · Хранится на этом телефоне",
+    "recordingUploadProblems": "Проблемы с загрузкой",
+    "uploadToTranscribe": "Загрузить для расшифровки",
+    "uploadAllToTranscribe": "Загрузить все для расшифровки"
 }

@@ -4837,5 +4837,12 @@
     "homeRowCouldNotFinish": "Nie udało się ukończyć „{title}”",
     "homeRowCouldNotFinishUntitled": "Nie udało się ukończyć rozmowy",
     "homeRecordingCouldNotSend": "Nie udało się wysłać nagrania",
-    "cancelCheckMyOmi": "Sprawdź moje Omi"
+    "cancelCheckMyOmi": "Sprawdź moje Omi",
+    "keepRecordingsOnPhone": "Przechowuj nagrania na tym telefonie",
+    "recordingUploadsWhenConnected": "Zostanie przesłane po połączeniu",
+    "recordingOnlyOnThisPhone": "Tylko na tym telefonie",
+    "recordingUploadFailedKeptOnPhone": "Nie udało się przesłać · Pozostawione na tym telefonie",
+    "recordingUploadProblems": "Problemy z przesyłaniem",
+    "uploadToTranscribe": "Prześlij do transkrypcji",
+    "uploadAllToTranscribe": "Prześlij wszystkie do transkrypcji"
 }

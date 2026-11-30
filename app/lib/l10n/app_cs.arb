@@ -4802,5 +4802,12 @@
     "homeRowCouldNotFinish": "Nepodařilo se dokončit „{title}“",
     "homeRowCouldNotFinishUntitled": "Nepodařilo se dokončit konverzaci",
     "homeRecordingCouldNotSend": "Nahrávku se nepodařilo odeslat",
-    "cancelCheckMyOmi": "Zkontrolovat můj Omi"
+    "cancelCheckMyOmi": "Zkontrolovat můj Omi",
+    "keepRecordingsOnPhone": "Ponechat nahrávky v tomto telefonu",
+    "recordingUploadsWhenConnected": "Odešle se po připojení",
+    "recordingOnlyOnThisPhone": "Jen v tomto telefonu",
+    "recordingUploadFailedKeptOnPhone": "Odeslání se nepodařilo · Zůstává v tomto telefonu",
+    "recordingUploadProblems": "Problémy s odesíláním",
+    "uploadToTranscribe": "Odeslat k přepisu",
+    "uploadAllToTranscribe": "Odeslat vše k přepisu"
 }

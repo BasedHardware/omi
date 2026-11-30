@@ -48,9 +48,9 @@ class _RecordingListItemState extends State<RecordingListItem> {
         if (savedProcessingOverdue(recording, clock.now())) return (OmiColors.warning, l.homeTakingLonger);
         return (null, l.syncStatusUploaded);
       case LocalRecordingState.failed:
-        return (OmiColors.danger, l.failedStatus);
+        return (OmiColors.danger, l.recordingUploadFailedKeptOnPhone);
       case LocalRecordingState.pending:
-        return (null, l.privateAndSecureOnDevice);
+        return (null, l.recordingOnlyOnThisPhone);
     }
   }
 
@@ -91,7 +91,7 @@ class _RecordingListItemState extends State<RecordingListItem> {
         final status = Text(
           statusLabel,
           style: HomeRowShell.subtitleStyle.copyWith(color: statusColor),
-          maxLines: 1,
+          maxLines: failed ? 2 : 1,
           overflow: TextOverflow.ellipsis,
         );
         return HomeSwipeDelete(

@@ -15984,4 +15984,25 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Sjekk min Omi';
+
+  @override
+  String get keepRecordingsOnPhone => 'Behold opptak på denne telefonen';
+
+  @override
+  String get recordingUploadsWhenConnected => 'Lastes opp når tilkoblet';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'Kun på denne telefonen';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'Kunne ikke laste opp · Beholdt på denne telefonen';
+
+  @override
+  String get recordingUploadProblems => 'Opplastingsproblemer';
+
+  @override
+  String get uploadToTranscribe => 'Last opp for transkripsjon';
+
+  @override
+  String get uploadAllToTranscribe => 'Last opp alle for transkripsjon';
 }

@@ -296,7 +296,7 @@ void main() {
       en.speechProfile,
       en.identifyingOthers,
       en.voiceResponseMode,
-      en.transcribeLaterTitle,
+      en.keepRecordingsOnPhone,
       en.userId,
       en.deleteAccountTitle,
     ];
@@ -350,7 +350,7 @@ void main() {
       en.identifyingOthers,
       en.voiceResponseMode,
       en.conversationTimeout,
-      en.transcribeLaterTitle,
+      en.keepRecordingsOnPhone,
     ]);
     expect(pageTitles['settings_page_notifications'], [en.notifications, en.conversationDisplay, en.appearance]);
     expect(pageTitles['settings_page_privacy'], [en.dataProtection, en.exportAllData, en.importData]);

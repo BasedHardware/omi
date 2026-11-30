@@ -16059,4 +16059,25 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Comprova el meu Omi';
+
+  @override
+  String get keepRecordingsOnPhone => 'Mantingueu les gravacions en aquest telèfon';
+
+  @override
+  String get recordingUploadsWhenConnected => 'Es pujarà en connectar-se';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'Només en aquest telèfon';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'No s\'ha pogut pujar · Es manté en aquest telèfon';
+
+  @override
+  String get recordingUploadProblems => 'Problemes de pujada';
+
+  @override
+  String get uploadToTranscribe => 'Pugeu per transcriure';
+
+  @override
+  String get uploadAllToTranscribe => 'Pugeu-ho tot per transcriure';
 }

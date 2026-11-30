@@ -12323,5 +12323,12 @@
     "homeRowCouldNotFinish": "Не ўдалося завяршыць «{title}»",
     "homeRowCouldNotFinishUntitled": "Не ўдалося завяршыць размову",
     "homeRecordingCouldNotSend": "Не ўдалося адправіць запіс",
-    "cancelCheckMyOmi": "Праверыць мой Omi"
+    "cancelCheckMyOmi": "Праверыць мой Omi",
+    "keepRecordingsOnPhone": "Захоўваць запісы на гэтым тэлефоне",
+    "recordingUploadsWhenConnected": "Будзе адпраўлена пры падключэнні",
+    "recordingOnlyOnThisPhone": "Толькі на гэтым тэлефоне",
+    "recordingUploadFailedKeptOnPhone": "Не ўдалося адправіць · Захавана на гэтым тэлефоне",
+    "recordingUploadProblems": "Праблемы з адпраўкай",
+    "uploadToTranscribe": "Адправіць для транскрыпцыі",
+    "uploadAllToTranscribe": "Адправіць усе для транскрыпцыі"
 }

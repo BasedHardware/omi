@@ -4802,5 +4802,12 @@
     "homeRowCouldNotFinish": "“{title}”未能完成",
     "homeRowCouldNotFinishUntitled": "一个对话未能完成",
     "homeRecordingCouldNotSend": "一条录音未能发送",
-    "cancelCheckMyOmi": "检查我的 Omi"
+    "cancelCheckMyOmi": "检查我的 Omi",
+    "keepRecordingsOnPhone": "在此手机上保留录音",
+    "recordingUploadsWhenConnected": "连接后上传",
+    "recordingOnlyOnThisPhone": "仅在此手机上",
+    "recordingUploadFailedKeptOnPhone": "上传失败 · 已保留在此手机上",
+    "recordingUploadProblems": "上传问题",
+    "uploadToTranscribe": "上传并转写",
+    "uploadAllToTranscribe": "全部上传并转写"
 }

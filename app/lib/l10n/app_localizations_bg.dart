@@ -16031,4 +16031,25 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Провери моя Omi';
+
+  @override
+  String get keepRecordingsOnPhone => 'Запазване на записите на този телефон';
+
+  @override
+  String get recordingUploadsWhenConnected => 'Ще се качи при свързване';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'Само на този телефон';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'Неуспешно качване · Запазено на този телефон';
+
+  @override
+  String get recordingUploadProblems => 'Проблеми с качването';
+
+  @override
+  String get uploadToTranscribe => 'Качване за транскрибиране';
+
+  @override
+  String get uploadAllToTranscribe => 'Качване на всички за транскрибиране';
 }

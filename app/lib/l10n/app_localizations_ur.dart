@@ -15991,4 +15991,25 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'میرا Omi چیک کریں';
+
+  @override
+  String get keepRecordingsOnPhone => 'اس فون پر ریکارڈنگز رکھیں';
+
+  @override
+  String get recordingUploadsWhenConnected => 'متصل ہونے پر اپ لوڈ ہوگی';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'صرف اس فون پر';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'اپ لوڈ ناکام · اس فون پر محفوظ';
+
+  @override
+  String get recordingUploadProblems => 'اپ لوڈ کے مسائل';
+
+  @override
+  String get uploadToTranscribe => 'ٹرانسکرائب کے لیے اپ لوڈ کریں';
+
+  @override
+  String get uploadAllToTranscribe => 'ٹرانسکرائب کے لیے سبھی اپ لوڈ کریں';
 }

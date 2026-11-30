@@ -12323,5 +12323,12 @@
     "homeRowCouldNotFinish": "Ni bilo mogoče dokončati „{title}“",
     "homeRowCouldNotFinishUntitled": "Pogovora ni bilo mogoče dokončati",
     "homeRecordingCouldNotSend": "Posnetka ni bilo mogoče poslati",
-    "cancelCheckMyOmi": "Preveri moj Omi"
+    "cancelCheckMyOmi": "Preveri moj Omi",
+    "keepRecordingsOnPhone": "Ohrani posnetke na tem telefonu",
+    "recordingUploadsWhenConnected": "Naloži se ob povezavi",
+    "recordingOnlyOnThisPhone": "Le na tem telefonu",
+    "recordingUploadFailedKeptOnPhone": "Nalaganje ni uspelo · Shranjeno na tem telefonu",
+    "recordingUploadProblems": "Težave z nalaganjem",
+    "uploadToTranscribe": "Naloži za prepis",
+    "uploadAllToTranscribe": "Naloži vse za prepis"
 }

@@ -1,6 +1,3 @@
-// Activity's On this phone section and the bell it keeps lit (SCA-5226): recordings kept only on
-// this phone are listed here, not on Home; Transcribe all sends what can be sent; the bell's
-// warning dot stays lit for as long as any is here.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -84,31 +81,34 @@ void main() {
     expect([for (final r in listed) r.id], ['new', 'old']);
   });
 
-  test('Transcribe all sends a waiting recording, and a failed one only when sending again can help', () {
+  test('bulk upload sends only deliberately kept recordings', () {
     expect(sendableFromPhone(_rec('w', LocalRecordingState.pending), onDeviceActive: false), isTrue);
     expect(sendableFromPhone(_rec('w', LocalRecordingState.pending), onDeviceActive: true), isFalse,
         reason: 'on-device transcription owns the waiting ones');
-    expect(sendableFromPhone(_rec('f', LocalRecordingState.failed), onDeviceActive: false), isTrue);
+    expect(sendableFromPhone(_rec('f', LocalRecordingState.failed), onDeviceActive: false), isFalse);
     expect(
         sendableFromPhone(_rec('t', LocalRecordingState.failed, retryCanHelp: false), onDeviceActive: false), isFalse);
   });
 
-  testWidgets('the section counts them, Transcribe all sends the sendable ones, and nothing shows when empty',
+  testWidgets('the section separates failures from intentional recordings and bulk upload skips failures',
       (tester) async {
     final recordings = _Recordings([
       _rec('waiting', LocalRecordingState.pending),
       _rec('refused', LocalRecordingState.failed, retryCanHelp: false),
+      _rec('retryable', LocalRecordingState.failed),
       _rec('processing', LocalRecordingState.processing),
     ]);
     await tester.pumpWidget(_app(recordings, const OnThisPhoneSection()));
     await _frames(tester);
-    expect(find.text('ON THIS PHONE'), findsOneWidget);
-    expect(find.text('2 recordings, kept only on this phone'), findsOneWidget);
+    expect(find.text('ON THIS PHONE · 1'), findsOneWidget);
+    expect(find.text('UPLOAD PROBLEMS'), findsOneWidget);
+    expect(find.byKey(const ValueKey('rec_retry_retryable')), findsOneWidget);
+    expect(find.byKey(const ValueKey('rec_retry_refused')), findsNothing);
     expect(find.byKey(const ValueKey('activity_rec_processing')), findsNothing);
 
     await tester.tap(find.byKey(const Key('activity_transcribe_all')));
     await _frames(tester);
-    expect(recordings.sent, ['waiting'], reason: 'a terminal refusal is not sent again');
+    expect(recordings.sent, ['waiting'], reason: 'failed uploads use individual retry');
 
     recordings.recordings = [_rec('refused', LocalRecordingState.failed, retryCanHelp: false)];
     await _frames(tester);
@@ -132,7 +132,7 @@ void main() {
     expect(recordings.sent, ['a']);
   });
 
-  testWidgets('the bell keeps its warning dot while any recording is only on this phone', (tester) async {
+  testWidgets('only an upload failure lights the bell for local recordings', (tester) async {
     final recordings = _Recordings([_rec('waiting', LocalRecordingState.pending)]);
     final store = PendingWorkStore(
       loadPending: () async => const ApiSuccess(PendingWorkSnapshot.disabled),
@@ -142,11 +142,14 @@ void main() {
     final seen = ActivitySeen(read: () => 1, write: (_) {}, owner: () => 'owner');
     await tester.pumpWidget(_app(recordings, ActivityBellButton(seen: seen, pendingWork: store)));
     await _frames(tester);
+    expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsNothing);
+    recordings.recordings = [_rec('failed', LocalRecordingState.failed)];
+    await _frames(tester);
     expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsOneWidget);
     seen.markSeen();
     await _frames(tester);
     expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsOneWidget,
-        reason: 'seeing Activity does not clear it: the audio is still only here');
+        reason: 'the upload problem persists');
     recordings.recordings = [_rec('sending', LocalRecordingState.uploading)];
     await _frames(tester);
     expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsNothing);

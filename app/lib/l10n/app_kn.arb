@@ -12323,5 +12323,12 @@
     "homeRowCouldNotFinish": "“{title}” ಪೂರ್ಣಗೊಳಿಸಲಾಗಲಿಲ್ಲ",
     "homeRowCouldNotFinishUntitled": "ಸಂವಾದವನ್ನು ಪೂರ್ಣಗೊಳಿಸಲಾಗಲಿಲ್ಲ",
     "homeRecordingCouldNotSend": "ರೆಕಾರ್ಡಿಂಗ್ ಅನ್ನು ಕಳುಹಿಸಲಾಗಲಿಲ್ಲ",
-    "cancelCheckMyOmi": "ನನ್ನ Omi ಪರಿಶೀಲಿಸಿ"
+    "cancelCheckMyOmi": "ನನ್ನ Omi ಪರಿಶೀಲಿಸಿ",
+    "keepRecordingsOnPhone": "ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಈ ಫೋನ್‌ನಲ್ಲಿ ಇಟ್ಟುಕೊಳ್ಳಿ",
+    "recordingUploadsWhenConnected": "ಸಂಪರ್ಕವಾದಾಗ ಅಪ್‌ಲೋಡ್ ಆಗುತ್ತದೆ",
+    "recordingOnlyOnThisPhone": "ಈ ಫೋನ್‌ನಲ್ಲಿ ಮಾತ್ರ",
+    "recordingUploadFailedKeptOnPhone": "ಅಪ್‌ಲೋಡ್ ವಿಫಲವಾಗಿದೆ · ಈ ಫೋನ್‌ನಲ್ಲಿ ಉಳಿಸಲಾಗಿದೆ",
+    "recordingUploadProblems": "ಅಪ್‌ಲೋಡ್ ಸಮಸ್ಯೆಗಳು",
+    "uploadToTranscribe": "ಟ್ರಾನ್ಸ್‌ಕ್ರೈಬ್ ಮಾಡಲು ಅಪ್‌ಲೋಡ್ ಮಾಡಿ",
+    "uploadAllToTranscribe": "ಎಲ್ಲವನ್ನೂ ಟ್ರಾನ್ಸ್‌ಕ್ರೈಬ್ ಮಾಡಲು ಅಪ್‌ಲೋಡ್ ಮಾಡಿ"
 }

@@ -178,11 +178,13 @@ class _RecordingDetailSheetState extends State<_RecordingDetailSheet> {
                   ),
                   const SizedBox(height: 32),
                   OmiButton.secondary(
-                    label: rec.isBusy ? l10n.syncStatusUploaded : l10n.processNow,
+                    label: rec.isBusy ? l10n.syncStatusUploaded : l10n.uploadToTranscribe,
                     icon: Icons.cloud_upload_outlined,
                     isLoading: rec.isBusy,
                     expand: true,
-                    onPressed: rec.isBusy ? null : () => _handleTranscribe(provider, rec),
+                    onPressed: rec.isBusy || (rec.state == LocalRecordingState.failed && !rec.retryCanHelp)
+                        ? null
+                        : () => _handleTranscribe(provider, rec),
                   ),
                   const SizedBox(height: OmiSpacing.lg),
                 ],

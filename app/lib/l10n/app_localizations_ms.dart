@@ -16019,4 +16019,25 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Semak Omi Saya';
+
+  @override
+  String get keepRecordingsOnPhone => 'Simpan rakaman dalam telefon ini';
+
+  @override
+  String get recordingUploadsWhenConnected => 'Muat naik apabila bersambung';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'Hanya dalam telefon ini';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'Muat naik gagal · Disimpan dalam telefon ini';
+
+  @override
+  String get recordingUploadProblems => 'Masalah muat naik';
+
+  @override
+  String get uploadToTranscribe => 'Muat naik untuk transkrip';
+
+  @override
+  String get uploadAllToTranscribe => 'Muat naik semua untuk transkrip';
 }

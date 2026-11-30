@@ -4802,5 +4802,12 @@
     "homeRowCouldNotFinish": "Nepavyko užbaigti „{title}“",
     "homeRowCouldNotFinishUntitled": "Nepavyko užbaigti pokalbio",
     "homeRecordingCouldNotSend": "Nepavyko išsiųsti įrašo",
-    "cancelCheckMyOmi": "Patikrinti mano Omi"
+    "cancelCheckMyOmi": "Patikrinti mano Omi",
+    "keepRecordingsOnPhone": "Laikyti įrašus šiame telefone",
+    "recordingUploadsWhenConnected": "Įkels prisijungus",
+    "recordingOnlyOnThisPhone": "Tik šiame telefone",
+    "recordingUploadFailedKeptOnPhone": "Įkėlimas nepavyko · Palikta šiame telefone",
+    "recordingUploadProblems": "Įkėlimo problemos",
+    "uploadToTranscribe": "Įkelti transkribavimui",
+    "uploadAllToTranscribe": "Įkelti visus transkribavimui"
 }

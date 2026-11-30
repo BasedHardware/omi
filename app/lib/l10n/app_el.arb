@@ -4802,5 +4802,12 @@
     "homeRowCouldNotFinish": "Δεν ολοκληρώθηκε η «{title}»",
     "homeRowCouldNotFinishUntitled": "Δεν ολοκληρώθηκε μια συνομιλία",
     "homeRecordingCouldNotSend": "Δεν ήταν δυνατή η αποστολή μιας ηχογράφησης",
-    "cancelCheckMyOmi": "Έλεγχος του Omi μου"
+    "cancelCheckMyOmi": "Έλεγχος του Omi μου",
+    "keepRecordingsOnPhone": "Διατήρηση ηχογραφήσεων σε αυτό το τηλέφωνο",
+    "recordingUploadsWhenConnected": "Θα μεταφορτωθεί όταν συνδεθεί",
+    "recordingOnlyOnThisPhone": "Μόνο σε αυτό το τηλέφωνο",
+    "recordingUploadFailedKeptOnPhone": "Αποτυχία μεταφόρτωσης · Παραμένει σε αυτό το τηλέφωνο",
+    "recordingUploadProblems": "Προβλήματα μεταφόρτωσης",
+    "uploadToTranscribe": "Μεταφόρτωση για μεταγραφή",
+    "uploadAllToTranscribe": "Μεταφόρτωση όλων για μεταγραφή"
 }

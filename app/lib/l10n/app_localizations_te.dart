@@ -16044,4 +16044,25 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'నా Omiని తనిఖీ చేయండి';
+
+  @override
+  String get keepRecordingsOnPhone => 'రికార్డింగ్‌లను ఈ ఫోన్‌లో ఉంచండి';
+
+  @override
+  String get recordingUploadsWhenConnected => 'కనెక్ట్ అయినప్పుడు అప్‌లోడ్ అవుతుంది';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'ఈ ఫోన్‌లో మాత్రమే';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'అప్‌లోడ్ విఫలమైంది · ఈ ఫోన్‌లో ఉంచబడింది';
+
+  @override
+  String get recordingUploadProblems => 'అప్‌లోడ్ సమస్యలు';
+
+  @override
+  String get uploadToTranscribe => 'ట్రాన్స్‌క్రైబ్ కోసం అప్‌లోడ్ చేయండి';
+
+  @override
+  String get uploadAllToTranscribe => 'ట్రాన్స్‌క్రైబ్ కోసం అన్నింటినీ అప్‌లోడ్ చేయండి';
 }

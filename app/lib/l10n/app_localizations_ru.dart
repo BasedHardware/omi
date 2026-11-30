@@ -16030,4 +16030,25 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Проверить мой Omi';
+
+  @override
+  String get keepRecordingsOnPhone => 'Хранить записи на этом телефоне';
+
+  @override
+  String get recordingUploadsWhenConnected => 'Загрузится при подключении';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'Только на этом телефоне';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'Не удалось загрузить · Хранится на этом телефоне';
+
+  @override
+  String get recordingUploadProblems => 'Проблемы с загрузкой';
+
+  @override
+  String get uploadToTranscribe => 'Загрузить для расшифровки';
+
+  @override
+  String get uploadAllToTranscribe => 'Загрузить все для расшифровки';
 }

@@ -4802,5 +4802,12 @@
     "homeRowCouldNotFinish": "Nu s-a putut finaliza „{title}”",
     "homeRowCouldNotFinishUntitled": "Nu s-a putut finaliza o conversație",
     "homeRecordingCouldNotSend": "Nu s-a putut trimite o înregistrare",
-    "cancelCheckMyOmi": "Verifică Omi-ul meu"
+    "cancelCheckMyOmi": "Verifică Omi-ul meu",
+    "keepRecordingsOnPhone": "Păstrează înregistrările pe acest telefon",
+    "recordingUploadsWhenConnected": "Se încarcă la conectare",
+    "recordingOnlyOnThisPhone": "Doar pe acest telefon",
+    "recordingUploadFailedKeptOnPhone": "Încărcarea a eșuat · Păstrată pe acest telefon",
+    "recordingUploadProblems": "Probleme de încărcare",
+    "uploadToTranscribe": "Încarcă pentru transcriere",
+    "uploadAllToTranscribe": "Încarcă toate pentru transcriere"
 }

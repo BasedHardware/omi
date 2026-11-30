@@ -16085,4 +16085,25 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Έλεγχος του Omi μου';
+
+  @override
+  String get keepRecordingsOnPhone => 'Διατήρηση ηχογραφήσεων σε αυτό το τηλέφωνο';
+
+  @override
+  String get recordingUploadsWhenConnected => 'Θα μεταφορτωθεί όταν συνδεθεί';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'Μόνο σε αυτό το τηλέφωνο';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'Αποτυχία μεταφόρτωσης · Παραμένει σε αυτό το τηλέφωνο';
+
+  @override
+  String get recordingUploadProblems => 'Προβλήματα μεταφόρτωσης';
+
+  @override
+  String get uploadToTranscribe => 'Μεταφόρτωση για μεταγραφή';
+
+  @override
+  String get uploadAllToTranscribe => 'Μεταφόρτωση όλων για μεταγραφή';
 }

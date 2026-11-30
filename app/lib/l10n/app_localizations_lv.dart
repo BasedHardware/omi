@@ -16012,4 +16012,25 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Pārbaudīt manu Omi';
+
+  @override
+  String get keepRecordingsOnPhone => 'Paturēt ierakstus šajā tālrunī';
+
+  @override
+  String get recordingUploadsWhenConnected => 'Augšupielādēs, kad būs savienojums';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'Tikai šajā tālrunī';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'Augšupielāde neizdevās · Paturēts šajā tālrunī';
+
+  @override
+  String get recordingUploadProblems => 'Augšupielādes problēmas';
+
+  @override
+  String get uploadToTranscribe => 'Augšupielādēt transkribēšanai';
+
+  @override
+  String get uploadAllToTranscribe => 'Augšupielādēt visus transkribēšanai';
 }

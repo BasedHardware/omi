@@ -4837,5 +4837,12 @@
     "homeRowCouldNotFinish": "Tidak dapat menyelesaikan “{title}”",
     "homeRowCouldNotFinishUntitled": "Percakapan tidak dapat diselesaikan",
     "homeRecordingCouldNotSend": "Rekaman tidak dapat dikirim",
-    "cancelCheckMyOmi": "Periksa Omi Saya"
+    "cancelCheckMyOmi": "Periksa Omi Saya",
+    "keepRecordingsOnPhone": "Simpan rekaman di ponsel ini",
+    "recordingUploadsWhenConnected": "Diunggah saat terhubung",
+    "recordingOnlyOnThisPhone": "Hanya di ponsel ini",
+    "recordingUploadFailedKeptOnPhone": "Gagal mengunggah · Disimpan di ponsel ini",
+    "recordingUploadProblems": "Masalah pengunggahan",
+    "uploadToTranscribe": "Unggah untuk transkripsi",
+    "uploadAllToTranscribe": "Unggah semua untuk transkripsi"
 }

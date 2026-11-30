@@ -4802,5 +4802,12 @@
     "homeRowCouldNotFinish": "Vestlust „{title}“ ei õnnestunud lõpetada",
     "homeRowCouldNotFinishUntitled": "Vestlust ei õnnestunud lõpetada",
     "homeRecordingCouldNotSend": "Salvestist ei õnnestunud saata",
-    "cancelCheckMyOmi": "Kontrolli minu Omit"
+    "cancelCheckMyOmi": "Kontrolli minu Omit",
+    "keepRecordingsOnPhone": "Hoia salvestised sellel telefonil",
+    "recordingUploadsWhenConnected": "Laaditakse üles, kui ühendus taastub",
+    "recordingOnlyOnThisPhone": "Ainult sellel telefonil",
+    "recordingUploadFailedKeptOnPhone": "Üleslaadimine ebaõnnestus · Hoitud sellel telefonil",
+    "recordingUploadProblems": "Üleslaadimise probleemid",
+    "uploadToTranscribe": "Laadi üles transkribeerimiseks",
+    "uploadAllToTranscribe": "Laadi kõik üles transkribeerimiseks"
 }

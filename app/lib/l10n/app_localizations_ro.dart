@@ -16044,4 +16044,25 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Verifică Omi-ul meu';
+
+  @override
+  String get keepRecordingsOnPhone => 'Păstrează înregistrările pe acest telefon';
+
+  @override
+  String get recordingUploadsWhenConnected => 'Se încarcă la conectare';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'Doar pe acest telefon';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'Încărcarea a eșuat · Păstrată pe acest telefon';
+
+  @override
+  String get recordingUploadProblems => 'Probleme de încărcare';
+
+  @override
+  String get uploadToTranscribe => 'Încarcă pentru transcriere';
+
+  @override
+  String get uploadAllToTranscribe => 'Încarcă toate pentru transcriere';
 }

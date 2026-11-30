@@ -4837,5 +4837,12 @@
     "homeRowCouldNotFinish": "Não foi possível concluir “{title}”",
     "homeRowCouldNotFinishUntitled": "Não foi possível concluir uma conversa",
     "homeRecordingCouldNotSend": "Não foi possível enviar uma gravação",
-    "cancelCheckMyOmi": "Verificar meu Omi"
+    "cancelCheckMyOmi": "Verificar meu Omi",
+    "keepRecordingsOnPhone": "Manter gravações neste telefone",
+    "recordingUploadsWhenConnected": "Enviará ao conectar",
+    "recordingOnlyOnThisPhone": "Somente neste telefone",
+    "recordingUploadFailedKeptOnPhone": "Falha ao enviar · Mantida neste telefone",
+    "recordingUploadProblems": "Problemas de envio",
+    "uploadToTranscribe": "Enviar para transcrever",
+    "uploadAllToTranscribe": "Enviar todas para transcrever"
 }

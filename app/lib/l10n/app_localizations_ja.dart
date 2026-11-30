@@ -15745,4 +15745,25 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Omiを確認';
+
+  @override
+  String get keepRecordingsOnPhone => '録音をこのスマホに残す';
+
+  @override
+  String get recordingUploadsWhenConnected => '接続時にアップロード';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'このスマホのみ';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'アップロード失敗 · このスマホに保存済み';
+
+  @override
+  String get recordingUploadProblems => 'アップロードの問題';
+
+  @override
+  String get uploadToTranscribe => 'アップロードして文字起こし';
+
+  @override
+  String get uploadAllToTranscribe => 'すべてアップロードして文字起こし';
 }

@@ -12323,5 +12323,12 @@
     "homeRowCouldNotFinish": "“{title}” مکمل نہیں ہو سکی",
     "homeRowCouldNotFinishUntitled": "ایک بات چیت مکمل نہیں ہو سکی",
     "homeRecordingCouldNotSend": "ایک ریکارڈنگ بھیجی نہیں جا سکی",
-    "cancelCheckMyOmi": "میرا Omi چیک کریں"
+    "cancelCheckMyOmi": "میرا Omi چیک کریں",
+    "keepRecordingsOnPhone": "اس فون پر ریکارڈنگز رکھیں",
+    "recordingUploadsWhenConnected": "متصل ہونے پر اپ لوڈ ہوگی",
+    "recordingOnlyOnThisPhone": "صرف اس فون پر",
+    "recordingUploadFailedKeptOnPhone": "اپ لوڈ ناکام · اس فون پر محفوظ",
+    "recordingUploadProblems": "اپ لوڈ کے مسائل",
+    "uploadToTranscribe": "ٹرانسکرائب کے لیے اپ لوڈ کریں",
+    "uploadAllToTranscribe": "ٹرانسکرائب کے لیے سبھی اپ لوڈ کریں"
 }

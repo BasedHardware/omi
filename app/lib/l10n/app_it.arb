@@ -4802,5 +4802,12 @@
     "homeRowCouldNotFinish": "Impossibile completare «{title}»",
     "homeRowCouldNotFinishUntitled": "Impossibile completare una conversazione",
     "homeRecordingCouldNotSend": "Impossibile inviare una registrazione",
-    "cancelCheckMyOmi": "Controlla il mio Omi"
+    "cancelCheckMyOmi": "Controlla il mio Omi",
+    "keepRecordingsOnPhone": "Mantieni le registrazioni su questo telefono",
+    "recordingUploadsWhenConnected": "Verrà caricato alla riconnessione",
+    "recordingOnlyOnThisPhone": "Solo su questo telefono",
+    "recordingUploadFailedKeptOnPhone": "Caricamento non riuscito · Conservata su questo telefono",
+    "recordingUploadProblems": "Problemi di caricamento",
+    "uploadToTranscribe": "Carica per trascrivere",
+    "uploadAllToTranscribe": "Carica tutto per trascrivere"
 }

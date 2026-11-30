@@ -15961,4 +15961,25 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Check My Omi';
+
+  @override
+  String get keepRecordingsOnPhone => 'Keep recordings on this phone';
+
+  @override
+  String get recordingUploadsWhenConnected => 'Uploads when connected';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'Only on this phone';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'Upload failed · Kept on this phone';
+
+  @override
+  String get recordingUploadProblems => 'Upload problems';
+
+  @override
+  String get uploadToTranscribe => 'Upload to transcribe';
+
+  @override
+  String get uploadAllToTranscribe => 'Upload all to transcribe';
 }

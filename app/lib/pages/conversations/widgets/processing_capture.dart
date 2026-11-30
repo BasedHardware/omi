@@ -378,6 +378,9 @@ class _ConversationCaptureWidgetState extends State<ConversationCaptureWidget> {
         ? 'phone'
         : (provider.liveCaptureSource ?? (isLimitless ? 'limitless' : 'omi'));
     final elapsedSeconds = provider.offlineRecordingElapsedSeconds;
+    final phoneMic = provider.isPhoneMicBatchRecording;
+    final autoUpload = phoneMic && prefs.phoneBatchAuto;
+    final localStatus = autoUpload ? l10n.recordingUploadsWhenConnected : l10n.recordingOnlyOnThisPhone;
 
     final CaptureCardCopy copy;
     String? note;
@@ -399,9 +402,22 @@ class _ConversationCaptureWidgetState extends State<ConversationCaptureWidget> {
     } else if (unverified) {
       copy = CaptureCardCopy(l10n.captureSourcePendant);
     } else {
-      copy = CaptureCardCopy(l10n.recording, detail: l10n.captureAudioSavedTranscribesLater);
+      copy = CaptureCardCopy(l10n.recording, detail: localStatus);
     }
 
+    final _OfflineAction? stop = phoneMic
+        ? (
+            icon: Icons.stop_rounded,
+            label: l10n.stop,
+            onTap: () async {
+              try {
+                await provider.stopStreamRecording();
+              } catch (_) {
+                if (mounted) AppSnackbar.showSnackbar(context.l10n.somethingWentWrong);
+              }
+            },
+          )
+        : null;
     final actions = <_OfflineAction>[
       // Pause glyphs, as on the live card: mics belong to Ask Omi. Storage-full is already paused.
       if (!isLimitless && !storageFull)
@@ -420,40 +436,21 @@ class _ConversationCaptureWidgetState extends State<ConversationCaptureWidget> {
       // use — that pendant records on its own.
       if (!isLimitless)
         (icon: Icons.add_circle_outline_rounded, label: l10n.newRecording, onTap: provider.startNewOfflineRecording),
-      // Phone-mic batch is user-driven (not ambient like BLE), so it needs an explicit Stop that ends
-      // the session. BLE batch has no Stop by design.
-      if (provider.isPhoneMicBatchRecording)
-        (
-          icon: Icons.stop_rounded,
-          label: l10n.stop,
-          onTap: () async {
-            try {
-              await provider.stopStreamRecording();
-            } catch (_) {
-              if (mounted) AppSnackbar.showSnackbar(context.l10n.somethingWentWrong);
-            }
-          },
-        ),
+      if (!homeRow && stop != null) stop,
     ];
 
     if (homeRow) {
       final elapsedLabel = unverified || isLimitless || elapsedSeconds == null
           ? null
           : LiveCaptureCard.formatElapsed(Duration(seconds: elapsedSeconds));
-      final rowDetail = storageFull || unverified || isLimitless
-          ? copy.detail ?? (isLimitless ? note : null)
-          : muted
-              ? l10n.transcribeLaterPaused
-              : l10n.transcribeLaterTitle;
-      final subtitle = [
-        if (elapsedLabel != null) elapsedLabel,
-        if (rowDetail?.isNotEmpty == true) rowDetail!,
-      ].join('  ·  ');
+      final rowDetail =
+          storageFull || unverified || isLimitless ? copy.detail ?? (isLimitless ? note : null) : localStatus;
+      final title = [copy.status, if (elapsedLabel != null) elapsedLabel].join(' · ');
       final canOpenControls = actions.isNotEmpty || copy.explanation != null;
 
       Future<void> showControls() => showOmiSheet<void>(
             context: context,
-            title: l10n.transcribeLaterTitle,
+            title: l10n.recording,
             builder: (sheetContext) => Padding(
               padding: const EdgeInsets.only(bottom: OmiSpacing.md),
               child: Column(
@@ -504,14 +501,21 @@ class _ConversationCaptureWidgetState extends State<ConversationCaptureWidget> {
           outline: storageFull || unverified ? OmiColors.warning : null,
           child: Icon(CaptureSources.icon(source), size: 18, color: OmiColors.textPrimary),
         ),
-        title: copy.status,
-        subtitle: subtitle.isEmpty ? null : subtitle,
+        title: title,
+        subtitle: rowDetail,
         subtitleColor: storageFull || unverified ? OmiColors.warning : null,
-        semanticsLabel:
-            [CaptureSources.label(context, source), copy.status, if (subtitle.isNotEmpty) subtitle].join(', '),
+        semanticsLabel: [CaptureSources.label(context, source), title, if (rowDetail != null) rowDetail].join(', '),
         semanticsHint: canOpenControls ? l10n.moreOptions : null,
-        trailing: controlsButton,
-        actionTrailing: controlsButton != null,
+        trailing: stop == null
+            ? controlsButton
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (controlsButton != null) controlsButton,
+                  HomeRowAction(key: const Key('home_live_stop'), label: stop.label, onPressed: stop.onTap),
+                ],
+              ),
+        actionTrailing: controlsButton != null || stop != null,
         onTap: canOpenControls ? showControls : null,
       );
     }

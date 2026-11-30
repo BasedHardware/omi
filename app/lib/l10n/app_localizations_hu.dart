@@ -16037,4 +16037,25 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Omim ellenőrzése';
+
+  @override
+  String get keepRecordingsOnPhone => 'Felvételek megtartása ezen a telefonon';
+
+  @override
+  String get recordingUploadsWhenConnected => 'Feltöltődik csatlakozás után';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'Csak ezen a telefonon';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'Sikertelen feltöltés · Megtartva ezen a telefonon';
+
+  @override
+  String get recordingUploadProblems => 'Feltöltési problémák';
+
+  @override
+  String get uploadToTranscribe => 'Feltöltés átirathoz';
+
+  @override
+  String get uploadAllToTranscribe => 'Összes feltöltése átirathoz';
 }

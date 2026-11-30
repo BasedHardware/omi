@@ -16020,4 +16020,25 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Mijn Omi controleren';
+
+  @override
+  String get keepRecordingsOnPhone => 'Opnames op deze telefoon bewaren';
+
+  @override
+  String get recordingUploadsWhenConnected => 'Wordt geüpload bij verbinding';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'Alleen op deze telefoon';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'Uploaden mislukt · Bewaard op deze telefoon';
+
+  @override
+  String get recordingUploadProblems => 'Uploadproblemen';
+
+  @override
+  String get uploadToTranscribe => 'Uploaden om te transcriberen';
+
+  @override
+  String get uploadAllToTranscribe => 'Alles uploaden om te transcriberen';
 }

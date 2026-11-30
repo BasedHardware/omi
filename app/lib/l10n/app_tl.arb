@@ -12323,5 +12323,12 @@
     "homeRowCouldNotFinish": "Hindi natapos ang “{title}”",
     "homeRowCouldNotFinishUntitled": "Hindi natapos ang isang pag-uusap",
     "homeRecordingCouldNotSend": "Hindi naipadala ang isang recording",
-    "cancelCheckMyOmi": "Tingnan ang Aking Omi"
+    "cancelCheckMyOmi": "Tingnan ang Aking Omi",
+    "keepRecordingsOnPhone": "Panatilihin ang mga recording sa phone na ito",
+    "recordingUploadsWhenConnected": "Mag-a-upload kapag nakakonekta",
+    "recordingOnlyOnThisPhone": "Sa phone na ito lamang",
+    "recordingUploadFailedKeptOnPhone": "Nabigo ang pag-upload · Naka-save sa phone na ito",
+    "recordingUploadProblems": "Mga problema sa pag-upload",
+    "uploadToTranscribe": "I-upload para i-transcribe",
+    "uploadAllToTranscribe": "I-upload ang lahat para i-transcribe"
 }

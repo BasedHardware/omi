@@ -4837,5 +4837,12 @@
     "homeRowCouldNotFinish": "“{title}” tamamlanamadı",
     "homeRowCouldNotFinishUntitled": "Bir konuşma tamamlanamadı",
     "homeRecordingCouldNotSend": "Bir kayıt gönderilemedi",
-    "cancelCheckMyOmi": "Omi'mi Kontrol Et"
+    "cancelCheckMyOmi": "Omi'mi Kontrol Et",
+    "keepRecordingsOnPhone": "Kayıtları bu telefonda tut",
+    "recordingUploadsWhenConnected": "Bağlanınca yüklenecek",
+    "recordingOnlyOnThisPhone": "Yalnızca bu telefonda",
+    "recordingUploadFailedKeptOnPhone": "Yükleme başarısız · Bu telefonda tutuluyor",
+    "recordingUploadProblems": "Yükleme sorunları",
+    "uploadToTranscribe": "Yazıya dökmek için yükle",
+    "uploadAllToTranscribe": "Tümünü yazıya dökmek için yükle"
 }

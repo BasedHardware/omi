@@ -28004,6 +28004,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Check My Omi'**
   String get cancelCheckMyOmi;
+
+  /// Recording settings toggle that intentionally keeps raw audio on this phone until the user chooses to upload.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep recordings on this phone'**
+  String get keepRecordingsOnPhone;
+
+  /// Status during normal recording when offline; the app will upload the audio automatically when internet returns.
+  ///
+  /// In en, this message translates to:
+  /// **'Uploads when connected'**
+  String get recordingUploadsWhenConnected;
+
+  /// Status of audio that the user chose to save on the phone and has not uploaded.
+  ///
+  /// In en, this message translates to:
+  /// **'Only on this phone'**
+  String get recordingOnlyOnThisPhone;
+
+  /// Status after sending a recording failed. The recording remains saved locally.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload failed · Kept on this phone'**
+  String get recordingUploadFailedKeptOnPhone;
+
+  /// Activity section heading for saved recordings with failed uploads.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload problems'**
+  String get recordingUploadProblems;
+
+  /// Button to send one phone recording to the Omi server for transcription.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload to transcribe'**
+  String get uploadToTranscribe;
+
+  /// Button to send all deliberately saved phone recordings to the Omi server for transcription.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload all to transcribe'**
+  String get uploadAllToTranscribe;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

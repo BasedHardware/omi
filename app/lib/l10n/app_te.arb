@@ -12323,5 +12323,12 @@
     "homeRowCouldNotFinish": "“{title}” పూర్తి కాలేదు",
     "homeRowCouldNotFinishUntitled": "ఒక సంభాషణ పూర్తి కాలేదు",
     "homeRecordingCouldNotSend": "ఒక రికార్డింగ్ పంపబడలేదు",
-    "cancelCheckMyOmi": "నా Omiని తనిఖీ చేయండి"
+    "cancelCheckMyOmi": "నా Omiని తనిఖీ చేయండి",
+    "keepRecordingsOnPhone": "రికార్డింగ్‌లను ఈ ఫోన్‌లో ఉంచండి",
+    "recordingUploadsWhenConnected": "కనెక్ట్ అయినప్పుడు అప్‌లోడ్ అవుతుంది",
+    "recordingOnlyOnThisPhone": "ఈ ఫోన్‌లో మాత్రమే",
+    "recordingUploadFailedKeptOnPhone": "అప్‌లోడ్ విఫలమైంది · ఈ ఫోన్‌లో ఉంచబడింది",
+    "recordingUploadProblems": "అప్‌లోడ్ సమస్యలు",
+    "uploadToTranscribe": "ట్రాన్స్‌క్రైబ్ కోసం అప్‌లోడ్ చేయండి",
+    "uploadAllToTranscribe": "ట్రాన్స్‌క్రైబ్ కోసం అన్నింటినీ అప్‌లోడ్ చేయండి"
 }

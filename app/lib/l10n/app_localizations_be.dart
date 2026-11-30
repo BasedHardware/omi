@@ -16013,4 +16013,25 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Праверыць мой Omi';
+
+  @override
+  String get keepRecordingsOnPhone => 'Захоўваць запісы на гэтым тэлефоне';
+
+  @override
+  String get recordingUploadsWhenConnected => 'Будзе адпраўлена пры падключэнні';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'Толькі на гэтым тэлефоне';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'Не ўдалося адправіць · Захавана на гэтым тэлефоне';
+
+  @override
+  String get recordingUploadProblems => 'Праблемы з адпраўкай';
+
+  @override
+  String get uploadToTranscribe => 'Адправіць для транскрыпцыі';
+
+  @override
+  String get uploadAllToTranscribe => 'Адправіць усе для транскрыпцыі';
 }

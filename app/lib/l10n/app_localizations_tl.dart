@@ -16108,4 +16108,25 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Tingnan ang Aking Omi';
+
+  @override
+  String get keepRecordingsOnPhone => 'Panatilihin ang mga recording sa phone na ito';
+
+  @override
+  String get recordingUploadsWhenConnected => 'Mag-a-upload kapag nakakonekta';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'Sa phone na ito lamang';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'Nabigo ang pag-upload · Naka-save sa phone na ito';
+
+  @override
+  String get recordingUploadProblems => 'Mga problema sa pag-upload';
+
+  @override
+  String get uploadToTranscribe => 'I-upload para i-transcribe';
+
+  @override
+  String get uploadAllToTranscribe => 'I-upload ang lahat para i-transcribe';
 }

@@ -16111,4 +16111,25 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Vérifier mon Omi';
+
+  @override
+  String get keepRecordingsOnPhone => 'Conserver les enregistrements sur ce téléphone';
+
+  @override
+  String get recordingUploadsWhenConnected => 'Sera téléversé à la reconnexion';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'Uniquement sur ce téléphone';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'Échec du téléversement · Conservé sur ce téléphone';
+
+  @override
+  String get recordingUploadProblems => 'Problèmes de téléversement';
+
+  @override
+  String get uploadToTranscribe => 'Téléverser pour transcrire';
+
+  @override
+  String get uploadAllToTranscribe => 'Tout téléverser pour transcrire';
 }

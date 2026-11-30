@@ -16002,4 +16002,25 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Patikrinti mano Omi';
+
+  @override
+  String get keepRecordingsOnPhone => 'Laikyti įrašus šiame telefone';
+
+  @override
+  String get recordingUploadsWhenConnected => 'Įkels prisijungus';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'Tik šiame telefone';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'Įkėlimas nepavyko · Palikta šiame telefone';
+
+  @override
+  String get recordingUploadProblems => 'Įkėlimo problemos';
+
+  @override
+  String get uploadToTranscribe => 'Įkelti transkribavimui';
+
+  @override
+  String get uploadAllToTranscribe => 'Įkelti visus transkribavimui';
 }

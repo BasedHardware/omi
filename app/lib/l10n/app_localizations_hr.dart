@@ -16013,4 +16013,25 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Provjeri moj Omi';
+
+  @override
+  String get keepRecordingsOnPhone => 'Zadrži snimke na ovom telefonu';
+
+  @override
+  String get recordingUploadsWhenConnected => 'Učitava se pri spajanju';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'Samo na ovom telefonu';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'Učitavanje nije uspjelo · Zadržano na ovom telefonu';
+
+  @override
+  String get recordingUploadProblems => 'Problemi s učitavanjem';
+
+  @override
+  String get uploadToTranscribe => 'Učitaj za transkripciju';
+
+  @override
+  String get uploadAllToTranscribe => 'Učitaj sve za transkripciju';
 }

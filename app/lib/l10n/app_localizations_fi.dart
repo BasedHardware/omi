@@ -15984,4 +15984,25 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Tarkista Omini';
+
+  @override
+  String get keepRecordingsOnPhone => 'Säilytä nauhoitukset tällä puhelimella';
+
+  @override
+  String get recordingUploadsWhenConnected => 'Ladataan yhteyden palattua';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'Vain tällä puhelimella';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'Lataus epäonnistui · Säilytetty tällä puhelimella';
+
+  @override
+  String get recordingUploadProblems => 'Latausongelmat';
+
+  @override
+  String get uploadToTranscribe => 'Lataa transkriboitavaksi';
+
+  @override
+  String get uploadAllToTranscribe => 'Lataa kaikki transkriboitavaksi';
 }

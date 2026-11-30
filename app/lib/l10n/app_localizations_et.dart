@@ -15971,4 +15971,25 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Kontrolli minu Omit';
+
+  @override
+  String get keepRecordingsOnPhone => 'Hoia salvestised sellel telefonil';
+
+  @override
+  String get recordingUploadsWhenConnected => 'Laaditakse üles, kui ühendus taastub';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'Ainult sellel telefonil';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'Üleslaadimine ebaõnnestus · Hoitud sellel telefonil';
+
+  @override
+  String get recordingUploadProblems => 'Üleslaadimise probleemid';
+
+  @override
+  String get uploadToTranscribe => 'Laadi üles transkribeerimiseks';
+
+  @override
+  String get uploadAllToTranscribe => 'Laadi kõik üles transkribeerimiseks';
 }

@@ -12323,5 +12323,12 @@
     "homeRowCouldNotFinish": "“{title}” पूर्ण होऊ शकले नाही",
     "homeRowCouldNotFinishUntitled": "संभाषण पूर्ण होऊ शकले नाही",
     "homeRecordingCouldNotSend": "रेकॉर्डिंग पाठवले जाऊ शकले नाही",
-    "cancelCheckMyOmi": "माझा Omi तपासा"
+    "cancelCheckMyOmi": "माझा Omi तपासा",
+    "keepRecordingsOnPhone": "रेकॉर्डिंग या फोनवर ठेवा",
+    "recordingUploadsWhenConnected": "कनेक्ट झाल्यावर अपलोड होईल",
+    "recordingOnlyOnThisPhone": "फक्त या फोनवर",
+    "recordingUploadFailedKeptOnPhone": "अपलोड अयशस्वी · या फोनवर जतन केले आहे",
+    "recordingUploadProblems": "अपलोड समस्या",
+    "uploadToTranscribe": "ट्रान्स्क्राइब करण्यासाठी अपलोड करा",
+    "uploadAllToTranscribe": "सर्व ट्रान्स्क्राइब करण्यासाठी अपलोड करा"
 }

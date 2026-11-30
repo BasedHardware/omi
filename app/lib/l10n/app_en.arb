@@ -19574,5 +19574,33 @@
     "cancelCheckMyOmi": "Check My Omi",
     "@cancelCheckMyOmi": {
         "description": "Optional link on the cancel subscription feedback step (reasons: not using enough, audio quality). Opens the Omi device page."
+    },
+    "keepRecordingsOnPhone": "Keep recordings on this phone",
+    "@keepRecordingsOnPhone": {
+        "description": "Recording settings toggle that intentionally keeps raw audio on this phone until the user chooses to upload."
+    },
+    "recordingUploadsWhenConnected": "Uploads when connected",
+    "@recordingUploadsWhenConnected": {
+        "description": "Status during normal recording when offline; the app will upload the audio automatically when internet returns."
+    },
+    "recordingOnlyOnThisPhone": "Only on this phone",
+    "@recordingOnlyOnThisPhone": {
+        "description": "Status of audio that the user chose to save on the phone and has not uploaded."
+    },
+    "recordingUploadFailedKeptOnPhone": "Upload failed · Kept on this phone",
+    "@recordingUploadFailedKeptOnPhone": {
+        "description": "Status after sending a recording failed. The recording remains saved locally."
+    },
+    "recordingUploadProblems": "Upload problems",
+    "@recordingUploadProblems": {
+        "description": "Activity section heading for saved recordings with failed uploads."
+    },
+    "uploadToTranscribe": "Upload to transcribe",
+    "@uploadToTranscribe": {
+        "description": "Button to send one phone recording to the Omi server for transcription."
+    },
+    "uploadAllToTranscribe": "Upload all to transcribe",
+    "@uploadAllToTranscribe": {
+        "description": "Button to send all deliberately saved phone recordings to the Omi server for transcription."
     }
 }

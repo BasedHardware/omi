@@ -4802,5 +4802,12 @@
     "homeRowCouldNotFinish": "تعذّر إكمال «{title}»",
     "homeRowCouldNotFinishUntitled": "تعذّر إكمال محادثة",
     "homeRecordingCouldNotSend": "تعذّر إرسال تسجيل",
-    "cancelCheckMyOmi": "تحقّق من Omi"
+    "cancelCheckMyOmi": "تحقّق من Omi",
+    "keepRecordingsOnPhone": "الاحتفاظ بالتسجيلات على هذا الهاتف",
+    "recordingUploadsWhenConnected": "سيُرفع عند توفر الاتصال",
+    "recordingOnlyOnThisPhone": "على هذا الهاتف فقط",
+    "recordingUploadFailedKeptOnPhone": "فشل الرفع · محفوظ على هذا الهاتف",
+    "recordingUploadProblems": "مشكلات الرفع",
+    "uploadToTranscribe": "رفع للتفريغ النصي",
+    "uploadAllToTranscribe": "رفع الكل للتفريغ النصي"
 }

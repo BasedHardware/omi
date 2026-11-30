@@ -15972,4 +15972,25 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Skontrolovať môj Omi';
+
+  @override
+  String get keepRecordingsOnPhone => 'Ponechať nahrávky v tomto telefóne';
+
+  @override
+  String get recordingUploadsWhenConnected => 'Odošle sa po pripojení';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'Iba v tomto telefóne';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'Nepodarilo sa odoslať · Ponechané v tomto telefóne';
+
+  @override
+  String get recordingUploadProblems => 'Problémy s odosielaním';
+
+  @override
+  String get uploadToTranscribe => 'Odoslať na prepis';
+
+  @override
+  String get uploadAllToTranscribe => 'Odoslať všetky na prepis';
 }

@@ -239,7 +239,7 @@ class _RecordingGroupPageState extends State<RecordingGroupPage> with _GroupRows
             OmiSettingsRow.toggle(
               key: const ValueKey('settings_row_transcribeLater'),
               leading: const FaIcon(FontAwesomeIcons.floppyDisk),
-              title: l10n.transcribeLaterTitle,
+              title: l10n.keepRecordingsOnPhone,
               subtitle: batchStorageFull ? l10n.transcribeLaterStorageFull : l10n.transcribeLaterDescription,
               value: _prefs.batchModeEnabled,
               onChanged: _setTranscribeLater,

@@ -15996,4 +15996,25 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Periksa Omi Saya';
+
+  @override
+  String get keepRecordingsOnPhone => 'Simpan rekaman di ponsel ini';
+
+  @override
+  String get recordingUploadsWhenConnected => 'Diunggah saat terhubung';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'Hanya di ponsel ini';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'Gagal mengunggah · Disimpan di ponsel ini';
+
+  @override
+  String get recordingUploadProblems => 'Masalah pengunggahan';
+
+  @override
+  String get uploadToTranscribe => 'Unggah untuk transkripsi';
+
+  @override
+  String get uploadAllToTranscribe => 'Unggah semua untuk transkripsi';
 }

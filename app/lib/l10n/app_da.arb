@@ -4844,5 +4844,12 @@
     "homeRowCouldNotFinish": "Kunne ikke fuldføre ”{title}”",
     "homeRowCouldNotFinishUntitled": "En samtale kunne ikke fuldføres",
     "homeRecordingCouldNotSend": "En optagelse kunne ikke sendes",
-    "cancelCheckMyOmi": "Tjek min Omi"
+    "cancelCheckMyOmi": "Tjek min Omi",
+    "keepRecordingsOnPhone": "Behold optagelser på denne telefon",
+    "recordingUploadsWhenConnected": "Uploades ved forbindelse",
+    "recordingOnlyOnThisPhone": "Kun på denne telefon",
+    "recordingUploadFailedKeptOnPhone": "Upload mislykkedes · Gemt på denne telefon",
+    "recordingUploadProblems": "Problemer med upload",
+    "uploadToTranscribe": "Upload for at transskribere",
+    "uploadAllToTranscribe": "Upload alle for at transskribere"
 }

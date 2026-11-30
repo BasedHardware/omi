@@ -4802,5 +4802,12 @@
     "homeRowCouldNotFinish": "Tidak dapat menyelesaikan “{title}”",
     "homeRowCouldNotFinishUntitled": "Perbualan tidak dapat diselesaikan",
     "homeRecordingCouldNotSend": "Rakaman tidak dapat dihantar",
-    "cancelCheckMyOmi": "Semak Omi Saya"
+    "cancelCheckMyOmi": "Semak Omi Saya",
+    "keepRecordingsOnPhone": "Simpan rakaman dalam telefon ini",
+    "recordingUploadsWhenConnected": "Muat naik apabila bersambung",
+    "recordingOnlyOnThisPhone": "Hanya dalam telefon ini",
+    "recordingUploadFailedKeptOnPhone": "Muat naik gagal · Disimpan dalam telefon ini",
+    "recordingUploadProblems": "Masalah muat naik",
+    "uploadToTranscribe": "Muat naik untuk transkrip",
+    "uploadAllToTranscribe": "Muat naik semua untuk transkrip"
 }

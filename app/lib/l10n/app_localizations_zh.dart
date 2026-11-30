@@ -15721,4 +15721,25 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => '检查我的 Omi';
+
+  @override
+  String get keepRecordingsOnPhone => '在此手机上保留录音';
+
+  @override
+  String get recordingUploadsWhenConnected => '连接后上传';
+
+  @override
+  String get recordingOnlyOnThisPhone => '仅在此手机上';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => '上传失败 · 已保留在此手机上';
+
+  @override
+  String get recordingUploadProblems => '上传问题';
+
+  @override
+  String get uploadToTranscribe => '上传并转写';
+
+  @override
+  String get uploadAllToTranscribe => '全部上传并转写';
 }

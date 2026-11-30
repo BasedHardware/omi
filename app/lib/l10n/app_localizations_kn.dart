@@ -16031,4 +16031,25 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'ನನ್ನ Omi ಪರಿಶೀಲಿಸಿ';
+
+  @override
+  String get keepRecordingsOnPhone => 'ರೆಕಾರ್ಡಿಂಗ್‌ಗಳನ್ನು ಈ ಫೋನ್‌ನಲ್ಲಿ ಇಟ್ಟುಕೊಳ್ಳಿ';
+
+  @override
+  String get recordingUploadsWhenConnected => 'ಸಂಪರ್ಕವಾದಾಗ ಅಪ್‌ಲೋಡ್ ಆಗುತ್ತದೆ';
+
+  @override
+  String get recordingOnlyOnThisPhone => 'ಈ ಫೋನ್‌ನಲ್ಲಿ ಮಾತ್ರ';
+
+  @override
+  String get recordingUploadFailedKeptOnPhone => 'ಅಪ್‌ಲೋಡ್ ವಿಫಲವಾಗಿದೆ · ಈ ಫೋನ್‌ನಲ್ಲಿ ಉಳಿಸಲಾಗಿದೆ';
+
+  @override
+  String get recordingUploadProblems => 'ಅಪ್‌ಲೋಡ್ ಸಮಸ್ಯೆಗಳು';
+
+  @override
+  String get uploadToTranscribe => 'ಟ್ರಾನ್ಸ್‌ಕ್ರೈಬ್ ಮಾಡಲು ಅಪ್‌ಲೋಡ್ ಮಾಡಿ';
+
+  @override
+  String get uploadAllToTranscribe => 'ಎಲ್ಲವನ್ನೂ ಟ್ರಾನ್ಸ್‌ಕ್ರೈಬ್ ಮಾಡಲು ಅಪ್‌ಲೋಡ್ ಮಾಡಿ';
 }

@@ -4837,5 +4837,12 @@
     "homeRowCouldNotFinish": "Impossible de terminer « {title} »",
     "homeRowCouldNotFinishUntitled": "Impossible de terminer une conversation",
     "homeRecordingCouldNotSend": "Impossible d'envoyer un enregistrement",
-    "cancelCheckMyOmi": "Vérifier mon Omi"
+    "cancelCheckMyOmi": "Vérifier mon Omi",
+    "keepRecordingsOnPhone": "Conserver les enregistrements sur ce téléphone",
+    "recordingUploadsWhenConnected": "Sera téléversé à la reconnexion",
+    "recordingOnlyOnThisPhone": "Uniquement sur ce téléphone",
+    "recordingUploadFailedKeptOnPhone": "Échec du téléversement · Conservé sur ce téléphone",
+    "recordingUploadProblems": "Problèmes de téléversement",
+    "uploadToTranscribe": "Téléverser pour transcrire",
+    "uploadAllToTranscribe": "Tout téléverser pour transcrire"
 }
