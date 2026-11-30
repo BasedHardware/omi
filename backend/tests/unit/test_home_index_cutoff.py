@@ -179,9 +179,8 @@ def test_cohorts_and_kill_switch(monkeypatch):
     served = sum(index.enabled(uid) for uid in sample)
     assert 120 < served < 280
     monkeypatch.setenv('OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT', '100')
-    # Served owners are not audited: they have no legacy page to check.
-    assert not any(index.audit_enabled(uid) for uid in sample if index.enabled(uid))
-    assert all(index.audit_enabled(uid) for uid in sample if not index.enabled(uid))
+    # Served owners are audited too: the route audits only pages it actually served from legacy.
+    assert all(index.audit_enabled(uid) for uid in sample)
 
     monkeypatch.setenv('OMI_HOME_VISIBILITY_INDEX_ENABLED', 'off')
     assert not index.enabled('named') and not index.audit_enabled('other')
@@ -213,6 +212,20 @@ def test_a_cutoff_is_never_earlier_than_the_writer_fence(monkeypatch):
     assert index.cutoff('u', client=empty, now=NOW) == fence
 
 
+def test_a_cutoff_stored_before_the_fence_is_raised_to_it(monkeypatch):
+    fence = NOW - timedelta(hours=1)
+    monkeypatch.setenv(index.WRITER_FENCE_ENV, fence.isoformat())
+    client = _Client([{'created_at': NOW - timedelta(minutes=5)}])
+    client.docs[CUTOFF_PATH] = {'cutoff': NOW - timedelta(days=3), 'version': 1}
+    assert index.cutoff('u', client=client, now=NOW) == fence
+    assert client.writes == 0  # the stored document is never rewritten
+
+    index._cutoffs.clear()
+    del client.docs[CUTOFF_PATH]
+    client.race_create = {'cutoff': NOW - timedelta(days=3), 'version': 1}
+    assert index.cutoff('u', client=client, now=NOW) == fence
+
+
 def test_testflight_stage_admits_owners_whose_beta_app_was_seen(monkeypatch):
     from utils.conversations import beta_client_marker
 
@@ -225,8 +238,8 @@ def test_testflight_stage_admits_owners_whose_beta_app_was_seen(monkeypatch):
 
     monkeypatch.setenv(index.STAGE_ENV, 'beta')
     assert index.enabled('tester') and not index.enabled('store')
-    # Store owners are audited; an admitted tester has no legacy page to audit.
-    assert index.audit_enabled('store') and not index.audit_enabled('tester')
+    # A tester on an app that does not negotiate the index still has legacy pages to audit.
+    assert index.audit_enabled('store') and index.audit_enabled('tester')
 
     monkeypatch.setenv(index.ENABLED_ENV, 'off')
     assert not index.enabled('tester')

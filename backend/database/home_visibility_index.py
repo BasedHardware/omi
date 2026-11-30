@@ -157,8 +157,9 @@ def enabled(uid) -> bool:
 
 def audit_enabled(uid) -> bool:
     """Whether a legacy-served page checks its rows' stored bits (no extra row reads)."""
-    if not uid or not index_enabled() or enabled(uid):
+    if not uid or not index_enabled():
         return False
+    # Admitted owners count too: an app that does not negotiate the index still reads legacy pages.
     return _bucket(uid, 'home-index-audit') < _percent(AUDIT_PERCENT_ENV)
 
 
@@ -266,6 +267,8 @@ def cutoff(uid: str, *, client: Any = None, now: Optional[datetime] = None) -> O
         value = _stored(ref.get())
         if value is not None:
             _CUTOFF['stored'].inc()
+            # A cutoff stored before the fence existed is raised to it; cursors bound to the old one restart.
+            value = max(value, fence)
             _cutoffs.put(uid, value)
             return value
         value, outcome = _certify(user_ref, now)
@@ -281,6 +284,7 @@ def cutoff(uid: str, *, client: Any = None, now: Optional[datetime] = None) -> O
             if value is None:
                 _cutoffs.refuse(uid)
                 return None
+            value = max(value, fence)
         _cutoffs.put(uid, value)
         return value
     except Exception as error:  # the legacy read is always correct; never fail Home over the index
