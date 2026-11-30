@@ -20,12 +20,10 @@ from config.refactor_modes import serving_for, shadow_or_serve
 from config.summary_guarantee import first_week_enabled, first_week_open
 import copy
 import hashlib
-import codecs
 import json
 import logging
 import math
 import os
-import re
 import uuid
 import zlib
 from collections.abc import Mapping
@@ -165,9 +163,6 @@ _PUBLIC_TRANSCRIPT_MAX_STORED_BYTES = 256 * 1024
 _PUBLIC_TRANSCRIPT_MAX_DECODED_BYTES = 512 * 1024
 _PUBLIC_TRANSCRIPT_MAX_SEGMENTS = 4096
 _PUBLIC_TRANSCRIPT_MAX_SEGMENT_TEXT_CHARS = 24_000
-# A truncating read decrypts a stored field up to Firestore's per-field value limit (already read), then decodes only
-# the inline limits above of it.
-_TRUNCATED_TRANSCRIPT_MAX_FIELD_BYTES = 1_048_487
 
 
 def get_conversation_ids(uid: str) -> List[str]:
@@ -625,14 +620,8 @@ def _decode_public_transcript_segments_bounded(
     max_segment_text_chars: int = _PUBLIC_TRANSCRIPT_MAX_SEGMENT_TEXT_CHARS,
     decompressor_factory: Callable[[], Any] = zlib.decompressobj,
     retain_anchors: bool = False,
-    truncate: bool = False,
 ) -> List[Dict[str, Any]]:
-    """Decode only the bounded compressed transcript shape used by public chat.
-
-    ``truncate``: a transcript past the stored, decoded or segment limits is not refused; at most ``max_stored_bytes``
-    of its compressed bytes are decompressed, to at most ``max_decoded_bytes``, and its leading complete segments
-    (at most ``max_segments``) are returned. Every returned segment passes the same checks.
-    """
+    """Decode only the bounded compressed transcript shape used by public chat."""
 
     def invalid() -> ValueError:
         return ValueError('invalid bounded public transcript')
@@ -651,20 +640,17 @@ def _decode_public_transcript_segments_bounded(
             # Enhanced storage encrypts the hex-encoded compressed bytes. Check
             # the encoded representation before invoking the decryptor so a
             # malformed Firestore value cannot allocate without a fixed bound.
-            readable = _TRUNCATED_TRANSCRIPT_MAX_FIELD_BYTES if truncate else max_stored_bytes
-            max_encrypted_chars = (((readable * 2) + 28 + 2) // 3) * 4
+            max_encrypted_chars = (((max_stored_bytes * 2) + 28 + 2) // 3) * 4
             if not raw_segments.isascii() or len(raw_segments) > max_encrypted_chars:
                 raise invalid()
             decrypted_hex = encryption.decrypt(raw_segments, uid)
-            if len(decrypted_hex) > readable * 2 or len(decrypted_hex) % 2 != 0:
+            if len(decrypted_hex) > max_stored_bytes * 2 or len(decrypted_hex) % 2 != 0:
                 raise invalid()
-            stored_cut = len(decrypted_hex) > max_stored_bytes * 2
-            compressed_bytes = bytes.fromhex(decrypted_hex[: max_stored_bytes * 2] if truncate else decrypted_hex)
+            compressed_bytes = bytes.fromhex(decrypted_hex)
         elif isinstance(raw_segments, (bytes, bytearray, memoryview)):
-            stored_cut = len(raw_segments) > max_stored_bytes
-            if stored_cut and not truncate:
+            if len(raw_segments) > max_stored_bytes:
                 raise invalid()
-            compressed_bytes = bytes(raw_segments[:max_stored_bytes])
+            compressed_bytes = bytes(raw_segments)
         else:
             raise invalid()
 
@@ -673,30 +659,17 @@ def _decode_public_transcript_segments_bounded(
 
         decompressor = decompressor_factory()
         decoded = decompressor.decompress(compressed_bytes, max_decoded_bytes + 1)
-        decoded_cut = len(decoded) > max_decoded_bytes
-        if decompressor.eof and (decompressor.unused_data or stored_cut):
-            raise invalid()  # data after the stream (also when the stream ends exactly at the stored cut)
-        whole = not (decoded_cut or decompressor.unconsumed_tail or not decompressor.eof)
-        # An excerpt only where the read reached a limit; an incomplete or corrupt stream within both is refused.
-        excerpt = truncate and not whole and (stored_cut or decoded_cut)
-        if not whole and not excerpt:
+        if (
+            len(decoded) > max_decoded_bytes
+            or decompressor.unconsumed_tail
+            or not decompressor.eof
+            or decompressor.unused_data
+        ):
             raise invalid()
 
-        if whole:
-            text = decoded.decode('utf-8')
-            parsed = json.loads(text)
-            if not isinstance(parsed, list) or (len(parsed) > max_segments and not truncate):
-                raise invalid()
-            excerpt = len(parsed) > max_segments
-            if excerpt:
-                parsed = _excerpt_json_decoder().decode(text)  # the segment cap's excerpt, parsed as all are
-            parsed = parsed[:max_segments]
-        else:
-            if decompressor.eof:  # the stream completed past the decoded limit: all of it is read, so parse all of it
-                _excerpt_json_decoder().decode(decoded.decode('utf-8'))
-            parsed = _leading_json_segments(decoded[:max_decoded_bytes], max_segments)
-            if not parsed:
-                raise invalid()
+        parsed = json.loads(decoded.decode('utf-8'))
+        if not isinstance(parsed, list) or len(parsed) > max_segments:
+            raise invalid()
 
         safe_segments: List[Dict[str, Any]] = []
         for segment in parsed:
@@ -726,186 +699,11 @@ def _decode_public_transcript_segments_bounded(
                             raise invalid()
                         safe_segment[field] = value
             safe_segments.append(safe_segment)
-        return TranscriptExcerpt(safe_segments) if excerpt else safe_segments
+        return safe_segments
     except (json.JSONDecodeError, RecursionError, TypeError, UnicodeDecodeError, ValueError, zlib.error) as exc:
         if isinstance(exc, ValueError) and str(exc) == 'invalid bounded public transcript':
             raise
         raise invalid() from exc
-
-
-class TranscriptExcerpt(list):
-    """The leading segments of a transcript a truncating read cut at its limits."""
-
-
-_JSON_NUMBER = re.compile(r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?')
-# A prefix of a JSON number: a fraction needs an integer part, an exponent an integer part and any fraction digits.
-_JSON_NUMBER_PREFIX = re.compile(r'-?(?:(?:0|[1-9][0-9]*)(?:(?:\.[0-9]+)?[eE][+-]?[0-9]*|\.[0-9]*)?)?')
-_JSON_SPACE = ' \t\r\n'
-
-
-def _json_string_end(text: str, index: int) -> int:
-    """End of the JSON string opening at ``index``; -1 if the text ends in its content, -3 if it ends inside an escape,
-    -2 if it is malformed."""
-    index += 1
-    while index < len(text):
-        char = text[index]
-        if char == '"':
-            return index + 1
-        if ord(char) < 0x20:
-            return -2
-        if char == '\\':
-            escape = text[index + 1 : index + 2]
-            if not escape:
-                return -3
-            if escape == 'u':
-                digits = text[index + 2 : index + 6]
-                if any(c not in '0123456789abcdefABCDEF' for c in digits):
-                    return -2
-                if len(digits) < 4:
-                    return -3
-                index += 6
-                continue
-            if escape not in '"\\/bfnrt':
-                return -2
-            index += 2
-            continue
-        index += 1
-    return -1
-
-
-def _json_value_cut(text: str, index: int, pending: bool = False) -> bool:
-    """Whether ``text[index:]`` is one JSON value cut short by the end of the text (not malformed). Iterative.
-    ``pending``: the cut split a UTF-8 character, which is only valid inside string content."""
-    stack: List[str] = []
-    expect = 'value'
-    while index < len(text):
-        char = text[index]
-        if char in _JSON_SPACE:
-            index += 1
-            continue
-        if expect in ('next', 'key_or_close', 'value_or_close') and char in '}]':
-            if char != ('}' if stack[-1] == '{' else ']'):
-                return False
-            stack.pop()
-            if not stack:
-                return False  # a complete value: the decoder rejected it, so it is malformed
-            expect, index = 'next', index + 1
-            continue
-        if expect == 'next':
-            if char != ',':
-                return False
-            expect, index = ('key' if stack[-1] == '{' else 'value'), index + 1
-            continue
-        if expect == 'colon':
-            if char != ':':
-                return False
-            expect, index = 'value', index + 1
-            continue
-        if expect in ('key', 'key_or_close'):
-            if char != '"':
-                return False
-            end = _json_string_end(text, index)
-            if end < 0:
-                return end == -1 or (end == -3 and not pending)
-            expect, index = 'colon', end
-            continue
-        if char in '{[':
-            stack.append(char)
-            expect, index = ('key_or_close' if char == '{' else 'value_or_close'), index + 1
-            continue
-        if char == '"':
-            end = _json_string_end(text, index)
-            if end < 0:
-                return end == -1 or (end == -3 and not pending)
-            index = end
-        elif char == '-' or char in '0123456789':
-            end = _JSON_NUMBER_PREFIX.match(text, index).end()  # type: ignore[union-attr]
-            if end == len(text):
-                return not pending
-            if not _JSON_NUMBER.fullmatch(text, index, end):
-                return False
-            index = end
-        else:
-            literal = next((word for word in ('true', 'false', 'null') if text.startswith(word, index)), None)
-            if literal is None:
-                return not pending and any(word.startswith(text[index:]) for word in ('true', 'false', 'null'))
-            index += len(literal)
-        if not stack:
-            return False
-        expect = 'next'
-    return not pending
-
-
-def _utf8_completes(buffered: bytes) -> bool:
-    """Whether some continuation completes ``buffered`` (a cut-off UTF-8 sequence) to a valid Unicode scalar: never a
-    surrogate (ED A0..BF) or a form past U+10FFFF."""
-    lead = buffered[0]
-    size = 2 if 0xC2 <= lead <= 0xDF else 3 if 0xE0 <= lead <= 0xEF else 4 if 0xF0 <= lead <= 0xF4 else 0
-    missing = size - len(buffered)
-    if missing <= 0:
-        return False
-    seconds = range(0x80, 0xC0) if len(buffered) == 1 else (None,)
-    for second in seconds:
-        tail = (bytes([second]) + b'\x80' * (missing - 1)) if second is not None else b'\x80' * missing
-        try:
-            (buffered + tail).decode('utf-8')
-            return True
-        except UnicodeDecodeError:
-            continue
-    return False
-
-
-def _excerpt_json_decoder() -> json.JSONDecoder:
-    """The one JSON decoder of every excerpt path (stored, decoded and segment caps): NaN and Infinity are not JSON."""
-
-    def constant(name: str) -> Any:
-        raise ValueError(f'{name} is not JSON')
-
-    return json.JSONDecoder(parse_constant=constant)
-
-
-def _leading_json_segments(prefix: bytes, max_segments: int) -> List[Any]:
-    """The complete leading elements (at most ``max_segments``) of a JSON array cut at ``prefix``'s end: strict UTF-8
-    up to the cut, every complete element well formed, and the element at the cut a valid prefix of one."""
-    utf8 = codecs.getincrementaldecoder('utf-8')()
-    text = utf8.decode(prefix, final=False)
-    buffered = utf8.getstate()[0]
-    pending = bool(buffered)  # the cut split a UTF-8 character
-    if pending and not _utf8_completes(buffered):
-        raise ValueError('a UTF-8 prefix no character completes')  # a surrogate (ED A0) or an over-long form
-
-    decoder = _excerpt_json_decoder()
-
-    def skip(index: int) -> int:
-        while index < len(text) and text[index] in _JSON_SPACE:
-            index += 1
-        return index
-
-    index = skip(0)
-    if not text.startswith('[', index):
-        raise ValueError('not a JSON array')
-    index = skip(index + 1)
-    segments: List[Any] = []
-    while True:
-        if index == len(text):
-            if pending:
-                raise ValueError('a split UTF-8 character outside a string')
-            break
-        try:
-            value, end = decoder.raw_decode(text, index)
-        except json.JSONDecodeError:
-            if _json_value_cut(text, index, pending):
-                break  # the element the limit cut
-            raise
-        if len(segments) < max_segments:
-            segments.append(value)
-        index = skip(end)
-        if index == len(text):
-            continue
-        if text[index] != ',':
-            raise ValueError('malformed transcript array')  # an array that ends before a limit is not cut
-        index = skip(index + 1)
-    return segments
 
 
 def raw_conversation_has_content(uid: str, conversation: Dict[str, Any], *, log_decode_failure: bool = True) -> bool:
@@ -2676,27 +2474,22 @@ def get_public_shared_conversation_bounded(
             raw.get('transcript_segments'),
             compressed=raw.get('transcript_segments_compressed') is True,
             retain_anchors=True,
-            truncate=True,  # a card past the inline limits is read to them: its leading segments, never a refusal
         )
     except ValueError:
         return None
     from utils.agent_capabilities.transcripts import project
 
-    excerpt = isinstance(public_conversation['transcript_segments'], TranscriptExcerpt)
     public_conversation.update(
         id=conversation_id, has_transcript_corrections=raw.get('has_transcript_corrections', False)
     )
     try:
-        projected = project(uid, public_conversation, firestore_client=client, excerpt=excerpt)
+        projected = project(uid, public_conversation, firestore_client=client)
         segments = projected['transcript_segments']
-        if any(len(segment['text']) > _PUBLIC_TRANSCRIPT_MAX_SEGMENT_TEXT_CHARS for segment in segments):
+        if (
+            any(len(segment['text']) > _PUBLIC_TRANSCRIPT_MAX_SEGMENT_TEXT_CHARS for segment in segments)
+            or len(json.dumps(segments, ensure_ascii=False).encode()) > _PUBLIC_TRANSCRIPT_MAX_DECODED_BYTES
+        ):
             return None
-        while len(json.dumps(segments, ensure_ascii=False).encode()) > _PUBLIC_TRANSCRIPT_MAX_DECODED_BYTES:
-            # A whole card past the limit after projection is refused, as always. An excerpt (already cut at the
-            # limits) that projection lengthens keeps its leading segments that fit.
-            if not excerpt or len(segments) <= 1:
-                return None
-            del segments[max(1, len(segments) * 9 // 10) :]
         for segment in segments:
             for field in ('id', 'segment_id', 'start', 'end'):
                 segment.pop(field, None)

@@ -37,6 +37,9 @@ __all__ = ['HARD_DOCUMENT_LIMIT', 'HARD_FIELD_LIMIT']
 # An evidence-degraded row is kept whole only within this share of the bounded transcript reader's limits: the share
 # the soft limits leave under the hard ones, as headroom for late speech a locked row appends (as main) in its claims.
 BOUNDED_SHARE = 0.75
+# Persisted on a card kept whole that way. Late speech that would take it past the bounded reader's limits goes to a
+# continuation (v3/locked_append), so no such card outgrows main's bounded transcript reader.
+KEPT_WHOLE_FIELD = 'v3_kept_whole_degraded'
 # Planning passes per reconcile: published-row locks and fallback stretches only grow.
 ATTEMPTS = 5
 
@@ -138,16 +141,18 @@ def prepare(uid, row, prior):
     return result
 
 
-def bounded(uid, encoded):
-    """Whether the bounded transcript reader (shared chat, v3 write equality) accepts the encoded transcript with the
-    soft limits' headroom (``BOUNDED_SHARE``), so late speech a locked row appends as main stays readable as main's."""
+def bounded(uid, encoded, share=BOUNDED_SHARE):
+    """Whether the bounded transcript reader (shared chat, v3 write equality) accepts the encoded transcript within
+    ``share`` of its limits: ``BOUNDED_SHARE`` (the soft limits' headroom) to keep a degraded row whole, 1.0 (the reader
+    itself) for late speech into one (v3/locked_append)."""
     try:
         conversations._decode_public_transcript_segments_bounded(  # pyright: ignore[reportPrivateUsage]
             uid,
             encoded.get('transcript_segments'),
             compressed=encoded.get('transcript_segments_compressed') is True,
-            max_stored_bytes=int(BOUNDED_SHARE * getattr(conversations, '_PUBLIC_TRANSCRIPT_MAX_STORED_BYTES')),
-            max_decoded_bytes=int(BOUNDED_SHARE * getattr(conversations, '_PUBLIC_TRANSCRIPT_MAX_DECODED_BYTES')),
+            max_stored_bytes=int(share * getattr(conversations, '_PUBLIC_TRANSCRIPT_MAX_STORED_BYTES')),
+            max_decoded_bytes=int(share * getattr(conversations, '_PUBLIC_TRANSCRIPT_MAX_DECODED_BYTES')),
+            max_segments=int(share * getattr(conversations, '_PUBLIC_TRANSCRIPT_MAX_SEGMENTS')),
             retain_anchors=True,
         )
     except Exception:
@@ -251,6 +256,7 @@ def check(uid, rows, existing):
             row[CHECKED_ENCODING] = encoded
             row[SUPPRESSED] = seen.suppressed if seen else []
             if degraded:
+                row[KEPT_WHOLE_FIELD] = encoded[KEPT_WHOLE_FIELD] = True
                 keep_revision(uid, row, prior, encoded)
                 logger.info(
                     'event=v3_transcript_size_check outcome=evidence_degraded field_bytes=%d doc_bytes=%d',

@@ -74,7 +74,7 @@ def entries(edit, current, *, authority, change_id):
     return result
 
 
-def project(uid, conversation, *, firestore_client=None, read_budget: ListReadBudget | None = None, excerpt=False):
+def project(uid, conversation, *, firestore_client=None, read_budget: ListReadBudget | None = None):
     if not conversation.get('has_transcript_corrections') or 'transcript_segments' not in conversation:
         return conversation
     try:
@@ -85,7 +85,7 @@ def project(uid, conversation, *, firestore_client=None, read_budget: ListReadBu
             if inline is not None
             else load_entries(uid, key, firestore_client=firestore_client, read_budget=read_budget)
         )
-        conversation['transcript_segments'] = apply_entries(conversation['transcript_segments'], rows, excerpt=excerpt)
+        conversation['transcript_segments'] = apply_entries(conversation['transcript_segments'], rows)
         filter_projected_translations(uid, conversation)
     except ListReadBudgetExhausted:
         # A bounded recall must stop; captured speech is not a successful
@@ -147,9 +147,8 @@ def load_entries(uid, conversation_id, *, firestore_client=None, transaction=Non
     return rows
 
 
-def apply_entries(original_segments, corrections, *, excerpt=False):
-    """Pure projection used at both product reads and transactional admission. ``excerpt``: the segments are the
-    leading part of a transcript, so a correction anchored past them is not applied (not a stale anchor)."""
+def apply_entries(original_segments, corrections):
+    """Pure projection used at both product reads and transactional admission."""
     from utils.agent_capabilities.text_edits import replace_term
 
     segments = deepcopy(original_segments)
@@ -159,8 +158,6 @@ def apply_entries(original_segments, corrections, *, excerpt=False):
         if correction['undone']:
             continue
         index = correction['segment_index']
-        if index >= len(segments) and excerpt:
-            continue
         if index >= len(segments):
             raise review_store.ReviewConflict('Transcript correction anchor unavailable')
         segment = segments[index]

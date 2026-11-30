@@ -2444,54 +2444,91 @@ async def test_late_speech_in_a_locked_cards_claims_stays_within_the_bounded_rea
             assert writes == []
 
 
-@pytest.mark.asyncio
-async def test_a_kept_whole_card_grown_by_late_speech_stays_readable(strict, monkeypatch):
-    """#26786 round 3: a 480-line degraded card admitted whole (main keeps it one row too) locks; 120 late turns inside
-    its claim on recording a grow it, as main appends, past public chat's inline 512 KiB decoded. Write equality
-    compares within what the writer stores (#26787): the card compares equal to itself and unchanged re-arms write
-    nothing."""
+def shared_chat_lines(row):
+    """Lines main's bounded shared-chat lookup resolves for ``row`` shared, or None when it refuses (HTTP 404)."""
     from database import conversations
-    from database.conversations_v3_write_equality import same_conversation
+    from utils.conversations.shared_chat import SharedConversationUnavailable, resolve_shared_public_conversation
+
+    snapshot = SimpleNamespace(exists=True, to_dict=lambda: {**row, 'visibility': 'shared'})
+    doc = SimpleNamespace(get=lambda **kwargs: snapshot)
+    collection = SimpleNamespace(document=lambda key: doc)
+    doc.collection = lambda name: collection
+    client = SimpleNamespace(collection=lambda name: collection)
+    try:
+        resolved = resolve_shared_public_conversation(
+            row['id'],
+            owner_lookup=lambda cid: UID,
+            conversation_lookup=lambda uid, cid: conversations.get_public_shared_conversation_bounded(
+                uid, cid, firestore_client=client
+            ),
+        )
+    except SharedConversationUnavailable:
+        return None
+    return len(resolved.conversation['transcript_segments'])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('sources', 'per_source', 'words', 'late_words', 'late_on'),
+    [
+        (tuple('abcd'), 140, 63, 140, 'a'),  # review round 3: 560 lines, then 120 late turns in a's claim
+        (tuple('abcdefg'), 112, 20, 320, 'a'),  # review round 6: one 784-line card, then 112 late 320-word turns
+    ],
+    ids=['round3', 'round6'],
+)
+async def test_late_speech_never_grows_a_kept_whole_card_past_the_bounded_reader(
+    strict, monkeypatch, sources, per_source, words, late_words, late_on
+):
+    """A card kept whole after losing evidence (``size_check.KEPT_WHOLE_FIELD``) takes late speech that would pass the
+    bounded transcript reader's limits as a continuation (v3/locked_append ``'bounded'``), even inside its claims: every
+    card resolves in shared chat through main's reader, every line is kept once, and unchanged re-arms write nothing."""
+    from database import conversations
+    from utils.conversations.v3.size_check import KEPT_WHOLE_FIELD
 
     size_cap_env(monkeypatch)
     loader = production_loader(strict, monkeypatch)
     writes = count_derived_writes(monkeypatch)
     rng = random.Random(26786)
-    sources = ('a', 'b', 'c', 'd')
-    landed = degraded_sources(strict, sources, 120, 20, 4, rng, status='completed', shadow=True)  # one row on main too
+    landed = degraded_sources(strict, sources, per_source, words, 4, rng, status='completed', shadow=True)
     vocab = ['example', 'planning', 'practical', 'result', 'meeting', 'learning', 'analysis', 'shipping']
+    total = len(sources) * per_source
     for j in range(4):
         writes.clear()
         if j:
             for rid in sources:
                 strict.rows[path(rid)].update(v3_pending=True, v3_pending_since=landed)
         if j == 1:
-            old = strict.rows[path('a')]
+            old = strict.rows[path(late_on)]
             segments = conversations.prepare_conversation_for_read(old, UID)['transcript_segments']
             segments += [
                 {
-                    'id': f'a-late-{i}',
+                    'id': f'{late_on}-late-{i}',
                     'start': i * 4 + 3.1,
                     'end': i * 4 + 3.9,
-                    'text': ' '.join(rng.choices(vocab, k=600)),
+                    'text': ' '.join(rng.choices(vocab, k=late_words)),
                     'speaker': 'SPEAKER_00',
                     'speaker_id': 0,
                     'is_user': True,
                     'person_id': 'synthetic-person',
                 }
-                for i in range(120)
+                for i in range(per_source)
             ]
             segments.sort(key=lambda segment: segment['start'])
             late = landed + timedelta(minutes=11)
-            put_source(strict, 'a', old['started_at'], segments, status='completed', landed=late)
-            strict.rows[path('a')] = REAL_PREPARE(strict.rows[path('a')], UID, 'standard', allow_offload=False)
+            put_source(strict, late_on, old['started_at'], segments, status='completed', landed=late)
+            strict.rows[path(late_on)] = REAL_PREPARE(strict.rows[path(late_on)], UID, 'standard', allow_offload=False)
+            total += per_source
         assert await reconcile_at(strict, monkeypatch, landed + timedelta(minutes=10 + j), loader=loader) == 'committed'
-        (card,) = derived(strict)
-        assert len(decoded(card)) == (480 if j == 0 else 600)
-        assert same_conversation(UID, card, card)
+        cards = derived(strict)
+        lines = [len(decoded(card)) for card in cards]
+        assert sum(lines) == total and len({s['id'] for c in cards for s in decoded(c)}) == total
+        assert [shared_chat_lines(card) for card in cards] == lines, (j, lines)
         if j > 1:
-            assert writes == [] and card['sync_content_revision'] == 2
-    assert len(json.dumps(decoded(card)).encode()) > 512 * 1024  # past public chat's inline limit
+            assert writes == []
+        kept = [card for card in cards if card.get(KEPT_WHOLE_FIELD)]
+        if len(sources) == 7:  # the review's 896-line case: the 784-line card is kept whole, the late turns continue
+            assert len(kept) == 1 and len(decoded(kept[0])) == 784
+            assert lines[0] == 784 and sum(lines[1:]) == (0 if j == 0 else 112), lines  # continuations (main's cuts)
 
 
 @pytest.mark.asyncio
@@ -2554,69 +2591,3 @@ async def test_a_whole_card_never_keeps_fewer_placements_than_main(strict, monke
         )
         == 560
     )
-
-
-def shared_chat_segments(row):
-    """The segments the production shared-chat lookup resolves for ``row`` shared, or None when it refuses."""
-    from database import conversations
-    from utils.conversations.shared_chat import SharedConversationUnavailable, resolve_shared_public_conversation
-
-    snapshot = SimpleNamespace(exists=True, to_dict=lambda: {**row, 'visibility': 'shared'})
-    doc = SimpleNamespace(get=lambda **kwargs: snapshot)
-    collection = SimpleNamespace(document=lambda key: doc)
-    doc.collection = lambda name: collection
-    client = SimpleNamespace(collection=lambda name: collection)
-    try:
-        return resolve_shared_public_conversation(
-            row['id'],
-            owner_lookup=lambda cid: UID,
-            conversation_lookup=lambda uid, cid: conversations.get_public_shared_conversation_bounded(
-                uid, cid, firestore_client=client
-            ),
-        ).conversation['transcript_segments']
-    except SharedConversationUnavailable:
-        return None
-
-
-@pytest.mark.asyncio
-async def test_shared_chat_reads_a_grown_whole_card_to_its_limits(strict, monkeypatch):
-    """#26786 round 6: seven device-sync sources (784 lines) kept as one card; 112 late 320-word turns inside its
-    claim on a grow it, as main appends, to 896 lines past public chat's inline 512 KiB decoded. Shared chat refused
-    it (HTTP 404). Its bounded read now returns the card's leading segments that fit the inline limits."""
-    from database import conversations
-
-    size_cap_env(monkeypatch)
-    loader = production_loader(strict, monkeypatch)
-    rng = random.Random(26786)
-    sources = tuple('abcdefg')
-    landed = degraded_sources(strict, sources, 112, 20, 4, rng, status='completed', shadow=True)
-    vocab = ['example', 'planning', 'practical', 'result', 'meeting', 'learning', 'analysis', 'shipping']
-    assert await reconcile_at(strict, monkeypatch, landed + timedelta(minutes=10), loader=loader) == 'committed'
-    assert [len(decoded(card)) for card in derived(strict)] == [784]
-    old = strict.rows[path('a')]
-    segments = conversations.prepare_conversation_for_read(old, UID)['transcript_segments']
-    segments += [
-        {
-            'id': f'a-late-{i}',
-            'start': i * 4 + 3.1,
-            'end': i * 4 + 3.9,
-            'text': ' '.join(rng.choices(vocab, k=320)),
-            'speaker': 'SPEAKER_00',
-            'speaker_id': 0,
-            'is_user': True,
-            'person_id': 'synthetic-person',
-        }
-        for i in range(112)
-    ]
-    segments.sort(key=lambda segment: segment['start'])
-    put_source(strict, 'a', old['started_at'], segments, status='completed', landed=landed + timedelta(minutes=11))
-    strict.rows[path('a')] = REAL_PREPARE(strict.rows[path('a')], UID, 'standard', allow_offload=False)
-    for rid in sources:
-        strict.rows[path(rid)].update(v3_pending=True, v3_pending_since=landed)
-    assert await reconcile_at(strict, monkeypatch, landed + timedelta(minutes=12), loader=loader) == 'committed'
-    (card,) = derived(strict)
-    lines = decoded(card)
-    assert len(lines) == 896 and len(json.dumps(lines).encode()) > 512 * 1024
-    shared = shared_chat_segments(card)
-    assert shared is not None and 0 < len(shared) < 896
-    assert [segment['text'] for segment in shared] == [line['text'] for line in lines[: len(shared)]]

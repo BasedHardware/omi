@@ -61,10 +61,14 @@ def overflows(uid, row, prior):
     """``'hard'`` if the grown locked ``row`` would pass Firestore's hard limits, ``'evidence'`` if it is within them
     but loses speaker evidence to capacity, as the commit writes it; else None. A codec that keeps failing
     (exception, encryption or authentication) is not an overflow: the row takes main's normal append path, and the
-    writer reports its own degradation."""
+    writer reports its own degradation. ``'bounded'``: a card kept whole after losing evidence
+    (``size_check.KEPT_WHOLE_FIELD``) that would pass the bounded transcript reader's limits; only such cards."""
     encoded, field, document, kept, failed, _ = size_check.prepare(uid, row, prior)
     if encoded is None or failed:
         return None
+    if prior.get(size_check.KEPT_WHOLE_FIELD) and not size_check.bounded(uid, encoded, share=1.0):
+        logger.info('event=v3_locked_late_append outcome=bounded_continuation field_bytes=%d', field)
+        return 'bounded'
     if kept and size_check.storable(field, document):
         return None
     logger.info(

@@ -1366,7 +1366,8 @@ async def test_evidence_loss_past_the_soft_limits_still_falls_back_to_main_cuts(
     whole = await plan_rows(monkeypatch, groups, {'a': first, 'b': second})
     ((field, document),) = committed(whole, {})
     monkeypatch.setattr(size_check, 'FIELD_LIMIT', field - 1)
-    monkeypatch.setattr(size_check, 'DOCUMENT_LIMIT', document - 1)
+    # Under the probed row: the committed one also carries the kept-whole marker the probe does not.
+    monkeypatch.setattr(size_check, 'DOCUMENT_LIMIT', document - 1 - len(size_check.KEPT_WHOLE_FIELD) - 16)
     with caplog.at_level('INFO'):
         rows = await plan_rows(monkeypatch, groups, {'a': first, 'b': second})
     main = await main_rows(monkeypatch, groups, {'a': first, 'b': second})
@@ -1575,3 +1576,24 @@ def test_a_split_line_replanned_under_a_new_id_is_not_appended_again():
         'we should ship the speaker',
         'fix on friday morning',
     ]
+
+
+@pytest.mark.asyncio
+async def test_only_a_kept_whole_card_continues_at_the_bounded_reader_limits(monkeypatch):
+    """A grown locked row past the bounded transcript reader's limits (here ~580 KB decoded) but within the hard
+    limits: an ordinary card appends as main (no overflow); only a card kept whole after losing evidence
+    (``size_check.KEPT_WHOLE_FIELD``) sends its late speech to a continuation."""
+    from utils.conversations.v3 import locked_append, size_check
+
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
+    filler = 'example planning practical meeting learning result ' * 30
+    segments = [
+        {'id': f's{i:03}', 'start': i * 10, 'end': i * 10 + 5, 'text': (f'Turn {i:03} ' + filler)[:950]}
+        for i in range(600)
+    ]
+    source = recording(segments=segments)
+    groups = outline.stretches([source], NOW + timedelta(hours=3))
+    row, *_ = await plan_rows(monkeypatch, groups, {'r': source})
+    assert len(json.dumps(row['transcript_segments']).encode()) > 512 * 1024
+    assert locked_append.overflows('u', row, {}) is None
+    assert locked_append.overflows('u', row, {size_check.KEPT_WHOLE_FIELD: True}) == 'bounded'

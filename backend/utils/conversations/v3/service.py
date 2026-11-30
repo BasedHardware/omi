@@ -904,6 +904,10 @@ async def _plan_projection(
                 excess = late and await run_blocking(db_executor, locked_append.overflows, uid, row, prior)
                 if excess:
                     inside, rest = locked_append.claimed(late, recordings, prior['id'])
+                    if excess == 'bounded':
+                        # A card kept whole after losing evidence never outgrows the bounded transcript reader:
+                        # all its late turns, in its claims too, go to continuations shown as it (it plays that audio).
+                        inside, rest = [], late
                     choosing = excess == 'evidence' and prior['id'] not in plain
                     routed = locked_append.continuations(window, rest, owner=None if choosing else prior)
                     short = []
