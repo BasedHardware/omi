@@ -49,9 +49,11 @@ class V3LivePlaceholderRow extends StatelessWidget {
     final canShowPreview = source != null &&
         source != 'phone' &&
         device?.type == DeviceType.omi &&
-        verified &&
         admitted &&
-        EpisodePresentation.isListening(state) &&
+        // Reliability experiment live_words_cascade: the row keeps its latest words while the pendant's
+        // link is being verified again; the title alone says "Connecting…".
+        ((verified && EpisodePresentation.isListening(state)) ||
+            (LivePreviewController.cascadeEnabled() && state == CaptureDisplayState.connecting)) &&
         capture.segments.isEmpty &&
         capture.photos.isEmpty;
     final title = captureStateLabel(l10n, state);

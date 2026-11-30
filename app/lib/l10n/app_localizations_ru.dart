@@ -15880,7 +15880,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get experimentalDesign => 'Экспериментальный дизайн';
 
   @override
-  String get experimentalDesignDescription => 'Попробуйте новый вид главного экрана и разговоров до выпуска.';
+  String get experimentalDesignDescription => 'Попробуйте новый дизайн до выпуска.';
 
   @override
   String get endConversationShort => 'Завершить';
@@ -15974,4 +15974,28 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Не удалось удалить. Попробуйте снова.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Из записанных разговоров, на проверке';
+
+  @override
+  String get deviceCheckingCopies => 'Проверка';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'записанных разговоров';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration на проверке';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'На проверке';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Копии разговоров, которые у вас уже есть. Они остаются на этом телефоне, пока сервер не подтвердит, что ничего не пропало, а затем удаляются сами.';
+
+  @override
+  String get cancelCheckMyOmi => 'Проверить мой Omi';
 }

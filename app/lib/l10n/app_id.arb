@@ -4798,7 +4798,7 @@
     "onTheWayDayProcessesOn": "Diproses pada {date}",
     "transcriptHoldLineHint": "Tekan dan tahan sebuah baris untuk menamai siapa yang berbicara.",
     "experimentalDesign": "Desain eksperimental",
-    "experimentalDesignDescription": "Coba tampilan baru Beranda dan percakapan sebelum dirilis.",
+    "experimentalDesignDescription": "Coba desain baru sebelum dirilis.",
     "endConversationShort": "Akhiri",
     "storageUploadedTitle": "Sudah diunggah",
     "storageUploadedSubtitle": "Sudah ditranskripsi. Menghapus salinan di ponsel tidak menghilangkan apa pun.",
@@ -4822,5 +4822,12 @@
     "storageClearDone": "Terhapus {duration}",
     "storageClearPartial": "Terhapus {deleted}. {remaining} tidak bisa dihapus.",
     "storageClearOmiUnreachable": "{duration} masih di Omi Anda. Hubungkan dan coba lagi.",
-    "storageClearFailed": "Gagal menghapus. Coba lagi."
+    "storageClearFailed": "Gagal menghapus. Coba lagi.",
+    "syncDetailsBeingChecked": "Dari percakapan yang direkam, sedang diperiksa",
+    "deviceCheckingCopies": "Memeriksa",
+    "deviceCheckingCopiesCaption": "percakapan yang direkam",
+    "deviceCatchUpAlsoChecking": "+ {duration} sedang diperiksa",
+    "onTheWayCheckingTitle": "Sedang diperiksa",
+    "onTheWayCheckingFootnote": "Salinan percakapan yang sudah Anda miliki. Salinan ini tetap ada di ponsel ini sampai server memastikan tidak ada yang kurang, lalu terhapus dengan sendirinya.",
+    "cancelCheckMyOmi": "Periksa Omi Saya"
 }

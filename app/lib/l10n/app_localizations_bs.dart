@@ -15855,7 +15855,7 @@ class AppLocalizationsBs extends AppLocalizations {
   String get experimentalDesign => 'Eksperimentalni dizajn';
 
   @override
-  String get experimentalDesignDescription => 'Isprobajte novi izgled početnog ekrana i razgovora prije objave.';
+  String get experimentalDesignDescription => 'Isprobajte novi dizajn prije objave.';
 
   @override
   String get endConversationShort => 'Završi';
@@ -15947,4 +15947,28 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Brisanje nije uspjelo. Pokušajte ponovo.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Iz snimljenih razgovora, u provjeri';
+
+  @override
+  String get deviceCheckingCopies => 'Provjera';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'snimljeni razgovori';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration u provjeri';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'U provjeri';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Kopije razgovora koje već imate. Ostaju na ovom telefonu dok server ne potvrdi da ništa ne nedostaje, a zatim se same očiste.';
+
+  @override
+  String get cancelCheckMyOmi => 'Provjeri moj Omi';
 }

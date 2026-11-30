@@ -15874,8 +15874,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get experimentalDesign => 'Diseño experimental';
 
   @override
-  String get experimentalDesignDescription =>
-      'Prueba el nuevo aspecto de Inicio y de las conversaciones antes de su lanzamiento.';
+  String get experimentalDesignDescription => 'Prueba el nuevo diseño antes de su lanzamiento.';
 
   @override
   String get endConversationShort => 'Finalizar';
@@ -15969,4 +15968,28 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'No se pudo eliminar. Inténtalo de nuevo.';
+
+  @override
+  String get syncDetailsBeingChecked => 'De conversaciones grabadas, en comprobación';
+
+  @override
+  String get deviceCheckingCopies => 'Comprobando';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'conversaciones grabadas';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration en comprobación';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'En comprobación';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Copias de conversaciones que ya tienes. Permanecen en este teléfono hasta que el servidor confirme que no falta nada, y luego se borran solas.';
+
+  @override
+  String get cancelCheckMyOmi => 'Revisar mi Omi';
 }

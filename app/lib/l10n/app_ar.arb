@@ -4763,7 +4763,7 @@
     "onTheWayDayProcessesOn": "تتم المعالجة في {date}",
     "transcriptHoldLineHint": "اضغط مطولاً على أي سطر لتسمية المتحدث.",
     "experimentalDesign": "التصميم التجريبي",
-    "experimentalDesignDescription": "جرّب المظهر الجديد للصفحة الرئيسية والمحادثات قبل إصداره.",
+    "experimentalDesignDescription": "جرّب التصميم الجديد قبل إصداره.",
     "endConversationShort": "إنهاء",
     "storageUploadedTitle": "تم الرفع بالفعل",
     "storageUploadedSubtitle": "تم تفريغها نصيًا. حذف النسخة من الهاتف لن يفقدك شيئًا.",
@@ -4787,5 +4787,12 @@
     "storageClearDone": "تم حذف {duration}",
     "storageClearPartial": "تم حذف {deleted}. تعذر حذف {remaining}.",
     "storageClearOmiUnreachable": "لا يزال {duration} موجودًا على جهاز Omi الخاص بك. وصّل الجهاز وحاول مرة أخرى.",
-    "storageClearFailed": "تعذر الحذف. حاول مرة أخرى."
+    "storageClearFailed": "تعذر الحذف. حاول مرة أخرى.",
+    "syncDetailsBeingChecked": "من المحادثات المسجلة، قيد التحقق",
+    "deviceCheckingCopies": "جاري التحقق",
+    "deviceCheckingCopiesCaption": "محادثات مسجلة",
+    "deviceCatchUpAlsoChecking": "+ {duration} قيد التحقق",
+    "onTheWayCheckingTitle": "قيد التحقق",
+    "onTheWayCheckingFootnote": "نسخ من محادثات لديك بالفعل. تبقى على هذا الهاتف حتى يؤكد الخادم أن لا شيء مفقود، ثم تُمسح تلقائيًا.",
+    "cancelCheckMyOmi": "تحقّق من Omi"
 }

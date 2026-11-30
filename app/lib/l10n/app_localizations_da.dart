@@ -15818,7 +15818,7 @@ class AppLocalizationsDa extends AppLocalizations {
   String get experimentalDesign => 'Eksperimentelt design';
 
   @override
-  String get experimentalDesignDescription => 'Prøv det nye udseende for Hjem og samtaler, før det udgives.';
+  String get experimentalDesignDescription => 'Prøv det nye design, før det udgives.';
 
   @override
   String get endConversationShort => 'Afslut';
@@ -15912,4 +15912,28 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Kunne ikke slette. Prøv igen.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Fra optagede samtaler, tjekkes';
+
+  @override
+  String get deviceCheckingCopies => 'Tjekker';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'optagede samtaler';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration tjekkes';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Tjekkes';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Kopier af samtaler, du allerede har. De bliver på denne telefon, indtil serveren bekræfter, at intet mangler, og derefter ryddes de af sig selv.';
+
+  @override
+  String get cancelCheckMyOmi => 'Tjek min Omi';
 }

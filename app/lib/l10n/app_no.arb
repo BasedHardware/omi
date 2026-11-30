@@ -4763,7 +4763,7 @@
     "onTheWayDayProcessesOn": "Behandles {date}",
     "transcriptHoldLineHint": "Trykk og hold på en linje for å gi navn til den som snakker.",
     "experimentalDesign": "Eksperimentelt design",
-    "experimentalDesignDescription": "Prøv det nye utseendet for Hjem og samtaler før det lanseres.",
+    "experimentalDesignDescription": "Prøv det nye designet før det lanseres.",
     "endConversationShort": "Avslutt",
     "storageUploadedTitle": "Allerede lastet opp",
     "storageUploadedSubtitle": "Transkribert. Du mister ingenting ved å fjerne kopien på telefonen.",
@@ -4787,5 +4787,12 @@
     "storageClearDone": "Slettet {duration}",
     "storageClearPartial": "Slettet {deleted}. {remaining} kunne ikke slettes.",
     "storageClearOmiUnreachable": "{duration} er fortsatt på Omi-en din. Koble den til og prøv igjen.",
-    "storageClearFailed": "Kunne ikke slette. Prøv igjen."
+    "storageClearFailed": "Kunne ikke slette. Prøv igjen.",
+    "syncDetailsBeingChecked": "Fra opptak av samtaler, sjekkes",
+    "deviceCheckingCopies": "Sjekker",
+    "deviceCheckingCopiesCaption": "opptak av samtaler",
+    "deviceCatchUpAlsoChecking": "+ {duration} sjekkes",
+    "onTheWayCheckingTitle": "Under sjekking",
+    "onTheWayCheckingFootnote": "Kopier av samtaler du allerede har. De blir på denne telefonen til serveren bekrefter at ingenting mangler, og tømmes så automatisk.",
+    "cancelCheckMyOmi": "Sjekk min Omi"
 }

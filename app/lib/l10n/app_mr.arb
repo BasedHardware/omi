@@ -12284,7 +12284,7 @@
     "onTheWayDayProcessesOn": "{date} रोजी प्रक्रिया",
     "transcriptHoldLineHint": "कोण बोलत आहे त्याला नाव देण्यासाठी ओळ दाबून धरा.",
     "experimentalDesign": "प्रायोगिक डिझाइन",
-    "experimentalDesignDescription": "प्रकाशनापूर्वी होम आणि संभाषणांचे नवीन रूप वापरून पहा.",
+    "experimentalDesignDescription": "प्रकाशनापूर्वी नवीन डिझाइन वापरून पहा.",
     "endConversationShort": "समाप्त",
     "storageUploadedTitle": "आधीच अपलोड झाले",
     "storageUploadedSubtitle": "प्रतिलेखन झाले आहे. फोनवरील प्रत काढली तरी काही हरवत नाही.",
@@ -12308,5 +12308,12 @@
     "storageClearDone": "{duration} हटवले",
     "storageClearPartial": "{deleted} हटवले. {remaining} हटवता आले नाही.",
     "storageClearOmiUnreachable": "{duration} अजून तुमच्या Omi वर आहे. ते कनेक्ट करून पुन्हा प्रयत्न करा.",
-    "storageClearFailed": "हटवता आले नाही. पुन्हा प्रयत्न करा."
+    "storageClearFailed": "हटवता आले नाही. पुन्हा प्रयत्न करा.",
+    "syncDetailsBeingChecked": "रेकॉर्ड केलेली संभाषणे, तपासणी सुरू आहे",
+    "deviceCheckingCopies": "तपासणी",
+    "deviceCheckingCopiesCaption": "रेकॉर्ड केलेली संभाषणे",
+    "deviceCatchUpAlsoChecking": "+ {duration} तपासले जात आहे",
+    "onTheWayCheckingTitle": "तपासले जात आहे",
+    "onTheWayCheckingFootnote": "तुमच्याकडे आधीच असलेल्या संभाषणांच्या प्रती. सर्व्हर काहीही कमी नाही याची खात्री देईपर्यंत त्या या फोनवर राहतात आणि नंतर आपोआप साफ होतात.",
+    "cancelCheckMyOmi": "माझा Omi तपासा"
 }

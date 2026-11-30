@@ -15821,7 +15821,7 @@ class AppLocalizationsFa extends AppLocalizations {
   String get experimentalDesign => 'طراحی آزمایشی';
 
   @override
-  String get experimentalDesignDescription => 'ظاهر جدید صفحه اصلی و گفتگوها را پیش از انتشار امتحان کنید.';
+  String get experimentalDesignDescription => 'طراحی جدید را پیش از انتشار امتحان کنید.';
 
   @override
   String get endConversationShort => 'پایان';
@@ -15914,4 +15914,28 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'حذف انجام نشد. دوباره تلاش کنید.';
+
+  @override
+  String get syncDetailsBeingChecked => 'از گفتگوهای ضبط‌شده، در حال بررسی';
+
+  @override
+  String get deviceCheckingCopies => 'در حال بررسی';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'گفتگوهای ضبط‌شده';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration در حال بررسی';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'در حال بررسی';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'نسخه‌هایی از گفتگوهایی که از قبل دارید. این نسخه‌ها روی این گوشی می‌مانند تا سرور تأیید کند هیچ چیزی کم نیست، سپس خودبه‌خود پاک می‌شوند.';
+
+  @override
+  String get cancelCheckMyOmi => 'بررسی Omi من';
 }

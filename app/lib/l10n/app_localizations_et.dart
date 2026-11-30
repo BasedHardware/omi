@@ -15819,7 +15819,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get experimentalDesign => 'Eksperimentaalne kujundus';
 
   @override
-  String get experimentalDesignDescription => 'Proovi avakuva ja vestluste uut välimust enne selle avaldamist.';
+  String get experimentalDesignDescription => 'Proovi uut kujundust enne selle avaldamist.';
 
   @override
   String get endConversationShort => 'Lõpeta';
@@ -15913,4 +15913,28 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Kustutamine ei õnnestunud. Proovige uuesti.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Salvestatud vestlustest, kontrollimisel';
+
+  @override
+  String get deviceCheckingCopies => 'Kontrollimisel';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'salvestatud vestlused';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration kontrollimisel';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Kontrollimisel';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Koopiad vestlustest, mis teil juba on. Need jäävad sellesse telefoni, kuni server kinnitab, et midagi ei puudu, ja seejärel kaovad iseenesest.';
+
+  @override
+  String get cancelCheckMyOmi => 'Kontrolli minu Omit';
 }

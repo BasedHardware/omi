@@ -242,8 +242,10 @@ LiveWordsCoordinator _composeLiveWords(CaptureProvider provider, LivePreviewCont
   final coordinator = LiveWordsCoordinator(capture: provider, preview: livePreview, vendor: vendor)..start();
   // Reliability experiment live_words_cascade: an End cuts the live words and takes them for its request.
   provider.liveWordsOnEnd = coordinator.onEnd;
+  provider.liveWordsOnEndAccepted = coordinator.onEndAccepted;
   provider.lifetime.own(() {
     provider.liveWordsOnEnd = null;
+    provider.liveWordsOnEndAccepted = null;
     provider.removeDeviceAudioListener(onPendant);
     provider.removePhoneMicAudioListener(vendor.onPhonePcm);
     coordinator.dispose();

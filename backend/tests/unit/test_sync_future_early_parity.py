@@ -193,15 +193,15 @@ def test_early_upload_job_and_context_documents_equal_main(
                 'ledgers': {key: row for (table, key), row in store.rows.items() if table == 'content'},
             }
         )
-    # Preserve exact parity for every old field; assert the two approved server
-    # measurement fields explicitly instead of discarding them from actual data.
+    # Preserve exact parity for every old field and assert the additive upload
+    # measurements explicitly.
     expected = deepcopy(records[0])
     for context in expected['contexts']:
-        context.update(upload_arrived_at=NOW, upload_entitlement='unknown')
+        context.update(upload_arrived_at=NOW, upload_entitlement='unknown', upload_app_platform='ios')
     for receipt in expected['intakes'].values():
-        receipt.update(upload_arrived_at=NOW, upload_entitlement='unknown')
+        receipt.update(upload_arrived_at=NOW, upload_entitlement='unknown', upload_app_platform='ios')
     for ledger in expected['ledgers'].values():
-        ledger.update(upload_arrived_at=NOW, upload_entitlement='unknown')
+        ledger.update(upload_arrived_at=NOW, upload_entitlement='unknown', upload_app_platform='ios')
     if expected_hold is not None:
         for row in [*expected['contexts'], *expected['intakes'].values(), *expected['ledgers'].values()]:
             row['upload_hold_state'] = expected_hold
@@ -271,6 +271,17 @@ def test_early_placement_and_coverage_implementations_are_main_bytes():
                     ''.join(lines)
                     .replace('from utils import backfill_hours_cap\n', '')
                     .replace('from utils.enrichment.admission import require_transcript_decoded\n', '')
+                    # The retired Episodes hooks (SCA-5535) ran after placement.
+                    .replace(
+                        'from utils.conversations.episode_attach_key import should_schedule, process_snapshot\n', ''
+                    )
+                    .replace('from utils.sync.repeat_work_metrics import record_feature\n', '')
+                    .replace('from config.episodes import episodes_enabled_for\n', '')
+                    .replace('from config.episode_attach import noop_schedule_enabled\n', '')
+                    .replace(
+                        'from utils.episodes.finalize import schedule_after_finalization, schedule_synced_intake_attach\n',
+                        '',
+                    )
                 )
 
             if path.endswith('/wal_audio_coverage.py'):

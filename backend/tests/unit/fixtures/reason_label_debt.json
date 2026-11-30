@@ -377,14 +377,6 @@
       "why": "pre-existing; unreviewed"
     },
     {
-      "path": "utils/episodes/metrics.py",
-      "function": "record_moment_update",
-      "label": "outcome",
-      "shape": "name",
-      "count": 2,
-      "why": "main episodes/memory-source/held-content observability via sync 15 (2026-10-21); owner lane 14 to bound"
-    },
-    {
       "path": "utils/external_list_reads.py",
       "function": "_Entry.event",
       "label": "outcome",

@@ -15596,7 +15596,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get experimentalDesign => '試験的デザイン';
 
   @override
-  String get experimentalDesignDescription => 'ホームと会話の新しいデザインをリリース前に試せます。';
+  String get experimentalDesignDescription => '新しいデザインをリリース前に試せます。';
 
   @override
   String get endConversationShort => '終了';
@@ -15687,4 +15687,27 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get storageClearFailed => '削除できませんでした。もう一度お試しください。';
+
+  @override
+  String get syncDetailsBeingChecked => '記録済みの会話から、確認中';
+
+  @override
+  String get deviceCheckingCopies => '確認中';
+
+  @override
+  String get deviceCheckingCopiesCaption => '記録済みの会話';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration 確認中';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => '確認中';
+
+  @override
+  String get onTheWayCheckingFootnote => 'すでにお持ちの会話のコピーです。サーバーが欠落がないことを確認するまでこの端末に残り、その後は自動的に消去されます。';
+
+  @override
+  String get cancelCheckMyOmi => 'Omiを確認';
 }

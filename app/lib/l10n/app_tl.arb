@@ -12284,7 +12284,7 @@
     "onTheWayDayProcessesOn": "Maiiproseso sa {date}",
     "transcriptHoldLineHint": "Pindutin nang matagal ang isang linya para pangalanan kung sino ang nagsasalita.",
     "experimentalDesign": "Eksperimental na disenyo",
-    "experimentalDesignDescription": "Subukan ang bagong itsura ng Home at mga pag-uusap bago ito ilabas.",
+    "experimentalDesignDescription": "Subukan ang bagong disenyo bago ito ilabas.",
     "endConversationShort": "Tapusin",
     "storageUploadedTitle": "Na-upload na",
     "storageUploadedSubtitle": "Na-transcribe na. Walang mawawala kapag tinanggal ang kopya sa telepono.",
@@ -12308,5 +12308,12 @@
     "storageClearDone": "Tinanggal ang {duration}",
     "storageClearPartial": "Tinanggal ang {deleted}. Hindi matanggal ang {remaining}.",
     "storageClearOmiUnreachable": "Nasa Omi mo pa rin ang {duration}. Ikonekta ito at subukan ulit.",
-    "storageClearFailed": "Hindi natanggal. Subukan ulit."
+    "storageClearFailed": "Hindi natanggal. Subukan ulit.",
+    "syncDetailsBeingChecked": "Mula sa mga nakarekord na pag-uusap, sinusuri",
+    "deviceCheckingCopies": "Sinusuri",
+    "deviceCheckingCopiesCaption": "mga nakarekord na pag-uusap",
+    "deviceCatchUpAlsoChecking": "+ {duration} ang sinusuri",
+    "onTheWayCheckingTitle": "Sinusuri",
+    "onTheWayCheckingFootnote": "Mga kopya ng mga pag-uusap na mayroon ka na. Mananatili ang mga ito sa teleponong ito hanggang kumpirmahin ng server na walang kulang, pagkatapos ay magbubura mag-isa.",
+    "cancelCheckMyOmi": "Tingnan ang Aking Omi"
 }

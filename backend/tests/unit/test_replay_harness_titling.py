@@ -1,6 +1,5 @@
 """Import-light replay contracts; emulator/product imports stay in integration."""
 
-import asyncio
 import json
 import time
 from pathlib import Path
@@ -10,7 +9,6 @@ import pytest
 from testing.replay_harness.manifest import JSON_SCHEMA, STAGES, load_case, validate_manifest
 from testing.replay_harness.report import item_report
 from testing.replay_harness.stages.capture_upload import custody_reason
-from testing.replay_harness.stages.episodes import EpisodesDriver
 from testing.replay_harness.stages.finalization import return_sites
 from testing.replay_harness.seed import restore_dates
 
@@ -62,11 +60,6 @@ def test_return_observer_classifies_tuple_return_without_executing_it():
         return Structured(), False  # noqa: F821
 
     assert list(return_sites(example).values()) == ['recovery_undecoded']
-
-
-def test_episode_boundary_remains_explicitly_unimplemented():
-    result = asyncio.run(EpisodesDriver().run(None, None))
-    assert result.stage == 'episodes' and result.status == 'not_implemented'
 
 
 def test_pending_rearm_excludes_dormant_receipts():

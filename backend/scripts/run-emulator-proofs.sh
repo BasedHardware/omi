@@ -113,6 +113,9 @@ run_proof "summary task recovery, concurrency and expiry" \
   tests/integration/test_summary_debt_repair_firestore.py \
   tests/integration/test_summary_task_promotion_emulator.py \
   tests/integration/test_candidate_accept_expiry_emulator.py -q
+run_proof "unreadable transcript (terminal park, ciphertext custody, operation budget)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider \
+  tests/integration/test_enrichment_unreadable_transcript_firestore.py
 run_proof "v3 reconcile write elision (unchanged pass, Home receipts, kill switch)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_unchanged_writes_firestore.py
 # The regression guards only. The full cost matrix (the 1,976- and 1,645-row shapes) runs locally with

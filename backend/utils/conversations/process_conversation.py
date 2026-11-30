@@ -9,7 +9,6 @@ vs custom-STT credit gates sit here so one path cannot bill the wrong budget
 """
 
 from utils import funded_processing
-from utils.episodes import member_notes
 from utils.sync import processing_hold
 from utils.conversations.summary_delivery import PROCESS_CONTEXT
 from utils.processing_backlog import defer_estimate
@@ -263,7 +262,11 @@ from utils.llm.external_integrations import get_message_structure
 from utils.llm.clients import generate_embedding
 from utils.notifications import send_notification
 from utils.other.from_segments_timing import mark_from_segments_persisted
-from utils.other.request_deadline import RequestDeadlineExceeded, require_request_budget
+from utils.other.request_deadline import (
+    RequestDeadlineExceeded,
+    future_result_within_request_deadline,
+    require_request_budget,
+)
 from utils.webhooks import conversation_created_webhook
 from utils.notifications import send_action_item_data_message, sync_action_item_reminder
 from utils.task_sync import auto_sync_action_items_batch
@@ -762,8 +765,6 @@ def _get_structured_steps(
         from utils.conversations import llm_input_dedupe
 
         require_request_budget()
-        if not live_recap:
-            member_notes.before_model(uid, main_conv, trigger, finalization_fence=finalization_fence)
         yield
         require_request_budget()
         with track_usage(uid, Features.CONVERSATION_STRUCTURE):
@@ -799,7 +800,6 @@ def _get_structured_steps(
     except (
         ConversationAbsorbed,
         SyncConversationPersistenceFenced,
-        member_notes.LiveMemberNotesDeferred,
         RequestDeadlineExceeded,
         V3Conflict,
         v3_service.models.BackfillNotesDeletionBlocked,
@@ -1100,10 +1100,17 @@ def trigger_conversation_apps(
     succeeded = True
     for future in futures:
         try:
-            future.result()
+            future_result_within_request_deadline(future)
+        except RequestDeadlineExceeded:
+            raise
         except Exception as e:
+            # The app provider uses the remaining request budget as its timeout.
+            # If that timeout was spent, preserve the retryable deadline all the
+            # way to run_external instead of turning it into an explicit-app 500.
+            require_request_budget()
             succeeded = False
             logger.error(f"Error executing app: {e}")
+        require_request_budget()
 
     if app_id:
         # Explicit selection is fail-closed: the client asked for THIS app's summary, so a
@@ -2805,7 +2812,6 @@ def _process_conversation_steps(
     if isinstance(conversation, Conversation) and not conversation.python_finalization_owned:
         raise FinalizationOwnedElsewhere()
     require_request_budget()
-    member_notes.before_notes(uid, conversation, trigger, finalization_fence=finalization_fence)
     generated_conversation_id = str(uuid.uuid4()) if _is_ingress_create(conversation) else None
     bind_generation(uid, generated_conversation_id)
     silent_backfill = trigger is ProcessingTrigger.SILENT_BACKFILL
@@ -3323,6 +3329,10 @@ def _process_conversation_steps(
                 record_usage(uid, insights_gained=insights_gained)
 
             yield
+            # A request-scoped budget (from-segments, reprocess) must stop before the
+            # selected app's own call: starting it with a spent budget would answer a
+            # 502 app failure instead of the retryable budget answer.
+            require_request_budget()
             try:
                 trigger_conversation_apps(
                     uid,

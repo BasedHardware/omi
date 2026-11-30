@@ -4763,7 +4763,7 @@
     "onTheWayDayProcessesOn": "Elaborazione il {date}",
     "transcriptHoldLineHint": "Tieni premuta una riga per dare un nome a chi parla.",
     "experimentalDesign": "Design sperimentale",
-    "experimentalDesignDescription": "Prova il nuovo aspetto di Home e delle conversazioni prima del rilascio.",
+    "experimentalDesignDescription": "Prova il nuovo design prima del rilascio.",
     "endConversationShort": "Termina",
     "storageUploadedTitle": "Già caricato",
     "storageUploadedSubtitle": "Trascritto. Rimuovendo la copia sul telefono non si perde nulla.",
@@ -4787,5 +4787,12 @@
     "storageClearDone": "Eliminati {duration}",
     "storageClearPartial": "Eliminati {deleted}. Impossibile eliminare {remaining}.",
     "storageClearOmiUnreachable": "{duration} è ancora sul tuo Omi. Collegalo e riprova.",
-    "storageClearFailed": "Impossibile eliminare. Riprova."
+    "storageClearFailed": "Impossibile eliminare. Riprova.",
+    "syncDetailsBeingChecked": "Da conversazioni registrate, in verifica",
+    "deviceCheckingCopies": "Verifica",
+    "deviceCheckingCopiesCaption": "conversazioni registrate",
+    "deviceCatchUpAlsoChecking": "+ {duration} in verifica",
+    "onTheWayCheckingTitle": "In verifica",
+    "onTheWayCheckingFootnote": "Copie di conversazioni che hai già. Restano su questo telefono finché il server non conferma che non manca nulla, poi si cancellano da sole.",
+    "cancelCheckMyOmi": "Controlla il mio Omi"
 }

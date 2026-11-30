@@ -15826,7 +15826,7 @@ class AppLocalizationsCs extends AppLocalizations {
   String get experimentalDesign => 'Experimentální design';
 
   @override
-  String get experimentalDesignDescription => 'Vyzkoušejte nový vzhled domovské obrazovky a konverzací před vydáním.';
+  String get experimentalDesignDescription => 'Vyzkoušejte nový design před vydáním.';
 
   @override
   String get endConversationShort => 'Ukončit';
@@ -15919,4 +15919,28 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get storageClearFailed => 'Smazání se nepodařilo. Zkuste to znovu.';
+
+  @override
+  String get syncDetailsBeingChecked => 'Z nahraných konverzací, ověřuje se';
+
+  @override
+  String get deviceCheckingCopies => 'Ověřuje se';
+
+  @override
+  String get deviceCheckingCopiesCaption => 'nahrané konverzace';
+
+  @override
+  String deviceCatchUpAlsoChecking(String duration) {
+    return '+ $duration se ověřuje';
+  }
+
+  @override
+  String get onTheWayCheckingTitle => 'Ověřuje se';
+
+  @override
+  String get onTheWayCheckingFootnote =>
+      'Kopie konverzací, které už máte. Zůstanou v tomto telefonu, dokud server nepotvrdí, že nic nechybí, a pak se samy vymažou.';
+
+  @override
+  String get cancelCheckMyOmi => 'Zkontrolovat můj Omi';
 }

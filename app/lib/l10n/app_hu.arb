@@ -4859,7 +4859,7 @@
     "onTheWayDayProcessesOn": "Feldolgozás: {date}",
     "transcriptHoldLineHint": "Tartsd lenyomva a sort, hogy elnevezd a beszélőt.",
     "experimentalDesign": "Kísérleti dizájn",
-    "experimentalDesignDescription": "Próbáld ki a Kezdőlap és a beszélgetések új megjelenését a kiadás előtt.",
+    "experimentalDesignDescription": "Próbáld ki az új dizájnt a kiadás előtt.",
     "endConversationShort": "Befejezés",
     "storageUploadedTitle": "Már feltöltve",
     "storageUploadedSubtitle": "Átírva. A telefonon lévő másolat törlésével semmi nem vész el.",
@@ -4883,5 +4883,12 @@
     "storageClearDone": "{duration} törölve",
     "storageClearPartial": "{deleted} törölve. {remaining} törlése nem sikerült.",
     "storageClearOmiUnreachable": "{duration} még az Omi eszközödön van. Csatlakoztasd, és próbáld újra.",
-    "storageClearFailed": "A törlés nem sikerült. Próbáld újra."
+    "storageClearFailed": "A törlés nem sikerült. Próbáld újra.",
+    "syncDetailsBeingChecked": "Rögzített beszélgetésekből, ellenőrzés alatt",
+    "deviceCheckingCopies": "Ellenőrzés",
+    "deviceCheckingCopiesCaption": "rögzített beszélgetések",
+    "deviceCatchUpAlsoChecking": "+ {duration} ellenőrzés alatt",
+    "onTheWayCheckingTitle": "Ellenőrzés alatt",
+    "onTheWayCheckingFootnote": "Olyan beszélgetések másolatai, amik már megvannak. Addig maradnak ezen a telefonon, amíg a szerver meg nem erősíti, hogy semmi nem hiányzik, aztán maguktól törlődnek.",
+    "cancelCheckMyOmi": "Omim ellenőrzése"
 }

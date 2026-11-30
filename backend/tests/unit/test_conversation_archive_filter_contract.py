@@ -202,6 +202,8 @@ def conversations_db():
     database_helpers.prepare_for_write = _decorator
     database_helpers.prepare_for_read = _decorator
     database_helpers.with_photos = _decorator
+    dream_dirty = ModuleType("database.dream_dirty")
+    dream_dirty.after_write = _decorator
 
     models = ModuleType("models")
     models.__path__ = []
@@ -226,6 +228,7 @@ def conversations_db():
         "database._client": database_client,
         "database.firestore_read_metrics": firestore_read_metrics,
         "database.helpers": database_helpers,
+        "database.dream_dirty": dream_dirty,
         # Archive reads do not execute sync admission. Keep the real pure
         # overlap policy and discovery seam loaded before closing utils paths.
         "database.sync_live_overlap": sync_live_overlap,

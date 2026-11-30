@@ -14,7 +14,10 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/providers/summary_wait_after_end.dart';
 import 'package:omi/services/capture/optimistic_processing.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/conversations/early_title.dart';
+import 'package:omi/utils/reliability_experiments.dart';
 
 typedef ConversationsLiveFetcher = Future<ApiResult<api.ConversationsLiveRead>> Function();
 
@@ -101,8 +104,13 @@ class ConversationsV3Provider extends ChangeNotifier {
   bool get finishFeedbackEnabled => v3 && !const bool.fromEnvironment('OMI_V3_FINISH_FEEDBACK_OFF');
   ServerConversation? get finishRow => finishFeedbackEnabled && !_finishExpired ? _finishRow : null;
 
+  // Reliability experiment live_words_cascade: capture goes on after an End, so Home's Listening row
+  // stays; an End never hides it.
   bool suppressListeningAfterFinish(String? captureId) =>
-      finishFeedbackEnabled && _suppressListening && _finishCaptureId == captureId;
+      finishFeedbackEnabled &&
+      _suppressListening &&
+      _finishCaptureId == captureId &&
+      !ReliabilityExperiments.enabled('live_words_cascade');
 
   // --- Reliability experiment instant_live_text: the Listening row returns on speech after the End ---
 
@@ -129,6 +137,7 @@ class ConversationsV3Provider extends ChangeNotifier {
     _finishRow = row;
     _suppressListening = true;
     _finishStartedAt = clock.now();
+    _manualEndUnrecordedSince = _finishStartedAt;
     _finishCaptureId = captureId;
     _finishRecordingId = recordingId;
     _finishLiveId = liveConversationId;
@@ -147,6 +156,7 @@ class ConversationsV3Provider extends ChangeNotifier {
     if (!finishFeedbackEnabled || !identical(_finishRow, row)) return false;
     final accepted =
         result == null ? alreadyClosed : !result.discarded && result.status != ConversationStatus.in_progress;
+    _recordManualEnd(accepted);
     if (!accepted) {
       _finishFailures++;
       _clearManualFinish();
@@ -174,6 +184,21 @@ class ConversationsV3Provider extends ChangeNotifier {
     }
     notifyListeners();
     return true;
+  }
+
+  // One `Conversation Manual End` per End the app showed feedback for: whether the server accepted
+  // it and how long the app waited for that answer. No ids and no content.
+  DateTime? _manualEndUnrecordedSince;
+
+  void _recordManualEnd(bool accepted) {
+    final started = _manualEndUnrecordedSince;
+    if (started == null) return;
+    _manualEndUnrecordedSince = null;
+    final waited = clock.now().difference(started).inMilliseconds;
+    const TypedEvents().emit(ConversationManualEnd(
+      result: accepted ? ConversationManualEndResult.accepted : ConversationManualEndResult.notAccepted,
+      responseMs: waited < 0 ? 0 : waited,
+    ));
   }
 
   // Only infer the window from a matching source when Finish did not name it.
@@ -345,6 +370,10 @@ class ConversationsV3Provider extends ChangeNotifier {
 
   ServerConversation? get live =>
       v3 && ((_finishExpired && !_finishAccepted) || _live?.id != _finishLiveId) ? _live : null;
+
+  /// Experimental design: the open conversation, also while its End is in flight ([live] hides it
+  /// from the tap on). The page being ended keeps its live words and its End button by it.
+  ServerConversation? get liveOrEnding => v3 ? _live : null;
 
   @visibleForTesting
   bool get polling => _poll != null;

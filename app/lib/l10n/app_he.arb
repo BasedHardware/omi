@@ -12284,7 +12284,7 @@
     "onTheWayDayProcessesOn": "ייעבדו ב-{date}",
     "transcriptHoldLineHint": "לחצו לחיצה ארוכה על שורה כדי לתת שם למי שמדבר.",
     "experimentalDesign": "עיצוב ניסיוני",
-    "experimentalDesignDescription": "נסו את המראה החדש של מסך הבית והשיחות לפני שהוא משוחרר.",
+    "experimentalDesignDescription": "נסו את העיצוב החדש לפני שהוא משוחרר.",
     "endConversationShort": "סיום",
     "storageUploadedTitle": "כבר הועלה",
     "storageUploadedSubtitle": "מתומלל. הסרת העותק בטלפון לא גורמת לאובדן.",
@@ -12308,5 +12308,12 @@
     "storageClearDone": "נמחקו {duration}",
     "storageClearPartial": "נמחקו {deleted}. לא ניתן היה למחוק {remaining}.",
     "storageClearOmiUnreachable": "{duration} עדיין נמצא ב-Omi שלך. חבר אותו ונסה שוב.",
-    "storageClearFailed": "המחיקה נכשלה. נסה שוב."
+    "storageClearFailed": "המחיקה נכשלה. נסה שוב.",
+    "syncDetailsBeingChecked": "משיחות מוקלטות, בבדיקה",
+    "deviceCheckingCopies": "בבדיקה",
+    "deviceCheckingCopiesCaption": "שיחות מוקלטות",
+    "deviceCatchUpAlsoChecking": "+ {duration} בבדיקה",
+    "onTheWayCheckingTitle": "בבדיקה",
+    "onTheWayCheckingFootnote": "עותקים של שיחות שכבר יש לך. הם נשארים בטלפון הזה עד שהשרת מאשר שלא חסר כלום, ואז נמחקים מעצמם.",
+    "cancelCheckMyOmi": "בדיקת ה-Omi שלי"
 }

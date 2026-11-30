@@ -18,6 +18,7 @@ class DeviceStatsRow extends StatelessWidget {
     required this.onDeviceSeconds,
     this.phoneQueueSeconds = 0,
     this.catchUpSeconds,
+    this.checkingSeconds = 0,
     this.catchUpCaption,
     this.onOpenCatchUp,
     this.showUnknownBattery = false,
@@ -42,6 +43,10 @@ class DeviceStatsRow extends StatelessWidget {
   /// "Catching up" with this duration (a dash when the work has no measured length yet) and
   /// opens On the Way; null when nothing is pending, and the tile is On Device again.
   final int? catchUpSeconds;
+
+  /// Copies of conversations the server already created, being checked. Never part of
+  /// [catchUpSeconds]: a phone holding only copies reads "Checking", not hours catching up.
+  final int checkingSeconds;
 
   /// What the catch-up is waiting on ("when online"); the tile adds the chevron.
   final String? catchUpCaption;
@@ -68,12 +73,23 @@ class DeviceStatsRow extends StatelessWidget {
         label: l10n.deviceHeardToday,
         value: OmiDuration.compact(_minutes(heardTodaySeconds), l10n),
       ),
-      if (catchUpSeconds case final seconds?)
+      if (catchUpSeconds case final seconds? when seconds <= 0 && checkingSeconds > 0)
+        _StatTile(
+          key: const Key('device_stat_checking'),
+          label: l10n.deviceCheckingCopies,
+          value: OmiDuration.compact(_minutes(checkingSeconds), l10n),
+          caption: l10n.deviceCheckingCopiesCaption,
+          onTap: onOpenCatchUp,
+        )
+      else if (catchUpSeconds case final seconds?)
         _StatTile(
           key: const Key('device_stat_catching_up'),
           label: l10n.deviceCatchingUp,
           value: seconds > 0 ? OmiDuration.compact(_minutes(seconds), l10n) : '—',
           caption: catchUpCaption,
+          secondCaption: checkingSeconds > 0
+              ? l10n.deviceCatchUpAlsoChecking(OmiDuration.compact(_minutes(checkingSeconds), l10n))
+              : null,
           onTap: onOpenCatchUp,
         )
       else

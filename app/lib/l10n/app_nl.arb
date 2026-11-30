@@ -4763,7 +4763,7 @@
     "onTheWayDayProcessesOn": "Worden verwerkt op {date}",
     "transcriptHoldLineHint": "Houd een regel ingedrukt om de spreker een naam te geven.",
     "experimentalDesign": "Experimenteel ontwerp",
-    "experimentalDesignDescription": "Probeer het nieuwe uiterlijk van Home en gesprekken voordat het wordt uitgebracht.",
+    "experimentalDesignDescription": "Probeer het nieuwe ontwerp voordat het wordt uitgebracht.",
     "endConversationShort": "Beëindig",
     "storageUploadedTitle": "Al geüpload",
     "storageUploadedSubtitle": "Getranscribeerd. Je verliest niets als je de telefoonkopie verwijdert.",
@@ -4787,5 +4787,12 @@
     "storageClearDone": "{duration} verwijderd",
     "storageClearPartial": "{deleted} verwijderd. {remaining} kon niet worden verwijderd.",
     "storageClearOmiUnreachable": "{duration} staat nog op je Omi. Sluit de Omi aan en probeer het opnieuw.",
-    "storageClearFailed": "Verwijderen is niet gelukt. Probeer het opnieuw."
+    "storageClearFailed": "Verwijderen is niet gelukt. Probeer het opnieuw.",
+    "syncDetailsBeingChecked": "Kopieën van opgenomen gesprekken worden gecontroleerd",
+    "deviceCheckingCopies": "Controleren",
+    "deviceCheckingCopiesCaption": "opgenomen gesprekken",
+    "deviceCatchUpAlsoChecking": "+ {duration} wordt gecontroleerd",
+    "onTheWayCheckingTitle": "Wordt gecontroleerd",
+    "onTheWayCheckingFootnote": "Kopieën van gesprekken die je al hebt. Ze blijven op deze telefoon totdat de server heeft bevestigd dat er niets ontbreekt, en worden daarna vanzelf gewist.",
+    "cancelCheckMyOmi": "Mijn Omi controleren"
 }

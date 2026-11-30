@@ -2921,6 +2921,29 @@
       "correlation": null
     },
     {
+      "id": "conversationAskOpened",
+      "wire_name": "Conversation Ask Opened",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "conversationState": {
+          "type": "enum",
+          "wire_name": "conversation_state",
+          "values": [
+            "live",
+            "finishing",
+            "finished"
+          ]
+        }
+      },
+      "consumers": [
+        "mobile-conversation-ask-state"
+      ],
+      "correlation": null
+    },
+    {
       "id": "speakerTagPromptsViewed",
       "wire_name": "Speaker Tag Prompts Viewed",
       "status": "active",
@@ -4302,6 +4325,35 @@
           "type": "int",
           "wire_name": "step"
         },
+        "reason": {
+          "type": "enum",
+          "wire_name": "reason",
+          "values": [
+            "too_expensive",
+            "not_using_enough",
+            "missing_features",
+            "audio_quality",
+            "battery_drain",
+            "found_alternative",
+            "other",
+            "none",
+            "unknown"
+          ]
+        }
+      },
+      "consumers": [
+        "subscription-funnel"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "subscriptionCancelHelpTapped",
+      "wire_name": "Subscription Cancel Help Tapped",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
         "reason": {
           "type": "enum",
           "wire_name": "reason",
@@ -5861,6 +5913,32 @@
       },
       "consumers": [
         "battery-reading-hidden"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "conversationManualEnd",
+      "wire_name": "Conversation Manual End",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "result": {
+          "type": "enum",
+          "wire_name": "result",
+          "values": [
+            "accepted",
+            "not_accepted"
+          ]
+        },
+        "responseMs": {
+          "type": "int",
+          "wire_name": "response_ms"
+        }
+      },
+      "consumers": [
+        "mobile-conversation-manual-end"
       ],
       "correlation": null
     }

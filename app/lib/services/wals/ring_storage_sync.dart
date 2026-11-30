@@ -9,10 +9,13 @@ import 'package:flutter/foundation.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/logger.dart';
 
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/experiments/wal_source_positions.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
+import 'package:omi/services/devices/connectors/omi_connection.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
@@ -816,8 +819,15 @@ class RingStorageSyncImpl implements RingStorageSync {
 
     // Firmware that frees ring space by itself keeps the single read to the
     // write head it has always had.
+    final observations = connection is OmiDeviceConnection ? connection.fleetRing : null;
     if (ringId == null || (effectiveCaps & RingProtocol.capAppAckReclaim) == 0) {
-      return await _readRingRange(pass, pass.startSeq, null) != null;
+      observations?.pass('started');
+      var complete = false;
+      try {
+        return complete = await _readRingRange(pass, pass.startSeq, null) != null;
+      } finally {
+        observations?.pass(complete ? 'completed' : 'abandoned');
+      }
     }
 
     // Where the phone owns reclaim, the pass is a series of bounded reads. One
@@ -839,6 +849,7 @@ class RingStorageSyncImpl implements RingStorageSync {
     var recordsLeftToLiveProof = 0;
     var reads = 0;
     var complete = false;
+    observations?.pass('started');
     try {
       while (stillEpoch()) {
         final acknowledged = _custody.acknowledgedReadSeqFor(custodyDeviceId, epoch, ringId);
@@ -888,6 +899,7 @@ class RingStorageSyncImpl implements RingStorageSync {
         }
       }
     } finally {
+      observations?.pass(complete ? 'completed' : 'abandoned');
       DebugLogManager.logEvent('pendant_custody', {
         'action': 'sync_pass',
         'ring_id': ringId,
@@ -922,6 +934,7 @@ class RingStorageSyncImpl implements RingStorageSync {
         _device?.id == pass.deviceId &&
         (_localSync?.sessionGeneration ?? -1) == pass.admittedGeneration;
     if (!stillEpoch()) return null;
+    final observations = connection is OmiDeviceConnection ? connection.fleetRing : null;
     final ringInfo = pass.ringInfo;
     final rtcValid = pass.rtcValid;
     final custodyDeviceId = pass.deviceId;
@@ -1047,14 +1060,18 @@ class RingStorageSyncImpl implements RingStorageSync {
       while (recordFrameCounts.isNotEmpty) {
         var framesToTake = 0;
         var recordsToTake = 0;
+        // Even the largest decimal counts must fit one file's 4 KiB evidence header.
+        final boundGeometry = ringDrainRecoveryEnabled && ringId != null && WalSourcePositions.enabled;
         for (var i = 0; i < recordFrameCounts.length; i++) {
-          if (framesToTake >= chunkFrames && recordsToTake > 0) break;
+          if (framesToTake >= chunkFrames && recordsToTake > 0 || boundGeometry && recordsToTake >= 512) break;
           if (recordsToTake > 0 && recordBreaks[i]) break;
           framesToTake += recordFrameCounts[i];
           recordsToTake++;
         }
         final endsAtBreak = recordsToTake < recordBreaks.length && recordBreaks[recordsToTake];
-        if (!finalFlush && framesToTake < chunkFrames && !endsAtBreak) break;
+        if (!finalFlush && framesToTake < chunkFrames && !endsAtBreak && !(boundGeometry && recordsToTake == 512)) {
+          break;
+        }
         if (finalFlush && recordsToTake == 0 && bytesData.isEmpty) break;
 
         final chunkSeqs = recordSeqs.sublist(0, recordsToTake);
@@ -1088,6 +1105,8 @@ class RingStorageSyncImpl implements RingStorageSync {
             if (indexedRing != null && chunkSeqs.last - chunkSeqs.first + 1 != chunkSeqs.length) {
               throw StateError('Ring chunk crosses an unproven sequence gap');
             }
+            final counts =
+                indexedRing != null && WalSourcePositions.enabled ? recordFrameCounts.sublist(0, recordsToTake) : null;
             final localWal = chunk.isEmpty
                 ? await localSync.persistEmptyRingRecords(
                     source: wal,
@@ -1104,6 +1123,12 @@ class RingStorageSyncImpl implements RingStorageSync {
                     downloadRingId: indexedRing,
                     downloadSeqStart: indexedRing != null ? chunkSeqs.first : null,
                     downloadSeqEnd: indexedRing != null ? chunkSeqs.last + 1 : null,
+                    recordFrameCounts: counts,
+                    recordingSessionId: counts == null
+                        ? null
+                        : _custody
+                            .sourceMarks(custodyDeviceId, epoch, indexedRing)
+                            ?.recordingForDrain(chunkSeqs.first, counts, SharedPreferencesUtil().uid),
                     phoneOnly: DrainedAudioCustody.phoneOnlyAtPersist(),
                     nextCollisionSequence: () => _storageFileSeq++);
             if (ringDrainRecoveryEnabled && ringId != null) {
@@ -1417,8 +1442,10 @@ class RingStorageSyncImpl implements RingStorageSync {
         // and empty DATA cannot extend the transfer's lifetime.
         if ((opcode == RingProtocol.notifyData && snapshot.length > 1) ||
             (!firstDataReceived && begin?.transferStartSeq == readStart)) {
+          observations?.readerChanged(true);
           receivedTransferData();
         } else if (opcode == RingProtocol.notifyDone && RingProtocol.parseDoneNotification(snapshot) != null) {
+          observations?.readerChanged(false);
           // Radio delivery has ended; validating DONE may still be queued
           // behind custody I/O. Ownership remains held while that work settles.
           idleTimer?.cancel();
@@ -1500,6 +1527,7 @@ class RingStorageSyncImpl implements RingStorageSync {
         'phase': _syncPhase,
       });
     } finally {
+      observations?.readerChanged(false);
       acceptingNotifications = false;
       firstDataTimer.cancel();
       idleTimer?.cancel();

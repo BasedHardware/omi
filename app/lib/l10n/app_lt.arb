@@ -4763,7 +4763,7 @@
     "onTheWayDayProcessesOn": "Apdorojama {date}",
     "transcriptHoldLineHint": "Paspauskite ir palaikykite eilutę, kad pavadintumėte kalbantįjį.",
     "experimentalDesign": "Eksperimentinis dizainas",
-    "experimentalDesignDescription": "Išbandykite naują pagrindinio ekrano ir pokalbių išvaizdą prieš ją išleidžiant.",
+    "experimentalDesignDescription": "Išbandykite naują dizainą prieš jį išleidžiant.",
     "endConversationShort": "Baigti",
     "storageUploadedTitle": "Jau įkelta",
     "storageUploadedSubtitle": "Transkribuota. Pašalinus telefono kopiją, nieko neprarasite.",
@@ -4787,5 +4787,12 @@
     "storageClearDone": "Ištrinta {duration}",
     "storageClearPartial": "Ištrinta {deleted}. {remaining} ištrinti nepavyko.",
     "storageClearOmiUnreachable": "{duration} vis dar yra jūsų Omi įrenginyje. Prijunkite jį ir bandykite dar kartą.",
-    "storageClearFailed": "Nepavyko ištrinti. Bandykite dar kartą."
+    "storageClearFailed": "Nepavyko ištrinti. Bandykite dar kartą.",
+    "syncDetailsBeingChecked": "Iš įrašytų pokalbių, tikrinama",
+    "deviceCheckingCopies": "Tikrinama",
+    "deviceCheckingCopiesCaption": "įrašyti pokalbiai",
+    "deviceCatchUpAlsoChecking": "+ {duration} tikrinama",
+    "onTheWayCheckingTitle": "Tikrinama",
+    "onTheWayCheckingFootnote": "Jau turimų pokalbių kopijos. Jos lieka šiame telefone, kol serveris patvirtins, kad nieko netrūksta, o tada pačios išsivalo.",
+    "cancelCheckMyOmi": "Patikrinti mano Omi"
 }

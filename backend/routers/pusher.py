@@ -88,7 +88,6 @@ from utils.executors import (
     start_background_task,
     ExecutorFutureTracker,
 )
-from utils.episodes.live import on_session_end as flush_episode_moment
 from utils.async_tasks import (
     supervise_tasks,
     drain_tasks,
@@ -1374,9 +1373,6 @@ async def _run_websocket_util_trigger(
                 finally:
                     optional_audio_budget.release(len(item['data']))
 
-    # The conversation this session last streamed, for the episode moment flush at teardown.
-    episode_session: Dict[str, Optional[str]] = {'conversation_id': None}
-
     async def enqueue_audio_bytes(item: AudioBytesQueueItem) -> None:
         # Optional app/webhook audio is best-effort. A slow or dead consumer must
         # never stall the receive loop or close the capture socket: evict the
@@ -1765,7 +1761,6 @@ async def _run_websocket_util_trigger(
                     if current_conversation_id and private_cloud_sync_enabled and len(record_close_requests) < 128:
                         record_close_requests.add(current_conversation_id)
                 current_conversation_id = new_conversation_id
-                episode_session['conversation_id'] = new_conversation_id
                 # A conversation boundary ends the current v2 run: the
                 # next audio starts a fresh continuity window. Every
                 # clean-span exemption was proven under the old window;
@@ -2249,9 +2244,6 @@ async def _run_websocket_util_trigger(
         if application_failed and observation.reason == 'peer':
             observation.reason = 'application_error'
         PUSHER_ACTIVE_WS_CONNECTIONS.dec()
-        # Live episode moments buffer in this process; a pod move or reconnect must not strand them.
-        await flush_episode_moment(uid, episode_session['conversation_id'])
-
         journey_attempt.finish(pusher_session_outcome(websocket_close_code, application_failed=application_failed))
 
         if websocket.client_state == WebSocketState.CONNECTED:

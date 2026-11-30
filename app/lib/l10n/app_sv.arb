@@ -4763,7 +4763,7 @@
     "onTheWayDayProcessesOn": "Bearbetas {date}",
     "transcriptHoldLineHint": "Tryck och håll på en rad för att namnge den som talar.",
     "experimentalDesign": "Experimentell design",
-    "experimentalDesignDescription": "Testa det nya utseendet för Hem och konversationer innan det släpps.",
+    "experimentalDesignDescription": "Testa den nya designen innan den släpps.",
     "endConversationShort": "Avsluta",
     "storageUploadedTitle": "Redan uppladdat",
     "storageUploadedSubtitle": "Transkriberat. Ingenting försvinner om du tar bort kopian på telefonen.",
@@ -4787,5 +4787,12 @@
     "storageClearDone": "Raderade {duration}",
     "storageClearPartial": "Raderade {deleted}. {remaining} kunde inte raderas.",
     "storageClearOmiUnreachable": "{duration} finns kvar på din Omi. Anslut den och försök igen.",
-    "storageClearFailed": "Kunde inte radera. Försök igen."
+    "storageClearFailed": "Kunde inte radera. Försök igen.",
+    "syncDetailsBeingChecked": "Från inspelade konversationer, kontrolleras",
+    "deviceCheckingCopies": "Kontrollerar",
+    "deviceCheckingCopiesCaption": "inspelade konversationer",
+    "deviceCatchUpAlsoChecking": "+ {duration} kontrolleras",
+    "onTheWayCheckingTitle": "Kontrolleras",
+    "onTheWayCheckingFootnote": "Kopior av konversationer du redan har. De ligger kvar på den här telefonen tills servern bekräftar att inget saknas och rensas sedan automatiskt.",
+    "cancelCheckMyOmi": "Kolla min Omi"
 }
