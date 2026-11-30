@@ -573,9 +573,9 @@ private final class OmiAccessorySessionCore {
         var nearest: Set<String> = []
         if labelNearest {
             for (_, group) in Dictionary(grouping: named, by: name) where group.count > 1 {
-                let ranked = group.filter { $0.accessory.bluetoothRSSI != nil }
-                if let best = ranked.max(by: { $0.accessory.bluetoothRSSI! < $1.accessory.bluetoothRSSI! }) {
-                    nearest.insert(Self.discoveryKey(best.accessory))
+                let ranked = group.compactMap { item in item.accessory.bluetoothRSSI.map { (item: item, rssi: $0) } }
+                if let best = ranked.max(by: { $0.rssi < $1.rssi }) {
+                    nearest.insert(Self.discoveryKey(best.item.accessory))
                 }
             }
         }
