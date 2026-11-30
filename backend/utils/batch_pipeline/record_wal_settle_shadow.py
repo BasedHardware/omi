@@ -7,9 +7,10 @@ on uploads the strict path refused for a closed record whose units have all
 committed, and counts outcomes. It writes nothing and changes no answer.
 
 Bounds: percent 0 returns before any fetch or decode; one shadow per process at
-a time (a busy slot skips); record reads share one budget of ``MAX_BYTES`` /
-``MAX_OBJECTS`` / ``DEADLINE_SECONDS`` per upload, and running out counts as
-``check_failed``.
+a time (a busy slot skips and counts ``..._skipped_total``); decode, features
+and record reads share one budget (``record_wal_settle.READ_MAX_BYTES`` /
+``READ_MAX_OBJECTS``, ``DEADLINE_SECONDS`` of wall clock) per upload, and running
+out counts as ``check_failed``.
 """
 
 from __future__ import annotations
@@ -22,14 +23,12 @@ import time
 from config.record_wal_settle_shadow import settle_shadow_percent
 from utils.batch_pipeline import record_wal_metrics as metrics
 from utils.batch_pipeline import record_wal_settle
-from utils.batch_pipeline.artifact_reads import ArtifactReadBudget
 from utils.executors import run_blocking, sync_executor
 
 logger = logging.getLogger(__name__)
 
-MAX_BYTES = 256 * 1024 * 1024
-MAX_OBJECTS = 8
-DEADLINE_SECONDS = 30.0
+# The shadow holds a refused upload's 503 while it runs: keep its wall clock short.
+DEADLINE_SECONDS = 10.0
 _slot = threading.BoundedSemaphore(1)
 
 
@@ -56,10 +55,10 @@ async def observe(*, uid: str, row: dict, paths, jobs: list[dict], store) -> str
     if not selected(uid) or not eligible(row, jobs):
         return None
     if not _slot.acquire(blocking=False):
-        metrics.settle_shadow.labels('skipped_busy', 'skipped_busy').inc()
+        metrics.settle_shadow_skipped.inc()
         return None
     started = time.monotonic()
-    budget = ArtifactReadBudget(started + DEADLINE_SECONDS, MAX_BYTES, MAX_OBJECTS)
+    budget = record_wal_settle.read_budget(DEADLINE_SECONDS)
     try:
         verdict = await run_blocking(sync_executor, _check, paths, jobs, store, budget)
         v1, v2 = verdict.level_outcome, verdict.outcome

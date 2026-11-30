@@ -10317,10 +10317,11 @@ offset within 0.3 s; at that offset:
   record's 10-band log-mel pattern, each band's block mean removed, to
   correlate at 0.5 or more. Unrelated audio, another voice, babble or steady
   noise does not.
-- A unit under 250 ms with speech holds (`speech_too_short_to_prove`).
+- A unit under 250 ms with speech, or whose speech is too sparse for any shape
+  block, holds (`speech_too_short_to_prove`).
 
-Record reads share one budget per upload (256 MiB, 8 objects, 30 s); running
-out is `check_failed`. Calibration on public LibriSpeech pairs through real Opus
+Decode, features and record reads share one budget per upload (256 MiB, 8
+objects, 30 s of wall clock); running out is `check_failed`. Calibration on public LibriSpeech pairs through real Opus
 (`backend/testing/record_wal_settle_calibration.py`): no false rejects on 176
 true pairs, no false accepts on 279 unrelated pairs, 1 of 44 replaced
 one-second stretches accepted; a 60-150 ms tail replaced at the very end of an
@@ -10371,8 +10372,8 @@ backend-sync only, anything else 0) runs the v2 proof read-only on uploads the
 strict path refused for a closed, committed record, and counts
 `omi_record_wal_settle_shadow_total{v1,v2}` (v1 is the level rule alone) with
 fetch bytes and seconds. It writes nothing and changes no answer; percent 0
-performs no fetch or decode; one shadow runs per process at a time and shares
-the budget above.
+performs no fetch or decode; one shadow runs per process at a time (others
+count `omi_record_wal_settle_shadow_skipped_total`) with a 10 s wall clock.
 
 `omi_record_wal_handoff_settlements_total{outcome}` counts settlement outcomes
 (plus `memo_uncovered`, `deferred_open_record`, `record_jobs_pending`, `position_proof_required` and `write_failed`), and

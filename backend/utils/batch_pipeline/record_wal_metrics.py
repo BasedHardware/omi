@@ -42,6 +42,9 @@ settle_shadow = Counter(
     'Read-only settle-proof shadow on strict-path uploads: v1 (level) and v2 (level + shape) outcomes',
     ['v1', 'v2'],
 )
+settle_shadow_skipped = Counter(
+    'omi_record_wal_settle_shadow_skipped_total', 'Settle-proof shadow skipped: another shadow was running'
+)
 settle_shadow_fetch_bytes = Counter(
     'omi_record_wal_settle_shadow_fetch_bytes_total', 'Record-unit bytes fetched by the settle-proof shadow'
 )

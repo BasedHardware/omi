@@ -21,7 +21,8 @@ same moment?* Each decoded unit gets **one** clock offset within
   block removed (gain, tilt and EQ cancel), Pearson-correlated at or above
   ``SHAPE_MIN``. Unrelated audio at the same moment, another voice, babble or
   steady noise, does not correlate.
-* A unit shorter than 250 ms with speech is too short to prove and holds.
+* A unit shorter than 250 ms with speech, or whose speech is too sparse for any
+  shape block, is too short to prove and holds.
 
 Calibration (``backend/testing/record_wal_settle_calibration.py``, public
 LibriSpeech pairs through real Opus at 12/24 kbps with gain and offset jitter):
@@ -29,7 +30,7 @@ no false rejects on 176 true pairs; no false accepts on 279 unrelated-speaker,
 babble, steady-noise and tail-only pairs; 1 of 44 one-second replaced stretches
 accepted. Known limit: a 60-150 ms tail replaced at the very end of a unit whose
 preceding audio matches is diluted in the last block and passes. The level rule
-alone (v1) accepted 118 of the 279.
+alone (v1) accepted 119 of the 279.
 
 Custody does not depend on this check: settlement only runs after phase 1 has
 committed every exact original, and the originals stay retained. An ambiguous
@@ -40,6 +41,7 @@ from __future__ import annotations
 
 import io
 import logging
+import time
 import wave
 from dataclasses import dataclass, fields
 
@@ -66,6 +68,10 @@ MIN_SPEECH_HOPS = 3  # a shape block needs at least this much speech to be judge
 SEARCH_SECONDS = 0.3
 SILENCE_DBFS = -120.0
 CHUNK_HOPS = 6000  # record features are computed 60 s at a time
+# One read budget per upload for settlement (the shadow uses a shorter deadline).
+READ_MAX_BYTES = 256 * 1024 * 1024
+READ_MAX_OBJECTS = 8
+READ_DEADLINE_SECONDS = 30.0
 
 # Closed vocabulary for logs and metrics.
 COVERED = 'covered'
@@ -145,6 +151,18 @@ def band_features(samples: np.ndarray) -> np.ndarray:
     return out
 
 
+def _check_deadline(read_budget) -> None:
+    """The budget's wall clock bounds decode and feature work too, not only reads."""
+    if read_budget is not None:
+        read_budget.timeout(1)  # raises ArtifactReadLimit once the deadline has passed
+
+
+def read_budget(deadline_seconds: float = READ_DEADLINE_SECONDS):
+    from utils.batch_pipeline.artifact_reads import ArtifactReadBudget
+
+    return ArtifactReadBudget(time.monotonic() + deadline_seconds, READ_MAX_BYTES, READ_MAX_OBJECTS)
+
+
 class _RecordEnvelope:
     """Record unit features on one clock, fetched lazily (level and bands per 10 ms hop)."""
 
@@ -168,6 +186,7 @@ class _RecordEnvelope:
     def _unit(self, item) -> tuple[np.ndarray, np.ndarray]:
         key = item.segment_id
         if key not in self._features:
+            _check_deadline(self._budget)
             if self._budget is None:
                 body = self._artifacts.fetch_audio(item)
             else:
@@ -236,15 +255,15 @@ def _unit_verdict(pcm: np.ndarray, record_levels: np.ndarray, record_bands: np.n
         missing = (np.isnan(record) & loud).any(axis=1)
         with np.errstate(invalid='ignore'):
             heard_hops = loud & ((record >= SPEECH_FLOOR_DBFS) | (record >= upload - MARGIN_DB))
-        heard = ~missing & (heard_hops.sum(axis=1) >= needed)
+        heard = heard_hops.sum(axis=1) >= needed
         count = int(heard.sum())
         if count < len(speech):
             if count > best:
                 best, level_reason = count, (OUTSIDE if missing[~heard].any() else QUIET)
             continue
-        if len(hop_levels) < MIN_UNIT_HOPS:
-            # Too few 10 ms rows for a shape correlation to tell a copy from other
-            # audio (calibration): hold rather than guess.
+        if len(hop_levels) < MIN_UNIT_HOPS or not blocks:
+            # Too few 10 ms rows (a short unit, or speech too sparse for any block)
+            # for a shape correlation to tell a copy from other audio: hold.
             return TOO_SHORT, COVERED
         if all(
             _block_matches(upload_bands[low:high], record_bands[pad + lag + low : pad + lag + high])
@@ -273,6 +292,7 @@ def envelope_coverage(units, jobs: list[dict], artifacts, read_budget=None) -> V
     speech_seconds = 0.0
     level_outcome = COVERED
     for unit in units:
+        _check_deadline(read_budget)
         pcm = _pcm(unit.wav).astype(np.float32)
         speech_windows = int(np.sum(envelope_db(pcm, WINDOW_SAMPLES) >= SPEECH_FLOOR_DBFS))
         if not speech_windows:

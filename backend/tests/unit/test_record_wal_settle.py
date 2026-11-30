@@ -208,7 +208,7 @@ def test_record_reads_share_one_budget_and_running_out_fails_the_check():
     from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
 
     speech = voice(2.0, seed=1)
-    budget = object()
+    budget = settle.read_budget()
     artifacts = Artifacts({'r1': wav(speech)})
     settle.envelope_coverage([unit(speech, 1000.0)], [job('r1', 1000.0, 2.0)], artifacts, budget)
     assert artifacts.budgets == [budget]
@@ -521,7 +521,7 @@ async def test_shadow_counts_v1_and_v2_with_one_bounded_budget(shadow, monkeypat
     assert outcome == settle.DIFFERS
     assert _shadow_count(settle.COVERED, settle.DIFFERS) == before + 1
     (budget,) = shadow.calls
-    assert (budget.max_bytes, budget.max_objects) == (shadow.MAX_BYTES, shadow.MAX_OBJECTS)
+    assert (budget.max_bytes, budget.max_objects) == (settle.READ_MAX_BYTES, settle.READ_MAX_OBJECTS)
 
 
 async def test_shadow_skips_unready_records_a_busy_slot_and_counts_failures(shadow, monkeypatch):
@@ -531,13 +531,15 @@ async def test_shadow_skips_unready_records_a_busy_slot_and_counts_failures(shad
     assert await shadow.observe(uid=UID, row=open_row, paths=[], jobs=_shadow_jobs(), store=None) is None
     assert await shadow.observe(uid=UID, row=_shadow_row(), paths=[], jobs=pending, store=None) is None
     assert shadow.calls == []
-    busy = _shadow_count('skipped_busy', 'skipped_busy')
+    from utils.batch_pipeline import record_wal_metrics
+
+    busy = record_wal_metrics.settle_shadow_skipped._value.get()
     assert shadow._slot.acquire(blocking=False)
     try:
         assert await shadow.observe(uid=UID, row=_shadow_row(), paths=[], jobs=_shadow_jobs(), store=None) is None
     finally:
         shadow._slot.release()
-    assert _shadow_count('skipped_busy', 'skipped_busy') == busy + 1
+    assert record_wal_metrics.settle_shadow_skipped._value.get() == busy + 1
 
     def exhausted(*args):
         from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
@@ -570,3 +572,33 @@ async def test_shadow_runs_only_on_the_strict_503_path(covered, monkeypatch):
     response = await covered.upload(fresh)
     assert response.status_code == 503
     observe.assert_awaited_once()
+
+
+def test_speech_too_sparse_for_any_shape_block_is_held():
+    # Review F2/F5: one loud hop per 500 ms passes the level rule against any
+    # loud record audio, and gives the shape rule nothing to correlate.
+    phone = silence(1.0)
+    for start in range(0, len(phone), 8000):
+        phone[start : start + 160] = 20000.0
+    noise = 20000.0 * np.random.default_rng(3).standard_normal(len(phone)) / 3
+    verdict = check(phone, noise)
+    assert verdict.outcome == settle.TOO_SHORT and verdict.level_outcome == settle.COVERED
+
+
+def test_one_record_gap_hop_does_not_fail_a_window_that_meets_the_heard_share():
+    # Review F4: the documented rule is a share of loud hops, not every hop.
+    speech = tone(2.0)
+    record = speech.copy()
+    gap_at = 1000.0 + 0.95
+    first = Artifacts({'r1': wav(record[: int(0.95 * RATE)]), 'r2': wav(record[int(0.96 * RATE) :])})
+    jobs = [job('r1', 1000.0, 0.95), job('r2', gap_at + 0.01, 1.04)]
+    verdict = settle.envelope_coverage([unit(speech, 1000.0)], jobs, first)
+    assert verdict.level_outcome == settle.COVERED
+
+
+def test_the_read_budget_deadline_bounds_decode_and_feature_work():
+    from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
+
+    expired = ArtifactReadBudget(0.0, settle.READ_MAX_BYTES, settle.READ_MAX_OBJECTS)
+    with pytest.raises(ArtifactReadLimit):
+        settle.envelope_coverage([unit(voice(1.0, seed=1), 1000.0)], [job('r1', 1000.0, 1.0)], Artifacts({}), expired)

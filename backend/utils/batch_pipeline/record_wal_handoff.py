@@ -160,15 +160,10 @@ def _envelope_outcome(paths, jobs, store):
     from utils.batch_pipeline.artifact_policy import artifacts_for
     from utils.batch_pipeline.capture_decode import decode_units
 
-    verdict = record_wal_settle.envelope_coverage(decode_units(paths), jobs, artifacts_for(store), _read_budget())
+    verdict = record_wal_settle.envelope_coverage(
+        decode_units(paths), jobs, artifacts_for(store), record_wal_settle.read_budget()
+    )
     return verdict.outcome, verdict.speech_seconds
-
-
-def _read_budget():
-    from utils.batch_pipeline.artifact_reads import ArtifactReadBudget
-    from utils.batch_pipeline.record_wal_settle_shadow import DEADLINE_SECONDS, MAX_BYTES, MAX_OBJECTS
-
-    return ArtifactReadBudget(time.monotonic() + DEADLINE_SECONDS, MAX_BYTES, MAX_OBJECTS)
 
 
 async def coverage(paths, jobs, store) -> tuple[str, float]:
