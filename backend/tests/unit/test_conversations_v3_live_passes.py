@@ -2442,3 +2442,53 @@ async def test_late_speech_in_a_locked_cards_claims_stays_within_the_bounded_rea
         assert all(bounded_readable(card) and same_conversation(UID, card, card) for card in cards)
         if j > 1:
             assert writes == []
+
+
+@pytest.mark.asyncio
+async def test_a_kept_whole_card_grown_by_late_speech_stays_readable(strict, monkeypatch):
+    """#26786 round 3: a 560-line degraded card admitted whole (388 KB decoded, within the admission headroom) locks;
+    120 late turns inside its claim on recording a grow it, as main appends, to 680 lines and 552 KB decoded, past
+    public chat's inline 512 KiB. Shared chat and write equality read within what the writer stores (#26787): the card
+    resolves, compares equal to itself, and unchanged re-arms write nothing."""
+    from database import conversations
+    from database.conversations_v3_write_equality import same_conversation
+
+    size_cap_env(monkeypatch)
+    loader = production_loader(strict, monkeypatch)
+    writes = count_derived_writes(monkeypatch)
+    rng = random.Random(26786)
+    sources = ('a', 'b', 'c', 'd')
+    landed = degraded_sources(strict, sources, 140, 63, 4, rng, status='completed', shadow=True)
+    vocab = ['example', 'planning', 'practical', 'result', 'meeting', 'learning', 'analysis', 'shipping']
+    for j in range(4):
+        writes.clear()
+        if j:
+            for rid in sources:
+                strict.rows[path(rid)].update(v3_pending=True, v3_pending_since=landed)
+        if j == 1:
+            old = strict.rows[path('a')]
+            segments = conversations.prepare_conversation_for_read(old, UID)['transcript_segments']
+            segments += [
+                {
+                    'id': f'a-late-{i}',
+                    'start': i * 4 + 3.1,
+                    'end': i * 4 + 3.9,
+                    'text': ' '.join(rng.choices(vocab, k=140)),
+                    'speaker': 'SPEAKER_00',
+                    'speaker_id': 0,
+                    'is_user': True,
+                    'person_id': 'synthetic-person',
+                }
+                for i in range(120)
+            ]
+            segments.sort(key=lambda segment: segment['start'])
+            late = landed + timedelta(minutes=11)
+            put_source(strict, 'a', old['started_at'], segments, status='completed', landed=late)
+            strict.rows[path('a')] = REAL_PREPARE(strict.rows[path('a')], UID, 'standard', allow_offload=False)
+        assert await reconcile_at(strict, monkeypatch, landed + timedelta(minutes=10 + j), loader=loader) == 'committed'
+        (card,) = derived(strict)
+        assert len(decoded(card)) == (560 if j == 0 else 680)
+        assert shared_chat_line_count(card) == len(decoded(card)) and same_conversation(UID, card, card)
+        if j > 1:
+            assert writes == [] and card['sync_content_revision'] == 2
+    assert len(json.dumps(decoded(card)).encode()) > 512 * 1024  # past public chat's inline limit
