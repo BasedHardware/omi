@@ -216,7 +216,7 @@ def entries():
                 'recordings': {},
                 'unreadable': {},
                 'quarantined': frozenset(),
-                'budget': import_module('utils.conversations.v3').SiblingReads(),
+                'budget': import_module('utils.conversations.v3').SiblingReads(deadline=float('inf')),
                 'device': 'ios_0123abcd',
                 'spans': [(FROZEN_NOW, FROZEN_NOW + timedelta(seconds=120))],
                 'left': FROZEN_NOW - timedelta(minutes=20),
@@ -379,6 +379,12 @@ def entries():
             base={'uid': SHAPE_UID},
             # FROZEN_NOW is before the held source's deadline (its owed-work read runs); None is the clock, after it.
             domains={'deferred': [(), ('preview-source',)], 'now': [None, FROZEN_NOW]},
+            setup=_settlement_held,
+        ),
+        DriverEntry(
+            'utils.conversations.v3.service._has_owed_work',
+            base={'uid': SHAPE_UID, 'now': FROZEN_NOW},
+            domains={'deferred': [(), ('preview-source',)]},
             setup=_settlement_held,
         ),
         DriverEntry('utils.conversations.v3.service.pending_processing', base={'uid': SHAPE_UID}),

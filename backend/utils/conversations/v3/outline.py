@@ -21,13 +21,31 @@ def utc(value):
     return value.replace(tzinfo=timezone.utc) if value and value.tzinfo is None else value
 
 
+# The settlement path (#26771) only places instants in this range: anything outside it is no real capture, landing or
+# deadline (a corrupt or absurd stamp), and arithmetic that would leave it counts as no result.
+EARLIEST = datetime(2000, 1, 1, tzinfo=timezone.utc)
+LATEST = datetime(2100, 1, 1, tzinfo=timezone.utc)
+
+
 def instant(value):
-    """``utc(value)`` for stored data read best effort: None for anything that is not a valid instant."""
+    """``utc(value)`` for stored data read best effort: None for anything that is not a valid instant in range."""
     try:
         parsed = utc(value)
     except (AttributeError, TypeError, ValueError, OverflowError):
         return None
-    return parsed if isinstance(parsed, datetime) else None
+    return parsed if isinstance(parsed, datetime) and EARLIEST <= parsed < LATEST else None
+
+
+def shifted(stamp, delta):
+    """``stamp + delta`` for every clock sum on the settlement path: None when either is missing, the sum overflows or
+    it leaves [EARLIEST, LATEST). The caller then keeps main's plan."""
+    if stamp is None or delta is None:
+        return None
+    try:
+        moved = stamp + delta
+    except (OverflowError, TypeError):
+        return None
+    return moved if EARLIEST <= moved < LATEST else None
 
 
 def playback_origin(audio_file, recording):
@@ -187,9 +205,10 @@ def _device(row):
 
 
 def device_sync_landing(row):
-    """Device sync delivered this recording (sync intake stamps its content revision), not a live capture it
-    extended (``sync_live_target``)."""
-    return bool(row.get('sync_content_revision') or row.get('sync_recorded_end_at')) and not row.get('sync_live_target')
+    """Device sync delivered this recording: sync intake stamped a content revision (a positive integer; no other
+    sync stamp counts), and it is not a live capture sync extended (``sync_live_target``)."""
+    revision = row.get('sync_content_revision')
+    return type(revision) is int and revision > 0 and not row.get('sync_live_target')
 
 
 def _bounds(row):
@@ -618,7 +637,8 @@ def _audio_covers(members, left, right):
             spans.append(span)
     cursor = left
     for start, end in sorted(spans):
-        if start > cursor + policy.CAPTURE_SKEW:
+        reach = shifted(cursor, policy.CAPTURE_SKEW)
+        if reach is None or start > reach:
             break
         cursor = max(cursor, end)
     return cursor >= right
@@ -687,29 +707,31 @@ def capture_span_without_transcript(row, lock_delay):
             continue
         af_start = instant(af.get('started_at'))
         if af_start is not None:
-            audio_ends.append(_plus(af_start, dur))
+            audio_ends.append(shifted(af_start, timedelta(seconds=float(dur))))
         else:
             total_duration += float(dur)
     audio_ends = [stamp for stamp in audio_ends if stamp is not None]
     if audio_ends:
         capture_ends.append(max(audio_ends))
-    elif total_duration > 0 and (summed := _plus(start, total_duration)) is not None:
+    elif total_duration > 0 and (summed := shifted(start, timedelta(seconds=total_duration))) is not None:
         capture_ends.append(summed)
     end = max(capture_ends) if capture_ends else None
     if end is None:
         finished = instant(row.get('finished_at'))
         created = instant(row.get('created_at'))
+        settled = shifted(start, lock_delay)
         arrivals = [
             stamp
             for stamp in (
                 instant(row.get('v3_speech_landed_at')),
                 instant(row.get('arrival_at')),
                 instant(row.get('processing_admitted_at')),
-                created if created is not None and created > start + lock_delay else None,
+                created if created is not None and settled is not None and created > settled else None,
             )
             if stamp is not None
         ]
-        if finished is not None and arrivals and finished < min(arrivals) - lock_delay:
+        before_arrival = shifted(min(arrivals), -lock_delay) if arrivals else None
+        if finished is not None and before_arrival is not None and finished < before_arrival:
             end = finished
     if end is None or end < start:
         end = start
@@ -721,18 +743,13 @@ AUDIO_FILE_MAX = 7 * 24 * 3600
 
 
 def _capture_instant(value):
-    """``policy.capture_clock(value)`` for stored data read best effort: None when it is not a valid instant."""
+    """``policy.capture_clock(value)`` for stored data read best effort: None when it is not a valid instant in
+    range."""
     try:
-        return policy.capture_clock(value)
+        clock = policy.capture_clock(value)
     except (OverflowError, OSError, ValueError):
         return None
-
-
-def _plus(stamp, seconds):
-    try:
-        return stamp + timedelta(seconds=float(seconds))
-    except OverflowError:
-        return None
+    return clock if clock is not None and EARLIEST <= clock < LATEST else None
 
 
 def _settle_older(groups, members, now, silence_gap, lock_delay):
@@ -763,11 +780,9 @@ def _settle_older(groups, members, now, silence_gap, lock_delay):
         rids = group_rids(group)
         # A stored deadline that is not a valid instant is no deadline: the stretch keeps main's plan.
         held = [due for rid in rids if (due := instant(by_id[rid].get(policy.SETTLE_UNTIL_FIELD))) is not None]
-        deadline = max([group['settle_from'] + lock_delay, *held])
         devices = {_device(by_id[rid]) for rid in rids}
-        deferrable = (
-            now - group['end'] >= lock_delay
-            and not group['manual_end']
+        eligible = (
+            not group['manual_end']
             and not group.get('after_manual_end')
             and not group.get('window_cap_end')
             and not group.get('after_window_cap')
@@ -779,20 +794,26 @@ def _settle_older(groups, members, now, silence_gap, lock_delay):
             and None not in devices
             and bool(held or devices <= newer_devices[index])
         )
+        # Only an eligible stretch's clocks are read, and every sum goes through ``shifted``: a stamp it cannot place
+        # keeps main's plan.
+        end = instant(group['end']) if eligible else None
+        landing_deadline = shifted(instant(group['settle_from']), lock_delay) if eligible else None
+        cover_until = shifted(end, silence_gap)
+        if end is None or landing_deadline is None or cover_until is None or now - end < lock_delay:
+            kept.append(group)
+            continue
+        deadline = max([landing_deadline, *held])
+        sibling_wait = shifted(deadline, policy.TRANSCRIPT_WAIT)
         if (
-            deferrable
-            and now < deadline + policy.TRANSCRIPT_WAIT
+            sibling_wait is not None
+            and now < sibling_wait
             and any(by_id[rid].get(UNLOADED_PENDING_SIBLING) for rid in rids)
         ):
             for rid in rids:
                 by_id[rid][SETTLE_UNTIL] = deadline
             continue
-        if (
-            deferrable
-            and now < deadline
-            # Recorded silence after it proves it ended; audio not yet landed may still carry its speech.
-            and not _audio_covers(members, group['end'], group['end'] + silence_gap)
-        ):
+        # Recorded silence after it proves it ended; audio not yet landed may still carry its speech.
+        if now < deadline and not _audio_covers(members, end, cover_until):
             for rid in rids:
                 by_id[rid][SETTLE_UNTIL] = deadline
             continue

@@ -1,6 +1,7 @@
 {
   "name": "sync_files_after_newer_speech",
   "description": "Device sync, synthetic. F1 lands at 5270 s while the newer conversation L is still unlocked. L locks at 5315 s and leaves the page. An empty sync wakes the builder at 5370 s, then a new capture lands before F2 at 5461 s. F1 must stay unplaced across those passes. F2 extends the deadline from 5570 s to 5761 s, when both files must appear in one conversation with notes.",
+  "env": {"CONVERSATIONS_V3_SETTLE_OLDER_OWNERS": "*"},
   "origins": [{"id": "O", "source": "omi"}, {"id": "Other", "source": "phone"}],
   "recordings": [
     {

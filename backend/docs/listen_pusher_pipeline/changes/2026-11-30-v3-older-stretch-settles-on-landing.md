@@ -2,12 +2,18 @@
 
 ## What changed
 
+Everything below runs only for owners on `CONVERSATIONS_V3_SETTLE_OLDER_OWNERS` (owner tags `sha256(uid)[:12]` or
+`*`, read per pass), and only with `CONVERSATIONS_V3_SETTLE_ON_LANDING` on. The default is empty: no hold, no sibling
+lookup, no settlement wake, and `has_pending` and the projection commit run main's code, so every pass is main's.
+It ships dark and is enabled for a test allowlist first.
+
 `utils/conversations/v3/outline.py` `stretches` takes `settle_older`, which only the live builder pass sets
 (`service.reconcile`, never derive or on-open). With `CONVERSATIONS_V3_SETTLE_ON_LANDING`, `_settle_older` leaves out
 an older stretch when all of these hold:
 
 - every recording in it is a device-sync landing (`outline.device_sync_landing`: sync intake stamped its content
-  revision, and it is not a live capture sync extended, `sync_live_target`), all from one known device;
+  revision, a positive integer; no other sync stamp counts; and it is not a live capture sync extended,
+  `sync_live_target`), all from one known device;
 - a newer stretch holds speech from that same device, or the stretch already stores a deadline;
 - its speech is older than the lock delay, but it landed less than the lock delay ago;
 - no transcribed audio covers the silence gap after its last line (`_audio_covers`: completed, projected or
@@ -42,9 +48,16 @@ call gives back what it did not return. Any failure, a read or a capture field i
 the rest of the pass, every later load attempt included (`SiblingReads.failed`), is logged and counted as a degraded
 fallback, and the pass goes on with main's plan.
 
-Every stored field this path reads is read best effort (`outline.instant`): a value that is not a valid instant or
-duration counts as absent. Unreadable coverage is no coverage, an unreadable stored deadline is no hold, and in
-`has_pending` an unreadable stamp is owed work, as on main; none of them fails the pass. `omi_conversations_v3_settle_older_total` counts passes that
+Every stored field this path reads is read best effort (`outline.instant`): a value that is not a valid instant in
+2000–2100 or a valid duration counts as absent, and every clock sum on the path (skew, lock delay, transcript wait,
+deadlines, coverage, lookup windows) goes through `outline.shifted`, which gives no result when the sum overflows or
+leaves that range. Only an eligible stretch's clocks are read, and a stretch whose clocks cannot be placed keeps
+main's plan. Unreadable coverage is no coverage, an unreadable stored deadline is no hold, and in `has_pending` an
+unreadable stamp is owed work, as on main; none of them fails the pass. A sibling is evidence only with the same
+known device and a gap strictly below the silence gap (as grouping joins speech). Each lookup query has a 3 s timeout
+and a pass's lookups share 10 s (`SIBLING_SECONDS`), far inside the 240 s builder lease; past either, the stretch keeps
+main's plan. `has_pending` answers owed work as soon as it reads it, so a later failure of the same read cannot lose
+it, and its narrowing read has a 3 s timeout. `omi_conversations_v3_settle_older_total` counts passes that
 hold an older stretch, and `backend-sync`'s managed Prometheus keeps it. Contract:
 [Recording-derived conversations v3](../../listen_pusher_pipeline.mdx#recording-derived-conversations-v3).
 

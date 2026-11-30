@@ -69,6 +69,7 @@ from config.conversations_v3 import (
     capture_continuity_enabled,
     commit_lease_renewal_enabled,
     multipart_transcript_write_enabled,
+    settle_older_owner,
     settle_on_landing_enabled,
     size_quarantine_filters,
     skip_unchanged_writes_enabled,
@@ -83,9 +84,11 @@ from utils.conversations.v3.outline import (
     capture_span_without_transcript,
     device_sync_landing,
     instant,
+    shifted,
 )
 from utils.conversations import terminal_settled
 from utils.conversations.v3 import (
+    SIBLING_SECONDS,
     Conflict,
     SiblingReads,
     UnlockedPage,
@@ -854,8 +857,10 @@ def _select_unlocked(state, existing, limit, page):
 
 
 # The held-sibling lookup reads SIBLING_PAGE pending capture-index documents at a time, against the pass's
-# SiblingReads allowance (a query counts one read even when it returns nothing).
+# SiblingReads allowance (a query counts one read even when it returns nothing), each query within
+# SIBLING_QUERY_SECONDS.
 SIBLING_PAGE = 16
+SIBLING_QUERY_SECONDS = 3.0
 
 
 def _hold_for_pending_siblings(
@@ -887,8 +892,13 @@ def _hold_for_pending_siblings(
     """
     if budget.failed:
         return
+    if budget.deadline is None:
+        budget.deadline = time.monotonic() + SIBLING_SECONDS
     try:
         for device, c_start, c_end, members in _held_sync_clusters(recordings, now, silence_gap, lock_delay):
+            left, right = shifted(c_start, -margin), shifted(c_end, margin)
+            if left is None or right is None:
+                continue  # a window it cannot place: no lookup, main's plan
             if (
                 budget.left > 0
                 and _pending_sibling(
@@ -899,8 +909,8 @@ def _hold_for_pending_siblings(
                     budget=budget,
                     device=device,
                     spans=[capture_span_without_transcript(row, lock_delay) for row in members],
-                    left=c_start - margin,
-                    right=c_end + margin,
+                    left=left,
+                    right=right,
                     silence_gap=silence_gap,
                     lock_delay=lock_delay,
                     skip_terminal=skip_terminal,
@@ -932,7 +942,8 @@ def _held_sync_clusters(recordings, now, silence_gap, lock_delay):
             seeds.append((device, start, end, row))
     clusters = []
     for device, start, end, row in sorted(seeds, key=lambda seed: (seed[0], seed[1], seed[3]['id'])):
-        if clusters and clusters[-1][0] == device and start <= clusters[-1][2] + silence_gap:
+        # Joined as grouping joins speech: a gap strictly below the silence gap.
+        if clusters and clusters[-1][0] == device and start - clusters[-1][2] < silence_gap:
             clusters[-1] = (device, clusters[-1][1], max(clusters[-1][2], end), [*clusters[-1][3], row])
         else:
             clusters.append((device, start, end, [row]))
@@ -954,8 +965,9 @@ def _pending_sibling(
     lock_delay,
     skip_terminal,
 ):
-    """True when a pending capture of ``device`` that ``spans`` reach within the silence gap is off the page, False
-    when the window holds none, None when the allowance ran out first (unknown: the caller keeps main's plan).
+    """True when a pending capture of that same known ``device`` is off the page less than the silence gap from
+    ``spans``, as grouping would join it; False when the window holds none; None when the allowance (reads or time)
+    ran out first (unknown: the caller keeps main's plan).
 
     Each RunQuery's whole limit is taken from the allowance before it is sent, and it is never resumed
     (``FIRESTORE_NO_RETRY``: the SDK's resume after a mid-stream error would ask for that limit again), so no call can
@@ -969,27 +981,30 @@ def _pending_sibling(
     )
     cursor = None
     while budget.left > 0:
+        remaining = (budget.deadline or 0) - time.monotonic()
+        if remaining <= 0:
+            return None
         limit = min(SIBLING_PAGE, budget.left)
         budget.left -= limit
         count = 0
         query = (window if cursor is None else window.start_after(cursor)).limit(limit)
-        for doc in islice(query.stream(retry=FIRESTORE_NO_RETRY), limit):
+        stream = query.stream(retry=FIRESTORE_NO_RETRY, timeout=min(SIBLING_QUERY_SECONDS, remaining))
+        for doc in islice(stream, limit):
             count += 1
             cursor = doc
             raw = doc.to_dict() or {}
-            other = raw.get('client_device_id')
             if (
                 doc.id in recordings
                 or doc.id in unreadable
                 or doc.id in quarantined
-                or (isinstance(other, str) and other and other != device)
+                or raw.get('client_device_id') != device
                 or (skip_terminal and terminal_recording(raw))
                 or not policy.builder_eligible({**raw, '_v3_unreadable': False})
             ):
                 continue
             start, end = capture_span_without_transcript(raw, lock_delay)
             if start is not None and any(
-                start <= s_end + silence_gap and end + silence_gap >= s_start for s_start, s_end in spans
+                s_start is not None and max(start - s_end, s_start - end) < silence_gap for s_start, s_end in spans
             ):
                 return True
         budget.left += limit - max(1, count)
@@ -1058,7 +1073,8 @@ def load(
         and not conversation_id
         and pending_limit
         and len(pending) >= pending_limit
-        # Only for the builder pass that settles older stretches on landing (service.reconcile's switch).
+        # Only for the builder pass that settles older stretches on landing (service.reconcile's switches).
+        and settle_older_owner(uid)
         and settle_on_landing_enabled(
             custom_timing=(silence_seconds, lock_seconds) != (DEFAULT_BOUNDARY_SECONDS, DEFAULT_BOUNDARY_SECONDS),
             cohesion=stretch_cohesion_enabled(),
@@ -2028,7 +2044,7 @@ def commit_projection(
             if recording.get('discarded'):
                 continue  # Existing custody is retained even when terminal cleanup is disabled.
             hold_patch = {}
-            if key == 'builder' and final and clear_pending:
+            if key == 'builder' and final and clear_pending and settle_older_owner(uid):
                 # The settlement deadline an older stretch waits for is stored, so the wait survives a pass that
                 # no longer loads the newer speech; a planned or released source clears it.
                 deadline = recording.get(SETTLE_UNTIL)
@@ -2068,7 +2084,7 @@ def commit_projection(
             claims = unique_claims(claims)
             wake_at = deferred_wakes.get(rid) if final or not clear_pending else None
             existing_pending_at = recording.get('v3_pending_since')
-            wake_utc = instant(wake_at)
+            wake_utc = instant(wake_at) if recording.get(SETTLE_UNTIL) is not None else None
             if key == 'builder' and final and clear_pending and wake_utc is not None and wake_utc <= now:
                 # A source held past its settlement deadline (an unloaded pending sibling) keeps its stored
                 # SETTLE_UNTIL_FIELD and rotates behind fresh pending work instead of heading every page.

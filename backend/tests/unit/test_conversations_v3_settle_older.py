@@ -28,6 +28,14 @@ from tests.unit.test_conversations_v3_live_passes import (
 
 LOCK = timedelta(seconds=300)
 ARRIVAL = T0 + timedelta(hours=2)  # the phone uploads the older talk two hours after it was said
+
+
+@pytest.fixture(autouse=True)
+def settle_older_owners(monkeypatch):
+    """Every owner is on the allowlist here (CONVERSATIONS_V3_SETTLE_OLDER_OWNERS); the flag-off tests clear it."""
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', '*')
+
+
 DEVICE, OTHER_DEVICE = 'ios_0123abcd', 'android_89abcdef'
 
 
@@ -57,6 +65,12 @@ def talk(rid, start, seconds, landed, **updates):
 def synced(rid, start, seconds, landed, **updates):
     """A file of the device's backlog delivered by device sync (sync intake stamps its content revision)."""
     return talk(rid, start, seconds, landed, **{'sync_content_revision': 1, **updates})
+
+
+def timezone_utc():
+    from datetime import timezone
+
+    return timezone.utc
 
 
 def stretches(members, now, **kwargs):
@@ -1557,3 +1571,278 @@ def test_a_failed_lookup_ends_it_for_every_later_load_attempt(monkeypatch):
         )
         assert not any(row.get(outline.UNLOADED_PENDING_SIBLING) for row in loaded.values())
     assert len(calls) == 1 and reads.failed
+
+
+# Containment: with the owner allowlist empty (the default), every path is main's.
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('owners', ['', 'abcdef012345'])
+async def test_with_the_owner_off_the_allowlist_each_file_is_planned_on_arrival(strict, monkeypatch, owners):
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', owners)
+    monkeypatch.delenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', raising=False)
+    for index, (rid, start) in enumerate([('f1', T0), ('f2', T0 + timedelta(seconds=121))]):
+        now = ARRIVAL + timedelta(seconds=60 * index)
+        live_until(strict, now)
+        put(strict, synced(rid, start, 120, now))
+        assert await reconcile_at(strict, monkeypatch, now + timedelta(seconds=2)) == 'committed'
+        assert policy.SETTLE_UNTIL_FIELD not in strict.rows[path(rid)]
+    # Main's plan: the first file finished on arrival, and the second became a card of its own.
+    assert [row['v3_recording_ids'] for row in derived(strict) if 'live' not in row['v3_recording_ids']] == [
+        ['f1'],
+        ['f2'],
+    ]
+
+
+def test_with_the_owner_off_the_allowlist_the_loader_and_has_pending_are_mains(monkeypatch):
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', '')
+    configure_loader(monkeypatch)
+    rows = held_clusters(2, 100)
+    db = MemoryQuery(as_documents(rows))
+    loaded, _, _ = store.load(UID, pending_limit=32, firestore_client=db)
+    # No sibling lookup ran: no query with the lookup's two-sided capture-time window.
+    lookups = [
+        filters
+        for filters, _cap, _after in db.calls
+        if ('v3_pending', '==', True) in filters and any(f == 'started_at' and op == '<=' for f, op, _v in filters)
+    ]
+    assert len(loaded) == 32 and lookups == []
+    assert not any(row.get(outline.UNLOADED_PENDING_SIBLING) for row in loaded.values())
+    # has_pending is main's read: ids only, and a held source is owed work like any other.
+    db.calls.clear()
+    monkeypatch.setattr(store, 'get_firestore_client', lambda: db)
+    held = recording('held', 0, 7200, v3_pending_since=at(7500), v3_settle_until=at(7500), **{'client_device_id': 'a'})
+    db.rows[f'/users/{UID}/conversations/held'] = held
+    assert service.has_pending(UID, {row['id'] for row in rows}, now=at(7201))
+    assert [cap for _filters, cap, _after in db.calls] == [len(rows) + 1]
+
+
+@pytest.mark.asyncio
+async def test_with_the_owner_off_the_allowlist_the_commit_writes_no_settlement_field(monkeypatch):
+    # A stored deadline from an earlier admission is left as it is; nothing reads or writes it while off.
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', '')
+    woken = []
+
+    async def blocking(pool, fn, *args, **kwargs):
+        if fn is service.enqueue:
+            woken.append(kwargs)
+
+    monkeypatch.setattr(service, 'run_blocking', blocking)
+    monkeypatch.setattr(service, 'live_title_enabled', lambda: False)
+    recordings = {'f1': synced('f1', T0, 120, ARRIVAL)}
+    unscheduled = await service._after_projection(
+        UID, 'builder', 'token', [], recordings, [], {}, derive=False, on_open=False, moved=set(),
+        custom_timing=False, silence_gap=LOCK, lock_delay=LOCK, now=ARRIVAL,
+    )  # fmt: skip
+    assert unscheduled is False and woken == []
+
+
+# Round 5 review replays (synthetic rows, the owner on the allowlist): each failed on 8c48da5abd.
+
+
+def home_sources(strict):
+    return {rid for row in derived(strict) if not row.get('home_hidden') for rid in row.get('v3_recording_ids', [])}
+
+
+async def run_with_rows(strict, monkeypatch, now, rows):
+    from database import recurring_voice_privacy
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *args: False)
+    monkeypatch.setattr(recurring_voice_privacy, 'filter_segments', lambda *args, **kwargs: None)
+    db = MemoryQuery(as_documents(rows))
+
+    def loader(uid, **options):
+        return store.load(uid, **{**options, 'pending_limit': len(rows), 'firestore_client': db})
+
+    return await reconcile_at(strict, monkeypatch, now, loader=loader)
+
+
+@pytest.mark.asyncio
+async def test_an_out_of_range_landing_on_an_ordinary_older_row_cannot_block_publication(strict, monkeypatch):
+    from datetime import timezone
+
+    # A Firestore-representable year-9999 landing overflowed the deadline sum before any commit.
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', 'on')
+    rows = [
+        recording(
+            'ordinary', 0, 500, client_device_id='a', v3_speech_landed_at=datetime.max.replace(tzinfo=timezone.utc)
+        ),
+        recording('newer', 1000, 1060, client_device_id='a'),
+    ]
+    for row in rows:
+        row['transcript_segments'][0]['text'] *= 3
+        put(strict, row)
+    assert await run_with_rows(strict, monkeypatch, at(1500), rows) == 'committed'
+    assert home_sources(strict) == {'ordinary', 'newer'}
+
+
+@pytest.mark.asyncio
+async def test_a_corrupt_sync_end_is_no_provenance(strict, monkeypatch):
+    # A malformed sync_recorded_end_at made a normal recording count as device sync: it was withheld.
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', 'on')
+    rows = [
+        recording('ordinary', 0, 1500, client_device_id='a', sync_recorded_end_at='legacy-invalid'),
+        recording('newer', 1000, 1060, client_device_id='a'),
+    ]
+    for row in rows:
+        row['transcript_segments'][0]['text'] *= 3
+        put(strict, row)
+    assert await run_with_rows(strict, monkeypatch, at(1501), rows) == 'committed'
+    assert home_sources(strict) == {'ordinary', 'newer'}
+
+
+@pytest.mark.parametrize('revision', ['1', True, 0, -2, 1.0, None])
+def test_only_a_positive_integer_sync_revision_is_provenance(revision):
+    assert not outline.device_sync_landing({'sync_content_revision': revision, 'sync_recorded_end_at': at(60)})
+    assert outline.device_sync_landing({'sync_content_revision': 3})
+    assert not outline.device_sync_landing({'sync_content_revision': 3, 'sync_live_target': True})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('candidate', ['unknown-device', 'at-silence-boundary'])
+async def test_an_off_page_candidate_without_evidence_does_not_extend_a_hold(strict, monkeypatch, candidate):
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    # A capture with no device ID, or one exactly a silence gap away, held the seed across three passes.
+    configure_loader(monkeypatch)
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', 'on')
+    seed = recording(
+        'seed', 650, 1000, client_device_id='a', sync_content_revision=1, v3_settle_until=at(1300),
+        v3_pending_since=at(1300), recorded_end=at(710),
+    )  # fmt: skip
+    if candidate == 'unknown-device':
+        unrelated = recording(
+            'unrelated', 600, 1310, client_device_id=None, recorded_end=at(660), v3_pending_since=at(1500)
+        )
+    else:
+        unrelated = recording(
+            'unrelated', 290, 1310, client_device_id='a', recorded_end=at(350), v3_pending_since=at(1500),
+            sync_content_revision=1,
+        )  # fmt: skip
+        # Exactly 300 seconds of silence splits the groups even when both rows are loaded.
+        groups = outline.stretches([seed, unrelated], at(1330), silence_gap=LOCK, lock_delay=LOCK, continuity=True)
+        assert len(groups) == 2
+    rows = [seed, unrelated]
+    for row in rows:
+        row['transcript_segments'][0]['text'] *= 3
+        put(strict, row)
+    load, has_pending, conversations = store.load, service.has_pending, store.user_conversations
+    pages = []
+
+    def view():
+        return MemoryQuery({'/' + '/'.join(key): row for key, row in strict.rows.items()})
+
+    def pending(uid, *args):
+        with monkeypatch.context() as lookup:
+            lookup.setattr(store, 'user_conversations', lambda db, user: conversations(view(), user))
+            return has_pending(uid, *args, now=at(1330))
+
+    def loader(uid, **options):
+        monkeypatch.setattr(service, 'has_pending', pending)
+        loaded = load(uid, **{**options, 'pending_limit': 1, 'firestore_client': view()})
+        pages.append(list(loaded[0]))
+        return loaded
+
+    monkeypatch.setattr(service, 'enqueue', lambda *args, **kwargs: None)
+    assert await reconcile_at(strict, monkeypatch, at(1330), loader=loader) == 'committed'
+    assert 'seed' in home_sources(strict)
+
+
+@pytest.mark.parametrize('owners', ['*', ''])
+def test_an_owed_row_read_before_a_stream_failure_is_kept(monkeypatch, owners):
+    from google.api_core.exceptions import ServiceUnavailable
+
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', owners)
+    db = MemoryQuery(as_documents([recording('owed', 500, 1000)]))
+    original_stream = MemoryQuery.stream
+
+    def fail_after_owed(query, **options):
+        yield from original_stream(query, **options)
+        if any(field == 'v3_pending' for field, _, _ in query.filters):
+            raise ServiceUnavailable('synthetic interruption after the first owed snapshot')
+
+    monkeypatch.setattr(MemoryQuery, 'stream', fail_after_owed)
+    monkeypatch.setattr(store, 'get_firestore_client', lambda: db)
+    assert service.has_pending(UID, deferred={'held-one', 'held-two'})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('field', ['stored-deadline', 'coverage-end'])
+async def test_an_out_of_range_deadline_or_coverage_end_cannot_block_publication(strict, monkeypatch, field):
+    from datetime import timezone
+
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', 'on')
+    seed = recording('seed', 0, 1500, client_device_id='a', sync_content_revision=1)
+    newer = recording('newer', 1000, 1060, client_device_id='a', recorded_end=at(1060))
+    ordinary = recording('ordinary', 500, 560, client_device_id='b', recorded_end=at(560))
+    limit = datetime.max.replace(tzinfo=timezone.utc)
+    if field == 'stored-deadline':
+        seed['v3_settle_until'] = limit
+    else:
+        ordinary['recorded_start'] = at(65)
+        ordinary['recorded_end'] = limit
+    rows = [seed, newer, ordinary]
+    for row in rows:
+        row['transcript_segments'][0]['text'] *= 3
+        put(strict, row)
+    assert await run_with_rows(strict, monkeypatch, at(1501), rows) == 'committed'
+    assert 'ordinary' in home_sources(strict)
+
+
+@pytest.mark.asyncio
+async def test_an_optional_stream_cannot_consume_the_builder_lease(strict, monkeypatch):
+    from datetime import timezone
+
+    from google.api_core.exceptions import DeadlineExceeded
+
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    # The optional query inherited RunQuery's 300 s timeout: the 240 s builder lease ran out and the pass raced.
+    started = datetime.now(timezone.utc)
+    elapsed = 0
+    original_stream = MemoryQuery.stream
+
+    class LeaseClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return started + timedelta(seconds=elapsed)
+
+    def stall_optional_query(query, **options):
+        nonlocal elapsed
+        if sibling_query(query):
+            elapsed += options.get('timeout') or 300  # the pinned Firestore RunQuery default is 300 s
+            raise DeadlineExceeded('synthetic optional transport timeout')
+        return original_stream(query, **options)
+
+    monkeypatch.setattr(store.leases, 'datetime', LeaseClock)
+    monkeypatch.setattr(MemoryQuery, 'stream', stall_optional_query)
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', 'on')
+    rows = [
+        recording('seed', 0, 1500, client_device_id='a', sync_content_revision=1),
+        recording('ordinary', 1000, 1060, client_device_id='b'),
+    ]
+    for row in rows:
+        row['transcript_segments'][0]['text'] *= 3
+        put(strict, row)
+    assert await run_with_rows(strict, monkeypatch, at(1501), rows) == 'committed'
+    assert 'ordinary' in home_sources(strict)
+    assert 0 < elapsed <= store.SIBLING_QUERY_SECONDS
+
+
+@pytest.mark.parametrize(
+    'stamp, delta',
+    [
+        (datetime(9999, 12, 31, 23, 0, tzinfo=timezone_utc()), timedelta(hours=2)),
+        (datetime(2099, 12, 31, 23, 0, tzinfo=timezone_utc()), timedelta(hours=2)),
+        (datetime(2000, 1, 1, 0, 0, tzinfo=timezone_utc()), -timedelta(seconds=1)),
+        (None, timedelta(seconds=1)),
+    ],
+)
+def test_clock_sums_that_leave_the_sane_range_are_no_result(stamp, delta):
+    assert outline.shifted(stamp, delta) is None
+    assert outline.shifted(at(0), timedelta(seconds=300)) == at(300)

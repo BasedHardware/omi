@@ -1,5 +1,6 @@
 """Per-owner admission. Downstream work follows the stored recording marker."""
 
+import hashlib
 import logging
 import os
 
@@ -186,6 +187,18 @@ def stretch_cohesion_enabled() -> bool:
 
 def settle_on_landing_enabled(*, custom_timing: bool, cohesion: bool, derive: bool) -> bool:
     return custom_timing or (cohesion and not derive and default_on('CONVERSATIONS_V3_SETTLE_ON_LANDING'))
+
+
+SETTLE_OLDER_OWNERS_ENV = 'CONVERSATIONS_V3_SETTLE_OLDER_OWNERS'
+
+
+def settle_older_owner(uid) -> bool:
+    """Whether an older stretch of this owner's device-sync files settles on landing too (#26771): the hold, its
+    off-page sibling lookup and its settlement wakes. Default empty: off, and every pass is main's. Owner tags
+    (sha256(uid)[:12]) or ``*``, read per pass, so an env edit applies on the next one."""
+    listed = {tag.strip().lower() for tag in os.getenv(SETTLE_OLDER_OWNERS_ENV, '').split(',')}
+    listed.discard('')
+    return bool(uid) and ('*' in listed or hashlib.sha256(str(uid).encode()).hexdigest()[:12] in listed)
 
 
 DEFAULT_BOUNDARY_SECONDS = 300

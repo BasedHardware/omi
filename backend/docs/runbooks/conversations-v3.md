@@ -366,7 +366,8 @@ from the later of the stretch's last speech and when that speech landed
 live transcript write and sync assignment, and only when the speech changed). A
 batch of old speech from
 offline sync then waits the lock delay after landing instead of locking on
-arrival. That holds for an older stretch of device-sync files too: only the newest stretch
+arrival. For owners on `CONVERSATIONS_V3_SETTLE_OLDER_OWNERS` (owner tags or `*`; empty by
+default, so every pass is main's) that holds for an older stretch of device-sync files too: only the newest stretch
 may stay open, so when one device's synced old speech lands behind newer speech from that
 device, no transcribed audio covers the silence gap after it and nothing has placed it yet,
 live passes leave it out and keep its recordings pending until the lock delay after

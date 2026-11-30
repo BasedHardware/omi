@@ -51,15 +51,20 @@ class UnlockedPage:
 # One builder pass reads at most SIBLING_READS pending capture-index documents to find the off-page siblings of every
 # held device-sync file together (database.conversations_v3._hold_for_pending_siblings), across all its load attempts.
 SIBLING_READS = 32
+# ... and spends at most SIBLING_SECONDS on those lookups (each query also has its own short timeout), far inside the
+# builder lease (LEASE_SECONDS, 240 s).
+SIBLING_SECONDS = 10.0
 
 
 @dataclass
 class SiblingReads:
-    """The held-sibling read allowance of one builder pass, shared by every load attempt in it. ``failed``: a lookup
-    in this pass failed, so no later attempt looks again and every stretch keeps main's plan."""
+    """The held-sibling read allowance of one builder pass, shared by every load attempt in it: SIBLING_READS documents
+    and SIBLING_SECONDS of lookup time. ``failed``: a lookup in this pass failed, so no later attempt looks again and
+    every stretch keeps main's plan."""
 
     left: int = SIBLING_READS
     failed: bool = False
+    deadline: float | None = None  # time.monotonic() by which the pass's lookups stop (set by the first one)
 
 
 def preview_wakes(rows, recordings) -> dict[str, datetime]:

@@ -43,6 +43,7 @@ from config.conversations_v3 import (
     live_title_enabled,
     manual_end_home_visible_enabled,
     max_window_seconds,
+    settle_older_owner,
     settle_on_landing_enabled,
     size_quarantine_enabled,
     size_quarantine_filters,
@@ -79,6 +80,7 @@ from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_scrip
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.meeting_treatment import deduplicated_transcribed_speech_seconds
 from utils.executors import run_blocking, db_executor, llm_executor, postprocess_executor, storage_executor
+from database.firestore_retry import FIRESTORE_NO_RETRY
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -1395,7 +1397,7 @@ async def reconcile(
                 **({'manual_cuts': owner_cuts} if owner_cuts else {}),
                 # Live passes only: backfill and re-derive keep their windowing (cuts there are long settled).
                 continuity=capture_continuity_enabled() and not derive,
-                settle_older=not (derive or on_open),
+                settle_older=not (derive or on_open) and settle_older_owner(uid),
             )
         if live and any(not g['finished'] or (g.get('window_cap_end') and not g['locked']) for g in groups):
             # Speech within five minutes of now is still the live builder's; refuse before any paid call.
@@ -2314,44 +2316,69 @@ async def measure_legacy_users():
 
 
 def has_pending(uid: str, deferred: Collection[str] = (), now: datetime | None = None) -> bool:
+    if settle_older_owner(uid):
+        return _has_owed_work(uid, deferred, now or datetime.now(timezone.utc))
     # One beyond the deferred sources is enough to find any newly owed work.
-    coll = store.user_conversations(store.get_firestore_client(), uid)
     pending = (
+        store.user_conversations(store.get_firestore_client(), uid)
+        .where(filter=FieldFilter('v3_pending', '==', True))
+        .select(['v3_pending'])  # Only ids are needed: up to 65 for an owner holding a full quarantine.
+        .limit(len(deferred) + 1)
+        .stream()
+    )
+    return any(doc.id not in deferred for doc in pending)
+
+
+PENDING_ORDER_SECONDS = 3.0
+
+
+def _has_owed_work(uid: str, deferred: Collection[str], now: datetime) -> bool:
+    """``has_pending`` for an owner whose older stretches settle on landing (#26771).
+
+    A source held until a settlement deadline still ahead is not owed yet (its settlement wake plans it), so held
+    sources on other pages cannot keep the pass chain going. Owed work is answered the moment it is read: a later
+    failure of the same read cannot lose it."""
+    coll = store.user_conversations(store.get_firestore_client(), uid)
+    held_seen = False
+    for doc in (
         coll.where(filter=FieldFilter('v3_pending', '==', True))
         .select(['v3_pending', 'v3_pending_since', policy.SETTLE_UNTIL_FIELD])  # up to 65 for a full quarantine
         .limit(len(deferred) + 1)
         .stream()
-    )
-    others = [doc.to_dict() or {} for doc in pending if doc.id not in deferred]
-    now = now or datetime.now(timezone.utc)
-    if not others or not all(_settling(row, now) for row in others):
-        return bool(others)
-    # Only sources held until a future settlement deadline showed up. They are not owed yet (their settlement wake
-    # plans them), so look for owed work ahead of them in pending order before keeping the pass chain going.
+    ):
+        if doc.id in deferred:
+            continue
+        if not _settling(doc.to_dict() or {}, now):
+            return True
+        held_seen = True
+    if not held_seen:
+        return False
+    # Only sources held until a future settlement deadline showed up: look for owed work ahead of them in pending
+    # order. This read only narrows main's answer, so without it (a failure, its short timeout) main's answer stands.
+    held = []
     try:
-        owed_first = [
-            (doc.id, doc.to_dict() or {})
-            for doc in coll.where(filter=FieldFilter('v3_pending', '==', True))
+        for doc in (
+            coll.where(filter=FieldFilter('v3_pending', '==', True))
             .order_by('v3_pending_since')
             .select(['v3_pending_since', policy.SETTLE_UNTIL_FIELD])
             .limit(len(deferred) + 1)
-            .stream()
-        ]
-    except Exception as error:  # this read only narrows main's answer: without it, main's answer stands
+            .stream(retry=FIRESTORE_NO_RETRY, timeout=PENDING_ORDER_SECONDS)
+        ):
+            row = doc.to_dict() or {}
+            if doc.id in deferred:
+                continue
+            if not _settling(row, now):
+                return True
+            if (due := outline.instant(row.get(policy.SETTLE_UNTIL_FIELD))) is not None:
+                held.append(due)
+    except Exception as error:
         logger.warning('event=v3_pending_order outcome=unread exception_type=%s', type(error).__name__)
-        return True
-    if any(rid not in deferred and not _settling(row, now) for rid, row in owed_first):
         return True
     # The earliest held source off this pass's page keeps its wake, even when the pass that held it could not create
     # it: its settlement task is (re)created here, idempotent by name, and until that succeeds the chain goes on.
-    held = sorted(
-        due
-        for rid, row in owed_first
-        if rid not in deferred and (due := outline.instant(row.get(policy.SETTLE_UNTIL_FIELD))) is not None
-    )
     if held:
         try:
-            enqueue(uid, at=held[0], settlement=True)
+            enqueue(uid, at=min(held), settlement=True)
         except Exception as error:
             logger.warning('event=v3_settle_wake outcome=enqueue_failed exception_type=%s', type(error).__name__)
             record_fallback(
