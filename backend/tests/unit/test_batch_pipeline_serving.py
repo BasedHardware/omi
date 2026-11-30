@@ -1226,7 +1226,6 @@ def test_held_expiry_tick_failure_does_not_abort_maintenance(monkeypatch):
     service.ready_discovery.page = Mock(return_value=None)
     service._drain_ready_page = Mock()
     service.merge.reoffer_marked = Mock()
-    service.allowance_hold_due = time.monotonic() + 60
     monkeypatch.setattr(serving, 'batch_held_dead_letter_enabled', lambda: True)
 
     assert service.reconcile() == []
@@ -1235,6 +1234,25 @@ def test_held_expiry_tick_failure_does_not_abort_maintenance(monkeypatch):
     service.projection_held_dead_letter.tick.assert_called_once()
     recover.assert_called_once()
     service.merge.reoffer_marked.assert_called_once()
+
+
+def test_allowance_hold_tick_uses_maintenance_lease_and_full_batch(monkeypatch):
+    from utils.batch_pipeline import serving
+
+    service = Serving(MemoryStore())
+    controller = SimpleNamespace(tick=Mock())
+    factory = Mock(return_value=controller)
+    service._maintenance_leader = Mock(return_value='maintenance')
+    service._leads = Mock(return_value=True)
+    monkeypatch.setattr(serving, 'AllowanceHolds', factory)
+
+    assert service.tick_allowance_holds() == controller.tick.return_value
+
+    factory.assert_called_once_with(service.store, serving.entitlement)
+    service._maintenance_leader.assert_called_once_with(run_held_expiry=False)
+    service._leads.assert_called_once_with(True, leader='maintenance')
+    controller.tick.assert_called_once()
+    assert controller.tick.call_args.kwargs['owners'] == serving.OWNER_BATCH_SIZE
 
 
 def test_serving_maintenance_fails_open_when_lease_store_errors():
