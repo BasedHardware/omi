@@ -24,6 +24,10 @@ MCP_SCREEN_ACTIVITY_TOP_TITLES = 10
 # hosted tool defaults while still bounding the response.
 MCP_REST_CONVERSATION_MAX_SEGMENTS = 4096
 MCP_REST_CONVERSATION_MAX_CHARS = 500_000
+# GET /v1/mcp/conversations?include_transcript=true: at most this many cards per page, and the
+# page stops early once its transcripts reach this many characters (X-Next-Cursor resumes).
+MCP_REST_CONVERSATION_LIST_TRANSCRIPT_MAX_LIMIT = 100
+MCP_REST_CONVERSATION_LIST_TRANSCRIPT_MAX_CHARS = 1_000_000
 
 # JSON-RPC batch (array) requests are a pre-2025-06-18 transport feature. The
 # cap keeps a single POST from fanning out into unbounded per-message work.

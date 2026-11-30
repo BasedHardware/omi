@@ -180,18 +180,24 @@ void main() {
     final attemptsBeforeRecovery = world.uploads.attempts.length;
     await world.coordinator.wake(WakeTrigger.userRetry);
     await world.settle();
-    expect(world.uploads.attempts, hasLength(attemptsBeforeRecovery + 1));
+    // Chunks with and without source-position evidence upload in separate
+    // bundles (SCA-5807), so recovery may take more than one request; each
+    // unconfirmed chunk still uploads exactly once.
+    final recovery = world.uploads.attempts.skip(attemptsBeforeRecovery).toList();
+    expect(recovery, isNotEmpty);
+    final recoveredNames = [for (final attempt in recovery) ...attempt.fileNames];
+    expect(recoveredNames.toSet().length, recoveredNames.length, reason: 'no chunk uploads twice');
     var missingBytes = 0;
     for (final wal in missing) {
       final walPath = (await Wal.getFilePath(wal.filePath))!;
       missingBytes += File(walPath).lengthSync();
     }
-    expect(world.uploads.attempts.last.totalBytes, missingBytes);
+    expect(recovery.fold<int>(0, (sum, attempt) => sum + attempt.totalBytes), missingBytes);
     expect((await world.walCounts())[WalStatus.synced], allWals.length);
 
     await world.coordinator.wake(WakeTrigger.userRetry);
     await world.settle();
-    expect(world.uploads.attempts, hasLength(attemptsBeforeRecovery + 1),
+    expect(world.uploads.attempts, hasLength(attemptsBeforeRecovery + recovery.length),
         reason: 'synced WAL must never be re-uploaded locally');
   });
 

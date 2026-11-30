@@ -11,10 +11,10 @@ from typing import NamedTuple
 from fastapi import HTTPException
 
 from utils.byok import get_byok_key, has_validated_byok_keys
-from utils.conversations.processing_metrics import record_retryable_processing_response
+from utils.conversations.processing_metrics import REPROCESS_METRIC_ROUTE, record_retryable_processing_response
 from utils.conversations.processing_retry import retryable_provider_failure_class
 from utils.other.raise_site import raise_site_of, tag_raise_site
-from utils.other.request_deadline import RequestDeadlineExceeded
+from utils.other.request_deadline import REPROCESS_REQUEST_BUDGET_SECONDS, RequestDeadlineExceeded
 
 BYOK_RATE_LIMIT_FAILURE_CLASS = 'byok_rate_limit'
 BYOK_QUOTA_FAILURE_CLASS = 'byok_quota'
@@ -447,3 +447,50 @@ def conversation_processing_http_exception(
         return retryable
     logger.error('Conversation processing failed: %s', type(error).__name__)
     return HTTPException(status_code=500, detail=GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL)
+
+
+def reprocess_not_completed_http_exception(error: BaseException) -> HTTPException:
+    """Answer a v3 writer that returned without a stored summary.
+
+    The write was refused or the run did not complete: the conversation is
+    unchanged, and a retry after the source settles can succeed. That is the
+    documented retryable condition, so answer the typed 503 + ``Retry-After``
+    contract the mobile caller already retries instead of an untyped 500. One
+    bounded line names the stage that stopped completion and the notes lane
+    that ran last, so a refused write attributes the wait as well as the cause.
+    The existing provider-retry kill switch restores the generic 500.
+    """
+    stage = getattr(error, 'stage', None) or 'persistence_fenced'
+    notes_lane = getattr(error, 'notes_stage', 'none')
+    elapsed = getattr(error, 'elapsed_seconds', None)
+    fields = f'stage={stage} notes_stage={notes_lane}'
+    if elapsed is not None:
+        fields += f' elapsed_seconds={elapsed:.3f}'
+    if not retryable_provider_failure_answer_enabled():
+        logger.error('event=reprocess_processing_not_completed outcome=generic_500 %s', fields)
+        return HTTPException(status_code=500, detail=GENERIC_CONVERSATION_PROCESSING_ERROR_DETAIL)
+    record_retryable_processing_response('other', REPROCESS_METRIC_ROUTE)
+    logger.warning('event=reprocess_processing_not_completed outcome=retryable_503 %s', fields)
+    return retryable_processing_response('v3_processing_not_completed')
+
+
+def reprocess_request_budget_http_exception(*, elapsed_seconds: float) -> HTTPException:
+    """Answer the spent reprocess budget before the caller's own 180 s pool expires.
+
+    The client stops waiting at 180 s, so a summary that needs 209-298 s can
+    never answer it usefully: without a request deadline the work ran past the
+    caller and the answer arrived to a closed socket. The route arms
+    ``REPROCESS_REQUEST_BUDGET_SECONDS`` so the notes loop and its step guards
+    stop inside the caller's window and the existing typed 503 + ``Retry-After``
+    contract is delivered in time. A request budget is the request's own
+    deadline, not a provider verdict, so the provider-retry kill switch does not
+    govern it (the from-segments budget answers the same way).
+    """
+    logger.warning(
+        'event=reprocess_request_budget_exhausted budget_seconds=%.1f elapsed_seconds=%.3f route=%s',
+        REPROCESS_REQUEST_BUDGET_SECONDS,
+        elapsed_seconds,
+        REPROCESS_METRIC_ROUTE,
+    )
+    record_retryable_processing_response('timeout', REPROCESS_METRIC_ROUTE)
+    return retryable_processing_response('request_budget_exhausted')

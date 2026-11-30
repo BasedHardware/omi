@@ -127,11 +127,9 @@ environments:
           BATCH_PIPELINE_SHARED_LIVE_ENABLED: {value: 'false', category: rollout}
           AUDIO_ARCHIVE_LIVE_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
-          AUDIO_ARCHIVE_STOP_PCM_ENABLED: {value: 'false', category: rollout}
           AUDIO_ARCHIVE_SYNC_ENABLED: {value: 'false', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'false', category: rollout}
           AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '0'}
-          AUDIO_ARCHIVE_STOP_PCM_PERCENT: {category: rollout, value: '0'}
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '0'}
           BUCKET_AUDIO_DERIVED: {value: '', category: rollout}
           LIVE_CAPTURE_WINDOW_MERGE_UNION: {category: rollout, value: 'false'}
@@ -549,11 +547,9 @@ environments:
           CANDIDATES_COMPATIBILITY_CACHE_TTL_SECONDS: {value: '30', category: rollout}
           AUDIO_ARCHIVE_LIVE_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
-          AUDIO_ARCHIVE_STOP_PCM_ENABLED: {value: 'false', category: rollout}
           AUDIO_ARCHIVE_SYNC_ENABLED: {value: 'false', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'false', category: rollout}
           AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '0'}
-          AUDIO_ARCHIVE_STOP_PCM_PERCENT: {category: rollout, value: '0'}
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '0'}
           BUCKET_AUDIO_DERIVED: {value: '', category: rollout}
           LIVE_CAPTURE_WINDOW_MERGE_UNION: {category: rollout, value: 'false'}
@@ -1111,11 +1107,9 @@ environments:
               value: syncing-local-development
             AUDIO_ARCHIVE_LIVE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
-            AUDIO_ARCHIVE_STOP_PCM_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_SYNC_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '0'}
-            AUDIO_ARCHIVE_STOP_PCM_PERCENT: {category: rollout, value: '0'}
             AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '0'}
             BUCKET_AUDIO_DERIVED: {value: '', category: rollout}
             REDIS_DB_PORT:
@@ -1501,11 +1495,9 @@ environments:
               category: telemetry
             AUDIO_ARCHIVE_LIVE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
-            AUDIO_ARCHIVE_STOP_PCM_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_SYNC_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '0'}
-            AUDIO_ARCHIVE_STOP_PCM_PERCENT: {category: rollout, value: '0'}
             AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '0'}
             BUCKET_AUDIO_DERIVED: {value: '', category: rollout}
             OMI_VERTEX_RESERVATION_PROJECT:
@@ -1909,11 +1901,9 @@ environments:
               category: telemetry
             AUDIO_ARCHIVE_LIVE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
-            AUDIO_ARCHIVE_STOP_PCM_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_SYNC_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '0'}
-            AUDIO_ARCHIVE_STOP_PCM_PERCENT: {category: rollout, value: '0'}
             AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '0'}
             BUCKET_AUDIO_DERIVED: {value: '', category: rollout}
             REDIS_DB_PORT:
@@ -2288,11 +2278,9 @@ environments:
               category: telemetry
             AUDIO_ARCHIVE_LIVE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
-            AUDIO_ARCHIVE_STOP_PCM_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_SYNC_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '0'}
-            AUDIO_ARCHIVE_STOP_PCM_PERCENT: {category: rollout, value: '0'}
             AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '0'}
             BUCKET_AUDIO_DERIVED: {value: '', category: rollout}
             REDIS_DB_PORT:
@@ -2935,11 +2923,9 @@ environments:
           BATCH_PIPELINE_SHARED_LIVE_ENABLED: {value: 'false', category: rollout}
           AUDIO_ARCHIVE_LIVE_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
-          AUDIO_ARCHIVE_STOP_PCM_ENABLED: {value: 'false', category: rollout}
           AUDIO_ARCHIVE_SYNC_ENABLED: {value: 'false', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'false', category: rollout}
           AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
-          AUDIO_ARCHIVE_STOP_PCM_PERCENT: {category: rollout, value: '0'}
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '0'}
           BUCKET_AUDIO_DERIVED: {value: '', category: rollout}
           LIVE_CAPTURE_WINDOW_MERGE_UNION: {category: rollout, value: 'true'}
@@ -3482,11 +3468,9 @@ environments:
           CANDIDATES_COMPATIBILITY_CACHE_TTL_SECONDS: {value: '30', category: rollout}
           AUDIO_ARCHIVE_LIVE_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
-          AUDIO_ARCHIVE_STOP_PCM_ENABLED: {value: 'false', category: rollout}
           AUDIO_ARCHIVE_SYNC_ENABLED: {value: 'false', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'false', category: rollout}
           AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
-          AUDIO_ARCHIVE_STOP_PCM_PERCENT: {category: rollout, value: '0'}
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '0'}
           BUCKET_AUDIO_DERIVED: {value: '', category: rollout}
           LIVE_CAPTURE_WINDOW_MERGE_UNION: {category: rollout, value: 'true'}
@@ -3746,6 +3730,9 @@ environments:
           BATCH_FINAL_PASS_ENABLED:
             source: literal
             value: 'true'
+          SYNC_PROCESSING_QUIET_SECONDS:
+            source: literal
+            value: '120'
           ACCOUNT_DELETION_HANDLER_URL:
             source: environment
           MCP_OAUTH_CLAUDE_CLIENT_ID:
@@ -3908,6 +3895,7 @@ environments:
           - BASIC_TIER_MEMORIES_CREATED_LIMIT_PER_MONTH
           - CONVERSATION_LLM_INPUT_DEDUPE_ENABLED
           - REPEAT_WORK_REVISION_ENABLED
+          - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
           capabilities:
           - conversation.finalize.persisted
           - memory.canonical.mutate
@@ -4096,11 +4084,9 @@ environments:
               value: syncing-local
             AUDIO_ARCHIVE_LIVE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
-            AUDIO_ARCHIVE_STOP_PCM_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_SYNC_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
-            AUDIO_ARCHIVE_STOP_PCM_PERCENT: {category: rollout, value: '0'}
             AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '5'}
             BUCKET_AUDIO_DERIVED: {value: omi-audio-derived-uc1, category: rollout}
             REDIS_DB_PORT:
@@ -4282,6 +4268,8 @@ environments:
             HTTP_DEFAULT_TIMEOUT: {value: '600', category: rollout}
             HTTP_AUDIO_MERGE_RUN_TIMEOUT: {value: '600', category: rollout}
             HOME_FEED_ENABLED: {value: 'false', category: rollout}
+            OMI_HOME_VISIBILITY_INDEX_STAGE: {value: beta, category: rollout}
+            OMI_HOME_VISIBILITY_INDEX_AUDIT_PERCENT: {value: '100', category: rollout}
             FAIR_USE_ENABLED: {value: 'true', category: rollout}
             BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
             AUDIO_MERGE_DISPATCH_MODE: {value: cloud_tasks, category: rollout}
@@ -4699,11 +4687,9 @@ environments:
               category: telemetry
             AUDIO_ARCHIVE_LIVE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
-            AUDIO_ARCHIVE_STOP_PCM_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_SYNC_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
-            AUDIO_ARCHIVE_STOP_PCM_PERCENT: {category: rollout, value: '0'}
             AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '5'}
             BUCKET_AUDIO_DERIVED: {value: omi-audio-derived-uc1, category: rollout}
             OMI_VERTEX_RESERVATION_PROJECT:
@@ -4887,6 +4873,7 @@ environments:
             BATCH_PIPELINE_RECOVERY_MODE: {value: 'off', category: rollout}
             SONIOX_ORDERED_FINALIZE: {value: 'false', category: rollout}
             RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
+            RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
             RECORD_WAL_DUPLICATE_SHADOW_PRE_FENCE: {value: 'true', category: rollout}
             RECORD_WAL_DUPLICATE_SHADOW_EPOCH: {value: '1795738890', category: rollout}
             NOTES_SHORT_CLIP_FLOOR: {value: 'false', category: rollout}
@@ -5185,6 +5172,8 @@ environments:
           - CONVERSATION_LLM_INPUT_DEDUPE_ENABLED
           - SYNC_REPROCESS_COALESCE_ENABLED
           - REPEAT_WORK_REVISION_ENABLED
+          - DREAM_STATE_PASS_MODE
+          - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
           service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
         backend-sync-backfill:
           secrets:
@@ -5313,11 +5302,9 @@ environments:
               category: telemetry
             AUDIO_ARCHIVE_LIVE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
-            AUDIO_ARCHIVE_STOP_PCM_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_SYNC_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
-            AUDIO_ARCHIVE_STOP_PCM_PERCENT: {category: rollout, value: '0'}
             AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '5'}
             BUCKET_AUDIO_DERIVED: {value: omi-audio-derived-uc1, category: rollout}
             REDIS_DB_PORT:
@@ -5484,6 +5471,7 @@ environments:
             SUMMARY_DEBT_REPAIR_ENABLED: {value: 'false', category: rollout}
             SONIOX_ORDERED_FINALIZE: {value: 'false', category: rollout}
             RECORD_WAL_HANDOFF_ENABLED: {value: 'false', category: rollout}
+            RECORD_WAL_HANDOFF_SETTLE_ENABLED: {value: 'false', category: rollout}
             PROVIDER_STT_TASKS_QUEUE: {value: provider-stt, category: rollout}
             PROVIDER_STT_TASKS_OIDC_AUDIENCE: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app', category: rollout}
             PROVIDER_STT_TASKS_HANDLER_URL: {value: 'https://backend-integration-hhibjajaja-uc.a.run.app', category: rollout}
@@ -5770,6 +5758,8 @@ environments:
           - CONVERSATION_LLM_INPUT_DEDUPE_ENABLED
           - SYNC_REPROCESS_COALESCE_ENABLED
           - REPEAT_WORK_REVISION_ENABLED
+          - DREAM_STATE_PASS_MODE
+          - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
           service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
         backend-integration:
           flags:
@@ -5893,11 +5883,9 @@ environments:
               category: telemetry
             AUDIO_ARCHIVE_LIVE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
-            AUDIO_ARCHIVE_STOP_PCM_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_SYNC_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
-            AUDIO_ARCHIVE_STOP_PCM_PERCENT: {category: rollout, value: '0'}
             AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '5'}
             BUCKET_AUDIO_DERIVED: {value: omi-audio-derived-uc1, category: rollout}
             REDIS_DB_PORT:
@@ -6063,6 +6051,7 @@ environments:
             CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS:
               value: '1000000000'
               category: config
+            CONVERSATIONS_V3_FAST_FINISH_SONIOX_PERCENT: {value: '100', category: rollout}
             CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
             BATCH_PIPELINE_SERVING_SWEEP_PAGE_ROWS: {value: '200', category: rollout}
             BATCH_PIPELINE_SERVING_TICK_SECONDS: {value: '20', category: rollout}
@@ -6305,6 +6294,7 @@ environments:
           - CONVERSATION_LLM_INPUT_DEDUPE_ENABLED
           - REPEAT_WORK_REVISION_ENABLED
           - HOSTED_DIARIZATION_API_URL
+          - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
           service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
         backend-projection-pump:
           flags:
@@ -6428,11 +6418,9 @@ environments:
               category: telemetry
             AUDIO_ARCHIVE_LIVE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_READ_ENABLED: {value: 'true', category: rollout}
-            AUDIO_ARCHIVE_STOP_PCM_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_SYNC_ENABLED: {value: 'false', category: rollout}
             AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED: {value: 'true', category: rollout}
             AUDIO_ARCHIVE_PERCENT: {category: rollout, value: '100'}
-            AUDIO_ARCHIVE_STOP_PCM_PERCENT: {category: rollout, value: '0'}
             AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT: {category: rollout, value: '5'}
             BUCKET_AUDIO_DERIVED: {value: omi-audio-derived-uc1, category: rollout}
             REDIS_DB_PORT:
@@ -6598,6 +6586,7 @@ environments:
             CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS:
               value: '7200'
               category: config
+            CONVERSATIONS_V3_FAST_FINISH_SONIOX_PERCENT: {value: '100', category: rollout}
             CONVERSATION_PARKED_TERMINAL_STATUS_ENABLED: {value: 'off', category: rollout}
             BATCH_PIPELINE_SERVING_SWEEP_PAGE_ROWS: {value: '200', category: rollout}
             BATCH_PIPELINE_SERVING_TICK_SECONDS: {value: '10', category: rollout}
@@ -6837,6 +6826,7 @@ environments:
           - CONVERSATION_LLM_INPUT_DEDUPE_ENABLED
           - REPEAT_WORK_REVISION_ENABLED
           - HOSTED_DIARIZATION_API_URL
+          - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
           - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_ENABLED
           - BATCH_PIPELINE_PROJECTION_PHASE_SAMPLE_PERCENT
           - BATCH_POLICY_KILL_SWITCH_LOG_ON_CHANGE_ENABLED

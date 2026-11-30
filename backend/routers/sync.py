@@ -30,7 +30,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from utils.sync.detached_tasks import consume_detached_outcome as _consume_detached_outcome
-from config.request_clock import bounded_hold_state, started_at
+from config.request_clock import context_fields, parse_upload_age_ms, started_at
 from utils.batch_pipeline import upload_entitlement
 from fastapi import APIRouter, UploadFile, File, Depends, HTTPException, Query, Request, Response, Header
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -212,6 +212,7 @@ from utils.sync.input_limits import (
 )
 from config.rollout_cohorts import warm_rollout_cohorts
 from utils.sync.recording_lineage import parse_s1_upload_claims
+from utils.batch_pipeline.record_wal_positions import observe_upload
 from utils.sync.files import (
     decode_files_to_wav,
     detect_source_from_filenames,
@@ -801,6 +802,9 @@ async def sync_local_files_v2(
     ),
     x_omi_upload_hold_age_ms: Optional[str] = Header(None, alias='X-Omi-Upload-Hold-Age-Ms', include_in_schema=False),
     x_app_build: Optional[str] = Header(None, alias='X-App-Build', include_in_schema=False),
+    x_omi_upload_wal_seal_age_ms: Optional[List[str]] = Header(
+        None, alias='X-Omi-Upload-Wal-Seal-Age-Ms', include_in_schema=False
+    ),
 ):
     """
     Async version of sync-local-files. Saves raw files and returns 202
@@ -1301,7 +1305,10 @@ async def sync_local_files_v2(
             # synchronous record route, even outside today's admission cohort.
             record_response = RecordUploadRoute.BATCH
         else:
-            record_response = await registered_record_response(
+            record_response = await observe_upload(
+                registered_record_response,
+                x_omi_capture_evidence,
+                filenames,
                 uid=uid,
                 conversation_id=conversation_id if isinstance(conversation_id, str) else None,
                 content_id=content_id,
@@ -1359,6 +1366,11 @@ async def sync_local_files_v2(
             sequencer_registration_started = True
             batch_attempted = True
             upload_recovered = x_omi_upload_recovered == '1'
+            seal_age = (
+                parse_upload_age_ms(x_omi_upload_wal_seal_age_ms[0])
+                if isinstance(x_omi_upload_wal_seal_age_ms, list) and len(x_omi_upload_wal_seal_age_ms) == 1
+                else None
+            )
             batch_response = await accept_batch_upload(
                 uid=uid,
                 job_id=job_id,
@@ -1374,14 +1386,16 @@ async def sync_local_files_v2(
                 client_platform=client_device_context.platform,
                 byok_enabled=byok_enabled,
                 intake_context={
-                    'upload_arrived_at': upload_arrived_at,
-                    'upload_entitlement': await run_blocking(db_executor, upload_entitlement.classify, uid),
-                    **(
-                        {'upload_hold_state': bounded_hold_state(x_omi_upload_hold)}
-                        if isinstance(x_omi_upload_hold, str)
-                        else {}
+                    **context_fields(
+                        {
+                            'upload_arrived_at': upload_arrived_at,
+                            'upload_entitlement': await run_blocking(db_executor, upload_entitlement.classify, uid),
+                            'upload_app_platform': x_app_platform,
+                            'upload_wal_seal_age_ms': seal_age,
+                            **({'upload_hold_state': x_omi_upload_hold} if isinstance(x_omi_upload_hold, str) else {}),
+                            'upload_recovered': upload_recovered,
+                        }
                     ),
-                    **({'upload_recovered': True} if upload_recovered else {}),
                     **({'capture_source_conversation_id': recovery_source_id} if recovery_source_id else {}),
                     **({'capture_clock_policy': capture_clock_policy} if capture_clock_policy is not None else {}),
                     **(

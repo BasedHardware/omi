@@ -63,7 +63,7 @@ class WallV2Contract(unittest.TestCase):
                 self.assertIn(target["url"].rsplit("/", 1)[1], names)
                 self.assertEqual(target["datasource"]["uid"], "omi-admin-api")
                 self.assertEqual(target["url_options"]["method"], "GET")
-                if panel["title"] == "Cost vs revenue":  # $filter over frames.cost (Infinity JSONata, see its test)
+                if panel["title"] == "${costTitle}":  # $filter over frames.cost (Infinity JSONata, see its test)
                     self.assertIn("$filter(frames.cost, function($r){", target["root_selector"])
                     continue
                 self.assertTrue(target["root_selector"].startswith("frames."))
@@ -189,7 +189,8 @@ class WallV2Contract(unittest.TestCase):
         texts = help_texts()
         for title, name in (("Cost vs revenue", "costHelp"), ("Health", "healthHelp"),
                             ("Variable margin", "marginHelp")):
-            panel = next(p for p in board["panels"] if p["title"] == title)
+            panel_title = "${costTitle}" if name == "costHelp" else title
+            panel = next(p for p in board["panels"] if p["title"] == panel_title)
             self.assertEqual(panel["description"], "${%s}" % name, title)
             self.assertEqual(texts[name][1], pinned[title]["description"], title)
             self.assertNotEqual(texts[name][0], texts[name][1], title)
@@ -198,7 +199,7 @@ class WallV2Contract(unittest.TestCase):
         from build_wall_dashboard import help_selector, help_texts
         board = load("omi-tv-v2")
         variables = {v["name"]: v for v in board["templating"]["list"]}
-        self.assertEqual(set(variables), set(help_texts()))
+        self.assertEqual(set(variables), {*help_texts(), "costTitle"})
         for name, (ledger, legacy) in help_texts().items():
             v = variables[name]
             # Hidden, out of the kiosk URL, re-read with the board's time range.
@@ -213,6 +214,17 @@ class WallV2Contract(unittest.TestCase):
         source = (HERE.parent / "lib/wall-series.ts").read_text()
         self.assertEqual(source.count('costSource: [{ source: "ledger"'), 1)
         self.assertIn("function ledgerHealthFrames", source[:source.index('costSource: [{ source: "ledger"')])
+
+    def test_cost_chart_title_reports_ledger_unavailable(self):
+        board = load("omi-tv-v2")
+        chart = next(p for p in board["panels"] if p["title"] == "${costTitle}")
+        variable = next(v for v in board["templating"]["list"] if v["name"] == "costTitle")
+        self.assertEqual(chart["fieldConfig"]["defaults"]["noValue"], "—")
+        self.assertEqual(variable["current"]["value"], "Cost vs revenue")
+        query = variable["query"]["infinityQuery"]
+        self.assertEqual(query["url"].rsplit("/", 1)[1], "health")
+        self.assertEqual(query["root_selector"], "frames.variableMarginSource")
+        self.assertEqual(query["columns"][0]["selector"], "costTitle")
 
     def test_help_text_in_grafana_matches_the_recorded_run(self):
         """Real Grafana resolved each variable to the exact text and rendered
@@ -232,7 +244,7 @@ class WallV2Contract(unittest.TestCase):
         from build_wall_dashboard import COST_ORDER, legacy_selector
         pinned = json.loads((HERE / "test_fixtures/pre_ledger_panels.json").read_text())["panels"]["Cost vs revenue"]
         board = load("omi-tv-v2")
-        cost = next(p for p in board["panels"] if p["title"] == "Cost vs revenue")
+        cost = next(p for p in board["panels"] if p["title"] == "${costTitle}")
         legacy, ledger = cost["targets"]
         # Target A: the pre-ledger target, only the row filter around its own mapping.
         before = dict(pinned["targets"][0])
@@ -247,7 +259,7 @@ class WallV2Contract(unittest.TestCase):
         legacy_names = {c["text"] for c in legacy["columns"]}
         for o in overrides[len(pinned["fieldConfig"]["overrides"]):]:
             self.assertNotIn(o["matcher"]["options"], legacy_names)
-        self.assertEqual({k: v for k, v in cost["fieldConfig"]["defaults"].items()}, pinned["fieldConfig"]["defaults"])
+        self.assertEqual(cost["fieldConfig"]["defaults"], {**pinned["fieldConfig"]["defaults"], "noValue": "—"})
         self.assertEqual(cost["options"], pinned["options"])
         # Organize keeps each frame's own order; merge first (organize does not
         # order fields across two frames).
@@ -267,7 +279,7 @@ class WallV2Contract(unittest.TestCase):
         wraps an array constructor as one row). Re-run it after any change."""
         golden = json.loads((HERE / "test_fixtures/cost_panel_grafana_frames.json").read_text())
         pinned = json.loads((HERE / "test_fixtures/pre_ledger_panels.json").read_text())["panels"]["Cost vs revenue"]
-        cost = next(p for p in load("omi-tv-v2")["panels"] if p["title"] == "Cost vs revenue")
+        cost = next(p for p in load("omi-tv-v2")["panels"] if p["title"] == "${costTitle}")
         self.assertEqual(golden["selectors"], {"pre_ledger": pinned["targets"][0]["root_selector"],
                                                "legacy": cost["targets"][0]["root_selector"],
                                                "ledger": cost["targets"][1]["root_selector"]})
@@ -299,7 +311,7 @@ class WallV2Contract(unittest.TestCase):
     def test_cost_stack_reads_the_ledger_groups(self):
         from build_wall_dashboard import COST_FIXED, COST_VARIABLE, LEDGER_BASIS
         board = load("omi-tv-v2")
-        cost = next(p for p in board["panels"] if p["title"] == "Cost vs revenue")
+        cost = next(p for p in board["panels"] if p["title"] == "${costTitle}")
         fields = [c["selector"] for c in cost["targets"][1]["columns"]]
         # Stack order: variable groups first, then fixed; then the lines.
         self.assertEqual(fields[1:9], ["gcpUsage", "llm", "stt", "feesPinecone", "otherVariable",
@@ -356,7 +368,7 @@ class WallV2Contract(unittest.TestCase):
                 continue
             order = next(t["options"]["indexByName"] for t in panel.get("transformations", [])
                          if t["id"] == "organize")
-            if panel["title"] == "Cost vs revenue":  # two frames, one order (its own test)
+            if panel["title"] == "${costTitle}":  # two frames, one order (its own test)
                 self.assertEqual(set(order), set(names))
                 continue
             self.assertEqual(sorted(order, key=order.get), names, panel["title"] or panel["targets"][0]["root_selector"])

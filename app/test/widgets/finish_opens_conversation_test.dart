@@ -551,6 +551,32 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  // Nik, 2026-11-30 (TestFlight 1.0.603 build 1658): End must take him to the conversation, which shows its
+  // title and then its summary, not back to Home.
+  testWidgets('experimental design with fast_end_feedback: Finish opens the conversation page', (tester) async {
+    ExperimentalDesign.debugOverride = true;
+    addTearDown(() => ExperimentalDesign.debugOverride = null);
+    ReliabilityExperiments.overrideForTesting({'fast_end_feedback'});
+    addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+    final harness = await _pump(
+      tester,
+      _Capture(
+        preview: _Preview(const [_line], 4),
+        closed: (
+          id: 'rec-closed',
+          at: DateTime.now().subtract(const Duration(seconds: 3)),
+          previewWords: 4,
+          previewSession: 1,
+        ),
+      ),
+    );
+
+    final page = await _finishAndCapturePushed(tester, harness.capture);
+
+    expect(page, isNotNull, reason: 'the ended conversation page replaces the live one');
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('experimental design: Finish closes the live page and returns to Home instead of opening a page',
       (tester) async {
     ExperimentalDesign.debugOverride = true;
@@ -887,25 +913,23 @@ void main() {
     v3.dispose();
   });
 
-  for (final v3On in [true, false]) {
-    testWidgets('an already closed Finish returns to Home without an error (v3: $v3On)', (tester) async {
-      final v3 = ConversationsV3Provider(uid: () => 'owner', cached: 'owner:${v3On ? 1 : 0}');
-      addTearDown(v3.dispose);
-      final capture = _Capture(preview: v3On ? null : _Preview(const [_line], 4))
-        ..verifiedLiveServerRecordingId = 'rec-1'
-        ..failure = ProcessAbsence.notFound;
-      await _pump(tester, capture, v3: v3);
+  testWidgets('an already closed Finish returns to Home without an error', (tester) async {
+    final v3 = ConversationsV3Provider(uid: () => 'owner', cached: 'owner:1');
+    addTearDown(v3.dispose);
+    final capture = _Capture()
+      ..verifiedLiveServerRecordingId = 'rec-1'
+      ..failure = ProcessAbsence.notFound;
+    await _pump(tester, capture, v3: v3);
 
-      expect(await _finishAndCapturePushed(tester, capture), isNull);
-      expect(capture.finishes, 1);
-      await tester.pumpAndSettle();
-      expect(find.byType(LiveEpisodePage), findsNothing);
-      expect(find.text("Didn't go through. Your audio is safe."), findsNothing);
-      expect(find.text("Already saved. It's on Home."), v3On ? findsNothing : findsOneWidget);
-      expect(find.text('home'), findsOneWidget);
-      await tester.pumpWidget(const SizedBox());
-    });
-  }
+    expect(await _finishAndCapturePushed(tester, capture), isNull);
+    expect(capture.finishes, 1);
+    await tester.pumpAndSettle();
+    expect(find.byType(LiveEpisodePage), findsNothing);
+    expect(find.text("Didn't go through. Your audio is safe."), findsNothing);
+    expect(find.text("Already saved. It's on Home."), findsNothing);
+    expect(find.text('home'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   for (final stale in [false, true]) {
     testWidgets("a v3 404 does not open the previous window's late close (stale verified id: $stale)", (tester) async {

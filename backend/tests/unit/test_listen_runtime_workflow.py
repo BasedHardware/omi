@@ -14,8 +14,13 @@ def test_no_public_ci_route_and_original_writer_dependencies():
         'branches': ['main'],
         'paths': ['backend/charts/backend-listen/**', 'backend/charts/backend-secrets/**'],
     }
-    assert set(data['jobs']) == {'helm-upgrade', 'deploy-neg-coverage-exporter'}
-    assert not {'if', 'needs'} & set(data['jobs']['helm-upgrade'])
+    assert set(data['jobs']) == {'helm-upgrade', 'deploy-neg-coverage-exporter', 'canary-permission-readback'}
+    upgrade = data['jobs']['helm-upgrade']
+    assert 'needs' not in upgrade
+    assert upgrade['if'] == "${{ inputs.mode != 'canary-permissions' }}"
+    readback = data['jobs']['canary-permission-readback']
+    assert readback['if'] == "${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'canary-permissions' }}"
+    assert 'needs' not in readback
     assert data['concurrency'] == {
         'group': "${{ github.event.inputs.environment == 'prod' && github.event.inputs.break_glass_lock != 'true' && 'prod-train' || format('deploy-backend-stack-{0}', github.event.inputs.environment || 'development') }}",
         'cancel-in-progress': False,

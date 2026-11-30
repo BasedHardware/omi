@@ -22,8 +22,10 @@ class MobileBatchBuffer {
       this.onPublishFailed,
       this.maxBytes = 256 * 1024 * 1024,
       this.maxFiles = 4096,
+      DateTime Function()? now,
       RandomAccessFile Function(File)? openWriter})
-      : _openWriter = openWriter ?? _openAppend;
+      : _now = now ?? DateTime.now,
+        _openWriter = openWriter ?? _openAppend;
 
   static RandomAccessFile _openAppend(File file) => file.openSync(mode: FileMode.append);
 
@@ -53,6 +55,7 @@ class MobileBatchBuffer {
   final void Function(Wal)? onPublishFailed;
   final int maxBytes;
   final int maxFiles;
+  final DateTime Function() _now;
   final RandomAccessFile Function(File) _openWriter;
   RandomAccessFile? _writer;
   Wal? _wal;
@@ -272,6 +275,7 @@ class MobileBatchBuffer {
     _writer = null;
     _wal = null;
     _journal = null;
+    wal.sealedAtMs = _now().millisecondsSinceEpoch;
     onSealed?.call(wal);
     var published = false;
     _pending = _pending.then((_) async {

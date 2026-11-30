@@ -339,6 +339,10 @@
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
   },
+  "backend/database/transcript_multipart.py:collection": {
+    "policy": "storage",
+    "reason": "Hydrates only verified transcript children under the owner and conversation of a committed manifest."
+  },
   "backend/database/user_data_deletion.py:collection": {
     "policy": "storage",
     "reason": "Account erasure enumerates owner-scoped conversation references to purge speaker evidence children, including orphaned parents."

@@ -46,7 +46,8 @@ must still pass: a scenario whose unnamed check fails is ``failed``, not ``xfail
 ``expect`` rows, by target (exactly one target key per row):
 
 - ``conversation_of`` (a recording label or ``@finish``): fields ``recordings``, ``recordings_include``,
-  ``visible``, ``on_home``, ``manual_end``, ``hidden_reason``, ``min_words``, ``kind``; ``titled`` and
+  ``visible``, ``on_home``, ``manual_end``, ``hidden_reason``, ``min_words``, ``max_words``, ``lines`` (how many
+  transcript lines with text the conversation shows: a repeated capture shows up as extra lines), ``kind``; ``titled`` and
   ``has_notes`` (the stored row has a non-empty title, overview); ``home_titled`` and ``home_has_notes``
   (the same, in the Home route's row; false when it is not on Home); ``holders`` (how many live
   conversations hold the label: ``1`` means nothing was duplicated). Every field must hold for one holder.
@@ -164,8 +165,9 @@ DEFAULT_LANGUAGE = 'en'
 AUDIO_SPAN_TOLERANCE = 0.05
 CHECK_FIELDS = (
     'recordings', 'recordings_include', 'visible', 'on_home', 'manual_end', 'hidden_reason', 'min_words', 'kind',
-    'titled', 'has_notes', 'home_titled', 'home_has_notes', 'holders', 'speakers',
+    'titled', 'has_notes', 'home_titled', 'home_has_notes', 'holders', 'speakers', 'max_words', 'lines',
 )  # fmt: skip
+COUNT_FIELDS = ('min_words', 'max_words', 'lines')
 # ``speakers`` expect keys: a minimum on a rate, a maximum on a rate or count, and the voice count.
 SPEAKER_MIN = ('attribution', 'owner_precision', 'owner_recall', 'named_accuracy', 'named_coverage')
 SPEAKER_MAX = ('wrong_name', 'owner_words')
@@ -592,6 +594,9 @@ def _check(raw: Any, where: str, labels: set[str], has_finish: bool, taps: int =
                 raise ScenarioError(f'{where}.{key}: a list of declared recording labels')
     if 'speakers' in fields:
         fields['speakers'] = _speaker_expect(fields['speakers'], where + '.speakers')
+    for key in COUNT_FIELDS:
+        if key in fields:
+            fields[key] = _count(fields[key], f'{where}.{key}')
     if 'holders' in fields and (isinstance(fields['holders'], bool) or not isinstance(fields['holders'], int)):
         raise ScenarioError(f'{where}.holders: a whole number of conversations')
     if 'outcome' in fields and fields['outcome'] not in RESPONSE_OUTCOMES:

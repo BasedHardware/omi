@@ -119,7 +119,6 @@ prod:
     DREAM_AGENT_FULL_CONTEXT_UIDS: [backend-sync, backend-sync-backfill]
     DREAM_AGENT_UID_ALLOWLIST: [backend, backend-integration, backend-sync, backend-sync-backfill]
     FAIR_USE_EXEMPT_UIDS: [backend-sync, backend-sync-backfill]
-    MEDIA_NOISE_MODE_SERVE_UID_SHA256S: [backend, backend-integration, backend-sync, backend-sync-backfill]
     OMI_MESSAGING_CHANNELS_UIDS: [backend]
     SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST: [backend, backend-integration, backend-sync, backend-sync-backfill]
     STT_CAP_RECOVERY_COHORT: [backend-sync-backfill]
