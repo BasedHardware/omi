@@ -18,6 +18,7 @@ import (
 
 const syncAdmissionPath = "/internal/finalization/sync-admission"
 const syncHandbackPath = "/internal/finalization/sync-handback"
+const syncRedrivePath = "/internal/finalization/sync-redrive"
 
 type syncAdmissionRequest struct {
 	Owner        string `json:"owner"`
@@ -36,8 +37,8 @@ type syncAdmissionEndpoint struct {
 	family           *finalization.Service
 }
 
-// handback is registered only while this runtime has Go admission closed.
-func (h syncAdmissionEndpoint) handback(w http.ResponseWriter, r *http.Request) {
+// recoverCustody is registered only while this runtime has Go admission closed.
+func (h syncAdmissionEndpoint) recoverCustody(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
 	defer cancel()
 	if !authorizedWorkerCaller(ctx, r.Header.Get("Authorization"), h.audience, h.caller, h.validate) {
@@ -46,8 +47,9 @@ func (h syncAdmissionEndpoint) handback(w http.ResponseWriter, r *http.Request) 
 	}
 	var req struct {
 		syncAdmissionRequest
-		Revision int64 `json:"revision"`
-		Epoch    int64 `json:"epoch"`
+		Revision   int64 `json:"revision"`
+		Epoch      int64 `json:"epoch"`
+		QueueEpoch int64 `json:"queue_epoch"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048))
 	decoder.DisallowUnknownFields()
@@ -56,13 +58,23 @@ func (h syncAdmissionEndpoint) handback(w http.ResponseWriter, r *http.Request) 
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	err := h.family.HandbackCompletedSync(ctx, finalization.Ref{Owner: req.Owner, ID: req.Conversation}, req.Revision, req.Epoch)
+	ref := finalization.Ref{Owner: req.Owner, ID: req.Conversation}
+	var err error
+	switch {
+	case r.URL.Path == syncHandbackPath && req.QueueEpoch == 0:
+		err = h.family.HandbackCompletedSync(ctx, ref, req.Revision, req.Epoch)
+	case r.URL.Path == syncRedrivePath && req.QueueEpoch > 0:
+		err = h.family.RedriveFoldedSync(ctx, ref, req.Revision, req.Epoch, req.QueueEpoch)
+	default:
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
 	switch {
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, finalization.ErrInvalid):
 		w.WriteHeader(http.StatusBadRequest)
-	case errors.Is(err, finalization.ErrStale), errors.Is(err, queue.ErrState), errors.Is(err, queue.ErrErased):
+	case errors.Is(err, finalization.ErrStale), errors.Is(err, queue.ErrState), errors.Is(err, queue.ErrErased), errors.Is(err, queue.ErrAbsent):
 		w.WriteHeader(http.StatusConflict)
 	default:
 		w.WriteHeader(http.StatusServiceUnavailable)
