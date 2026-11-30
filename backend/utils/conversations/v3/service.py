@@ -928,7 +928,6 @@ async def _plan_projection(
                         locked_append.place(
                             kept_row, {line['segment'].get('id'): locked_append.evidence(line) for line in short}
                         )
-                        chose.add(kept_row['id'])
                     # Only evidence overflowing: the kept row is part of the grown one, so within the hard limits.
                     if (
                         kept_row is None
@@ -939,6 +938,8 @@ async def _plan_projection(
                         if kept_row is None:
                             continue  # unwritten, the stored row and its claims stay exactly as they are
                         window, row = kept, kept_row
+                        if choosing:
+                            chose.add(row['id'])  # unprobed: the commit's own check decides (size_check.check)
             if owner_cuts and row.get('manual_end') and not row.get(planner.CUT_FIELD):
                 # Experiment end_open_conversation: remember the End that closed this conversation, so
                 # speech recorded before it that lands later still belongs here (planner.Ownership).
@@ -1074,6 +1075,12 @@ async def _plan_projection(
                 and prior.get('v3_process_failure_reason') == 'outline'
                 and not window.get('_outline_failed')
             )
+            companion_recovered = bool(outline_recovered and row.get(planner.HOME_OWNER_FIELD))
+            if companion_recovered:
+                # A continuation's speech ends with the End its owner holds: the recovered failure clears without
+                # adding a processing obligation for that End.
+                row.update(v3_process_failed=False, v3_process_failure_reason=None, summary_retryable=False)
+                outline_recovered = False
             needs_processing = (
                 not was_ended
                 or rewrite
@@ -1084,7 +1091,8 @@ async def _plan_projection(
             keep_prior_status = not needs_processing if first_open_gating else not (rewrite or promoted)
             if prior is not None and was_ended and keep_prior_status:
                 row['status'] = prior['status']
-                row['tile_state'] = 'done' if recovered_native_notes else prior.get('tile_state', 'done')
+                done = recovered_native_notes or companion_recovered
+                row['tile_state'] = 'done' if done else prior.get('tile_state', 'done')
             waiting = not transcription_failed and any(
                 policy.transcription_pending(recordings[l['conversation_id']]) for l in window['lines']
             )
@@ -1151,8 +1159,9 @@ async def _plan_projection(
         rows = await build(windows, merge, reserved, effects)
         over, hard = await run_blocking(db_executor, size_check.check, uid, rows, existing)
         if hard & chose and not last:
-            # The chosen evidence passed a hard limit: route those late turns to visible continuations (or, if the
-            # kept row still cannot store, append as main, whose measured append stores) rather than park.
+            # A reduced locked row (with any chosen evidence) passed a hard limit: route its late turns to visible
+            # continuations only if the reduced row, now probed, stores; else append as main, whose measured append
+            # stores. Never park on it.
             logger.info('event=v3_locked_late_append outcome=choice_over_limit rows=%d', len(hard & chose))
             plain |= hard & chose
             continue

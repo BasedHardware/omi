@@ -627,6 +627,8 @@ CUT_FIELD = 'v3_manual_cut_at'
 # Persisted on a continuation the hard limits split from a locked row (v3/locked_append): that owner. It carries the
 # owner's Home visibility, never its End.
 HOME_OWNER_FIELD = 'v3_home_owner'
+# Persisted with it, and kept when the link clears: the owner's End cut (or None), the receipt of an End it consumed.
+HOME_CUT_FIELD = 'v3_home_owner_cut'
 # Transient: that owner's End cut and Home fields, read by id when the pass did not load the owner itself.
 HOME_OWNER_META = '_v3_home_owner'
 
@@ -645,16 +647,15 @@ def owner_gone(owner):
 
 
 def _takes_end(row, line, existing):
-    """Whether ``row``, owning a window's last ``line``, takes the window's End. A continuation takes one only on
-    proof of a distinct End, cut after its resolved owner's; once its owner is gone it is an ordinary row."""
-    if not row.get(HOME_OWNER_FIELD):
+    """Whether ``row``, owning a window's last ``line``, takes the window's End. A continuation, or a row that was
+    one (``HOME_CUT_FIELD``), takes one only on proof of a distinct End: cut after its owner's, as resolved or as
+    the receipt it keeps once the owner is gone."""
+    if HOME_OWNER_FIELD not in row and HOME_CUT_FIELD not in row:
         return True
     home = home_owner(row, existing)
-    if home is None:
+    if row.get(HOME_OWNER_FIELD) and home is None:
         return False
-    if owner_gone(home):
-        return True
-    cut = home.get(CUT_FIELD)
+    cut = (home or {}).get(CUT_FIELD) or row.get(HOME_CUT_FIELD)
     return isinstance(cut, datetime) and line['start'] > cut
 
 

@@ -79,12 +79,15 @@ def overflows(uid, row, prior):
 def shown_as_owner(row, window, planned, existing):
     """Give a continuation its owner's effective Home visibility: the owner as planned in this pass (``planned``),
     else as loaded or read by id. It is persisted on every build while the owner stands, and the link is cleared once
-    the owner is gone; its own classification and End are untouched (``planner._takes_end``)."""
+    the owner is gone, keeping the owner's End receipt; its own classification and End are untouched
+    (``planner._takes_end``)."""
     if window.get(OWNER_FIELD):
         row[OWNER_FIELD] = window[OWNER_FIELD]
     owner = planner.home_owner(row, planned, existing)
     if owner is None:
         return
+    # The End receipt outlives the link: a removed owner's cut is never this row's to take (planner._takes_end).
+    row[planner.HOME_CUT_FIELD] = owner.get(planner.CUT_FIELD) or row.get(planner.HOME_CUT_FIELD)
     if planner.owner_gone(owner):
         row.pop(OWNER_FIELD, None)
         return
