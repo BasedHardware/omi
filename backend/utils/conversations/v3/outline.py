@@ -265,6 +265,7 @@ def stretches(
     manual_cuts=(),
     continuity=False,
     settle_older=False,
+    unreadable_held=(),
 ):
     """``manual_cuts`` are owner-level end instants (experiment ``end_open_conversation``); empty is the baseline.
 
@@ -559,7 +560,7 @@ def stretches(
             ).encode()
         ).hexdigest()
     if settle_older and settle_on_landing:
-        groups = _settle_older(groups, members, now, silence_gap, lock_delay)
+        groups = _settle_older(groups, members, now, silence_gap, lock_delay, unreadable_held=unreadable_held)
     return groups
 
 
@@ -585,7 +586,6 @@ def _audio_covers(members, left, right):
             policy.capture_clock(row.get('server_batch_audio_end'))
             or utc(row.get('sync_recorded_end_at'))
             or utc(row.get('recorded_end'))
-            or utc(row.get('finished_at'))
         )
         if start is not None and end is not None and end > start:
             spans.append((start, end))
@@ -597,7 +597,37 @@ def _audio_covers(members, left, right):
     return cursor >= right
 
 
-def _settle_older(groups, members, now, silence_gap, lock_delay):
+def _blocked_by_unreadable_held(group, held, unreadable_held, silence_gap):
+    """Whether a retryable unreadable pending recording shares this stretch's hold or sits within silence_gap."""
+    if not unreadable_held:
+        return False
+    group_start = group['lines'][0]['start']
+    group_end = group['end']
+    for row in unreadable_held:
+        row_hold = row.get(policy.SETTLE_UNTIL_FIELD)
+        if row_hold is not None and row_hold in held:
+            return True
+        start = (
+            policy.capture_clock(row.get('server_batch_audio_start'))
+            or utc(row.get('recorded_start'))
+            or utc(row.get('started_at'))
+        )
+        end = (
+            policy.capture_clock(row.get('server_batch_audio_end'))
+            or utc(row.get('sync_recorded_end_at'))
+            or utc(row.get('recorded_end'))
+            or utc(row.get('finished_at'))
+        )
+        if start is None:
+            continue
+        if end is None or end < start:
+            end = start
+        if start <= group_end + silence_gap and end + silence_gap >= group_start:
+            return True
+    return False
+
+
+def _settle_older(groups, members, now, silence_gap, lock_delay, *, unreadable_held=()):
     """The stretches to plan now: an older one of old speech that landed recently waits while it settles.
 
     Only the newest stretch may stay open, so every older one finishes at once, however recently its speech landed.
@@ -606,8 +636,9 @@ def _settle_older(groups, members, now, silence_gap, lock_delay):
     is old by its speech clock but not yet by its landing clock, and whose next silence gap of audio has not landed,
     is left out until its own lock delay has passed after its last landing, as the newest stretch waits, with its
     sources pending until then (SETTLE_UNTIL); a file landing meanwhile joins it. The stored hold remembers this
-    decision when the newer speech leaves the loaded page. A placed, shared, manually ended or capped stretch
-    is planned as before.
+    decision when the newer speech leaves the loaded page. A stretch sharing a hold or within ``silence_gap`` of a
+    temporarily unreadable pending source is also deferred so a transient read error cannot split it. A placed,
+    shared, manually ended or capped stretch is planned as before.
     """
     by_id = {row['id']: row for row in members}
     stretch_of = {}
@@ -619,17 +650,24 @@ def _settle_older(groups, members, now, silence_gap, lock_delay):
         rids = group_rids(group)
         held = [by_id[rid][policy.SETTLE_UNTIL_FIELD] for rid in rids if by_id[rid].get(policy.SETTLE_UNTIL_FIELD)]
         deadline = max([group['settle_from'] + lock_delay, *held])
-        if (
-            (index + 1 < len(groups) or held)
-            and now - group['end'] >= lock_delay
-            and now < deadline
+        deferrable = (
+            now - group['end'] >= lock_delay
             and not group['manual_end']
-            # Recorded silence after it proves it ended; audio not yet landed may still carry its speech.
-            and not _audio_covers(members, group['end'], group['end'] + silence_gap)
             and not group.get('after_manual_end')
             and not group.get('window_cap_end')
             and not group.get('after_window_cap')
             and all(not by_id[rid].get('claims') and stretch_of[rid] == {index} for rid in rids)
+        )
+        if deferrable and _blocked_by_unreadable_held(group, held, unreadable_held, silence_gap):
+            for rid in rids:
+                by_id[rid][SETTLE_UNTIL] = deadline
+            continue
+        if (
+            deferrable
+            and (index + 1 < len(groups) or held)
+            and now < deadline
+            # Recorded silence after it proves it ended; audio not yet landed may still carry its speech.
+            and not _audio_covers(members, group['end'], group['end'] + silence_gap)
         ):
             for rid in rids:
                 by_id[rid][SETTLE_UNTIL] = deadline

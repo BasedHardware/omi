@@ -724,7 +724,11 @@ async def _after_projection(
     if settling and not derive:
         # An older stretch left out while its speech settles is planned when its wait ends.
         metrics.safe_metric(lambda: metrics.SETTLE_OLDER.inc())
-        await run_blocking(db_executor, enqueue, uid, at=min(settling), settlement=True)
+        future = [due for due in settling if due > now]
+        if future:
+            await run_blocking(db_executor, enqueue, uid, at=min(future), settlement=True)
+        if any(due <= now for due in settling):
+            await run_blocking(db_executor, enqueue, uid, at=now + RACE_RETRY)
     for row in rows:
         prior = existing.get(row['id']) or {}
         if (
@@ -1323,6 +1327,14 @@ async def reconcile(
             return 'stored'
         now = datetime.now(timezone.utc)
         eligible = [r for r in recordings.values() if policy.builder_eligible(r)]
+        unreadable_held = [
+            r
+            for r in recordings.values()
+            if r.get('_v3_unreadable_retryable')
+            and r.get('v3_pending')
+            and not r.get('claims')
+            and policy.builder_eligible({**r, '_v3_unreadable': False})
+        ]
         custom_timing = (silence_seconds, lock_seconds) != (DEFAULT_BOUNDARY_SECONDS, DEFAULT_BOUNDARY_SECONDS)
         silence_gap, lock_delay = timedelta(seconds=silence_seconds), timedelta(seconds=lock_seconds)
         owner_cuts = []
@@ -1346,6 +1358,7 @@ async def reconcile(
                 # Live passes only: backfill and re-derive keep their windowing (cuts there are long settled).
                 continuity=capture_continuity_enabled() and not derive,
                 settle_older=not (derive or on_open),
+                unreadable_held=unreadable_held,
             )
         if live and any(not g['finished'] or (g.get('window_cap_end') and not g['locked']) for g in groups):
             # Speech within five minutes of now is still the live builder's; refuse before any paid call.

@@ -115,7 +115,7 @@ def test_main_plans_the_older_stretch_whenever_it_is_not_an_unplaced_settling_on
         first['v3_manual_end'] = True
     elif case == 'recorded_silence':
         # Its audio runs on past a whole silence gap with no speech: it ended, and nothing more of it can land.
-        first['finished_at'] = T0 + timedelta(minutes=15)
+        first['recorded_end'] = T0 + timedelta(minutes=15)
     else:
         first['v3_speech_landed_at'] = ARRIVAL - LOCK
     groups = stretches([first, newer], now, settle_older=True)
@@ -160,6 +160,7 @@ def test_the_newest_stretch_is_never_left_out():
         ({'status': 'failed'}, False),
         ({'record_lane_owner': None, 'record_projection_revision': None}, False),
         ({'recorded_end': T0 + timedelta(seconds=200)}, False),
+        ({'recorded_end': None, 'finished_at': ARRIVAL}, False),
         ({'finished_at': None, 'recorded_end': T0 + timedelta(seconds=440)}, True),
         ({}, True),
     ],
@@ -175,6 +176,7 @@ def test_only_resolved_transcription_can_prove_recorded_silence(overrides, cover
         **{
             'record_lane_owner': 'batch_live_v1',
             'record_projection_revision': 1,
+            'recorded_end': T0 + timedelta(seconds=440),
             'transcript_segments': [],
             **overrides,
         },
@@ -182,6 +184,16 @@ def test_only_resolved_transcription_can_prove_recorded_silence(overrides, cover
     groups = stretches([first, silence, newer], ARRIVAL, settle_older=True)
     assert (outline.SETTLE_UNTIL not in first) == covered
     assert [outline.group_rids(group) for group in groups] == ([{'f1'}, {'live'}] if covered else [{'live'}])
+
+
+def test_skewed_finished_at_without_capture_bounds_does_not_veto_settlement():
+    # A completed sync source whose finished_at was stamped at its two-hour-late arrival (without
+    # recorded_end / sync_recorded_end_at / server_batch_audio_end) must still wait to settle.
+    first = talk('f1', T0, 120, ARRIVAL, finished_at=ARRIVAL)
+    newer = talk('live', ARRIVAL - timedelta(minutes=10), 590, ARRIVAL, status='in_progress')
+    (group,) = stretches([first, newer], ARRIVAL + timedelta(seconds=5), settle_older=True)
+    assert outline.group_rids(group) == {'live'}
+    assert first[outline.SETTLE_UNTIL] == ARRIVAL + LOCK
 
 
 @pytest.mark.asyncio
@@ -214,6 +226,37 @@ async def test_the_owner_is_woken_when_the_wait_ends(monkeypatch, derive):
         now=now,
     )
     assert woken == ([] if derive else [{'at': ARRIVAL + LOCK, 'settlement': True}])
+
+
+@pytest.mark.asyncio
+async def test_past_settlement_deadline_schedules_retry_wake(monkeypatch):
+    woken = []
+
+    async def blocking(pool, fn, *args, **kwargs):
+        if fn is service.enqueue:
+            woken.append(kwargs)
+
+    monkeypatch.setattr(service, 'run_blocking', blocking)
+    monkeypatch.setattr(service, 'live_title_enabled', lambda: False)
+    now = ARRIVAL + LOCK
+    recordings = {'f2': talk('f2', T0, 120, ARRIVAL, **{outline.SETTLE_UNTIL: ARRIVAL + LOCK})}
+    await service._after_projection(
+        UID,
+        'builder',
+        'token',
+        [],
+        recordings,
+        [],
+        {},
+        derive=False,
+        on_open=False,
+        moved=set(),
+        custom_timing=False,
+        silence_gap=LOCK,
+        lock_delay=LOCK,
+        now=now,
+    )
+    assert woken == [{'at': now + service.RACE_RETRY}]
 
 
 def put(strict, row):
@@ -282,6 +325,130 @@ async def test_transient_decode_failure_preserves_held_source_until_recovery(str
     assert not strict.rows[path('f1')]['v3_pending']
     assert strict.rows[path('f1')]['v3_pending_since'] is None
     assert strict.rows[path('f1')][policy.SETTLE_UNTIL_FIELD] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('exc_cls', [store.TranscriptBlobAbsent, store.TranscriptShredded, FileNotFoundError])
+async def test_permanently_unreadable_recording_clears_pending_and_hold(strict, monkeypatch, exc_cls):
+    live_until(strict, ARRIVAL)
+    put(strict, talk('f1', T0, 120, ARRIVAL))
+
+    async def run(now):
+        return await reconcile_at(strict, monkeypatch, now, loader=lambda *a, **kw: load_pending_page(strict, *a, **kw))
+
+    assert await run(ARRIVAL) == 'committed'
+    deadline = ARRIVAL + LOCK
+    assert strict.rows[path('f1')][policy.SETTLE_UNTIL_FIELD] == deadline
+    decode = store.conversations.decode_transcript_segments_verified
+
+    def fail_permanently(uid, segments, compressed):
+        if segments and segments[0].get('id') == 'f1-0':
+            raise exc_cls('permanent transcript loss')
+        return decode(uid, segments, compressed)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(store.conversations, 'decode_transcript_segments_verified', fail_permanently)
+        assert await run(deadline) == 'committed'
+    row = strict.rows[path('f1')]
+    assert row['v3_pending'] is False
+    assert row['v3_pending_since'] is None
+    assert row[policy.SETTLE_UNTIL_FIELD] is None
+    assert row['claims'] == [] and not cards(strict, 'f1')
+
+
+@pytest.mark.asyncio
+async def test_transient_decode_failure_on_one_held_source_defers_stretch_without_splitting(strict, monkeypatch):
+    # Both F1 and F2 are held until +5761s. Failing F1's decode at +5761s must defer F2 too rather than
+    # publishing F2 alone and splitting the talk into two cards when F1 recovers at +5762s.
+    def at(seconds):
+        return T0 + timedelta(seconds=seconds)
+
+    async def run(seconds):
+        return await reconcile_at(
+            strict, monkeypatch, at(seconds), loader=lambda *a, **kw: load_pending_page(strict, *a, **kw)
+        )
+
+    put(strict, talk('live', at(4415), 600, at(5015)))
+    assert await run(5015) == 'committed'
+    put(strict, talk('f1', T0, 120, at(5270)))
+    assert await run(5270) == 'committed'
+    # An unrelated older talk far away from F1/F2 has its own earlier deadline and must not be blocked by F1.
+    put(strict, talk('other', at(2000), 120, at(5300)))
+    assert await run(5300) == 'committed'
+    assert await run(5315) == 'committed'
+    put(strict, talk('f2', at(121), 120, at(5461)))
+    assert await run(5461) == 'committed'
+    assert strict.rows[path('f1')][policy.SETTLE_UNTIL_FIELD] == at(5761)
+    assert strict.rows[path('f2')][policy.SETTLE_UNTIL_FIELD] == at(5761)
+    assert strict.rows[path('other')][policy.SETTLE_UNTIL_FIELD] == at(5600)
+
+    decode = store.conversations.decode_transcript_segments_verified
+
+    def fail_for_f1(uid, segments, compressed):
+        if segments and segments[0].get('id') == 'f1-0':
+            raise ValueError('synthetic transient decode failure')
+        return decode(uid, segments, compressed)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(store.conversations, 'decode_transcript_segments_verified', fail_for_f1)
+        assert await run(5761) == 'committed'
+
+    assert not cards(strict, 'f1') and not cards(strict, 'f2')
+    assert len(cards(strict, 'other')) == 1
+    for rid in ('f1', 'f2'):
+        row = strict.rows[path(rid)]
+        assert (row['v3_pending'], row['v3_pending_since'], row[policy.SETTLE_UNTIL_FIELD]) == (
+            True,
+            at(5761),
+            at(5761),
+        )
+
+    assert await run(5762) == 'committed'
+    (card,) = cards(strict, 'f1')
+    assert cards(strict, 'f2') == [card]
+    assert card['v3_recording_ids'] == ['f1', 'f2'] and not planner_open(card)
+    for rid in ('f1', 'f2'):
+        row = strict.rows[path(rid)]
+        assert row['v3_pending'] is False
+        assert row['v3_pending_since'] is None
+        assert row[policy.SETTLE_UNTIL_FIELD] is None
+
+
+@pytest.mark.asyncio
+async def test_permanently_unreadable_sibling_does_not_block_remaining_held_source(strict, monkeypatch):
+    def at(seconds):
+        return T0 + timedelta(seconds=seconds)
+
+    async def run(seconds):
+        return await reconcile_at(
+            strict, monkeypatch, at(seconds), loader=lambda *a, **kw: load_pending_page(strict, *a, **kw)
+        )
+
+    put(strict, talk('live', at(4415), 600, at(5015)))
+    assert await run(5015) == 'committed'
+    put(strict, talk('f1', T0, 120, at(5270)))
+    assert await run(5270) == 'committed'
+    assert await run(5315) == 'committed'
+    put(strict, talk('f2', at(121), 120, at(5461)))
+    assert await run(5461) == 'committed'
+    decode = store.conversations.decode_transcript_segments_verified
+
+    def absent_for_f1(uid, segments, compressed):
+        if segments and segments[0].get('id') == 'f1-0':
+            raise store.TranscriptBlobAbsent('deleted blob')
+        return decode(uid, segments, compressed)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(store.conversations, 'decode_transcript_segments_verified', absent_for_f1)
+        assert await run(5761) == 'committed'
+
+    (card,) = cards(strict, 'f2')
+    assert card['v3_recording_ids'] == ['f2'] and not planner_open(card)
+    assert not cards(strict, 'f1')
+    for rid in ('f1', 'f2'):
+        assert strict.rows[path(rid)]['v3_pending'] is False
+        assert strict.rows[path(rid)]['v3_pending_since'] is None
+        assert strict.rows[path(rid)][policy.SETTLE_UNTIL_FIELD] is None
 
 
 @pytest.mark.asyncio

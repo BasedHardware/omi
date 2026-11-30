@@ -233,6 +233,7 @@ def recording_input(uid, snapshot, *, skip_terminal=False):
     if not snapshot.exists:
         return None
     raw = snapshot.to_dict() or {}
+    retryable_unreadable = False
     if (
         not (skip_terminal and terminal_recording(raw))
         and raw.get('data_protection_level') != 'private'
@@ -240,8 +241,11 @@ def recording_input(uid, snapshot, *, skip_terminal=False):
     ):
         try:
             row = decode_row(uid, snapshot)
-        except (ValueError, TypeError, FileNotFoundError, TranscriptBlobAbsent, TranscriptShredded, Conflict):
+        except (FileNotFoundError, TranscriptBlobAbsent, TranscriptShredded):
             row = None
+        except (ValueError, TypeError, Conflict):
+            row = None
+            retryable_unreadable = True
         if row is not None:
             row['_v3_fence'] = source_fence(raw)
             return row
@@ -250,6 +254,7 @@ def recording_input(uid, snapshot, *, skip_terminal=False):
         'id': snapshot.id,
         '_v3_revision': snapshot.update_time,
         '_v3_unreadable': True,
+        **({'_v3_unreadable_retryable': True} if retryable_unreadable else {}),
         '_v3_fence': source_fence(raw),
         collisions.FIELDS_KEY: collisions.fingerprint(raw),
     }
@@ -1694,7 +1699,7 @@ def commit_projection(
                 continue  # Existing custody is retained even when terminal cleanup is disabled.
             hold_patch = {}
             unreadable = (
-                recording.get('_v3_unreadable')
+                recording.get('_v3_unreadable_retryable')
                 and recording.get('v3_pending')
                 and policy.builder_eligible({**recording, '_v3_unreadable': False})
             )
