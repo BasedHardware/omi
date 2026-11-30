@@ -376,42 +376,6 @@ def read_pack(
     return pcm
 
 
-def verified_pcm_paths(bucket, uid: str, conversation_id: str, chunks, sample_rate):
-    """Only skip a write with full committed coverage and a capture-PCM identity proof."""
-    if sample_rate != 16000:
-        return None
-    packs = list_packs(bucket, uid, conversation_id)
-    verified = []
-    decoded = {}
-    for chunk in chunks:
-        span = chunk.get('span') or {}
-        if span.get('sample_rate') != 16000:
-            return None
-        start = float(chunk['timestamp'])
-        payload = chunk['data']
-        end = start + len(payload) / 32000
-        pack = next(
-            (item for item in packs if item['timestamp'] <= start + 0.0001 and item['raw_end'] >= end - 0.0001), None
-        )
-        if pack is None:
-            return None
-        path = pack['path']
-        if path not in decoded:
-            decoded[path] = read_pack(bucket, path, uid)
-        offset = (pack.get('raw_offset_samples', 0) + round((start - pack['timestamp']) * 16000)) * 2
-        whole_pack_proof = (
-            'raw_offset_samples' not in pack
-            and offset == 0
-            and len(payload) == len(decoded[path])
-            and pack.get('pcm_sha256') == hashlib.sha256(payload).hexdigest()
-        )
-        if not whole_pack_proof and decoded[path][offset : offset + len(payload)] != payload:
-            return None
-        if path not in verified:
-            verified.append(path)
-    return verified
-
-
 def pcm_for_span(bucket, uid: str, conversation_id: str, span, *, expected_sha256: str | None = None, memo=None):
     if not span or span['sample_rate'] != 16000 or not expected_sha256:
         # Historical PCM often has no raw identity. This optional lookup is

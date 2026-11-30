@@ -582,7 +582,9 @@ describe("health and headline in ledger mode", () => {
       live: 0,
     });
     expect(health.variableMargin.some((r) => r.marginPct === 64.3)).toBe(false);
-    expect(health.variableMarginSource).toEqual([{ text: "Settled · Nov 26" }]);
+    expect(health.variableMarginSource).toEqual([
+      { text: "Settled · Nov 26", costTitle: "Cost vs revenue" },
+    ]);
     expect(health.marginLive).toEqual([]);
     expect(health.estimates).toEqual([]);
     const headline = headlineFrames(legs, null, now);
@@ -596,6 +598,9 @@ describe("health and headline in ledger mode", () => {
     vi.stubEnv("OMI_TV_COST_SOURCE", "ledger");
     const old = ledger(3);
     old.margin = old.margin.map((m) => ({ ...m, currentBasis: false }));
+    expect(
+      healthFrames({ ledger: old }, null, now).variableMarginSource[0].costTitle
+    ).toBe("Cost vs revenue");
     expect(headlineFrames({ ledger: old }, null, now).netCost).toEqual([
       { date: "2026-11-27T00:00:00Z", value: null },
     ]);
@@ -608,7 +613,7 @@ describe("health and headline in ledger mode", () => {
       expect(health.cost).toEqual([]);
       expect(health.variableMargin).toEqual([]);
       expect(health.variableMarginSource).toEqual([
-        { text: "Ledger unavailable" },
+        { text: "Ledger unavailable", costTitle: "Ledger unavailable" },
       ]);
       expect(health.marginStatus[0].text).toContain(
         "margin ledger unavailable"
@@ -670,7 +675,7 @@ describe("the ledger leg", () => {
     expect(live).not.toHaveBeenCalled();
     expect(on.frames.cost.at(-1)).toMatchObject({ total: 500, gap: null });
     expect(on.frames.variableMarginSource).toEqual([
-      { text: "Settled · Nov 26" },
+      { text: "Settled · Nov 26", costTitle: "Cost vs revenue" },
     ]);
     expect(on.gaps.ledger).toBeUndefined();
 
@@ -705,7 +710,7 @@ describe("the ledger leg", () => {
     expect(p.frames.cost).toEqual([]);
     expect(p.frames.variableMargin).toEqual([]);
     expect(p.frames.variableMarginSource).toEqual([
-      { text: "Ledger unavailable" },
+      { text: "Ledger unavailable", costTitle: "Ledger unavailable" },
     ]);
   });
 
@@ -723,7 +728,7 @@ describe("the ledger leg", () => {
       s
     );
     expect(good.frames.variableMarginSource).toEqual([
-      { text: "Settled · Nov 26" },
+      { text: "Settled · Nov 26", costTitle: "Cost vs revenue" },
     ]);
     // A successful read with spend rows but no view rows: not an outage, so the
     // cached good value is not kept.
@@ -738,7 +743,7 @@ describe("the ledger leg", () => {
     expect(empty.frames.cost).toEqual([]);
     expect(empty.frames.variableMargin).toEqual([]);
     expect(empty.frames.variableMarginSource).toEqual([
-      { text: "Ledger unavailable" },
+      { text: "Ledger unavailable", costTitle: "Ledger unavailable" },
     ]);
   });
 });
