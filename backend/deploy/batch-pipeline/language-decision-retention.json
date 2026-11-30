@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "field": "expires_at",
+  "collection_groups": ["batch_pipeline_prod_language_decisions", "batch_pipeline_dev_language_decisions"],
+  "decision_retention_days": 7,
+  "privacy_authority_ttl": false
+}

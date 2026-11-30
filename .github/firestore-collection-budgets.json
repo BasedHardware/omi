@@ -487,6 +487,18 @@
       "basis": "planning-bound",
       "source": "SCA-5263: operator-invoked only, never on a serving path. Pages the existing allowance_held + owner_key + capture_at + segment_id index (the hold controller's allowance_page query) 100 rows at a time for one owner, capped at 20,000 rows, and point-reads each row's duration: at most 40,000 reads per invocation (2 per row); a parked backlog is tens of units. At most four capped invocations a day (status, dry run, apply, check).",
       "reviewed": "2026-11-28"
+    },
+    {
+      "site": "backend/database/batch_pipeline_language_decisions.py",
+      "expression": "f'{namespace}_{TABLE}'",
+      "collection_pattern": "batch_pipeline_*_language_decisions",
+      "owner": "Goal: Margin (sync intake LID decision reuse)",
+      "unit": "one sync upload with a conversation id that reaches the intake language probe",
+      "reads_per_unit_budget": 1,
+      "reads_per_day_budget": 200000,
+      "basis": "planning-bound",
+      "source": "Code bound: utils/batch_pipeline/language_decision_reuse.py reads one document by id (no query, no retry) at most once per upload, only when BATCH_LANGUAGE_DECISION_REUSE_ENABLED is on, the upload has a conversation id and its input language would be probed; writes are create-only, at most one per conversation per 7-day expires_at window. Planning envelope: the 2026-11-30 probe volume of about 1,167 audio-hours/day at up to 30 s per probe is about 140,000 probes/day, an upper bound on probing uploads; rounded to 200,000. Not a measurement; rebudget from the omi_batch_pipeline_language_decision_reuse_total readback.",
+      "reviewed": "2026-11-30"
     }
   ],
   "exempt": [
