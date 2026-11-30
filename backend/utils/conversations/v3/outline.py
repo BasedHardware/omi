@@ -149,6 +149,9 @@ FINISH_PREDECESSORS = '_v3_finish_predecessors'
 # Set by ``stretches`` on every source a held Finish depends on (its own recording, and recordings whose
 # speech after the cut waits): the commit keeps them pending until then (``preview_wakes``).
 HOLD_UNTIL = '_v3_hold_until'
+# Set by the loader on a source whose next capture may still carry the stretch's speech (a rotation, or a seal
+# that cut live speech): the last stretch holding that source stays open, whichever source spoke last.
+SUCCESSOR_HOLD = '_v3_successor_hold'
 
 
 def capture_origin(row):
@@ -516,13 +519,15 @@ def stretches(
         # still be open. Page continuation and future-dated speech must not also hold an earlier one
         # open: two open stretches never commit (multiple_open_conversations parks the owner).
         later = index + 1 < len(groups)
+        rids = group_rids(group)
         continues = not later and any(
-            r.get('_v3_page_continues') and r['id'] == group['lines'][-1]['conversation_id'] for r in members
+            (r.get('_v3_page_continues') and r['id'] == group['lines'][-1]['conversation_id'])
+            or (r.get(SUCCESSOR_HOLD) and r['id'] in rids)
+            for r in members
         )
         # When settlement uses the landing clock, age counts from the later of speech and landing:
         # an offline batch whose speech is already old must not lock the moment it arrives, or each
         # later batch appends a fresh card behind it.
-        rids = group_rids(group)
         landed = [
             r['v3_speech_landed_at']
             for r in members
