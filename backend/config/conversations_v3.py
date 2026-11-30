@@ -3,7 +3,7 @@
 import logging
 import os
 
-from config.refactor_modes import default_on
+from config.refactor_modes import default_off, default_on
 from config.rollout_cohorts import (
     V3_HOLDOUT_COHORT,
     RolloutCohortUnavailable,
@@ -77,6 +77,10 @@ def commit_lease_renewal_enabled() -> bool:
 
 def transcript_size_cap_enabled() -> bool:
     return default_on('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP')
+
+
+def multipart_transcript_write_enabled() -> bool:
+    return default_off('CONVERSATIONS_V3_MULTIPART_WRITES')
 
 
 def size_quarantine_enabled() -> bool:
