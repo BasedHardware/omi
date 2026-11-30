@@ -1,3 +1,5 @@
+// The Connect page's Add Device panel on iOS 18+: Apple's accessory picker plus a direct connect by
+// identifier (AccessoryPairingFlow), in place of the scan list iOS no longer lets the app use.
 import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';

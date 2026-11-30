@@ -234,8 +234,6 @@ String accessoryPairingFailureText(BuildContext context, AccessoryPairingFailure
 Future<void> releaseAccessory(BtDevice device) async {
   try {
     await ServiceManager.instance().device.disconnectDevice(device.id);
-  } catch (_) {
-    // Best effort; the removal below is what frees the device.
-  }
+  } catch (_) {} // omi-ux-allow: silent-catch -- background cleanup; the removal below frees the device
   await AccessorySetup.instance.remove(device.id);
 }
