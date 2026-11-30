@@ -169,6 +169,13 @@ def absorb_late_speech_enabled() -> bool:
     return default_on('CONVERSATIONS_V3_ABSORB_LATE_SPEECH')
 
 
+def sitdown_at_default_enabled() -> bool:
+    """Default on. Sit-down cutting (gap marks, ``outline.SITDOWN_RULE``, ``planner._join_sitdown``) applies at the
+    default five-minute silence gap too, not only above it: topic turns inside one continuous stretch stay one
+    card. Off restores hard topic boundaries at the default gap."""
+    return default_on('CONVERSATIONS_V3_SITDOWN_AT_DEFAULT')
+
+
 def stretch_cohesion_enabled() -> bool:
     return os.getenv('CONVERSATIONS_V3_STRETCH_COHESION', 'on').strip().lower() not in {'off', 'false', '0', 'no'}
 

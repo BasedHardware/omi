@@ -4,11 +4,11 @@ Engine carried from d5798e416a6; no episode/daypart policy or persistence.
 """
 
 import hashlib
-import os
 import json
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 
+from config.conversations_v3 import sitdown_at_default_enabled
 from utils.conversations.v3 import policy
 from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH, FINISH_STAMP_FIELD
 from utils.speakers.display import outline_speaker_labels
@@ -127,9 +127,9 @@ SITDOWN_RULE = (
 
 
 def sitdown(silence_gap):
-    """Sit-down cutting applies whenever the silence gap is longer than the five-minute default, or at the
-    default gap when CONVERSATIONS_V3_SITDOWN_AT_DEFAULT is on (lab arm: join without a longer close)."""
-    return silence_gap > SILENCE or os.getenv('CONVERSATIONS_V3_SITDOWN_AT_DEFAULT', 'off').strip().lower() == 'on'
+    """Sit-down cutting applies whenever the silence gap is longer than the five-minute default, and at the
+    default gap while ``sitdown_at_default_enabled`` (default on)."""
+    return silence_gap > SILENCE or (silence_gap == SILENCE and sitdown_at_default_enabled())
 
 
 # Clock slack when matching the same speech captured by two recordings.

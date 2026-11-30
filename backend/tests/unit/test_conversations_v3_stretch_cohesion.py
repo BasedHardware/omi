@@ -106,7 +106,8 @@ def test_cap_does_not_pool_word_eligibility(monkeypatch):
     )
 
 
-def test_short_media_and_recognized_background_keep_their_visibility_policy():
+def test_short_media_and_recognized_background_keep_their_visibility_policy(monkeypatch):
+    monkeypatch.setenv('CONVERSATIONS_V3_SITDOWN_AT_DEFAULT', 'off')  # hard topic boundaries at the default gap
     raw = recording([segment(0, 10), segment(2, 320), segment(4, 10), segment(6, 20)], _v3_wearer_recognized=True)
     groups = outline.stretches([raw], AT + timedelta(minutes=10))
     entries = [[{**entry(1), 'kind': 'media'}, entry(2), {**entry(3), 'kind': 'background'}, entry(4)]]
@@ -194,6 +195,7 @@ def test_cap_rebases_sections_for_a_topic_spanning_the_boundary(monkeypatch):
 
 
 def test_resume_merges_within_the_cap_partition_and_keeps_sections(monkeypatch):
+    monkeypatch.setenv('CONVERSATIONS_V3_SITDOWN_AT_DEFAULT', 'off')  # hard topic boundaries at the default gap
     monkeypatch.setattr(planner, 'CAP', timedelta(seconds=10))
     raw = recording([segment(i, 320) for i in (0, 8, 9, 18)])
     topics = [entry(1), entry(2), {**entry(3), 'resumes_previous': True}, {**entry(4), 'resumes_previous': True}]
