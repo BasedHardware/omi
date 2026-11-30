@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 from routers import users as users_router
 
@@ -44,3 +46,18 @@ def test_already_on_stays_on(state, enable):
     users_router.set_training_data_opt_in_status(enable_cloud_sync=enable, uid=UID)
 
     assert state['cloud_sync'] is True
+
+
+@pytest.mark.parametrize(
+    'query, expected', [('', False), ('?enable_cloud_sync=false', False), ('?enable_cloud_sync=true', True)]
+)
+def test_over_http_only_an_explicit_true_turns_cloud_sync_on(state, query, expected):
+    app = FastAPI()
+    app.include_router(users_router.router)
+    app.dependency_overrides[users_router.auth.get_current_user_uid] = lambda: UID
+
+    response = TestClient(app).post(f'/v1/users/training-data-opt-in{query}')
+
+    assert response.status_code == 200 and response.json()['status'] == 'ok'
+    assert state['cloud_sync'] is expected
+    assert state['opt_in'] == 'pending_review'
