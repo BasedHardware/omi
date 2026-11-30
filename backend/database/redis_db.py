@@ -1593,6 +1593,29 @@ def check_credits_invalidation(uid: str) -> bool:
 # ******************************************************
 
 
+def try_acquire_v3_memory_extraction_lock(uid: str, token: str, ttl: int = 300) -> bool:
+    """One memory extraction per owner at a time, for the v3 memory stage (utils/conversations/v3/memory.py).
+
+    Extractions for one owner contend on the owner's memory state: run together they lose each other's
+    compare-and-set and repeat their model calls. That costs retries, never data, so this fails open: an
+    unreachable Redis lets the extraction run.
+    """
+    try:
+        return r.set(f'users:{uid}:v3_memory_extraction_lock', token, ex=ttl, nx=True) is not None
+    except Exception as error:
+        logger.warning('v3 memory extraction lock unavailable; running unlocked: %s', type(error).__name__)
+        return True
+
+
+def release_v3_memory_extraction_lock(uid: str, token: str) -> None:
+    """Release the owner's memory extraction lock only while this token holds it (it expires by itself)."""
+    try:
+        # client=r: the script object was registered at import; run it on the client in use now.
+        _RELEASE_NOTIFICATIONS_JOB_RUN_LOCK_LUA(keys=[f'users:{uid}:v3_memory_extraction_lock'], args=[token], client=r)
+    except Exception as error:
+        logger.warning('Failed to release v3 memory extraction lock: %s', type(error).__name__)
+
+
 def try_acquire_goal_extraction_lock(uid: str, ttl: int = 300) -> bool:
     """Per-user rate limit for goal extraction. Returns True if acquired (not rate limited)."""
     result = r.set(f'users:{uid}:goal_extraction_lock', '1', ex=ttl, nx=True)

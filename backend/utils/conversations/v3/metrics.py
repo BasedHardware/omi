@@ -45,6 +45,16 @@ CREATED_DELIVERIES = Counter(
     'Conversation-created integration deliveries for derived conversations',
     ['outcome'],
 )
+MEMORY_EXTRACTIONS = Counter(
+    'omi_conversations_v3_memory_extractions_total',
+    'Memory extractions owed by a summary pass that ran as their own stage, by outcome',
+    ['outcome'],
+)
+STAGE_HANDOFFS = Counter(
+    'omi_conversations_v3_stage_handoffs_total',
+    'How a conversation stage was started after the one before it: enqueued to its queue or run in the same task',
+    ['stage', 'mode'],
+)
 WINDOW_CAP_CUTS = Counter(
     'omi_conversations_v3_window_cap_cuts_total', 'Cap boundaries that created a successor in a live projection'
 )

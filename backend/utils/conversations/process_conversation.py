@@ -2803,6 +2803,7 @@ def _process_conversation_steps(
     finalization_fence: tuple[str, int, int] | None = None,
     recovery_final_attempt: bool = True,
     async_notes: bool = False,
+    memory_deferred_observer: Callable[[], None] | None = None,
 ) -> Steps[Conversation]:
     """Process using trigger policy and stored user-kept authority.
 
@@ -3389,12 +3390,13 @@ def _process_conversation_steps(
                     'template-only reprocess: keeping derived effects uid=%s conversation=%s', uid, conversation.id
                 )
             memories_ran = False
-            if (
-                not lazy_effects
-                and not defer_memory_extraction
-                and trigger is not ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE
-                and not template_only
-            ):
+            memory_due = (
+                not lazy_effects and trigger is not ProcessingTrigger.FIRST_WEEK_FORCED_CLOSE and not template_only
+            )
+            if memory_due and defer_memory_extraction and memory_deferred_observer is not None:
+                # The caller runs memory extraction as its own stage: tell it that this pass owes one.
+                memory_deferred_observer()
+            if memory_due and not defer_memory_extraction:
                 # Canonical source replacement is universal and intentionally
                 # fail-closed. Do not hide a retryable apply/store failure in an
                 # unobserved future while reporting finalization as successful.

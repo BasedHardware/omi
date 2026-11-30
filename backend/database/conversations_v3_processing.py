@@ -333,9 +333,15 @@ def settle_processing(
     content_hash=None,
     word_floor_outcomes: tuple[bool, bool] | None = None,
     tail_words: int | None = None,
+    memory_hash: str | None = None,
     firestore_client=None,
 ):
     """Settle one processing attempt; `notes` marks a completed notes write (arms the created delivery).
+
+    ``memory_hash`` is set when this pass left memory extraction out for its own stage
+    (utils/conversations/v3/handoff.py): the settle then arms ``v3_memory_pending`` for the content the
+    pass read, in the same transaction that marks the summary done. None (always, unless the account's
+    stages are split) writes nothing.
 
     Reliability experiment ``live_words_cascade``: ``tail_words`` is not None when the notes just written
     read the phone's live tail of the End that closed this conversation (``note_summary_tail`` has
@@ -452,6 +458,7 @@ def settle_processing(
                 ),
                 **({'v3_notes_written': True} if written else {}),
                 **({'v3_created_pending': True} if armed else {}),
+                **(memory_patch(memory_hash) if memory_hash and not skipped and not row.get('deleted') else {}),
                 # First settlement only: a late rewrite re-settles the same row and must not count again.
                 **({'v3_manual_end_home_counted': True} if manual_visibility is not None else {}),
             },
@@ -672,6 +679,142 @@ def finish_created(uid, cid, attempt, *, delivered, dropped=False, firestore_cli
         else:
             tx.update(ref, {'v3_created_claim_until': None})
         return True
+
+    return run_preloaded_transaction_with_contention_retry(client, finish)
+
+
+MEMORY_CLAIM = timedelta(minutes=5)
+MEMORY_MAX_ATTEMPTS = 5
+MEMORY_PAGE = 64
+MEMORY_PENDING_FIELD = 'v3_memory_pending'
+
+
+def memory_patch(content_hash):
+    """Arm one memory extraction for the content a summary pass just read (a later pass arms it again)."""
+    return {
+        MEMORY_PENDING_FIELD: True,
+        'v3_memory_hash': content_hash,
+        'v3_memory_attempts': 0,
+        'v3_memory_claim_until': None,
+    }
+
+
+_MEMORY_CLEARED = {MEMORY_PENDING_FIELD: False, 'v3_memory_claim_until': None}
+
+
+def pending_memory(uid, *, firestore_client=None):
+    """Owed memory extractions for one owner: ``(conversation id, content hash, attempts)``, bounded.
+
+    Collection-scoped like ``pending_created``. Left out: a row whose summary is owed again (that
+    summary's settle arms the extraction for the final text) and a row another worker is extracting now.
+    """
+    client = firestore_client or store.get_firestore_client()
+    query = store.user_conversations(client, uid).where(filter=FieldFilter(MEMORY_PENDING_FIELD, '==', True))
+    now = datetime.now(timezone.utc)
+    owed = []
+    page = query
+    while True:
+        page_size = MEMORY_PAGE - len(owed)
+        snapshots = list(page.limit(page_size).stream())
+        for snapshot in snapshots:
+            row = snapshot.to_dict() or {}
+            claimed = row.get('v3_memory_claim_until')
+            if (
+                python_owns_finalization(row)
+                and not row.get('v3_process_pending')
+                and not (isinstance(claimed, datetime) and claimed > now)
+            ):
+                owed.append((snapshot.id, row.get('v3_memory_hash'), int(row.get('v3_memory_attempts') or 0)))
+        if len(owed) >= MEMORY_PAGE or len(snapshots) < page_size:
+            return owed
+        page = query.start_after(snapshots[-1])
+
+
+class _Claimed:
+    """Falsy outcome of ``claim_memory``: another worker holds a live claim on the extraction."""
+
+    def __bool__(self):
+        return False
+
+
+CLAIMED = _Claimed()
+
+
+def claim_memory(uid, cid, *, firestore_client=None):
+    """Claim one owed memory extraction; returns ``(attempt, content hash, row)``, ``CLAIMED`` or None.
+
+    The claim is the extraction's only lock on the conversation, so the summary of the same
+    conversation never waits for it. ``row`` is the decoded conversation the claim read: what the
+    extraction reads. ``CLAIMED``: another worker holds a live claim. None: nothing to do now, because
+    nothing is owed, or a summary rewrite is owed (the marker stays for that rewrite's settle), or the
+    row stopped qualifying or ran out of attempts, which drops the obligation.
+    """
+    client = firestore_client or store.get_firestore_client()
+    ref = store.user_conversations(client, uid).document(cid)
+    dropped = []
+
+    @firestore.transactional
+    def claim(tx):
+        dropped.clear()
+        snapshot = ref.get(transaction=tx)
+        row = snapshot.to_dict() or {}
+        if not snapshot.exists or not python_owns_finalization(row) or not row.get(MEMORY_PENDING_FIELD):
+            return None
+        if row.get('v3_process_pending'):
+            return None
+        now = datetime.now(timezone.utc)
+        if not policy.memory_eligible(row):
+            tx.update(ref, _MEMORY_CLEARED)
+            dropped.append('dropped_ineligible')
+            return None
+        if row.get('v3_memory_claim_until') and row['v3_memory_claim_until'] > now:
+            return CLAIMED
+        attempt = int(row.get('v3_memory_attempts') or 0) + 1
+        if attempt > MEMORY_MAX_ATTEMPTS:
+            # Bounds an extraction that keeps failing so it never cycles the owner's tasks forever.
+            tx.update(ref, _MEMORY_CLEARED)
+            dropped.append('dropped_exhausted')
+            return None
+        tx.update(ref, {'v3_memory_attempts': attempt, 'v3_memory_claim_until': now + MEMORY_CLAIM})
+        return attempt, row.get('v3_memory_hash'), snapshot
+
+    result = run_preloaded_transaction_with_contention_retry(client, claim)
+    for outcome in dropped:
+        metrics.safe_metric(lambda: metrics.MEMORY_EXTRACTIONS.labels(outcome).inc())
+    if not result:
+        return result
+    attempt, content_hash, snapshot = result
+    return attempt, content_hash, store.decode_row(uid, snapshot)
+
+
+def finish_memory(uid, cid, attempt, content_hash, *, extracted, firestore_client=None):
+    """Clear the obligation after an extraction, or release the claim after a failure.
+
+    Fenced by the attempt number and the content hash: a summary that settled while the extraction ran
+    armed the marker again (attempts back to zero, a new hash), and that newer obligation is left owed,
+    so the memories always end up extracted from the text of the last settled summary.
+    Returns True when this call cleared the marker.
+    """
+    client = firestore_client or store.get_firestore_client()
+    ref = store.user_conversations(client, uid).document(cid)
+
+    @firestore.transactional
+    def finish(tx):
+        snapshot = ref.get(transaction=tx)
+        row = snapshot.to_dict() or {}
+        if (
+            not snapshot.exists
+            or not python_owns_finalization(row)
+            or not row.get(MEMORY_PENDING_FIELD)
+            or int(row.get('v3_memory_attempts') or 0) != attempt
+            or row.get('v3_memory_hash') != content_hash
+        ):
+            return False
+        if extracted:
+            tx.update(ref, _MEMORY_CLEARED)
+            return True
+        tx.update(ref, {'v3_memory_claim_until': None})
+        return False
 
     return run_preloaded_transaction_with_contention_retry(client, finish)
 
