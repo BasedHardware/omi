@@ -46,6 +46,11 @@
       "review_by": "2026-12-15",
       "registry": "config/feature-flags.yaml"
     },
+    "BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2026-12-14",
+      "reason": "Roll back per-unit provider dispatch independently of the Parakeet language guard (SCA-5825)"
+    },
     "BATCH_ADMISSION_LANGUAGE_EXCLUSION_ENABLED": {
       "owner": "Goal: Pipeline",
       "review_by": "2026-12-14"

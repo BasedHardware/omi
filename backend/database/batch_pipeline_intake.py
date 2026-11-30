@@ -45,6 +45,7 @@ def admit(
     require_artifacts: bool = False,
     policy: BatchUnitPolicy | None = None,
     enqueue: Callable[..., bool] | None = None,
+    unit_enqueues: dict[str, Callable[..., bool]] | None = None,
     adopt: Callable[[dict], bool] | None = None,
     record_barrier: dict | None = None,
     coalescing_group: dict | None = None,
@@ -55,13 +56,15 @@ def admit(
     """Admit one content upload atomically.
 
     ``enqueue(tx, item, now, *, policy)`` replaces the GPU-ring enqueue for every
-    item (the C8 provider-STT stage writes its units outside the ring) and must
+    item (the C8 provider-STT stage writes its units outside the ring).
+    ``unit_enqueues`` overrides it for individual segments. Both hooks must
     record the admission ``policy`` on the job as the ring does. ``adopt`` lets a caller take over a
     non-batch ledger row it has re-validated inside this transaction (a legacy
     row legacy can no longer finish); the batch ledger write below replaces it.
     A verified intake refusal can park new GPU units before they reach the ring.
     """
     enqueue_item = enqueue or Scheduler.enqueue_in_transaction
+    unit_enqueues = unit_enqueues or {}
     if not items or tuple(item.segment_id for item in items) != binding.segment_ids:
         raise ValueError('complete ordered sibling set must match immutable projection binding')
     if any(
@@ -215,10 +218,11 @@ def admit(
                 created = enqueue_alias(tx, item, now, policy=admission, proposal=proposal)
                 attach_alias_artifacts(tx, item, proposal)
             else:
+                unit_enqueue = unit_enqueues.get(item.segment_id)
                 created = (
                     Scheduler.enqueue_in_transaction(tx, item, now, policy=admission, park_allowance=True)
-                    if park_allowance
-                    else enqueue_item(tx, item, now, policy=admission)
+                    if park_allowance and unit_enqueue is None
+                    else (unit_enqueue or enqueue_item)(tx, item, now, policy=admission)
                 )
                 if getattr(item, 'source_reuse_key', None):
                     marked = tx.get('jobs', item.segment_id)

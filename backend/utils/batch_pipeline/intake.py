@@ -21,6 +21,7 @@ from config.batch_pipeline_language import (
     admission_language_exclusion_enabled,
     admission_language_sample_enabled,
     batch_admission_language,
+    guarded_unit_provider_enabled,
     pin_untrusted,
     profile_inherited_language,
 )
@@ -75,7 +76,7 @@ from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from database.outbox import OutboxKind, outbox_for
 from utils.batch_pipeline import gpu_overflow
-from utils.batch_pipeline.provider_stt_admission import provider_enqueue
+from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue
 from utils.batch_pipeline.route_selection import select_route
 from utils.sync import legacy_dark
 from utils.sync.legacy_dark import LegacySyncMode
@@ -934,6 +935,9 @@ async def accept_upload(
         # to the batch provider-STT stage instead of the legacy fallback; inside the
         # vendor-routing cohort a supported language may also take a vendor route.
         provider = mode is not LegacySyncMode.ON and route.stt_route == 'provider'
+        # Existing legacy exits above still apply. This second decision covers
+        # units of uploads that have already reached batch intake.
+        route_guarded_units = vendor_table and not provider and guarded_unit_provider_enabled()
         # Contract (c): admission records the route it actually takes. A unit that
         # stays on Parakeet keeps only the BYOK funding decision (lane 6's dispatch
         # re-check reads job['policy']['provider_reason']).
@@ -1100,6 +1104,7 @@ async def accept_upload(
             queue, decisions = sample
         # A missing-input repair replays these exact decisions; it never probes again.
         repair_languages: dict[str, dict] = {}
+        unit_routes: dict[str, SttRoute] = {}
         packing = IntakePacking(upload_arguments, canonical_decode=decode is None)
         phase = 'decode'
         while unit := (
@@ -1156,6 +1161,11 @@ async def accept_upload(
                 # Refusal preserves the caller's source; never acknowledge or admit it.
                 probe_guard.raise_if_denied()
             proof = _frozen_language_proof(input_language, language_decision)
+            frozen_language = proof['stt_language']
+            if route_guarded_units and language_class(frozen_language) != 'supported':
+                unit_routes[item.segment_id] = await run_blocking(
+                    db_executor, _guarded_unit_route, frozen_language, uid, policy.batch_percent, byok_enabled
+                )
             repair_languages[item.segment_id] = proof
             packing.note(item.segment_id, unit, proof)
             phase = 'freeze_audio'
@@ -1182,7 +1192,11 @@ async def accept_upload(
             phase = 'stage_audio'
             uri = await run_blocking(storage_executor, artifacts.stage_audio, item, frozen, record_origin=record_origin)
             # Provider units are funded by the provider stage, not GPU compute admission.
-            items.append(replace(item, audio_uri=uri, requires_compute_admission=not provider))
+            items.append(
+                replace(
+                    item, audio_uri=uri, requires_compute_admission=not provider and item.segment_id not in unit_routes
+                )
+            )
             phase = 'decode'
         if not items and serving_for('CAPTURE_COVERAGE_MODE', uid):
             return covered_response()
@@ -1204,7 +1218,9 @@ async def accept_upload(
         )
         wakes: dict[str, str] = {}
         phase = 'admit'
-        outbox = await run_blocking(db_executor, outbox_for, OutboxKind.PROVIDER_STT) if provider else None
+        outbox = (
+            await run_blocking(db_executor, outbox_for, OutboxKind.PROVIDER_STT) if provider or unit_routes else None
+        )
         intake_refusal = await _probe_upload_allowance(store, uid, policy, lane, items, source_aliases)
         accepted_at = time.time()
         packing_observations = packing.observations(
@@ -1251,6 +1267,10 @@ async def accept_upload(
                 **frame_outcomes.intake_fields(uid, frame_runs),
             },
             enqueue=provider_enqueue(route, outbox, wakes) if provider else None,
+            unit_enqueues={
+                segment_id: _guarded_unit_enqueue(unit_route, outbox, wakes)
+                for segment_id, unit_route in unit_routes.items()
+            },
             adopt=adopt,
             coalescing_group=_coalescing_group,
             source_aliases=source_aliases,
@@ -1596,6 +1616,37 @@ def _frozen_language_proof(input_language, decision):
         else 'und' if language_guard_enabled() else input_language
     )
     return language_proof(frozen, decision)
+
+
+def _guarded_unit_route(language: str, uid: str, batch_percent: float, byok: bool) -> SttRoute:
+    # The batch model advertises "multi", but its worker rejects it. Use the
+    # unavailable language code to select a multilingual vendor with auto LID.
+    return select_route(
+        'und' if language_class(language) == 'unknown' else language,
+        byok=byok,
+        uid=uid,
+        batch_percent=batch_percent,
+        vendor_eligible=True,
+    ).route
+
+
+def _guarded_unit_enqueue(route, outbox, wakes):
+    enqueue = provider_enqueue(route, outbox, wakes)
+
+    def enqueue_with_route(tx, item, now, *, policy):
+        return enqueue(
+            tx,
+            item,
+            now,
+            policy=replace(
+                policy,
+                stt_route=route.stt_route,
+                provider_reason=route.provider_reason,
+                provider_service=route.provider_service,
+            ),
+        )
+
+    return enqueue_with_route
 
 
 def _source_decode_context(context, device, source, locked, record_origin, conversation_id, sampled, group):
