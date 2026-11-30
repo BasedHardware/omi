@@ -40,6 +40,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from urllib.parse import parse_qs, urlsplit
 import zlib
 from pathlib import Path
 
@@ -112,23 +113,19 @@ LEDGER_STATUS = {
 
 class Fixtures(http.server.BaseHTTPRequestHandler):
     def do_GET(self):  # /<mode>/api/omi/stats/wall/series/health
-        mode = self.path.strip("/").split("/")[0]
+        request = urlsplit(self.path)
+        mode = request.path.strip("/").split("/")[0]
         if mode not in FIXTURES and mode not in LEDGER_STATUS:
             self.send_error(404)
             return
-        frames = {
-            "cost": FIXTURES.get(mode, []),
-            "variableMarginSource": [{
-                "text": LEDGER_STATUS.get(mode, "Settled · Nov 26"),
-                "costTitle": COST_TITLES.get(mode, "Cost vs revenue"),
-            }],
-        }
+        frames = {"cost": FIXTURES.get(mode, [])}
         if mode in LEDGER_STATUS:
             frames["costSource"] = [{"source": "ledger", "basis": "2026-11-28.1"}]
-            detail = "Ledger basis 2026-11-28.1"
-            if mode == "ledger_unavailable":
-                detail = "Ledger unavailable: omi_finops.margin_daily not read or returned no rows"
-            frames["variableMarginStatus"] = [{"text": detail}]
+        if "titleFixture" in parse_qs(request.query):
+            frames["variableMarginSource"] = [{
+                "text": LEDGER_STATUS.get(mode, "Settled · Nov 26"),
+                "costTitle": COST_TITLES.get(mode, "Cost vs revenue"),
+            }]
         body = json.dumps({"name": "health", "frames": frames}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -248,6 +245,12 @@ def tooltip_text(devtools, title):
     return text
 
 
+def title_fixture(variable):
+    """Keep the historical help-text fixture payloads unchanged."""
+    variable["query"]["infinityQuery"]["url"] += "?titleFixture=1"
+    return variable
+
+
 HELP_PANELS = {"Health": "healthHelp", "Cost vs revenue": "costHelp", "Variable margin": "marginHelp"}
 
 
@@ -268,6 +271,7 @@ def help_board(mode):
         descriptions = {f"${{{name}}}" for name in HELP_PANELS.values()}
         panels = [rewrite(dict(p), mode) for p in wall["panels"] if p["description"] in descriptions]
         variables = rewrite(wall["templating"]["list"], mode)
+        title_fixture(next(v for v in variables if v["name"] == "costTitle"))
     for i, p in enumerate(panels):
         p.update(id=i + 1, gridPos={"x": 8 * i, "y": 0, "w": 8, "h": 10})
     uid = f"help-{mode.replace('_', '-')}"
@@ -364,7 +368,7 @@ def main():
                     raise SystemExit("Grafana or the Infinity plugin did not come up in 300 s")
                 time.sleep(3)
         for mode, expected in COST_TITLES.items():
-            variable = rewrite(builder.cost_title_variable(), mode)
+            variable = title_fixture(rewrite(builder.cost_title_variable(), mode))
             target = variable["query"]["infinityQuery"]
             result = query({"targets": [target]})[target["refId"]]
             if result != {"error": None, "frames": [{"text": [expected]}]}:
