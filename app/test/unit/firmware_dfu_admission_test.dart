@@ -62,7 +62,6 @@ class _FakeUpdateManager extends mcumgr.FirmwareUpdateManager {
     List<mcumgr.Image> images,
     mcumgr.FirmwareUpgradeConfiguration configuration,
   ) onUpdate;
-  final VoidCallback? onKill;
 
   final _logger = _FakeLogger();
   final _progressController = StreamController<mcumgr.ProgressUpdate>.broadcast();
@@ -76,7 +75,6 @@ class _FakeUpdateManager extends mcumgr.FirmwareUpdateManager {
   _FakeUpdateManager({
     required this.onReadImageList,
     required this.onUpdate,
-    this.onKill,
   });
 
   @override
@@ -157,7 +155,6 @@ class _FakeUpdateManager extends mcumgr.FirmwareUpdateManager {
   @override
   Future<void> kill() async {
     killCalls++;
-    onKill?.call();
     if (_stateController != null && !_stateController!.isClosed) {
       await _stateController!.close();
     }
