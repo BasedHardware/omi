@@ -69,6 +69,7 @@ def admit(
     service_priority: int | None = None,
     fresh_unit_priority: int | None = None,
     tail_capture_received_at: float | None = None,
+    wal_overlap_commit: Callable | None = None,
 ) -> dict:
     """Admit one content upload atomically.
 
@@ -166,6 +167,8 @@ def admit(
             # Never take a legacy content owner, including ambiguous/expired
             # Redis ownership. Its existing recovery path remains authoritative.
             return {'outcome': 'busy', 'job_id': existing.get('job_id')}
+        if wal_overlap_commit is not None:
+            wal_overlap_commit(tx)
         pending = tx.get('jobs', binding.segment_ids[0])
         partial_metadata = intake or {}
         partial_parent = partial_metadata.get('record_partial_parent')

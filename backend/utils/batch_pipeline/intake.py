@@ -57,7 +57,7 @@ from database.sync_ledger import (
 )
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.audio import with_context
-from utils.batch_pipeline import frame_outcomes
+from utils.batch_pipeline import frame_outcomes, wal_overlap
 from utils.batch_pipeline.capture_decode import (
     AUDIO_DECODE_FAILED_DETAIL,
     decode_units,
@@ -75,7 +75,7 @@ from utils.sync.receipt_clock import (
 from utils.batch_pipeline.repair_lineage import language_proof, lineage_record
 from utils.batch_pipeline.packing_counterfactual import IntakePacking
 from utils.capture.batch_coverage import covered_response
-from utils.sync.source_reuse_decode import decode_for_intake
+from utils.sync.source_reuse_decode import decode_for_intake, eligible as source_reuse_eligible
 from utils.sync.receipt_provenance import upload_run
 from config.refactor_modes import serving_for
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
@@ -1089,6 +1089,16 @@ async def accept_upload(
             'byok_enabled': byok_enabled,
             'intake_context': intake_context,
         }
+        check_overlap = wal_overlap.eligible(
+            intake_context,
+            device=client_device_id,
+            platform=client_platform,
+            conversation=conversation_id,
+            record=record_origin,
+            sampled=sampled,
+            group=_coalescing_group,
+            decode=decode,
+        )
         held_response = await _coalescing_try_offer(
             store,
             artifacts,
@@ -1113,6 +1123,7 @@ async def accept_upload(
             ),
             upload_arguments,
             evidence,
+            check_overlap=check_overlap,
         )
         if held_response is not None:
             return held_response
@@ -1128,6 +1139,16 @@ async def accept_upload(
         decode_paths = paths
         if sampled and decode is None:
             sample_directory, decode_paths = await run_blocking(sync_executor, _private_sample_paths, paths)
+        decode_context = _source_decode_context(
+            intake_context,
+            client_device_id,
+            source,
+            should_lock,
+            record_origin,
+            conversation_id,
+            sampled,
+            _coalescing_group,
+        )
         iterator = (
             decode(max_unit_seconds)
             if decode is not None
@@ -1135,22 +1156,31 @@ async def accept_upload(
                 decode_paths,
                 max_unit_seconds,
                 uid,
-                _source_decode_context(
-                    intake_context,
-                    client_device_id,
-                    source,
-                    should_lock,
-                    record_origin,
-                    conversation_id,
-                    sampled,
-                    _coalescing_group,
-                ),
+                decode_context,
                 decoder=upload_decoder(uid, client_device_id, intake_context),
             )
         )
         items = []
         source_aliases = {}
 
+        overlap = None
+        per_file = False
+        if check_overlap:
+            phase = 'wal_overlap'
+            overlap = wal_overlap.IntakeOverlap(
+                store,
+                artifacts,
+                uid,
+                client_device_id,
+                source,
+                should_lock,
+                context.generation,
+                content_id,
+                time.time(),
+            )
+            per_file = source_reuse_eligible(decode_paths, decode_context)
+            iterator = overlap.prepare(iterator)
+        # Experiment batch_frame_outcomes: the source frames each unit holds, kept for the status read.
         frame_runs: dict[str, tuple] = {}
         receipt_group = upload_run(content_id, client_device_id, paths, intake_context)
 
@@ -1212,6 +1242,8 @@ async def accept_upload(
             if len(items) >= 128:
                 raise ValueError('capture bundle exceeds bounded conversation-unit limit')
             item = unit_item(unit, len(items))
+            if overlap is not None:
+                overlap.note(item)
             if item.source_reuse_key:
                 from utils.batch_pipeline.source_reuse_intake import stage_alias
 
@@ -1282,6 +1314,9 @@ async def accept_upload(
                 )
             )
             phase = 'decode'
+        if not items and overlap is not None and overlap.cuts:
+            await run_blocking(db_executor, store.run, overlap.commit)
+            return covered_response()
         if not items and serving_for('CAPTURE_COVERAGE_MODE', uid):
             return covered_response()
         binding = ProjectionBinding(
@@ -1351,6 +1386,11 @@ async def accept_upload(
                 **_end_checkpoint_metadata(intake_context),
                 'repair_lineage': lineage_record(intake_context),
                 'repair_languages': repair_languages,
+                **(
+                    {'wal_overlap_repair': {'cuts': overlap.cuts, 'ceiling': max_unit_seconds, 'per_file': per_file}}
+                    if overlap is not None and overlap.cuts
+                    else {}
+                ),
                 **context_fields(intake_context),
                 # Funded period the owner's choice was made in (cap-hold re-entry); projection
                 # attributes usage to it across a month rollover (lane 6, Subscription ruling B).
@@ -1387,6 +1427,7 @@ async def accept_upload(
                 )
                 else None
             ),
+            wal_overlap_commit=overlap.commit if overlap is not None else None,
         )
         phase = 'wake'
         for row_id, wake_token in wakes.items():
@@ -1559,7 +1600,12 @@ async def _coalescing_try_offer(
     eligibility: tuple,
     arguments: dict,
     evidence: IntakeRouteEvidence | None,
+    *,
+    check_overlap: bool = False,
 ) -> JSONResponse | None:
+    if check_overlap:
+        # The unbound iOS lane compares and admits the same original bundle.
+        return None
     if upload_capture_trust(arguments.get('intake_context')) == 'untrusted':
         return None  # Do not pack independent unknown-date sources together.
     if not _coalescing_eligible(*eligibility):
