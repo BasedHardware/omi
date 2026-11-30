@@ -800,6 +800,7 @@ class PipelineWorker:
             if has_silence:
                 silence_records.append(item.segment_id)
 
+        phase = self.timings.phases()
         try:
 
             frozen_languages = {}
@@ -810,7 +811,11 @@ class PipelineWorker:
                 for index, item in enumerate(items):
                     self.counts['items'] += 1
                     try:
-                        samples = prefetch.take(index) if prefetch is not None else self._decode_context(item)
+                        if prefetch is not None:
+                            # Decode not finished before the chain needed it: IO wait under the GPU lock.
+                            samples = self.timings.call('prefetch_wait', prefetch.take, index)
+                        else:
+                            samples = self._decode_context(item)
                         samples, frozen_language, frozen_stream, shadow_silent = samples
                         shapes[item.segment_id]['samples'] = len(samples)
                         duration = len(samples) / SAMPLE_RATE
@@ -974,6 +979,7 @@ class PipelineWorker:
                 except Exception as exc:
                     fail(item, exc, stage)
 
+            phase.mark('chain_vad_phase')
             # Predecessors in this flight become visible before any lookup;
             # earlier flights' tails persist in the bounded index.
             for state in states.values():
@@ -1048,6 +1054,7 @@ class PipelineWorker:
                     except Exception as exc:
                         fail(states[window.segment_id]['item'], exc, 'word_clocks')
 
+            phase.mark('chain_asr_phase')
             prepared = []
             for state in states.values():
                 item = state['item']
@@ -1217,6 +1224,7 @@ class PipelineWorker:
                 except Exception as exc:
                     fail(item, exc, stage)
 
+            phase.mark('chain_assemble_phase')
             # Speaker labels never pool across units: packing shares only model
             # forwards. Missing outcomes take the serial diarize call below.
             flight_diarized = self._flight_diarize(
@@ -1308,6 +1316,7 @@ class PipelineWorker:
                         silence_records.append(item.segment_id)
                 except Exception as exc:
                     fail(item, exc, stage)
+            phase.mark('chain_diarize_phase')
             handed_off = True
         finally:
             if prefetch is not None:
