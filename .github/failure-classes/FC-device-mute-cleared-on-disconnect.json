@@ -24,5 +24,6 @@
     "app/lib/services/capture/capture_coordinator.dart",
     "app/lib/services/capture/capture_silence_policy.dart"
   ],
-  "status": "open"
+  "status": "dormant",
+  "dormant_since": "2026-11-30T09:18:33.215447Z"
 }
