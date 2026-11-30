@@ -2924,7 +2924,19 @@ def get_home_hybrid_conversations(
     return [*recent_rows, *tail_rows]
 
 
-@prepare_for_read(decrypt_func=prepare_conversation_for_read)
+def _prepare_mcp_conversation_for_read(data, uid):
+    raw = data.get('transcript_segments')
+    if transcript_multipart.is_multipart(raw):
+        try:
+            # Resolve explicitly so an unavailable child cannot become an empty page.
+            data['transcript_segments'] = decode_transcript_segments_blob(uid, raw, True)
+        except (transcript_pointer.TranscriptPointerError, TranscriptSegmentsDecodeError):
+            data.pop('transcript_segments')
+            data['_mcp_multipart_revision'] = None
+    return prepare_conversation_for_read(data, uid)
+
+
+@prepare_for_read(decrypt_func=_prepare_mcp_conversation_for_read)
 def get_mcp_conversations_by_id(
     uid: str,
     conversation_ids: List[str],
@@ -2933,8 +2945,9 @@ def get_mcp_conversations_by_id(
     include_discarded: bool = False,
     firestore_client: Any = None,
     extra_field_paths: Optional[List[str]] = None,
+    expected_transcript_revision: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """Return MCP card fields, optionally with transcript blobs, without photos or other result payloads."""
+    """Return MCP card fields and transcript. An empty expected revision is a legacy inline cursor."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
     conversations_ref = client.collection('users').document(uid).collection(conversations_collection)
     doc_refs = [conversations_ref.document(str(conversation_id)) for conversation_id in conversation_ids]
@@ -2955,9 +2968,24 @@ def get_mcp_conversations_by_id(
             continue
         if not is_visible_conversation(data, include_discarded=include_discarded, presentation=True):
             continue
-        if transcript_multipart.is_multipart(data.get('transcript_segments')):
-            revision = firestore_revision_datetime(doc.update_time)
-            data['_mcp_multipart_revision'] = revision.isoformat() if revision else None
+        raw = data.get('transcript_segments')
+        revision = None
+        if transcript_multipart.is_multipart(raw):
+            try:
+                manifest = transcript_multipart.Manifest.parse(raw)
+                if manifest.conversation_id == doc.id:
+                    revision = manifest.paging_revision(
+                        enhanced=data.get('data_protection_level') == 'enhanced',
+                        compressed=bool(data.get('transcript_segments_compressed')),
+                    )
+            except transcript_multipart.InvalidMultipartTranscript:
+                pass
+            data['_mcp_multipart_revision'] = revision
+            if revision is None or data.get('is_locked'):
+                data.pop('transcript_segments')
+        if expected_transcript_revision is not None and expected_transcript_revision != (revision or ''):
+            # The handler still checks current visibility and access before it returns restart.
+            data.pop('transcript_segments', None)
         data.setdefault('id', doc.id)
         conversations_by_id[str(data['id'])] = data
     return [

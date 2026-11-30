@@ -668,6 +668,114 @@ def test_background_load_defers_unmatched_multipart_parts(store, monkeypatch):
         transcript_pointer.clear_memo()
 
 
+def test_multipart_detail_cursor_tracks_transcript_and_skips_stale_children(store, measure_operations, monkeypatch):
+    from database import conversations, transcript_multipart, transcript_pointer
+    from utils.mcp_server.detail_cursors import encode_detail_cursor
+    from utils.mcp_server.errors import ToolExecutionError
+    from utils.mcp_server.handlers import conversations as detail
+
+    client, synthetic, _ = store
+    uid = synthetic.id
+    card = client.collection('users').document(uid).collection('conversations').document('multipart-pages')
+    children = card.collection(transcript_multipart.COLLECTION)
+    monkeypatch.setattr(conversations, 'get_firestore_client', lambda: client)
+    monkeypatch.setattr(transcript_multipart, 'get_data_plane_firestore_client', lambda: client)
+
+    def part(segment):
+        blob = encode_fixture(uid, [segment])['transcript_segments']
+        key = transcript_multipart.part_id(blob)
+        children.document(key).set({'blob': blob})
+        return key
+
+    options = {'conversation_id': card.id, 'max_segments': 1}
+
+    def read(expected_reads, cursor=None, error=None):
+        transcript_pointer.clear_memo()
+        arguments = {**options, **({'cursor': cursor} if cursor is not None else {})}
+
+        def operation():
+            if error:
+                with pytest.raises(ToolExecutionError, match=error):
+                    detail.get_conversation_by_id(uid, arguments)
+                return None, Operations(expected_reads, 0)
+            return detail.get_conversation_by_id(uid, arguments), Operations(expected_reads, 0)
+
+        return measure_operations(operation)[0]
+
+    first, tail = turn(0), turn(30)
+    key = part(first)
+    manifest = {
+        'format': transcript_multipart.FORMAT,
+        'conversation_id': card.id,
+        'parts': [key],
+        'tail': encode_fixture(uid, [tail])['transcript_segments'],
+    }
+    now = datetime.now(timezone.utc)
+    card.set(
+        {
+            'status': 'completed',
+            'created_at': now,
+            'started_at': now,
+            'finished_at': now + timedelta(seconds=31),
+            'data_protection_level': 'enhanced',
+            'structured': {'title': 'Original title'},
+            'transcript_segments': manifest,
+            'transcript_segments_compressed': True,
+        }
+    )
+    try:
+        page = read(2)
+        cursor = page['next_cursor']
+        assert cursor
+        previous_revision = card.get().update_time
+        card.update({'structured.title': 'Updated title', 'structured.overview': 'Updated notes'})
+        assert card.get().update_time != previous_revision
+        continued = read(2, cursor)
+        assert [turn['id'] for turn in continued['conversation']['transcript_segments']] == [tail['id']]
+
+        max_segments, max_chars = detail._conversation_fetch_bounds(options)
+        filters = detail._detail_filters(options, card.id, max_segments, max_chars)
+        old_cursor = encode_detail_cursor(
+            uid=uid,
+            filters=filters,
+            position={'offset': 1, 'char_offset': 0},
+            revision=previous_revision.isoformat(),
+        )
+        restart = 'Discard previous pages and restart'
+        read(1, old_cursor, restart)
+
+        key = part({**first, 'speaker_id': 77})
+        manifest['parts'] = [key]
+        card.update({'transcript_segments': manifest})
+        read(1, cursor, restart)
+        cursor = read(2)['next_cursor']
+        assert cursor
+
+        manifest['tail'] = encode_fixture(uid, [{**tail, 'text': 'Corrected tail'}])['transcript_segments']
+        card.update({'transcript_segments': manifest})
+        read(1, cursor, restart)
+        cursor = read(2)['next_cursor']
+        assert cursor
+
+        card.update({'is_locked': True})
+        read(1, cursor, 'paid plan is required')
+        card.update({'is_locked': False})
+        children.document(key).delete()
+        read(2, error='Transcript revision is temporarily unavailable')
+
+        card.update({'transcript_segments': {**manifest, 'parts': ['invalid']}})
+        read(1, error='Transcript revision is temporarily unavailable')
+        card.update({'transcript_segments': encode_fixture(uid, [first, tail])['transcript_segments']})
+        read(1, cursor, restart)
+        assert read(1)['next_cursor']
+
+        card.update({'deleted': True})
+        read(1, cursor, 'Conversation not found')
+    finally:
+        transcript_pointer.clear_memo()
+        client.recursive_delete(card)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('late_offsets', [(), (110,), (110, 210)])
 async def test_cold_builder_replay_multipart_document_operations(store, monkeypatch, late_offsets):
