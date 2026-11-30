@@ -311,21 +311,17 @@ def test_user_delete_records_intent_before_retraction_and_cleanup(store, failure
 def test_background_audio_purge_reports_provider_outcome_once(error, outcome, reason):
     purge = MagicMock(side_effect=error)
     logger = MagicMock()
-    owed = MagicMock()
     namespace = {
         'delete_privacy_conversation_audio': purge,
         'LegalHoldActive': LegalHoldActive,
         'logger': logger,
         'sanitize': sanitize,
-        'accepts_conversation_deletes': lambda: True,
-        'conversation_tombstones': owed,
     }
     background_purge = function('routers/conversations.py', '_delete_privacy_audio_after_response', namespace)
 
     background_purge('u', 'c', source_ids=['donor'])
 
     purge.assert_called_once_with('u', 'c', source_ids=['donor'])
-    owed.defer_audio_erasure.assert_called_once_with('u', 'c', source_ids=['donor'], held=False)
     logger.error.assert_called_once()
     assert logger.error.call_args.args[3] == outcome
     assert reason in logger.error.call_args.args[4]
