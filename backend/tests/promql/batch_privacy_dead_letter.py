@@ -27,6 +27,13 @@ def main():
     _, gate, _ = section.split('```', 2)
     assert gate.startswith('promql\n')
     gate = gate.removeprefix('promql\n').strip()
+    stock_expr = next(
+        rule['data'][0]['model']['expr'] for rule in rules if rule['uid'] == 'omi-batch-privacy-erasure-dead-stock'
+    )
+    _, gate_stock = gate.rsplit('\nand\n', 1)
+    assert ''.join(gate_stock.split()) == ''.join(
+        f'(({stock_expr}) == 0)'.split()
+    ), 'Release gate stock clause must match the Grafana stock rule'
 
     names = ['BatchPrivacyInflow', 'BatchPrivacyStock', 'BatchPrivacyStale']
     alerts = []
@@ -58,7 +65,7 @@ def main():
 
     rows = [
         _series('s_total', '0 1x60'),  # one dead letter at minute 1
-        _series('_units', '0 1x38 0x20'),  # resolved by minute 40
+        _series('_units', '0 1x38 0x20'),  # 39 positive samples at minutes 1–39
         _series(
             '_observed_at_seconds',
             ' '.join(f'{minute * 60}x4' for minute in range(0, 41, 5)) + ' 2400x15',
