@@ -4793,5 +4793,6 @@
     "deviceCheckingCopiesCaption": "opptak av samtaler",
     "deviceCatchUpAlsoChecking": "+ {duration} sjekkes",
     "onTheWayCheckingTitle": "Under sjekking",
-    "onTheWayCheckingFootnote": "Kopier av samtaler du allerede har. De blir på denne telefonen til serveren bekrefter at ingenting mangler, og tømmes så automatisk."
+    "onTheWayCheckingFootnote": "Kopier av samtaler du allerede har. De blir på denne telefonen til serveren bekrefter at ingenting mangler, og tømmes så automatisk.",
+    "cancelCheckMyOmi": "Sjekk min Omi"
 }

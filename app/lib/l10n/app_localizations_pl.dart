@@ -15988,4 +15988,7 @@ class AppLocalizationsPl extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'Kopie rozmów, które już masz. Pozostają na tym telefonie, dopóki serwer nie potwierdzi, że nic nie brakuje, a potem znikają same.';
+
+  @override
+  String get cancelCheckMyOmi => 'Sprawdź moje Omi';
 }

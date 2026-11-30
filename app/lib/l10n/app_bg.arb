@@ -4793,5 +4793,6 @@
     "deviceCheckingCopiesCaption": "записани разговори",
     "deviceCatchUpAlsoChecking": "+ {duration} се проверяват",
     "onTheWayCheckingTitle": "Проверяват се",
-    "onTheWayCheckingFootnote": "Копия на разговори, които вече имате. Остават на този телефон, докато сървърът потвърди, че нищо не липсва, след което се изчистват сами."
+    "onTheWayCheckingFootnote": "Копия на разговори, които вече имате. Остават на този телефон, докато сървърът потвърди, че нищо не липсва, след което се изчистват сами.",
+    "cancelCheckMyOmi": "Провери моя Omi"
 }
