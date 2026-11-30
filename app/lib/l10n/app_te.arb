@@ -9966,19 +9966,11 @@
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "7x మరిన్ని బ్యాటరీ ఉపయోగం (ఆన్-పరికరం ప్రక్రియ)",
+    "cancelConsequenceBattery": "ప్రతి నెల ఉచిత గంటలు అయిపోయిన తర్వాత, ట్రాన్స్‌క్రిప్షన్ మీ ఫోన్‌లో నడుస్తుంది మరియు ఎక్కువ బ్యాటరీ వాడుతుంది.",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceQuality": "30% తక్కువ ట్రాన్‌స్క్రిప్షన్ గుణం (ఆన్-పరికరం నమూనాలు)",
-    "@cancelConsequenceQuality": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceDelay": "5-7 రెండవ ప్రక్రియ ఆలస్యం (ఆన్-పరికరం నమూనాలు)",
-    "@cancelConsequenceDelay": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceSpeakers": "స్పీకర్‌లను గుర్తించలేరు.",
+    "cancelConsequenceSpeakers": "ఇతరులను గొంతు ద్వారా గుర్తించలేదు.",
     "@cancelConsequenceSpeakers": {
         "description": "Cancel consequence"
     },

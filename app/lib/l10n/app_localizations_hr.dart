@@ -8401,16 +8401,11 @@ class AppLocalizationsHr extends AppLocalizations {
   String get cancelConsequenceNoAccess => 'Više neće biti pristupa bez ograničenja na kraju vaše razdoblja naplate.';
 
   @override
-  String get cancelConsequenceBattery => '7x veća upotreba baterije (obrada na uređaju)';
+  String get cancelConsequenceBattery =>
+      'Nakon besplatnih mjesečnih sati transkripcija radi na vašem telefonu i troši više baterije.';
 
   @override
-  String get cancelConsequenceQuality => '30% niža kvaliteta prenosa (modeli na uređaju)';
-
-  @override
-  String get cancelConsequenceDelay => 'Kašnjenje obrade od 5-7 sekundi (modeli na uređaju)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Nije moguće identificirati govornike.';
+  String get cancelConsequenceSpeakers => 'Ne može prepoznati druge ljude po glasu.';
 
   @override
   String get confirmAndCancel => 'Potvrdi i otkaži';

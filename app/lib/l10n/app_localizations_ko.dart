@@ -8252,16 +8252,10 @@ class AppLocalizationsKo extends AppLocalizations {
   String get cancelConsequenceNoAccess => '청구 기간 종료 시 무제한 액세스가 없어집니다.';
 
   @override
-  String get cancelConsequenceBattery => '7배 더 많은 배터리 사용량 (기기 내 처리)';
+  String get cancelConsequenceBattery => '매달 무료 시간을 다 쓰면 전사가 휴대폰에서 실행되어 배터리를 더 많이 사용합니다.';
 
   @override
-  String get cancelConsequenceQuality => '30% 낮은 전사 품질 (기기 내 모델)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7초 처리 지연 (기기 내 모델)';
-
-  @override
-  String get cancelConsequenceSpeakers => '화자를 식별할 수 없습니다.';
+  String get cancelConsequenceSpeakers => '다른 사람을 목소리로 알아볼 수 없습니다.';
 
   @override
   String get confirmAndCancel => '확인 및 취소';

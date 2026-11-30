@@ -8423,16 +8423,11 @@ class AppLocalizationsTe extends AppLocalizations {
   String get cancelConsequenceNoAccess => 'మీ బిల్లింగ్ కాలం చివరిలో అన్‌లిమిటెడ్ ప్రవేశకు చేరుకోలేరు.';
 
   @override
-  String get cancelConsequenceBattery => '7x మరిన్ని బ్యాటరీ ఉపయోగం (ఆన్-పరికరం ప్రక్రియ)';
+  String get cancelConsequenceBattery =>
+      'ప్రతి నెల ఉచిత గంటలు అయిపోయిన తర్వాత, ట్రాన్స్‌క్రిప్షన్ మీ ఫోన్‌లో నడుస్తుంది మరియు ఎక్కువ బ్యాటరీ వాడుతుంది.';
 
   @override
-  String get cancelConsequenceQuality => '30% తక్కువ ట్రాన్‌స్క్రిప్షన్ గుణం (ఆన్-పరికరం నమూనాలు)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 రెండవ ప్రక్రియ ఆలస్యం (ఆన్-పరికరం నమూనాలు)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'స్పీకర్‌లను గుర్తించలేరు.';
+  String get cancelConsequenceSpeakers => 'ఇతరులను గొంతు ద్వారా గుర్తించలేదు.';
 
   @override
   String get confirmAndCancel => 'నిర్థారణ & రద్దు చేయండి';

@@ -8376,16 +8376,11 @@ class AppLocalizationsId extends AppLocalizations {
   String get cancelConsequenceNoAccess => 'Tidak lagi memiliki akses tak terbatas di akhir periode penagihan Anda.';
 
   @override
-  String get cancelConsequenceBattery => '7x lebih banyak penggunaan baterai (pemrosesan di perangkat)';
+  String get cancelConsequenceBattery =>
+      'Setelah jam gratis bulanan habis, transkripsi berjalan di ponsel Anda dan memakai lebih banyak baterai.';
 
   @override
-  String get cancelConsequenceQuality => 'Kualitas transkripsi 30% lebih rendah (model di perangkat)';
-
-  @override
-  String get cancelConsequenceDelay => 'Penundaan pemrosesan 5-7 detik (model di perangkat)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Tidak dapat mengidentifikasi pembicara.';
+  String get cancelConsequenceSpeakers => 'Tidak dapat mengenali orang lain dari suaranya.';
 
   @override
   String get confirmAndCancel => 'Konfirmasi dan batalkan';

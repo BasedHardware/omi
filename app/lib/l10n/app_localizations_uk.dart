@@ -8388,16 +8388,11 @@ class AppLocalizationsUk extends AppLocalizations {
   String get cancelConsequenceNoAccess => 'Більше не буде необмеженого доступу наприкінці розрахункового періоду.';
 
   @override
-  String get cancelConsequenceBattery => 'У 7 разів більше витрата батареї (обробка на пристрої)';
+  String get cancelConsequenceBattery =>
+      'Після безкоштовних годин на місяць транскрипція працює на вашому телефоні й витрачає більше заряду.';
 
   @override
-  String get cancelConsequenceQuality => 'На 30% нижча якість транскрипції (моделі на пристрої)';
-
-  @override
-  String get cancelConsequenceDelay => 'Затримка обробки 5-7 секунд (моделі на пристрої)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Неможливо ідентифікувати мовців.';
+  String get cancelConsequenceSpeakers => 'Не може впізнавати інших людей за голосом.';
 
   @override
   String get confirmAndCancel => 'Підтвердити та скасувати';

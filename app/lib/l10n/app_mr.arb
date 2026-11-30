@@ -9966,19 +9966,11 @@
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "7 पट अधिक बॅटरी वापर (ऑन-डिव्हाइस प्रोसेसिंग)",
+    "cancelConsequenceBattery": "दर महिन्याचे मोफत तास संपल्यावर ट्रान्सक्रिप्शन तुमच्या फोनवर चालते आणि जास्त बॅटरी वापरते.",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceQuality": "30% कमी ट्रांसक्रिप्शन गुणवत्ता (ऑन-डिव्हाइस मॉडेल)",
-    "@cancelConsequenceQuality": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceDelay": "5-7 सेकंदांचा प्रोसेसिंग विलंब (ऑन-डिव्हाइस मॉडेल)",
-    "@cancelConsequenceDelay": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceSpeakers": "स्पीकर ओळखू शकत नाही.",
+    "cancelConsequenceSpeakers": "इतर लोकांना आवाजावरून ओळखू शकत नाही.",
     "@cancelConsequenceSpeakers": {
         "description": "Cancel consequence"
     },

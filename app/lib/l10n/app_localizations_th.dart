@@ -8328,16 +8328,11 @@ class AppLocalizationsTh extends AppLocalizations {
   String get cancelConsequenceNoAccess => 'ไม่มีการเข้าถึงแบบไม่จำกัดเมื่อสิ้นสุดรอบการเรียกเก็บเงิน';
 
   @override
-  String get cancelConsequenceBattery => 'ใช้แบตเตอรี่มากขึ้น 7 เท่า (ประมวลผลบนอุปกรณ์)';
+  String get cancelConsequenceBattery =>
+      'หลังจากใช้ชั่วโมงฟรีรายเดือนหมด การถอดเสียงจะทำงานบนโทรศัพท์ของคุณและใช้แบตเตอรี่มากขึ้น';
 
   @override
-  String get cancelConsequenceQuality => 'คุณภาพการถอดเสียงต่ำลง 30% (โมเดลบนอุปกรณ์)';
-
-  @override
-  String get cancelConsequenceDelay => 'หน่วงเวลาประมวลผล 5-7 วินาที (โมเดลบนอุปกรณ์)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'ไม่สามารถระบุผู้พูดได้';
+  String get cancelConsequenceSpeakers => 'ไม่สามารถจดจำคนอื่นจากเสียงได้';
 
   @override
   String get confirmAndCancel => 'ยืนยันและยกเลิก';

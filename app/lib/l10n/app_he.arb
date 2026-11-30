@@ -9966,19 +9966,11 @@
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "7x יותר שימוש בסוללה (עיבוד התקן)",
+    "cancelConsequenceBattery": "אחרי השעות החינמיות בחודש, התמלול מתבצע בטלפון שלך וצורך יותר סוללה.",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceQuality": "30% איכות תמלול נמוכה יותר (מודלים התקן)",
-    "@cancelConsequenceQuality": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceDelay": "עיכוב עיבוד של 5-7 שניות (מודלים התקן)",
-    "@cancelConsequenceDelay": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceSpeakers": "לא יכול לזהות דוברים.",
+    "cancelConsequenceSpeakers": "לא ניתן לזהות אנשים אחרים לפי הקול.",
     "@cancelConsequenceSpeakers": {
         "description": "Cancel consequence"
     },

@@ -8380,16 +8380,11 @@ class AppLocalizationsLt extends AppLocalizations {
   String get cancelConsequenceNoAccess => 'Nebeturėsite neriboto prieigos atsiskaitymo laikotarpio pabaigoje.';
 
   @override
-  String get cancelConsequenceBattery => '7x didesnis baterijos naudojimas (apdorojimas įrenginyje)';
+  String get cancelConsequenceBattery =>
+      'Išnaudojus nemokamas mėnesio valandas, transkripcija vyksta jūsų telefone ir naudoja daugiau baterijos.';
 
   @override
-  String get cancelConsequenceQuality => '30% mažesnė transkripcijos kokybė (modeliai įrenginyje)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 sekundžių apdorojimo vėlavimas (modeliai įrenginyje)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Negali identifikuoti kalbėtojų.';
+  String get cancelConsequenceSpeakers => 'Negali atpažinti kitų žmonių pagal balsą.';
 
   @override
   String get confirmAndCancel => 'Patvirtinti ir atšaukti';

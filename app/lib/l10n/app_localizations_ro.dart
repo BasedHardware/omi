@@ -8413,16 +8413,11 @@ class AppLocalizationsRo extends AppLocalizations {
   String get cancelConsequenceNoAccess => 'Nu vei mai avea acces nelimitat la sfârșitul perioadei de facturare.';
 
   @override
-  String get cancelConsequenceBattery => '7x mai mult consum de baterie (procesare pe dispozitiv)';
+  String get cancelConsequenceBattery =>
+      'După orele gratuite din lună, transcrierea rulează pe telefonul tău și consumă mai multă baterie.';
 
   @override
-  String get cancelConsequenceQuality => '30% calitate mai scăzută a transcrierii (modele pe dispozitiv)';
-
-  @override
-  String get cancelConsequenceDelay => 'Întârziere de procesare de 5-7 secunde (modele pe dispozitiv)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Nu poate identifica vorbitorii.';
+  String get cancelConsequenceSpeakers => 'Nu poate recunoaște alte persoane după voce.';
 
   @override
   String get confirmAndCancel => 'Confirmă și anulează';

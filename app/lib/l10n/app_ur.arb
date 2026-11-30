@@ -9966,19 +9966,11 @@
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "7x زیادہ بیٹری کا استعمال (آن ڈیوائس پروسیسنگ)",
+    "cancelConsequenceBattery": "ہر ماہ کے مفت گھنٹوں کے بعد ٹرانسکرپشن آپ کے فون پر چلتی ہے اور زیادہ بیٹری استعمال کرتی ہے۔",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceQuality": "30% کم نقل کی معیار (آن ڈیوائس ماڈلز)",
-    "@cancelConsequenceQuality": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceDelay": "5-7 سیکنڈ کی پروسیسنگ میں تاخیر (آن ڈیوائس ماڈلز)",
-    "@cancelConsequenceDelay": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceSpeakers": "متحدثین کی نشاندہی نہیں کر سکتے۔",
+    "cancelConsequenceSpeakers": "دوسرے لوگوں کو آواز سے نہیں پہچان سکتا۔",
     "@cancelConsequenceSpeakers": {
         "description": "Cancel consequence"
     },

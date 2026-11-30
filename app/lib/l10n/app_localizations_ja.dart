@@ -8250,16 +8250,10 @@ class AppLocalizationsJa extends AppLocalizations {
   String get cancelConsequenceNoAccess => '請求期間終了後、無制限アクセスがなくなります。';
 
   @override
-  String get cancelConsequenceBattery => '7倍のバッテリー消費（デバイス上の処理）';
+  String get cancelConsequenceBattery => '毎月の無料時間を超えると、文字起こしはスマートフォン上で行われ、バッテリー消費が増えます。';
 
   @override
-  String get cancelConsequenceQuality => '30%低い文字起こし品質（デバイス上のモデル）';
-
-  @override
-  String get cancelConsequenceDelay => '5-7秒の処理遅延（デバイス上のモデル）';
-
-  @override
-  String get cancelConsequenceSpeakers => '話者を識別できません。';
+  String get cancelConsequenceSpeakers => '他の人を声で識別できません。';
 
   @override
   String get confirmAndCancel => '確認してキャンセル';

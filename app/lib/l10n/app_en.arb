@@ -10087,19 +10087,11 @@
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "7x more battery usage (on-device processing)",
+    "cancelConsequenceBattery": "After the free monthly hours, transcription runs on your phone and uses more battery.",
     "@cancelConsequenceBattery": {
-        "description": "Cancel consequence"
+        "description": "Cancel flow: on the free plan, transcription past the monthly cloud hours runs on the phone and uses more battery"
     },
-    "cancelConsequenceQuality": "30% lower transcription quality (on-device models)",
-    "@cancelConsequenceQuality": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceDelay": "5-7 second processing delay (on-device models)",
-    "@cancelConsequenceDelay": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceSpeakers": "Cannot identify speakers.",
+    "cancelConsequenceSpeakers": "Cannot recognize other people by voice.",
     "@cancelConsequenceSpeakers": {
         "description": "Cancel consequence"
     },

@@ -9966,19 +9966,11 @@
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "7 puta više baterije (obrada na uređaju)",
+    "cancelConsequenceBattery": "Nakon besplatnih mjesečnih sati, transkripcija radi na vašem telefonu i troši više baterije.",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceQuality": "30% niža kvaliteta transkribovanja (modeli na uređaju)",
-    "@cancelConsequenceQuality": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceDelay": "Kašnjenje od 5-7 sekundi obrade (modeli na uređaju)",
-    "@cancelConsequenceDelay": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceSpeakers": "Ne mogu identificirati govornike.",
+    "cancelConsequenceSpeakers": "Ne može prepoznati druge ljude po glasu.",
     "@cancelConsequenceSpeakers": {
         "description": "Cancel consequence"
     },

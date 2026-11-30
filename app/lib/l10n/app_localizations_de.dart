@@ -8443,16 +8443,11 @@ class AppLocalizationsDe extends AppLocalizations {
   String get cancelConsequenceNoAccess => 'Kein unbegrenzter Zugang mehr am Ende deines Abrechnungszeitraums.';
 
   @override
-  String get cancelConsequenceBattery => '7x mehr Batterieverbrauch (Verarbeitung auf dem Gerät)';
+  String get cancelConsequenceBattery =>
+      'Nach den kostenlosen Stunden im Monat läuft die Transkription auf deinem Handy und verbraucht mehr Akku.';
 
   @override
-  String get cancelConsequenceQuality => '30% geringere Transkriptionsqualität (Modelle auf dem Gerät)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 Sekunden Verarbeitungsverzögerung (Modelle auf dem Gerät)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Kann Sprecher nicht identifizieren.';
+  String get cancelConsequenceSpeakers => 'Kann andere Personen nicht an der Stimme erkennen.';
 
   @override
   String get confirmAndCancel => 'Bestätigen und kündigen';

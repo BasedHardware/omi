@@ -8380,16 +8380,11 @@ class AppLocalizationsPt extends AppLocalizations {
   String get cancelConsequenceNoAccess => 'Sem mais acesso ilimitado no final do período de faturamento.';
 
   @override
-  String get cancelConsequenceBattery => '7x mais consumo de bateria (processamento no dispositivo)';
+  String get cancelConsequenceBattery =>
+      'Depois das horas gratuitas do mês, a transcrição é feita no seu celular e gasta mais bateria.';
 
   @override
-  String get cancelConsequenceQuality => '30% menos qualidade de transcrição (modelos no dispositivo)';
-
-  @override
-  String get cancelConsequenceDelay => 'Atraso de processamento de 5-7 segundos (modelos no dispositivo)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Não pode identificar falantes.';
+  String get cancelConsequenceSpeakers => 'Não reconhece outras pessoas pela voz.';
 
   @override
   String get confirmAndCancel => 'Confirmar e cancelar';

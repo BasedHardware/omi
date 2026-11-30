@@ -8370,16 +8370,11 @@ class AppLocalizationsCs extends AppLocalizations {
   String get cancelConsequenceNoAccess => 'Na konci fakturačního období již nebudete mít neomezený přístup.';
 
   @override
-  String get cancelConsequenceBattery => '7x větší spotřeba baterie (zpracování na zařízení)';
+  String get cancelConsequenceBattery =>
+      'Po vyčerpání bezplatných hodin v měsíci běží přepis na vašem telefonu a spotřebuje více baterie.';
 
   @override
-  String get cancelConsequenceQuality => 'O 30 % nižší kvalita přepisu (modely na zařízení)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 sekundové zpoždění zpracování (modely na zařízení)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Nelze identifikovat mluvčí.';
+  String get cancelConsequenceSpeakers => 'Nerozpozná ostatní lidi podle hlasu.';
 
   @override
   String get confirmAndCancel => 'Potvrdit a zrušit';

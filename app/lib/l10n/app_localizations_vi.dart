@@ -8375,16 +8375,11 @@ class AppLocalizationsVi extends AppLocalizations {
   String get cancelConsequenceNoAccess => 'Không còn truy cập không giới hạn khi kết thúc kỳ thanh toán.';
 
   @override
-  String get cancelConsequenceBattery => 'Tiêu thụ pin gấp 7 lần (xử lý trên thiết bị)';
+  String get cancelConsequenceBattery =>
+      'Sau số giờ miễn phí hằng tháng, việc chép lời chạy trên điện thoại của bạn và tốn pin hơn.';
 
   @override
-  String get cancelConsequenceQuality => 'Chất lượng phiên âm thấp hơn 30% (mô hình trên thiết bị)';
-
-  @override
-  String get cancelConsequenceDelay => 'Độ trễ xử lý 5-7 giây (mô hình trên thiết bị)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Không thể nhận dạng người nói.';
+  String get cancelConsequenceSpeakers => 'Không thể nhận ra người khác qua giọng nói.';
 
   @override
   String get confirmAndCancel => 'Xác nhận và hủy';

@@ -9966,19 +9966,11 @@
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "7x higit pang battery usage (on-device processing)",
+    "cancelConsequenceBattery": "Pagkatapos ng libreng oras bawat buwan, sa iyong telepono na tatakbo ang transcription at mas malakas ito sa baterya.",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceQuality": "30% mas mababang transcription quality (on-device models)",
-    "@cancelConsequenceQuality": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceDelay": "5-7 segundo processing delay (on-device models)",
-    "@cancelConsequenceDelay": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceSpeakers": "Hindi makakagawa ng identify sa mga speakers.",
+    "cancelConsequenceSpeakers": "Hindi makikilala ang ibang tao sa kanilang boses.",
     "@cancelConsequenceSpeakers": {
         "description": "Cancel consequence"
     },

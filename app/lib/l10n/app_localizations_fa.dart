@@ -8372,16 +8372,11 @@ class AppLocalizationsFa extends AppLocalizations {
   String get cancelConsequenceNoAccess => 'در پایان دوره صورت‌حساب دیگر دسترسی نامحدود ندارید.';
 
   @override
-  String get cancelConsequenceBattery => 'مصرف باتری 7 برابر بیشتر (پردازش روی دستگاه)';
+  String get cancelConsequenceBattery =>
+      'پس از ساعت‌های رایگان ماهانه، رونویسی روی گوشی شما انجام می‌شود و باتری بیشتری مصرف می‌کند.';
 
   @override
-  String get cancelConsequenceQuality => 'کیفیت رونویسی 30٪ پایین‌تر (مدل‌های روی دستگاه)';
-
-  @override
-  String get cancelConsequenceDelay => 'تاخیر پردازش 5-7 ثانیه (مدل‌های روی دستگاه)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'نمی‌تواند گوینده‌ها را شناسایی کند.';
+  String get cancelConsequenceSpeakers => 'نمی‌تواند افراد دیگر را از روی صدا تشخیص دهد.';
 
   @override
   String get confirmAndCancel => 'تأیید و لغو';

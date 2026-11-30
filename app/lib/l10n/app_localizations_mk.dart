@@ -8415,16 +8415,11 @@ class AppLocalizationsMk extends AppLocalizations {
       'Нема да го имаш неограничениот пристап на крајот на твојот период на плаќање.';
 
   @override
-  String get cancelConsequenceBattery => '7x повеќе потрошување на батерија (обработка на уредот)';
+  String get cancelConsequenceBattery =>
+      'По бесплатните месечни часови, транскрипцијата работи на вашиот телефон и троши повеќе батерија.';
 
   @override
-  String get cancelConsequenceQuality => '30% пониска квалитет на транскрипција (модели на уредот)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 секунда задержување при обработка (модели на уредот)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Не може да ги идентификува говорниците.';
+  String get cancelConsequenceSpeakers => 'Не може да препознае други луѓе по гласот.';
 
   @override
   String get confirmAndCancel => 'Потврди и откажи';

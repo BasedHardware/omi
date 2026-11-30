@@ -15651,28 +15651,16 @@ abstract class AppLocalizations {
   /// **'No longer have unlimited access at the end of your billing period.'**
   String get cancelConsequenceNoAccess;
 
-  /// Cancel consequence
+  /// Cancel flow: on the free plan, transcription past the monthly cloud hours runs on the phone and uses more battery
   ///
   /// In en, this message translates to:
-  /// **'7x more battery usage (on-device processing)'**
+  /// **'After the free monthly hours, transcription runs on your phone and uses more battery.'**
   String get cancelConsequenceBattery;
 
   /// Cancel consequence
   ///
   /// In en, this message translates to:
-  /// **'30% lower transcription quality (on-device models)'**
-  String get cancelConsequenceQuality;
-
-  /// Cancel consequence
-  ///
-  /// In en, this message translates to:
-  /// **'5-7 second processing delay (on-device models)'**
-  String get cancelConsequenceDelay;
-
-  /// Cancel consequence
-  ///
-  /// In en, this message translates to:
-  /// **'Cannot identify speakers.'**
+  /// **'Cannot recognize other people by voice.'**
   String get cancelConsequenceSpeakers;
 
   /// Confirm cancellation button text

@@ -8449,16 +8449,11 @@ class AppLocalizationsTl extends AppLocalizations {
   String get cancelConsequenceNoAccess => 'Hindi na may unlimited access sa pagtatapos ng iyong billing period.';
 
   @override
-  String get cancelConsequenceBattery => '7x higit pang battery usage (on-device processing)';
+  String get cancelConsequenceBattery =>
+      'Pagkatapos ng libreng oras bawat buwan, sa iyong telepono na tatakbo ang transcription at mas malakas ito sa baterya.';
 
   @override
-  String get cancelConsequenceQuality => '30% mas mababang transcription quality (on-device models)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 segundo processing delay (on-device models)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Hindi makakagawa ng identify sa mga speakers.';
+  String get cancelConsequenceSpeakers => 'Hindi makikilala ang ibang tao sa kanilang boses.';
 
   @override
   String get confirmAndCancel => 'Kumpirmahin & Magcancel';

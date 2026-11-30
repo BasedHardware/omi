@@ -355,11 +355,6 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
               children: [
                 LeaveFlowConsequenceRow(icon: FontAwesomeIcons.infinity, text: context.l10n.cancelConsequenceNoAccess),
                 LeaveFlowConsequenceRow(icon: FontAwesomeIcons.bolt, text: context.l10n.cancelConsequenceBattery),
-                LeaveFlowConsequenceRow(
-                  icon: FontAwesomeIcons.solidComments,
-                  text: context.l10n.cancelConsequenceQuality,
-                ),
-                LeaveFlowConsequenceRow(icon: FontAwesomeIcons.gaugeHigh, text: context.l10n.cancelConsequenceDelay),
                 LeaveFlowConsequenceRow(icon: FontAwesomeIcons.userGroup, text: context.l10n.cancelConsequenceSpeakers),
                 LeaveFlowConsequenceRow(
                   icon: FontAwesomeIcons.phone,

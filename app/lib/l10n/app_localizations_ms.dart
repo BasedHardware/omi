@@ -8392,16 +8392,11 @@ class AppLocalizationsMs extends AppLocalizations {
   String get cancelConsequenceNoAccess => 'Tiada lagi akses tanpa had pada akhir tempoh pengebilan anda.';
 
   @override
-  String get cancelConsequenceBattery => '7x lebih penggunaan bateri (pemprosesan pada peranti)';
+  String get cancelConsequenceBattery =>
+      'Selepas jam percuma bulanan, transkripsi berjalan pada telefon anda dan menggunakan lebih banyak bateri.';
 
   @override
-  String get cancelConsequenceQuality => '30% kualiti transkripsi lebih rendah (model pada peranti)';
-
-  @override
-  String get cancelConsequenceDelay => 'Kelewatan pemprosesan 5-7 saat (model pada peranti)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Tidak dapat mengenal pasti penutur.';
+  String get cancelConsequenceSpeakers => 'Tidak dapat mengecam orang lain melalui suara.';
 
   @override
   String get confirmAndCancel => 'Sahkan dan batalkan';

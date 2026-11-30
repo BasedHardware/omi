@@ -8404,16 +8404,11 @@ class AppLocalizationsBg extends AppLocalizations {
   String get cancelConsequenceNoAccess => 'Няма да имате неограничен достъп след края на периода на фактуриране.';
 
   @override
-  String get cancelConsequenceBattery => '7 пъти повече разход на батерия (обработка на устройството)';
+  String get cancelConsequenceBattery =>
+      'След безплатните часове за месеца транскрипцията работи на телефона ви и изразходва повече батерия.';
 
   @override
-  String get cancelConsequenceQuality => '30% по-ниско качество на транскрипция (модели на устройството)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 секунди забавяне при обработка (модели на устройството)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Не може да идентифицира говорители.';
+  String get cancelConsequenceSpeakers => 'Не може да разпознава други хора по гласа.';
 
   @override
   String get confirmAndCancel => 'Потвърди и отмени';

@@ -8354,16 +8354,11 @@ class AppLocalizationsHi extends AppLocalizations {
   String get cancelConsequenceNoAccess => 'आपके बिलिंग अवधि के अंत में अनलिमिटेड एक्सेस नहीं होगा।';
 
   @override
-  String get cancelConsequenceBattery => '7 गुना अधिक बैटरी उपयोग (डिवाइस पर प्रोसेसिंग)';
+  String get cancelConsequenceBattery =>
+      'हर महीने के मुफ़्त घंटों के बाद ट्रांसक्रिप्शन आपके फ़ोन पर चलता है और ज़्यादा बैटरी खर्च करता है।';
 
   @override
-  String get cancelConsequenceQuality => '30% कम ट्रांसक्रिप्शन गुणवत्ता (डिवाइस पर मॉडल)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 सेकंड प्रोसेसिंग देरी (डिवाइस पर मॉडल)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'वक्ताओं की पहचान नहीं कर सकता।';
+  String get cancelConsequenceSpeakers => 'दूसरे लोगों को आवाज़ से पहचान नहीं सकता।';
 
   @override
   String get confirmAndCancel => 'पुष्टि करें और रद्द करें';

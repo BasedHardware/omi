@@ -8438,16 +8438,11 @@ class AppLocalizationsTa extends AppLocalizations {
       'உங்கள் பிள் கொணை முடிவிற்கு வரும் வரை unlimited அணுகலை நீங்கள் இனி பெறமாட்டீர்கள்.';
 
   @override
-  String get cancelConsequenceBattery => '7 மடங்கு அधिक பேட்டரி பயன்பாடு (சாதன செயல்பாட்டு)';
+  String get cancelConsequenceBattery =>
+      'ஒவ்வொரு மாதத்தின் இலவச மணிநேரங்களுக்குப் பிறகு, டிரான்ஸ்கிரிப்ஷன் உங்கள் போனில் இயங்கி அதிக பேட்டரியைப் பயன்படுத்தும்.';
 
   @override
-  String get cancelConsequenceQuality => '30% குறைந்த மொழிபெயர்ப்பு தரம் (சாதன மாதிரிகள்)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 விநாடி செயல்பாட்டு தாமதம் (சாதன மாதிரிகள்)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'ஆவாஸ் பேசுபவர்களை அடையாளம் செய்ய முடியாது.';
+  String get cancelConsequenceSpeakers => 'மற்றவர்களைக் குரலால் அடையாளம் காண முடியாது.';
 
   @override
   String get confirmAndCancel => 'உறுதிப்படுத்தவும் & ரத்து செய்யவும்';

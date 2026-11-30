@@ -9966,19 +9966,11 @@
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "7 மடங்கு அधिक பேட்டரி பயன்பாடு (சாதன செயல்பாட்டு)",
+    "cancelConsequenceBattery": "ஒவ்வொரு மாதத்தின் இலவச மணிநேரங்களுக்குப் பிறகு, டிரான்ஸ்கிரிப்ஷன் உங்கள் போனில் இயங்கி அதிக பேட்டரியைப் பயன்படுத்தும்.",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceQuality": "30% குறைந்த மொழிபெயர்ப்பு தரம் (சாதன மாதிரிகள்)",
-    "@cancelConsequenceQuality": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceDelay": "5-7 விநாடி செயல்பாட்டு தாமதம் (சாதன மாதிரிகள்)",
-    "@cancelConsequenceDelay": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceSpeakers": "ஆவாஸ் பேசுபவர்களை அடையாளம் செய்ய முடியாது.",
+    "cancelConsequenceSpeakers": "மற்றவர்களைக் குரலால் அடையாளம் காண முடியாது.",
     "@cancelConsequenceSpeakers": {
         "description": "Cancel consequence"
     },

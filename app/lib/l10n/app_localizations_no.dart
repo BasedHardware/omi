@@ -8369,16 +8369,11 @@ class AppLocalizationsNo extends AppLocalizations {
   String get cancelConsequenceNoAccess => 'Ikke lenger ubegrenset tilgang ved slutten av faktureringsperioden.';
 
   @override
-  String get cancelConsequenceBattery => '7x mer batteribruk (behandling på enheten)';
+  String get cancelConsequenceBattery =>
+      'Etter de gratis timene hver måned kjører transkripsjonen på telefonen din og bruker mer batteri.';
 
   @override
-  String get cancelConsequenceQuality => '30% lavere transkripsjonskvalitet (modeller på enheten)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 sekunders behandlingsforsinkelse (modeller på enheten)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Kan ikke identifisere talere.';
+  String get cancelConsequenceSpeakers => 'Kan ikke kjenne igjen andre personer på stemmen.';
 
   @override
   String get confirmAndCancel => 'Bekreft og avbestill';

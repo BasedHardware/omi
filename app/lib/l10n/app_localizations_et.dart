@@ -8367,16 +8367,11 @@ class AppLocalizationsEt extends AppLocalizations {
   String get cancelConsequenceNoAccess => 'Arveldusperioodi lõpus ei ole teil enam piiramatut juurdepääsu.';
 
   @override
-  String get cancelConsequenceBattery => '7x suurem akukasutus (seadmes töötlemine)';
+  String get cancelConsequenceBattery =>
+      'Pärast tasuta kuutunde toimub transkribeerimine sinu telefonis ja kulutab rohkem akut.';
 
   @override
-  String get cancelConsequenceQuality => '30% madalam transkriptsiooni kvaliteet (seadme mudelid)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 sekundit töötlemisviivitust (seadme mudelid)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Ei suuda kõnelejaid tuvastada.';
+  String get cancelConsequenceSpeakers => 'Ei tunne teisi inimesi hääle järgi ära.';
 
   @override
   String get confirmAndCancel => 'Kinnita ja tühista';

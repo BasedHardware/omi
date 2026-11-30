@@ -8392,16 +8392,11 @@ class AppLocalizationsSl extends AppLocalizations {
   String get cancelConsequenceNoAccess => 'Na koncu obdobja zaračunavanja ne boš več imel neomejenega dostopa.';
 
   @override
-  String get cancelConsequenceBattery => '7-krat večja poraba baterije (obdelava na napravi)';
+  String get cancelConsequenceBattery =>
+      'Po brezplačnih mesečnih urah prepis teče na vašem telefonu in porabi več baterije.';
 
   @override
-  String get cancelConsequenceQuality => '30 % nižja kakovost prepisovanja (modeli na napravi)';
-
-  @override
-  String get cancelConsequenceDelay => 'Zakasnitev obdelave 5-7 sekund (modeli na napravi)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Ne moreš prepoznati govorcev.';
+  String get cancelConsequenceSpeakers => 'Ne more prepoznati drugih ljudi po glasu.';
 
   @override
   String get confirmAndCancel => 'Potrdi in prekliči';

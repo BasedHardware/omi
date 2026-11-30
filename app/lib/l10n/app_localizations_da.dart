@@ -8361,16 +8361,11 @@ class AppLocalizationsDa extends AppLocalizations {
       'Du vil ikke længere have ubegrænset adgang ved slutningen af din faktureringsperiode.';
 
   @override
-  String get cancelConsequenceBattery => '7x mere batteriforbrug (behandling på enheden)';
+  String get cancelConsequenceBattery =>
+      'Efter de gratis timer hver måned kører transskriptionen på din telefon og bruger mere batteri.';
 
   @override
-  String get cancelConsequenceQuality => '30% lavere transskriptionskvalitet (modeller på enheden)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 sekunders behandlingsforsinkelse (modeller på enheden)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Kan ikke identificere talere.';
+  String get cancelConsequenceSpeakers => 'Kan ikke genkende andre personer på stemmen.';
 
   @override
   String get confirmAndCancel => 'Bekræft og annuller';

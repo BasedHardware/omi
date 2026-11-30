@@ -8396,16 +8396,11 @@ class AppLocalizationsEs extends AppLocalizations {
   String get cancelConsequenceNoAccess => 'Ya no tendrás acceso ilimitado al final de tu período de facturación.';
 
   @override
-  String get cancelConsequenceBattery => '7x más consumo de batería (procesamiento en el dispositivo)';
+  String get cancelConsequenceBattery =>
+      'Después de las horas gratis del mes, la transcripción se hace en tu teléfono y usa más batería.';
 
   @override
-  String get cancelConsequenceQuality => '30% menos calidad de transcripción (modelos en el dispositivo)';
-
-  @override
-  String get cancelConsequenceDelay => 'Retraso de procesamiento de 5-7 segundos (modelos en el dispositivo)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'No puede identificar hablantes.';
+  String get cancelConsequenceSpeakers => 'No puede reconocer a otras personas por su voz.';
 
   @override
   String get confirmAndCancel => 'Confirmar y cancelar';

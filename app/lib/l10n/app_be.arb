@@ -9966,19 +9966,11 @@
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "7x больш ўжывання батарэі (апрацоўка на прыстасаванні)",
+    "cancelConsequenceBattery": "Пасля бясплатных гадзін за месяц транскрыпцыя працуе на вашым тэлефоне і расходуе больш батарэі.",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceQuality": "На 30% ніжэйшая якасць трансляцыі (мадэлі на прыстасаванні)",
-    "@cancelConsequenceQuality": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceDelay": "Затрымка на 5-7 секунд (мадэлі на прыстасаванні)",
-    "@cancelConsequenceDelay": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceSpeakers": "Не можа ідэнтыфіцыраць спікерыў.",
+    "cancelConsequenceSpeakers": "Немагчыма пазнаваць іншых людзей па голасе.",
     "@cancelConsequenceSpeakers": {
         "description": "Cancel consequence"
     },

@@ -9966,19 +9966,11 @@
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "7x আরও ব্যাটারি ব্যবহার (অন-ডিভাইস প্রসেসিং)",
+    "cancelConsequenceBattery": "মাসের বিনামূল্যের ঘণ্টা শেষ হলে ট্রান্সক্রিপশন আপনার ফোনে চলে এবং বেশি ব্যাটারি খরচ করে।",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceQuality": "30% কম ট্রান্সক্রিপশন গুণমান (অন-ডিভাইস মডেল)",
-    "@cancelConsequenceQuality": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceDelay": "5-7 সেকেন্ড প্রক্রিয়াজাতকরণ বিলম্ব (অন-ডিভাইস মডেল)",
-    "@cancelConsequenceDelay": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceSpeakers": "স্পিকার সনাক্ত করতে পারে না।",
+    "cancelConsequenceSpeakers": "অন্যদের কণ্ঠস্বর দিয়ে চিনতে পারে না।",
     "@cancelConsequenceSpeakers": {
         "description": "Cancel consequence"
     },

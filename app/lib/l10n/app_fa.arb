@@ -9966,19 +9966,11 @@
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "مصرف باتری 7 برابر بیشتر (پردازش روی دستگاه)",
+    "cancelConsequenceBattery": "پس از ساعت‌های رایگان ماهانه، رونویسی روی گوشی شما انجام می‌شود و باتری بیشتری مصرف می‌کند.",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceQuality": "کیفیت رونویسی 30٪ پایین‌تر (مدل‌های روی دستگاه)",
-    "@cancelConsequenceQuality": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceDelay": "تاخیر پردازش 5-7 ثانیه (مدل‌های روی دستگاه)",
-    "@cancelConsequenceDelay": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceSpeakers": "نمی‌تواند گوینده‌ها را شناسایی کند.",
+    "cancelConsequenceSpeakers": "نمی‌تواند افراد دیگر را از روی صدا تشخیص دهد.",
     "@cancelConsequenceSpeakers": {
         "description": "Cancel consequence"
     },

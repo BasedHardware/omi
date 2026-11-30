@@ -8420,16 +8420,11 @@ class AppLocalizationsIt extends AppLocalizations {
   String get cancelConsequenceNoAccess => 'Non avrai più accesso illimitato alla fine del periodo di fatturazione.';
 
   @override
-  String get cancelConsequenceBattery => '7x più consumo batteria (elaborazione sul dispositivo)';
+  String get cancelConsequenceBattery =>
+      'Dopo le ore gratuite del mese, la trascrizione avviene sul tuo telefono e consuma più batteria.';
 
   @override
-  String get cancelConsequenceQuality => '30% in meno di qualità di trascrizione (modelli sul dispositivo)';
-
-  @override
-  String get cancelConsequenceDelay => 'Ritardo di elaborazione di 5-7 secondi (modelli sul dispositivo)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Non può identificare i parlanti.';
+  String get cancelConsequenceSpeakers => 'Non può riconoscere altre persone dalla voce.';
 
   @override
   String get confirmAndCancel => 'Conferma e annulla';

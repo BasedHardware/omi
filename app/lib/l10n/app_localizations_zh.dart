@@ -8241,16 +8241,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get cancelConsequenceNoAccess => '计费周期结束后将无法享受无限访问。';
 
   @override
-  String get cancelConsequenceBattery => '7倍电池消耗（设备端处理）';
+  String get cancelConsequenceBattery => '每月免费时长用完后，转录会在你的手机上进行，耗电更多。';
 
   @override
-  String get cancelConsequenceQuality => '转录质量降低30%（设备端模型）';
-
-  @override
-  String get cancelConsequenceDelay => '5-7秒处理延迟（设备端模型）';
-
-  @override
-  String get cancelConsequenceSpeakers => '无法识别说话者。';
+  String get cancelConsequenceSpeakers => '无法通过声音识别其他人。';
 
   @override
   String get confirmAndCancel => '确认并取消';

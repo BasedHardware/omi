@@ -8411,16 +8411,11 @@ class AppLocalizationsHu extends AppLocalizations {
   String get cancelConsequenceNoAccess => 'A számlázási időszak végén már nem lesz korlátlan hozzáférésed.';
 
   @override
-  String get cancelConsequenceBattery => '7x több akkuhasználat (eszközön történő feldolgozás)';
+  String get cancelConsequenceBattery =>
+      'A havi ingyenes órák után az átírás a telefonodon fut, és több akkumulátort használ.';
 
   @override
-  String get cancelConsequenceQuality => '30%-kal alacsonyabb átírási minőség (eszközön lévő modellek)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 másodperces feldolgozási késleltetés (eszközön lévő modellek)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Nem tudja azonosítani a beszélőket.';
+  String get cancelConsequenceSpeakers => 'Nem ismeri fel a többi embert a hangjuk alapján.';
 
   @override
   String get confirmAndCancel => 'Megerősítés és lemondás';

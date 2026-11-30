@@ -8362,16 +8362,11 @@ class AppLocalizationsSk extends AppLocalizations {
   String get cancelConsequenceNoAccess => 'Na konci fakturačného obdobia už nebudete mať neobmedzený prístup.';
 
   @override
-  String get cancelConsequenceBattery => '7x väčšia spotreba batérie (spracovanie na zariadení)';
+  String get cancelConsequenceBattery =>
+      'Po vyčerpaní bezplatných hodín v mesiaci beží prepis na vašom telefóne a spotrebuje viac batérie.';
 
   @override
-  String get cancelConsequenceQuality => 'O 30% nižšia kvalita prepisu (modely na zariadení)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 sekundové oneskorenie spracovania (modely na zariadení)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Nedokáže identifikovať rečníkov.';
+  String get cancelConsequenceSpeakers => 'Nerozpozná ostatných ľudí podľa hlasu.';
 
   @override
   String get confirmAndCancel => 'Potvrdiť a zrušiť';
