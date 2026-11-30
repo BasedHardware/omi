@@ -68196,6 +68196,16 @@
               ],
               "title": "Timezone"
             }
+          },
+          {
+            "in": "query",
+            "name": "include_transcript",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Transcript",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
