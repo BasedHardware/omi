@@ -158,6 +158,7 @@ class _InteractiveDeviceOnboardingWrapperState extends State<InteractiveDeviceOn
   /// dispose() records the abandoned step for analytics.
   Future<void> _skipOnboarding() async {
     if (!await _saveCompletion() || !mounted) return;
+    _onboardingProvider.completeOnboarding();
     SharedPreferencesUtil().deviceOnboardingCompleted = true;
     Navigator.of(context).pop();
   }

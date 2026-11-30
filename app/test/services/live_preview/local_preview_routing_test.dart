@@ -12,6 +12,7 @@ import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_preview_engine.dart';
 import 'package:omi/services/live_preview/live_preview_telemetry.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
+import 'package:omi/services/sockets/transcription_service.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
 import 'package:omi/services/wals/mobile_batch_vad.dart';
 import 'package:omi/services/wals/mobile_standard_batch.dart';
@@ -205,6 +206,99 @@ void main() {
     expect(successor.totalFrames, 1);
     expect(_frames(File('${directory.path}/${successor.filePath}')).single.first, 8);
     world.controller.deviceOnboardingProvider = null;
+  });
+
+  for (final exit in ['continue', 'skip', 'dismiss', 'dispose', 'return to summary', 'server expiry']) {
+    test('leaving the tutorial via $exit cuts once and resumes normal preview custody', () async {
+      await boot(livePreview: preview());
+      final tutorial = DeviceOnboardingProvider();
+      addTearDown(tutorial.dispose);
+      world.controller.deviceOnboardingProvider = tutorial;
+      tutorial.startOnboarding();
+      await world.controller.pendingSourceSwitch;
+      await world.settle();
+      final demoSocket = world.socket!;
+      final demoId = world.socketRecordingIds.last;
+      expect(world.deviceTutorialRequests, [false, true]);
+      world.deviceConnection!.emitAudio(value: 7);
+      await world.settle();
+      expect(demoSocket.sentBinary.single.first, 7);
+
+      switch (exit) {
+        case 'continue':
+          demoSocket.emitServerMessage(jsonEncode([
+            {'id': 'demo', 'text': 'These are five clear words', 'start': 0, 'end': 1, 'is_user': true},
+          ]));
+          await world.settle();
+          expect(tutorial.transcriptionComplete, isTrue);
+          tutorial.advanceStep();
+        case 'skip':
+          expect(tutorial.transcriptionComplete, isFalse);
+          tutorial.advanceStep();
+        case 'dismiss':
+          tutorial.completeOnboarding();
+          world.controller.deviceOnboardingProvider = null;
+        case 'dispose':
+          world.controller.deviceOnboardingProvider = null;
+        case 'return to summary':
+          tutorial.returnToSummary();
+        case 'server expiry':
+          demoSocket.emitClose(deviceTutorialExpiredCloseCode);
+      }
+      await world.controller.pendingSourceSwitch;
+      await world.settle();
+
+      final resumedSocket = world.socket!;
+      final resumedId = world.socketRecordingIds.last;
+      expect(world.deviceTutorialRequests, [false, true, false]);
+      expect(world.localPreviewRequests, [true, false, true]);
+      expect(resumedId, isNot(equals(demoId)));
+      expect(world.controller.activeRecordingId, resumedId);
+      expect(resumedSocket.sentBinary, isEmpty);
+      resumedSocket.emitServerMessage(_admitted);
+      await lane.pendingInitialization;
+      await world.settle();
+      expect(world.controller.localPreviewAdmitted, isTrue);
+      world.deviceConnection!.emitAudio(value: 8);
+      await world.settle();
+      expect(resumedSocket.sentBinary, isEmpty);
+      await world.wal.syncs.phone.finalizeCurrentSession();
+      final files = await world.wal.syncs.phone.getAllWals();
+      final demo = files.singleWhere((wal) => wal.recordingSessionId == demoId);
+      expect(_frames(File('${directory.path}/${demo.filePath}')).single.first, 7);
+
+      // Disposal after advancing, and step changes after a server expiry, do
+      // not cut a second time.
+      world.controller.deviceOnboardingProvider = null;
+      await world.controller.pendingSourceSwitch;
+      await world.settle();
+      expect(world.deviceTutorialRequests, [false, true, false]);
+    });
+  }
+
+  test('a tutorial connection that completes after dismissal is cut before sending audio', () async {
+    await boot(livePreview: preview());
+    final tutorial = DeviceOnboardingProvider();
+    addTearDown(tutorial.dispose);
+    final connecting = Completer<void>();
+    final finishConnect = Completer<void>();
+    world.beforeSocketConnect = () async {
+      world.beforeSocketConnect = null;
+      connecting.complete();
+      await finishConnect.future;
+    };
+    world.controller.deviceOnboardingProvider = tutorial;
+    tutorial.startOnboarding();
+    await connecting.future;
+    tutorial.completeOnboarding();
+    world.controller.deviceOnboardingProvider = null;
+    finishConnect.complete();
+    await world.controller.pendingSourceSwitch;
+    await world.settle();
+
+    expect(world.deviceTutorialRequests, [false, true, false]);
+    expect(world.socketRecordingIds.toSet(), hasLength(3));
+    expect(world.sockets[1].transport.sentBinary, isEmpty);
   });
 
   test('no engine rescinds once, drops journal preview, and reconnect never declares again', () async {

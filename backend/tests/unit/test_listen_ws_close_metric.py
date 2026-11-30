@@ -1,6 +1,7 @@
 """omi_listen_ws_close_total: each listen close path counts once, under closed labels only."""
 
 import asyncio
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -8,9 +9,11 @@ import pytest
 from fastapi.websockets import WebSocketDisconnect
 from starlette.websockets import WebSocketState
 
-from routers.listen.contracts import ListenRequest, ListenSessionState
+from routers.listen import runtime as runtime_module
+from routers.listen.contracts import DEVICE_TUTORIAL_EXPIRED_CLOSE_CODE, ListenLimits, ListenRequest, ListenSessionState
 from routers.listen.receiver import ListenReceiver
 from routers.listen.runtime import ListenSessionRuntime
+from utils.async_tasks import WebSocketTaskSupervisor
 from utils.observability.listen_close import (
     CODE_CLASSES,
     HELD,
@@ -213,6 +216,95 @@ async def test_receive_failure_then_server_close_counts_server_1011():
     await runtime._teardown()
     runtime.request.websocket.close.assert_awaited_once_with(code=1011)
     assert _delta(before) == {('1011', 'server', 'false'): 1}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('tutorial,enabled', [(True, True), (True, False), (False, True)])
+async def test_tutorial_exemption_expires_through_normal_listen_teardown(monkeypatch, tutorial, enabled):
+    monkeypatch.setenv('LISTEN_DEVICE_TUTORIAL_LIVE_ENABLED', 'true' if enabled else 'false')
+    uses_exemption = tutorial and enabled
+    runtime = _runtime()
+    runtime.request = replace(runtime.request, source='omi', device_tutorial=tutorial)
+    runtime.task_supervisor = WebSocketTaskSupervisor(uid='synthetic', label='listen')
+    runtime.state.shutdown_event = runtime.task_supervisor.shutdown_event
+    runtime.recovery_enabled = True
+    runtime.limits = ListenLimits()
+    runtime.client_device_context = SimpleNamespace(platform='ios')
+    runtime.pusher_tasks = []
+    runtime.use_custom_stt = True  # Keep the fixture independent of actual provider I/O.
+    runtime._admit = AsyncMock(return_value=True)
+    runtime._bootstrap = AsyncMock(return_value=True)
+    runtime._capture_cost_routing_arm = MagicMock()
+    runtime._routing_cohort = None
+    runtime.asend_event = AsyncMock()
+    runtime.send_event = MagicMock()
+    runtime._start_pusher = AsyncMock()
+    runtime._ready_event = MagicMock()
+    runtime.conversations.send_last_conversation = AsyncMock()
+    runtime.conversations.prepare = AsyncMock()
+    runtime.conversations.process_pending = AsyncMock()
+    runtime.speakers.load_and_run = AsyncMock()
+    runtime.receiver.initialize_decoders = MagicMock()
+    runtime.receiver.initialize_stt = AsyncMock(return_value=True)
+    runtime.receiver.ensure_live_demand_routing = MagicMock(return_value=None)
+    runtime.receiver.shutdown_deadline = None
+    runtime.receiver.client_closing = False
+    runtime._observe_pending_client_close = AsyncMock()
+    monkeypatch.setattr(runtime_module, 'register_listen_session', MagicMock())
+    monkeypatch.setattr(runtime_module, 'unregister_listen_session', MagicMock())
+
+    async def wait_for_shutdown():
+        await runtime.state.shutdown_event.wait()
+
+    runtime._heartbeat = runtime._record_usage_periodically = wait_for_shutdown
+    runtime.transcripts.process_loop = runtime.conversations.lifecycle_loop = wait_for_shutdown
+    timer_armed = asyncio.Event()
+    advance_to_deadline = asyncio.Event()
+    receiving = asyncio.Event()
+    finish_receive = asyncio.Event()
+
+    async def wait(seconds):
+        assert seconds == 600
+        timer_armed.set()
+        await advance_to_deadline.wait()
+        return False
+
+    async def receive():
+        receiving.set()
+        await finish_receive.wait()
+        if uses_exemption:
+            assert not runtime.state.active
+
+    async def complete_receive(receive_task, *, deadline):
+        finish_receive.set()
+        await receive_task
+
+    runtime.wait = AsyncMock(side_effect=wait)
+    runtime.receiver.receive_data = receive
+    runtime._complete_receive = AsyncMock(side_effect=complete_receive)
+
+    session = asyncio.create_task(runtime._run())
+    try:
+        await asyncio.wait_for(receiving.wait(), timeout=1)
+        runtime.request.websocket.close.assert_not_awaited()
+        assert runtime.state.active
+        if uses_exemption:
+            await asyncio.wait_for(timer_armed.wait(), timeout=1)
+            advance_to_deadline.set()
+        else:
+            runtime.wait.assert_not_awaited()
+            finish_receive.set()
+        await asyncio.wait_for(session, timeout=2)
+    finally:
+        if not session.done():
+            session.cancel()
+
+    expected_code = DEVICE_TUTORIAL_EXPIRED_CLOSE_CODE if uses_exemption else 1001
+    runtime.request.websocket.close.assert_awaited_once_with(code=expected_code)
+    assert not runtime.state.live_transcription_failed
+    if uses_exemption:
+        runtime.wait.assert_awaited_once_with(600)
+        runtime._complete_receive.assert_awaited_once()
 
 
 @pytest.mark.anyio

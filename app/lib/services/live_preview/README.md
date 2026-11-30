@@ -9,21 +9,23 @@ or owns audio, and WAL/batch custody is unchanged.
 The iOS and Android clients declare `local_preview=enabled` on `/v4/listen` (part of the
 socket reuse key) unless the PostHog kill switch `mobile-local-preview-disabled`
 is true (`LivePreviewGate`; absent/false/offline/error keeps it on). Custom STT,
-onboarding and phone-call sockets never declare it.
+speech-profile onboarding, pendant transcription demo and phone-call sockets never declare it.
 
 The server grants it on `service_status` `ready` / `mobile_batch_admission` with
 `local_preview: true` and `mobile_standard_batch: true`. The grant is
 socket-scoped: close, reconnect and account change clear it until re-granted,
 and it rides `MobileStandardBatch.authorize` (same two-minute expiry).
 
-Opening the pendant tutorial's transcription demo rotates a socket that
-declared preview. The replacement omits the declaration and replays
-pre-verdict, WAL-backed frames in order. Frames already journaled under a
-grant stay with the batch owner.
+Opening the pendant tutorial's transcription demo cuts a fresh recording when
+the current socket declared preview. The new socket requests `device_tutorial`
+and uses the ordinary live provider. Leaving the step cuts another fresh
+recording under normal admission. Listen ends the live exemption after 600
+seconds and the client uses the same exit cut. Audio before either cut stays
+under its original WAL or batch owner.
 
 A client asks only when its routing can journal pendant audio: an Omi pendant
 on an Opus codec, auto-sync on, no Transcribe Later, no custom STT, not kept on
-the phone, no onboarding, and a batch journal installed. Otherwise it does not
+the phone, no active pendant live demo, and a batch journal installed. Otherwise it does not
 declare `local_preview` and reports `Live Preview Not Requested` (closed
 reason). Phone-mic capture therefore never asks (PCM, not journaled) and keeps
 today's cloud transcript. If one of these flips while admitted, the grant is

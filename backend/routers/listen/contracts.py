@@ -64,6 +64,10 @@ class CustomSttMode(str, Enum):
     enabled = 'enabled'
 
 
+# Planned reconnect after the pendant tutorial live exemption expires.
+DEVICE_TUTORIAL_EXPIRED_CLOSE_CODE = 4010
+
+
 @dataclass(frozen=True)
 class ListenRequest:
     websocket: Any

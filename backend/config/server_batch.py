@@ -78,6 +78,9 @@ def enabled() -> bool:
     return os.getenv('SERVER_BATCH_ONLY_ENABLED', 'true').strip().lower() not in {'false', '0', 'off', 'no'}
 
 
+DEVICE_TUTORIAL_LIVE_MAX_SECONDS = 10 * 60
+
+
 def device_tutorial_live(request) -> bool:
     """Keep the pendant speech demo on the normal live provider path."""
     return bool(

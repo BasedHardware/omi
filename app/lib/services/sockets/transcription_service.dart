@@ -36,6 +36,9 @@ export 'package:omi/models/stt_response_schema.dart';
 export 'package:omi/models/stt_result.dart';
 export 'package:omi/services/sockets/transcription_polling_service.dart';
 
+/// Listen's planned end of a pendant tutorial exemption.
+const deviceTutorialExpiredCloseCode = 4010;
+
 abstract interface class ITransctiptSegmentSocketServiceListener {
   void onMessageEventReceived(MessageEvent event);
 

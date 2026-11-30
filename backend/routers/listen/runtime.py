@@ -35,6 +35,7 @@ from utils.analytics import billable_transcription_seconds, billable_transcripti
 from utils.usage_provenance import live_usage_metadata
 from utils.apps import is_audio_bytes_app_enabled, get_enabled_apps
 from utils.sync.mobile_standard_batch import mobile_standard_batch_enabled, mobile_standard_batch_rollout_enabled
+from config.server_batch import DEVICE_TUTORIAL_LIVE_MAX_SECONDS, device_tutorial_live
 from config.server_batch import owned as server_batch_owned
 from config import listen_reconnect
 from routers.listen.batch_close import resumable_after_drop
@@ -120,7 +121,7 @@ from utils.webhooks import get_audio_bytes_webhook_seconds
 from utils.audio import AudioRingBuffer
 from utils.other.storage import get_user_has_speech_profile
 
-from .contracts import ListenLimits, ListenRequest, ListenSessionState
+from .contracts import DEVICE_TUTORIAL_EXPIRED_CLOSE_CODE, ListenLimits, ListenRequest, ListenSessionState
 from .conversations import LiveConversationController
 from .persistence import ListenPersistence
 from .parity_capture import ListenParityCapture
@@ -782,6 +783,14 @@ class ListenSessionRuntime:
             if await self.wait(10):
                 break
 
+    async def _expire_device_tutorial_live(self) -> None:
+        if await self.wait(DEVICE_TUTORIAL_LIVE_MAX_SECONDS) or not self.state.active:
+            return
+        # The supervisor drains this recording and closes the socket. A tagged
+        # client reconnects with a fresh recording ID under ordinary routing.
+        self.state.close_code = DEVICE_TUTORIAL_EXPIRED_CLOSE_CODE
+        self.state.active = False
+
     async def _allowance_watch(self) -> None:
         scope = getattr(self, 'allowance_operation', None)
         if scope is not None:
@@ -1214,6 +1223,10 @@ class ListenSessionRuntime:
         background: List[asyncio.Task[Any]] = []
         try:
             self.task_supervisor.start_session()
+            if device_tutorial_live(self.request):
+                self.task_supervisor.create_lifetime_task(
+                    self._expire_device_tutorial_live(), name='device_tutorial_expiry'
+                )
             await self.asend_event(
                 MessageServiceStatusEvent(status='stt_initiating', status_text='STT Service Starting')
             )
@@ -1221,7 +1234,7 @@ class ListenSessionRuntime:
             # initialization failures and fail-open sessions in the on arm.
             self._capture_cost_routing_arm()
             current_routing_cohort.set(self._routing_cohort)
-            if not await self.receiver.initialize_stt():
+            if not await self.receiver.initialize_stt() or not self.state.active:
                 return
             demand_task = self.receiver.ensure_live_demand_routing()
             if demand_task is not None:
@@ -1267,7 +1280,8 @@ class ListenSessionRuntime:
             result = await self.task_supervisor.supervise(receive_task=receive_task)
             logger.info('Listen supervisor exited reason=%s', result.reason)
             ordinary_close = self._ordinary_client_close(result)
-            if self._supervisor_failed_transcription(result, ordinary_close=ordinary_close):
+            tutorial_expired = self.state.close_code == DEVICE_TUTORIAL_EXPIRED_CLOSE_CODE
+            if not tutorial_expired and self._supervisor_failed_transcription(result, ordinary_close=ordinary_close):
                 self.state.live_transcription_failed = True
             if receive_task.done() and not receive_task.cancelled():
                 receive_error = receive_task.exception()
@@ -1282,7 +1296,7 @@ class ListenSessionRuntime:
                 close_bound = self.receiver.shutdown_deadline + receiver_module.SHUTDOWN_CLEANUP_SECONDS
             if not receive_task.done():
                 self.state.active = False
-                if ordinary_close:
+                if ordinary_close or (tutorial_expired and self.recovery_enabled):
                     await self._complete_receive(receive_task, deadline=cast(float, close_bound))
                 elif self.recovery_enabled:
                     receive_task.cancel()

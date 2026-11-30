@@ -205,13 +205,16 @@ extension _CaptureUplinkPolicy on CaptureController {
       deviceOnboardingProvider?.isOnboardingActive == true &&
       deviceOnboardingProvider?.currentStep == DeviceOnboardingProvider.transcriptionStep;
 
+  bool get _deviceTutorialLiveRequested => _deviceTranscriptionDemoActive && !_deviceTutorialLiveExpired;
+
   bool get _switchingDeviceTutorialSocket => _socket != null && identical(_socket, _deviceTutorialCut?.socket);
 
   void _maybeSwitchDeviceTutorialSocket() {
+    if (!_deviceTranscriptionDemoActive) _deviceTutorialLiveExpired = false;
     final socket = _socket;
-    if (!_deviceTranscriptionDemoActive || socket == null || !socket.localPreview || _switchingDeviceTutorialSocket) {
-      return;
-    }
+    if (socket == null || _switchingDeviceTutorialSocket) return;
+    final needsCut = _deviceTutorialLiveRequested ? socket.localPreview : socket.deviceTutorial;
+    if (!needsCut) return;
     final generation = _socketEventGeneration;
     _deviceTutorialCut = (
       socket: socket,
@@ -246,7 +249,7 @@ extension _CaptureUplinkPolicy on CaptureController {
       _deviceTutorialCut = null;
       return null;
     }
-    final closing = _abandonTranscriptionSocket(reason: 'device tutorial needs live transcription');
+    final closing = _abandonTranscriptionSocket(reason: 'device tutorial transcription boundary');
     _deviceTutorialCut = null;
     // Retirement clears the preview's in-memory copies. Closing detached the
     // old socket synchronously, so none of those copies can be replayed.
@@ -274,7 +277,6 @@ extension _CaptureUplinkPolicy on CaptureController {
           sampleRate: cut.socket.sampleRate,
           source: cut.socket.source,
           force: true,
-          deviceTutorial: true,
         );
       }
     } catch (error) {
