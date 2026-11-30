@@ -7,7 +7,7 @@ from copy import deepcopy
 from types import SimpleNamespace
 from config.policy import BatchUnitPolicy, ProjectionPolicy, resolve_batch_policy, resolve_stage_policy
 import logging
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 from google.api_core.exceptions import Aborted, InvalidArgument
 import pytest
@@ -1210,51 +1210,6 @@ def test_transcription_writer_is_fail_open_and_needs_a_capture_identity(monkeypa
     store._observe_transcription(_recording_binding(), 2.0, {'seconds': 4.5}, {'outcome': 'success'})
 
 
-def test_committed_transcript_signals_episode_before_playback_or_enrichment(binding, monkeypatch):
-    from utils.batch_pipeline.contracts import WorkItem, Priority
-    from utils.episodes import transcript_receipts
-    from utils.capture import batch_coverage
-
-    events = []
-    item = WorkItem('segment', binding.owner_id, 0, 'gs://synthetic/audio', 1, Priority.DEEP)
-    payload = {
-        'words': [{'word': 'Fixture.', 'timestamp': [0, 1]}],
-        'audio_seconds': 1,
-        'speech_seconds': 1,
-        'diarization': {'turns': []},
-    }
-    projector = projection.Projector(Mock(), Mock(return_value=payload))
-    projector.store = Mock()
-    session = projector.store.session.return_value
-    receipt = {'state': 'persisted', 'conversation_id': 'record'}
-    session.persist.return_value = receipt
-    row = {'id': 'record', 'transcript_segments': [{'text': 'Recovered decision.', 'speaker_id_scope': 'sync:fixture'}]}
-    monkeypatch.setattr(
-        projection,
-        'build_incoming',
-        lambda *a, **kw: {**row, 'started_at': Mock(timestamp=lambda: 0), 'finished_at': Mock(timestamp=lambda: 1)},
-    )
-    monkeypatch.setattr(projection.conversations_db, 'get_closest_conversation_to_timestamps', lambda *a: None)
-
-    def assign(uid, incoming, **kwargs):
-        kwargs['after_assign'](Mock(), (row, False, []))
-        events.append('commit')
-        return row, False, []
-
-    monkeypatch.setattr(projection.conversations_db, 'assign_sync_conversation', assign)
-    monkeypatch.setattr(batch_coverage, 'record_projection', Mock())
-
-    def signal(uid, committed, **kwargs):
-        assert committed is row
-        assert kwargs['firestore_client'] is projector.store.client
-        events.append('signal')
-
-    monkeypatch.setattr(transcript_receipts, 'enqueue', signal)
-    projector.finish_part = lambda *a, **kw: events.append('finish')
-    projector.assign_parts(item, {'result': {'result_uri': 'fixture'}}, binding)
-    assert events == ['commit', 'signal', 'finish']
-
-
 def native_finish_completion(
     monkeypatch,
     db,
@@ -1267,6 +1222,7 @@ def native_finish_completion(
     settle_allowance=None,
     admitted_binding=None,
     namespace='synthetic',
+    job=None,
 ):
     """Supply ready sibling fixtures; use the real completion transaction and ledger writer."""
     from contextlib import nullcontext
@@ -1311,7 +1267,7 @@ def native_finish_completion(
 
     store = _ledger_completion_store(db)
     store.store.namespace = namespace
-    session = Mock(job={}, ledger_ref=ledger)
+    session = Mock(job=job or {}, ledger_ref=ledger)
     session.prepare.side_effect = lambda tx, **_: setattr(session, 'ledger', ledger.get(transaction=tx).to_dict())
     monkeypatch.setattr(store, 'session', lambda *a, **k: session)
     monkeypatch.setattr(store, '_observe_transcription', Mock())
@@ -1329,6 +1285,7 @@ def test_ordinary_upload_observes_first_durable_transcript_only(monkeypatch):
     from database import batch_pipeline_upload_metrics as metrics
 
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
+    monkeypatch.setattr(completion, 'time', lambda: 175.0)
     uid, cid = 'synthetic-owner', 'synthetic-conversation'
     db = StrictFirestore({('users', uid, 'conversations', cid): {'status': 'completed'}})
     settle_allowance = Mock(side_effect=[RuntimeError('synthetic post-commit failure'), None])
@@ -1336,7 +1293,12 @@ def test_ordinary_upload_observes_first_durable_transcript_only(monkeypatch):
         monkeypatch, db, uid, cid, 2, native_record=False, settle_allowance=settle_allowance
     )
     db.rows[ledger_path].update(
-        upload_arrived_at=100.0, upload_entitlement='free', upload_hold_state='bg300', upload_recovered=True
+        upload_arrived_at=100.0,
+        upload_entitlement='free',
+        upload_hold_state='bg300',
+        upload_recovered=True,
+        upload_app_platform='ios',
+        upload_wal_seal_age_ms=300_500,
     )
     delivered = Mock()
     monkeypatch.setattr(metrics, 'DELIVERED', delivered)
@@ -1345,8 +1307,11 @@ def test_ordinary_upload_observes_first_durable_transcript_only(monkeypatch):
         complete(172.0)
     assert db.rows[ledger_path]['status'] == 'completed'
     assert complete(200.0) is not None
-    delivered.labels.assert_called_once_with('free', 'bg300', 'true')
-    delivered.labels.return_value.observe.assert_called_once_with(72.0)
+    assert delivered.labels.call_args_list == [
+        call('free', 'bg300', 'true', 'ios', ''),
+        call('free', 'bg300', 'true', 'ios', 'wal_seal'),
+    ]
+    assert delivered.labels.return_value.observe.call_args_list == [call(72.0), call(375.5)]
 
 
 @pytest.mark.parametrize('marker_mode', ['on', 'off'])

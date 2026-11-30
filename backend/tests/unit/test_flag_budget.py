@@ -54,10 +54,6 @@ HELPER_KILL_SWITCHES = {
     'BATCH_ORIGINAL_IDENTITY_EVIDENCE_ENABLED',
     'BATCH_PIPELINE_PROTECTED_SHARE_ENABLED',
     'HOME_SETTLED_EMPTY_WIRE_ENABLED',
-    'EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED',
-    'EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED',
-    'EPISODE_LIVE_MEMBER_CLOSE_ENABLED',
-    'EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED',
     'PUSHER_RECORD_CLOSE_NOTIFY_ENABLED',
     'PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_PERCENT',
     'PUSHER_RECORD_CLOSE_NOTIFY_ENABLED_SERVE_UID_SHA256S',
@@ -80,14 +76,8 @@ HELPER_KILL_SWITCHES = {
     'BATCH_PIPELINE_RETAINED_DIGEST_HOLD_ENABLED',
     'CONVERSATION_OCCASION_RELEVANCE_ENABLED',
     'LATE_AUDIO_SYNC_INTAKE_ENABLED',
-    'EPISODE_RECORDED_TIME_ENABLED',
-    'EPISODE_LIVE_TIMER_START_ENABLED',
     'CONVERSATION_MERGE_BEFORE_PROCESSING',
-    'EPISODE_CARRY_ON_SESSION_END',
-    'EPISODE_HARD_CAP_ACROSS_CONVERSATIONS',
-    'EPISODE_MOMENT_OUTPUT_VALIDATOR',
     'HOME_HIDE_BELOW_FLOOR_ROWS',
-    'EPISODE_COMPOSER_THRIFT',
     'SUMMARY_PROJECTION_DEBT_ENABLED',
     'EPISODE_COMPOSER_REUSE',
     'HOME_EMPTY_OUTPUT_NOISE',
@@ -226,7 +216,6 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
     # outside the pipeline scanner's scope. Keep helper kill switches separate.
     rollout_name = 'SERVER_BATCH_ONLY_WEB_PERCENT'
     assert helper_names == HELPER_KILL_SWITCHES | {
-        'HOME_LIVE_MEMBER_NOTES_BOUNDED_ENABLED',
         'STT_FREE_ALLOWANCE_WATCH_ENABLED',
         'PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED',
         'CONVERSATION_TERMINAL_FAMILY_MODE',
@@ -346,7 +335,6 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
             assert entry['owner'] == flag['owner'] == 'Goal: Pipeline'
             assert entry['review_by'] == '2026-12-19'
         elif name in {
-            'EPISODE_COMPOSER_THRIFT',
             'SUMMARY_PROJECTION_DEBT_ENABLED',
             'HOME_EMPTY_OUTPUT_NOISE',
             'EPISODE_COMPOSER_REUSE',
@@ -355,16 +343,10 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
             assert entry['owner'] == 'refactor-lead'
             assert entry['review_by'] == '2026-12-10'
         elif name in {
-            'EPISODE_COMPOSE_SETTLED_TERMINAL_ENABLED',
-            'EPISODE_COMPOSE_ANCHORED_WAIT_ENABLED',
-            'EPISODE_LIVE_MEMBER_CLOSE_ENABLED',
-            'EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED',
             'HOME_SETTLED_EMPTY_WIRE_ENABLED',
         }:
             assert entry['owner'] == flag['owner'] == 'quality-lead'
-            assert entry['review_by'] == (
-                '2026-11-30' if name == 'EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED' else '2026-12-15'
-            )
+            assert entry['review_by'] == '2026-12-15'
         elif name == 'MCP_CONVERSATION_FETCH_DEFAULT_MAX_SEGMENTS':
             assert entry['owner'] == flag['owner'] == 'quality-lead / q12-mcp-paging'
             assert entry['review_by'] == '2026-12-15'
@@ -394,12 +376,6 @@ def test_helper_kill_switch_budget_entries_match_the_live_registry():
             assert flag['lifecycle'] == 'config_switch'
             assert flag['fail'] == 'open'
             assert '500' in flag['summary'] and '120' in flag['summary']
-        elif name == 'EPISODE_EMPTY_MEMBER_CLEANUP_ENABLED':
-            assert flag['lifecycle'] == 'config_switch'
-            assert flag['fail'] == 'closed'
-            assert flag['summary'].startswith('Default off')
-            assert 'read tolerance' in flag['notes']
-            assert '48 hours' in flag['notes']
         elif name.startswith('PUSHER_RECORD_CLOSE_NOTIFY_ENABLED'):
             default = (
                 'Default 100'

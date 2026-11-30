@@ -13,6 +13,7 @@ Mirrors ``utils.enrichment.outbox.run`` outcome for outcome, with every settleme
 | blocked (empty budget spent) | STALE empty_output_blocked | consumer: ``record_empty_failure`` retired it |
 | v3 custody conflict | DEFERRED / DISCARDED v3_custody_conflict | ``defer`` twice, then ``ack`` holds the row |
 | empty first summary | DEFERRED not_due (``empty_output``) | ``defer`` at +``ENRICHMENT_EMPTY_OUTPUT_BACKOFF_SECONDS`` (120s) |
+| unreadable transcript | DISCARDED transcript_unreadable | ``ack`` parks dormant; ciphertext untouched |
 | callback pending | RETRY callback_pending | ``release``: 409, the queue retry claims again |
 | transient Firestore / gateway fault | RETRY dependency_warming | ``release``: 409, the queue retry claims again |
 
@@ -192,7 +193,7 @@ class EnrichmentConsumer:
     # The 1500s dispatch deadline is the longest any wake may run; past it the callback is treated as hung.
     max_hold_seconds: ClassVar[float] = 1500.0
 
-    def __init__(self, outbox: Any = None, process: Callable[[str, str, str], Any] | None = None):
+    def __init__(self, outbox: Any = None, process: Callable[..., Any] | None = None):
         if outbox is None:
             from database.outbox_firestore import ENRICHMENT_OUTBOX
 
@@ -200,7 +201,7 @@ class EnrichmentConsumer:
         self.outbox = outbox
         self._process = process
 
-    def _callback(self) -> Callable[[str, str, str], Any]:
+    def _callback(self) -> Callable[..., Any]:
         if self._process is not None:
             return self._process
         from utils.enrichment.callback import enrich_conversation
@@ -238,6 +239,20 @@ class EnrichmentConsumer:
         now = time.time()
         row: dict[str, Any] = {**claim.payload, 'uid': claim.owner_id, 'document_id': claim.row_id}
         uid, conversation_id, language = claim.owner_id, row['conversation_id'], row['language']
+
+        from config.summary_guarantee import FIRST_WEEK_FORCED_POLICY_FIELD, FIRST_WEEK_FORCED_POLICY_ID
+
+        first_week_forced = row.get(FIRST_WEEK_FORCED_POLICY_FIELD) == FIRST_WEEK_FORCED_POLICY_ID
+        if first_week_forced:
+            from config.summary_guarantee import first_week_forced_close_enabled
+
+            if not first_week_forced_close_enabled():
+                return Result(
+                    Outcome.DEFERRED,
+                    ConsumerReason.NOT_DUE,
+                    available_at=now + LIVE_DEFER_SECONDS,
+                    defer_cause='first_week_forced_close_disabled',
+                )
 
         if row.get('effects_only'):
             from utils.conversations.lazy_enrichment import enrich_settled
@@ -285,7 +300,13 @@ class EnrichmentConsumer:
             with _beating(heartbeat, self.heartbeat_seconds, context) as lost:
                 abort_token = early_abort.ACTIVE.set(True)
                 try:
-                    output = self._callback()(uid, conversation_id, language)
+                    if first_week_forced:
+                        from utils import funded_processing
+
+                        with funded_processing.backlog_consent(uid, funded_processing.period_id()):
+                            output = self._callback()(uid, conversation_id, language, first_week_forced=True)
+                    else:
+                        output = self._callback()(uid, conversation_id, language)
                 finally:
                     early_abort.ACTIVE.reset(abort_token)
                 if summary_policy:
@@ -309,6 +330,17 @@ class EnrichmentConsumer:
             )
         except rows.FirstSummaryCallbackPending as error:
             return _callback_pending(_cause(error), now)
+        except rows.TranscriptUnreadable:
+            # SCA-4178: the stored ciphertext cannot be decrypted, so rerunning this
+            # delivery cannot produce a summary. Park the obligation on the FIRST delivery
+            # with its counted reason (``ack`` retains it dormant) instead of answering a
+            # 409 callback_pending that Cloud Tasks retries until the age gate. The
+            # conversation, its ciphertext and any delivered summary are untouched, no
+            # provider call was made, and a later content revision reopens the row.
+            logger.info(
+                'event=enrichment_consumer outcome=discarded reason=%s', ConsumerReason.TRANSCRIPT_UNREADABLE.value
+            )
+            return Result(Outcome.DISCARDED, ConsumerReason.TRANSCRIPT_UNREADABLE)
         except HTTPException as error:
             # Processing's HTTP contract for a failed LLM/provider/app step: retry without a fast 5xx.
             if not (error.status_code == 429 or error.status_code >= 500):

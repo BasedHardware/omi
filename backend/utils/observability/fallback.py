@@ -187,7 +187,6 @@ ALLOWED_STT_FAILURE_SUBTYPES = frozenset(
 
 ALLOWED_COMPONENTS = frozenset(
     {
-        'episode_f_join',
         'screen_task_gate',
         'sync_dispatch',
         'pusher',
@@ -221,6 +220,7 @@ ALLOWED_COMPONENTS = frozenset(
         'daily_summary',
         'mcp_daily_rollup',
         'feature_flags',
+        'play_billing',
         'conversations_v3',
         'other',
     }

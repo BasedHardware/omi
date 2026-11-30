@@ -61,7 +61,7 @@ bool endAcceptedWithNoConversationYet(http.Response response) =>
 
 /// True only for the backend's typed, recoverable processing failure.
 @visibleForTesting
-bool isRetryableInProgressConversationResponse(http.Response? response) {
+bool isRetryableConversationProcessingResponse(http.Response? response) {
   if (response?.statusCode != 503) return false;
   try {
     // omi-perf-allow: history-json-on-ui -- bounded typed error body, never conversation history
@@ -118,7 +118,7 @@ Future<InProgressProcessOutcome> processInProgressConversationOutcome({
 
   final send = sendRequest ?? sendProductionRequest;
   var response = await send(request);
-  if (isRetryableInProgressConversationResponse(response)) {
+  if (isRetryableConversationProcessingResponse(response)) {
     final delay = parseApiRetryAfter(response!, DateTime.now) ?? const Duration(seconds: 2);
     await (waitBeforeRetry ?? (duration) => Future<void>.delayed(duration))(delay);
     // This typed failure rolls back admission, so replay the same request once.
@@ -140,7 +140,7 @@ Future<InProgressProcessOutcome> processInProgressConversationOutcome({
   } else if (isBenignInProgressConversationCreateStatus(response.statusCode)) {
     Logger.debug('processInProgressConversation: no in-progress conversation (already finalized), skipping');
     return const InProgressProcessOutcome(absence: ProcessAbsence.notFound);
-  } else if (isRetryableInProgressConversationResponse(response)) {
+  } else if (isRetryableConversationProcessingResponse(response)) {
     Logger.debug('processInProgressConversation: bounded retry exhausted; conversation remains recoverable');
     return const InProgressProcessOutcome(absence: ProcessAbsence.transport);
   }
@@ -322,8 +322,19 @@ final class ReprocessFailed extends ReprocessResult {
 }
 
 /// A reprocess runs the whole summary pipeline and can take minutes. It is not idempotent, so the
-/// pool must never retry it (a timeout or 5xx retry starts a second, duplicate reprocess).
+/// transport pool must never retry it. The explicit retry below is limited to the typed response
+/// that guarantees the server left the conversation unchanged.
 const Duration reprocessRequestTimeout = Duration(seconds: 180);
+
+/// The one reprocess retry follows Retry-After, bounded to keep a malformed server value from
+/// holding the detail page indefinitely.
+@visibleForTesting
+Duration reprocessRetryDelay(http.Response response, DateTime Function() now) {
+  final delay = parseApiRetryAfter(response, now) ?? const Duration(seconds: 1);
+  if (delay < const Duration(seconds: 1)) return const Duration(seconds: 1);
+  if (delay > const Duration(seconds: 10)) return const Duration(seconds: 10);
+  return delay;
+}
 
 /// The reprocess query: `app_id` for a template, `source=omi` for Omi's own notes ([forceOmi]),
 /// nothing for the legacy "regenerate" (Omi notes plus the user's server preferred template).
@@ -342,11 +353,19 @@ Future<ReprocessResult> reProcessConversationServer(
   bool forceOmi = false,
   // Tests replace the transport; production sends through makeApiCall.
   Future<http.Response?> Function(String url)? send,
+  @visibleForTesting Future<void> Function(Duration)? waitBeforeRetry,
 }) async {
   final route = '${Env.apiBaseUrl}v1/conversations/$conversationId/reprocess';
   final url = '$route${reprocessQuery(appId: appId, forceOmi: forceOmi)}';
-  final response = await (send ?? _sendReprocess)(url);
+  final sendRequest = send ?? _sendReprocess;
+  var response = await sendRequest(url);
   if (response == null) return const ReprocessFailed();
+  if (isRetryableConversationProcessingResponse(response)) {
+    final delay = reprocessRetryDelay(response, DateTime.now);
+    await (waitBeforeRetry ?? (duration) => Future<void>.delayed(duration))(delay);
+    response = await sendRequest(url);
+    if (response == null) return const ReprocessFailed();
+  }
   Logger.debug('reProcessConversationServer: ${response.statusCode}');
   final result = reprocessResultFromResponse(response, requireSpeakerReceipt: requireSpeakerReceipt);
   // Only the 409 has no copy to carry the answer; a returned copy speaks for itself.
@@ -358,6 +377,8 @@ Future<ReprocessResult> reProcessConversationServer(
   return result;
 }
 
+// Generic transport retries stay disabled: only the typed response above proves that the server
+// refused the write and that sending the request again cannot duplicate a running reprocess.
 Future<http.Response?> _sendReprocess(String url) => makeApiCall(
       url: url,
       headers: {},

@@ -21,6 +21,8 @@ import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
+import 'package:omi/services/experiments/experimental_design.dart';
+import 'package:omi/utils/reliability_experiments.dart';
 
 /// What the live page showed when Finish was tapped. The page keeps it on screen until the server
 /// has answered, and after a failure, so the reader never watches their transcript vanish before
@@ -203,7 +205,11 @@ bool presentFinishOutcome(
   // it animates out, and a pop then would take Home with it and leave the navigator empty.
   final route = ModalRoute.of(context);
   if (route == null || !route.isCurrent) return false;
-  if (page != null) {
+  // Experimental design: Finish on the live page closes it and returns to Home, where the ended
+  // conversation's row is; it does not slide the conversation's page in over the live one.
+  // Reliability experiment fast_end_feedback: the conversation's page opens, as without the design:
+  // its title and then its summary land there.
+  if (page != null && (!ExperimentalDesign.enabled || ReliabilityExperiments.enabled('fast_end_feedback'))) {
     unawaited(Navigator.of(context).pushReplacement(omiPageRoute(builder: (_) => page)));
   } else {
     Navigator.of(context).pop();

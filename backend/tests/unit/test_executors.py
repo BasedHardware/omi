@@ -553,17 +553,17 @@ def test_task_gauges_include_queued_cancelled_and_failed_work():
     pool = MonitoredThreadPoolExecutor('test-task-gauges', max_workers=1, max_queue_size=1)
     started, release = threading.Event(), threading.Event()
 
-    def record_moment():
+    def process_conversation():
         started.set()
         release.wait(5)
         raise ValueError('fixture failure')
 
-    active = EXECUTOR_ACTIVE.labels(executor=pool.name, task='record_moment')
-    queued = EXECUTOR_QUEUED.labels(executor=pool.name, task='record_moment')
+    active = EXECUTOR_ACTIVE.labels(executor=pool.name, task='process_conversation')
+    queued = EXECUTOR_QUEUED.labels(executor=pool.name, task='process_conversation')
     try:
-        first = pool.submit(record_moment)
+        first = pool.submit(process_conversation)
         assert started.wait(2)
-        second = pool.submit(record_moment)
+        second = pool.submit(process_conversation)
         assert active._value.get() == 1
         assert queued._value.get() == 1
         assert second.cancel()
@@ -601,18 +601,16 @@ async def test_backpressure_waits_for_capacity_and_preserves_work():
         pool.shutdown()
 
 
-def test_lifecycle_pool_isolation_and_shadow_rollback(monkeypatch):
+def test_lifecycle_pool_and_shadow_rollback(monkeypatch):
     from utils.executors import lifecycle_executor, postprocess_executor
 
     monkeypatch.setenv('LIFECYCLE_V2_MODE', 'off')
-    assert lifecycle_executor('test-account', episode=True) is postprocess_executor
+    assert lifecycle_executor('test-account') is postprocess_executor
     monkeypatch.setenv('LIFECYCLE_V2_MODE', 'shadow')
-    assert lifecycle_executor('test-account', episode=True) is postprocess_executor
+    assert lifecycle_executor('test-account') is postprocess_executor
     monkeypatch.setenv('LIFECYCLE_V2_MODE', 'serve')
-    episode = lifecycle_executor('test-account', episode=True)
     postprocess = lifecycle_executor('test-account')
-    assert episode is not postprocess
-    assert (episode._max_workers, episode.max_queue_size) == (2, 8)
+    assert postprocess is not postprocess_executor
     assert (postprocess._max_workers, postprocess.max_queue_size) == (24, 96)
 
 

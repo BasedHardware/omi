@@ -43,6 +43,10 @@ from database.conversation_effect_fence import (
 )
 from database.account_deletion_policy import (
     ACCOUNT_DELETION_GRACE_STATUS,
+    ACCOUNT_DELETION_HOLD_BLOCKED_STATUS,
+    ACCOUNT_DELETION_HOLD_BLOCK_CLASS,
+    ACCOUNT_DELETION_HOLD_BLOCK_OPERATION,
+    blocked_deletion_wipe_can_retry,
     deletion_billing_error_is_already_gone,
     deletion_wipe_retry_delay,
 )
@@ -70,6 +74,7 @@ from database.redis_db import (
     try_acquire_user_platform_write_lock,
 )
 from utils.other.request_deadline import request_deadline_remaining_seconds
+from utils.other.list_budget import budgeted_document_get
 from models.users import (
     LOCATION_CONTEXT_DISCLOSED_PROVIDERS,
     LOCATION_CONTEXT_PURPOSE,
@@ -511,7 +516,14 @@ def _mark_user_deletion_wipe_intent_txn(transaction, doc_ref, wipe_job_id: str) 
                     operation_id=f'wipe-intent-promote:{wipe_job_id}',
                 )
                 return {'wipe_job_id': existing_job_id, 'dispatch_claimed': True}
-            if status in {'pending', 'retrying', 'running', 'failed', 'completed'}:
+            if status in {
+                'pending',
+                'retrying',
+                'running',
+                'failed',
+                'completed',
+                ACCOUNT_DELETION_HOLD_BLOCKED_STATUS,
+            }:
                 return {'wipe_job_id': existing_job_id, 'dispatch_claimed': False}
     write_account_authority(
         transaction,
@@ -601,6 +613,41 @@ def mark_user_deletion_wipe_failed(uid: str):
             'wipe_failed_at': datetime.now(timezone.utc),
             'wipe_attempts': firestore.Increment(1),
         },
+    )
+
+
+@transactional
+def _mark_user_deletion_wipe_hold_blocked_txn(transaction, doc_ref, *, operation_id: str) -> bool:
+    snapshot = doc_ref.get(transaction=transaction)
+    marker = (snapshot.to_dict() or {}) if snapshot.exists else {}
+    if marker.get('wipe_status') != 'running':
+        return False
+    # Reviewed registration can write only to failed or blocked jobs, never
+    # running jobs. Record whether this attempt already had an approval.
+    write_account_authority(
+        transaction,
+        doc_ref,
+        {
+            'wipe_status': ACCOUNT_DELETION_HOLD_BLOCKED_STATUS,
+            'wipe_blocked_at': datetime.now(timezone.utc),
+            'wipe_blocked_operation': ACCOUNT_DELETION_HOLD_BLOCK_OPERATION,
+            'wipe_blocked_class': ACCOUNT_DELETION_HOLD_BLOCK_CLASS,
+            'wipe_hold_had_approval': marker.get('operational_hold_release_approval') is not None,
+            'wipe_hold_retry_requested': False,
+        },
+        preimage=snapshot,
+        operation_id=operation_id,
+    )
+    return True
+
+
+@cache_writer('deletion_marker_cache')
+def mark_user_deletion_wipe_hold_blocked(uid: str) -> bool:
+    client = account_deletion_firestore_client()
+    return _mark_user_deletion_wipe_hold_blocked_txn(
+        client.transaction(),
+        account_deletion_document(uid, firestore_client=client),
+        operation_id=uuid.uuid4().hex,
     )
 
 
@@ -707,6 +754,8 @@ def resolve_deletion_wipe_job_id(wipe_job_id: str) -> DeletionWipeTaskResolution
     if status == 'completed':
         return {'outcome': 'completed', 'uid': None}
     if status in _DELETION_WIPE_TERMINAL_STATUSES:
+        return {'outcome': 'not_actionable', 'uid': None}
+    if status == ACCOUNT_DELETION_HOLD_BLOCKED_STATUS and not blocked_deletion_wipe_can_retry(marker):
         return {'outcome': 'not_actionable', 'uid': None}
     if marker.get(ARMED_AT) is not None:
         return {'outcome': 'resolved', 'uid': doc.id, 'erase_armed': True}
@@ -895,6 +944,17 @@ def get_pending_deletion_wipes(
             if claimed_at and claimed_at < now - running_stale_window(data, running_stale_after):
                 result.append(data | {'uid': doc.id})
 
+    if len(result) < limit:
+        blocked_docs = (
+            account_deletion_collection().where('wipe_status', '==', ACCOUNT_DELETION_HOLD_BLOCKED_STATUS).stream()
+        )
+        for doc in blocked_docs:
+            if len(result) >= limit:
+                break
+            data = doc.to_dict()
+            if blocked_deletion_wipe_can_retry(data):
+                result.append(data | {'uid': doc.id})
+
     return result
 
 
@@ -982,7 +1042,7 @@ def _claim_deletion_wipe_txn(
             operation_id=operation_id,
         )
         return snapshot.id
-    if status == 'failed':
+    if status == 'failed' or (status == ACCOUNT_DELETION_HOLD_BLOCKED_STATUS and blocked_deletion_wipe_can_retry(data)):
         write_account_authority(
             transaction,
             doc_ref,
@@ -1062,7 +1122,9 @@ def _claim_deletion_wipe_task_txn(
 
     # A queued task retries transient pre-Auth billing failures. The reconciler
     # only recovers historical already-gone billing errors, never an outage.
-    if status in ('pending', 'retrying', 'failed', 'running', 'billing_failed', ACCOUNT_DELETION_GRACE_STATUS):
+    if status in ('pending', 'retrying', 'failed', 'running', 'billing_failed', ACCOUNT_DELETION_GRACE_STATUS) or (
+        status == ACCOUNT_DELETION_HOLD_BLOCKED_STATUS and blocked_deletion_wipe_can_retry(data)
+    ):
         write_account_authority(
             transaction,
             doc_ref,
@@ -1095,22 +1157,24 @@ def create_person(uid: str, data: dict):
     return data
 
 
-def get_person(uid: str, person_id: str, *, include_dismissed: bool = False):
+def get_person(uid: str, person_id: str, *, include_dismissed: bool = False, budget=None):
     """Return one owner-scoped person, hiding soft-dismissed records by default.
 
     ``include_dismissed`` is reserved for complete-account export paths. Normal
     product reads must not make dismissed people or their voice data visible.
+    Budgeted identity reads use the stored person without reconciling the
+    separate voice-learning ledger.
     """
 
     person_ref = db.collection('users').document(uid).collection('people').document(person_id)
-    person_doc = person_ref.get()
+    person_doc = budgeted_document_get(person_ref, budget)
     if not person_doc.exists:
         return None
     person_data = person_doc.to_dict()
     if not include_dismissed and person_data.get('is_dismissed') is True:
         return None
     person_data.setdefault('id', person_doc.id)
-    return project_person_learning(uid, person_data, firestore_client=db)
+    return person_data if budget is not None else project_person_learning(uid, person_data, firestore_client=db)
 
 
 def get_people(uid: str, *, include_dismissed: bool = False, memoize: bool = False):

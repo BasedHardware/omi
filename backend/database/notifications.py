@@ -27,6 +27,7 @@ from .firestore_transaction_retry import run_with_transaction_contention_retry
 import logging
 from typing import Any, Dict, List, Mapping, Optional, Tuple, Union, cast
 from utils.other.daily_summary_budget import DeferredTokens
+from utils.other.list_budget import ListReadBudget, budgeted_document_get
 
 logger = logging.getLogger(__name__)
 
@@ -135,7 +136,7 @@ def get_user_time_zone(uid: str) -> Optional[str]:
     return None
 
 
-def get_cached_user_time_zone(uid: str) -> Optional[str]:
+def get_cached_user_time_zone(uid: str, *, read_budget: Optional[ListReadBudget] = None) -> Optional[str]:
     """The stored IANA zone for read-time labels, reused for 10 minutes per process.
 
     Projected field read only. A missing zone is cached as absent too, so Home
@@ -143,13 +144,23 @@ def get_cached_user_time_zone(uid: str) -> Optional[str]:
     """
 
     def fetch() -> str:
-        doc = db.collection('users').document(uid).get(field_paths=['time_zone'])
+        ref = db.collection('users').document(uid)
+        doc = budgeted_document_get(ref, read_budget, field_paths=['time_zone'])
         if getattr(doc, "exists", False):
             tz = _typed_doc(doc).get('time_zone')
             return str(tz) if tz else ''
         return ''
 
-    return get_memory_cache().get_or_fetch(f"home_time_zone:{uid}", fetch, ttl=600) or None
+    cache = get_memory_cache()
+    key = f"home_time_zone:{uid}"
+    if read_budget is None:
+        return cache.get_or_fetch(key, fetch, ttl=600) or None
+    value = cache.get(key)
+    if value is None:
+        # An unbudgeted reader can hold the singleflight lock during its RPC.
+        value = fetch()
+        cache.set(key, value, ttl=600)
+    return value or None
 
 
 def set_user_time_zone(uid: str, time_zone: str, *, firestore_client: Any = None) -> None:

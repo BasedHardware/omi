@@ -144,8 +144,13 @@ final class LiveWordsMerge {
     return paragraphs(_interleaved(vendor, draft), draft);
   }
 
-  /// A pause this long starts a new paragraph of the draft, as it starts a new line of the vendor's.
-  static const paragraphGap = Duration(seconds: 3);
+  /// A pause this long starts a new paragraph of the draft. The vendor's lines break at 3 s, but of
+  /// audio it was sent: a pendant sends nothing while it is quiet, so a silence hardly ever breaks a
+  /// vendor line before the provider's stream is closed for silence (20 s, the server's
+  /// `PROVIDER_IDLE_SECONDS`). The draft's times are on the capture clock, where every silence
+  /// counts; with the same 3 s it was a column of short paragraphs that collapsed into one when the
+  /// vendor's line replaced them.
+  static const paragraphGap = Duration(seconds: 20);
 
   /// A paragraph of the draft is at most this long, like a line of the vendor's.
   static const paragraphMaxChars = 600;

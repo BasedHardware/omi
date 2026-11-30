@@ -45,7 +45,8 @@ Cardinality: collection patterns are an allowlist (anything else is ``other``).
 The caller label is ``module:function`` from the first product frame on the
 stack. Plumbing frames (this probe, ``database._client``, ``database.helpers``,
 ``database.read_boundary``, ``utils.other.list_budget``, ``utils.executors``,
-and ``google`` / ``asyncio`` / ``threading`` / ``contextlib`` /
+the transaction wrappers in ``database.batch_pipeline_store``, and
+``google`` / ``asyncio`` / ``threading`` / ``contextlib`` /
 ``concurrent``) are skipped. The label matches a fixed grammar. At most
 ``MAX_CALLERS`` distinct values are kept; a later new label is ``other`` and
 ``omi_firestore_caller_label_overflow_total`` increments, so a full set is
@@ -56,6 +57,8 @@ label. Recording never raises.
 from __future__ import annotations
 
 import atexit
+from contextlib import contextmanager
+from contextvars import ContextVar
 import datetime as dt
 import json
 import logging
@@ -153,6 +156,14 @@ FIRESTORE_CALLER_LABEL_OVERFLOW = Counter(
     'Firestore caller labels dropped because the bounded caller set is full.',
 )
 
+FIRESTORE_TRANSACTION_ATTEMPTS = Counter(
+    'omi_firestore_transaction_attempts_total',
+    'Firestore transaction attempts started by run_transactional or replayed by the SDK within it, by bounded call site.',
+    ['caller'],
+)
+
+_transaction_attempt: ContextVar[tuple[str, bool] | None] = ContextVar('firestore_transaction_attempt', default=None)
+
 
 # Firestore bills an aggregation one read per batch of up to this many index
 # entries, not one read per matched document. count() values are treated as the
@@ -170,6 +181,7 @@ _CALLER_RE = re.compile(r'^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*){0,6}:[A-Za-z_][A
 _PLUMBING_MODULES = frozenset(
     {
         'database._client',
+        'database.firestore_transaction_retry',
         'database.read_boundary',
         'database.helpers',
         'database.released_memory_projection',
@@ -179,6 +191,18 @@ _PLUMBING_MODULES = frozenset(
 )
 _PLUMBING_PREFIXES = ('google.', 'concurrent.', 'asyncio.', 'threading.', 'contextlib.')
 _PLUMBING_EXACT = frozenset({'asyncio', 'threading', 'contextlib'})
+_PLUMBING_FRAMES = frozenset(
+    {
+        ('database.batch_pipeline_projection', 'run'),
+        ('database.batch_pipeline_store', 'get'),
+        ('database.batch_pipeline_store', 'get_many'),
+        ('database.batch_pipeline_store', 'get_existing'),
+        ('database.batch_pipeline_store', 'run'),
+        ('database.batch_pipeline_store', '_run_committed'),
+        ('database.batch_pipeline_store', '_observed_commit'),
+        ('database.batch_pipeline_store', 'commit'),
+    }
+)
 _known_callers: set[str] = set()
 _caller_lock = threading.Lock()
 
@@ -376,6 +400,8 @@ _KNOWN_PATTERNS = frozenset(
         # Historical list projection collections can still be touched by account erasure.
         'users/list_serving_versions',
         'users/conversation_list_rows',
+        # Per-owner Home index cutoff (database/home_visibility_index.py).
+        'users/home_list_index',
         'users/action_item_list_rows',
         'users/memories',
         'users/candidates',
@@ -562,9 +588,16 @@ def call_site(
         if privacy_caller is not None:
             return bound_caller(privacy_caller)
         frame = _getframe(1)
+        # A store wrapper names the read only when no product frame sits above
+        # it, e.g. an executor running ``store.run`` with a lambda callback.
+        wrapper = None
         while frame is not None:
             module = frame.f_globals.get('__name__') or ''
             name = frame.f_code.co_name
+            if (module, name) in _PLUMBING_FRAMES:
+                wrapper = wrapper or f'{module}:{name}'
+                frame = frame.f_back
+                continue
             if (
                 _is_plumbing_module(module)
                 or not name
@@ -574,11 +607,46 @@ def call_site(
                 frame = frame.f_back
                 continue
             return bound_caller(f'{module}:{name}', extra_overflow=extra_overflow)
+        if wrapper is not None:
+            return bound_caller(wrapper, extra_overflow=extra_overflow)
     except Exception:
         return _OTHER
     finally:
         del frame
     return _OTHER
+
+
+def _record_transaction_attempt(caller: str) -> None:
+    try:
+        FIRESTORE_TRANSACTION_ATTEMPTS.labels(caller).inc()
+    except Exception:
+        # Metrics must never affect a transaction's lifetime or result.
+        pass
+
+
+@contextmanager
+def observe_transaction_attempt():
+    caller = call_site(use_privacy_caller=False)
+    token = _transaction_attempt.set((caller, False))
+    try:
+        _record_transaction_attempt(caller)
+        yield
+    finally:
+        _transaction_attempt.reset(token)
+
+
+def _wrap_transaction_pre_commit(original: Any) -> Any:
+    def pre_commit(self: Any, *args: Any, **kwargs: Any) -> Any:
+        attempt = _transaction_attempt.get()
+        if attempt is not None:
+            caller, started = attempt
+            if started:
+                _record_transaction_attempt(caller)
+            else:
+                _transaction_attempt.set((caller, True))
+        return original(self, *args, **kwargs)
+
+    return pre_commit
 
 
 def _record(
@@ -1130,7 +1198,7 @@ _installed = False
 
 
 def install_document_read_probe() -> None:
-    """Wrap SDK read entry points. Idempotent. ImportError skips the install.
+    """Wrap SDK read entry points and transaction replays. Idempotent.
 
     Unit-test harnesses stub the ``google`` namespace, so a missing SDK is not
     an error. A wrapper that is already installed is not wrapped again.
@@ -1148,6 +1216,13 @@ def install_document_read_probe() -> None:
     except ImportError:
         return
 
+    try:
+        # Private SDK class: losing it must cost only the replay count, never read attribution.
+        from google.cloud.firestore_v1.transaction import _Transactional  # pyright: ignore[reportPrivateUsage]
+    except ImportError:
+        logger.warning('event=firestore_transaction_replay_hook_unavailable')
+    else:
+        _patch(_Transactional, '_pre_commit', _wrap_transaction_pre_commit)
     _patch(DocumentReference, 'get', _wrap_lookup_get)
     _patch(Client, 'get_all', _wrap_get_all)
     _patch(Query, 'stream', _wrap_query_stream)

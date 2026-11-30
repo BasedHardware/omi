@@ -20,6 +20,13 @@ from tests.unit.test_conversations_v3_live_passes import T0, derived, reconcile_
 ORIGIN = 'origin-1'
 
 
+@pytest.fixture(autouse=True)
+def _predecessor_hold(monkeypatch):
+    # These contracts predate late speech absorption; they pin its kill-switch path.
+    # test_conversations_v3_late_speech_absorb covers the default.
+    monkeypatch.setenv('CONVERSATIONS_V3_ABSORB_LATE_SPEECH', 'off')
+
+
 def turns(count, *, words, step=4.5, start=0.0, prefix='t'):
     return [
         {
