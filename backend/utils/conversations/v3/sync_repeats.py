@@ -251,8 +251,11 @@ def hide(
     and are not returned, so a later genuine repeat is not taken for their copy. ``report`` counts ``hidden`` and
     ``trimmed`` lines. Each phrase lookup reads only its own ``WINDOW`` (``_Index``).
     """
+    # The outline passes a lazy iterable so live-only stretches never tokenize covering lines.
+    if not any(is_sync(line['segment']) for line in lines):
+        return lines
     covering = sorted(covering, key=lambda c: c.start)
-    if not covering or not any(is_sync(line['segment']) for line in lines):
+    if not covering:
         return lines
     index = _Index(covering)
     pending: list[dict[str, Any]] = [*lines, *({**line, _SPENT: True} for line in spent)]

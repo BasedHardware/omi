@@ -56,6 +56,14 @@ def shown(*rows):
     return [(line['conversation_id'], line['text']) for line in projected_lines(*rows) if not line.get(sync_repeats.HIDDEN)]  # fmt: skip
 
 
+def test_live_only_projection_does_not_tokenize_covering_lines(monkeypatch):
+    def unexpected_cover(*args):
+        pytest.fail('A live-only transcript does not need a sync phrase index')
+
+    monkeypatch.setattr(sync_repeats, 'Cover', unexpected_cover)
+    assert shown(live((0.0, 6.0, LIVE_LINE))) == [('live', LIVE_LINE)]
+
+
 def test_fully_covered_copy_line_is_dropped():
     # Reworded line breaks: the copy's line is the second half of the live line, with a cut-off word.
     rows = live((0.0, 6.0, LIVE_LINE)), copy((2.4, 6.3, 'to Thursday because the venue is booked on Wednesday. And'))

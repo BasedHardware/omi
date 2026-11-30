@@ -315,7 +315,7 @@ def stretches(
             # Only a line this rule kept covers: a live line dropped as another recording's duplicate must
             # not also hide the sync line that kept its speech. A deleted live line still covers its copy.
             if dedupe_sync_repeats and sync_repeats.covers(segment):
-                covering.append(sync_repeats.Cover(start, end, text))
+                covering.append((start, end, text))
             if any(start < utc(span['end']) and end > utc(span['start']) for span in row.get('deleted_spans') or []):
                 if dedupe_sync_repeats and sync_repeats.is_sync(segment):
                     spent.append(
@@ -340,7 +340,7 @@ def stretches(
     if dedupe_sync_repeats:
         # A device-sync copy re-transcribed with other line breaks: its repeat of these lines is marked hidden
         # (left out of the transcript only) or trimmed to the words only the copy holds.
-        lines = sync_repeats.hide(lines, covering, spent=spent)
+        lines = sync_repeats.hide(lines, (sync_repeats.Cover(*entry) for entry in covering), spent=spent)
     lines.sort(key=lambda line: (line['start'], line['conversation_id']))
     groups = []
     native_cuts = {
