@@ -78,12 +78,17 @@ def overflows(uid, row, prior):
 
 def shown_as_owner(row, window, planned, existing):
     """Give a continuation its owner's effective Home visibility: the owner as planned in this pass (``planned``),
-    else as loaded. It is persisted on every build while the owner stands; its own classification and End are
-    untouched (``planner._takes_end``)."""
-    owner_id = window.get(OWNER_FIELD) or row.get(OWNER_FIELD)
-    owner = planned.get(owner_id) or existing.get(owner_id) if owner_id else None
-    if owner and not owner.get('deleted'):
-        row.update({field: owner.get(field) for field in HOME_FIELDS}, **{OWNER_FIELD: owner['id']})
+    else as loaded or read by id. It is persisted on every build while the owner stands, and the link is cleared once
+    the owner is gone; its own classification and End are untouched (``planner._takes_end``)."""
+    if window.get(OWNER_FIELD):
+        row[OWNER_FIELD] = window[OWNER_FIELD]
+    owner = planner.home_owner(row, planned, existing)
+    if owner is None:
+        return
+    if planner.owner_gone(owner):
+        row.pop(OWNER_FIELD, None)
+        return
+    row.update({field: owner.get(field) for field in HOME_FIELDS})
 
 
 def unplaced(line):
@@ -152,7 +157,9 @@ def choose(row, extra):
         segment = {'id': sid, **fields}
         if sidecars:
             size = _sidecar(segment, now)
-            if size is None or not fits(count + 1, plain + size[0], encoded + size[1]):
+            if size is None or index_of.get(sid, storage.MAX_SEGMENTS) >= storage.MAX_SEGMENTS:
+                continue  # the reader reveals sidecars only on the first MAX_SEGMENTS lines
+            if not fits(count + 1, plain + size[0], encoded + size[1]):
                 continue
             count, plain, encoded = count + 1, plain + size[0], encoded + size[1]
         else:

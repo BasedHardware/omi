@@ -38,6 +38,7 @@ from database.conversations_v3_row_codec import CHECKED_ENCODING, encode_row, gu
 from database import conversations_v3_commit_cost as commit_cost
 from database import conversations_v3_collisions as collisions
 from database.conversations_v3_finish_predecessors import attach as attach_finish_predecessors
+from database.conversations_v3_home_owners import attach as attach_home_owners
 from database.conversations_v3_undo_removals import removal_ref
 from database import conversations_v3_write_equality as write_equality
 from database.recurring_voice_privacy import filter_processing_write
@@ -1018,6 +1019,7 @@ def load(
             raise Conflict('recording_decode_unavailable')
     _mark_successor_pending(coll, recordings)
     attach_finish_predecessors(coll, recordings, existing)
+    attach_home_owners(client, coll, existing)
     if unlocked_page is not None:
         unlocked_page.remaining = frozenset(
             set(state.get('unlocked_ids') or ()) - existing.keys() - set(ordered_unlocked)

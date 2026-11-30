@@ -266,8 +266,9 @@ on main unless the grown row would pass Firestore's hard limits or lose speaker 
 inside its own claimed audio and only the rest goes to continuation rows (`event=v3_locked_late_append`), shown on Home
 as their owner is, whatever their classification (`v3_home_owner`); when only evidence overflows, speech Home would
 hide as its own row stays on the visible row, each turn with its own placement where the storage's capacity rules
-keep it at no cost to the row's (one real-codec check of the committed bytes). A continuation never takes its owner's
-End. If even that
+keep it at no cost to the row's (one real-codec check of the committed bytes; bytes past a hard limit send those
+turns to visible continuations instead, never a park). A continuation never takes its owner's End; its owner is read
+by id on narrow loads, and the link clears once the owner is deleted. If even that
 passes a hard limit the row grows as on main and the commit parks.
 Count `event=v3_transcript_size_cap_split` log lines to see splits. A commit Firestore still
 rejects for size (whole document or one property) parks the owner as `document_too_large`

@@ -156,8 +156,8 @@ def check(uid, rows, existing):
         if encoded is not None and (kept or locked) and not failed and storable(field, document):
             row[CHECKED_ENCODING] = encoded
             row[SUPPRESSED] = seen.suppressed if seen else []
-        elif encoded is not None and not failed and not storable(field, document):
-            hard.add(row['id'])
+        elif encoded is not None and not storable(field, document):
+            hard.add(row['id'])  # even with a readback fault: the commit's guard refuses these bytes
         # A codec that keeps failing is left to the normal writer (main's path); only a capacity loss or a size
         # past the soft limits replans the stretch.
         lost = encoded is not None and not kept and not failed

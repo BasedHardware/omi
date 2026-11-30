@@ -770,6 +770,9 @@ async def _plan_projection(
     # two-hour cap and both projections below.
     ownership = planner.Ownership(immutable, recordings)
     size_cap = transcript_size_cap_enabled()  # off: main's plan, append and writer (the rollback)
+    # Locked rows whose evidence choice this attempt (``chose``) or an earlier one (``plain``) failed the hard limits:
+    # their late turns outside the claims then go to visible continuations instead.
+    chose, plain = set(), set()
 
     async def plan(budgets=None, cuts=None):
         proposed = planner.windows(
@@ -896,9 +899,10 @@ async def _plan_projection(
                 excess = late and await run_blocking(db_executor, locked_append.overflows, uid, row, prior)
                 if excess:
                     inside, rest = locked_append.claimed(late, recordings, prior['id'])
-                    routed = locked_append.continuations(window, rest, owner=prior if excess == 'hard' else None)
+                    choosing = excess == 'evidence' and prior['id'] not in plain
+                    routed = locked_append.continuations(window, rest, owner=None if choosing else prior)
                     short = []
-                    for part in list(routed) if excess == 'evidence' else ():
+                    for part in list(routed) if choosing else ():
                         if planner.build(uid, part, recordings, None, allocated=allocated)['home_hidden']:
                             routed.remove(part)
                             short.extend(part['lines'])
@@ -924,10 +928,11 @@ async def _plan_projection(
                         locked_append.place(
                             kept_row, {line['segment'].get('id'): locked_append.evidence(line) for line in short}
                         )
+                        chose.add(kept_row['id'])
                     # Only evidence overflowing: the kept row is part of the grown one, so within the hard limits.
                     if (
                         kept_row is None
-                        or excess == 'evidence'
+                        or choosing
                         or await run_blocking(db_executor, locked_append.storable, uid, kept_row, prior)
                     ):
                         windows.extend(routed)
@@ -1142,8 +1147,15 @@ async def _plan_projection(
             ownership.locked_ids |= pins
             continue
         effects = []
+        chose.clear()
         rows = await build(windows, merge, reserved, effects)
         over, hard = await run_blocking(db_executor, size_check.check, uid, rows, existing)
+        if hard & chose and not last:
+            # The chosen evidence passed a hard limit: route those late turns to visible continuations (or, if the
+            # kept row still cannot store, append as main, whose measured append stores) rather than park.
+            logger.info('event=v3_locked_late_append outcome=choice_over_limit rows=%d', len(hard & chose))
+            plain |= hard & chose
+            continue
         loose = {rid for rid in hard - ownership.released if planner.is_unlocked(existing.get(rid) or {})}
         if loose and not last:
             logger.info('event=v3_transcript_size_check outcome=recut rows=%d', len(loose))

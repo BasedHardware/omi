@@ -63,8 +63,9 @@ def put_recording(strict, segments, *, status, landed):
     }
 
 
-async def reconcile_at(strict, monkeypatch, now, outline_entries=None, derive_run=None, loader=None):
-    """``loader`` replaces the default full read of the fixture (the stub for ``store.load``)."""
+async def reconcile_at(strict, monkeypatch, now, outline_entries=None, derive_run=None, loader=None, **kwargs):
+    """``loader`` replaces the default full read of the fixture (the stub for ``store.load``); ``kwargs`` go to
+    ``reconcile`` (``on_open``, ``conversation_id``)."""
     for row in strict.rows.values():
         row['_test_revision'] = 1
 
@@ -128,7 +129,7 @@ async def reconcile_at(strict, monkeypatch, now, outline_entries=None, derive_ru
         return await service.reconcile(
             UID, derive=True, since=T0 - timedelta(days=1), until=T0 + timedelta(days=1), run_id=derive_run
         )
-    return await service.reconcile(UID)
+    return await service.reconcile(UID, **kwargs)
 
 
 def derived(strict):
@@ -1580,6 +1581,122 @@ async def test_a_required_continuation_shows_as_its_visible_owner(strict, monkey
         if rearm:
             assert continuation['status'] == 'completed' and not continuation.get('v3_process_pending')
         assert_playable([continuation], {'late1': at})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', ['unrevealable', 'over_limit'])
+async def test_a_selection_past_the_hard_limits_never_leaves_late_speech_pending(strict, monkeypatch, case):
+    """Round-19 review, at a twentieth: a visible media End card with unstamped placements grows near the hard limits
+    (the 450 -> 777 replay). Ten unstamped late turns overflow the sidecars, so the plain append drops evidence and
+    stores; giving them their placement back would pass the hard limits.
+    - unrevealable (the review's geometry: 12 of the card's lines placed, 13 sidecars, the late turns past them): the
+      reader reveals no sidecar that far down, so none is chosen; the card's own sidecars still make that row pass
+      the hard limits, so the late turns go to a visible continuation;
+    - over_limit (every card line placed, nine sidecars to spare at positions the reader reveals): the chosen
+      evidence passes the hard limits, so the ten turns go to a visible continuation instead.
+    Either way the pass commits: every line stored once and visible, nothing pending, stable on re-arm."""
+    from tests.unit.test_conversations_v3_engine import dinner_segments
+    from utils.conversations import speaker_grouping_storage as storage
+
+    size_check = scaled_budgets(monkeypatch, 20)
+    written = size_guard(monkeypatch, factor=20)
+    count, label = (22, '') if case == 'unrevealable' else (11, 'x' * 300)  # over_limit: realistic sidecar sizes
+    monkeypatch.setattr(storage, 'MAX_SEGMENTS', 13 if case == 'unrevealable' else 35 + count + 9)
+    outline = [{'first_line': 1, 'kind': 'media', 'title': 'Show', 'line': '', 'people': [], 'sections': []}]
+
+    def place(segments, speaker):
+        for segment in segments:
+            segment['provider_speaker'] = {'provider': 'soniox', 'id': f'{speaker}{label}'}  # no unit, no timing
+
+    first = dinner_segments(lines=35, minutes=15)
+    for segment in first:
+        segment.pop('provider_speaker', None)
+    place(first[:12] if case == 'unrevealable' else first, 0)
+    last = T0 + timedelta(seconds=first[-1]['end'])
+    put_recording(strict, first, status='completed', landed=last)
+    assert await run(strict, monkeypatch, last + timedelta(minutes=10), outline_entries=outline) == 'committed'
+    (card,) = derived(strict)
+    end = last + timedelta(seconds=280)
+    strict.rows[path(card['id'])].update({service.planner.CUT_FIELD: end, 'manual_end': True})
+    strict.rows[path('r')].update(v3_manual_end=True, finished_at=end)
+    middle, row = late_recording('late0', last + timedelta(seconds=1), count, 120, seed=0)
+    place(middle if case == 'over_limit' else (), 2)
+    strict.rows[path('late0')] = row
+    assert await run(strict, monkeypatch, last + timedelta(minutes=30), outline_entries=outline) == 'committed'
+    (grown,) = derived(strict)
+    assert len(decoded(grown)) == 35 + count and not grown['home_hidden']
+    at = strict.rows[path('late0')]['finished_at'] + timedelta(seconds=1)
+    ten, row = late_recording('late1', at, 10, 14, seed=1)
+    place(ten, 1)
+    strict.rows[path('late1')] = {**row, 'audio_files': [{'id': 'f1', 'started_at': at, 'duration': 60}]}
+    every = sorted(s['id'] for s in [*first, *middle, *ten])
+    for rearm in (False, True):
+        if rearm:
+            strict.rows[path('late1')]['v3_pending'] = True
+        written.clear()
+        now = last + timedelta(minutes=40 + 10 * rearm)
+        assert await run(strict, monkeypatch, now, outline_entries=outline) == 'committed'
+        rows = derived(strict)
+        assert sorted(s['id'] for r in rows for s in decoded(r)) == every  # each line stored once
+        assert all(not r['home_hidden'] for r in rows)  # and visible
+        assert not any(strict.rows[path(rid)].get('v3_pending') for rid in ('r', 'late0', 'late1'))
+        assert all(f <= size_check.HARD_FIELD_LIMIT and d <= size_check.HARD_DOCUMENT_LIMIT for f, d in written)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', ['on_open', 'owner_deleted'])
+async def test_a_continuation_resolves_its_owner_on_a_narrow_load(strict, monkeypatch, case):
+    """Round-19 review, at a twentieth, through the production loader: the 450 -> 777 media End card and its settled
+    ten-turn continuation.
+    - on_open: opening the continuation reads only it and its source, not the owner; it still takes neither the
+      owner's End nor its cut, and stays settled (one End, no processing re-queued).
+    - owner_deleted: the owner's claims are released, the owner removed and the continuation's source re-armed; the
+      continuation keeps no link to the removed owner."""
+    from tests.unit.test_conversations_v3_engine import dinner_segments
+    from utils.conversations.v3 import manual_cuts
+
+    scaled_budgets(monkeypatch, 20)
+    size_guard(monkeypatch, factor=20)
+    loader = production_loader(strict, monkeypatch)
+    outline = [{'first_line': 1, 'kind': 'media', 'title': 'Show', 'line': '', 'people': [], 'sections': []}]
+    first = dinner_segments(lines=35, minutes=15)
+    last = T0 + timedelta(seconds=first[-1]['end'])
+    put_recording(strict, first, status='completed', landed=last)
+    end = last + timedelta(seconds=280)  # the owner's End (experiment end_open_conversation)
+    monkeypatch.setattr(manual_cuts, 'enabled', lambda uid: True)
+    monkeypatch.setattr(manual_cuts, 'load', lambda uid, eligible: [end])
+
+    async def reconcile(minutes, **kwargs):
+        now = last + timedelta(minutes=minutes)
+        return await reconcile_at(strict, monkeypatch, now, outline_entries=outline, loader=loader, **kwargs)
+
+    assert await reconcile(10) == 'committed'
+    (card,) = derived(strict)
+    assert card['manual_end'] and card[service.planner.CUT_FIELD] == end
+    strict.rows[path('late0')] = late_recording('late0', last + timedelta(seconds=1), 19, 120, seed=0)[1]
+    assert await reconcile(30) == 'committed'
+    at = strict.rows[path('late0')]['finished_at'] + timedelta(seconds=1)
+    strict.rows[path('late1')] = late_recording('late1', at, 10, 14, seed=1)[1]
+    assert await reconcile(40) == 'committed'
+    (continuation,) = [r for r in derived(strict) if r['id'] != card['id']]
+    assert continuation[service.planner.HOME_OWNER_FIELD] == card['id']
+    settled = {'status': 'completed', 'v3_process_pending': False, 'v3_notes_written': True}
+    strict.rows[path(continuation['id'])].update(settled)  # its processing ran
+    if case == 'on_open':
+        assert await reconcile(50, on_open=True, conversation_id=continuation['id']) == 'committed'
+        rows = derived(strict)
+        assert [r['id'] for r in rows if r['manual_end']] == [card['id']]  # one End, the owner's
+        after = strict.rows[path(continuation['id'])]
+        assert not after.get(service.planner.CUT_FIELD) and after['status'] == 'completed'
+        assert not after.get('v3_process_pending')
+        return
+    for rid in ('r', 'late0'):  # the owner's deletion releases its claims; then it is gone
+        source = strict.rows[path(rid)]
+        source['claims'] = [c for c in source.get('claims') or [] if c['conversation_id'] != card['id']]
+    strict.rows.pop(path(card['id']))
+    strict.rows[path('late1')]['v3_pending'] = True
+    assert await reconcile(50) == 'committed'
+    assert service.planner.HOME_OWNER_FIELD not in strict.rows[path(continuation['id'])]
 
 
 def entropy_lines(prefix, count, words, seed, step=10.0):
