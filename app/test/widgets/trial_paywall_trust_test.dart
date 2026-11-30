@@ -155,15 +155,22 @@ void main() {
     expect(brand.right, lessThanOrEqualTo(close.left), reason: 'brand $brand vs Close $close');
   });
 
-  testWidgets('at a large text size the price, button and legal line show without scrolling', (tester) async {
+  testWidgets('at a large text size the offer ends the page: notes, legal line, price line, button', (tester) async {
     await _pump(tester, textScale: _largeText);
-    expect(tester.takeException(), isNull);
+    final list = find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first;
+    await tester.scrollUntilVisible(find.byKey(const Key('trial_paywall_cta')), 200, scrollable: list);
+    await tester.pumpAndSettle();
+    // The timeline's date chip (unchanged here) overflows in the wide test font once scrolled into view.
+    tester.takeException();
+    final hint = tester.getRect(find.byKey(const Key('trial_paywall_code_hint')));
+    final price = tester.getRect(find.byKey(const Key('trial_paywall_price_terms')));
+    final cta = tester.getRect(find.byKey(const Key('trial_paywall_cta')));
+    final terms = tester.getRect(find.byKey(const Key('trial_paywall_terms')));
+    expect(terms.top, greaterThanOrEqualTo(hint.bottom));
+    expect(price.top, greaterThanOrEqualTo(terms.bottom));
+    expect(cta.top, greaterThanOrEqualTo(price.bottom));
     _expectOnScreen(tester, find.byKey(const Key('trial_paywall_price_terms')), 'price line');
     _expectOnScreen(tester, find.byKey(const Key('trial_paywall_cta')), 'button');
-    _expectOnScreen(tester, find.byKey(const Key('trial_paywall_terms')), 'Terms of Use');
-    _expectOnScreen(tester, find.byKey(const Key('trial_paywall_privacy')), 'Privacy Policy');
-    final priceTop = tester.getRect(find.byKey(const Key('trial_paywall_price_terms'))).top;
-    expect(priceTop, greaterThan(_phone.height * 0.3), reason: 'the pinned footer leaves the page room');
   });
 
   testWidgets('at the default text size the footer keeps main\'s order: button, cancel note, code hint',

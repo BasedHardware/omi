@@ -6,18 +6,20 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
+import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 
 import '../helpers/sfpro_font_fixtures.dart';
 import 'guided_voice_render_test.dart' show loadFonts;
 
 // The trial paywall laid out with the real SF Pro metrics an iPhone uses, not the square test glyphs:
-// long Restore labels keep their full size at the default text size, a small phone at the first
-// accessibility size still shows the price line and the button, and at the largest accessibility size
-// the brand is whole, the dates read as words, the price line sits right above the button and the
-// footer leaves the page most of the screen.
+// long Restore labels keep their full size at the default text size, the brand is whole and the dates
+// read as words at the largest accessibility size, and at accessibility sizes the offer (price line,
+// button, legal links) ends the page's scroll at the reader's full text size, with the price line right
+// above the button, and checkout starts only with the whole price line on screen.
 
 const _offer = PaywallOffer(
   tierId: 'unlimited',
@@ -29,26 +31,91 @@ const _offer = PaywallOffer(
 const _largestText = 53 / 17;
 const _phones = [Size(402, 874), Size(375, 667)];
 
-Future<void> _pump(WidgetTester tester, {required Size size, Locale? locale, double textScale = 1}) async {
+/// A trial-eligible free reader, so a tap on the button reaches checkout.
+class _Usage extends UsageProvider {
+  @override
+  UserSubscriptionResponse get subscription => UserSubscriptionResponse(
+        trialEligible: true,
+        subscription: Subscription(plan: PlanType.basic, status: SubscriptionStatus.active),
+        transcriptionSecondsUsed: 0,
+        transcriptionSecondsLimit: 18000,
+        wordsTranscribedUsed: 0,
+        wordsTranscribedLimit: 0,
+        insightsGainedUsed: 0,
+        insightsGainedLimit: 0,
+        showSubscriptionUi: true,
+      );
+}
+
+class _Auth extends AuthenticationProvider {
+  _Auth() : super(initializeListeners: false);
+
+  final opened = <String>[];
+
+  @override
+  void openTermsOfService() => opened.add('terms');
+
+  @override
+  void openPrivacyPolicy() => opened.add('privacy');
+
+  /// Checkouts the button started.
+  int checkouts = 0;
+}
+
+/// Safe areas: a Face ID phone, or a home-button phone (status bar only) at 320 and 375 wide.
+FakeViewPadding _insets(Size size, {bool homeButton = false}) =>
+    homeButton ? const FakeViewPadding(top: 20 * 3) : const FakeViewPadding(top: 47 * 3, bottom: 34 * 3);
+
+Future<_Auth> _pump(WidgetTester tester,
+    {required Size size, Locale? locale, double textScale = 1, bool homeButton = false}) async {
   debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
   tester.view.physicalSize = size * 3;
   tester.view.devicePixelRatio = 3;
-  tester.view.padding = const FakeViewPadding(top: 47 * 3, bottom: 34 * 3);
+  tester.view.padding = _insets(size, homeButton: homeButton);
   addTearDown(tester.view.reset);
+  final auth = _Auth();
   await tester.pumpWidget(
-    ChangeNotifierProvider<UsageProvider>(
-      create: (_) => UsageProvider(),
+    MultiProvider(
+      providers: [
+        ChangeNotifierProvider<UsageProvider>(create: (_) => _Usage()),
+        ChangeNotifierProvider<AuthenticationProvider>.value(value: auth),
+      ],
       child: MaterialApp(
         locale: locale,
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         builder: (context, child) =>
             MediaQuery(data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)), child: child!),
-        home: TrialPaywallPage(source: 'onboarding', offer: _offer, now: DateTime(2026, 11, 22)),
+        home: TrialPaywallPage(
+          source: 'onboarding',
+          offer: _offer,
+          now: DateTime(2026, 11, 22),
+          checkout: (_, __, ___) async {
+            auth.checkouts++;
+            return PaywallCheckoutOutcome.failed;
+          },
+        ),
       ),
     ),
   );
   await tester.pumpAndSettle();
+  return auth;
+}
+
+Finder get _list => find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first;
+
+/// The scale each text is drawn at, after every MediaQuery and widget between it and the app.
+double _drawnScale(WidgetTester tester, Finder text) => tester
+    .renderObject<RenderParagraph>(find.descendant(of: text, matching: find.byType(RichText)).first)
+    .textScaler
+    .scale(1);
+
+/// Whether a tap at [point] reaches the button.
+bool _tapReachesButton(WidgetTester tester, Offset point) {
+  final button = tester.renderObject(find.byKey(const Key('trial_paywall_cta')));
+  final result = HitTestResult();
+  tester.binding.hitTestInView(result, point, tester.view.viewId);
+  return result.path.any((entry) => identical(entry.target, button));
 }
 
 /// How much the Restore label is scaled down by its slot: 1.0 means its full size.
@@ -83,38 +150,103 @@ void main() {
     });
   }
 
-  testWidgets('320x568 at 1.6x lays out without overflow, price line and button on screen', (tester) async {
-    await _pump(tester, size: const Size(320, 568), textScale: 1.6);
-    expect(tester.takeException(), isNull);
-    for (final key in const ['trial_paywall_price_terms', 'trial_paywall_cta']) {
-      final rect = tester.getRect(find.byKey(Key(key)));
-      expect(rect.top, greaterThanOrEqualTo(0), reason: key);
-      expect(rect.bottom, lessThanOrEqualTo(568 - 34), reason: key);
+  // Accessibility sizes: 200% and iOS's largest (AX5), on a 375pt and a 320pt home-button phone.
+  for (final (size, homeButton) in const [(Size(375, 667), false), (Size(375, 667), true), (Size(320, 568), true)]) {
+    for (final scale in const [2.0, _largestText]) {
+      for (final locale in const [Locale('en'), Locale('de'), Locale('ar'), Locale('ja')]) {
+        final name = '${locale.languageCode} ${size.width.toInt()}x${size.height.toInt()}'
+            '${homeButton ? ' home button' : ''} at ${(scale * 100).round()}%';
+
+        testWidgets('$name: the offer keeps the reader\'s text size', (tester) async {
+          await _pump(tester, size: size, locale: locale, textScale: scale, homeButton: homeButton);
+          expect(tester.takeException(), isNull);
+          for (final key in const [
+            'trial_paywall_price_terms',
+            'trial_paywall_cta',
+            'trial_paywall_terms',
+            'trial_paywall_privacy',
+          ]) {
+            // The offer ends a lazy list: build it on screen first.
+            await tester.scrollUntilVisible(find.byKey(Key(key)), 300, scrollable: _list);
+            await tester.pumpAndSettle();
+            expect(_drawnScale(tester, find.byKey(Key(key))), closeTo(scale, 0.0001), reason: key);
+          }
+          debugDefaultTargetPlatformOverride = null;
+        });
+
+        testWidgets('$name: checkout starts only with the whole price line on screen, right above the button',
+            (tester) async {
+          final auth = await _pump(tester, size: size, locale: locale, textScale: scale, homeButton: homeButton);
+          final viewport = tester.getRect(_list);
+          final position = tester.state<ScrollableState>(_list).position;
+          // The list is lazy, so its extent is an estimate until the end has been built: settle it first.
+          for (var previous = -1.0; previous != position.maxScrollExtent;) {
+            previous = position.maxScrollExtent;
+            position.jumpTo(previous);
+            await tester.pump();
+          }
+          final end = position.maxScrollExtent;
+          Rect price() => tester.getRect(find.byKey(const Key('trial_paywall_price_terms')));
+          bool priceShown() => price().top >= viewport.top - 0.5 && price().bottom <= viewport.bottom + 0.5;
+          var tappable = 0;
+          var cut = 0;
+          for (final offset in [for (var o = 0.0; o < end; o += 23) o, end]) {
+            position.jumpTo(offset);
+            await tester.pump();
+            // Not built yet means well below the screen.
+            if (find.byKey(const Key('trial_paywall_cta')).evaluate().isEmpty) continue;
+            final cta = tester.getRect(find.byKey(const Key('trial_paywall_cta')));
+            final shown = cta.intersect(viewport);
+            if (shown.isEmpty || shown.height < 1 || !_tapReachesButton(tester, shown.center)) continue;
+            tappable++;
+            expect(price().bottom, lessThanOrEqualTo(cta.top), reason: 'price ${price()} right above button $cta');
+            if (priceShown()) continue;
+            // Price line cut off under the header: a tap shows the whole line and starts nothing.
+            cut++;
+            await tester.tapAt(shown.center);
+            await tester.pumpAndSettle();
+            expect(auth.checkouts, 0, reason: 'offset $offset: no checkout with the price line cut off');
+            expect(priceShown(), isTrue, reason: 'offset $offset: the tap shows the whole price line ${price()}');
+            final after = tester.getRect(find.byKey(const Key('trial_paywall_cta'))).intersect(viewport);
+            expect(after.height, greaterThan(0), reason: 'the button stays on screen under it');
+          }
+          expect(tappable, greaterThan(0), reason: 'the button is reachable');
+          // At the end of the page a tap with the whole price line on screen starts checkout.
+          position.jumpTo(end);
+          await tester.pump();
+          final cta = tester.getRect(find.byKey(const Key('trial_paywall_cta'))).intersect(viewport);
+          await tester.tapAt(cta.center);
+          await tester.pumpAndSettle();
+          if (!priceShown()) fail('price ${price()} not on screen after a tap');
+          if (auth.checkouts == 0) {
+            await tester.tapAt(tester.getRect(find.byKey(const Key('trial_paywall_cta'))).intersect(viewport).center);
+            await tester.pumpAndSettle();
+          }
+          expect(auth.checkouts, 1);
+          // English and Japanese fit price line and button on one screen everywhere; German and Arabic at the
+          // largest size on the small phones need the tap above (the test font draws Arabic as wide squares).
+          if (const ['en', 'ja'].contains(locale.languageCode)) expect(cut, 0, reason: 'fits on one screen');
+          tester.takeException(); // the failed-checkout snackbar is not under test here
+          debugDefaultTargetPlatformOverride = null;
+        });
+
+        testWidgets('$name: Terms of Use and Privacy Policy open', (tester) async {
+          final auth = await _pump(tester, size: size, locale: locale, textScale: scale, homeButton: homeButton);
+          for (final (key, page) in const [('trial_paywall_terms', 'terms'), ('trial_paywall_privacy', 'privacy')]) {
+            await tester.scrollUntilVisible(find.byKey(Key(key)), 300, scrollable: _list);
+            await tester.pumpAndSettle();
+            await tester.tap(find.byKey(Key(key)));
+            expect(auth.opened.last, page);
+          }
+          expect(tester.takeException(), isNull);
+          debugDefaultTargetPlatformOverride = null;
+        });
+      }
     }
-    debugDefaultTargetPlatformOverride = null;
-  });
+  }
 
   for (final size in _phones) {
     final name = '${size.width.toInt()}x${size.height.toInt()}';
-
-    testWidgets('$name at the largest text size: footer under 40% of the screen, button and legal line on screen',
-        (tester) async {
-      await _pump(tester, size: size, textScale: _largestText);
-      expect(tester.takeException(), isNull);
-      final footer = tester.getRect(find.byKey(const Key('trial_paywall_footer')));
-      expect(footer.height, lessThanOrEqualTo(size.height * 0.4 + 0.5), reason: 'footer $footer');
-      for (final key in const ['trial_paywall_cta', 'trial_paywall_terms', 'trial_paywall_privacy']) {
-        final rect = tester.getRect(find.byKey(Key(key)));
-        expect(rect.top, greaterThanOrEqualTo(footer.top), reason: key);
-        expect(rect.bottom, lessThanOrEqualTo(size.height - 34), reason: key);
-      }
-      // The whole price line is on screen right above the button, without scrolling.
-      final price = tester.getRect(find.byKey(const Key('trial_paywall_price_terms')));
-      final cta = tester.getRect(find.byKey(const Key('trial_paywall_cta')));
-      expect(price.top, greaterThanOrEqualTo(footer.top), reason: 'price $price');
-      expect(price.bottom, lessThanOrEqualTo(cta.top), reason: 'price $price above button $cta');
-      debugDefaultTargetPlatformOverride = null;
-    });
 
     testWidgets('$name at the largest text size the brand is whole and the dates read as words', (tester) async {
       await _pump(tester, size: size, textScale: _largestText);
@@ -126,9 +258,8 @@ void main() {
       final close = tester.getRect(find.byKey(const Key('trial_paywall_close')));
       expect(restore.right, lessThanOrEqualTo(brandRect.left));
       expect(brandRect.right, lessThanOrEqualTo(close.left));
-      final list = find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first;
       for (final (title, date) in const [('Today', 'Nov 22, 2026'), ('In 7 days', 'Nov 29, 2026')]) {
-        await tester.scrollUntilVisible(find.text(date), 120, scrollable: list);
+        await tester.scrollUntilVisible(find.text(date), 120, scrollable: _list);
         await tester.pumpAndSettle();
         final dateRect = tester.getRect(find.text(date));
         final titleRect = tester.getRect(find.text(title));
@@ -140,15 +271,13 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
-    testWidgets('$name at the default text size keeps main\'s layout: date beside the title, footer not scrolling',
+    testWidgets('$name at the default text size keeps main\'s layout: date beside the title, offer pinned',
         (tester) async {
       await _pump(tester, size: size);
       expect(tester.takeException(), isNull);
       expect(
-          find.ancestor(of: find.byKey(const Key('trial_paywall_cta')), matching: find.byType(SingleChildScrollView)),
-          findsNothing);
-      final list = find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first;
-      await tester.scrollUntilVisible(find.text('Nov 22, 2026'), 120, scrollable: list);
+          find.ancestor(of: find.byKey(const Key('trial_paywall_cta')), matching: find.byType(ListView)), findsNothing);
+      await tester.scrollUntilVisible(find.text('Nov 22, 2026'), 120, scrollable: _list);
       await tester.pumpAndSettle();
       final today = tester.getRect(find.text('Today'));
       final date = tester.getRect(find.text('Nov 22, 2026'));

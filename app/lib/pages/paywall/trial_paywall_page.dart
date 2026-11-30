@@ -50,6 +50,7 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
   bool _busy = false;
   bool _dismissed = false;
   bool _monthlyOffered = false;
+  final _priceLine = GlobalKey();
 
   @override
   void initState() {
@@ -117,8 +118,24 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
   /// A free-trial button may only open checkout while the backend still offers that trial.
   bool get _canCheckout => context.read<UsageProvider>().subscription?.trialEligible == true;
 
+  /// At the largest text sizes on the smallest phones the price line and the button can be taller than the
+  /// screen together. Then a tap on the button while the price line is cut off scrolls the whole price line
+  /// into view instead of starting checkout: checkout only starts with the whole price line on screen.
+  bool _revealPriceLine() {
+    final line = _priceLine.currentContext;
+    final scrollable = line == null ? null : Scrollable.maybeOf(line);
+    if (line == null || scrollable == null) return false;
+    final box = line.findRenderObject()! as RenderBox;
+    final viewport = scrollable.context.findRenderObject()! as RenderBox;
+    final top = box.localToGlobal(Offset.zero, ancestor: viewport).dy;
+    if (top >= -0.5 && top + box.size.height <= viewport.size.height + 0.5) return false;
+    Scrollable.ensureVisible(line, duration: OmiMotion.of(context).standard, curve: OmiMotion.standardCurve);
+    return true;
+  }
+
   /// The CTA. A reader back from the yearly checkout without buying is offered monthly, once.
   Future<void> _checkout(PaywallOffer offer) async {
+    if (_revealPriceLine()) return;
     final yearly = _yearly && offer.yearly != null;
     final outcome = await _purchase(offer);
     if (yearly && outcome == PaywallCheckoutOutcome.cancelled) await _offerMonthly(offer);
@@ -240,9 +257,10 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
     final dateFormat = DateFormat.yMMMd(Localizations.localeOf(context).toString());
     String onDay(int days) => dateFormat.format(now.add(Duration(days: days)));
     final slides = _slideSpecs(l10n);
-    // At accessibility text sizes the pinned footer would fill the screen, so the cancel note and the
-    // code hint scroll with the page there; at every other size they stay pinned under the button.
-    final notesScroll = _accessibilityText(context);
+    // At accessibility text sizes a pinned footer would fill the screen, so the offer (price line, button,
+    // notes and legal links) ends the page's own scroll as one block at the reader's full text size.
+    // At every other size it stays pinned under the page, as before.
+    final offerInline = _accessibilityText(context);
     final canRedeemCode = context.select<UsageProvider, bool>((usage) => usage.canRedeemPrepaidCode);
     final playBilled = context.select<UsageProvider, bool>((usage) => usage.playBilledPurchaser);
     final notes = [
@@ -347,6 +365,41 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
               final yearlySaving = yearly != null && monthly != null && monthly.amountMinor * 12 > yearly.amountMinor
                   ? monthly.amountMinor * 12 - yearly.amountMinor
                   : null;
+              // Like the plan cards: nothing on the page reacts while a checkout or restore runs.
+              final legalLinks = IgnorePointer(ignoring: _locked, child: const _LegalLinks());
+              // Inline at accessibility sizes, the notes and legal links go above the price line, so the
+              // button ends the page: wherever the button shows, its whole price line shows right above it.
+              final offerBlock = Column(
+                key: const Key('trial_paywall_offer'),
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (offerInline) ...[...notes, legalLinks, const SizedBox(height: 16)],
+                  if (selected != null) ...[
+                    KeyedSubtree(
+                      key: _priceLine,
+                      child: Text(
+                        selected.trialLabel(context, trialDays),
+                        key: const Key('trial_paywall_price_terms'),
+                        textAlign: TextAlign.center,
+                        style: OmiType.subhead.copyWith(color: _Paper.text, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  _Button(
+                    key: const Key('trial_paywall_cta'),
+                    // Google Play readers: Play's own trial-phase string, never an app-formatted zero.
+                    label: !usage.playBilledPurchaser
+                        ? l10n.paywallTrialCta(zero)
+                        : selected?.trialDisplay != null
+                            ? l10n.paywallTrialCta(selected!.trialDisplay!)
+                            : l10n.subscribe,
+                    busy: _busy,
+                    onPressed: offer == null || _busy ? null : () => _checkout(offer),
+                  ),
+                  if (!offerInline) ...[const SizedBox(height: 10), ...notes, legalLinks],
+                ],
+              );
               return Column(
                 children: [
                   Padding(
@@ -355,7 +408,8 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
                   ),
                   Expanded(
                     child: ListView(
-                      padding: const EdgeInsets.only(bottom: OmiSpacing.md),
+                      // Inline, the offer brings its own bottom space.
+                      padding: EdgeInsets.only(bottom: offerInline ? 0 : OmiSpacing.md),
                       clipBehavior: Clip.hardEdge,
                       children: [
                         const SizedBox(height: 18),
@@ -489,49 +543,21 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
                                       ),
                                     ),
                         ),
-                        if (notesScroll)
+                        if (offerInline)
                           Padding(
-                            padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-                            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: notes),
+                            // On the plan cards' 16pt edges, so the price line and button get every point of
+                            // width and height the small phones have at the largest text size.
+                            padding: EdgeInsets.fromLTRB(16, 16, 16, bottom + OmiSpacing.xs),
+                            child: offerBlock,
                           ),
                       ],
                     ),
                   ),
-                  _Footer(
-                    key: const Key('trial_paywall_footer'),
-                    scrollable: notesScroll,
-                    child: Padding(
+                  if (!offerInline)
+                    Padding(
                       padding: EdgeInsets.fromLTRB(20, 8, 20, bottom + 8),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (selected != null) ...[
-                            Text(
-                              selected.trialLabel(context, trialDays),
-                              key: const Key('trial_paywall_price_terms'),
-                              textAlign: TextAlign.center,
-                              style: OmiType.subhead.copyWith(color: _Paper.text, fontWeight: FontWeight.w600),
-                            ),
-                            const SizedBox(height: 10),
-                          ],
-                          _Button(
-                            key: const Key('trial_paywall_cta'),
-                            // Google Play readers: Play's own trial-phase string, never an app-formatted zero.
-                            label: !usage.playBilledPurchaser
-                                ? l10n.paywallTrialCta(zero)
-                                : selected?.trialDisplay != null
-                                    ? l10n.paywallTrialCta(selected!.trialDisplay!)
-                                    : l10n.subscribe,
-                            busy: _busy,
-                            onPressed: offer == null || _busy ? null : () => _checkout(offer),
-                          ),
-                          if (!notesScroll) ...[const SizedBox(height: 10), ...notes],
-                          // Like the plan cards: nothing on the page reacts while a checkout or restore runs.
-                          IgnorePointer(ignoring: _locked, child: const _LegalLinks()),
-                        ],
-                      ),
+                      child: offerBlock,
                     ),
-                  ),
                 ],
               );
             },
@@ -585,28 +611,6 @@ const _accessibilityScale = 1.6;
 
 /// iOS accessibility text sizes (AX1 and up) and Android's largest font sizes.
 bool _accessibilityText(BuildContext context) => MediaQuery.textScalerOf(context).scale(1) >= _accessibilityScale;
-
-/// The pinned footer. At accessibility text sizes its text stops growing at AX1, so the price line and
-/// the button fit on screen together (the timeline above repeats the price at full size), and it stops
-/// at 40% of the screen and scrolls, anchored to the bottom so the button and legal line stay in view.
-class _Footer extends StatelessWidget {
-  const _Footer({super.key, required this.scrollable, required this.child});
-
-  final bool scrollable;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    if (!scrollable) return child;
-    return ConstrainedBox(
-      constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.4),
-      child: SingleChildScrollView(
-        reverse: true,
-        child: MediaQuery.withClampedTextScaling(maxScaleFactor: _accessibilityScale, child: child),
-      ),
-    );
-  }
-}
 
 /// Light paper tokens for this one screen: it sits between the light onboarding pages.
 abstract final class _Paper {
