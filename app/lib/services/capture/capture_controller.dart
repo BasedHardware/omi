@@ -645,6 +645,8 @@ class CaptureController extends ChangeNotifier
   bool get _micInterrupted => _capture.stagedReadModel.micInterrupted;
 
   void _onMicInterruption(bool began) {
+    final source = _activeSource;
+    if (began && source is PhoneMicSource) source.noteDiscontinuity();
     unawaited(_dispatchLogged(MicInterruptionChanged(began: began)));
   }
 

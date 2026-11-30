@@ -452,6 +452,9 @@ async def registered_record_response(
         )
     claims = capture_claims or {}
     proof_args = (store, uid, conversation_id, source, client_device_id, content_id, recording_session_id)
+    positioned = record_wal_duplicate.has_positions(claims)
+    if positioned:
+        capture_claims = record_wal_duplicate.legacy_claims(claims, len(paths))
     if RECEIPT_FIELD in prior:
         try:
             status = await record_wal_duplicate.replay(*proof_args, claims)
@@ -461,9 +464,16 @@ async def registered_record_response(
     if retained_merge:
         return _pending(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN, content)
     duplicate_mode, shadow_slot = record_wal_duplicate.select(uid, content_id)
-    if duplicate_mode == 'settle' and not prior and jobs and client_device_id and claims:
+    position_proof = positioned and record_wal_duplicate.positions_enabled()
+    if position_proof:
+        duplicate_mode = 'settle' if record_wal_duplicate.position_mode(uid) == 'settle' else 'measure'
+    elif positioned:
+        claims = capture_claims
+    if duplicate_mode in ('settle', 'measure') and not prior and jobs and client_device_id and claims:
         try:
-            status = await record_wal_duplicate.evaluate(*proof_args, paths, claims, 'settle')
+            status = await record_wal_duplicate.evaluate(
+                *proof_args, paths, claims, duplicate_mode, positioned=position_proof
+            )
         except Exception:
             return _pending(RecordUploadWait.ALIAS_WRITE_FAILED, content)
         if status is not None:

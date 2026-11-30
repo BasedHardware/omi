@@ -649,6 +649,7 @@ and an explicit empty literal renders as `''`.
 | `RECORD_SEAL_WAKE_PRESERVED_ENABLED` | Default on; a concurrent seal due-now wake wins over an in-flight stale barrier retry deferral | backend | env | open | — | true (backend-listen (chart)); {value: 'true', category: ops_kill} (cloud_run/backend, cloud_run/backend-integration, cloud_run/backend-sync, cloud_run/backend-sync-backfill, gke/backend-listen) | true (backend-listen (chart)); {value: 'true', category: ops_kill} (cloud_run/backend, cloud_run/backend-integration, cloud_run/backend-sync, cloud_run/backend-sync-backfill, gke/backend-listen) | — | keep | keep | — | q12-post-seal |
 | `RECORD_WAL_HANDOFF_ENABLED` | Default on (SCA-5807); quota-bounded original WAL custody under the existing native record owner; false/0/off/no keeps new uploads on phone custody | backend | env | open | — | — | {value: 'true', category: rollout} | — | keep | keep | — | quality |
 | `RECORD_WAL_HANDOFF_SETTLE_ENABLED` | Default on; phase 2 settles held WAL originals whose every speech window the native record heard, answering the covered 200 so the phone releases its copy; false/0/off/no holds every original as phase 1 | backend | env | open | — | — | {value: 'true', category: rollout} | — | keep | keep | — | quality |
+| `RECORD_WAL_SOURCE_POSITIONS_ENABLED` | Compare negotiated source positions against immutable admitted frames before WAL handoff | backend | env | open | — | — | — | — | keep | keep | — | Goal: Pipeline |
 | `SCREEN_ACTIVITY_KEYWORD_FALLBACK_ENABLED` | Fallback to keyword search for screen activity | backend | env | open | — | — | — | — | keep | keep | — | unowned |
 | `SCREEN_TASK_STOP` | Stop screen-task gate and flagged extraction admission; default false; clients poll every 30 seconds with a 55-second lease | backend | env | inverted | — | — | — | — | keep | keep | — | auditfix |
 | `SERVER_BATCH_ONLY_ENABLED` | Default on; consented supported-language platform sessions reserve durable batch ownership and open no managed live STT | backend | env | open | — | — | — | — | keep | keep | — | auditfix |
@@ -704,6 +705,7 @@ and an explicit empty literal renders as `''`.
 | `mobile-pendant-independent-ring-drain` | Default-on independent ring drain for pendants on firmware 3.0.20 or later. Explicit false selects the legacy upload-coordinated ring download; missing or unreadable keeps independent drain on. | mobile | posthog | open | — | — | — | absent (enable) | keep | keep | — | Goal: Pipeline |
 | `mobile-speech-analyzer-disabled` | Force existing iOS freemium fallback to SFSpeech; false or absent selects SpeechAnalyzer on supported iOS 26 devices/locales | mobile | posthog | inverted | — | — | — | expected (kill) | keep | keep | — | auditfix |
 | `mobile-wal-delta-index-off` | True makes the iOS and Android clients save the WAL recording index through the pre-delta full-snapshot writer; false or absent keeps the delta index worker on | mobile | posthog | inverted | — | — | — | expected (kill) | keep | keep | — | auditfix |
+| `mobile-wal-source-positions-off` | Disable new source-position metadata on sealed WALs and uploads | mobile | posthog | inverted | — | — | — | expected (kill) | keep | keep | — | Goal: Pipeline |
 | `negative_feedback_remediation_kill` | Stop negative-feedback remediation on macOS | macos | posthog | inverted | — | — | — | expected (kill) | keep | keep | — | unowned |
 | `screen_activity_lossless_sync_kill` | Beta lossless screen sync stop | macos | posthog | inverted | — | — | — | expected (kill) | keep | keep | — | auditfix |
 | `screen_task_jev_gate` | Default-on screen OCR text dedupe gate using Jev; explicit false is the kill switch; flag read failures keep it on | macos | posthog | open | — | — | — | expected (enable) | keep | keep | — | auditfix |
@@ -1569,6 +1571,7 @@ their code default (`fail` tells you which way a missing value resolves).
 - `RECORD_WAL_PENDING_OWNER_BYTES` — Default 268435456; hard cap on per-owner pending/reserved encrypted bytes (fail: closed)
 - `RECORD_WAL_PENDING_OWNER_FILES` — Default 200; hard cap on per-owner pending/reserved original files (fail: closed)
 - `RECORD_WAL_SAMPLE_START_EPOCH` — Set a release-approved UTC epoch aligned to three minutes to run the 24-hour aggregate native WAL sampler on backend-sync (fail: closed)
+- `RECORD_WAL_SOURCE_POSITIONS_ENABLED` — Compare negotiated source positions against immutable admitted frames before WAL handoff (fail: open)
 - `SCREEN_ACTIVITY_KEYWORD_FALLBACK_ENABLED` — Fallback to keyword search for screen activity (fail: open)
 - `SCREEN_TASK_JEV_AUDIT_RATE` — Screen gate reject audit fraction, default 0.01 (fail: open)
 - `SCREEN_TASK_JEV_THRESHOLD` — Screen gate threshold, default 0.5 (fail: open)

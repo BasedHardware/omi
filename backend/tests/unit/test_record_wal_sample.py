@@ -216,6 +216,18 @@ def test_manifest_body_only_with_both_preconditions(monkeypatch):
     assert blob.download_as_bytes.call_args.kwargs['retry'] is None
     assert blob.download_as_bytes.call_args.kwargs['raw_download'] is True
     assert spent.received_bytes == len(payload)
+
+    bound = json.loads(payload)
+    root = '00000000-0000-4000-8000-000000000001'
+    mark = {'device': 'a' * 64, 'ring': '7', 'seq': 4, 'first': 0, 'counts': [2]}
+    bound['frames'][0]['source'] = dict(capture_root=root, clock_epoch=1, source_frame=2, ring_mark=mark)
+    wire = json.dumps(bound).encode()
+    listed.size = len(wire)
+    listed.metadata['sha256'] = hashlib.sha256(wire).hexdigest()
+    blob.download_as_bytes.return_value = wire
+    frame = sampler._manifest(bucket, 'owner', 'record', media, listed, budget(), positions=True)[0]
+    assert frame.ring_mark == ('a' * 64, '7', 4, 0, (2,))
+    assert frame.source == (root, 1, 2)
     media.generation += 1
     with pytest.raises(ValueError):
         sampler._manifest(bucket, 'owner', 'record', media, listed, spent)
@@ -294,7 +306,7 @@ def test_alternate_chunks_suppress_gaps_without_discarding_positive_evidence(mon
         SimpleNamespace(pages=iter([[object()]]), next_page_token='another-chunk'),
     ]
     monkeypatch.setattr(sampler, 'get_private_cloud_sync_bucket', lambda: root)
-    monkeypatch.setattr(sampler, '_manifest', lambda *_: wal)
+    monkeypatch.setattr(sampler, '_manifest', lambda *_, **kwargs: wal)
     inventory_budget = budget()
     runs, no_alternate = sampler.read_manifest_inventory('owner', 'record', True, inventory_budget)
     measured, _ = sampler._count(files, runs, {}, no_alternate, budget())
