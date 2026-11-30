@@ -9,6 +9,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
 import 'package:omi/pages/onboarding/variants/yinka/activation/activation_capture.dart';
+import 'package:omi/pages/voice_profile/teach_voice_view.dart';
 import 'package:omi/pages/voice_profile/voice_profile_page.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
@@ -156,7 +157,8 @@ void main() {
       expect(started.single.$2, containsPair('result', 'needsMicrophone'));
     });
 
-    testWidgets('Continue waits for words, hands the talk over, returns and says where the notes go', (tester) async {
+    testWidgets('Continue waits for the voice bar, hands the talk over, returns and says where the notes go',
+        (tester) async {
       final capture = _Capture();
       await _open(tester, capture);
       expect(find.text('Tell Omi about your week'), findsOneWidget);
@@ -167,6 +169,13 @@ void main() {
 
       capture.live.value = _fifteenWords;
       await tester.pump();
+      await tester.tap(find.byKey(const Key('first_memory_continue')));
+      await tester.pump();
+      expect(capture.finished, 0, reason: 'words alone do not finish a voice sample');
+
+      capture.voice.value = 1;
+      await tester.pump();
+      expect(find.text('Got your voice'), findsOneWidget);
       await tester.tap(find.byKey(const Key('first_memory_continue')));
       await tester.pumpAndSettle();
 
@@ -208,7 +217,32 @@ void main() {
     testWidgets('records a new voice sample even when a profile exists', (tester) async {
       SharedPreferencesUtil().hasSpeakerProfile = true;
       await _open(tester, _Capture());
-      expect(find.text('Learning your voice'), findsOneWidget);
+      expect(find.text('Keep talking…'), findsOneWidget);
+    });
+
+    testWidgets('a full voice bar says so, then moves on by itself', (tester) async {
+      final capture = _Capture()..live.value = _fifteenWords;
+      await _open(tester, capture);
+      capture.voice.value = 1;
+      await tester.pump();
+      expect(find.text('Got your voice'), findsOneWidget);
+      expect(capture.finished, 0, reason: 'the finish moment shows first');
+      await tester.pump(TeachVoiceView.autoAdvanceDelay);
+      await tester.pumpAndSettle();
+      expect(capture.finished, 1);
+      expect(find.byType(VoiceProfilePage), findsNothing);
+      await AnalyticsManager.flushPending(force: true);
+      expect(events.propertiesOf('Voice Profile Capture Completed'), containsPair('auto', true));
+    });
+
+    testWidgets('a quiet speaker whose bar lags can still continue after plenty of words', (tester) async {
+      final capture = _Capture();
+      await _open(tester, capture);
+      capture.live.value = List.filled(TeachVoiceView.voiceFallbackWords, 'word').join(' ');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('first_memory_continue')));
+      await tester.pumpAndSettle();
+      expect(capture.finished, 1);
     });
   });
 
@@ -222,8 +256,10 @@ void main() {
       )));
       await tester.pump();
       expect(find.text('Tell Omi about your week'), findsOneWidget);
-      expect(find.text('Learning your voice'), findsOneWidget);
+      expect(find.text('Keep talking…'), findsOneWidget);
 
+      capture.voice.value = 1;
+      await tester.pump();
       await tester.tap(find.byKey(const Key('first_memory_continue')));
       await tester.pump();
       expect(capture.finished, 1);
@@ -241,7 +277,7 @@ void main() {
       )));
       await tester.pump();
       expect(find.text('Tell Omi about your week'), findsOneWidget);
-      expect(find.text('Learning your voice'), findsNothing);
+      expect(find.text('Keep talking…'), findsNothing);
     });
   });
 }

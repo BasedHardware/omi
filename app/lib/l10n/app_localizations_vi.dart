@@ -9334,7 +9334,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get deviceOnboardingEndConversation => 'Kết thúc cuộc trò chuyện';
 
   @override
-  String get deviceOnboardingEndConversationDesc => 'Lưu và kết thúc cuộc trò chuyện hiện tại';
+  String get deviceOnboardingEndConversationDesc => 'Lưu cuộc trò chuyện này và bắt đầu cuộc trò chuyện mới';
 
   @override
   String get deviceOnboardingMuteUnmute => 'Tắt / Bật tiếng';
@@ -9364,11 +9364,10 @@ class AppLocalizationsVi extends AppLocalizations {
   String get deviceOnboardingIntroTitle => 'Tìm hiểu về Omi của bạn';
 
   @override
-  String get deviceOnboardingIntroSubtitle =>
-      'Hãy thử chuyển giọng nói thành văn bản trực tiếp, đặt câu hỏi và phím tắt chạm đúp.';
+  String get deviceOnboardingIntroSubtitle => 'Hướng dẫn thực hành nhanh.';
 
   @override
-  String get deviceOnboardingIntroDuration => 'Khoảng 1 phút';
+  String get deviceOnboardingIntroDuration => 'Khoảng 2 phút';
 
   @override
   String quoteJumpToTime(String duration) {
@@ -13287,11 +13286,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get paywallTrialBilledYearly => 'Thanh toán hàng năm';
 
   @override
-  String paywallTrialSaveAmount(String amount) {
-    return 'Tiết kiệm $amount';
-  }
-
-  @override
   String paywallTrialCta(String price) {
     return 'Bắt đầu với $price';
   }
@@ -15882,15 +15876,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get firstMemoryListeningPhone => 'Đang nghe qua điện thoại';
 
   @override
-  String get firstMemoryRoughDraft => 'Văn bản trực tiếp chỉ là bản nháp. Bản đã lưu sẽ chỉn chu hơn.';
-
-  @override
-  String get firstMemoryLearningVoice => 'Đang học giọng nói của bạn';
-
-  @override
-  String get firstMemoryVoiceLearned => 'Omi đã nhận biết giọng nói của bạn';
-
-  @override
   String get firstMemoryMicrophoneNeeded => 'Omi cần micro để nghe bạn.';
 
   @override
@@ -16047,4 +16032,41 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Kiểm tra Omi của tôi';
+
+  @override
+  String get firstMemoryKeepTalking => 'Tiếp tục nói…';
+
+  @override
+  String get firstMemoryGotYourVoice => 'Đã nhận diện giọng nói của bạn';
+
+  @override
+  String paywallTrialPerMonth(String price) {
+    return '$price/tháng';
+  }
+
+  @override
+  String paywallTrialBilledYearlyAt(String price) {
+    return 'Được tính phí hằng năm là $price';
+  }
+
+  @override
+  String paywallTrialSavePercent(int percent) {
+    return 'Tiết kiệm $percent%';
+  }
+
+  @override
+  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
+    return 'Dùng miễn phí $days ngày, sau đó $perMonth/tháng, tính phí hằng năm là $price';
+  }
+
+  @override
+  String get deviceOnboardingEndConversationSaved => 'Đã lưu. Đã bắt đầu cuộc trò chuyện mới.';
+
+  @override
+  String accessoryPickerNearestName(String name) {
+    return '$name · Gần nhất';
+  }
+
+  @override
+  String get deviceOnboardingDoubleTapMute => 'Tắt / Bật tiếng';
 }

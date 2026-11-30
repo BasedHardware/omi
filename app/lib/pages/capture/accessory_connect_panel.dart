@@ -33,7 +33,12 @@ class AccessoryConnectPanel extends StatefulWidget {
 
 class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> {
   late final AccessoryPairingFlow _flow = AccessoryPairingFlow(
-    pick: (skip) => widget.pick?.call(skip) ?? AccessorySetup.instance.pick(preferKnownExcluding: skip),
+    pick: (skip) =>
+        widget.pick?.call(skip) ??
+        AccessorySetup.instance.pick(
+          preferKnownExcluding: skip,
+          nearestName: context.l10n.accessoryPickerNearestName('{name}'),
+        ),
     connect: (device) =>
         widget.connect?.call(device) ?? context.read<OnboardingProvider>().connectAuthorizedDevice(device),
     // Saved devices reconnect on their own; a set-up device the app no longer has saved (a reinstall,

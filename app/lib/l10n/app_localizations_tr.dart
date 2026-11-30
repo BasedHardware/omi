@@ -9343,7 +9343,7 @@ class AppLocalizationsTr extends AppLocalizations {
   String get deviceOnboardingEndConversation => 'Konuşmayı Bitir';
 
   @override
-  String get deviceOnboardingEndConversationDesc => 'Mevcut konuşmayı kaydet ve bitir';
+  String get deviceOnboardingEndConversationDesc => 'Bu konuşmayı kaydeder ve yenisini başlatır';
 
   @override
   String get deviceOnboardingMuteUnmute => 'Sustur / Sesi Aç';
@@ -9373,11 +9373,10 @@ class AppLocalizationsTr extends AppLocalizations {
   String get deviceOnboardingIntroTitle => 'Omi\'nizi Tanıyın';
 
   @override
-  String get deviceOnboardingIntroSubtitle =>
-      'Canlı transkripsiyonu, bir soru sormayı ve çift dokunma kısayolunu deneyin.';
+  String get deviceOnboardingIntroSubtitle => 'Kısa bir uygulamalı tur.';
 
   @override
-  String get deviceOnboardingIntroDuration => 'Yaklaşık 1 dakika';
+  String get deviceOnboardingIntroDuration => 'Yaklaşık 2 dakika';
 
   @override
   String quoteJumpToTime(String duration) {
@@ -13302,11 +13301,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get paywallTrialBilledYearly => 'Yıllık faturalandırılır';
 
   @override
-  String paywallTrialSaveAmount(String amount) {
-    return '$amount tasarruf edin';
-  }
-
-  @override
   String paywallTrialCta(String price) {
     return '$price karşılığında başlayın';
   }
@@ -15888,15 +15882,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get firstMemoryListeningPhone => 'Telefonunuz üzerinden dinleniyor';
 
   @override
-  String get firstMemoryRoughDraft => 'Canlı metin ilk taslaktır. Kaydedilen sürüm daha düzenlidir.';
-
-  @override
-  String get firstMemoryLearningVoice => 'Sesiniz tanınıyor';
-
-  @override
-  String get firstMemoryVoiceLearned => 'Omi sesinizi tanıyor';
-
-  @override
   String get firstMemoryMicrophoneNeeded => 'Omi\'nin sizi duyabilmesi için mikrofonunuza ihtiyacı var.';
 
   @override
@@ -16052,4 +16037,41 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Omi\'mi Kontrol Et';
+
+  @override
+  String get firstMemoryKeepTalking => 'Konuşmaya devam et…';
+
+  @override
+  String get firstMemoryGotYourVoice => 'Sesini tanıdık';
+
+  @override
+  String paywallTrialPerMonth(String price) {
+    return '$price/ay';
+  }
+
+  @override
+  String paywallTrialBilledYearlyAt(String price) {
+    return 'Yıllık $price olarak faturalandırılır';
+  }
+
+  @override
+  String paywallTrialSavePercent(int percent) {
+    return '%$percent tasarruf edin';
+  }
+
+  @override
+  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
+    return '$days gün ücretsiz, ardından aylık $perMonth, yıllık $price olarak faturalandırılır';
+  }
+
+  @override
+  String get deviceOnboardingEndConversationSaved => 'Kaydedildi. Yeni konuşma başladı.';
+
+  @override
+  String accessoryPickerNearestName(String name) {
+    return '$name · En yakındaki';
+  }
+
+  @override
+  String get deviceOnboardingDoubleTapMute => 'Sustur / Sesi Aç';
 }

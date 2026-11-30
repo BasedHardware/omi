@@ -9368,7 +9368,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get deviceOnboardingEndConversation => 'Завершить разговор';
 
   @override
-  String get deviceOnboardingEndConversationDesc => 'Сохранить и завершить текущий разговор';
+  String get deviceOnboardingEndConversationDesc => 'Сохраняет этот разговор и начинает новый';
 
   @override
   String get deviceOnboardingMuteUnmute => 'Выкл. / вкл. звук';
@@ -9398,11 +9398,10 @@ class AppLocalizationsRu extends AppLocalizations {
   String get deviceOnboardingIntroTitle => 'Знакомство с Omi';
 
   @override
-  String get deviceOnboardingIntroSubtitle =>
-      'Попробуйте живую расшифровку, задайте вопрос и используйте быстрый жест двойным касанием.';
+  String get deviceOnboardingIntroSubtitle => 'Короткий практический тур.';
 
   @override
-  String get deviceOnboardingIntroDuration => 'Около 1 минуты';
+  String get deviceOnboardingIntroDuration => 'Около 2 минут';
 
   @override
   String quoteJumpToTime(String duration) {
@@ -13334,11 +13333,6 @@ class AppLocalizationsRu extends AppLocalizations {
   String get paywallTrialBilledYearly => 'Оплата ежегодно';
 
   @override
-  String paywallTrialSaveAmount(String amount) {
-    return 'Экономия $amount';
-  }
-
-  @override
   String paywallTrialCta(String price) {
     return 'Начать за $price';
   }
@@ -15932,15 +15926,6 @@ class AppLocalizationsRu extends AppLocalizations {
   String get firstMemoryListeningPhone => 'Слушаем через телефон';
 
   @override
-  String get firstMemoryRoughDraft => 'Текст в реальном времени — черновик. Сохранённая версия будет более аккуратной.';
-
-  @override
-  String get firstMemoryLearningVoice => 'Изучаем ваш голос';
-
-  @override
-  String get firstMemoryVoiceLearned => 'Omi знает ваш голос';
-
-  @override
   String get firstMemoryMicrophoneNeeded => 'Чтобы слышать вас, Omi нужен доступ к микрофону.';
 
   @override
@@ -16100,4 +16085,41 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Проверить мой Omi';
+
+  @override
+  String get firstMemoryKeepTalking => 'Продолжайте говорить…';
+
+  @override
+  String get firstMemoryGotYourVoice => 'Голос распознан';
+
+  @override
+  String paywallTrialPerMonth(String price) {
+    return '$price/мес.';
+  }
+
+  @override
+  String paywallTrialBilledYearlyAt(String price) {
+    return 'Списывается раз в год: $price';
+  }
+
+  @override
+  String paywallTrialSavePercent(int percent) {
+    return 'Экономия $percent%';
+  }
+
+  @override
+  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
+    return '$days дней бесплатно, затем $perMonth/мес., списание раз в год: $price';
+  }
+
+  @override
+  String get deviceOnboardingEndConversationSaved => 'Сохранено. Начат новый разговор.';
+
+  @override
+  String accessoryPickerNearestName(String name) {
+    return '$name · Ближайшее';
+  }
+
+  @override
+  String get deviceOnboardingDoubleTapMute => 'Выкл. / вкл. звук';
 }

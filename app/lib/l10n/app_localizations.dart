@@ -14412,7 +14412,7 @@ abstract class AppLocalizations {
   /// Pairing title for Omi device
   ///
   /// In en, this message translates to:
-  /// **'Turn On Omi'**
+  /// **'Turn on Omi'**
   String get pairingTitleOmi;
 
   /// Pairing description for Omi device
@@ -14424,7 +14424,7 @@ abstract class AppLocalizations {
   /// Pairing title for Omi DevKit
   ///
   /// In en, this message translates to:
-  /// **'Put Omi DevKit in Pairing Mode'**
+  /// **'Put Omi DevKit in pairing mode'**
   String get pairingTitleOmiDevkit;
 
   /// Pairing description for Omi DevKit
@@ -14436,7 +14436,7 @@ abstract class AppLocalizations {
   /// Pairing title for Omi Glass
   ///
   /// In en, this message translates to:
-  /// **'Turn On Omi Glass'**
+  /// **'Turn on Omi Glass'**
   String get pairingTitleOmiGlass;
 
   /// Pairing description for Omi Glass
@@ -14448,7 +14448,7 @@ abstract class AppLocalizations {
   /// Pairing title for Plaud Note
   ///
   /// In en, this message translates to:
-  /// **'Put Plaud Note in Pairing Mode'**
+  /// **'Put Plaud Note in pairing mode'**
   String get pairingTitlePlaudNote;
 
   /// Pairing description for Plaud Note
@@ -14460,7 +14460,7 @@ abstract class AppLocalizations {
   /// Pairing title for Bee device
   ///
   /// In en, this message translates to:
-  /// **'Put Bee in Pairing Mode'**
+  /// **'Put Bee in pairing mode'**
   String get pairingTitleBee;
 
   /// Pairing description for Bee device
@@ -14472,7 +14472,7 @@ abstract class AppLocalizations {
   /// Pairing title for Limitless device
   ///
   /// In en, this message translates to:
-  /// **'Put Limitless in Pairing Mode'**
+  /// **'Put Limitless in pairing mode'**
   String get pairingTitleLimitless;
 
   /// Pairing description for Limitless device
@@ -14484,7 +14484,7 @@ abstract class AppLocalizations {
   /// Pairing title for Friend Pendant
   ///
   /// In en, this message translates to:
-  /// **'Put Friend Pendant in Pairing Mode'**
+  /// **'Put Friend Pendant in pairing mode'**
   String get pairingTitleFriendPendant;
 
   /// Pairing description for Friend Pendant
@@ -14496,7 +14496,7 @@ abstract class AppLocalizations {
   /// Pairing title for Fieldy device
   ///
   /// In en, this message translates to:
-  /// **'Put Fieldy in Pairing Mode'**
+  /// **'Put Fieldy in pairing mode'**
   String get pairingTitleFieldy;
 
   /// Pairing description for Fieldy device
@@ -14520,7 +14520,7 @@ abstract class AppLocalizations {
   /// Pairing title for Neo One device
   ///
   /// In en, this message translates to:
-  /// **'Put Neo One in Pairing Mode'**
+  /// **'Put Neo One in pairing mode'**
   String get pairingTitleNeoOne;
 
   /// Pairing description for Neo One device
@@ -17232,7 +17232,7 @@ abstract class AppLocalizations {
   /// Tutorial step 1 title — prompts the user to speak into the Omi device for the live-transcription demo
   ///
   /// In en, this message translates to:
-  /// **'Speak Into Your Omi'**
+  /// **'Speak into your Omi'**
   String get deviceOnboardingTranscriptionTitle;
 
   /// Tutorial step 1 subtitle — explains that spoken words appear in real time
@@ -17256,7 +17256,7 @@ abstract class AppLocalizations {
   /// Tutorial step 2 title — prompts the user to ask Omi a voice question with a single button press
   ///
   /// In en, this message translates to:
-  /// **'Ask Omi a Question'**
+  /// **'Ask Omi a question'**
   String get deviceOnboardingAskQuestionTitle;
 
   /// Tutorial step 2 subtitle — instructions for the single-press ask-a-question flow
@@ -17280,13 +17280,13 @@ abstract class AppLocalizations {
   /// Tutorial step 3 title while waiting for the user to power the device off
   ///
   /// In en, this message translates to:
-  /// **'Turn Off'**
+  /// **'Turn off'**
   String get deviceOnboardingTurnOffTitle;
 
   /// Tutorial step 3 title while waiting for the user to power the device back on
   ///
   /// In en, this message translates to:
-  /// **'Turn On'**
+  /// **'Turn on'**
   String get deviceOnboardingTurnOnTitle;
 
   /// Tutorial step 3 instruction to long-press the button to turn the device off
@@ -17334,19 +17334,19 @@ abstract class AppLocalizations {
   /// Tutorial step 4 title — configure the device double-tap action
   ///
   /// In en, this message translates to:
-  /// **'Customize Double Tap'**
+  /// **'Customize double tap'**
   String get deviceOnboardingDoubleTapTitle;
 
   /// Tutorial step 4 double-tap option title — end the current conversation
   ///
   /// In en, this message translates to:
-  /// **'End Conversation'**
+  /// **'End conversation'**
   String get deviceOnboardingEndConversation;
 
-  /// Tutorial step 4 double-tap option description for End Conversation
+  /// Description under the 'End conversation' option on the device tour's double-tap screen: what double-tapping the Omi does when this option is chosen.
   ///
   /// In en, this message translates to:
-  /// **'Save and end current conversation'**
+  /// **'Saves this conversation and starts a new one'**
   String get deviceOnboardingEndConversationDesc;
 
   /// Tutorial step 4 double-tap option title — mute or unmute the microphone
@@ -17364,7 +17364,7 @@ abstract class AppLocalizations {
   /// Tutorial step 4 double-tap option title — star the ongoing conversation
   ///
   /// In en, this message translates to:
-  /// **'Star Ongoing Conversation'**
+  /// **'Star ongoing conversation'**
   String get deviceOnboardingStarConversation;
 
   /// Tutorial step 4 double-tap option description for Star Conversation
@@ -17400,19 +17400,19 @@ abstract class AppLocalizations {
   /// Onboarding intro screen title shown before the device tutorial steps
   ///
   /// In en, this message translates to:
-  /// **'Get to Know Your Omi'**
+  /// **'Get to know your Omi'**
   String get deviceOnboardingIntroTitle;
 
-  /// Onboarding intro screen subtitle explaining the tutorial
+  /// Subtitle on the first screen of the Omi device tour, under the title 'Get to know your Omi'. The tour shows how to ask a question with the button, set the double-tap shortcut, and turn the device off and on.
   ///
   /// In en, this message translates to:
-  /// **'Try live transcription, asking a question, and the double-tap shortcut.'**
+  /// **'A quick hands-on tour.'**
   String get deviceOnboardingIntroSubtitle;
 
-  /// Onboarding intro screen estimated duration hint
+  /// Small duration note under the subtitle on the first screen of the Omi device tour: how long the tour takes.
   ///
   /// In en, this message translates to:
-  /// **'About 1 minute'**
+  /// **'About 2 minutes'**
   String get deviceOnboardingIntroDuration;
 
   /// Accessibility label for a supporting transcript timestamp; duration uses localized time units
@@ -20268,7 +20268,7 @@ abstract class AppLocalizations {
   /// No description provided for @deviceOnboardingVoiceReplyTitle.
   ///
   /// In en, this message translates to:
-  /// **'Hear Omi\'s Answers'**
+  /// **'Hear Omi\'s answers'**
   String get deviceOnboardingVoiceReplyTitle;
 
   /// No description provided for @deviceOnboardingVoiceReplySample.
@@ -20280,7 +20280,7 @@ abstract class AppLocalizations {
   /// No description provided for @deviceOnboardingAllSetTitle.
   ///
   /// In en, this message translates to:
-  /// **'You\'re All Set'**
+  /// **'You\'re all set'**
   String get deviceOnboardingAllSetTitle;
 
   /// No description provided for @deviceOnboardingAllSetSubtitle.
@@ -23774,12 +23774,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Billed yearly'**
   String get paywallTrialBilledYearly;
-
-  /// Paywall plan card saving; amount is a formatted price
-  ///
-  /// In en, this message translates to:
-  /// **'Save {amount}'**
-  String paywallTrialSaveAmount(String amount);
 
   /// Paywall primary button; price is a currency-safe formatted zero amount supplied by the catalog formatter
   ///
@@ -27993,24 +27987,6 @@ abstract class AppLocalizations {
   /// **'Listening through your phone'**
   String get firstMemoryListeningPhone;
 
-  /// Small note under the live transcript on the first-run recording step.
-  ///
-  /// In en, this message translates to:
-  /// **'Live text is a rough draft. The saved version is cleaner.'**
-  String get firstMemoryRoughDraft;
-
-  /// Label next to a progress bar on the first-run recording step while Omi collects a voice sample.
-  ///
-  /// In en, this message translates to:
-  /// **'Learning your voice'**
-  String get firstMemoryLearningVoice;
-
-  /// Label next to a full progress bar on the first-run recording step once the voice sample is complete.
-  ///
-  /// In en, this message translates to:
-  /// **'Omi knows your voice'**
-  String get firstMemoryVoiceLearned;
-
   /// Message on the first-run recording step when microphone access is not allowed yet.
   ///
   /// In en, this message translates to:
@@ -28274,6 +28250,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Check My Omi'**
   String get cancelCheckMyOmi;
+
+  /// Small label beside the progress bar on the onboarding voice step while Omi is still learning the speaker's voice. Encourages them to keep speaking.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep talking…'**
+  String get firstMemoryKeepTalking;
+
+  /// Label with a check mark beside the full progress bar on the onboarding voice step: Omi has heard enough to learn the speaker's voice. The step then moves on by itself.
+  ///
+  /// In en, this message translates to:
+  /// **'Got your voice'**
+  String get firstMemoryGotYourVoice;
+
+  /// Big price on a paywall plan card, as a per-month amount. {price} is a formatted amount like 'US$22.49'. Keep it short; it sits in a half-width card.
+  ///
+  /// In en, this message translates to:
+  /// **'{price}/mo'**
+  String paywallTrialPerMonth(String price);
+
+  /// Small line under the yearly plan's per-month price on the paywall: the amount actually charged once a year. {price} is a formatted amount like 'US$269.91'.
+  ///
+  /// In en, this message translates to:
+  /// **'Billed yearly at {price}'**
+  String paywallTrialBilledYearlyAt(String price);
+
+  /// Green note on the yearly plan card: how much cheaper yearly is than paying monthly. {percent} is a whole number like 25.
+  ///
+  /// In en, this message translates to:
+  /// **'Save {percent}%'**
+  String paywallTrialSavePercent(int percent);
+
+  /// Line above the start-trial button when the yearly plan is selected. {days} is the trial length (like 7), {perMonth} the per-month amount (like 'US$22.49'), {price} the yearly charge (like 'US$269.91'). Must keep the yearly charge.
+  ///
+  /// In en, this message translates to:
+  /// **'{days} days free, then {perMonth}/mo, billed yearly at {price}'**
+  String paywallTrialYearlyTerms(int days, String perMonth, String price);
+
+  /// Shown for a moment in the device tour after the user double-taps their Omi with 'End conversation' chosen: the current conversation was saved and a new one began. Must fit one line.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved. New conversation started.'**
+  String get deviceOnboardingEndConversationSaved;
+
+  /// Name shown in Apple's accessory picker for the closest of several identical devices (for example several pendants all called 'Omi'). {name} is the device name, like 'Omi'.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} · Nearest'**
+  String accessoryPickerNearestName(String name);
+
+  /// Option on the device tour's double-tap screen and its summary: double-tapping the Omi mutes or unmutes the microphone.
+  ///
+  /// In en, this message translates to:
+  /// **'Mute / unmute'**
+  String get deviceOnboardingDoubleTapMute;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

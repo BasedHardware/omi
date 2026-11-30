@@ -81,8 +81,16 @@ class TeachVoiceView extends StatefulWidget {
   /// profile (the reader chose to redo it), and capture returns to how it was when the page closes.
   final bool standalone;
 
-  /// Words heard before Continue appears: enough for a summary, not a speech.
+  /// Words heard before Continue appears when no voice sample is being learned: enough for a
+  /// summary, not a speech.
   static const minWords = 15;
+
+  /// Words that turn Continue on even when the voice bar has not filled, so a quiet speaker whose
+  /// speech the meter undercounts is never left with only Skip.
+  static const voiceFallbackWords = 60;
+
+  /// How long "Got your voice" shows before the step moves on by itself.
+  static const autoAdvanceDelay = Duration(milliseconds: 1200);
 
   @override
   State<TeachVoiceView> createState() => _TeachVoiceViewState();
@@ -108,13 +116,36 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
   bool _left = false;
   late final bool _learnsVoice = widget.standalone || !SharedPreferencesUtil().hasSpeakerProfile;
 
+  /// The voice bar is the step's goal: Continue waits for it, and a full bar moves on by itself.
+  late final ValueListenable<double>? _voiceGoal =
+      _learnsVoice && _capture is VoiceSampleProgress ? (_capture as VoiceSampleProgress).voiceProgress : null;
+  Timer? _autoAdvance;
+
   static const _demoScript = 'Hey Omi, so this week I am mostly fixing our onboarding flow, starting with pairing, '
       'and on the weekend I play a lot of Hearthstone Battlegrounds with friends.';
 
   @override
   void initState() {
     super.initState();
+    _voiceGoal?.addListener(_onVoiceProgress);
     unawaited(_start());
+  }
+
+  /// A full bar is the finish moment: "Got your voice" shows, then the step continues on its own.
+  void _onVoiceProgress() {
+    if (_left || _autoAdvance != null || _phase != _Phase.listening || (_voiceGoal?.value ?? 0) < 1) return;
+    OmiHaptics.success();
+    _autoAdvance = Timer(TeachVoiceView.autoAdvanceDelay, () {
+      if (mounted) _continue(auto: true);
+    });
+  }
+
+  bool _canContinue(String text) {
+    if (_phase != _Phase.listening) return false;
+    final words = _wordCount(text);
+    final goal = _voiceGoal;
+    if (goal == null) return words >= TeachVoiceView.minWords;
+    return goal.value >= 1 || words >= TeachVoiceView.voiceFallbackWords;
   }
 
   void _track(String event, Map<String, Object> properties) {
@@ -155,13 +186,15 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
     }
   }
 
-  void _continue() {
+  void _continue({bool auto = false}) {
     if (_left) return;
     _left = true;
-    OmiHaptics.selection();
+    _autoAdvance?.cancel();
+    if (!auto) OmiHaptics.selection();
     _track(widget.events.completed, {
       'words': _wordCount(_capture.liveText.value),
       'source': _capture.usesDevice ? 'device' : 'phone',
+      'auto': auto,
     });
     // Closes the recording so it is summarized now, and uploads the voice sample, in the background:
     // the notes land on Home while the reader carries on.
@@ -172,6 +205,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
   void _skip() {
     if (_left) return;
     _left = true;
+    _autoAdvance?.cancel();
     _track(widget.events.skipped, {'phase': _phase.name});
     unawaited(_capture.cancel());
     widget.onDone(made: false);
@@ -179,6 +213,8 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
 
   @override
   void dispose() {
+    _voiceGoal?.removeListener(_onVoiceProgress);
+    _autoAdvance?.cancel();
     // System back or a relaunch mid-step: never leave a microphone recording behind.
     if (!_left) unawaited(_capture.cancel());
     super.dispose();
@@ -227,16 +263,7 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
       ],
       [
         const SizedBox(height: OmiSpacing.md),
-        if (_phase == _Phase.listening && _learnsVoice && _capture is VoiceSampleProgress)
-          _VoiceProgress(progress: (_capture as VoiceSampleProgress).voiceProgress),
-        if (_phase == _Phase.listening) ...[
-          const SizedBox(height: OmiSpacing.xs),
-          Text(
-            l10n.firstMemoryRoughDraft,
-            style: OmiType.caption.copyWith(color: OmiColors.textTertiary),
-            textAlign: TextAlign.center,
-          ),
-        ],
+        if (_phase == _Phase.listening && _voiceGoal != null) _VoiceProgress(progress: _voiceGoal!),
         const SizedBox(height: OmiSpacing.md),
         if (_phase == _Phase.needsMicrophone)
           OmiButton(
@@ -247,13 +274,13 @@ class _TeachVoiceViewState extends State<TeachVoiceView> {
           )
         // Another recording blocks the page: nothing to continue to, only Skip (and back).
         else if (_phase != _Phase.busy)
-          ValueListenableBuilder<String>(
-            valueListenable: _capture.liveText,
-            builder: (context, text, _) => OmiButton(
+          ListenableBuilder(
+            listenable: Listenable.merge([_capture.liveText, if (_voiceGoal != null) _voiceGoal!]),
+            builder: (context, _) => OmiButton(
               key: const Key('first_memory_continue'),
               label: l10n.continueButton,
               expand: true,
-              onPressed: _phase == _Phase.listening && _wordCount(text) >= TeachVoiceView.minWords ? _continue : null,
+              onPressed: _canContinue(_capture.liveText.value) ? _continue : null,
             ),
           ),
         const SizedBox(height: OmiSpacing.xxs),
@@ -393,7 +420,7 @@ class _SoundMeter extends StatelessWidget {
   }
 }
 
-/// "Learning your voice" filling toward a good sample, then "Omi knows your voice".
+/// "Keep talking…" filling toward a good sample, then a check mark and "Got your voice".
 class _VoiceProgress extends StatelessWidget {
   const _VoiceProgress({required this.progress});
 
@@ -406,8 +433,11 @@ class _VoiceProgress extends StatelessWidget {
       valueListenable: progress,
       builder: (context, value, _) {
         final done = value >= 1;
+        final label = done ? l10n.firstMemoryGotYourVoice : l10n.firstMemoryKeepTalking;
         return Semantics(
-          label: done ? l10n.firstMemoryVoiceLearned : l10n.firstMemoryLearningVoice,
+          key: const Key('first_memory_voice_progress'),
+          label: label,
+          liveRegion: done,
           value: '${(value * 100).round()}%',
           child: ExcludeSemantics(
             child: Row(
@@ -424,8 +454,12 @@ class _VoiceProgress extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: OmiSpacing.sm),
+                if (done) ...[
+                  Icon(Icons.check_circle_rounded, size: 16, color: OmiColors.success),
+                  const SizedBox(width: OmiSpacing.xxs),
+                ],
                 Text(
-                  done ? l10n.firstMemoryVoiceLearned : l10n.firstMemoryLearningVoice,
+                  label,
                   style: OmiType.caption.copyWith(color: done ? OmiColors.success : OmiColors.textSecondary),
                 ),
               ],

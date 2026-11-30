@@ -9327,7 +9327,7 @@ class AppLocalizationsEt extends AppLocalizations {
   String get deviceOnboardingEndConversation => 'Lõpeta vestlus';
 
   @override
-  String get deviceOnboardingEndConversationDesc => 'Salvesta ja lõpeta praegune vestlus';
+  String get deviceOnboardingEndConversationDesc => 'Salvestab selle vestluse ja alustab uut';
 
   @override
   String get deviceOnboardingMuteUnmute => 'Vaigista / Taasta heli';
@@ -9357,11 +9357,10 @@ class AppLocalizationsEt extends AppLocalizations {
   String get deviceOnboardingIntroTitle => 'Tutvu oma Omiga';
 
   @override
-  String get deviceOnboardingIntroSubtitle =>
-      'Proovi reaalajas transkriptsiooni, küsimuse esitamist ja topeltpuudutuse otseteed.';
+  String get deviceOnboardingIntroSubtitle => 'Lühike praktiline tutvustus.';
 
   @override
-  String get deviceOnboardingIntroDuration => 'Umbes 1 minut';
+  String get deviceOnboardingIntroDuration => 'Umbes 2 minutit';
 
   @override
   String quoteJumpToTime(String duration) {
@@ -13282,11 +13281,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get paywallTrialBilledYearly => 'Arveldatakse iga-aastaselt';
 
   @override
-  String paywallTrialSaveAmount(String amount) {
-    return 'Säästa $amount';
-  }
-
-  @override
   String paywallTrialCta(String price) {
     return 'Alusta hinnaga $price';
   }
@@ -15870,15 +15864,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get firstMemoryListeningPhone => 'Kuulab sinu telefoni kaudu';
 
   @override
-  String get firstMemoryRoughDraft => 'Reaalajas tekst on mustand. Salvestatud versioon on puhtam.';
-
-  @override
-  String get firstMemoryLearningVoice => 'Õpib sinu häält';
-
-  @override
-  String get firstMemoryVoiceLearned => 'Omi tunneb sinu hääle ära';
-
-  @override
   String get firstMemoryMicrophoneNeeded => 'Omi vajab sinu kuulamiseks mikrofoni.';
 
   @override
@@ -16037,4 +16022,41 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Kontrolli minu Omit';
+
+  @override
+  String get firstMemoryKeepTalking => 'Jätka rääkimist…';
+
+  @override
+  String get firstMemoryGotYourVoice => 'Sinu hääl on tuvastatud';
+
+  @override
+  String paywallTrialPerMonth(String price) {
+    return '$price/kuu';
+  }
+
+  @override
+  String paywallTrialBilledYearlyAt(String price) {
+    return 'Aastane tasu: $price';
+  }
+
+  @override
+  String paywallTrialSavePercent(int percent) {
+    return 'Säästa $percent%';
+  }
+
+  @override
+  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
+    return '$days päeva tasuta, seejärel $perMonth/kuu, aastatasu $price';
+  }
+
+  @override
+  String get deviceOnboardingEndConversationSaved => 'Salvestatud. Algas uus vestlus.';
+
+  @override
+  String accessoryPickerNearestName(String name) {
+    return '$name · Lähim';
+  }
+
+  @override
+  String get deviceOnboardingDoubleTapMute => 'Vaigista / Taasta heli';
 }

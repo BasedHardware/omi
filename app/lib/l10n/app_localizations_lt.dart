@@ -9346,7 +9346,7 @@ class AppLocalizationsLt extends AppLocalizations {
   String get deviceOnboardingEndConversation => 'Baigti pokalbį';
 
   @override
-  String get deviceOnboardingEndConversationDesc => 'Išsaugoti ir baigti esamą pokalbį';
+  String get deviceOnboardingEndConversationDesc => 'Išsaugo šį pokalbį ir pradeda naują';
 
   @override
   String get deviceOnboardingMuteUnmute => 'Nutildyti / Įjungti garsą';
@@ -9377,11 +9377,10 @@ class AppLocalizationsLt extends AppLocalizations {
   String get deviceOnboardingIntroTitle => 'Susipažinkite su savo Omi';
 
   @override
-  String get deviceOnboardingIntroSubtitle =>
-      'Išbandykite tiesioginį transkribavimą, klausimo uždavimą ir dvigubo palietimo spartųjį veiksmą.';
+  String get deviceOnboardingIntroSubtitle => 'Trumpa praktinė pažintis.';
 
   @override
-  String get deviceOnboardingIntroDuration => 'Maždaug 1 minutė';
+  String get deviceOnboardingIntroDuration => 'Apie 2 min.';
 
   @override
   String quoteJumpToTime(String duration) {
@@ -13312,11 +13311,6 @@ class AppLocalizationsLt extends AppLocalizations {
   String get paywallTrialBilledYearly => 'Apmokestinama kasmet';
 
   @override
-  String paywallTrialSaveAmount(String amount) {
-    return 'Sutaupykite $amount';
-  }
-
-  @override
   String paywallTrialCta(String price) {
     return 'Pradėti už $price';
   }
@@ -15904,15 +15898,6 @@ class AppLocalizationsLt extends AppLocalizations {
   String get firstMemoryListeningPhone => 'Klausomasi per jūsų telefoną';
 
   @override
-  String get firstMemoryRoughDraft => 'Tiesioginis tekstas yra juodraštis. Išsaugota versija bus tvarkingesnė.';
-
-  @override
-  String get firstMemoryLearningVoice => 'Mokomasi jūsų balso';
-
-  @override
-  String get firstMemoryVoiceLearned => 'Omi atpažįsta jūsų balsą';
-
-  @override
   String get firstMemoryMicrophoneNeeded => 'Omi reikia mikrofono, kad jus girdėtų.';
 
   @override
@@ -16073,4 +16058,41 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Patikrinti mano Omi';
+
+  @override
+  String get firstMemoryKeepTalking => 'Kalbėkite toliau…';
+
+  @override
+  String get firstMemoryGotYourVoice => 'Balsas atpažintas';
+
+  @override
+  String paywallTrialPerMonth(String price) {
+    return '$price/mėn.';
+  }
+
+  @override
+  String paywallTrialBilledYearlyAt(String price) {
+    return 'Metinė kaina – $price';
+  }
+
+  @override
+  String paywallTrialSavePercent(int percent) {
+    return 'Sutaupykite $percent%';
+  }
+
+  @override
+  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
+    return '$days d. nemokamai, tada $perMonth/mėn., metinė kaina – $price';
+  }
+
+  @override
+  String get deviceOnboardingEndConversationSaved => 'Išsaugota. Pradėtas naujas pokalbis.';
+
+  @override
+  String accessoryPickerNearestName(String name) {
+    return '$name · Artimiausias';
+  }
+
+  @override
+  String get deviceOnboardingDoubleTapMute => 'Nutildyti / Įjungti garsą';
 }

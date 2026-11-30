@@ -9198,7 +9198,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get deviceOnboardingEndConversation => '会話を終了';
 
   @override
-  String get deviceOnboardingEndConversationDesc => '現在の会話を保存して終了します';
+  String get deviceOnboardingEndConversationDesc => 'この会話を保存して、新しい会話を開始します';
 
   @override
   String get deviceOnboardingMuteUnmute => 'ミュート / 解除';
@@ -9228,10 +9228,10 @@ class AppLocalizationsJa extends AppLocalizations {
   String get deviceOnboardingIntroTitle => 'Omi を知ろう';
 
   @override
-  String get deviceOnboardingIntroSubtitle => 'リアルタイム文字起こし、質問、ダブルタップのショートカットを試してみましょう。';
+  String get deviceOnboardingIntroSubtitle => '短いハンズオンツアーです。';
 
   @override
-  String get deviceOnboardingIntroDuration => '約1分';
+  String get deviceOnboardingIntroDuration => '約2分';
 
   @override
   String quoteJumpToTime(String duration) {
@@ -13102,11 +13102,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get paywallTrialBilledYearly => '年額課金';
 
   @override
-  String paywallTrialSaveAmount(String amount) {
-    return '$amountお得';
-  }
-
-  @override
   String paywallTrialCta(String price) {
     return '$priceで始める';
   }
@@ -15644,15 +15639,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get firstMemoryListeningPhone => 'スマートフォンで聞き取り中';
 
   @override
-  String get firstMemoryRoughDraft => 'リアルタイムのテキストは下書きです。保存版はより読みやすくなります。';
-
-  @override
-  String get firstMemoryLearningVoice => 'あなたの声を学習中';
-
-  @override
-  String get firstMemoryVoiceLearned => 'Omiがあなたの声を認識しました';
-
-  @override
   String get firstMemoryMicrophoneNeeded => 'Omiがあなたの声を聞くにはマイクが必要です。';
 
   @override
@@ -15805,4 +15791,41 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Omiを確認';
+
+  @override
+  String get firstMemoryKeepTalking => '話し続けてください…';
+
+  @override
+  String get firstMemoryGotYourVoice => '声を認識しました';
+
+  @override
+  String paywallTrialPerMonth(String price) {
+    return '$price/月';
+  }
+
+  @override
+  String paywallTrialBilledYearlyAt(String price) {
+    return '年額 $price で請求';
+  }
+
+  @override
+  String paywallTrialSavePercent(int percent) {
+    return '$percent%お得';
+  }
+
+  @override
+  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
+    return '$days日間無料、その後$perMonth/月、年額$priceで請求';
+  }
+
+  @override
+  String get deviceOnboardingEndConversationSaved => '保存しました。新しい会話を開始しました。';
+
+  @override
+  String accessoryPickerNearestName(String name) {
+    return '$name · 最も近い';
+  }
+
+  @override
+  String get deviceOnboardingDoubleTapMute => 'ミュート / 解除';
 }

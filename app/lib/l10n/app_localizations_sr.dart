@@ -9340,7 +9340,7 @@ class AppLocalizationsSr extends AppLocalizations {
   String get deviceOnboardingEndConversation => 'Заврши разговор';
 
   @override
-  String get deviceOnboardingEndConversationDesc => 'Сачувајте и завршите тренутни разговор';
+  String get deviceOnboardingEndConversationDesc => 'Чува овај разговор и започиње нови';
 
   @override
   String get deviceOnboardingMuteUnmute => 'Искључи / Укључи звук';
@@ -9370,11 +9370,10 @@ class AppLocalizationsSr extends AppLocalizations {
   String get deviceOnboardingIntroTitle => 'Упознајте свој Omi';
 
   @override
-  String get deviceOnboardingIntroSubtitle =>
-      'Испробајте живу транскрипцију, постављање питања и пречицу дуплим додиром.';
+  String get deviceOnboardingIntroSubtitle => 'Кратак практични водич.';
 
   @override
-  String get deviceOnboardingIntroDuration => 'Око 1 минута';
+  String get deviceOnboardingIntroDuration => 'Око 2 минута';
 
   @override
   String quoteJumpToTime(String duration) {
@@ -13297,11 +13296,6 @@ class AppLocalizationsSr extends AppLocalizations {
   String get paywallTrialBilledYearly => 'Naplaćuje se godišnje';
 
   @override
-  String paywallTrialSaveAmount(String amount) {
-    return 'Uštedite $amount';
-  }
-
-  @override
   String paywallTrialCta(String price) {
     return 'Započnite za $price';
   }
@@ -15886,15 +15880,6 @@ class AppLocalizationsSr extends AppLocalizations {
   String get firstMemoryListeningPhone => 'Слушање преко телефона';
 
   @override
-  String get firstMemoryRoughDraft => 'Текст уживо је груб нацрт. Сачувана верзија је уређенија.';
-
-  @override
-  String get firstMemoryLearningVoice => 'Упознавање вашег гласа';
-
-  @override
-  String get firstMemoryVoiceLearned => 'Оми познаје ваш глас';
-
-  @override
   String get firstMemoryMicrophoneNeeded => 'Омију је потребан микрофон да би вас чуо.';
 
   @override
@@ -16051,4 +16036,41 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Провери мој Omi';
+
+  @override
+  String get firstMemoryKeepTalking => 'Наставите да говорите…';
+
+  @override
+  String get firstMemoryGotYourVoice => 'Глас је препознат';
+
+  @override
+  String paywallTrialPerMonth(String price) {
+    return '$price/мес.';
+  }
+
+  @override
+  String paywallTrialBilledYearlyAt(String price) {
+    return 'Годишња наплата: $price';
+  }
+
+  @override
+  String paywallTrialSavePercent(int percent) {
+    return 'Уштедите $percent%';
+  }
+
+  @override
+  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
+    return '$days дана бесплатно, затим $perMonth/мес., годишња наплата: $price';
+  }
+
+  @override
+  String get deviceOnboardingEndConversationSaved => 'Сачувано. Започет је нови разговор.';
+
+  @override
+  String accessoryPickerNearestName(String name) {
+    return '$name · Најближи';
+  }
+
+  @override
+  String get deviceOnboardingDoubleTapMute => 'Искључи / Укључи звук';
 }

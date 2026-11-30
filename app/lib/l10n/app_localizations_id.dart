@@ -9336,7 +9336,7 @@ class AppLocalizationsId extends AppLocalizations {
   String get deviceOnboardingEndConversation => 'Akhiri Percakapan';
 
   @override
-  String get deviceOnboardingEndConversationDesc => 'Simpan dan akhiri percakapan saat ini';
+  String get deviceOnboardingEndConversationDesc => 'Menyimpan percakapan ini dan memulai percakapan baru';
 
   @override
   String get deviceOnboardingMuteUnmute => 'Bisukan / Aktifkan';
@@ -9366,11 +9366,10 @@ class AppLocalizationsId extends AppLocalizations {
   String get deviceOnboardingIntroTitle => 'Kenali Omi Anda';
 
   @override
-  String get deviceOnboardingIntroSubtitle =>
-      'Coba transkripsi langsung, mengajukan pertanyaan, dan pintasan ketuk dua kali.';
+  String get deviceOnboardingIntroSubtitle => 'Tur singkat dan praktis.';
 
   @override
-  String get deviceOnboardingIntroDuration => 'Sekitar 1 menit';
+  String get deviceOnboardingIntroDuration => 'Sekitar 2 menit';
 
   @override
   String quoteJumpToTime(String duration) {
@@ -13299,11 +13298,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get paywallTrialBilledYearly => 'Ditagih tahunan';
 
   @override
-  String paywallTrialSaveAmount(String amount) {
-    return 'Hemat $amount';
-  }
-
-  @override
   String paywallTrialCta(String price) {
     return 'Mulai dengan $price';
   }
@@ -15894,15 +15888,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get firstMemoryListeningPhone => 'Mendengarkan melalui ponsel';
 
   @override
-  String get firstMemoryRoughDraft => 'Teks langsung masih berupa draf kasar. Versi tersimpan akan lebih rapi.';
-
-  @override
-  String get firstMemoryLearningVoice => 'Mempelajari suara Anda';
-
-  @override
-  String get firstMemoryVoiceLearned => 'Omi mengenali suara Anda';
-
-  @override
   String get firstMemoryMicrophoneNeeded => 'Omi memerlukan mikrofon agar bisa mendengar Anda.';
 
   @override
@@ -16062,4 +16047,41 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Periksa Omi Saya';
+
+  @override
+  String get firstMemoryKeepTalking => 'Terus bicara…';
+
+  @override
+  String get firstMemoryGotYourVoice => 'Suaramu sudah dikenali';
+
+  @override
+  String paywallTrialPerMonth(String price) {
+    return '$price/bln';
+  }
+
+  @override
+  String paywallTrialBilledYearlyAt(String price) {
+    return 'Ditagih tahunan sebesar $price';
+  }
+
+  @override
+  String paywallTrialSavePercent(int percent) {
+    return 'Hemat $percent%';
+  }
+
+  @override
+  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
+    return '$days hari gratis, lalu $perMonth/bln, ditagih tahunan sebesar $price';
+  }
+
+  @override
+  String get deviceOnboardingEndConversationSaved => 'Tersimpan. Percakapan baru dimulai.';
+
+  @override
+  String accessoryPickerNearestName(String name) {
+    return '$name · Terdekat';
+  }
+
+  @override
+  String get deviceOnboardingDoubleTapMute => 'Bisukan / Aktifkan';
 }

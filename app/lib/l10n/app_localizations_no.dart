@@ -9332,7 +9332,7 @@ class AppLocalizationsNo extends AppLocalizations {
   String get deviceOnboardingEndConversation => 'Avslutt samtale';
 
   @override
-  String get deviceOnboardingEndConversationDesc => 'Lagre og avslutt gjeldende samtale';
+  String get deviceOnboardingEndConversationDesc => 'Lagrer samtalen og starter en ny';
 
   @override
   String get deviceOnboardingMuteUnmute => 'Demp / opphev demping';
@@ -9362,11 +9362,10 @@ class AppLocalizationsNo extends AppLocalizations {
   String get deviceOnboardingIntroTitle => 'Bli kjent med din Omi';
 
   @override
-  String get deviceOnboardingIntroSubtitle =>
-      'Prøv live transkripsjon, å stille et spørsmål og snarveien med dobbelttrykk.';
+  String get deviceOnboardingIntroSubtitle => 'En rask, praktisk gjennomgang.';
 
   @override
-  String get deviceOnboardingIntroDuration => 'Cirka 1 minutt';
+  String get deviceOnboardingIntroDuration => 'Ca. 2 minutter';
 
   @override
   String quoteJumpToTime(String duration) {
@@ -13289,11 +13288,6 @@ class AppLocalizationsNo extends AppLocalizations {
   String get paywallTrialBilledYearly => 'Faktureres årlig';
 
   @override
-  String paywallTrialSaveAmount(String amount) {
-    return 'Spar $amount';
-  }
-
-  @override
   String paywallTrialCta(String price) {
     return 'Start for $price';
   }
@@ -15883,15 +15877,6 @@ class AppLocalizationsNo extends AppLocalizations {
   String get firstMemoryListeningPhone => 'Lytter gjennom telefonen';
 
   @override
-  String get firstMemoryRoughDraft => 'Direkteteksten er et grovt utkast. Den lagrede versjonen er ryddigere.';
-
-  @override
-  String get firstMemoryLearningVoice => 'Lærer stemmen din';
-
-  @override
-  String get firstMemoryVoiceLearned => 'Omi kjenner stemmen din';
-
-  @override
   String get firstMemoryMicrophoneNeeded => 'Omi trenger mikrofonen din for å høre deg.';
 
   @override
@@ -16048,4 +16033,41 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Sjekk min Omi';
+
+  @override
+  String get firstMemoryKeepTalking => 'Fortsett å snakke…';
+
+  @override
+  String get firstMemoryGotYourVoice => 'Vi kjenner igjen stemmen din';
+
+  @override
+  String paywallTrialPerMonth(String price) {
+    return '$price/mnd';
+  }
+
+  @override
+  String paywallTrialBilledYearlyAt(String price) {
+    return 'Faktureres årlig med $price';
+  }
+
+  @override
+  String paywallTrialSavePercent(int percent) {
+    return 'Spar $percent%';
+  }
+
+  @override
+  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
+    return '$days dager gratis, deretter $perMonth/mnd, faktureres årlig med $price';
+  }
+
+  @override
+  String get deviceOnboardingEndConversationSaved => 'Lagret. Ny samtale startet.';
+
+  @override
+  String accessoryPickerNearestName(String name) {
+    return '$name · Nærmest';
+  }
+
+  @override
+  String get deviceOnboardingDoubleTapMute => 'Demp / opphev demping';
 }

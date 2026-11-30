@@ -9335,7 +9335,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get deviceOnboardingEndConversation => 'Lopeta keskustelu';
 
   @override
-  String get deviceOnboardingEndConversationDesc => 'Tallenna ja lopeta nykyinen keskustelu';
+  String get deviceOnboardingEndConversationDesc => 'Tallentaa tämän keskustelun ja aloittaa uuden';
 
   @override
   String get deviceOnboardingMuteUnmute => 'Mykistä / poista mykistys';
@@ -9365,11 +9365,10 @@ class AppLocalizationsFi extends AppLocalizations {
   String get deviceOnboardingIntroTitle => 'Tutustu Omiisi';
 
   @override
-  String get deviceOnboardingIntroSubtitle =>
-      'Kokeile live-litterointia, kysymyksen esittämistä ja kaksoisnapautuksen pikanäppäintä.';
+  String get deviceOnboardingIntroSubtitle => 'Lyhyt käytännön esittely.';
 
   @override
-  String get deviceOnboardingIntroDuration => 'Noin 1 minuutti';
+  String get deviceOnboardingIntroDuration => 'Noin 2 minuuttia';
 
   @override
   String quoteJumpToTime(String duration) {
@@ -13293,11 +13292,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get paywallTrialBilledYearly => 'Laskutetaan vuosittain';
 
   @override
-  String paywallTrialSaveAmount(String amount) {
-    return 'Säästä $amount';
-  }
-
-  @override
   String paywallTrialCta(String price) {
     return 'Aloita hintaan $price';
   }
@@ -15886,15 +15880,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get firstMemoryListeningPhone => 'Kuunnellaan puhelimesi kautta';
 
   @override
-  String get firstMemoryRoughDraft => 'Teksti näkyy livenä luonnoksena. Tallennettu versio on siistimpi.';
-
-  @override
-  String get firstMemoryLearningVoice => 'Opetellaan ääntäsi';
-
-  @override
-  String get firstMemoryVoiceLearned => 'Omi tunnistaa äänesi';
-
-  @override
   String get firstMemoryMicrophoneNeeded => 'Omi tarvitsee mikrofonin kuullakseen sinut.';
 
   @override
@@ -16051,4 +16036,41 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Tarkista Omini';
+
+  @override
+  String get firstMemoryKeepTalking => 'Jatka puhumista…';
+
+  @override
+  String get firstMemoryGotYourVoice => 'Äänesi on tunnistettu';
+
+  @override
+  String paywallTrialPerMonth(String price) {
+    return '$price/kk';
+  }
+
+  @override
+  String paywallTrialBilledYearlyAt(String price) {
+    return 'Veloitetaan vuosittain: $price';
+  }
+
+  @override
+  String paywallTrialSavePercent(int percent) {
+    return 'Säästä $percent%';
+  }
+
+  @override
+  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
+    return '$days päivää maksutta, sitten $perMonth/kk, vuosiveloitus $price';
+  }
+
+  @override
+  String get deviceOnboardingEndConversationSaved => 'Tallennettu. Uusi keskustelu alkoi.';
+
+  @override
+  String accessoryPickerNearestName(String name) {
+    return '$name · Lähin';
+  }
+
+  @override
+  String get deviceOnboardingDoubleTapMute => 'Mykistä / poista mykistys';
 }

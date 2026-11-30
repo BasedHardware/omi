@@ -194,7 +194,9 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
   static const _maxVoiceSeconds = 170;
 
   /// Seconds of speech (not silence) that make a good sample; the progress fills toward this.
-  static const voiceTargetSeconds = 20;
+  /// Only loud chunks count, so 12 s of speech is about half a minute of talking: twice the
+  /// server's 6 s minimum, and short enough that the step does not drag.
+  static const voiceTargetSeconds = 12;
 
   /// PCM chunks louder than this count as speech for [voiceProgress] (same scale as [_pcmLevel]).
   static const _speechLevel = 0.06;

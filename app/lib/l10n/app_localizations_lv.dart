@@ -9359,7 +9359,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get deviceOnboardingEndConversation => 'Beigt sarunu';
 
   @override
-  String get deviceOnboardingEndConversationDesc => 'Saglabā un beidz pašreizējo sarunu';
+  String get deviceOnboardingEndConversationDesc => 'Saglabā šo sarunu un sāk jaunu';
 
   @override
   String get deviceOnboardingMuteUnmute => 'Izslēgt / ieslēgt skaņu';
@@ -9389,11 +9389,10 @@ class AppLocalizationsLv extends AppLocalizations {
   String get deviceOnboardingIntroTitle => 'Iepazīsti savu Omi';
 
   @override
-  String get deviceOnboardingIntroSubtitle =>
-      'Izmēģiniet tiešraides transkribēšanu, jautājuma uzdošanu un divkāršā pieskiciena saīsni.';
+  String get deviceOnboardingIntroSubtitle => 'Īsa praktiska pamācība.';
 
   @override
-  String get deviceOnboardingIntroDuration => 'Apmēram 1 minūte';
+  String get deviceOnboardingIntroDuration => 'Apmēram 2 minūtes';
 
   @override
   String quoteJumpToTime(String duration) {
@@ -13321,11 +13320,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String get paywallTrialBilledYearly => 'Rēķins katru gadu';
 
   @override
-  String paywallTrialSaveAmount(String amount) {
-    return 'Ietaupiet $amount';
-  }
-
-  @override
   String paywallTrialCta(String price) {
     return 'Sākt par $price';
   }
@@ -15912,15 +15906,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String get firstMemoryListeningPhone => 'Klausās caur jūsu tālruni';
 
   @override
-  String get firstMemoryRoughDraft => 'Tiešraides teksts ir melnraksts. Saglabātā versija būs labāka.';
-
-  @override
-  String get firstMemoryLearningVoice => 'Apgūst jūsu balsi';
-
-  @override
-  String get firstMemoryVoiceLearned => 'Omi pazīst jūsu balsi';
-
-  @override
   String get firstMemoryMicrophoneNeeded => 'Lai jūs dzirdētu, Omi ir nepieciešama piekļuve mikrofonam.';
 
   @override
@@ -16079,4 +16064,41 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Pārbaudīt manu Omi';
+
+  @override
+  String get firstMemoryKeepTalking => 'Turpiniet runāt…';
+
+  @override
+  String get firstMemoryGotYourVoice => 'Balss atpazīta';
+
+  @override
+  String paywallTrialPerMonth(String price) {
+    return '$price/mēn.';
+  }
+
+  @override
+  String paywallTrialBilledYearlyAt(String price) {
+    return 'Gada maksa: $price';
+  }
+
+  @override
+  String paywallTrialSavePercent(int percent) {
+    return 'Ietaupiet $percent%';
+  }
+
+  @override
+  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
+    return '$days dienas bez maksas, pēc tam $perMonth/mēn., gada maksa: $price';
+  }
+
+  @override
+  String get deviceOnboardingEndConversationSaved => 'Saglabāts. Sākta jauna saruna.';
+
+  @override
+  String accessoryPickerNearestName(String name) {
+    return '$name · Tuvākais';
+  }
+
+  @override
+  String get deviceOnboardingDoubleTapMute => 'Izslēgt / ieslēgt skaņu';
 }

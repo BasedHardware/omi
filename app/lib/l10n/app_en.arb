@@ -9459,7 +9459,7 @@
     "pairNewDevice": "Pair new device",
     "dontSeeYourDevice": "Don't see your device?",
     "reportAnIssue": "Report an Issue",
-    "pairingTitleOmi": "Turn On Omi",
+    "pairingTitleOmi": "Turn on Omi",
     "@pairingTitleOmi": {
         "description": "Pairing title for Omi device"
     },
@@ -9467,7 +9467,7 @@
     "@pairingDescOmi": {
         "description": "Pairing description for Omi device"
     },
-    "pairingTitleOmiDevkit": "Put Omi DevKit in Pairing Mode",
+    "pairingTitleOmiDevkit": "Put Omi DevKit in pairing mode",
     "@pairingTitleOmiDevkit": {
         "description": "Pairing title for Omi DevKit"
     },
@@ -9475,7 +9475,7 @@
     "@pairingDescOmiDevkit": {
         "description": "Pairing description for Omi DevKit"
     },
-    "pairingTitleOmiGlass": "Turn On Omi Glass",
+    "pairingTitleOmiGlass": "Turn on Omi Glass",
     "@pairingTitleOmiGlass": {
         "description": "Pairing title for Omi Glass"
     },
@@ -9483,7 +9483,7 @@
     "@pairingDescOmiGlass": {
         "description": "Pairing description for Omi Glass"
     },
-    "pairingTitlePlaudNote": "Put Plaud Note in Pairing Mode",
+    "pairingTitlePlaudNote": "Put Plaud Note in pairing mode",
     "@pairingTitlePlaudNote": {
         "description": "Pairing title for Plaud Note"
     },
@@ -9491,7 +9491,7 @@
     "@pairingDescPlaudNote": {
         "description": "Pairing description for Plaud Note"
     },
-    "pairingTitleBee": "Put Bee in Pairing Mode",
+    "pairingTitleBee": "Put Bee in pairing mode",
     "@pairingTitleBee": {
         "description": "Pairing title for Bee device"
     },
@@ -9499,7 +9499,7 @@
     "@pairingDescBee": {
         "description": "Pairing description for Bee device"
     },
-    "pairingTitleLimitless": "Put Limitless in Pairing Mode",
+    "pairingTitleLimitless": "Put Limitless in pairing mode",
     "@pairingTitleLimitless": {
         "description": "Pairing title for Limitless device"
     },
@@ -9507,7 +9507,7 @@
     "@pairingDescLimitless": {
         "description": "Pairing description for Limitless device"
     },
-    "pairingTitleFriendPendant": "Put Friend Pendant in Pairing Mode",
+    "pairingTitleFriendPendant": "Put Friend Pendant in pairing mode",
     "@pairingTitleFriendPendant": {
         "description": "Pairing title for Friend Pendant"
     },
@@ -9515,7 +9515,7 @@
     "@pairingDescFriendPendant": {
         "description": "Pairing description for Friend Pendant"
     },
-    "pairingTitleFieldy": "Put Fieldy in Pairing Mode",
+    "pairingTitleFieldy": "Put Fieldy in pairing mode",
     "@pairingTitleFieldy": {
         "description": "Pairing title for Fieldy device"
     },
@@ -9531,7 +9531,7 @@
     "@pairingDescAppleWatch": {
         "description": "Pairing description for Apple Watch"
     },
-    "pairingTitleNeoOne": "Put Neo One in Pairing Mode",
+    "pairingTitleNeoOne": "Put Neo One in pairing mode",
     "@pairingTitleNeoOne": {
         "description": "Pairing title for Neo One device"
     },
@@ -11028,7 +11028,7 @@
     "@deviceTutorial": {
         "description": "Row label that opens the interactive Omi device tutorial (Settings and the connected-device page)"
     },
-    "deviceOnboardingTranscriptionTitle": "Speak Into Your Omi",
+    "deviceOnboardingTranscriptionTitle": "Speak into your Omi",
     "@deviceOnboardingTranscriptionTitle": {
         "description": "Tutorial step 1 title — prompts the user to speak into the Omi device for the live-transcription demo"
     },
@@ -11044,7 +11044,7 @@
     "@deviceOnboardingStartSpeaking": {
         "description": "Tutorial step 1 placeholder in the live transcript area before any speech is detected"
     },
-    "deviceOnboardingAskQuestionTitle": "Ask Omi a Question",
+    "deviceOnboardingAskQuestionTitle": "Ask Omi a question",
     "@deviceOnboardingAskQuestionTitle": {
         "description": "Tutorial step 2 title — prompts the user to ask Omi a voice question with a single button press"
     },
@@ -11060,11 +11060,11 @@
     "@deviceOnboardingListening": {
         "description": "Tutorial step 2 status chip while Omi is actively listening to the question"
     },
-    "deviceOnboardingTurnOffTitle": "Turn Off",
+    "deviceOnboardingTurnOffTitle": "Turn off",
     "@deviceOnboardingTurnOffTitle": {
         "description": "Tutorial step 3 title while waiting for the user to power the device off"
     },
-    "deviceOnboardingTurnOnTitle": "Turn On",
+    "deviceOnboardingTurnOnTitle": "Turn on",
     "@deviceOnboardingTurnOnTitle": {
         "description": "Tutorial step 3 title while waiting for the user to power the device back on"
     },
@@ -11096,17 +11096,17 @@
     "@deviceOnboardingStatusTurningOff": {
         "description": "Tutorial step 3 status chip while the device is powering off"
     },
-    "deviceOnboardingDoubleTapTitle": "Customize Double Tap",
+    "deviceOnboardingDoubleTapTitle": "Customize double tap",
     "@deviceOnboardingDoubleTapTitle": {
         "description": "Tutorial step 4 title — configure the device double-tap action"
     },
-    "deviceOnboardingEndConversation": "End Conversation",
+    "deviceOnboardingEndConversation": "End conversation",
     "@deviceOnboardingEndConversation": {
         "description": "Tutorial step 4 double-tap option title — end the current conversation"
     },
-    "deviceOnboardingEndConversationDesc": "Save and end current conversation",
+    "deviceOnboardingEndConversationDesc": "Saves this conversation and starts a new one",
     "@deviceOnboardingEndConversationDesc": {
-        "description": "Tutorial step 4 double-tap option description for End Conversation"
+        "description": "Description under the 'End conversation' option on the device tour's double-tap screen: what double-tapping the Omi does when this option is chosen."
     },
     "deviceOnboardingMuteUnmute": "Mute / Unmute",
     "@deviceOnboardingMuteUnmute": {
@@ -11116,7 +11116,7 @@
     "@deviceOnboardingMuteUnmuteDesc": {
         "description": "Tutorial step 4 double-tap option description for Mute/Unmute"
     },
-    "deviceOnboardingStarConversation": "Star Ongoing Conversation",
+    "deviceOnboardingStarConversation": "Star ongoing conversation",
     "@deviceOnboardingStarConversation": {
         "description": "Tutorial step 4 double-tap option title — star the ongoing conversation"
     },
@@ -11140,17 +11140,17 @@
     "@deviceOnboardingFinish": {
         "description": "Onboarding tutorial final button label to complete the tutorial"
     },
-    "deviceOnboardingIntroTitle": "Get to Know Your Omi",
+    "deviceOnboardingIntroTitle": "Get to know your Omi",
     "@deviceOnboardingIntroTitle": {
         "description": "Onboarding intro screen title shown before the device tutorial steps"
     },
-    "deviceOnboardingIntroSubtitle": "Try live transcription, asking a question, and the double-tap shortcut.",
+    "deviceOnboardingIntroSubtitle": "A quick hands-on tour.",
     "@deviceOnboardingIntroSubtitle": {
-        "description": "Onboarding intro screen subtitle explaining the tutorial"
+        "description": "Subtitle on the first screen of the Omi device tour, under the title 'Get to know your Omi'. The tour shows how to ask a question with the button, set the double-tap shortcut, and turn the device off and on."
     },
-    "deviceOnboardingIntroDuration": "About 1 minute",
+    "deviceOnboardingIntroDuration": "About 2 minutes",
     "@deviceOnboardingIntroDuration": {
-        "description": "Onboarding intro screen estimated duration hint"
+        "description": "Small duration note under the subtitle on the first screen of the Omi device tour: how long the tour takes."
     },
     "quoteJumpToTime": "Jump to {duration}",
     "@quoteJumpToTime": {
@@ -13284,9 +13284,9 @@
             }
         }
     },
-    "deviceOnboardingVoiceReplyTitle": "Hear Omi's Answers",
+    "deviceOnboardingVoiceReplyTitle": "Hear Omi's answers",
     "deviceOnboardingVoiceReplySample": "I've got it. Your next meeting starts in twenty minutes.",
-    "deviceOnboardingAllSetTitle": "You're All Set",
+    "deviceOnboardingAllSetTitle": "You're all set",
     "deviceOnboardingAllSetSubtitle": "Tap a row to review or change it.",
     "deviceOnboardingAllSetSinglePressBadge": "1×",
     "deviceOnboardingAllSetDoublePressBadge": "2×",
@@ -16064,15 +16064,6 @@
     "paywallTrialBilledYearly": "Billed yearly",
     "@paywallTrialBilledYearly": {
         "description": "Paywall plan card footnote"
-    },
-    "paywallTrialSaveAmount": "Save {amount}",
-    "@paywallTrialSaveAmount": {
-        "description": "Paywall plan card saving; amount is a formatted price",
-        "placeholders": {
-            "amount": {
-                "type": "String"
-            }
-        }
     },
     "paywallTrialCta": "Try for {price}",
     "@paywallTrialCta": {
@@ -19537,18 +19528,6 @@
     "@firstMemoryListeningPhone": {
         "description": "Status pill on the first-run recording step when audio comes from the phone microphone."
     },
-    "firstMemoryRoughDraft": "Live text is a rough draft. The saved version is cleaner.",
-    "@firstMemoryRoughDraft": {
-        "description": "Small note under the live transcript on the first-run recording step."
-    },
-    "firstMemoryLearningVoice": "Learning your voice",
-    "@firstMemoryLearningVoice": {
-        "description": "Label next to a progress bar on the first-run recording step while Omi collects a voice sample."
-    },
-    "firstMemoryVoiceLearned": "Omi knows your voice",
-    "@firstMemoryVoiceLearned": {
-        "description": "Label next to a full progress bar on the first-run recording step once the voice sample is complete."
-    },
     "firstMemoryMicrophoneNeeded": "Omi needs your microphone to hear you.",
     "@firstMemoryMicrophoneNeeded": {
         "description": "Message on the first-run recording step when microphone access is not allowed yet."
@@ -19764,5 +19743,72 @@
     "cancelCheckMyOmi": "Check My Omi",
     "@cancelCheckMyOmi": {
         "description": "Optional link on the cancel subscription feedback step (reasons: not using enough, audio quality). Opens the Omi device page."
+    },
+    "firstMemoryKeepTalking": "Keep talking…",
+    "@firstMemoryKeepTalking": {
+        "description": "Small label beside the progress bar on the onboarding voice step while Omi is still learning the speaker's voice. Encourages them to keep speaking."
+    },
+    "firstMemoryGotYourVoice": "Got your voice",
+    "@firstMemoryGotYourVoice": {
+        "description": "Label with a check mark beside the full progress bar on the onboarding voice step: Omi has heard enough to learn the speaker's voice. The step then moves on by itself."
+    },
+    "paywallTrialPerMonth": "{price}/mo",
+    "@paywallTrialPerMonth": {
+        "description": "Big price on a paywall plan card, as a per-month amount. {price} is a formatted amount like 'US$22.49'. Keep it short; it sits in a half-width card.",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            }
+        }
+    },
+    "paywallTrialBilledYearlyAt": "Billed yearly at {price}",
+    "@paywallTrialBilledYearlyAt": {
+        "description": "Small line under the yearly plan's per-month price on the paywall: the amount actually charged once a year. {price} is a formatted amount like 'US$269.91'.",
+        "placeholders": {
+            "price": {
+                "type": "String"
+            }
+        }
+    },
+    "paywallTrialSavePercent": "Save {percent}%",
+    "@paywallTrialSavePercent": {
+        "description": "Green note on the yearly plan card: how much cheaper yearly is than paying monthly. {percent} is a whole number like 25.",
+        "placeholders": {
+            "percent": {
+                "type": "int"
+            }
+        }
+    },
+    "paywallTrialYearlyTerms": "{days} days free, then {perMonth}/mo, billed yearly at {price}",
+    "@paywallTrialYearlyTerms": {
+        "description": "Line above the start-trial button when the yearly plan is selected. {days} is the trial length (like 7), {perMonth} the per-month amount (like 'US$22.49'), {price} the yearly charge (like 'US$269.91'). Must keep the yearly charge.",
+        "placeholders": {
+            "days": {
+                "type": "int"
+            },
+            "perMonth": {
+                "type": "String"
+            },
+            "price": {
+                "type": "String"
+            }
+        }
+    },
+    "deviceOnboardingEndConversationSaved": "Saved. New conversation started.",
+    "@deviceOnboardingEndConversationSaved": {
+        "description": "Shown for a moment in the device tour after the user double-taps their Omi with 'End conversation' chosen: the current conversation was saved and a new one began. Must fit one line."
+    },
+    "accessoryPickerNearestName": "{name} · Nearest",
+    "@accessoryPickerNearestName": {
+        "description": "Name shown in Apple's accessory picker for the closest of several identical devices (for example several pendants all called 'Omi'). {name} is the device name, like 'Omi'.",
+        "placeholders": {
+            "name": {
+                "type": "String"
+            }
+        }
+    },
+    "deviceOnboardingDoubleTapMute": "Mute / unmute",
+    "@deviceOnboardingDoubleTapMute": {
+        "description": "Option on the device tour's double-tap screen and its summary: double-tapping the Omi mutes or unmutes the microphone."
     }
 }

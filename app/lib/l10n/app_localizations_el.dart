@@ -9400,7 +9400,7 @@ class AppLocalizationsEl extends AppLocalizations {
   String get deviceOnboardingEndConversation => 'Τερματισμός Συνομιλίας';
 
   @override
-  String get deviceOnboardingEndConversationDesc => 'Αποθήκευση και τερματισμός τρέχουσας συνομιλίας';
+  String get deviceOnboardingEndConversationDesc => 'Αποθηκεύει αυτήν τη συνομιλία και ξεκινά μια νέα';
 
   @override
   String get deviceOnboardingMuteUnmute => 'Σίγαση / Κατάργηση σίγασης';
@@ -9430,11 +9430,10 @@ class AppLocalizationsEl extends AppLocalizations {
   String get deviceOnboardingIntroTitle => 'Γνωρίστε το Omi σας';
 
   @override
-  String get deviceOnboardingIntroSubtitle =>
-      'Δοκιμάστε τη ζωντανή μεταγραφή, την ερώτηση και τη συντόμευση με διπλό πάτημα.';
+  String get deviceOnboardingIntroSubtitle => 'Μια σύντομη πρακτική περιήγηση.';
 
   @override
-  String get deviceOnboardingIntroDuration => 'Περίπου 1 λεπτό';
+  String get deviceOnboardingIntroDuration => 'Περίπου 2 λεπτά';
 
   @override
   String quoteJumpToTime(String duration) {
@@ -13373,11 +13372,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get paywallTrialBilledYearly => 'Χρέωση ετήσια';
 
   @override
-  String paywallTrialSaveAmount(String amount) {
-    return 'Εξοικονομήστε $amount';
-  }
-
-  @override
   String paywallTrialCta(String price) {
     return 'Ξεκινήστε για $price';
   }
@@ -15986,15 +15980,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get firstMemoryListeningPhone => 'Ακούει μέσω του τηλεφώνου σου';
 
   @override
-  String get firstMemoryRoughDraft => 'Το ζωντανό κείμενο είναι ένα πρόχειρο. Η αποθηκευμένη έκδοση είναι πιο καθαρή.';
-
-  @override
-  String get firstMemoryLearningVoice => 'Μαθαίνει τη φωνή σου';
-
-  @override
-  String get firstMemoryVoiceLearned => 'Το Omi γνωρίζει τη φωνή σου';
-
-  @override
   String get firstMemoryMicrophoneNeeded => 'Το Omi χρειάζεται το μικρόφωνό σου για να σε ακούσει.';
 
   @override
@@ -16156,4 +16141,41 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Έλεγχος του Omi μου';
+
+  @override
+  String get firstMemoryKeepTalking => 'Συνεχίστε να μιλάτε…';
+
+  @override
+  String get firstMemoryGotYourVoice => 'Αναγνωρίσαμε τη φωνή σας';
+
+  @override
+  String paywallTrialPerMonth(String price) {
+    return '$price/μήνα';
+  }
+
+  @override
+  String paywallTrialBilledYearlyAt(String price) {
+    return 'Ετήσια χρέωση: $price';
+  }
+
+  @override
+  String paywallTrialSavePercent(int percent) {
+    return 'Εξοικονομήστε $percent%';
+  }
+
+  @override
+  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
+    return '$days ημέρες δωρεάν, μετά $perMonth/μήνα, ετήσια χρέωση $price';
+  }
+
+  @override
+  String get deviceOnboardingEndConversationSaved => 'Αποθηκεύτηκε. Ξεκίνησε νέα συνομιλία.';
+
+  @override
+  String accessoryPickerNearestName(String name) {
+    return '$name · Πιο κοντά';
+  }
+
+  @override
+  String get deviceOnboardingDoubleTapMute => 'Σίγαση / Κατάργηση σίγασης';
 }

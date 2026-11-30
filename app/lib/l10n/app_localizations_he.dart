@@ -9264,7 +9264,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get deviceOnboardingEndConversation => 'סיום שיחה';
 
   @override
-  String get deviceOnboardingEndConversationDesc => 'שמירה וסיום של השיחה הנוכחית';
+  String get deviceOnboardingEndConversationDesc => 'שומר את השיחה הזו ומתחיל שיחה חדשה';
 
   @override
   String get deviceOnboardingMuteUnmute => 'השתקה / ביטול השתקה';
@@ -9294,10 +9294,10 @@ class AppLocalizationsHe extends AppLocalizations {
   String get deviceOnboardingIntroTitle => 'הכירו את ה-Omi שלכם';
 
   @override
-  String get deviceOnboardingIntroSubtitle => 'נסו תמלול חי, שאלה אחת וקיצור הדרך של הקשה כפולה.';
+  String get deviceOnboardingIntroSubtitle => 'סיור מעשי קצר.';
 
   @override
-  String get deviceOnboardingIntroDuration => 'כדקה אחת';
+  String get deviceOnboardingIntroDuration => 'כ-2 דקות';
 
   @override
   String quoteJumpToTime(String duration) {
@@ -13193,11 +13193,6 @@ class AppLocalizationsHe extends AppLocalizations {
   String get paywallTrialBilledYearly => 'חיוב שנתי';
 
   @override
-  String paywallTrialSaveAmount(String amount) {
-    return 'חסוך $amount';
-  }
-
-  @override
   String paywallTrialCta(String price) {
     return 'התחל ב-$price';
   }
@@ -15764,15 +15759,6 @@ class AppLocalizationsHe extends AppLocalizations {
   String get firstMemoryListeningPhone => 'מקשיב דרך הטלפון';
 
   @override
-  String get firstMemoryRoughDraft => 'הטקסט החי הוא טיוטה ראשונית. הגרסה השמורה תהיה נקייה יותר.';
-
-  @override
-  String get firstMemoryLearningVoice => 'לומד את הקול שלכם';
-
-  @override
-  String get firstMemoryVoiceLearned => 'Omi מזהה את הקול שלכם';
-
-  @override
   String get firstMemoryMicrophoneNeeded => 'Omi זקוק למיקרופון כדי לשמוע אתכם.';
 
   @override
@@ -15927,4 +15913,41 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'בדיקת ה-Omi שלי';
+
+  @override
+  String get firstMemoryKeepTalking => 'המשיכו לדבר…';
+
+  @override
+  String get firstMemoryGotYourVoice => 'הקול שלך נקלט';
+
+  @override
+  String paywallTrialPerMonth(String price) {
+    return '$price/חודש';
+  }
+
+  @override
+  String paywallTrialBilledYearlyAt(String price) {
+    return 'חיוב שנתי של $price';
+  }
+
+  @override
+  String paywallTrialSavePercent(int percent) {
+    return 'חיסכון של $percent%';
+  }
+
+  @override
+  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
+    return '$days ימים בחינם, ואז $perMonth/חודש, בחיוב שנתי של $price';
+  }
+
+  @override
+  String get deviceOnboardingEndConversationSaved => 'נשמר. שיחה חדשה התחילה.';
+
+  @override
+  String accessoryPickerNearestName(String name) {
+    return '$name · הקרוב ביותר';
+  }
+
+  @override
+  String get deviceOnboardingDoubleTapMute => 'השתקה / ביטול השתקה';
 }

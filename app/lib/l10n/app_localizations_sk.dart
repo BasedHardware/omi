@@ -9324,7 +9324,7 @@ class AppLocalizationsSk extends AppLocalizations {
   String get deviceOnboardingEndConversation => 'Ukončiť konverzáciu';
 
   @override
-  String get deviceOnboardingEndConversationDesc => 'Uložiť a ukončiť aktuálnu konverzáciu';
+  String get deviceOnboardingEndConversationDesc => 'Uloží túto konverzáciu a začne novú';
 
   @override
   String get deviceOnboardingMuteUnmute => 'Stlmiť / Zrušiť stlmenie';
@@ -9354,10 +9354,10 @@ class AppLocalizationsSk extends AppLocalizations {
   String get deviceOnboardingIntroTitle => 'Spoznajte svoj Omi';
 
   @override
-  String get deviceOnboardingIntroSubtitle => 'Vyskúšajte živý prepis, položte otázku a skratku dvojitým ťuknutím.';
+  String get deviceOnboardingIntroSubtitle => 'Krátky praktický sprievodca.';
 
   @override
-  String get deviceOnboardingIntroDuration => 'Približne 1 minúta';
+  String get deviceOnboardingIntroDuration => 'Približne 2 minúty';
 
   @override
   String quoteJumpToTime(String duration) {
@@ -13284,11 +13284,6 @@ class AppLocalizationsSk extends AppLocalizations {
   String get paywallTrialBilledYearly => 'Účtované ročne';
 
   @override
-  String paywallTrialSaveAmount(String amount) {
-    return 'Ušetrite $amount';
-  }
-
-  @override
   String paywallTrialCta(String price) {
     return 'Začnite za $price';
   }
@@ -15874,15 +15869,6 @@ class AppLocalizationsSk extends AppLocalizations {
   String get firstMemoryListeningPhone => 'Počúva cez váš telefón';
 
   @override
-  String get firstMemoryRoughDraft => 'Živý text je hrubý návrh. Uložená verzia bude upravenejšia.';
-
-  @override
-  String get firstMemoryLearningVoice => 'Učí sa váš hlas';
-
-  @override
-  String get firstMemoryVoiceLearned => 'Omi pozná váš hlas';
-
-  @override
   String get firstMemoryMicrophoneNeeded => 'Omi potrebuje mikrofón, aby vás počulo.';
 
   @override
@@ -16041,4 +16027,41 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Skontrolovať môj Omi';
+
+  @override
+  String get firstMemoryKeepTalking => 'Pokračujte v rozprávaní…';
+
+  @override
+  String get firstMemoryGotYourVoice => 'Váš hlas je rozpoznaný';
+
+  @override
+  String paywallTrialPerMonth(String price) {
+    return '$price/mes.';
+  }
+
+  @override
+  String paywallTrialBilledYearlyAt(String price) {
+    return 'Ročná platba: $price';
+  }
+
+  @override
+  String paywallTrialSavePercent(int percent) {
+    return 'Ušetríte $percent%';
+  }
+
+  @override
+  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
+    return '$days dní zadarmo, potom $perMonth/mes., ročná platba: $price';
+  }
+
+  @override
+  String get deviceOnboardingEndConversationSaved => 'Uložené. Začala sa nová konverzácia.';
+
+  @override
+  String accessoryPickerNearestName(String name) {
+    return '$name · Najbližšie';
+  }
+
+  @override
+  String get deviceOnboardingDoubleTapMute => 'Stlmiť / Zrušiť stlmenie';
 }

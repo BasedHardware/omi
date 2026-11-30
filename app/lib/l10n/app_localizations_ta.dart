@@ -9406,7 +9406,7 @@ class AppLocalizationsTa extends AppLocalizations {
   String get deviceOnboardingEndConversation => 'உரையாடலை முடிக்கவும்';
 
   @override
-  String get deviceOnboardingEndConversationDesc => 'தற்போதைய உரையாடலைச் சேமித்து முடிக்கவும்';
+  String get deviceOnboardingEndConversationDesc => 'இந்த உரையாடலைச் சேமித்துப் புதிய உரையாடலைத் தொடங்கும்';
 
   @override
   String get deviceOnboardingMuteUnmute => 'முடக்கு / நீக்கு';
@@ -9436,11 +9436,10 @@ class AppLocalizationsTa extends AppLocalizations {
   String get deviceOnboardingIntroTitle => 'உங்கள் Omi-ஐ அறிந்துகொள்ளுங்கள்';
 
   @override
-  String get deviceOnboardingIntroSubtitle =>
-      'நேரடி எழுத்தாக்கம், கேள்வி கேட்பது, இருமுறை தட்டும் குறுக்குவழி ஆகியவற்றை முயன்று பாருங்கள்.';
+  String get deviceOnboardingIntroSubtitle => 'சுருக்கமான செயல்முறை அறிமுகம்.';
 
   @override
-  String get deviceOnboardingIntroDuration => 'சுமார் 1 நிமிடம்';
+  String get deviceOnboardingIntroDuration => 'சுமார் 2 நிமிடங்கள்';
 
   @override
   String quoteJumpToTime(String duration) {
@@ -13380,11 +13379,6 @@ class AppLocalizationsTa extends AppLocalizations {
   String get paywallTrialBilledYearly => 'ஆண்டுதோறும் கட்டணம்';
 
   @override
-  String paywallTrialSaveAmount(String amount) {
-    return '$amount சேமிக்கவும்';
-  }
-
-  @override
   String paywallTrialCta(String price) {
     return '$priceக்குத் தொடங்கவும்';
   }
@@ -15989,16 +15983,6 @@ class AppLocalizationsTa extends AppLocalizations {
   String get firstMemoryListeningPhone => 'உங்கள் ஃபோன் மூலம் கேட்கிறது';
 
   @override
-  String get firstMemoryRoughDraft =>
-      'நேரடி உரை ஒரு தோராயமான வரைவு. சேமிக்கப்பட்ட பதிப்பு மேலும் சீரமைக்கப்பட்டிருக்கும்.';
-
-  @override
-  String get firstMemoryLearningVoice => 'உங்கள் குரலைக் கற்றுக்கொள்கிறது';
-
-  @override
-  String get firstMemoryVoiceLearned => 'Omi உங்கள் குரலை அறிந்துகொண்டது';
-
-  @override
   String get firstMemoryMicrophoneNeeded => 'உங்களைக் கேட்க Omi-க்கு மைக்ரோஃபோன் தேவை.';
 
   @override
@@ -16160,4 +16144,41 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'என் Omi-ஐ சரிபார்';
+
+  @override
+  String get firstMemoryKeepTalking => 'தொடர்ந்து பேசுங்கள்…';
+
+  @override
+  String get firstMemoryGotYourVoice => 'உங்கள் குரல் அடையாளம் காணப்பட்டது';
+
+  @override
+  String paywallTrialPerMonth(String price) {
+    return '$price/மாதம்';
+  }
+
+  @override
+  String paywallTrialBilledYearlyAt(String price) {
+    return 'ஆண்டுக்கு $price கட்டணம்';
+  }
+
+  @override
+  String paywallTrialSavePercent(int percent) {
+    return '$percent% சேமியுங்கள்';
+  }
+
+  @override
+  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
+    return '$days நாட்கள் இலவசம், பின்னர் $perMonth/மாதம், ஆண்டுக்கு $price கட்டணம்';
+  }
+
+  @override
+  String get deviceOnboardingEndConversationSaved => 'சேமிக்கப்பட்டது. புதிய உரையாடல் தொடங்கியது.';
+
+  @override
+  String accessoryPickerNearestName(String name) {
+    return '$name · அருகிலுள்ளது';
+  }
+
+  @override
+  String get deviceOnboardingDoubleTapMute => 'முடக்கு / நீக்கு';
 }

@@ -9379,7 +9379,7 @@ class AppLocalizationsRo extends AppLocalizations {
   String get deviceOnboardingEndConversation => 'Încheie conversația';
 
   @override
-  String get deviceOnboardingEndConversationDesc => 'Salvează și încheie conversația curentă';
+  String get deviceOnboardingEndConversationDesc => 'Salvează conversația și începe una nouă';
 
   @override
   String get deviceOnboardingMuteUnmute => 'Dezactivează / Activează sunetul';
@@ -9409,11 +9409,10 @@ class AppLocalizationsRo extends AppLocalizations {
   String get deviceOnboardingIntroTitle => 'Cunoaște-ți Omi-ul';
 
   @override
-  String get deviceOnboardingIntroSubtitle =>
-      'Încearcă transcrierea live, adresarea unei întrebări și scurtătura cu dublu clic.';
+  String get deviceOnboardingIntroSubtitle => 'Un tur rapid, cu exerciții practice.';
 
   @override
-  String get deviceOnboardingIntroDuration => 'Aproximativ 1 minut';
+  String get deviceOnboardingIntroDuration => 'Aproximativ 2 minute';
 
   @override
   String quoteJumpToTime(String duration) {
@@ -13345,11 +13344,6 @@ class AppLocalizationsRo extends AppLocalizations {
   String get paywallTrialBilledYearly => 'Facturat anual';
 
   @override
-  String paywallTrialSaveAmount(String amount) {
-    return 'Economisește $amount';
-  }
-
-  @override
   String paywallTrialCta(String price) {
     return 'Începe pentru $price';
   }
@@ -15945,15 +15939,6 @@ class AppLocalizationsRo extends AppLocalizations {
   String get firstMemoryListeningPhone => 'Ascultă prin telefon';
 
   @override
-  String get firstMemoryRoughDraft => 'Textul în timp real este o ciornă. Versiunea salvată este mai clară.';
-
-  @override
-  String get firstMemoryLearningVoice => 'Îți învață vocea';
-
-  @override
-  String get firstMemoryVoiceLearned => 'Omi îți cunoaște vocea';
-
-  @override
   String get firstMemoryMicrophoneNeeded => 'Omi are nevoie de microfon ca să te audă.';
 
   @override
@@ -16115,4 +16100,41 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Verifică Omi-ul meu';
+
+  @override
+  String get firstMemoryKeepTalking => 'Continuă să vorbești…';
+
+  @override
+  String get firstMemoryGotYourVoice => 'Vocea ta a fost recunoscută';
+
+  @override
+  String paywallTrialPerMonth(String price) {
+    return '$price/lună';
+  }
+
+  @override
+  String paywallTrialBilledYearlyAt(String price) {
+    return 'Facturat anual cu $price';
+  }
+
+  @override
+  String paywallTrialSavePercent(int percent) {
+    return 'Economisești $percent%';
+  }
+
+  @override
+  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
+    return '$days zile gratuite, apoi $perMonth/lună, facturat anual cu $price';
+  }
+
+  @override
+  String get deviceOnboardingEndConversationSaved => 'Salvată. A început o conversație nouă.';
+
+  @override
+  String accessoryPickerNearestName(String name) {
+    return '$name · Cel mai apropiat';
+  }
+
+  @override
+  String get deviceOnboardingDoubleTapMute => 'Dezactivează / Activează sunetul';
 }

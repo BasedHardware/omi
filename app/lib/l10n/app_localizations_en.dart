@@ -7688,53 +7688,53 @@ class AppLocalizationsEn extends AppLocalizations {
   String get reportAnIssue => 'Report an Issue';
 
   @override
-  String get pairingTitleOmi => 'Turn On Omi';
+  String get pairingTitleOmi => 'Turn on Omi';
 
   @override
   String get pairingDescOmi => 'Press and hold the device until it vibrates to turn it on.';
 
   @override
-  String get pairingTitleOmiDevkit => 'Put Omi DevKit in Pairing Mode';
+  String get pairingTitleOmiDevkit => 'Put Omi DevKit in pairing mode';
 
   @override
   String get pairingDescOmiDevkit =>
       'Press the button once to turn on. The LED will blink purple when in pairing mode.';
 
   @override
-  String get pairingTitleOmiGlass => 'Turn On Omi Glass';
+  String get pairingTitleOmiGlass => 'Turn on Omi Glass';
 
   @override
   String get pairingDescOmiGlass => 'Power on by pressing the side button for 3 seconds.';
 
   @override
-  String get pairingTitlePlaudNote => 'Put Plaud Note in Pairing Mode';
+  String get pairingTitlePlaudNote => 'Put Plaud Note in pairing mode';
 
   @override
   String get pairingDescPlaudNote =>
       'Press and hold the side button for 2 seconds. The red LED will blink when ready to pair.';
 
   @override
-  String get pairingTitleBee => 'Put Bee in Pairing Mode';
+  String get pairingTitleBee => 'Put Bee in pairing mode';
 
   @override
   String get pairingDescBee => 'Press the button 5 times continuously. The light will start blinking blue and green.';
 
   @override
-  String get pairingTitleLimitless => 'Put Limitless in Pairing Mode';
+  String get pairingTitleLimitless => 'Put Limitless in pairing mode';
 
   @override
   String get pairingDescLimitless =>
       'When any light is visible, press once and then press and hold until the device shows a pink light, then release.';
 
   @override
-  String get pairingTitleFriendPendant => 'Put Friend Pendant in Pairing Mode';
+  String get pairingTitleFriendPendant => 'Put Friend Pendant in pairing mode';
 
   @override
   String get pairingDescFriendPendant =>
       'Press the button on the pendant to turn it on. It will enter pairing mode automatically.';
 
   @override
-  String get pairingTitleFieldy => 'Put Fieldy in Pairing Mode';
+  String get pairingTitleFieldy => 'Put Fieldy in pairing mode';
 
   @override
   String get pairingDescFieldy => 'Press and hold the device until the light appears to turn it on.';
@@ -7746,7 +7746,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pairingDescAppleWatch => 'Install and open the Omi app on your Apple Watch, then tap Connect in the app.';
 
   @override
-  String get pairingTitleNeoOne => 'Put Neo One in Pairing Mode';
+  String get pairingTitleNeoOne => 'Put Neo One in pairing mode';
 
   @override
   String get pairingDescNeoOne =>
@@ -9268,7 +9268,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get deviceTutorial => 'How to Use Your Omi';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'Speak Into Your Omi';
+  String get deviceOnboardingTranscriptionTitle => 'Speak into your Omi';
 
   @override
   String get deviceOnboardingTranscriptionSubtitle => 'Say a few words and watch them appear in real-time';
@@ -9280,7 +9280,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get deviceOnboardingStartSpeaking => 'Start speaking…';
 
   @override
-  String get deviceOnboardingAskQuestionTitle => 'Ask Omi a Question';
+  String get deviceOnboardingAskQuestionTitle => 'Ask Omi a question';
 
   @override
   String get deviceOnboardingAskQuestionSubtitle =>
@@ -9293,10 +9293,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get deviceOnboardingListening => 'Listening…';
 
   @override
-  String get deviceOnboardingTurnOffTitle => 'Turn Off';
+  String get deviceOnboardingTurnOffTitle => 'Turn off';
 
   @override
-  String get deviceOnboardingTurnOnTitle => 'Turn On';
+  String get deviceOnboardingTurnOnTitle => 'Turn on';
 
   @override
   String get deviceOnboardingTurnOffSubtitle => 'Hold the button for 3 seconds';
@@ -9320,13 +9320,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get deviceOnboardingStatusTurningOff => 'Turning off…';
 
   @override
-  String get deviceOnboardingDoubleTapTitle => 'Customize Double Tap';
+  String get deviceOnboardingDoubleTapTitle => 'Customize double tap';
 
   @override
-  String get deviceOnboardingEndConversation => 'End Conversation';
+  String get deviceOnboardingEndConversation => 'End conversation';
 
   @override
-  String get deviceOnboardingEndConversationDesc => 'Save and end current conversation';
+  String get deviceOnboardingEndConversationDesc => 'Saves this conversation and starts a new one';
 
   @override
   String get deviceOnboardingMuteUnmute => 'Mute / Unmute';
@@ -9335,7 +9335,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get deviceOnboardingMuteUnmuteDesc => 'Toggle microphone on or off';
 
   @override
-  String get deviceOnboardingStarConversation => 'Star Ongoing Conversation';
+  String get deviceOnboardingStarConversation => 'Star ongoing conversation';
 
   @override
   String get deviceOnboardingStarConversationDesc => 'Mark conversation as important';
@@ -9353,13 +9353,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get deviceOnboardingFinish => 'Finish';
 
   @override
-  String get deviceOnboardingIntroTitle => 'Get to Know Your Omi';
+  String get deviceOnboardingIntroTitle => 'Get to know your Omi';
 
   @override
-  String get deviceOnboardingIntroSubtitle => 'Try live transcription, asking a question, and the double-tap shortcut.';
+  String get deviceOnboardingIntroSubtitle => 'A quick hands-on tour.';
 
   @override
-  String get deviceOnboardingIntroDuration => 'About 1 minute';
+  String get deviceOnboardingIntroDuration => 'About 2 minutes';
 
   @override
   String quoteJumpToTime(String duration) {
@@ -11083,13 +11083,13 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get deviceOnboardingVoiceReplyTitle => 'Hear Omi\'s Answers';
+  String get deviceOnboardingVoiceReplyTitle => 'Hear Omi\'s answers';
 
   @override
   String get deviceOnboardingVoiceReplySample => 'I\'ve got it. Your next meeting starts in twenty minutes.';
 
   @override
-  String get deviceOnboardingAllSetTitle => 'You\'re All Set';
+  String get deviceOnboardingAllSetTitle => 'You\'re all set';
 
   @override
   String get deviceOnboardingAllSetSubtitle => 'Tap a row to review or change it.';
@@ -13270,11 +13270,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get paywallTrialBilledYearly => 'Billed yearly';
-
-  @override
-  String paywallTrialSaveAmount(String amount) {
-    return 'Save $amount';
-  }
 
   @override
   String paywallTrialCta(String price) {
@@ -15860,15 +15855,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get firstMemoryListeningPhone => 'Listening through your phone';
 
   @override
-  String get firstMemoryRoughDraft => 'Live text is a rough draft. The saved version is cleaner.';
-
-  @override
-  String get firstMemoryLearningVoice => 'Learning your voice';
-
-  @override
-  String get firstMemoryVoiceLearned => 'Omi knows your voice';
-
-  @override
   String get firstMemoryMicrophoneNeeded => 'Omi needs your microphone to hear you.';
 
   @override
@@ -16024,4 +16010,41 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Check My Omi';
+
+  @override
+  String get firstMemoryKeepTalking => 'Keep talking…';
+
+  @override
+  String get firstMemoryGotYourVoice => 'Got your voice';
+
+  @override
+  String paywallTrialPerMonth(String price) {
+    return '$price/mo';
+  }
+
+  @override
+  String paywallTrialBilledYearlyAt(String price) {
+    return 'Billed yearly at $price';
+  }
+
+  @override
+  String paywallTrialSavePercent(int percent) {
+    return 'Save $percent%';
+  }
+
+  @override
+  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
+    return '$days days free, then $perMonth/mo, billed yearly at $price';
+  }
+
+  @override
+  String get deviceOnboardingEndConversationSaved => 'Saved. New conversation started.';
+
+  @override
+  String accessoryPickerNearestName(String name) {
+    return '$name · Nearest';
+  }
+
+  @override
+  String get deviceOnboardingDoubleTapMute => 'Mute / unmute';
 }

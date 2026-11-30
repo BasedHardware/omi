@@ -129,7 +129,7 @@ void main() {
       return capture;
     }
 
-    testWidgets('Continue waits for enough words, then hands the talk over as a conversation', (tester) async {
+    testWidgets('Continue waits for the voice bar, then hands the talk over as a conversation', (tester) async {
       bool? result;
       final capture = await pump(tester, ({required bool made}) => result = made);
       final continueButton = find.byKey(const Key('first_memory_continue'));
@@ -138,6 +138,7 @@ void main() {
       expect(result, isNull, reason: 'nothing heard yet');
 
       capture.live.value = 'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen';
+      capture.voice.value = 1;
       await tester.pump();
       await tester.tap(continueButton);
       await tester.pump();

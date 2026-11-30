@@ -44,7 +44,12 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
   late final AnimationController _loop = AnimationController(vsync: this, duration: const Duration(milliseconds: 1800));
   late final AccessoryPairingFlow _flow = AccessoryPairingFlow(
     // Onboarding again, or a reinstall: a device already set up for this app is used directly.
-    pick: (skip) => widget.pick?.call() ?? AccessorySetup.instance.pick(preferKnownExcluding: skip),
+    pick: (skip) =>
+        widget.pick?.call() ??
+        AccessorySetup.instance.pick(
+          preferKnownExcluding: skip,
+          nearestName: context.l10n.accessoryPickerNearestName('{name}'),
+        ),
     connect: (device) =>
         widget.connect?.call(device) ?? context.read<OnboardingProvider>().connectAuthorizedDevice(device),
     onPick: (pick) => PlatformManager.instance.analytics.track('Onboarding Accessory Picker', properties: {

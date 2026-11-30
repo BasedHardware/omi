@@ -9374,7 +9374,7 @@ class AppLocalizationsHu extends AppLocalizations {
   String get deviceOnboardingEndConversation => 'Beszélgetés befejezése';
 
   @override
-  String get deviceOnboardingEndConversationDesc => 'Aktuális beszélgetés mentése és lezárása';
+  String get deviceOnboardingEndConversationDesc => 'Elmenti ezt a beszélgetést, és újat indít';
 
   @override
   String get deviceOnboardingMuteUnmute => 'Némítás / Feloldás';
@@ -9404,11 +9404,10 @@ class AppLocalizationsHu extends AppLocalizations {
   String get deviceOnboardingIntroTitle => 'Ismerd meg az Omidat';
 
   @override
-  String get deviceOnboardingIntroSubtitle =>
-      'Próbáld ki az élő átírást, a kérdésfeltevést és a dupla koppintásos gyorsbillentyűt.';
+  String get deviceOnboardingIntroSubtitle => 'Rövid, gyakorlati bemutató.';
 
   @override
-  String get deviceOnboardingIntroDuration => 'Körülbelül 1 perc';
+  String get deviceOnboardingIntroDuration => 'Kb. 2 perc';
 
   @override
   String quoteJumpToTime(String duration) {
@@ -13340,11 +13339,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get paywallTrialBilledYearly => 'Éves számlázás';
 
   @override
-  String paywallTrialSaveAmount(String amount) {
-    return 'Spórolj $amount-t';
-  }
-
-  @override
   String paywallTrialCta(String price) {
     return 'Kezdd el $price-ért';
   }
@@ -15936,15 +15930,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get firstMemoryListeningPhone => 'Hallgatás a telefonodon keresztül';
 
   @override
-  String get firstMemoryRoughDraft => 'Az élő szöveg még vázlat. A mentett változat rendezettebb lesz.';
-
-  @override
-  String get firstMemoryLearningVoice => 'A hangod tanulása';
-
-  @override
-  String get firstMemoryVoiceLearned => 'Az Omi felismeri a hangod';
-
-  @override
   String get firstMemoryMicrophoneNeeded => 'Az Ominek szüksége van a mikrofonodra, hogy halljon téged.';
 
   @override
@@ -16104,4 +16089,41 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Omim ellenőrzése';
+
+  @override
+  String get firstMemoryKeepTalking => 'Beszélj tovább…';
+
+  @override
+  String get firstMemoryGotYourVoice => 'Felismertük a hangod';
+
+  @override
+  String paywallTrialPerMonth(String price) {
+    return '$price/hó';
+  }
+
+  @override
+  String paywallTrialBilledYearlyAt(String price) {
+    return 'Éves díj: $price';
+  }
+
+  @override
+  String paywallTrialSavePercent(int percent) {
+    return 'Takaríts meg $percent%-ot';
+  }
+
+  @override
+  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
+    return '$days nap ingyen, utána $perMonth/hó, éves díj: $price';
+  }
+
+  @override
+  String get deviceOnboardingEndConversationSaved => 'Mentve. Új beszélgetés indult.';
+
+  @override
+  String accessoryPickerNearestName(String name) {
+    return '$name · Legközelebbi';
+  }
+
+  @override
+  String get deviceOnboardingDoubleTapMute => 'Némítás / Feloldás';
 }

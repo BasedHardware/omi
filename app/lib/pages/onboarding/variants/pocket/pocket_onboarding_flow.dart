@@ -26,8 +26,9 @@ import 'package:omi/utils/platform/platform_manager.dart';
 /// paywall (and its 30-day upsell, both owned by the wrapper): one screen per permission, language
 /// (before pairing, so the first conversation is transcribed in it), pairing, "Omi is already
 /// listening" (the reader's first real conversation and their voice profile), the device walkthrough
-/// when an Omi CV1 connected, how did you find us, and the name only when sign-in did not provide
-/// one. The wrapper still owns completion through [onComplete].
+/// when an Omi CV1 connected, and how did you find us. The name comes first, and only when sign-in
+/// did not provide one, so every later step (Omi's spoken greeting included) already uses it. The
+/// wrapper still owns completion through [onComplete].
 class PocketOnboardingFlow extends StatefulWidget {
   const PocketOnboardingFlow({super.key, required this.onComplete});
 
@@ -47,22 +48,31 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
   static const int kFoundOmiPage = 6;
   static const int kNamePage = 7;
 
+  /// Not a page: the step after the last one, which finishes the flow.
+  static const int _kDone = -1;
+
   late int _index;
   bool _finishing = false;
 
   /// An Omi connected during pairing (this run); the first-memory step listens through it.
   bool _deviceConnected = false;
 
-  /// v2: the page order changed (permissions split, language before pairing, first memory added).
-  static String resumeKey(String uid) => 'onboarding/pocket/v2/resumeStep/$uid';
-  static String firstMemoryKey(String uid) => 'onboarding/pocket/v2/firstMemoryMade/$uid';
+  /// v3: the name moved from last to first. v2: permissions split, language before pairing, first
+  /// memory added.
+  static String resumeKey(String uid) => 'onboarding/pocket/v3/resumeStep/$uid';
+  static String firstMemoryKey(String uid) => 'onboarding/pocket/v3/firstMemoryMade/$uid';
+
+  /// Sign-in usually brings a name; the name step only runs when it did not.
+  static bool get needsName => SharedPreferencesUtil().givenName.trim().isEmpty;
 
   @override
   void initState() {
     super.initState();
-    final saved =
-        SharedPreferencesUtil().getInt(resumeKey(SharedPreferencesUtil().uid), defaultValue: kNotificationsPage);
-    _index = saved >= kNotificationsPage && saved <= kNamePage ? saved : kNotificationsPage;
+    // A run that already got past the name resumes where it was; otherwise it starts at the name
+    // (when sign-in gave none) or the first permission.
+    final saved = SharedPreferencesUtil().getInt(resumeKey(SharedPreferencesUtil().uid), defaultValue: -1);
+    final first = needsName ? kNamePage : kNotificationsPage;
+    _index = saved >= kNotificationsPage && saved < kNamePage ? saved : first;
     final devices = context.read<DeviceProvider>();
     _deviceConnected = devices.isConnected && devices.connectedDevice != null;
   }
@@ -75,7 +85,7 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
 
   void _step(String name, int next) {
     PlatformManager.instance.analytics.onboardingStepCompleted(name);
-    if (next > kNamePage) {
+    if (next == _kDone) {
       unawaited(_finish());
     } else {
       _show(next);
@@ -110,9 +120,6 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
     }
     _show(kFoundOmiPage);
   }
-
-  /// Sign-in usually brings a name; the name step only runs when it did not.
-  int get _afterFoundOmi => SharedPreferencesUtil().givenName.trim().isEmpty ? kNamePage : kNamePage + 1;
 
   Future<void> _finish() async {
     if (_finishing) return;
@@ -173,9 +180,9 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
       case kFirstMemoryPage:
         return FirstMemoryStep(deviceConnected: _deviceConnected, onDone: _leaveFirstMemory);
       case kFoundOmiPage:
-        return FoundOmiWidget(goNext: () => _step('Found Omi', _afterFoundOmi));
+        return FoundOmiWidget(goNext: () => _step('Found Omi', _kDone));
       default:
-        return NameWidget(goNext: () => _step('Name', kNamePage + 1));
+        return NameWidget(goNext: () => _step('Name', kNotificationsPage));
     }
   }
 
@@ -194,8 +201,6 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
         _show(kPairingPage);
       case kFoundOmiPage:
         _show(kFirstMemoryPage);
-      case kNamePage:
-        _show(kFoundOmiPage);
       default:
         break;
     }

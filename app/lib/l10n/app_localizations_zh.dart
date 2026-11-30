@@ -9184,7 +9184,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deviceOnboardingEndConversation => '结束对话';
 
   @override
-  String get deviceOnboardingEndConversationDesc => '保存并结束当前对话';
+  String get deviceOnboardingEndConversationDesc => '保存此对话并开始新对话';
 
   @override
   String get deviceOnboardingMuteUnmute => '静音 / 取消静音';
@@ -9214,10 +9214,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deviceOnboardingIntroTitle => '了解你的 Omi';
 
   @override
-  String get deviceOnboardingIntroSubtitle => '试试实时转录、提问和双击快捷方式。';
+  String get deviceOnboardingIntroSubtitle => '快速上手指南。';
 
   @override
-  String get deviceOnboardingIntroDuration => '大约 1 分钟';
+  String get deviceOnboardingIntroDuration => '约 2 分钟';
 
   @override
   String quoteJumpToTime(String duration) {
@@ -13082,11 +13082,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get paywallTrialBilledYearly => '按年计费';
 
   @override
-  String paywallTrialSaveAmount(String amount) {
-    return '节省 $amount';
-  }
-
-  @override
   String paywallTrialCta(String price) {
     return '以 $price 开始';
   }
@@ -15619,15 +15614,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get firstMemoryListeningPhone => '正在通过手机收听';
 
   @override
-  String get firstMemoryRoughDraft => '实时文本是初稿，保存后的版本会更完善。';
-
-  @override
-  String get firstMemoryLearningVoice => '正在学习您的声音';
-
-  @override
-  String get firstMemoryVoiceLearned => 'Omi 已熟悉您的声音';
-
-  @override
   String get firstMemoryMicrophoneNeeded => 'Omi 需要使用麦克风才能听到您的声音。';
 
   @override
@@ -15780,4 +15766,41 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => '检查我的 Omi';
+
+  @override
+  String get firstMemoryKeepTalking => '继续说…';
+
+  @override
+  String get firstMemoryGotYourVoice => '已识别你的声音';
+
+  @override
+  String paywallTrialPerMonth(String price) {
+    return '$price/月';
+  }
+
+  @override
+  String paywallTrialBilledYearlyAt(String price) {
+    return '按年计费，$price';
+  }
+
+  @override
+  String paywallTrialSavePercent(int percent) {
+    return '节省 $percent%';
+  }
+
+  @override
+  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
+    return '免费 $days 天，之后 $perMonth/月，按年收取 $price';
+  }
+
+  @override
+  String get deviceOnboardingEndConversationSaved => '已保存。已开始新对话。';
+
+  @override
+  String accessoryPickerNearestName(String name) {
+    return '$name · 最近';
+  }
+
+  @override
+  String get deviceOnboardingDoubleTapMute => '静音 / 取消静音';
 }

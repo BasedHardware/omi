@@ -9275,7 +9275,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get deviceOnboardingEndConversation => 'إنهاء المحادثة';
 
   @override
-  String get deviceOnboardingEndConversationDesc => 'حفظ المحادثة الحالية وإنهاؤها';
+  String get deviceOnboardingEndConversationDesc => 'يحفظ هذه المحادثة ويبدأ محادثة جديدة';
 
   @override
   String get deviceOnboardingMuteUnmute => 'كتم / إلغاء الكتم';
@@ -9305,10 +9305,10 @@ class AppLocalizationsAr extends AppLocalizations {
   String get deviceOnboardingIntroTitle => 'تعرّف على Omi';
 
   @override
-  String get deviceOnboardingIntroSubtitle => 'جرّب النسخ المباشر، وطرح سؤال، واختصار النقر المزدوج.';
+  String get deviceOnboardingIntroSubtitle => 'جولة عملية سريعة.';
 
   @override
-  String get deviceOnboardingIntroDuration => 'حوالي دقيقة واحدة';
+  String get deviceOnboardingIntroDuration => 'حوالي دقيقتين';
 
   @override
   String quoteJumpToTime(String duration) {
@@ -13214,11 +13214,6 @@ class AppLocalizationsAr extends AppLocalizations {
   String get paywallTrialBilledYearly => 'يتم الفوترة سنويًا';
 
   @override
-  String paywallTrialSaveAmount(String amount) {
-    return 'وفر $amount';
-  }
-
-  @override
   String paywallTrialCta(String price) {
     return 'ابدأ مقابل $price';
   }
@@ -15789,15 +15784,6 @@ class AppLocalizationsAr extends AppLocalizations {
   String get firstMemoryListeningPhone => 'يستمع عبر هاتفك';
 
   @override
-  String get firstMemoryRoughDraft => 'النص المباشر مسودة أولية. النسخة المحفوظة أوضح.';
-
-  @override
-  String get firstMemoryLearningVoice => 'جارٍ تعلّم صوتك';
-
-  @override
-  String get firstMemoryVoiceLearned => 'أصبح Omi يعرف صوتك';
-
-  @override
   String get firstMemoryMicrophoneNeeded => 'يحتاج Omi إلى الميكروفون ليسمعك.';
 
   @override
@@ -15951,4 +15937,41 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'تحقّق من Omi';
+
+  @override
+  String get firstMemoryKeepTalking => 'واصل التحدث…';
+
+  @override
+  String get firstMemoryGotYourVoice => 'تم التعرّف على صوتك';
+
+  @override
+  String paywallTrialPerMonth(String price) {
+    return '$price/شهر';
+  }
+
+  @override
+  String paywallTrialBilledYearlyAt(String price) {
+    return 'تُحصَّل سنويًا بقيمة $price';
+  }
+
+  @override
+  String paywallTrialSavePercent(int percent) {
+    return 'وفّر $percent٪';
+  }
+
+  @override
+  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
+    return '$days أيام مجانًا، ثم $perMonth/شهر، تُحصَّل سنويًا بقيمة $price';
+  }
+
+  @override
+  String get deviceOnboardingEndConversationSaved => 'تم الحفظ. بدأت محادثة جديدة.';
+
+  @override
+  String accessoryPickerNearestName(String name) {
+    return '$name · الأقرب';
+  }
+
+  @override
+  String get deviceOnboardingDoubleTapMute => 'كتم / إلغاء الكتم';
 }
