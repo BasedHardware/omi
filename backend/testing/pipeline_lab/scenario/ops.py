@@ -100,7 +100,10 @@ class LabBatchStore:
 
 
 def segment_dicts(rec: Recording, origin: float) -> list[dict[str, Any]]:
-    """The recording's scripted lines as stored segments, seconds from ``origin`` (scenario seconds)."""
+    """The recording's scripted lines as stored segments, seconds from ``origin`` (scenario seconds).
+
+    A device-sync fragment's lines carry a ``sync:`` speaker scope, as the sync pipeline stamps every segment
+    it writes (``utils/sync/pipeline.py``: ``sync:<file timestamp>`` or ``sync:<segment id>``)."""
     from models.transcript_segment import TranscriptSegment
 
     out = []
@@ -117,6 +120,7 @@ def segment_dicts(rec: Recording, origin: float) -> list[dict[str, Any]]:
             is_user=line.is_user,
             start=round(line.start - origin, 3),
             end=round(line.end - origin, 3),
+            speaker_id_scope=f'sync:{rec.doc_id}' if rec.lane == 'sync' else None,
         )
         out.append(segment.model_dump())
     return out
@@ -470,8 +474,9 @@ class ScenarioOps(ProductV3Ops):
         for row in derived:
             if str(row.get('id') or '')[:8] in self.seeded:
                 continue
-            words = sum(text_word_count(str(s.get('text') or '')) for s in row.get('transcript_segments') or [])
-            summary = conversation_row(row, self.scenario.label_of, words)
+            segments = [s for s in row.get('transcript_segments') or [] if str(s.get('text') or '').strip()]
+            words = sum(text_word_count(str(s.get('text') or '')) for s in segments)
+            summary = conversation_row(row, self.scenario.label_of, words, lines=len(segments))
             if self.speaker_scoring is not None and self.speaker_scoring.label in summary['recordings']:
                 summary['speakers'] = self.speaker_scoring.card(row)
             rows.append(summary)
