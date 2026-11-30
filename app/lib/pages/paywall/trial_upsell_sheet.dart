@@ -141,7 +141,7 @@ class TrialUpsellContentState extends State<TrialUpsellContent> {
               data: MediaQuery.of(context).copyWith(textScaler: offerScaler),
               child: SingleChildScrollView(
                 key: const Key('trial_upsell_offer'),
-                padding: const EdgeInsets.fromLTRB(OmiSpacing.md, 0, OmiSpacing.md, OmiSpacing.md),
+                padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.sm, OmiSpacing.md, OmiSpacing.md),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -225,7 +225,8 @@ class TrialUpsellContentState extends State<TrialUpsellContent> {
           claimLabels.map((label) => measure(label, OmiType.headline, buttonTextWidth, scaler)).reduce(math.max);
       final declineText =
           measure(declineLabel, OmiType.callout.copyWith(fontWeight: FontWeight.w600), buttonTextWidth, scaler);
-      final height = measure(terms, _termsStyle, width, scaler) +
+      final height = OmiSpacing.sm +
+          measure(terms, _termsStyle, width, scaler) +
           OmiSpacing.sm +
           measure(priceLine, OmiType.headline, width, scaler) +
           OmiSpacing.lg +
