@@ -342,8 +342,9 @@ def test_first_week_binding_uses_its_reserved_queue_and_falls_back(monkeypatch):
 
 def test_production_overlay_keeps_every_first_week_service_disabled_until_census():
     key = guarantee.FIRST_WEEK_ENABLED_ENV
-    overlay = yaml.safe_load((BACKEND_DIR / 'deploy/runtime_env/prod.overlay.yaml').read_text())['overlay']
-    prod = yaml.safe_load((BACKEND_DIR / 'deploy/runtime_env.yaml').read_text())['environments']['prod']
+    loader = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
+    overlay = yaml.load((BACKEND_DIR / 'deploy/runtime_env/prod.overlay.yaml').read_text(), Loader=loader)['overlay']
+    prod = yaml.load((BACKEND_DIR / 'deploy/runtime_env.yaml').read_text(), Loader=loader)['environments']['prod']
 
     def value(env, name=key):
         entry = env.get(name)
