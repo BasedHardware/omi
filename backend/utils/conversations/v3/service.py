@@ -1239,6 +1239,7 @@ async def reconcile(
     report=None,
     _pass=0,
     _seed_ceiling=None,
+    _seen_unreadable: frozenset[str] = frozenset(),
 ):
     """One builder pass. ``derive`` is one planned backfill partition ([since, until), one owner).
 
@@ -1256,7 +1257,6 @@ async def reconcile(
     moved = set()
     deferred: dict[str, datetime] = {}
     retryable_unreadable: set[str] = set()
-    stalled_unreadable = False
     if not on_open and not derive:
         backoff, parked = await run_blocking(db_executor, store.backoff_state, uid)
         # A batch-cap retry (_seed_ceiling) belongs to a pass that already got past this gate. Its own early attempt
@@ -1588,11 +1588,6 @@ async def reconcile(
             and r.get('v3_pending')
             and policy.builder_eligible({**r, '_v3_unreadable': False})
         }
-        stalled_unreadable = (
-            bool(retryable_unreadable)
-            and retryable_unreadable == set(recordings)
-            and all((outline.utc(recordings[rid].get('v3_pending_since')) or now) > now for rid in retryable_unreadable)
-        )
     except Conflict as error:
         primary_failed = True
         reason = str(error)
@@ -1668,6 +1663,7 @@ async def reconcile(
             report=report,
             _pass=_pass,
             _seed_ceiling=smaller_seeds,
+            _seen_unreadable=_seen_unreadable,
         )
     if blocked is not None:
         if not derive and not on_open:
@@ -1688,11 +1684,13 @@ async def reconcile(
     if moved:
         return 'committed'
     # Size-quarantined and retryable unreadable recordings stay pending for repair/retry;
-    # they must not keep the owner's pass chain hot when no other work is waiting.
-    skip = {*deferred, *retryable_unreadable, *(unlocked_page.quarantined if unlocked_page is not None else ())}
+    # they must not keep the owner's pass chain hot when no other due work is waiting.
+    seen_unreadable = _seen_unreadable | retryable_unreadable
+    skip = {*deferred, *seen_unreadable, *(unlocked_page.quarantined if unlocked_page is not None else ())}
+    due_at = datetime.now(timezone.utc) if seen_unreadable else None
     pending = (
-        False
-        if stalled_unreadable
+        await run_blocking(db_executor, has_pending, uid, skip, due_at)
+        if due_at is not None
         else (
             await run_blocking(db_executor, has_pending, uid, skip)
             if skip
@@ -1700,7 +1698,7 @@ async def reconcile(
         )
     )
     if pending and _pass < 2:
-        return await reconcile(uid, background=background, _pass=_pass + 1)
+        return await reconcile(uid, background=background, _pass=_pass + 1, _seen_unreadable=seen_unreadable)
     if pending:
         await run_blocking(db_executor, enqueue, uid, at=datetime.now(timezone.utc) + timedelta(minutes=1))
     return 'committed'
@@ -2312,12 +2310,17 @@ async def measure_legacy_users():
     return {'active_legacy_users': count, 'measured_at': datetime.now(timezone.utc).isoformat()}
 
 
-def has_pending(uid: str, deferred: Collection[str] = ()) -> bool:
+def has_pending(uid: str, deferred: Collection[str] = (), due_at: datetime | None = None) -> bool:
     # One beyond the deferred sources is enough to find any newly owed work.
+    query = store.user_conversations(store.get_firestore_client(), uid).where(
+        filter=FieldFilter('v3_pending', '==', True)
+    )
+    if due_at is not None:
+        query = query.where(filter=FieldFilter('v3_pending_since', '<=', due_at)).order_by('v3_pending_since')
     pending = (
-        store.user_conversations(store.get_firestore_client(), uid)
-        .where(filter=FieldFilter('v3_pending', '==', True))
-        .select(['v3_pending'])  # Only ids are needed: up to 65 for an owner holding a full quarantine.
+        query.select(
+            ['v3_pending_since'] if due_at is not None else ['v3_pending']
+        )  # Only ids are needed: up to 65 for an owner holding a full quarantine.
         .limit(len(deferred) + 1)
         .stream()
     )

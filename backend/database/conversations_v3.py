@@ -32,6 +32,7 @@ from database import transcript_pointer
 from database.transcript_pointer import (
     MAX_PRELOAD_DOCUMENTS,
     TranscriptBlobAbsent,
+    TranscriptPointerFetchError,
     TranscriptSegmentsDecodeError,
     TranscriptShredded,
     run_preloaded_transaction_with_contention_retry,
@@ -250,7 +251,7 @@ def recording_input(uid, snapshot, *, skip_terminal=False):
             row = decode_row(uid, snapshot)
         except (FileNotFoundError, TranscriptBlobAbsent, TranscriptShredded, TranscriptSegmentsDecodeError):
             row = None
-        except (ValueError, TypeError, Conflict):
+        except (TranscriptPointerFetchError, ValueError, TypeError, Conflict):
             row = None
             retryable_unreadable = True
         if row is not None:
@@ -1473,12 +1474,17 @@ def mark_pending(uid, cid, *, manual_end=False, firestore_client=None):
         if not row.get('recording') or row.get('deleted'):
             changed[0] = 'skipped'
             return False, None
+        now = datetime.now(timezone.utc)
+        existing_since = row.get('v3_pending_since')
+        existing_utc = utc(existing_since)
+        pending_since = existing_since if existing_utc is not None and existing_utc <= now else now
         # True still owes a wake even when the durable marker is already set.
         # A legacy marker without a timestamp is invisible to the ordered loader and sweeper.
         if (
             skip_unchanged
             and row.get('v3_pending') is True
-            and isinstance(row.get('v3_pending_since'), datetime)
+            and isinstance(existing_since, datetime)
+            and pending_since == existing_since
             and (not manual_end or row.get('v3_manual_end') is True)
         ):
             # Already marked: no write now, but the read still took the row's lock inside a transaction.
@@ -1486,7 +1492,7 @@ def mark_pending(uid, cid, *, manual_end=False, firestore_client=None):
             return True, 'skipped'
         # The landing time (SPEECH_LANDED_FIELD) is stamped by the transaction that commits the speech,
         # not here: a reconcile can run between that commit and this re-arm.
-        update = {'v3_pending': True, 'v3_pending_since': row.get('v3_pending_since') or datetime.now(timezone.utc)}
+        update = {'v3_pending': True, 'v3_pending_since': pending_since}
         if manual_end:
             update['v3_manual_end'] = True
         changed[0] = 'already_pending' if all(row.get(k) == v for k, v in update.items()) else 'armed'
@@ -1532,7 +1538,11 @@ def promote_manual_end(uid, cid, *, firestore_client=None):
         if row.get('v3_speech_landed_at') is not None:
             # Speech already landed, so its reconcile may have run without the cut. Leave the
             # recording pending: the sweep re-enqueues an owner whose pending is older than ten minutes.
-            update.update(v3_pending=True, v3_pending_since=row.get('v3_pending_since') or datetime.now(timezone.utc))
+            now = datetime.now(timezone.utc)
+            existing_since = row.get('v3_pending_since')
+            existing_utc = utc(existing_since)
+            pending_since = existing_since if existing_utc is not None and existing_utc <= now else now
+            update.update(v3_pending=True, v3_pending_since=pending_since)
         tx.update(ref, update)
         return True
 
@@ -1927,10 +1937,21 @@ def commit_projection(
                 # rotate its queue timestamp past healthy peers so retryable faults cannot starve the page.
                 update.pop('v3_audio_purge_pending')
                 if key == 'builder' and final and clear_pending:
-                    retry_at = now + timedelta(minutes=1)
+                    wait_origin = (
+                        utc(recording.get('v3_speech_landed_at'))
+                        or utc(recording.get('created_at'))
+                        or utc(recording.get('started_at'))
+                        or now
+                    )
+                    retry_delay = (
+                        timedelta(minutes=1) if now < wait_origin + policy.TRANSCRIPT_WAIT else policy.TRANSCRIPT_WAIT
+                    )
+                    retry_at = now + retry_delay
                     existing_utc = utc(existing_pending_at)
                     update['v3_pending'] = True
-                    update['v3_pending_since'] = existing_utc if existing_utc and existing_utc >= retry_at else retry_at
+                    update['v3_pending_since'] = (
+                        existing_pending_at if existing_utc and existing_utc > now else retry_at
+                    )
                 else:
                     update.pop('v3_pending')
                     update.pop('v3_pending_since')
