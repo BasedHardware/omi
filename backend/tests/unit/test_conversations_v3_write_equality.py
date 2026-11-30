@@ -184,3 +184,16 @@ def test_reconcile_enabled_but_missing_write_probe_does_not_observe_zero():
             pass
     missing.assert_called_once_with()
     labels.assert_not_called()
+
+
+def test_transcript_comparison_is_bounded_by_what_the_writer_stores(monkeypatch):
+    """Equality decodes stored transcripts up to the writer's limits (not public chat's inline 512 KiB), and still
+    writes when a transcript passes those limits."""
+    from database import conversations
+
+    segments = [{'id': f's{i}', 'text': 'example planning ' * 40, 'start': i, 'end': i + 1} for i in range(800)]
+    blob = zlib.compress(json.dumps(segments).encode())
+    assert len(zlib.decompress(blob)) > 512 * 1024
+    assert equality._same_transcript('u', blob, blob)  # pyright: ignore[reportPrivateUsage]
+    monkeypatch.setattr(conversations, '_STORED_TRANSCRIPT_MAX_DECODED_BYTES', 512 * 1024)
+    assert not equality._same_transcript('u', blob, blob)  # pyright: ignore[reportPrivateUsage]

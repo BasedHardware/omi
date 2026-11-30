@@ -115,10 +115,17 @@ def _grouping_payloads(uid: str, segments: list) -> list:
 
 
 def _decode_comparable_transcript(uid: str, value: bytes | str) -> list:
-    # Public chat applies the strict inline limits. Compare the full codec output
-    # because its public safe-field projection omits data kept by other readers.
+    # Bounded by what the writer stores (not public chat's inline limits), so an unchanged large card compares
+    # equal. Compare the full codec output because the safe-field projection omits data kept by other readers.
     conversations._decode_public_transcript_segments_bounded(  # pyright: ignore[reportPrivateUsage]
-        uid, value, compressed=True, retain_anchors=True
+        uid,
+        value,
+        compressed=True,
+        max_stored_bytes=conversations._STORED_TRANSCRIPT_MAX_STORED_BYTES,  # pyright: ignore[reportPrivateUsage]
+        max_decoded_bytes=conversations._STORED_TRANSCRIPT_MAX_DECODED_BYTES,  # pyright: ignore[reportPrivateUsage]
+        max_segments=conversations._STORED_TRANSCRIPT_MAX_SEGMENTS,  # pyright: ignore[reportPrivateUsage]
+        max_segment_text_chars=conversations._STORED_TRANSCRIPT_MAX_DECODED_BYTES,  # pyright: ignore[reportPrivateUsage]
+        retain_anchors=True,
     )
     return _grouping_payloads(
         uid, conversations.decode_transcript_segments_blob(uid, value, True, require_decryption=True)

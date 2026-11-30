@@ -2191,3 +2191,86 @@ async def test_an_open_card_revised_past_the_hard_limits_is_cut_as_main(strict, 
         rearm = end + timedelta(minutes=10)
         assert await reconcile_at(strict, monkeypatch, rearm, outline_entries=entries, loader=loader) == 'committed'
         assert partition() == expected  # after re-arm
+
+
+def shared_chat_line_count(row):
+    """Lines the production shared-chat lookup resolves for ``row`` shared, or ``'rejected'``."""
+    from database import conversations
+    from utils.conversations.shared_chat import SharedConversationUnavailable, resolve_shared_public_conversation
+
+    snapshot = SimpleNamespace(exists=True, to_dict=lambda: {**row, 'visibility': 'shared'})
+    doc = SimpleNamespace(get=lambda **kwargs: snapshot)
+    collection = SimpleNamespace(document=lambda key: doc)
+    doc.collection = lambda name: collection
+    client = SimpleNamespace(collection=lambda name: collection)
+    try:
+        result = resolve_shared_public_conversation(
+            row['id'],
+            owner_lookup=lambda cid: UID,
+            conversation_lookup=lambda uid, cid: conversations.get_public_shared_conversation_bounded(
+                uid, cid, firestore_client=client
+            ),
+        )
+    except SharedConversationUnavailable:
+        return 'rejected'
+    return len(result.conversation['transcript_segments'])
+
+
+@pytest.mark.asyncio
+async def test_a_large_stored_card_is_readable_and_unchanged_rearms_write_nothing(strict, monkeypatch):
+    """#26705 keeps cards whole up to twice main's estimate budget: 600 plain lines plan as two cards, and the first
+    card stores ~9 KB that decode past 512 KiB, public chat's inline limit. Shared chat rejected it, and write
+    equality (same decoder) failed even a self-comparison, so every unchanged re-arm rewrote it. Both readers now
+    decode within what the writer stores: the card resolves, re-arms write nothing, and a real change still writes."""
+    from database import conversations
+    from database.conversations_v3_write_equality import same_conversation
+
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
+    monkeypatch.setenv('CONVERSATIONS_V3_SKIP_UNCHANGED_WRITES', 'on')
+    monkeypatch.setenv('CONVERSATIONS_V3_LIVE_TITLE', 'off')
+    monkeypatch.setattr(conversations, '_prepare_conversation_for_write', REAL_PREPARE)
+    loader = production_loader(strict, monkeypatch)
+    writes = []
+    original = StrictFirestoreTransaction.set
+
+    def counted(tx, ref, row, **kwargs):
+        if row.get('v3_derived'):
+            writes.append(ref.id)
+        return original(tx, ref, row, **kwargs)
+
+    monkeypatch.setattr(StrictFirestoreTransaction, 'set', counted)
+    filler = 'example planning practical meeting learning result ' * 30
+    segments = [
+        {'id': f's{i:03}', 'start': i * 10, 'end': i * 10 + 5, 'text': (f'Turn {i:03} ' + filler)[:950]}
+        for i in range(600)
+    ]
+    landed = T0 + timedelta(seconds=6000)
+    key = path('plain-recording')
+
+    def land(lines, at):
+        put_source(strict, 'plain-recording', T0, lines, status='completed', landed=at, level='standard')
+        strict.rows[key] = REAL_PREPARE(strict.rows[key], UID, 'standard', allow_offload=False)
+
+    land(segments, landed)
+    for attempt in range(3):
+        if attempt:
+            strict.rows[key].update(v3_pending=True, v3_pending_since=landed)
+        writes.clear()
+        now = landed + timedelta(minutes=10 + attempt)
+        assert await reconcile_at(strict, monkeypatch, now, loader=loader) == 'committed'
+        assert not strict.rows[key].get('v3_pending')
+        rows = derived(strict)
+        lines = [len(decoded(row)) for row in rows]
+        assert sum(lines) == 600 and len(rows) == 2
+        assert len(zlib.decompress(rows[0]['transcript_segments'])) > 512 * 1024  # past public chat's inline limit
+        assert writes == ([] if attempt else [row['id'] for row in rows])
+        assert [row['sync_content_revision'] for row in rows] == [1, 1]
+        assert [shared_chat_line_count(row) for row in rows] == lines
+    assert all(same_conversation(UID, row, row) for row in rows)
+    late = {'id': 's600', 'start': 5996, 'end': 5999, 'text': 'Turn 600 example result late'}
+    land([*segments, late], landed + timedelta(minutes=13))  # a real change: a late turn the locked card appends
+    writes.clear()
+    assert await reconcile_at(strict, monkeypatch, landed + timedelta(minutes=14), loader=loader) == 'committed'
+    rows = derived(strict)
+    changed = [row for row in rows if any(line['id'] == 's600' for line in decoded(row))]
+    assert len(changed) == 1 and writes == [changed[0]['id']]  # it is written; the unchanged cards are not

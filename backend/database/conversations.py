@@ -163,6 +163,12 @@ _PUBLIC_TRANSCRIPT_MAX_STORED_BYTES = 256 * 1024
 _PUBLIC_TRANSCRIPT_MAX_DECODED_BYTES = 512 * 1024
 _PUBLIC_TRANSCRIPT_MAX_SEGMENTS = 4096
 _PUBLIC_TRANSCRIPT_MAX_SEGMENT_TEXT_CHARS = 24_000
+# A transcript the writer stores: up to Firestore's per-field value limit (the v3 row codec's HARD_FIELD_LIMIT), and a
+# decode ceiling well above what the v3 planner and its appends build. Readers of whole stored cards (shared chat, v3
+# write equality) decode within these, not the inline public limits above.
+_STORED_TRANSCRIPT_MAX_STORED_BYTES = 1_048_487
+_STORED_TRANSCRIPT_MAX_DECODED_BYTES = 16 * 1024 * 1024
+_STORED_TRANSCRIPT_MAX_SEGMENTS = 65_536
 
 
 def get_conversation_ids(uid: str) -> List[str]:
@@ -2473,6 +2479,9 @@ def get_public_shared_conversation_bounded(
             uid,
             raw.get('transcript_segments'),
             compressed=raw.get('transcript_segments_compressed') is True,
+            max_stored_bytes=_STORED_TRANSCRIPT_MAX_STORED_BYTES,
+            max_decoded_bytes=_STORED_TRANSCRIPT_MAX_DECODED_BYTES,
+            max_segments=_STORED_TRANSCRIPT_MAX_SEGMENTS,
             retain_anchors=True,
         )
     except ValueError:
@@ -2487,7 +2496,7 @@ def get_public_shared_conversation_bounded(
         segments = projected['transcript_segments']
         if (
             any(len(segment['text']) > _PUBLIC_TRANSCRIPT_MAX_SEGMENT_TEXT_CHARS for segment in segments)
-            or len(json.dumps(segments, ensure_ascii=False).encode()) > _PUBLIC_TRANSCRIPT_MAX_DECODED_BYTES
+            or len(json.dumps(segments, ensure_ascii=False).encode()) > _STORED_TRANSCRIPT_MAX_DECODED_BYTES
         ):
             return None
         for segment in segments:

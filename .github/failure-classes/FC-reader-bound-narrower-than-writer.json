@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "FC-reader-bound-narrower-than-writer",
+  "family": "cross-boundary-contract",
+  "violated_contract": "A reader of whole stored records must accept everything the writer legitimately stores. The v3 planner (#26705) keeps conversation cards up to twice the old estimate budget, about 600 KB of decoded transcript, while shared chat and v3 write equality decoded through public chat's inline 512 KiB bound. Valid cards were unreadable to shared chat, and write equality could not compare them, so every unchanged reconcile rewrote them.",
+  "canonical_prevention": "Size each reader's resource bound from the writer's contract (the store's field limit and a decode ceiling above what the writer builds), not from another surface's inline limit. A comparison that elides writes must succeed for every valid stored record. Test the largest record the writer produces through each reader, with unchanged re-arms staging zero writes.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_conversations_v3_live_passes.py",
+    "backend/tests/unit/test_conversations_v3_write_equality.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/database/conversations.py",
+    "backend/database/conversations_v3_write_equality.py"
+  ],
+  "status": "open"
+}
