@@ -1,8 +1,8 @@
 # Capture Coordinator Architecture
 
 `capture_coordinator.dart` owns conversation capture in the mobile app. The
-wearable can stream live or use Transcribe Later when its device type supports
-batch capture. An Omi call can suspend wearable capture. Home and onboarding
+wearable streams live; Transcribe Later is retired (SCA-4440), so no user path
+enables batch capture and startup turns the old preference off. An Omi call can suspend wearable capture. Home and onboarding
 send people without a wearable to pairing. Siri Start Listening uses that
 same device capture path.
 
@@ -19,7 +19,7 @@ Related documents:
 |---|---|
 | `idle` | No active owner. A wearable can still be connected. |
 | `pendantLive` / `pendantPaused` | Wearable live capture, with intake blocked while muted. |
-| `pendantBatchLive` / `pendantBatchPaused` | The device batch writer holds the recording. The shared policy blocks new packets while muted. |
+| `pendantBatchLive` / `pendantBatchPaused` | Retained for old snapshots and contracts; unreachable while `batchModeEnabled` stays off. The device batch writer holds the recording. |
 | `callActive` | An Omi call holds the channel. A suspended wearable can resume after the call. |
 
 `ActiveCaptureSession` carries the account, source, transport, device identity,
@@ -54,7 +54,7 @@ state. The snapshot write is the last I/O step before publication. A failed
 turn completes its own outcome and the queue continues.
 
 `CaptureController` implements controller stages for device start/stop, BLE
-subscriptions, WAL finalize/roll, location snapshots, calls, Transcribe Later,
+subscriptions, WAL finalize/roll, location snapshots, calls, the retired batch mode,
 and socket reconnect. Stages call private bodies to keep their I/O inside the
 dispatch. Before publishing a failed transition, the coordinator best-effort
 denies capture and tears down the affected transport. A stage can return a

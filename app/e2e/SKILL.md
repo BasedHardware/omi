@@ -173,7 +173,7 @@ Plan & Usage, Referral Program · Device … Data & Privacy · Help & About, Fee
 Every top-level row has a ValueKey (`settings_account`, `settings_group_<group>`, or
 `settings_row_<SettingsDestination>` for the direct rows Plan, Referral and Feedback); each page has a
 Scaffold key (`settings_page_<page>`); rows on group/Account pages are `settings_row_<SettingsDestination>`
-(plus `settings_row_voiceResponseMode`, `settings_row_transcribeLater`, `settings_row_backgroundMode`,
+(plus `settings_row_voiceResponseMode`, `settings_row_backgroundMode`,
 `settings_row_name`, `settings_row_email`, `settings_row_userId`, `settings_row_version`).
 ├── Account [settings_account] — shows the name, email as subtitle → Account page (profile.dart, ProfilePage)
 │   ├── Name → Change name dialog; Email (read-only)

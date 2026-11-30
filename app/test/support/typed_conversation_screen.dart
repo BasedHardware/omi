@@ -47,6 +47,9 @@ class _InertDeviceProvider extends ChangeNotifier implements DeviceProvider {
   BtDevice? get pairedDevice => BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceType.omi, rssi: -40);
 
   @override
+  bool get hasRememberedDevice => true;
+
+  @override
   bool get isConnected => false;
 
   @override

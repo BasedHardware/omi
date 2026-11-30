@@ -92,7 +92,8 @@ class _HomePromptSlotState extends State<HomePromptSlot> with WidgetsBindingObse
     final payment = context
         .select<UsageProvider?, bool>((u) => u?.showSubscriptionUI == true && u?.subscription?.paymentIssue != null);
     final (deviceMissing, firmware, deviceReady) = context.select<DeviceProvider?, (bool, bool, bool)>((d) => (
-          d != null && d.connectedDevice == null && d.pairedDevice == null,
+          // Before the pairing hydrates, the remembered device still counts: a pendant that is off is paired.
+          d != null && d.connectedDevice == null && !d.hasRememberedDevice,
           d?.havingNewFirmware == true,
           d != null && d.pairedDevice != null && d.isConnected && d.pairedDevice?.firmwareRevision != '1.0.2',
         ));

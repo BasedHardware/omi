@@ -106,6 +106,12 @@ class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
   @override
   BtDevice? get pairedDevice => paired;
 
+  /// The persisted pairing a cold start has before [pairedDevice] hydrates (DeviceProvider's rule).
+  bool rememberedInPrefs = false;
+
+  @override
+  bool get hasRememberedDevice => paired?.id.isNotEmpty ?? rememberedInPrefs;
+
   @override
   bool get isConnected => false;
 
@@ -1914,6 +1920,34 @@ void main() {
       expect(tester.getSize(find.byKey(const Key('live_conversation_end'))).width, lessThanOrEqualTo(320 * 0.45 + 2),
           reason: 'at most about half the bar, border included');
       await _dispose(tester, home);
+    });
+  });
+
+  group('connect-a-device prompt', () {
+    const prompt = 'Pair your Omi and it captures your conversations hands-free, all day.';
+    Future<void> pumpWith(WidgetTester tester, void Function(_StubDeviceProvider device) setUp) async {
+      final home = await _pumpHome(tester, v3: true, prepare: (home) => setUp(home.device));
+      home.capture.streaming = false;
+      home.capture.notifyListeners();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    testWidgets('a cold start with a remembered pendant that is off shows no prompt', (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        await pumpWith(tester, (device) {
+          device.paired = null;
+          device.rememberedInPrefs = true;
+        });
+        expect(find.text(prompt), findsNothing);
+      });
+    });
+
+    testWidgets('a forgotten device (empty pairing) shows the prompt', (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        await pumpWith(tester, (device) => device.paired = BtDevice.empty());
+        expect(find.text(prompt), findsOneWidget);
+      });
     });
   });
 
