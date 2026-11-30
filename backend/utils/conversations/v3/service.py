@@ -1220,7 +1220,33 @@ async def _plan_projection(
         return rows
 
     if not size_cap:
-        return await build(*await plan())  # the rollback: main's plan and writer, behind the commit's hard guard
+        effects, rows = [], []
+        for attempt in range(size_check.ATTEMPTS):
+            last = attempt + 1 == size_check.ATTEMPTS
+            windows, merge, reserved = await plan()
+            reunited_winners = {w['existing_id'] for w in windows if w.get('_v3_reunite') and w.get('existing_id')}
+            effects = []
+            rows = await build(windows, merge, reserved, effects)
+            if not reunited_winners:
+                break
+            reunited_rows = [row for row in rows if row['id'] in reunited_winners]
+            for row in reunited_rows:
+                row[size_check.REUNITED] = True
+            _, hard = await run_blocking(db_executor, size_check.check, uid, reunited_rows, existing)
+            oversized_reunite = reunited_winners & hard
+            if oversized_reunite:
+                no_reunite |= oversized_reunite
+                if not last:
+                    continue
+                effects = []
+                rows = await build(*await plan(), effects)
+            for row in reunited_rows:
+                row.pop(size_check.CHECKED_ENCODING, None)
+                row.pop(size_check.SUPPRESSED, None)
+            break
+        for effect in effects:
+            await run_blocking(db_executor, effect)
+        return rows
     # Every row is sized with the commit codec before it is written (v3/size_check). A stretch with a row that
     # would not store is planned with main's estimate budget; a published row that fallback would cut is locked
     # at its stored extent first. An open row past a hard limit loses that and its outline protection: it is cut by

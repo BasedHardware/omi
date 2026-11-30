@@ -1402,14 +1402,17 @@ async def test_sealed_batch_reunite_preserves_published_translations_and_omitted
 
 
 @pytest.mark.asyncio
-async def test_sealed_batch_reunite_evidence_overflow_falls_back_preserving_placements(strict, monkeypatch):
+@pytest.mark.parametrize('size_cap_flag', ['on', 'off'])
+async def test_sealed_batch_reunite_evidence_overflow_falls_back_preserving_placements(
+    strict, monkeypatch, size_cap_flag
+):
     from copy import deepcopy
     from database import conversations as conversations_db
     from tests.unit.test_conversations_v3_live_passes import REAL_PREPARE, decoding_loader
     from utils.conversations import speaker_grouping_storage as storage
 
     monkeypatch.setattr(store.conversations, '_prepare_conversation_for_write', REAL_PREPARE)
-    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', size_cap_flag)
 
     def make_placed_unit(unit_idx, count, *, start_sec):
         return [
@@ -1896,3 +1899,177 @@ async def test_repaired_speech_after_all_future_failure_page_clamps_queue_and_pu
         ctx.setattr(store, 'datetime', _FrozenDateTime)
         assert store.mark_pending(UID, 'bad-000', firestore_client=strict) is True
     assert strict.rows[path('bad-000')]['v3_pending_since'] == at(9362)
+
+
+@pytest.mark.asyncio
+async def test_sealed_batch_reunite_preserves_donor_only_recording_claims_when_revised_empty(strict, monkeypatch):
+    units = _sealed_batch_units(unit_count=3, turns_per_unit=60, step=20.0)
+    end = T0 + timedelta(hours=1)
+    sealed_at = end.timestamp()
+    first_landing = end + timedelta(minutes=10)
+
+    def put_batch(segments, *, landed, revision, complete=False):
+        row = {
+            'id': 'batch',
+            'recording': True,
+            'source': 'omi',
+            'status': 'completed',
+            'started_at': T0,
+            'finished_at': end,
+            'recorded_start': T0,
+            'recorded_end': end,
+            'data_protection_level': 'standard',
+            'transcript_segments': sorted(segments, key=lambda s: s['start']),
+            'v3_pending': True,
+            'v3_pending_since': landed,
+            'v3_speech_landed_at': landed,
+            'record_lane_owner': 'batch_live_v1',
+            'record_audio_closed': True,
+            'record_sealed_at': sealed_at,
+            'record_projection_revision': revision,
+        }
+        if complete:
+            row[capture_end.UNITS_LANDED_FIELD] = sealed_at
+        if path('batch') in strict.rows:
+            row['claims'] = list(strict.rows[path('batch')].get('claims') or [])
+        strict.rows[path('batch')] = row
+
+    aux_start = T0 + timedelta(seconds=2410)
+    aux_end = T0 + timedelta(seconds=2440)
+    aux_segment = {
+        'id': 'aux-seg-0',
+        'text': 'Auxiliary microphone note captured only during the second card.',
+        'speaker': 'SPEAKER_02',
+        'speaker_id': 2,
+        'is_user': False,
+        'start': 0.0,
+        'end': 12.0,
+    }
+    aux_row = {
+        'id': 'aux',
+        'recording': True,
+        'source': 'omi',
+        'status': 'completed',
+        'started_at': aux_start,
+        'finished_at': aux_end,
+        'recorded_start': aux_start,
+        'recorded_end': aux_end,
+        'data_protection_level': 'standard',
+        'audio_files': [{'id': 'aux-audio-0', 'playback_start': aux_start.timestamp(), 'duration': 30.0}],
+        'transcript_segments': [aux_segment],
+        'v3_pending': True,
+        'v3_pending_since': first_landing,
+        'v3_speech_landed_at': first_landing,
+    }
+    strict.rows[path('aux')] = aux_row
+    put_batch(units[0] + units[2], landed=first_landing, revision=2)
+    assert await reconcile_at(strict, monkeypatch, first_landing + LOCK) == 'committed'
+
+    split = cards(strict, 'batch')
+    assert len(split) == 2
+    donor = split[1]
+    assert 'aux' not in split[0]['v3_recording_ids']
+    assert 'aux' in donor['v3_recording_ids']
+    assert [c['conversation_id'] for c in strict.rows[path('aux')].get('claims') or []] == [donor['id']]
+
+    # Revise the donor-only auxiliary recording to an empty transcript, then land the missing middle unit.
+    recovery_time = first_landing + timedelta(minutes=15)
+    strict.rows[path('aux')]['transcript_segments'] = []
+    strict.rows[path('aux')]['v3_pending'] = True
+    strict.rows[path('aux')]['v3_pending_since'] = recovery_time
+    put_batch(units[0] + units[1] + units[2], landed=recovery_time, revision=3, complete=True)
+    assert await reconcile_at(strict, monkeypatch, recovery_time) == 'committed'
+
+    (survivor,) = cards(strict, 'batch')
+    assert survivor['id'] == split[0]['id']
+    assert 'aux' in survivor['v3_recording_ids']
+    assert any(seg.get('id') == 'aux-seg-0' for seg in survivor['transcript_segments'])
+    assert any(piece.get('recording_id') == 'aux' for piece in survivor.get('recording_pieces') or [])
+    aux_claims = strict.rows[path('aux')].get('claims') or []
+    assert aux_claims and all(claim['conversation_id'] == survivor['id'] for claim in aux_claims)
+
+
+@pytest.mark.asyncio
+async def test_sealed_batch_reunite_keeps_distinct_overlapping_turns_at_unit_boundary(strict, monkeypatch):
+    units = _sealed_batch_units(unit_count=3, turns_per_unit=60, step=20.0)
+    # Boundary 0->1: different segment ID and speaker, 0.5s overlap, near-identical vote text ("Alex" vs "Alexa").
+    units[0][-1].update(
+        id='u0-vote-alex',
+        speaker='SPEAKER_01',
+        speaker_id=1,
+        is_user=False,
+        start=1180.0,
+        end=1185.0,
+        text='I think we should definitely vote for Alex tonight.',
+    )
+    units[1][0].update(
+        id='u1-vote-alexa',
+        speaker='SPEAKER_02',
+        speaker_id=2,
+        is_user=False,
+        start=1184.5,
+        end=1190.0,
+        text='I think we should definitely vote for Alexa tonight.',
+    )
+    # Boundary 1->2: same speaker, 0.5s overlap, identical text repeated at the next unit boundary.
+    units[1][-1].update(
+        id='u1-tail-agree',
+        speaker='SPEAKER_01',
+        speaker_id=1,
+        is_user=False,
+        start=2395.5,
+        end=2400.5,
+        text='Yes I completely agree with that decision.',
+    )
+    units[2][0].update(
+        id='u2-head-agree',
+        speaker='SPEAKER_01',
+        speaker_id=1,
+        is_user=False,
+        start=2400.0,
+        end=2405.0,
+        text='Yes I completely agree with that decision.',
+    )
+
+    end = T0 + timedelta(hours=1)
+    sealed_at = end.timestamp()
+    first_landing = end + timedelta(minutes=10)
+
+    def put_batch(segments, *, landed, revision, complete=False):
+        row = {
+            'id': 'batch',
+            'recording': True,
+            'source': 'omi',
+            'status': 'completed',
+            'started_at': T0,
+            'finished_at': end,
+            'recorded_start': T0,
+            'recorded_end': end,
+            'data_protection_level': 'standard',
+            'transcript_segments': sorted(segments, key=lambda s: s['start']),
+            'v3_pending': True,
+            'v3_pending_since': landed,
+            'v3_speech_landed_at': landed,
+            'record_lane_owner': 'batch_live_v1',
+            'record_audio_closed': True,
+            'record_sealed_at': sealed_at,
+            'record_projection_revision': revision,
+        }
+        if complete:
+            row[capture_end.UNITS_LANDED_FIELD] = sealed_at
+        if path('batch') in strict.rows:
+            row['claims'] = list(strict.rows[path('batch')].get('claims') or [])
+        strict.rows[path('batch')] = row
+
+    put_batch(units[0] + units[2], landed=first_landing, revision=2)
+    assert await reconcile_at(strict, monkeypatch, first_landing + LOCK) == 'committed'
+    assert len(cards(strict, 'batch')) == 2
+
+    recovery_time = first_landing + timedelta(minutes=15)
+    put_batch(units[0] + units[1] + units[2], landed=recovery_time, revision=3, complete=True)
+    assert await reconcile_at(strict, monkeypatch, recovery_time) == 'committed'
+
+    (survivor,) = cards(strict, 'batch')
+    seg_ids = {seg['id'] for seg in survivor['transcript_segments']}
+    assert len(survivor['transcript_segments']) == 180
+    assert {'u0-vote-alex', 'u1-vote-alexa', 'u1-tail-agree', 'u2-head-agree'} <= seg_ids

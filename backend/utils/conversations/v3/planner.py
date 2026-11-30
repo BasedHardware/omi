@@ -181,21 +181,47 @@ def present_in(old_segments):
     return already_present
 
 
+def _reunite_same_speaker(seg_a, seg_b):
+    if (
+        seg_a.get('person_id') is not None
+        and seg_b.get('person_id') is not None
+        and seg_a['person_id'] != seg_b['person_id']
+    ):
+        return False
+    if (
+        seg_a.get('speaker_id') is not None
+        and seg_b.get('speaker_id') is not None
+        and seg_a['speaker_id'] != seg_b['speaker_id']
+    ):
+        return False
+    if seg_a.get('speaker') and seg_b.get('speaker') and seg_a['speaker'] != seg_b['speaker']:
+        return False
+    if (
+        seg_a.get('is_user') is not None
+        and seg_b.get('is_user') is not None
+        and bool(seg_a['is_user']) != bool(seg_b['is_user'])
+    ):
+        return False
+    return True
+
+
 def _reunite_present_in(old_segments):
     """Dedupe fresh source lines against published segments during sealed-batch reunion.
 
     Preserves published segments (translations, edits, or turns omitted from a revised source span)
-    without fuzzy-dropping adjacent turns across unit boundaries.
+    without dropping distinct overlapping turns at unit boundaries.
     """
     keys = {(s.get('id'), s.get('start'), s.get('end')) for s in old_segments}
     whole_lines = unsplit_lines(old_segments)
     keys.update((line['id'], line['start'], line['end']) for line in whole_lines)
+    by_id = {str(s['id']): s for s in old_segments if s.get('id') is not None}
     comparable = [
         (
             old.get('id'),
             float(old.get('start') or 0),
             float(old.get('end', old.get('start') or 0)),
             ' '.join(old.get('text', '').casefold().split()),
+            by_id.get(str(old['id']), old) if old.get('id') is not None else old,
         )
         for old in old_segments + whole_lines
     ]
@@ -207,7 +233,7 @@ def _reunite_present_in(old_segments):
         if (sid, segment.get('start'), segment.get('end')) in keys:
             return True
         text = ' '.join(segment.get('text', '').casefold().split())
-        for old_id, old_start, old_end, old_text in comparable:
+        for old_id, old_start, old_end, old_text, old in comparable:
             overlaps = (start < old_end and old_start < end) or (
                 abs(start - old_start) <= 1e-3 and abs(end - old_end) <= 1e-3
             )
@@ -215,7 +241,13 @@ def _reunite_present_in(old_segments):
                 continue
             if sid is not None and sid == old_id:
                 return True
-            if text == old_text or (len(text.split()) >= 6 and SequenceMatcher(None, text, old_text).ratio() >= 0.92):
+            if text != old_text or not _reunite_same_speaker(segment, old):
+                continue
+            overlap = min(end, old_end) - max(start, old_start)
+            union = max(end, old_end) - min(start, old_start)
+            if (abs(start - old_start) <= 1e-3 and abs(end - old_end) <= 1e-3) or (
+                overlap > 0 and union > 0 and overlap / union >= 0.75
+            ):
                 return True
         return False
 
@@ -719,7 +751,9 @@ def ending_cut(finished_at, cuts, silence_gap):
 def build(uid, window, recordings, existing=None, *, allocated=None, manual_end_home_visible=True):
     lines = window['lines']
     start, end = lines[0]['start'], max(line['end'] for line in lines)
-    absorbed_rows = list(window.get('_v3_absorbed_rows') or ()) if window.get('_v3_reunite') else []
+    absorbed_rows: list[dict[str, Any]] = (
+        list(window.get('_v3_absorbed_rows') or ()) if window.get('_v3_reunite') else []
+    )
     if existing and (not is_unlocked(existing) or window.get('_held_provisional') or window.get('_v3_reunite')):
         held_end, held_start = end, start
         start, end = existing['started_at'], existing['finished_at']
@@ -1010,8 +1044,11 @@ def build(uid, window, recordings, existing=None, *, allocated=None, manual_end_
         row['sync_content_revision'] = int(existing.get('sync_content_revision') or 0) + 1
     elif not existing:
         row['sync_content_revision'] = 1
+    absorbed_recording_ids = [rid for card in absorbed_rows for rid in card.get('v3_recording_ids') or ()]
     row['v3_recording_ids'] = list(
-        dict.fromkeys([*(existing or {}).get('v3_recording_ids', []), *row['v3_recording_ids']])
+        dict.fromkeys(
+            [*(existing or {}).get('v3_recording_ids', []), *absorbed_recording_ids, *row['v3_recording_ids']]
+        )
     )
     tail_recording = recordings[lines[-1]['conversation_id']]
     # The recordings whose Finish cut this row: a recording-scoped cut on its tail, or a cut naming this window.
@@ -1045,13 +1082,14 @@ def build(uid, window, recordings, existing=None, *, allocated=None, manual_end_
         if isinstance(stamp, dict) and stamp.get('path') == FINALIZATION_JOB_PATH:
             row[FINISH_STAMP_FIELD] = {**stamp, 'recording_id': source_id}
     row['_v3_claims'] = claims
-    if retained or window.get('_held_provisional'):
+    if retained or window.get('_held_provisional') or window.get('_v3_reunite'):
+        held_owners = {cid, *absorbed_ids} if window.get('_v3_reunite') else {cid}
         for rid in row['v3_recording_ids']:
             if rid not in claims:
                 held = {
                     (c['start'], c['end'])
                     for c in recordings.get(rid, {}).get('claims') or []
-                    if c['conversation_id'] == cid
+                    if c['conversation_id'] in held_owners
                 }
                 if held:
                     claims[rid] = [{'start': a, 'end': b} for a, b in sorted(held)]

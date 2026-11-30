@@ -168,7 +168,7 @@ def check(uid, rows, existing):
         # past the soft limits replans the stretch (or declines an optional reunion).
         lost = encoded is not None and not kept and not failed
         if is_reunited:
-            if lost or (encoded is not None and not fits(field, document)):
+            if failed or lost or (encoded is not None and not fits(field, document)):
                 hard.add(row['id'])
             continue
         if not locked and (lost or (encoded is not None and not fits(field, document))):
