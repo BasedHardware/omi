@@ -335,6 +335,22 @@ void main() {
     }
   }
 
+  // The footer's legal links scroll on their own, so they must not claim the route's primary scroll
+  // controller: Tab onto the pinned header, then Page Down scrolls the page body.
+  testWidgets('375x667 home button at the largest text size: Page Down from the header scrolls the page',
+      (tester) async {
+    await _pump(tester, size: const Size(375, 667), textScale: _largestText, homeButton: true);
+    final body = tester.state<ScrollableState>(_list).position;
+    expect(body.pixels, 0);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(body.pixels, greaterThan(0), reason: 'the page body scrolled');
+    debugDefaultTargetPlatformOverride = null;
+  });
+
   for (final size in _phones) {
     final name = '${size.width.toInt()}x${size.height.toInt()}';
 

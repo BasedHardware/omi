@@ -622,7 +622,7 @@ class _Footer extends StatelessWidget {
                   ),
                 ),
               ),
-              Flexible(child: SingleChildScrollView(child: legal)),
+              Flexible(child: SingleChildScrollView(primary: false, child: legal)),
             ],
           ),
         ),
