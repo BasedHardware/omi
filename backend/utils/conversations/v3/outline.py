@@ -155,7 +155,7 @@ HOLD_UNTIL = '_v3_hold_until'
 # Set by ``stretches`` on the sources of an older stretch it leaves out while that speech settles
 # (``_settle_older``): the commit keeps them pending until then (``preview_wakes``).
 SETTLE_UNTIL = '_v3_settle_until'
-# Set by the loader when SOURCE_LIMIT prevented loading an adjacent pending sibling of a held source.
+# Set by the loader on a held device-sync source whose pending sibling it could not load or read this pass.
 UNLOADED_PENDING_SIBLING = '_v3_unloaded_pending_sibling'
 # Set by the loader on a source whose next capture may still carry the stretch's speech (a rotation, or a seal
 # that cut live speech): the last stretch holding that source stays open, whichever source spoke last.
@@ -175,6 +175,12 @@ def _session(row):
 def _device(row):
     value = row.get('client_device_id')
     return value if isinstance(value, str) and value else None
+
+
+def device_sync_landing(row):
+    """Device sync delivered this recording (sync intake stamps its content revision), not a live capture it
+    extended (``sync_live_target``)."""
+    return bool(row.get('sync_content_revision') or row.get('sync_recorded_end_at')) and not row.get('sync_live_target')
 
 
 def _bounds(row):
@@ -280,8 +286,9 @@ def stretches(
     stored an owner-level cut does not wait: the cut applies at the End time at once, and speech from
     before it that lands later joins the ended conversation (``planner.Ownership``).
 
-    ``settle_older`` (live builder passes, with ``settle_on_landing``): an older stretch of old speech that has just
-    landed, and that nothing has placed yet, is left out while it settles (``_settle_older``).
+    ``settle_older`` (live builder passes, with ``settle_on_landing``): an older stretch of one device's synced old
+    speech that has just landed behind that device's newer speech, and that nothing has placed yet, is left out
+    while it settles (``_settle_older``).
     """
     lines = []
     seen = []
@@ -685,25 +692,31 @@ def _settle_older(groups, members, now, silence_gap, lock_delay):
     """The stretches to plan now: an older one of old speech that landed recently waits while it settles.
 
     Only the newest stretch may stay open, so every older one finishes at once, however recently its speech landed.
-    Device sync delivers old audio file by file, often after newer speech: each file's stretch then finished on
-    arrival, and the next file of the same talk, landing a minute later, became a card of its own. A stretch that
-    is old by its speech clock but not yet by its landing clock, and whose next silence gap of audio has not landed,
-    is left out until its own lock delay has passed after its last landing, as the newest stretch waits, with its
+    Device sync delivers a device's old audio file by file, often after newer speech from that device: each file's
+    stretch then finished on arrival, and the next file of the same talk, landing a minute later, became a card of
+    its own. A stretch of device-sync files from one device, followed by newer speech from that same device, that is
+    old by its speech clock but not yet by its landing clock, and whose next silence gap of audio has not landed, is
+    left out until its own lock delay has passed after its last landing, as the newest stretch waits, with its
     sources pending until then (SETTLE_UNTIL); a file landing meanwhile joins it. The stored hold remembers this
     decision when the newer speech leaves the loaded page. A stretch with a pending sibling the loader could not
     load (UNLOADED_PENDING_SIBLING) also waits, bounded by ``policy.TRANSCRIPT_WAIT``, so a saturated page boundary
-    cannot split it. A placed, shared, manually ended or capped stretch is planned as before.
+    cannot split it. Any other stretch (a live or batch capture, another device's newer speech, a placed, shared,
+    manually ended or capped one) is planned as before.
     """
     by_id = {row['id']: row for row in members}
     stretch_of = {}
     for index, group in enumerate(groups):
         for rid in group_rids(group):
             stretch_of.setdefault(rid, set()).add(index)
+    newer_devices = [set() for _ in groups]  # the devices of every newer stretch
+    for index in range(len(groups) - 1, 0, -1):
+        newer_devices[index - 1] = newer_devices[index] | {_device(by_id[rid]) for rid in group_rids(groups[index])}
     kept = []
     for index, group in enumerate(groups):
         rids = group_rids(group)
         held = [by_id[rid][policy.SETTLE_UNTIL_FIELD] for rid in rids if by_id[rid].get(policy.SETTLE_UNTIL_FIELD)]
         deadline = max([group['settle_from'] + lock_delay, *held])
+        devices = {_device(by_id[rid]) for rid in rids}
         deferrable = (
             now - group['end'] >= lock_delay
             and not group['manual_end']
@@ -711,6 +724,12 @@ def _settle_older(groups, members, now, silence_gap, lock_delay):
             and not group.get('window_cap_end')
             and not group.get('after_window_cap')
             and all(not by_id[rid].get('claims') and stretch_of[rid] == {index} for rid in rids)
+            # Only one device's synced backlog waits, and only behind that device's newer speech (or a wait it
+            # already stores): the rest of the talk may still be queued on the device.
+            and all(device_sync_landing(by_id[rid]) for rid in rids)
+            and len(devices) == 1
+            and None not in devices
+            and bool(held or devices <= newer_devices[index])
         )
         if (
             deferrable
@@ -722,7 +741,6 @@ def _settle_older(groups, members, now, silence_gap, lock_delay):
             continue
         if (
             deferrable
-            and (index + 1 < len(groups) or held)
             and now < deadline
             # Recorded silence after it proves it ended; audio not yet landed may still carry its speech.
             and not _audio_covers(members, group['end'], group['end'] + silence_gap)

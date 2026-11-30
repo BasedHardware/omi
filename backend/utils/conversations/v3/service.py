@@ -735,8 +735,9 @@ async def _after_projection(
         if future:
             await run_blocking(db_executor, enqueue, uid, at=min(future), settlement=True)
         if any(due <= now for due in settling):
-            # Held past its deadline (an unloaded pending sibling): look again in a minute.
-            await run_blocking(db_executor, enqueue, uid, at=now + RACE_RETRY)
+            # Held past its deadline (an unloaded pending sibling): look again in a minute, under the settlement
+            # wake's own name, retried while the builder is busy.
+            await run_blocking(db_executor, enqueue, uid, at=now + RACE_RETRY, settlement=True)
     for row in rows:
         prior = existing.get(row['id']) or {}
         if (
@@ -2278,13 +2279,32 @@ async def measure_legacy_users():
     return {'active_legacy_users': count, 'measured_at': datetime.now(timezone.utc).isoformat()}
 
 
-def has_pending(uid: str, deferred: Collection[str] = ()) -> bool:
+def has_pending(uid: str, deferred: Collection[str] = (), now: datetime | None = None) -> bool:
     # One beyond the deferred sources is enough to find any newly owed work.
+    coll = store.user_conversations(store.get_firestore_client(), uid)
     pending = (
-        store.user_conversations(store.get_firestore_client(), uid)
-        .where(filter=FieldFilter('v3_pending', '==', True))
-        .select(['v3_pending'])  # Only ids are needed: up to 65 for an owner holding a full quarantine.
+        coll.where(filter=FieldFilter('v3_pending', '==', True))
+        .select(['v3_pending', 'v3_pending_since', policy.SETTLE_UNTIL_FIELD])  # up to 65 for a full quarantine
         .limit(len(deferred) + 1)
         .stream()
     )
-    return any(doc.id not in deferred for doc in pending)
+    others = [doc.to_dict() or {} for doc in pending if doc.id not in deferred]
+    now = now or datetime.now(timezone.utc)
+    if not others or not all(_settling(row, now) for row in others):
+        return bool(others)
+    # Only sources held until a future settlement deadline showed up. They are not owed yet (their settlement wake
+    # plans them), so look for owed work ahead of them in pending order before keeping the pass chain going.
+    owed_first = (
+        coll.where(filter=FieldFilter('v3_pending', '==', True))
+        .order_by('v3_pending_since')
+        .select(['v3_pending_since', policy.SETTLE_UNTIL_FIELD])
+        .limit(len(deferred) + 1)
+        .stream()
+    )
+    return any(doc.id not in deferred and not _settling(doc.to_dict() or {}, now) for doc in owed_first)
+
+
+def _settling(row, now):
+    """Held by an older stretch until a settlement deadline still ahead (``v3_settle_until``, its pending stamp)."""
+    until, since = outline.utc(row.get(policy.SETTLE_UNTIL_FIELD)), outline.utc(row.get('v3_pending_since'))
+    return until is not None and until > now and since is not None and since > now

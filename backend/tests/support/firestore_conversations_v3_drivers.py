@@ -35,6 +35,18 @@ def _pending_source(client, combo, trial):
     )
 
 
+def _settlement_held(client, combo, trial):
+    # A source held until a future settlement deadline: has_pending then looks for owed work in pending order.
+    client.queue_results(
+        [
+            client.snapshot(
+                f'users/{SHAPE_UID}/conversations/held',
+                {'v3_pending': True, 'v3_pending_since': FROZEN_LATER, 'v3_settle_until': FROZEN_LATER},
+            )
+        ]
+    )
+
+
 def _finish_source(client, combo, trial):
     client.queue_results(
         [
@@ -181,11 +193,14 @@ def entries():
                         'started_at': FROZEN_NOW,
                         'finished_at': FROZEN_NOW + timedelta(seconds=120),
                         'v3_settle_until': FROZEN_LATER,
+                        'sync_content_revision': 1,
+                        'client_device_id': 'ios_0123abcd',
                         'claims': [],
                     }
                 },
                 'unreadable': {},
                 'quarantined': frozenset(),
+                'now': FROZEN_NOW,
                 'silence_gap': timedelta(seconds=300),
                 'lock_delay': timedelta(seconds=300),
                 'margin': timedelta(minutes=20),
@@ -344,7 +359,9 @@ def entries():
         DriverEntry(
             'utils.conversations.v3.service.has_pending',
             base={'uid': SHAPE_UID},
-            domains={'deferred': [(), ('preview-source',)]},
+            # FROZEN_NOW is before the held source's deadline (its owed-work read runs); None is the clock, after it.
+            domains={'deferred': [(), ('preview-source',)], 'now': [None, FROZEN_NOW]},
+            setup=_settlement_held,
         ),
         DriverEntry('utils.conversations.v3.service.pending_processing', base={'uid': SHAPE_UID}),
         DriverEntry('utils.conversations.v3.service.sweep'),

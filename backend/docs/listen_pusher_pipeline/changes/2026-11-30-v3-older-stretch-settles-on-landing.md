@@ -4,26 +4,34 @@
 
 `utils/conversations/v3/outline.py` `stretches` takes `settle_older`, which only the live builder pass sets
 (`service.reconcile`, never derive or on-open). With `CONVERSATIONS_V3_SETTLE_ON_LANDING`, `_settle_older` leaves out
-an older stretch (newer speech follows it, or it already holds a stored deadline) when all of these hold:
+an older stretch when all of these hold:
 
+- every recording in it is a device-sync landing (`outline.device_sync_landing`: sync intake stamped its content
+  revision, and it is not a live capture sync extended, `sync_live_target`), all from one known device;
+- a newer stretch holds speech from that same device, or the stretch already stores a deadline;
 - its speech is older than the lock delay, but it landed less than the lock delay ago;
 - no transcribed audio covers the silence gap after its last line (`_audio_covers`: completed, projected or
   transcribed recordings only, on capture-time ends, never an arrival-stamped `finished_at`);
 - no conversation has placed any of its recordings (no claims), and none of them has lines in another stretch;
 - it is not bounded by a manual end or the window cap.
 
-Its recordings stay pending until the lock delay after its last landing. The commit stores that deadline on each
-recording as `v3_settle_until` and clears it once the stretch is planned, so the wait holds after the newer
-conversation locks and leaves the loaded page. `_after_projection` enqueues a `settlement_deadline` Cloud Task at the
-deadline (`triggers.enqueue(settlement=True)`, its own per-second task name); the task route answers 503 while the
-builder lease is busy, so the queue retries it.
+Live, batch and rotation captures, and synced speech behind only another device's speech, keep their schedule.
+The held recordings stay pending until the lock delay after the stretch's last landing. The commit stores that
+deadline on each recording as `v3_settle_until` and clears it once the stretch is planned, so the wait holds after
+the newer conversation locks and leaves the loaded page. `_after_projection` enqueues a `settlement_deadline` Cloud
+Task at the deadline (`triggers.enqueue(settlement=True)`, its own per-second task name), and one a minute past it
+while a sibling is missing; the task route answers 503 while the builder lease is busy, so the queue retries it.
+`service.has_pending` reads pending work in `v3_pending_since` order and does not count a recording held until a
+future settlement deadline, so held recordings on other pages do not keep the pass chain going.
 
-When the pending page is full, `database/conversations_v3.load` also reads the pending siblings of a held source by
-capture time (`_load_held_pending_siblings`, on the existing `conversations_v3_pending_capture_continuation` index),
-because the page is ordered by `v3_pending_since`, not capture time. A sibling it cannot load marks the stretch, which
-then waits up to `policy.TRANSCRIPT_WAIT` past its deadline, re-checked once a minute.
-`omi_conversations_v3_settle_older_total` counts passes that hold an older stretch, and `backend-sync`'s managed
-Prometheus keeps it. Contract:
+When the pending page is full and settling on landing is on, `database/conversations_v3.load` also reads the
+pending siblings of a held device-sync file (`_load_held_pending_siblings`): pending captures that start within
+20 minutes of its capture span, on the existing `conversations_v3_pending_capture_continuation` index, at most 32
+documents per load for every held cluster together. It loads only that device's captures its capture span reaches
+within the silence gap. A sibling it cannot load (the budget, the source limit, or a read that fails) marks the
+stretch, which then waits up to `policy.TRANSCRIPT_WAIT` past its deadline; a failed read there is logged and
+counted as a degraded fallback, and the pass goes on. `omi_conversations_v3_settle_older_total` counts passes that
+hold an older stretch, and `backend-sync`'s managed Prometheus keeps it. Contract:
 [Recording-derived conversations v3](../../listen_pusher_pipeline.mdx#recording-derived-conversations-v3).
 
 ## Why
@@ -45,17 +53,22 @@ case this change waits for.
 
 ## Latency and cost
 
-- **Old speech landing behind newer speech, with no transcribed audio after it:** its card appears up to the lock
-  delay (5 min) after its last file lands instead of at once, as the newest stretch already waits. A file landing in
-  that window joins it. Production, same 24 h: 25,407 of about 116,000 completed v3 cards were built from speech over
-  5 minutes old and finished within 4 minutes; in a 1,500-card sample, 70% had transcribed audio covering the next
-  5 minutes and are unchanged, so at most about 7,600 cards a day (about 6.5%, half of them hidden from Home) wait.
-- **A pending sibling the loader could not load:** only when the pending page is full; the stretch waits up to
-  15 minutes past its deadline.
-- **Everything else:** unchanged. Live speech, the newest stretch, older stretches followed by transcribed audio,
-  placed stretches, backfill, re-derive and on-open passes keep their plan.
-- **Reads and writes:** the sibling query runs only on a full pending page, one query per held cluster, bounded by
-  the page size plus 33 documents. Each wait writes the deadline once (again when a new landing moves it) and gets no
-  outline call until the stretch is planned.
+- **A device's synced old speech landing behind that device's newer speech, with no transcribed audio after it:**
+  its card appears up to the lock delay (5 min) after its last file lands instead of at once, as the newest stretch
+  already waits. A file landing in that window joins it. Production, same 24 h: 25,408 of about 116,000 completed v3
+  cards were built from speech over 5 minutes old and finished within 4 minutes. In a 1,500-card sample, 442 had no
+  transcribed audio covering the next 5 minutes; 213 of those were device-sync files from one device, and 186 had
+  newer speech from that device before the card was built. So about 3,150 cards a day (about 2.7%, two thirds of
+  them hidden from Home) wait.
+- **A pending sibling the loader could not load or read:** only when the pending page is full; the stretch waits up
+  to 15 minutes past its deadline, re-checked once a minute.
+- **Everything else:** unchanged. Live, batch and rotation captures, synced speech behind only another device's
+  speech, the newest stretch, older stretches followed by transcribed audio, placed stretches, backfill, re-derive
+  and on-open passes keep their plan.
+- **Reads and writes:** the sibling read runs only on a full pending page with settling on landing on, for held
+  device-sync files, at most 32 documents per load. `has_pending` reads a second page (in pending order) only when
+  every other pending source it found is held until a future deadline. Each wait writes the deadline once (again when
+  a new landing moves it) and gets no outline call until the stretch is planned.
 - **Rollback:** `CONVERSATIONS_V3_SETTLE_ON_LANDING=off` on the builder runners turns this off together with landing
-  settlement for the newest stretch: at the default timing every stretch then counts from its last speech.
+  settlement for the newest stretch: at the default timing every stretch then counts from its last speech, and the
+  sibling read does not run.

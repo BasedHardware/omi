@@ -1,10 +1,10 @@
-"""An older stretch nothing has placed yet waits while its speech settles (``outline._settle_older``).
+"""An older stretch of synced files nothing has placed yet waits while its speech settles (``outline._settle_older``).
 
-Only the newest stretch may stay open, so every older one finishes at once. Device sync delivers an older talk
-file by file, often while newer speech already exists: each file's stretch then finished on arrival and the next
-file, landing a minute later, became a second card. Such a stretch now waits its own lock delay after landing, as
-the newest stretch does. The multi-pass replays run the real ``service.reconcile`` and projection commit on the
-strict Firestore rows. Synthetic rows only.
+Only the newest stretch may stay open, so every older one finishes at once. Device sync delivers a device's older
+talk file by file, often while newer speech from that device already exists: each file's stretch then finished on
+arrival and the next file, landing a minute later, became a second card. Such a stretch now waits its own lock
+delay after landing, as the newest stretch does; every other capture keeps main's schedule. The multi-pass replays
+run the real ``service.reconcile`` and projection commit on the strict Firestore rows. Synthetic rows only.
 """
 
 from datetime import timedelta
@@ -15,8 +15,8 @@ import pytest
 import yaml
 
 from database import conversations_v3 as store
-from database.transcript_pointer import TranscriptSegmentsDecodeError
-from utils.conversations.v3 import outline, policy, preview_wakes, service
+from database.transcript_pointer import TranscriptPointerFetchError, TranscriptSegmentsDecodeError
+from utils.conversations.v3 import outline, policy, preview_wakes, service, triggers
 from tests.unit.test_conversations_v3_claim_growth import strict, owners_import, path, UID  # noqa: F401
 from tests.unit.test_conversations_v3_live_passes import (
     T0,
@@ -28,10 +28,11 @@ from tests.unit.test_conversations_v3_live_passes import (
 
 LOCK = timedelta(seconds=300)
 ARRIVAL = T0 + timedelta(hours=2)  # the phone uploads the older talk two hours after it was said
+DEVICE, OTHER_DEVICE = 'ios_0123abcd', 'android_89abcdef'
 
 
 def talk(rid, start, seconds, landed, **updates):
-    """A recording of ``seconds`` of speech from ``start``, its speech landed at ``landed``."""
+    """A capture of ``seconds`` of speech from ``start`` on the owner's device, its speech landed at ``landed``."""
     return {
         'id': rid,
         'recording': True,
@@ -48,8 +49,14 @@ def talk(rid, start, seconds, landed, **updates):
         'v3_pending': True,
         'v3_pending_since': landed,
         'v3_speech_landed_at': landed,
+        'client_device_id': DEVICE,
         **updates,
     }
+
+
+def synced(rid, start, seconds, landed, **updates):
+    """A file of the device's backlog delivered by device sync (sync intake stamps its content revision)."""
+    return talk(rid, start, seconds, landed, **{'sync_content_revision': 1, **updates})
 
 
 def stretches(members, now, **kwargs):
@@ -59,7 +66,7 @@ def stretches(members, now, **kwargs):
 
 
 def test_an_older_unplaced_stretch_waits_its_lock_delay_after_landing():
-    first = talk('f1', T0, 120, ARRIVAL)
+    first = synced('f1', T0, 120, ARRIVAL)
     newer = talk('live', ARRIVAL - timedelta(minutes=10), 590, ARRIVAL, status='in_progress')
     (group,) = stretches([first, newer], ARRIVAL + timedelta(seconds=5), settle_older=True)
     assert outline.group_rids(group) == {'live'}
@@ -78,8 +85,8 @@ def test_an_older_unplaced_stretch_waits_its_lock_delay_after_landing():
 
 
 def test_a_file_landing_inside_the_wait_joins_the_stretch_and_moves_its_deadline():
-    first = talk('f1', T0, 120, ARRIVAL)
-    second = talk('f2', T0 + timedelta(seconds=121), 120, ARRIVAL + timedelta(seconds=60))
+    first = synced('f1', T0, 120, ARRIVAL)
+    second = synced('f2', T0 + timedelta(seconds=121), 120, ARRIVAL + timedelta(seconds=60))
     newer = talk('live', ARRIVAL - timedelta(minutes=10), 650, ARRIVAL + timedelta(seconds=60), status='in_progress')
     now = ARRIVAL + timedelta(seconds=65)
     (group,) = stretches([first, second, newer], now, settle_older=True)
@@ -93,16 +100,27 @@ def test_a_file_landing_inside_the_wait_joins_the_stretch_and_moves_its_deadline
 
 @pytest.mark.parametrize(
     'case',
-    ['placed', 'shared', 'manual_end', 'settled', 'recent_speech', 'recorded_silence'],
+    [
+        'placed',
+        'shared',
+        'manual_end',
+        'settled',
+        'recent_speech',
+        'recorded_silence',
+        'live_capture',
+        'live_target',
+        'other_device',
+        'no_device',
+    ],
 )
 def test_main_plans_the_older_stretch_whenever_it_is_not_an_unplaced_settling_one(case):
-    first = talk('f1', T0, 120, ARRIVAL)
+    first = synced('f1', T0, 120, ARRIVAL)
     newer = talk('live', ARRIVAL - timedelta(minutes=10), 590, ARRIVAL, status='in_progress')
     now = ARRIVAL + timedelta(seconds=5)
     if case == 'recent_speech':
-        # Live speech a silence before newer speech, under a lock delay longer than that silence (custom timing):
+        # Synced speech a silence before newer speech, under a lock delay longer than that silence (custom timing):
         # its speech clock has not settled either, so it is not late speech and main finishes it.
-        first = talk('f1', ARRIVAL - timedelta(minutes=20), 120, ARRIVAL - timedelta(minutes=18))
+        first = synced('f1', ARRIVAL - timedelta(minutes=20), 120, ARRIVAL - timedelta(minutes=18))
         groups = stretches([first, newer], now, silence_gap=LOCK, lock_delay=timedelta(hours=1), settle_older=True)
         assert [outline.group_rids(group) for group in groups] == [{'f1'}, {'live'}]
         assert groups[0]['finished'] and outline.SETTLE_UNTIL not in first
@@ -117,6 +135,17 @@ def test_main_plans_the_older_stretch_whenever_it_is_not_an_unplaced_settling_on
     elif case == 'recorded_silence':
         # Its audio runs on past a whole silence gap with no speech: it ended, and nothing more of it can land.
         first['recorded_end'] = T0 + timedelta(minutes=15)
+    elif case == 'live_capture':
+        # A capture whose transcript lands late (a batch or rotation) is not device sync's backlog.
+        first.pop('sync_content_revision')
+    elif case == 'live_target':
+        # Sync extended a live capture: still that live capture.
+        first['sync_live_target'] = True
+    elif case == 'other_device':
+        # Only another device spoke since: nothing relates the older talk to the newer speech.
+        newer['client_device_id'] = OTHER_DEVICE
+    elif case == 'no_device':
+        first['client_device_id'] = None
     else:
         first['v3_speech_landed_at'] = ARRIVAL - LOCK
     groups = stretches([first, newer], now, settle_older=True)
@@ -131,12 +160,12 @@ def test_stretches_a_manual_end_or_the_window_cap_bounds_are_planned_as_on_main(
     kwargs = {}
     if bound == 'manual_end':
         # A Finish cut the older talk; the speech after the cut starts its own stretch.
-        first = talk('f1', T0, 120, ARRIVAL, v3_manual_end=True)
-        second = talk('f2', T0 + timedelta(seconds=121), 120, ARRIVAL)
+        first = synced('f1', T0, 120, ARRIVAL, v3_manual_end=True)
+        second = synced('f2', T0 + timedelta(seconds=121), 120, ARRIVAL)
     else:
         # The window cap cuts the older talk at its first line 30 minutes in.
-        first = talk('f1', T0, 1780, ARRIVAL)
-        second = talk('f2', T0 + timedelta(seconds=1800), 600, ARRIVAL)
+        first = synced('f1', T0, 1780, ARRIVAL)
+        second = synced('f2', T0 + timedelta(seconds=1800), 600, ARRIVAL)
         kwargs['max_window'] = timedelta(minutes=30)
     groups = stretches([first, second, newer], ARRIVAL + timedelta(seconds=5), settle_older=True, **kwargs)
     assert [outline.group_rids(group) for group in groups] == [{'f1'}, {'f2'}, {'live'}]
@@ -145,7 +174,7 @@ def test_stretches_a_manual_end_or_the_window_cap_bounds_are_planned_as_on_main(
 
 
 def test_the_newest_stretch_is_never_left_out():
-    first = talk('f1', T0, 120, ARRIVAL)
+    first = synced('f1', T0, 120, ARRIVAL)
     (group,) = stretches([first], ARRIVAL + timedelta(seconds=5), settle_older=True)
     assert outline.group_rids(group) == {'f1'} and not group['finished']
     assert outline.SETTLE_UNTIL not in first
@@ -167,7 +196,7 @@ def test_the_newest_stretch_is_never_left_out():
     ],
 )
 def test_only_resolved_transcription_can_prove_recorded_silence(overrides, covered):
-    first = talk('f1', T0, 120, ARRIVAL)
+    first = synced('f1', T0, 120, ARRIVAL)
     newer = talk('live', ARRIVAL - timedelta(minutes=10), 590, ARRIVAL, status='in_progress')
     silence = talk(
         'silence',
@@ -190,7 +219,7 @@ def test_only_resolved_transcription_can_prove_recorded_silence(overrides, cover
 def test_skewed_finished_at_without_capture_bounds_does_not_veto_settlement():
     # A completed sync source whose finished_at was stamped at its two-hour-late arrival (without
     # recorded_end / sync_recorded_end_at / server_batch_audio_end) must still wait to settle.
-    first = talk('f1', T0, 120, ARRIVAL, finished_at=ARRIVAL)
+    first = synced('f1', T0, 120, ARRIVAL, finished_at=ARRIVAL)
     newer = talk('live', ARRIVAL - timedelta(minutes=10), 590, ARRIVAL, status='in_progress')
     (group,) = stretches([first, newer], ARRIVAL + timedelta(seconds=5), settle_older=True)
     assert outline.group_rids(group) == {'live'}
@@ -209,7 +238,7 @@ async def test_the_owner_is_woken_when_the_wait_ends(monkeypatch, derive):
     monkeypatch.setattr(service, 'run_blocking', blocking)
     monkeypatch.setattr(service, 'live_title_enabled', lambda: False)
     now = ARRIVAL + LOCK - timedelta(seconds=5)
-    recordings = {'f1': talk('f1', T0, 120, ARRIVAL, **{outline.SETTLE_UNTIL: ARRIVAL + LOCK})}
+    recordings = {'f1': synced('f1', T0, 120, ARRIVAL, **{outline.SETTLE_UNTIL: ARRIVAL + LOCK})}
     await service._after_projection(
         UID,
         'builder',
@@ -240,7 +269,7 @@ async def test_past_settlement_deadline_schedules_retry_wake(monkeypatch):
     monkeypatch.setattr(service, 'run_blocking', blocking)
     monkeypatch.setattr(service, 'live_title_enabled', lambda: False)
     now = ARRIVAL + LOCK
-    recordings = {'f2': talk('f2', T0, 120, ARRIVAL, **{outline.SETTLE_UNTIL: ARRIVAL + LOCK})}
+    recordings = {'f2': synced('f2', T0, 120, ARRIVAL, **{outline.SETTLE_UNTIL: ARRIVAL + LOCK})}
     await service._after_projection(
         UID,
         'builder',
@@ -257,7 +286,7 @@ async def test_past_settlement_deadline_schedules_retry_wake(monkeypatch):
         lock_delay=LOCK,
         now=now,
     )
-    assert woken == [{'at': now + service.RACE_RETRY}]
+    assert woken == [{'at': now + service.RACE_RETRY, 'settlement': True}]
 
 
 def put(strict, row):
@@ -301,7 +330,7 @@ def load_pending_page(strict, uid, **kwargs):
 )
 async def test_permanently_unreadable_recording_clears_pending_and_hold(strict, monkeypatch, exc_cls):
     live_until(strict, ARRIVAL)
-    put(strict, talk('f1', T0, 120, ARRIVAL))
+    put(strict, synced('f1', T0, 120, ARRIVAL))
 
     async def run(now):
         return await reconcile_at(strict, monkeypatch, now, loader=lambda *a, **kw: load_pending_page(strict, *a, **kw))
@@ -338,10 +367,10 @@ async def test_permanently_unreadable_sibling_does_not_block_remaining_held_sour
 
     put(strict, talk('live', at(4415), 600, at(5015)))
     assert await run(5015) == 'committed'
-    put(strict, talk('f1', T0, 120, at(5270)))
+    put(strict, synced('f1', T0, 120, at(5270)))
     assert await run(5270) == 'committed'
     assert await run(5315) == 'committed'
-    put(strict, talk('f2', at(121), 120, at(5461)))
+    put(strict, synced('f2', at(121), 120, at(5461)))
     assert await run(5461) == 'committed'
     decode = store.conversations.decode_transcript_segments_verified
 
@@ -376,7 +405,7 @@ async def test_older_hold_survives_newer_card_leaving_the_page(strict, monkeypat
 
     put(strict, talk('live', at(4415), 600, at(5015)))
     await run(5015)
-    put(strict, talk('f1', T0, 120, at(5270)))
+    put(strict, synced('f1', T0, 120, at(5270)))
     await run(5270)
     assert strict.rows[path('f1')][policy.SETTLE_UNTIL_FIELD] == at(5570)
     await run(5315)
@@ -388,9 +417,9 @@ async def test_older_hold_survives_newer_card_leaving_the_page(strict, monkeypat
     await run(5370)
     assert not cards(strict, 'f1')
 
-    put(strict, talk('next', at(5320), 90, at(5420)))
+    put(strict, talk('next', at(5320), 90, at(5420), client_device_id=OTHER_DEVICE))
     await run(5420)
-    put(strict, talk('f2', at(121), 120, at(5461)))
+    put(strict, synced('f2', at(121), 120, at(5461)))
     await run(5461)
     await run(5570)
     await run(5760)
@@ -421,7 +450,7 @@ async def test_two_sync_files_of_one_older_talk_make_one_card(strict, monkeypatc
     for index, (rid, start) in enumerate(files):
         now = ARRIVAL + timedelta(seconds=60 * index)
         live_until(strict, now)
-        put(strict, talk(rid, start, 120, now))
+        put(strict, synced(rid, start, 120, now))
         assert await reconcile_at(strict, monkeypatch, now + timedelta(seconds=2)) == 'committed'
         # Nothing has placed the older talk yet; its files stay pending until the stretch settles.
         assert not cards(strict, 'f1') and not cards(strict, 'f2')
@@ -446,12 +475,12 @@ async def test_a_second_file_appended_to_the_same_recording_joins_its_card(stric
     # Main finished the first file's card on arrival, and the appended speech became a second card in that recording.
     monkeypatch.delenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', raising=False)
     live_until(strict, ARRIVAL)
-    put(strict, talk('f1', T0, 120, ARRIVAL))
+    put(strict, synced('f1', T0, 120, ARRIVAL))
     assert await reconcile_at(strict, monkeypatch, ARRIVAL + timedelta(seconds=2)) == 'committed'
     assert not cards(strict, 'f1')
     landed = ARRIVAL + timedelta(seconds=60)
     live_until(strict, landed)
-    put(strict, talk('f1', T0, 240, landed))
+    put(strict, synced('f1', T0, 240, landed))
     assert await reconcile_at(strict, monkeypatch, landed + timedelta(seconds=2)) == 'committed'
     assert not cards(strict, 'f1') and strict.rows[path('f1')]['v3_pending_since'] == landed + LOCK
     settled = landed + LOCK + timedelta(seconds=30)
@@ -469,7 +498,7 @@ async def test_with_settle_on_landing_off_each_file_is_planned_on_arrival(strict
     for index, (rid, start) in enumerate([('f1', T0), ('f2', T0 + timedelta(seconds=121))]):
         now = ARRIVAL + timedelta(seconds=60 * index)
         live_until(strict, now)
-        put(strict, talk(rid, start, 120, now))
+        put(strict, synced(rid, start, 120, now))
         assert await reconcile_at(strict, monkeypatch, now + timedelta(seconds=2)) == 'committed'
     assert [row['v3_recording_ids'] for row in derived(strict) if 'live' not in row['v3_recording_ids']] == [
         ['f1'],
@@ -481,14 +510,14 @@ async def test_with_settle_on_landing_off_each_file_is_planned_on_arrival(strict
 async def test_a_file_after_a_placed_card_is_planned_as_on_main(strict, monkeypatch):
     # The first file was already placed (here: it landed while it was the newest speech, then its card locked).
     monkeypatch.delenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', raising=False)
-    put(strict, talk('f1', T0, 120, ARRIVAL))
+    put(strict, synced('f1', T0, 120, ARRIVAL))
     assert await reconcile_at(strict, monkeypatch, ARRIVAL + timedelta(seconds=2)) == 'committed'
     assert await reconcile_at(strict, monkeypatch, ARRIVAL + LOCK + timedelta(seconds=30)) == 'committed'
     (first,) = cards(strict, 'f1')
     assert not planner_open(first)
     later = ARRIVAL + LOCK + timedelta(seconds=60)
     live_until(strict, later)
-    put(strict, talk('f2', T0 + timedelta(seconds=121), 120, later))
+    put(strict, synced('f2', T0 + timedelta(seconds=121), 120, later))
     assert await reconcile_at(strict, monkeypatch, later + timedelta(seconds=2)) == 'committed'
     # The placed stretch keeps main's plan: the next file becomes its own finished card at once.
     (second,) = cards(strict, 'f2')
@@ -509,12 +538,14 @@ def test_page_boundary_pulls_earlier_captured_held_sibling(monkeypatch, pending_
         # Earlier unrelated pending sources fill the page ahead of F2.
         start = at(10000 + index * 600)
         rid = f'fill-{index:02d}'
-        rows[prefix + rid] = talk(rid, start, 60, at(5000 + index), v3_pending_since=at(5000 + index))
+        rows[prefix + rid] = talk(
+            rid, start, 60, at(5000 + index), v3_pending_since=at(5000 + index), client_device_id=OTHER_DEVICE
+        )
     # F2 lands on the page at index pending_limit - 1; earlier-captured F1 sits past the page boundary.
-    rows[prefix + 'f2'] = talk(
+    rows[prefix + 'f2'] = synced(
         'f2', at(121), 120, at(5461), v3_pending_since=at(5761), **{policy.SETTLE_UNTIL_FIELD: at(5761)}
     )
-    rows[prefix + 'z-f1'] = talk(
+    rows[prefix + 'z-f1'] = synced(
         'z-f1', T0, 120, at(5270), v3_pending_since=at(5761), **{policy.SETTLE_UNTIL_FIELD: at(5761)}
     )
     monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *a: False)
@@ -538,9 +569,11 @@ def test_page_boundary_at_source_limit_marks_f2_deferred(monkeypatch):
     prefix = f'/users/{UID}/conversations/'
     rows = {
         prefix
-        + 'f2': talk('f2', at(121), 120, at(5461), v3_pending_since=at(5761), **{policy.SETTLE_UNTIL_FIELD: at(5761)}),
+        + 'f2': synced(
+            'f2', at(121), 120, at(5461), v3_pending_since=at(5761), **{policy.SETTLE_UNTIL_FIELD: at(5761)}
+        ),
         prefix
-        + 'z-f1': talk('z-f1', T0, 120, at(5270), v3_pending_since=at(5761), **{policy.SETTLE_UNTIL_FIELD: at(5761)}),
+        + 'z-f1': synced('z-f1', T0, 120, at(5270), v3_pending_since=at(5761), **{policy.SETTLE_UNTIL_FIELD: at(5761)}),
     }
     monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *a: False)
     monkeypatch.setattr(store, 'SOURCE_LIMIT', 1)
@@ -555,8 +588,8 @@ def test_page_boundary_at_source_limit_marks_f2_deferred(monkeypatch):
     assert recordings['f2'][outline.SETTLE_UNTIL] == at(5761)
 
 
-@pytest.mark.parametrize('pending_limit,earlier_count', [(1, 34), (32, 65)])
-def test_capture_order_query_truncation_marks_f2_unloaded_sibling(monkeypatch, pending_limit, earlier_count):
+@pytest.mark.parametrize('pending_limit', [1, 32])
+def test_a_sibling_lookup_the_read_budget_cannot_finish_marks_f2_unloaded(monkeypatch, pending_limit):
     from tests.unit.test_conversations_v3_review import MemoryQuery
 
     def at(seconds):
@@ -564,20 +597,23 @@ def test_capture_order_query_truncation_marks_f2_unloaded_sibling(monkeypatch, p
 
     prefix = f'/users/{UID}/conversations/'
     rows = {}
-    # Place `earlier_count` pending captures in [T0 - 6000s, T0 - 10s] so the ascending capture-order
-    # query exhausts its limit before reaching healthy F1 at T0.
-    for index in range(earlier_count):
+    # More pending captures than the lookup's read budget start inside F2's capture-time window, ahead of F1 at T0.
+    for index in range(store.SIBLING_READS + 8):
         rid = f'early-{index:03d}'
-        start = at(-6000 + index * 60)
-        rows[prefix + rid] = talk(rid, start, 30, at(5800 + index), v3_pending_since=at(5800 + index))
+        start = at(-1100 + index * 20)
+        rows[prefix + rid] = talk(
+            rid, start, 5, at(5800 + index), v3_pending_since=at(5800 + index), client_device_id=OTHER_DEVICE
+        )
     for index in range(pending_limit - 1):
         rid = f'fill-{index:02d}'
         start = at(10000 + index * 600)
-        rows[prefix + rid] = talk(rid, start, 60, at(5000 + index), v3_pending_since=at(5000 + index))
-    rows[prefix + 'f2'] = talk(
+        rows[prefix + rid] = talk(
+            rid, start, 60, at(5000 + index), v3_pending_since=at(5000 + index), client_device_id=OTHER_DEVICE
+        )
+    rows[prefix + 'f2'] = synced(
         'f2', at(121), 120, at(5461), v3_pending_since=at(5761), **{policy.SETTLE_UNTIL_FIELD: at(5761)}
     )
-    rows[prefix + 'z-f1'] = talk(
+    rows[prefix + 'z-f1'] = synced(
         'z-f1', T0, 120, at(5270), v3_pending_since=at(5900), **{policy.SETTLE_UNTIL_FIELD: at(5761)}
     )
     monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *a: False)
@@ -593,3 +629,267 @@ def test_capture_order_query_truncation_marks_f2_unloaded_sibling(monkeypatch, p
     ]
     assert f2_groups == []
     assert recordings['f2'][outline.SETTLE_UNTIL] == at(5761)
+
+
+# Round 1 review replays (synthetic rows): each failed while the wait applied to every late capture.
+
+
+def at(seconds):
+    return T0 + timedelta(seconds=seconds)
+
+
+def recording(rid, start, landed, *, length=60, **overrides):
+    """``length`` seconds of speech from ``start``, landed at ``landed`` (seconds after T0)."""
+    return {
+        'id': rid,
+        'recording': True,
+        'source': 'omi',
+        'status': 'completed',
+        'started_at': at(start),
+        'finished_at': at(start + length),
+        'data_protection_level': 'standard',
+        'claims': [],
+        'transcript_segments': [
+            {'id': rid, 'text': 'synthetic speech ' * 35, 'start': 0, 'end': length, 'is_user': True}
+        ],
+        'v3_pending': True,
+        'v3_pending_since': at(landed),
+        'v3_speech_landed_at': at(landed),
+        **overrides,
+    }
+
+
+def configure_loader(monkeypatch):
+    monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *args: False)
+    monkeypatch.setattr(
+        store, 'decode_row', lambda uid, snap, **kw: dict(snap.to_dict(), _v3_revision=1) if snap.exists else None
+    )
+
+
+def as_documents(rows):
+    return {f'/users/{UID}/conversations/{row["id"]}': row for row in rows}
+
+
+def capture_index_reads(monkeypatch):
+    """The documents pending capture-order queries (``v3_pending`` and ``started_at`` filters) stream."""
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    reads = []
+    original = MemoryQuery.stream
+
+    def count(self):
+        for snap in original(self):
+            if any(f[0] == 'v3_pending' for f in self.filters) and any(f[0] == 'started_at' for f in self.filters):
+                reads.append(snap.id)
+            yield snap
+
+    monkeypatch.setattr(MemoryQuery, 'stream', count)
+    return reads
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('rotation', [False, True])
+async def test_an_ordinary_capture_landing_behind_another_devices_speech_is_published_at_once(
+    strict, monkeypatch, rotation
+):
+    # A live batch capture (or a rotation's) whose transcript lands late behind an unrelated device's speech: main
+    # publishes its card on the first pass. The wait held it for another 280 seconds.
+    extra = {policy.ROTATION_CAP_FIELD: 300} if rotation else {}
+    old = recording(
+        'ordinary',
+        0,
+        980,
+        length=300,
+        client_device_id='a',
+        record_lane_owner=store.LIVE_BATCH_OWNER,
+        record_projection_revision=1,
+        record_sealed_at=at(300).timestamp(),
+        server_batch_audio_end=at(300).timestamp(),
+        **extra,
+    )
+    new = recording('other-device', 900, 1000, status='in_progress', length=95, client_device_id='b')
+    put(strict, old)
+    put(strict, new)
+    assert await reconcile_at(strict, monkeypatch, at(1000)) == 'committed'
+    assert len(cards(strict, 'ordinary')) == 1
+    assert strict.rows[path('ordinary')].get(policy.SETTLE_UNTIL_FIELD) is None
+
+
+@pytest.mark.asyncio
+async def test_a_synced_file_behind_only_another_devices_speech_is_published_at_once(strict, monkeypatch):
+    monkeypatch.delenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', raising=False)
+    live_until(strict, ARRIVAL)
+    strict.rows[path('live')]['client_device_id'] = OTHER_DEVICE
+    put(strict, synced('f1', T0, 120, ARRIVAL))
+    assert await reconcile_at(strict, monkeypatch, ARRIVAL + timedelta(seconds=2)) == 'committed'
+    assert len(cards(strict, 'f1')) == 1
+    assert strict.rows[path('f1')].get(policy.SETTLE_UNTIL_FIELD) is None
+
+
+@pytest.mark.parametrize('settle', ['off', 'on'])
+def test_the_sibling_lookup_reads_nothing_with_settlement_off_or_for_ordinary_recordings(monkeypatch, settle):
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    # A full page of 32 ordinary seeds, each with 65 pending captures before it. Main reads one capture-order
+    # document (the page-continuation probe); the lookup read 2,081, with the switch off too.
+    if settle == 'off':
+        monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', 'off')
+    else:
+        monkeypatch.delenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', raising=False)
+    configure_loader(monkeypatch)
+    reads = capture_index_reads(monkeypatch)
+    rows = []
+    for group in range(32):
+        start = group * 20000
+        rows.append(recording(f'seed-{group}', start, start + 3600, v3_pending_since=at(group)))
+        rows.extend(recording(f'off-page-{group}-{i}', start - 7000 + 10 * i, start + 3800) for i in range(65))
+    result, _, _ = store.load(UID, pending_limit=32, firestore_client=MemoryQuery(as_documents(rows)))
+    assert len(result) == 32 and len(reads) == 1
+
+
+def test_every_held_sync_cluster_shares_one_small_read_budget(monkeypatch):
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    monkeypatch.delenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', raising=False)
+    configure_loader(monkeypatch)
+    reads = capture_index_reads(monkeypatch)
+    rows = []
+    for group in range(32):
+        start = group * 20000
+        rows.append(
+            recording(
+                f'seed-{group}',
+                start,
+                start + 3600,
+                v3_pending_since=at(group),
+                client_device_id='a',
+                sync_content_revision=1,
+                v3_settle_until=at(start + 3900),
+            )
+        )
+        # The device's pending captures inside the seed's capture-time window, none of them next to it.
+        rows.extend(
+            recording(f'near-{group}-{i}', start - 1100 + 10 * i, start + 3800, length=5, client_device_id='a')
+            for i in range(65)
+        )
+    result, _, _ = store.load(UID, pending_limit=32, firestore_client=MemoryQuery(as_documents(rows)))
+    assert len(result) == 32
+    assert len(reads) <= store.SIBLING_READS + 1
+    # A cluster the budget did not finish waits for its sibling (bounded) instead of settling without it.
+    assert all(result[f'seed-{group}'].get(outline.UNLOADED_PENDING_SIBLING) for group in range(32))
+
+
+def test_an_ordinary_held_row_reads_no_unrelated_recording(monkeypatch):
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    # finished_at stamped at a late arrival stretched the seed an hour on, onto another device's recording, whose
+    # lake fault then failed a pass main completes.
+    configure_loader(monkeypatch)
+    old = recording(
+        'old-held', 0, 7200, v3_pending_since=at(7500), finished_at=at(7200), client_device_id='a',
+        v3_settle_until=at(7500),
+    )  # fmt: skip
+    other = recording('other-device', 3600, 7300, v3_pending_since=at(7501), client_device_id='b')
+    decode = store.decode_row
+
+    def unavailable(uid, snap, **kw):
+        if snap.id == other['id']:
+            raise TranscriptPointerFetchError('synthetic unavailable lake')
+        return decode(uid, snap, **kw)
+
+    monkeypatch.setattr(store, 'decode_row', unavailable)
+    result, _, _ = store.load(UID, pending_limit=1, firestore_client=MemoryQuery(as_documents([old, other])))
+    assert list(result) == ['old-held']
+
+
+def test_a_held_sync_file_loads_its_devices_siblings_by_capture_time_and_survives_a_lake_fault(monkeypatch):
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    monkeypatch.delenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', raising=False)
+    configure_loader(monkeypatch)
+    hold = at(7500)
+    synced_file = {'client_device_id': 'a', 'sync_content_revision': 1}
+    # finished_at is F1's arrival: its capture span is its start, not two hours of it.
+    f1 = recording(
+        'f1', 0, 7200, length=120, v3_pending_since=hold, finished_at=at(7200), v3_settle_until=hold, **synced_file
+    )
+    f2 = recording('f2', 121, 7400, length=120, v3_pending_since=at(7503), **synced_file)
+    other = recording('other', 125, 7300, v3_pending_since=at(7501), client_device_id='b', sync_content_revision=1)
+    later = recording('later', 3600, 7300, v3_pending_since=at(7502), **synced_file)
+    db = MemoryQuery(as_documents([f1, f2, other, later]))
+    result, _, _ = store.load(UID, pending_limit=1, firestore_client=db)
+    assert sorted(result) == ['f1', 'f2'] and not result['f1'].get(outline.UNLOADED_PENDING_SIBLING)
+    decode = store.decode_row
+
+    def unavailable(uid, snap, **kw):
+        if snap.id == 'f2':
+            raise TranscriptPointerFetchError('synthetic unavailable lake')
+        return decode(uid, snap, **kw)
+
+    monkeypatch.setattr(store, 'decode_row', unavailable)
+    result, _, _ = store.load(UID, pending_limit=1, firestore_client=db)
+    # The pass goes on with F1, which waits for the sibling it could not read instead of settling without it.
+    assert list(result) == ['f1'] and result['f1'][outline.UNLOADED_PENDING_SIBLING] is True
+
+
+def test_held_future_rows_on_other_pages_do_not_keep_the_pass_chain_going(monkeypatch):
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    # At a one-source page, two independently held rows: the pass loads and holds the first, and reported more work
+    # because of the second, off the page, so it reconciled three times and woke the owner every minute.
+    configure_loader(monkeypatch)
+    hold = at(7500)
+    synced_file = {'client_device_id': 'a', 'sync_content_revision': 1, 'v3_settle_until': hold}
+    first = recording('first', 0, 7200, v3_pending_since=hold, **synced_file)
+    second = recording('second', -36000, 7200, v3_pending_since=hold, **synced_file)
+    db = MemoryQuery(as_documents([first, second]))
+    monkeypatch.setattr(store, 'get_firestore_client', lambda: db)
+    result, _, _ = store.load(UID, pending_limit=1, firestore_client=db)
+    assert list(result) == ['first']
+    assert stretches(list(result.values()), at(7201), settle_older=True) == []
+    deferred = [rid for rid, row in result.items() if row.get(outline.SETTLE_UNTIL)]
+    assert deferred == ['first']
+    assert not service.has_pending(UID, deferred, now=at(7201))
+    # Owed work still continues the chain.
+    db.rows[f'/users/{UID}/conversations/due'] = recording('due', 9000, 7100)
+    assert service.has_pending(UID, deferred, now=at(7201))
+
+
+@pytest.mark.asyncio
+async def test_an_overdue_settlement_wake_is_not_swallowed_by_an_ordinary_wake(monkeypatch):
+    now = at(7201)
+    tasks = {}
+
+    def enqueue_named_task(queue, url, task_id, payload, *, schedule_at):
+        if task_id in tasks:
+            return False
+        tasks[task_id] = (payload, schedule_at)
+        return True
+
+    async def blocking(pool, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://test.invalid')
+    monkeypatch.setattr(triggers, 'enqueue_named_task', enqueue_named_task)
+    monkeypatch.setattr(service, 'run_blocking', blocking)
+    # An ordinary wake already holds this minute's name; the router acknowledges those while the builder is busy.
+    triggers.enqueue(UID, at=now + service.RACE_RETRY - timedelta(seconds=1))
+    await service._after_projection(
+        UID,
+        'builder',
+        'synthetic',
+        [],
+        {'old': {outline.SETTLE_UNTIL: now}},
+        [],
+        {},
+        derive=False,
+        on_open=False,
+        moved=set(),
+        custom_timing=False,
+        silence_gap=LOCK,
+        lock_delay=LOCK,
+        now=now,
+    )
+    assert len(tasks) == 2
+    (overdue,) = [payload for name, (payload, _) in tasks.items() if '-settle-' in name]
+    assert overdue['trigger'] == 'settlement_deadline'
