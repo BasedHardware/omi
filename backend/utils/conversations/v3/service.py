@@ -2127,6 +2127,7 @@ async def sweep():
             if await run_blocking(db_executor, _sweep_summary_task, parts[1], parts[3], row):
                 # The owner's stages are split: the owed summary has its own task (this re-creates a
                 # lost one; a waiting one refuses the duplicate), so no builder pass is spent on it.
+                users.add(parts[1])
                 continue
             if parts[1] not in users:
                 users.add(parts[1])

@@ -75,6 +75,17 @@ memory task that used all its deliveries on 503 answers (the owner extracting ot
 time) leaves its marker until the owner's next summary that defers memory; with the switch off for that owner
 that does not happen again, so re-admit the owner or run `memory.extract(uid, conversation_id)` by hand.
 
+Rolling the code back is not the same as deactivating the rule. A revision from before the split has no
+memory route: it answers 404 to memory tasks until the queue drops them, and nothing on that revision serves a
+marker. Before moving `backend-sync` to such a revision, deactivate the rule, wait for
+`conversations-v3-memory` to drain (depth zero, no task retrying), then roll back. Summary tasks need no wait:
+the older revision runs a whole builder pass for them. Conversations left with `v3_memory_pending` after an
+unplanned rollback get their memories when a revision with the route serves again and the owner's next
+summary defers memory, or by running `memory.extract(uid, conversation_id)` for them.
+
+Both stage counters are exported from `backend-sync` (its sidecar keeps an allow-list,
+`backend/deploy/cloud_run_gmp_sync.yaml`).
+
 Memory extraction for a conversation is tried at most five times (`MEMORY_MAX_ATTEMPTS`), then the marker is
 dropped and counted (`dropped_exhausted`): unlike before the split, a memory failure no longer fails the
 conversation's summary.

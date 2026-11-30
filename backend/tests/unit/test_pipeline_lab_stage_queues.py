@@ -5,6 +5,7 @@ import asyncio
 import copy
 from datetime import datetime, timedelta, timezone
 import json
+from types import SimpleNamespace
 import urllib.error
 import urllib.request
 
@@ -15,6 +16,7 @@ from testing.pipeline_lab import determinism
 from testing.pipeline_lab.llm_proxy.fake_upstream import FakeUpstream
 from testing.pipeline_lab.scenario import metrics as metric_registry
 from testing.pipeline_lab.scenario.checks import conversation_row, evaluate, notes_digest
+from testing.pipeline_lab.scenario.ops import memory_input_digests
 from testing.pipeline_lab.scenario.run import queue_models
 from testing.pipeline_lab.scenario.spec import ScenarioError, parse_scenario, plan_events
 from testing.pipeline_lab.scenario.standins import stand_in_notes
@@ -462,6 +464,7 @@ def test_the_stages_metric_reports_what_each_scenario_ended_with(tmp_path):
             'notes_digest': 'aaa',
             'memory_runs': 1,
             'memory_final': True,
+            'memory_input': {'segments': 's1', 'fields': 'f1', 'participants': 'p1'},
         },
         {'recordings': ['B'], 'titled': True, 'has_notes': False, 'summary_owed': True, 'notes_digest': 'bbb'},
         {'recordings': ['C'], 'deleted': True, 'memory_runs': 4},
@@ -477,6 +480,8 @@ def test_the_stages_metric_reports_what_each_scenario_ended_with(tmp_path):
     assert 'stages' in metric_registry.registered()
     out = compare_metrics.stage_metrics(tmp_path)
     notes = out.pop('s.notes')
+    given = {part: out.pop(f's.memory_input_{part}') for part in ('segments', 'fields', 'participants')}
+    assert all(len(digest) == 16 for digest in given.values())
     assert out == {
         's.conversations': 2,
         's.titled': 2,
@@ -488,5 +493,36 @@ def test_the_stages_metric_reports_what_each_scenario_ended_with(tmp_path):
         's.refused': 2,
     }
     rows[1]['notes_digest'] = 'changed'
+    rows[0]['memory_input']['segments'] = 'another transcript'
     (tmp_path / 's' / 'result.json').write_text(json.dumps({'conversations': rows, 'queues': queues}))
-    assert compare_metrics.stage_metrics(tmp_path)['s.notes'] != notes and len(notes) == 16
+    again = compare_metrics.stage_metrics(tmp_path)
+    assert again['s.notes'] != notes and len(notes) == 16
+    assert again['s.memory_input_segments'] != given['segments']
+    assert again['s.memory_input_fields'] == given['fields']
+
+
+def test_memory_input_digests_ignore_ids_stamps_and_the_pass_state_only():
+    def conversation(**changes):
+        data = {
+            'id': 'random-1',
+            'source': 'omi',
+            'tile_state': 'writing',
+            'v3_process_pending': True,
+            'structured': {'title': 'T', 'participants': [{'name': 'A'}]},
+            'transcript_segments': [{'id': 'seg-1', 'text': 'hello there', 'is_user': True, 'person_id': None}],
+            **changes,
+        }
+        return SimpleNamespace(model_dump=lambda mode: copy.deepcopy(data))
+
+    base = memory_input_digests(conversation())
+    # The same conversation read after the settle, under another id: the same input.
+    settled = conversation(id='random-2', tile_state='done', v3_process_pending=False, updated_at='later')
+    assert memory_input_digests(settled) == base
+    assert memory_input_digests(conversation(source='phone'))['fields'] != base['fields']
+    retitled = memory_input_digests(conversation(structured={'title': 'Other', 'participants': [{'name': 'A'}]}))
+    assert retitled['fields'] != base['fields'] and retitled['participants'] == base['participants']
+    other_people = memory_input_digests(conversation(structured={'title': 'T', 'participants': []}))
+    assert other_people['participants'] != base['participants'] and other_people['fields'] == base['fields']
+    reattributed = [{'id': 'seg-9', 'text': 'hello there', 'is_user': False, 'person_id': 'p'}]
+    changed = memory_input_digests(conversation(transcript_segments=reattributed))
+    assert changed['segments'] != base['segments'] and changed['fields'] == base['fields']

@@ -10,7 +10,12 @@ titles and summaries, and one memory extraction per summarised conversation. Rea
   ``notes_digest``), so two arms show ``same`` only when every title and overview is identical. A digest,
   never text;
 - ``memory_runs``: runs of the product's memory extraction that ran to their end, and ``memory_final``: how
-  many conversations' last run read the words they hold now;
+  many conversations' last run read the words they hold now; ``memory_input_segments``,
+  ``memory_input_fields`` and ``memory_input_participants``: one digest each over what every conversation's
+  last extraction was given (``scenario/ops.memory_input_digests``: its transcript lines with their speaker
+  attribution, the conversation's other fields, and ``structured.participants``). The first two are the same
+  in both arms when memory was extracted from the same input; the third differs between an extraction inside
+  the summary pass and one that reads the stored row, and the extraction does not read it;
 - ``stage_tasks``: product tasks that ran on a queue other than the builder's, and ``refused``: task
   creations refused because a queue is modelled as missing.
 
@@ -43,6 +48,12 @@ def stage_metrics(run_dir: Path) -> dict[str, int | float | str]:
         out[f'{name}.notes'] = hashlib.sha256('\n'.join(digests).encode()).hexdigest()[:16]
         out[f'{name}.memory_runs'] = sum(int(row.get('memory_runs') or 0) for row in rows)
         out[f'{name}.memory_final'] = sum(1 for row in rows if row.get('memory_final'))
+        for part in ('segments', 'fields', 'participants'):
+            given = sorted(
+                f'{",".join(row.get("recordings") or [])}:{(row.get("memory_input") or {}).get(part) or ""}'
+                for row in rows
+            )
+            out[f'{name}.memory_input_{part}'] = hashlib.sha256('\n'.join(given).encode()).hexdigest()[:16]
         queues = result.get('queues') or {}
         out[f'{name}.stage_tasks'] = sum(int(c.get('ran') or 0) for q, c in queues.items() if q != BUILDER_QUEUE)
         out[f'{name}.refused'] = sum(int(c.get('refused') or 0) for c in queues.values())

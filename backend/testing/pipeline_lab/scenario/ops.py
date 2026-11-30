@@ -52,6 +52,8 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import ExitStack
+import hashlib
+import json
 import os
 from typing import Any, Callable, Optional
 from unittest.mock import patch
@@ -128,6 +130,44 @@ def segment_dicts(rec: Recording, origin: float) -> list[dict[str, Any]]:
     return out
 
 
+# Fields that differ between two runs of the same story without the conversation being different: ids minted at
+# random and wall-clock stamps.
+_VOLATILE_INPUT_KEYS = frozenset({'id', 'updated_at', 'update_time'})
+# The summary pass's own state. Inside the pass the extraction runs before the settle writes these; as its own
+# task it reads the row after it. The extraction reads none of them.
+_PASS_STATE_KEYS = frozenset({'summary_covers_through', 'summary_retryable', 'tile_state', 'v3_process_pending'})
+
+
+def _stable(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {k: _stable(v) for k, v in sorted(value.items()) if k not in _VOLATILE_INPUT_KEYS}
+    if isinstance(value, (list, tuple)):
+        return [_stable(v) for v in value]
+    return value
+
+
+def _digest(value: Any) -> str:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()[:12]
+
+
+def memory_input_digests(conversation: Any) -> dict[str, str]:
+    """Digests of what one memory extraction was given, so the same story can be shown to extract from the same
+    input whichever task runs the extraction: ``segments`` (each transcript line's text, times and speaker
+    attribution), ``fields`` (every other field of the conversation) and ``participants``.
+
+    Left out of all three: random ids and wall-clock stamps. Left out of ``fields``: the summary pass's own
+    state (``_PASS_STATE_KEYS``) and ``structured.participants``, which gets its own digest because the stored
+    row's list differs from the one the pass holds in memory (measured 2026-11-30 on every committed scenario);
+    the extraction reads neither.
+    """
+    data = _stable(conversation.model_dump(mode='json'))
+    segments = data.pop('transcript_segments', None)
+    structured = data.get('structured')
+    participants = structured.pop('participants', None) if isinstance(structured, dict) else None
+    fields = {key: value for key, value in data.items() if key not in _PASS_STATE_KEYS}
+    return {'segments': _digest(segments), 'fields': _digest(fields), 'participants': _digest(participants)}
+
+
 class ScenarioOps(ProductV3Ops):
     def __init__(
         self, *, scenario: Scenario, firestore: Any, finalizer: Any, barrier: ExecutorBarrier, home: Any = None
@@ -173,7 +213,7 @@ class ScenarioOps(ProductV3Ops):
             words = sum(
                 text_word_count(str(getattr(s, 'text', '') or '')) for s in conversation.transcript_segments or []
             )
-            entry = {'words': words, 'done': False}
+            entry = {'words': words, 'done': False, 'input': memory_input_digests(conversation)}
             self.memory_log.setdefault(str(conversation.id), []).append(entry)
             if self.memory_faults_left > 0:
                 self.memory_faults_left -= 1
@@ -526,6 +566,8 @@ class ScenarioOps(ProductV3Ops):
             runs = [run for run in self.memory_log.get(str(row.get('id') or ''), []) if run['done']]
             summary['memory_runs'] = len(runs)
             summary['memory_final'] = bool(runs) and runs[-1]['words'] == words
+            # What the last run was given, as digests (never text): see memory_input_digests.
+            summary['memory_input'] = runs[-1]['input'] if runs else None
             if self.speaker_scoring is not None and self.speaker_scoring.label in summary['recordings']:
                 summary['speakers'] = self.speaker_scoring.card(row)
             rows.append(summary)

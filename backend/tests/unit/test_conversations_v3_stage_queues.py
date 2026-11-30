@@ -11,13 +11,16 @@ import os
 os.environ.setdefault("ENCRYPTION_SECRET", "omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv")
 os.environ.setdefault("OPENAI_API_KEY", "sk-test-not-real")
 
+import re  # noqa: E402
 from datetime import datetime, timedelta, timezone  # noqa: E402
+from pathlib import Path  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 from unittest.mock import AsyncMock, MagicMock  # noqa: E402
 
 import httpx  # noqa: E402
 import openai  # noqa: E402
 import pytest  # noqa: E402
+import yaml  # noqa: E402
 from fastapi import HTTPException, Request  # noqa: E402
 from google.api_core.exceptions import NotFound  # noqa: E402
 
@@ -38,6 +41,7 @@ from tests.unit.test_duplicate_capture_policy import (
 )  # noqa: E402,F401
 
 AT = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
+BACKEND = Path(__file__).resolve().parents[2]
 UID = 'synthetic'
 C = ('users', UID, 'conversations', 'c')
 
@@ -459,6 +463,78 @@ def test_on_a_missing_summary_queue_leaves_the_sweep_to_wake_the_builder(monkeyp
     before = fallbacks()
     assert service._sweep_summary_task(UID, 'auto', {'v3_process_pending': True}) is False
     assert fallbacks() == before + 1
+
+
+class SweepQuery:
+    """The sweep's three collection-group scans: only the owed-summary scan returns rows."""
+
+    def __init__(self, owed):
+        self.owed, self.field = owed, None
+
+    def collection_group(self, name):
+        return self
+
+    def where(self, *, filter):
+        self.field = filter.field_path
+        return self
+
+    def order_by(self, *args):
+        return self
+
+    limit = start_after = order_by
+
+    def stream(self):
+        return list(self.owed) if self.field == 'v3_process_pending' else []
+
+
+@pytest.mark.asyncio
+async def test_the_sweep_counts_an_owner_whose_summary_it_re_queued(monkeypatch, inline, tasks):
+    def doc(uid, cid, **row):
+        path = f'users/{uid}/conversations/{cid}'
+        return SimpleNamespace(
+            reference=SimpleNamespace(path=path), to_dict=lambda: {'v3_process_pending': True, **row}
+        )
+
+    owed = [doc('staged', 'a', v3_derived=True), doc('staged', 'b', v3_derived=True), doc('plain', 'c')]
+    monkeypatch.setattr(store, 'get_firestore_client', lambda: SweepQuery(owed))
+    monkeypatch.setattr(service, 'size_quarantine_filters', lambda: False)
+    off(monkeypatch)
+    reliability_experiments.configure_resolver(lambda key, uid: (key, uid) == (handoff.FLAG, 'staged'))
+    woken = []
+    monkeypatch.setattr(service, 'enqueue', woken.append)
+    try:
+        assert await service.sweep() == 2  # both owners had work started for them
+    finally:
+        reliability_experiments.configure_resolver(None)
+    assert woken == ['plain']  # the builder is woken only for the owner outside the rollout
+    assert [(queue, payload['cid']) for queue, _, _, payload, _ in tasks.seen] == [
+        ('conversations-v3-summary', 'a'),
+        ('conversations-v3-summary', 'b'),
+    ]
+
+
+@pytest.mark.parametrize(
+    'metric', ['omi_conversations_v3_stage_handoffs_total', 'omi_conversations_v3_memory_extractions_total']
+)
+@pytest.mark.parametrize('profile', ['cloud_run_gmp_sync.yaml', 'cloud_run_gmp_sidecar.yaml'])
+def test_the_stage_counters_survive_the_scrape_allow_lists(metric, profile):
+    """backend-sync runs the stage tasks and its sidecar keeps named metrics only: a counter missing from the
+    list reads as "no series", which looks like nothing handed off and nothing dropped."""
+
+    def keep_rules(node):
+        if isinstance(node, dict):
+            if node.get('action') == 'keep' and isinstance(node.get('regex'), str):
+                yield node['regex']
+            for value in node.values():
+                yield from keep_rules(value)
+        elif isinstance(node, list):
+            for value in node:
+                yield from keep_rules(value)
+
+    assert f"'{metric}'" in (BACKEND / 'utils/conversations/v3/metrics.py').read_text()
+    documents = list(yaml.safe_load_all((BACKEND / 'deploy' / profile).read_text()))
+    rules = [rule for document in documents for rule in keep_rules(document) if 'omi_' in rule]
+    assert any(re.fullmatch(rule, metric) for rule in rules)
 
 
 # ---- the summary pass leaves memory owed ----------------------------------------------------------
