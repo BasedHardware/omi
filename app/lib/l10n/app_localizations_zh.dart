@@ -15686,4 +15686,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => '检查我的 Omi';
+
+  @override
+  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
 }

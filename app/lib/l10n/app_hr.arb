@@ -12315,5 +12315,6 @@
     "deviceCatchUpAlsoChecking": "+ {duration} u provjeri",
     "onTheWayCheckingTitle": "U provjeri",
     "onTheWayCheckingFootnote": "Kopije razgovora koje već imaš. Ostaju na ovom telefonu dok poslužitelj ne potvrdi da ništa ne nedostaje, a zatim se same obrišu.",
-    "cancelCheckMyOmi": "Provjeri moj Omi"
+    "cancelCheckMyOmi": "Provjeri moj Omi",
+    "onboardingLiveSpeechReason": "See your words live as you speak. Optional."
 }

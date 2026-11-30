@@ -4794,5 +4794,6 @@
     "deviceCatchUpAlsoChecking": "+ {duration} قيد التحقق",
     "onTheWayCheckingTitle": "قيد التحقق",
     "onTheWayCheckingFootnote": "نسخ من محادثات لديك بالفعل. تبقى على هذا الهاتف حتى يؤكد الخادم أن لا شيء مفقود، ثم تُمسح تلقائيًا.",
-    "cancelCheckMyOmi": "تحقّق من Omi"
+    "cancelCheckMyOmi": "تحقّق من Omi",
+    "onboardingLiveSpeechReason": "See your words live as you speak. Optional."
 }

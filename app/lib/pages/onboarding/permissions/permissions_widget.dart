@@ -26,7 +26,7 @@ class PermissionsWidget extends StatelessWidget {
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: OmiSpacing.xl),
-          OnboardingPermissionsPanel(source: source),
+          OnboardingPermissionsPanel(source: source, firstRun: true),
         ],
         footer: [
           const SizedBox(height: OmiSpacing.xs),
@@ -36,7 +36,8 @@ class PermissionsWidget extends StatelessWidget {
             expand: true,
             onPressed: () async {
               OmiHaptics.selection();
-              await requestMissingOnboardingPermissions(resolveOnboardingPermissionsSource(context, source));
+              await requestMissingOnboardingPermissions(
+                  resolveOnboardingPermissionsSource(context, source, firstRun: true));
               goNext();
             },
           ),

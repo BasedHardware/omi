@@ -4829,5 +4829,6 @@
     "deviceCatchUpAlsoChecking": "+ {duration} em verificação",
     "onTheWayCheckingTitle": "Em verificação",
     "onTheWayCheckingFootnote": "Cópias de conversas que você já tem. Elas ficam neste telefone até o servidor confirmar que nada está faltando e, então, são limpas automaticamente.",
-    "cancelCheckMyOmi": "Verificar meu Omi"
+    "cancelCheckMyOmi": "Verificar meu Omi",
+    "onboardingLiveSpeechReason": "See your words live as you speak. Optional."
 }

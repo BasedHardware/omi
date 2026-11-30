@@ -15937,4 +15937,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Kontrolli minu Omit';
+
+  @override
+  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
 }

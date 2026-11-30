@@ -27,7 +27,6 @@ import 'package:omi/utils/conversations/conversation_title.dart';
 import 'package:omi/utils/folders/folder_icon_mapper.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/pages/conversations/widgets/live_running_length.dart';
-import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
@@ -145,7 +144,7 @@ class ConversationDetailHeader extends StatelessWidget {
 
   /// "Today 12:40 PM · 14m": when it started and how long it ran, the list row's length rule. A
   /// linked calendar event shows its logo and opens the event. A v3 conversation still in progress
-  /// shows "● Live · 11m" instead: the speech so far, the same length its Home row shows.
+  /// shows "● Live · 11m": the running length its Home row shows.
   Widget _whenChip(BuildContext context, ServerConversation conversation) {
     final live = !ended &&
         context.select<ConversationsV3Provider?, bool>((p) => p?.v3 ?? false) &&
@@ -164,11 +163,7 @@ class ConversationDetailHeader extends StatelessWidget {
         );
       }
 
-      // Experimental design: a running clock from the conversation's start, not the stored speech.
-      if (ExperimentalDesign.of(context) && conversation.startedAt != null) {
-        return LiveRunningLength(startedAt: conversation.startedAt, builder: tag);
-      }
-      return tag(context, conversationDurationLabel(conversation, context.l10n));
+      return LiveRunningLength.forConversation(context, conversation: conversation, builder: tag);
     }
     final dates = OmiDateFormat.of(context);
     final start = conversation.startedAt ?? conversation.createdAt;

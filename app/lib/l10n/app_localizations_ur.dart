@@ -15957,4 +15957,7 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'میرا Omi چیک کریں';
+
+  @override
+  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
 }

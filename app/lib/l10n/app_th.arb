@@ -4794,5 +4794,6 @@
     "deviceCatchUpAlsoChecking": "+ {duration} กำลังตรวจสอบ",
     "onTheWayCheckingTitle": "กำลังตรวจสอบ",
     "onTheWayCheckingFootnote": "สำเนาของการสนทนาที่คุณมีอยู่แล้ว ข้อมูลเหล่านี้จะอยู่ในโทรศัพท์เครื่องนี้จนกว่าเซิร์ฟเวอร์จะยืนยันว่าไม่มีอะไรขาดหาย จากนั้นจะล้างอัตโนมัติ",
-    "cancelCheckMyOmi": "ตรวจสอบ Omi ของฉัน"
+    "cancelCheckMyOmi": "ตรวจสอบ Omi ของฉัน",
+    "onboardingLiveSpeechReason": "See your words live as you speak. Optional."
 }

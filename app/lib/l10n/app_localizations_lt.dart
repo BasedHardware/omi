@@ -15970,4 +15970,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Patikrinti mano Omi';
+
+  @override
+  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
 }

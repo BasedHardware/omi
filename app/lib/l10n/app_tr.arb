@@ -4829,5 +4829,6 @@
     "deviceCatchUpAlsoChecking": "+ {duration} kontrol ediliyor",
     "onTheWayCheckingTitle": "Kontrol ediliyor",
     "onTheWayCheckingFootnote": "Zaten sahip olduğunuz konuşmaların kopyaları. Sunucu hiçbir şeyin eksik olmadığını onaylayana kadar bu telefonda kalır, ardından kendiliğinden temizlenir.",
-    "cancelCheckMyOmi": "Omi'mi Kontrol Et"
+    "cancelCheckMyOmi": "Omi'mi Kontrol Et",
+    "onboardingLiveSpeechReason": "See your words live as you speak. Optional."
 }

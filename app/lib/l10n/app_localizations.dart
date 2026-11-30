@@ -27956,6 +27956,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Check My Omi'**
   String get cancelCheckMyOmi;
+
+  /// Reason for the optional Speech Recognition permission in first-run iOS onboarding.
+  ///
+  /// In en, this message translates to:
+  /// **'See your words live as you speak. Optional.'**
+  String get onboardingLiveSpeechReason;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

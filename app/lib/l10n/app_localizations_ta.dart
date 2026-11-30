@@ -16054,4 +16054,7 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'என் Omi-ஐ சரிபார்';
+
+  @override
+  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
 }

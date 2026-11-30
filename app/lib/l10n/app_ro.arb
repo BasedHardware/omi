@@ -4794,5 +4794,6 @@
     "deviceCatchUpAlsoChecking": "+ {duration} în curs de verificare",
     "onTheWayCheckingTitle": "În curs de verificare",
     "onTheWayCheckingFootnote": "Copii ale conversațiilor pe care le ai deja. Rămân pe acest telefon până când serverul confirmă că nu lipsește nimic, apoi se șterg singure.",
-    "cancelCheckMyOmi": "Verifică Omi-ul meu"
+    "cancelCheckMyOmi": "Verifică Omi-ul meu",
+    "onboardingLiveSpeechReason": "See your words live as you speak. Optional."
 }

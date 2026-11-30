@@ -4794,5 +4794,6 @@
     "deviceCatchUpAlsoChecking": "+ {duration} tikrinama",
     "onTheWayCheckingTitle": "Tikrinama",
     "onTheWayCheckingFootnote": "Jau turimų pokalbių kopijos. Jos lieka šiame telefone, kol serveris patvirtins, kad nieko netrūksta, o tada pačios išsivalo.",
-    "cancelCheckMyOmi": "Patikrinti mano Omi"
+    "cancelCheckMyOmi": "Patikrinti mano Omi",
+    "onboardingLiveSpeechReason": "See your words live as you speak. Optional."
 }

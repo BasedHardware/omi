@@ -109,6 +109,16 @@ downloaded Whisper model (`whisper_flutter_new`) runs as a windowed
 pseudo-stream (4 s windows, one at a time, 30 s bounded buffer, final lines
 only); otherwise none.
 
+iOS first-run onboarding offers optional Speech Recognition. Opening a live
+page for this phone's capture with no engine can ask once or link to app
+Settings if authorization is denied or restricted. The in-app Permissions page
+also offers Speech Recognition next to Microphone. Granting permission queues
+the current transcription language for SpeechAnalyzer on iOS 26+. Only these
+UI paths and foreground retries of a pending install call the setup bridge.
+Install starts on unconstrained, non-expensive Wi-Fi and is cancelled on loss of
+that route. A capture whose engine was refused completes that way. Later
+captures can use the newly available engine.
+
 ## On-device live notes
 
 `LivePreviewNotes` (Dart) drafts up to four twelve-word bullets from the

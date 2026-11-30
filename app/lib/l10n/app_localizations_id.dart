@@ -15961,4 +15961,7 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Periksa Omi Saya';
+
+  @override
+  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
 }

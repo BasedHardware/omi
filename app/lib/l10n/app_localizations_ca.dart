@@ -16025,4 +16025,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Comprova el meu Omi';
+
+  @override
+  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
 }

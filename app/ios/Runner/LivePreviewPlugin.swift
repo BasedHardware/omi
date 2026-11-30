@@ -200,10 +200,14 @@ final class AnalyzerPreviewSession: LivePreviewSession {
         return (.ready, Locale(identifier: identifier))
     }
 
+    static func transcriber(for locale: Locale) -> SpeechTranscriber {
+        SpeechTranscriber(locale: locale, transcriptionOptions: [],
+                          reportingOptions: [.volatileResults, .fastResults], attributeOptions: [.audioTimeRange])
+    }
+
     static func start(locale: Locale, onResult: @escaping (String, String, Bool, Double, Double, [PreviewTimedSpan]) -> Void,
                       onFailure: @escaping () -> Void) async throws -> AnalyzerPreviewSession {
-        let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [],
-                                            reportingOptions: [.volatileResults, .fastResults], attributeOptions: [.audioTimeRange])
+        let transcriber = transcriber(for: locale)
         guard let inputFormat = previewInputFormat else {
             throw NSError(domain: "LivePreview", code: 1, userInfo: [NSLocalizedDescriptionKey: "No PCM16 input format"])
         }

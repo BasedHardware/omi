@@ -4794,5 +4794,6 @@
     "deviceCatchUpAlsoChecking": "+ {duration} kontrolleras",
     "onTheWayCheckingTitle": "Kontrolleras",
     "onTheWayCheckingFootnote": "Kopior av konversationer du redan har. De ligger kvar på den här telefonen tills servern bekräftar att inget saknas och rensas sedan automatiskt.",
-    "cancelCheckMyOmi": "Kolla min Omi"
+    "cancelCheckMyOmi": "Kolla min Omi",
+    "onboardingLiveSpeechReason": "See your words live as you speak. Optional."
 }

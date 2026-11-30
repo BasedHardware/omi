@@ -4890,5 +4890,6 @@
     "deviceCatchUpAlsoChecking": "+ {duration} ellenőrzés alatt",
     "onTheWayCheckingTitle": "Ellenőrzés alatt",
     "onTheWayCheckingFootnote": "Olyan beszélgetések másolatai, amik már megvannak. Addig maradnak ezen a telefonon, amíg a szerver meg nem erősíti, hogy semmi nem hiányzik, aztán maguktól törlődnek.",
-    "cancelCheckMyOmi": "Omim ellenőrzése"
+    "cancelCheckMyOmi": "Omim ellenőrzése",
+    "onboardingLiveSpeechReason": "See your words live as you speak. Optional."
 }

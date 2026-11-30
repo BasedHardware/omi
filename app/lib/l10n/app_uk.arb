@@ -4794,5 +4794,6 @@
     "deviceCatchUpAlsoChecking": "+ {duration} перевіряється",
     "onTheWayCheckingTitle": "Перевіряється",
     "onTheWayCheckingFootnote": "Копії розмов, які у вас уже є. Вони залишаться на цьому телефоні, доки сервер не підтвердить, що нічого не бракує, а потім очистяться самостійно.",
-    "cancelCheckMyOmi": "Перевірити мій Omi"
+    "cancelCheckMyOmi": "Перевірити мій Omi",
+    "onboardingLiveSpeechReason": "See your words live as you speak. Optional."
 }

@@ -4794,5 +4794,6 @@
     "deviceCatchUpAlsoChecking": "+ {duration} tiek pārbaudītas",
     "onTheWayCheckingTitle": "Notiek pārbaude",
     "onTheWayCheckingFootnote": "Sarunu kopijas, kas jums jau ir. Tās paliek šajā telefonā, līdz serveris apstiprina, ka nekas nepietrūkst, pēc tam notīrās pašas.",
-    "cancelCheckMyOmi": "Pārbaudīt manu Omi"
+    "cancelCheckMyOmi": "Pārbaudīt manu Omi",
+    "onboardingLiveSpeechReason": "See your words live as you speak. Optional."
 }

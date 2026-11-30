@@ -1,6 +1,7 @@
 // Derived by python3 tool/perf_shell.py from main.dart. Do not hand edit.
-// Extracted shell SHA256 (imports, telemetry field, builder chain): 91966b39d55cd57ddb2231bf221cbc14b8a284e5a5e0fa283aa2ca0c4b9c2128
+// Extracted shell SHA256 (imports, telemetry field, builder chain): d3a9750b7715e9e2e61534443edd9b58a2c71c33deef601f3c39db61fed90e1b
 // ignore_for_file: unused_import, unnecessary_import
+import 'package:omi/services/live_preview/live_preview_setup.dart';
 import 'package:omi/services/on_device/on_device_background.dart';
 import 'package:omi/services/onboarding_sync_runtime.dart';
 import 'package:omi/env/physical_qualification.dart';

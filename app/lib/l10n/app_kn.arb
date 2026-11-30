@@ -12315,5 +12315,6 @@
     "deviceCatchUpAlsoChecking": "+ {duration} ಪರಿಶೀಲನೆ ನಡೆಯುತ್ತಿದೆ",
     "onTheWayCheckingTitle": "ಪರಿಶೀಲನೆ ನಡೆಯುತ್ತಿದೆ",
     "onTheWayCheckingFootnote": "ನೀವು ಈಗಾಗಲೇ ಹೊಂದಿರುವ ಸಂವಾದಗಳ ನಕಲುಗಳು. ಸರ್ವರ್ ಏನೂ ಕಾಣೆಯಾಗಿಲ್ಲ ಎಂದು ದೃಢೀಕರಿಸುವವರೆಗೆ ಅವು ಈ ಫೋನ್‌ನಲ್ಲಿ ಇರುತ್ತವೆ, ನಂತರ ತಾವಾಗಿಯೇ ತೆರವುಗೊಳ್ಳುತ್ತವೆ.",
-    "cancelCheckMyOmi": "ನನ್ನ Omi ಪರಿಶೀಲಿಸಿ"
+    "cancelCheckMyOmi": "ನನ್ನ Omi ಪರಿಶೀಲಿಸಿ",
+    "onboardingLiveSpeechReason": "See your words live as you speak. Optional."
 }

@@ -12315,5 +12315,6 @@
     "deviceCatchUpAlsoChecking": "+ {duration} בבדיקה",
     "onTheWayCheckingTitle": "בבדיקה",
     "onTheWayCheckingFootnote": "עותקים של שיחות שכבר יש לך. הם נשארים בטלפון הזה עד שהשרת מאשר שלא חסר כלום, ואז נמחקים מעצמם.",
-    "cancelCheckMyOmi": "בדיקת ה-Omi שלי"
+    "cancelCheckMyOmi": "בדיקת ה-Omi שלי",
+    "onboardingLiveSpeechReason": "See your words live as you speak. Optional."
 }

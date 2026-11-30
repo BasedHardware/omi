@@ -16063,4 +16063,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Mein Omi prüfen';
+
+  @override
+  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
 }

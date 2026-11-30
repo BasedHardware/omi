@@ -28,7 +28,7 @@ enum OnboardingPermissionCardState {
 ///
 /// Each card is answered by toggling it, which shows that permission's system prompt. A "no" is an
 /// answer: the card turns orange (notifications: red with "Tap to fix") and the reader can still
-/// continue. Continue unlocks once every card has been answered. Bluetooth is asked as the app
+/// continue. Continue unlocks once the required cards have been answered. Bluetooth is asked as the app
 /// opens, so its card only appears when it was not allowed.
 class PermissionsWidget extends StatefulWidget {
   final VoidCallback goNext;
@@ -41,7 +41,8 @@ class PermissionsWidget extends StatefulWidget {
 }
 
 class _PermissionsWidgetState extends State<PermissionsWidget> with WidgetsBindingObserver {
-  late final OnboardingPermissionsSource _source = resolveOnboardingPermissionsSource(context, widget.source);
+  late final OnboardingPermissionsSource _source =
+      resolveOnboardingPermissionsSource(context, widget.source, firstRun: true);
 
   /// The cards, fixed when the step opens: Bluetooth stays listed after it is allowed here.
   List<OnboardingPermission>? _permissions;
@@ -118,7 +119,8 @@ class _PermissionsWidgetState extends State<PermissionsWidget> with WidgetsBindi
   bool get _allAnswered {
     final permissions = _permissions;
     if (permissions == null) return false;
-    return permissions.every((p) => _stateOf(p) != OnboardingPermissionCardState.unanswered);
+    return permissions
+        .every((p) => p == OnboardingPermission.speech || _stateOf(p) != OnboardingPermissionCardState.unanswered);
   }
 
   Future<void> _onTap(OnboardingPermission permission) async {
@@ -205,13 +207,15 @@ class _OnboardingPermissionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final denied = state == OnboardingPermissionCardState.denied;
-    final String? note = !denied
-        ? null
-        : switch (permission) {
-            OnboardingPermission.notifications => l10n.onboardingPermissionTapToFix,
-            OnboardingPermission.bluetooth => l10n.onboardingBluetoothRequired,
-            _ => null,
-          };
+    final String? note = permission == OnboardingPermission.speech
+        ? l10n.onboardingLiveSpeechReason
+        : !denied
+            ? null
+            : switch (permission) {
+                OnboardingPermission.notifications => l10n.onboardingPermissionTapToFix,
+                OnboardingPermission.bluetooth => l10n.onboardingBluetoothRequired,
+                _ => null,
+              };
     final title = onboardingPermissionTitle(l10n, permission);
 
     return Semantics(

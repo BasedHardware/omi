@@ -15940,4 +15940,7 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Skontrolovať môj Omi';
+
+  @override
+  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
 }

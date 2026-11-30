@@ -11,6 +11,7 @@ class LivePreviewPluginTest < Minitest::Test
   RUNNER = File.expand_path('../Runner', __dir__)
   SELECTION = File.join(RUNNER, 'LivePreviewSelection.swift')
   PLUGIN = File.join(RUNNER, 'LivePreviewPlugin.swift')
+  SETUP = File.join(RUNNER, 'LivePreviewSetupPlugin.swift')
 
   def test_engine_order_reasons_and_segment_ids
     Dir.mktmpdir('omi-live-preview-selection') do |directory|
@@ -98,14 +99,15 @@ class LivePreviewPluginTest < Minitest::Test
       handler = File.join(directory, 'Handler.swift')
       # The plugin reuses AppDelegate's on-device recognizer lookup.
       File.write(handler, "import Speech\nclass SpeechRecognitionHandler: NSObject { " \
-                          "static func onDeviceRecognizer(for language: String) -> SFSpeechRecognizer? { nil } }\n")
+                          "static func onDeviceRecognizer(for language: String) -> SFSpeechRecognizer? { nil }; " \
+                          "static func requestAuthorization() async -> SFSpeechRecognizerAuthorizationStatus { .notDetermined } }\n")
       target = 'arm64-apple-ios15.1-simulator'
       stdout, stderr, status = Open3.capture3('xcrun', 'swiftc', '-emit-module', '-module-name', 'Flutter',
                                               '-parse-as-library', '-sdk', sdk, '-target', target, stub,
                                               '-emit-module-path', File.join(directory, 'Flutter.swiftmodule'))
       assert status.success?, "stub module failed:\n#{stdout}\n#{stderr}"
       stdout, stderr, status = Open3.capture3('xcrun', 'swiftc', '-typecheck', '-swift-version', '5', '-sdk', sdk,
-                                              '-target', target, '-I', directory, PLUGIN, SELECTION, handler)
+                                              '-target', target, '-I', directory, PLUGIN, SETUP, SELECTION, handler)
       assert status.success?, "plugin type-check failed:\n#{stdout}\n#{stderr}"
     end
   end
@@ -115,7 +117,8 @@ class LivePreviewPluginTest < Minitest::Test
     assert_includes delegate, 'private var livePreviewPlugin: LivePreviewPlugin?'
     assert_includes delegate, 'livePreviewPlugin = LivePreviewPlugin(messenger: messenger)'
     project = File.read(File.expand_path('../Runner.xcodeproj/project.pbxproj', __dir__))
-    %w[LivePreviewPlugin.swift LivePreviewSelection.swift].each do |name|
+    assert_includes delegate, 'livePreviewSetupPlugin = LivePreviewSetupPlugin(messenger: messenger)'
+    %w[LivePreviewPlugin.swift LivePreviewSetupPlugin.swift LivePreviewSelection.swift].each do |name|
       assert_equal 2, project.scan(%r{/\* #{Regexp.escape(name)} in Sources \*/ = \{isa = PBXBuildFile}).length,
                    "#{name} must compile in both app targets"
     end
@@ -125,6 +128,11 @@ class LivePreviewPluginTest < Minitest::Test
     refute_includes plugin, 'name: "com.omi/on_device"', 'must not share the single-flight overflow channel'
     refute_includes plugin, 'downloadAndInstall', 'the preview never downloads speech assets'
     refute_includes plugin, 'requestAuthorization', 'the preview never prompts from the capture path'
+    setup = File.read(SETUP)
+    assert_includes setup, '"com.omi/live_preview_setup"'
+    assert_includes setup, 'UIApplication.openSettingsURLString'
+    assert_includes setup, '!path.isExpensive && !path.isConstrained'
+    assert_includes setup, 'request.progress.cancel()'
     assert_includes plugin, 'await analyzer.cancelAndFinishNow()', 'stop replies only after the analyzer let go'
     assert_includes plugin, 'await retired.value', 'start and stop wait for the previous session cleanup'
     assert_includes plugin, '"failure": "engine_error"', 'runtime failures reach Dart with the closed reason'

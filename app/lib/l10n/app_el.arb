@@ -4794,5 +4794,6 @@
     "deviceCatchUpAlsoChecking": "+ {duration} υπό έλεγχο",
     "onTheWayCheckingTitle": "Υπό έλεγχο",
     "onTheWayCheckingFootnote": "Αντίγραφα συνομιλιών που έχετε ήδη. Παραμένουν σε αυτό το τηλέφωνο μέχρι ο διακομιστής να επιβεβαιώσει ότι δεν λείπει τίποτα, και μετά σβήνουν από μόνα τους.",
-    "cancelCheckMyOmi": "Έλεγχος του Omi μου"
+    "cancelCheckMyOmi": "Έλεγχος του Omi μου",
+    "onboardingLiveSpeechReason": "See your words live as you speak. Optional."
 }

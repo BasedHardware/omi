@@ -1,0 +1,9 @@
+{
+  "strings": [
+    {
+      "key": "onboardingLiveSpeechReason",
+      "en": "See your words live as you speak. Optional.",
+      "description": "Reason for the optional Speech Recognition permission in first-run iOS onboarding."
+    }
+  ]
+}

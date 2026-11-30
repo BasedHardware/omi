@@ -19532,5 +19532,9 @@
     "cancelCheckMyOmi": "Check My Omi",
     "@cancelCheckMyOmi": {
         "description": "Optional link on the cancel subscription feedback step (reasons: not using enough, audio quality). Opens the Omi device page."
+    },
+    "onboardingLiveSpeechReason": "See your words live as you speak. Optional.",
+    "@onboardingLiveSpeechReason": {
+        "description": "Reason for the optional Speech Recognition permission in first-run iOS onboarding."
     }
 }

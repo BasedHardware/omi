@@ -15998,4 +15998,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Проверить мой Omi';
+
+  @override
+  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
 }

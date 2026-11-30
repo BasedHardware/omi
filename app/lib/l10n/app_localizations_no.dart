@@ -15950,4 +15950,7 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Sjekk min Omi';
+
+  @override
+  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
 }

@@ -15716,4 +15716,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => '내 Omi 확인';
+
+  @override
+  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
 }

@@ -829,8 +829,6 @@ class _ConversationListItemState extends State<ConversationListItem> {
       return Text(l10n.waitingForTranscriptionAllowance, style: style, maxLines: 1);
     }
     final Widget child = switch (state) {
-      // Speech so far, through the same duration authority as the meta row and the detail page
-      // (#25725): counting from the start to now would grow it through silence.
       ConversationTileState.live => Builder(
           key: const ValueKey('conversation_row_status_live'),
           builder: (context) {
@@ -849,12 +847,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
                   maxLines: 1);
             }
 
-            // Experimental design: the same running clock as the conversation's page.
-            final startedAt = widget.conversation.startedAt;
-            if (ExperimentalDesign.of(context) && startedAt != null) {
-              return LiveRunningLength(startedAt: startedAt, builder: line);
-            }
-            return line(context, _getConversationDuration(context));
+            return LiveRunningLength.forConversation(context, conversation: widget.conversation, builder: line);
           }),
       ConversationTileState.transcribing => Text(l10n.homeStepTranscribing,
           key: const ValueKey('conversation_row_status_transcribing'), style: style, maxLines: 1),

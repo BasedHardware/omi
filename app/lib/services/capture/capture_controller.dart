@@ -284,6 +284,13 @@ class CaptureController extends ChangeNotifier
   LivePreviewController? get livePreview => _localPreview.preview;
   bool get localPreviewAdmitted => _localPreview.admitted;
 
+  // An unavailable engine rescinds admission immediately. The live page can
+  // still offer setup until this capture ends, even after the socket is refused.
+  bool get livePreviewNeedsSetup =>
+      liveCaptureSource != null &&
+      (_localPreview.engineUnavailableForCapture ||
+          (localPreviewAdmitted && livePreview?.phase == LivePreviewPhase.unavailable));
+
   // Reliability experiment vendor_recognizer_on_opened_app (lib/services/live_preview/live_words_coordinator.dart).
   // Routing keeps reading [localPreviewAdmitted]; only what the screens show reads [liveWordsShown].
 

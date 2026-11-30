@@ -15947,4 +15947,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Kiểm tra Omi của tôi';
+
+  @override
+  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
 }

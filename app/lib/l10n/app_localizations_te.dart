@@ -16010,4 +16010,7 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'నా Omiని తనిఖీ చేయండి';
+
+  @override
+  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
 }

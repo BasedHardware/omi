@@ -4829,5 +4829,6 @@
     "deviceCatchUpAlsoChecking": "+ {duration} на проверке",
     "onTheWayCheckingTitle": "На проверке",
     "onTheWayCheckingFootnote": "Копии разговоров, которые у вас уже есть. Они остаются на этом телефоне, пока сервер не подтвердит, что ничего не пропало, а затем удаляются сами.",
-    "cancelCheckMyOmi": "Проверить мой Omi"
+    "cancelCheckMyOmi": "Проверить мой Omi",
+    "onboardingLiveSpeechReason": "See your words live as you speak. Optional."
 }

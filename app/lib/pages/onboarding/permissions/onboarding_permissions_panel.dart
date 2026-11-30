@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/providers/onboarding_provider.dart';
+import 'package:omi/services/live_preview/live_preview_setup.dart';
 import 'package:omi/ui/components/omi_permission_row.dart';
 import 'package:omi/ui/omi_tokens.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -22,7 +23,7 @@ import 'package:omi/utils/logger.dart';
 ///
 /// [bluetooth] is asked as the app opens; the first-run step shows it again only when it was not
 /// allowed. The returning-user interstitial does not list it.
-enum OnboardingPermission { bluetooth, background, location, notifications }
+enum OnboardingPermission { bluetooth, speech, background, location, notifications }
 
 /// Reads and requests [OnboardingPermission]s. The default reads the platform directly and requests
 /// through [OnboardingProvider] (which keeps its telemetry and flags); tests pass a fake.
@@ -33,12 +34,16 @@ abstract class OnboardingPermissionsSource {
 }
 
 class PlatformOnboardingPermissionsSource implements OnboardingPermissionsSource {
-  PlatformOnboardingPermissionsSource(this.provider);
+  PlatformOnboardingPermissionsSource(this.provider, {this.firstRun = false, LivePreviewSetup? speechSetup})
+      : _speechSetup = speechSetup ?? LivePreviewSetup.instance;
 
   final OnboardingProvider provider;
+  final bool firstRun;
+  final LivePreviewSetup _speechSetup;
 
   @override
   List<OnboardingPermission> get permissions => [
+        if (firstRun && _speechSetup.supported) OnboardingPermission.speech,
         if (Platform.isAndroid) OnboardingPermission.background,
         OnboardingPermission.location,
         OnboardingPermission.notifications,
@@ -57,6 +62,12 @@ class PlatformOnboardingPermissionsSource implements OnboardingPermissionsSource
         return scan == OmiPermissionStatus.blocked || connect == OmiPermissionStatus.blocked
             ? OmiPermissionStatus.blocked
             : OmiPermissionStatus.askable;
+      case OnboardingPermission.speech:
+        return switch (await _speechSetup.permission()) {
+          LivePreviewPermission.authorized => OmiPermissionStatus.granted,
+          LivePreviewPermission.blocked => OmiPermissionStatus.blocked,
+          _ => OmiPermissionStatus.askable,
+        };
       case OnboardingPermission.background:
         final granted = await FlutterForegroundTask.isIgnoringBatteryOptimizations;
         return granted ? OmiPermissionStatus.granted : OmiPermissionStatus.askable;
@@ -73,6 +84,8 @@ class PlatformOnboardingPermissionsSource implements OnboardingPermissionsSource
     switch (permission) {
       case OnboardingPermission.bluetooth:
         await provider.askForBluetoothPermissions();
+      case OnboardingPermission.speech:
+        await _speechSetup.request();
       case OnboardingPermission.background:
         await provider.askForBackgroundPermissions();
       case OnboardingPermission.location:
@@ -86,6 +99,7 @@ class PlatformOnboardingPermissionsSource implements OnboardingPermissionsSource
 /// The same glyphs as the Settings permission list.
 FaIconData onboardingPermissionIcon(OnboardingPermission permission) => switch (permission) {
       OnboardingPermission.bluetooth => FontAwesomeIcons.bluetoothB,
+      OnboardingPermission.speech => FontAwesomeIcons.waveSquare,
       OnboardingPermission.background => FontAwesomeIcons.batteryFull,
       OnboardingPermission.location => FontAwesomeIcons.locationArrow,
       OnboardingPermission.notifications => FontAwesomeIcons.solidBell,
@@ -93,6 +107,7 @@ FaIconData onboardingPermissionIcon(OnboardingPermission permission) => switch (
 
 String onboardingPermissionTitle(AppLocalizations l10n, OnboardingPermission permission) => switch (permission) {
       OnboardingPermission.bluetooth => l10n.bluetooth,
+      OnboardingPermission.speech => l10n.speechRecognition,
       OnboardingPermission.background => l10n.backgroundActivity,
       OnboardingPermission.location => l10n.locationAccess,
       OnboardingPermission.notifications => l10n.notifications,
@@ -100,6 +115,7 @@ String onboardingPermissionTitle(AppLocalizations l10n, OnboardingPermission per
 
 String onboardingPermissionReason(AppLocalizations l10n, OnboardingPermission permission) => switch (permission) {
       OnboardingPermission.bluetooth => l10n.onboardingBluetoothRequired,
+      OnboardingPermission.speech => l10n.onboardingLiveSpeechReason,
       OnboardingPermission.background => l10n.backgroundActivityDesc,
       OnboardingPermission.location => l10n.locationAccessDesc,
       OnboardingPermission.notifications => l10n.notificationsDesc,
@@ -108,15 +124,18 @@ String onboardingPermissionReason(AppLocalizations l10n, OnboardingPermission pe
 /// [source], or the platform source over the ambient [OnboardingProvider].
 OnboardingPermissionsSource resolveOnboardingPermissionsSource(
   BuildContext context,
-  OnboardingPermissionsSource? source,
-) =>
-    source ?? PlatformOnboardingPermissionsSource(context.read<OnboardingProvider>());
+  OnboardingPermissionsSource? source, {
+  bool firstRun = false,
+}) =>
+    source ?? PlatformOnboardingPermissionsSource(context.read<OnboardingProvider>(), firstRun: firstRun);
 
 /// What Continue does on the first-run step and the interstitial: asks, in row order, for every
 /// permission that can still be asked. Allowed, blocked and service-off ones are left alone, and a
 /// failed ask never keeps the reader on the screen.
 Future<void> requestMissingOnboardingPermissions(OnboardingPermissionsSource source) async {
   for (final permission in source.permissions) {
+    // Live text is optional. Only its own Allow action asks for speech.
+    if (permission == OnboardingPermission.speech) continue;
     OmiPermissionStatus status;
     try {
       status = await source.status(permission);
@@ -140,7 +159,9 @@ Future<void> requestMissingOnboardingPermissions(OnboardingPermissionsSource sou
 /// missing ([requestMissingOnboardingPermissions]). States are re-read when the app returns to the
 /// foreground, so a permission switched on in Settings shows as allowed.
 class OnboardingPermissionsPanel extends StatefulWidget {
-  const OnboardingPermissionsPanel({super.key, this.source});
+  const OnboardingPermissionsPanel({super.key, this.source, this.firstRun = false});
+
+  final bool firstRun;
 
   /// Defaults to [PlatformOnboardingPermissionsSource] over the ambient [OnboardingProvider].
   final OnboardingPermissionsSource? source;
@@ -150,7 +171,8 @@ class OnboardingPermissionsPanel extends StatefulWidget {
 }
 
 class _OnboardingPermissionsPanelState extends State<OnboardingPermissionsPanel> with WidgetsBindingObserver {
-  late final OnboardingPermissionsSource _source = resolveOnboardingPermissionsSource(context, widget.source);
+  late final OnboardingPermissionsSource _source =
+      resolveOnboardingPermissionsSource(context, widget.source, firstRun: widget.firstRun);
   final Map<OnboardingPermission, OmiPermissionStatus> _statuses = {};
 
   @override

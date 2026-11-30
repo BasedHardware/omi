@@ -16003,4 +16003,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Omim ellenőrzése';
+
+  @override
+  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
 }

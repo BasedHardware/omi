@@ -15950,4 +15950,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get cancelCheckMyOmi => 'Tarkista Omini';
+
+  @override
+  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
 }
