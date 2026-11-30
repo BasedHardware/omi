@@ -21,7 +21,10 @@ deadline on each recording as `v3_settle_until` and clears it once the stretch i
 the newer conversation locks and leaves the loaded page. `_after_projection` enqueues a `settlement_deadline` Cloud
 Task at every distinct deadline it holds (`triggers.enqueue(settlement=True)`, its own per-second task name), so a held
 row keeps its wake whichever page later loads it, and one a minute past a deadline while a sibling is missing; the
-task route answers 503 while the builder lease is busy, so the queue retries it.
+task route answers 503 while the builder lease is busy, so the queue retries it. Each wake is retried briefly; one
+that still cannot be created makes the pass report more work. `service.has_pending` also re-creates the wake of the
+earliest held source off the page (idempotent by name) and reports more work until that succeeds, so a hold never
+ends up with neither a wake nor a continuation.
 `service.has_pending` reads pending work in `v3_pending_since` order and does not count a recording held until a
 future settlement deadline, so held recordings on other pages do not keep the pass chain going.
 
@@ -32,9 +35,12 @@ reads capture metadata only: it never decodes a sibling or adds it to the pass, 
 transcript read and no neighbour reads. One of that device's captures its capture span reaches within the silence
 gap, or a lookup the pass cannot finish, marks the stretch, which then waits until both share a page, up to
 `policy.TRANSCRIPT_WAIT` past its deadline. One pass reads at most 32 documents for every held cluster across all
-its load attempts (`SiblingReads`, shared by the bounded-load ladder and its batch-cap retry); each query and each
-document it streams is charged before use, a failed one included. A failed read ends the lookup for the pass, is
-logged and counted as a degraded fallback, and the pass goes on. `omi_conversations_v3_settle_older_total` counts passes that
+its load attempts (`SiblingReads`, shared by the bounded-load ladder and its batch-cap retry). Each RunQuery's whole
+limit is taken from that allowance before it is sent, and it is never resumed (`FIRESTORE_NO_RETRY`: the SDK's resume
+after a mid-stream error would ask for the same limit again), so no call returns more than was charged; a finished
+call gives back what it did not return. Any failure, a read or a capture field it cannot parse, ends the lookup for
+the pass, leaves the stretches it has not marked on main's plan, is logged and counted as a degraded fallback, and
+the pass goes on. `omi_conversations_v3_settle_older_total` counts passes that
 hold an older stretch, and `backend-sync`'s managed Prometheus keeps it. Contract:
 [Recording-derived conversations v3](../../listen_pusher_pipeline.mdx#recording-derived-conversations-v3).
 

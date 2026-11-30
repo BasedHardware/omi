@@ -378,7 +378,8 @@ pending page is full, the loader also looks for a held file's off-page pending s
 same device by capture time (metadata only, at most 32 documents per pass); one it finds, or a
 lookup it cannot finish, holds the stretch until both share a page, up to 15 minutes past the
 deadline. A `settlement_deadline` task wakes the builder at each held deadline (and each minute
-past one while a sibling is missing) and is retried while the builder lease is busy. `omi_conversations_v3_settle_older_total` counts passes that hold an
+past one while a sibling is missing) and is retried while the builder lease is busy; a wake that
+cannot be created keeps the pass chain going until a later pass creates it. `omi_conversations_v3_settle_older_total` counts passes that hold an
 older stretch. Custom timing (either setting differs from 300) always uses this clock.
 At the default timing, `CONVERSATIONS_V3_SETTLE_ON_LANDING` (default on) selects it;
 set it to `off` to count from the last speech again. Backfill and re-derive keep the

@@ -14,6 +14,7 @@ import time
 from bisect import bisect_right
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from itertools import islice
 from typing import Any
 
 from google.api_core.exceptions import DeadlineExceeded, InvalidArgument
@@ -28,6 +29,7 @@ from database.conversations_v3_projection_budget import (
     partition_rows,
 )
 from database._client import firestore_failure_reason, get_firestore_client
+from database.firestore_retry import FIRESTORE_NO_RETRY
 from database import transcript_multipart, transcript_pointer
 from database.transcript_pointer import (
     MAX_PRELOAD_DOCUMENTS,
@@ -876,24 +878,46 @@ def _hold_for_pending_siblings(
     files with a known device whose old speech landed within the lock delay, or that store a settlement deadline.
     Each cluster reads pending captures that start within ``margin`` of its capture span (never ``finished_at``,
     which can be a late upload's arrival), on the existing ``conversations_v3_pending_capture_continuation`` index.
-    One of its device's captures that span reaches within the silence gap, or a lookup this pass cannot finish (its
-    budget, any failure), marks the cluster's seeds UNLOADED_PENDING_SIBLING, so the stretch waits (bounded by
+    One of its device's captures that span reaches within the silence gap, or a cluster the pass's read allowance
+    cannot reach, marks the cluster's seeds UNLOADED_PENDING_SIBLING, so the stretch waits (bounded by
     ``policy.TRANSCRIPT_WAIT``) until both share a page. It only reads capture metadata: it never decodes a sibling
-    or adds it to the pass, and nothing here can fail the pass.
+    or adds it to the pass. Any failure (a read, a capture field it cannot parse) ends the lookup for the pass and
+    leaves every stretch it has not marked on main's plan; it never fails the pass.
     """
+    try:
+        for device, c_start, c_end, members in _held_sync_clusters(recordings, now, silence_gap, lock_delay):
+            if budget.left <= 0 or _pending_sibling(
+                coll,
+                recordings,
+                unreadable,
+                quarantined=quarantined,
+                budget=budget,
+                device=device,
+                spans=[capture_span_without_transcript(row, lock_delay) for row in members],
+                left=c_start - margin,
+                right=c_end + margin,
+                silence_gap=silence_gap,
+                lock_delay=lock_delay,
+                skip_terminal=skip_terminal,
+            ):
+                for row in members:
+                    row[UNLOADED_PENDING_SIBLING] = True
+    except Exception as error:  # an optional lookup: the pass goes on with main's plan
+        budget.left = 0
+        logger.warning('event=v3_settle_siblings outcome=unread exception_type=%s', type(error).__name__)
+        record_fallback(component='other', from_mode='load', to_mode='none', reason='other', outcome='degraded')
+
+
+def _held_sync_clusters(recordings, now, silence_gap, lock_delay):
+    """The held device-sync seeds on the page, clustered per device by capture time: ``(device, start, end, rows)``."""
     seeds = []
     for row in recordings.values():
         device = row.get('client_device_id')
+        if row.get('claims') or not device_sync_landing(row) or not isinstance(device, str) or not device:
+            continue
         landed = utc(row.get('v3_speech_landed_at'))
         start, end = capture_span_without_transcript(row, lock_delay)
-        if (
-            row.get('claims')
-            or not device_sync_landing(row)
-            or not isinstance(device, str)
-            or not device
-            or start is None
-            or end is None
-        ):
+        if start is None or end is None:
             continue
         if row.get(policy.SETTLE_UNTIL_FIELD) is not None or (
             landed is not None and now - landed < lock_delay and landed - end >= lock_delay
@@ -905,31 +929,7 @@ def _hold_for_pending_siblings(
             clusters[-1] = (device, clusters[-1][1], max(clusters[-1][2], end), [*clusters[-1][3], row])
         else:
             clusters.append((device, start, end, [row]))
-    for device, c_start, c_end, members in clusters:
-        waiting = True
-        if budget.left > 0:
-            try:
-                waiting = _pending_sibling(
-                    coll,
-                    recordings,
-                    unreadable,
-                    quarantined=quarantined,
-                    budget=budget,
-                    device=device,
-                    spans=[capture_span_without_transcript(row, lock_delay) for row in members],
-                    left=c_start - margin,
-                    right=c_end + margin,
-                    silence_gap=silence_gap,
-                    lock_delay=lock_delay,
-                    skip_terminal=skip_terminal,
-                )
-            except Exception as error:  # an optional read: it ends the lookup for this pass, never the pass
-                budget.left = 0
-                logger.warning('event=v3_settle_siblings outcome=unread exception_type=%s', type(error).__name__)
-                record_fallback(component='other', from_mode='load', to_mode='none', reason='other', outcome='degraded')
-        if waiting:
-            for row in members:
-                row[UNLOADED_PENDING_SIBLING] = True
+    return clusters
 
 
 def _pending_sibling(
@@ -948,7 +948,12 @@ def _pending_sibling(
     skip_terminal,
 ):
     """Whether a pending capture of ``device`` that ``spans`` reach within the silence gap is off the page, or the
-    budget ran out first. Every query and every document it streams is charged before it is used."""
+    allowance ran out first.
+
+    Each RunQuery's whole limit is taken from the allowance before it is sent, and it is never resumed
+    (``FIRESTORE_NO_RETRY``: the SDK's resume after a mid-stream error would ask for that limit again), so no call can
+    return more than was charged; a finished call gives back what it did not return (an empty one costs one read).
+    """
     window = (
         coll.where(filter=FieldFilter('v3_pending', '==', True))
         .where(filter=FieldFilter('started_at', '>=', left))
@@ -958,12 +963,11 @@ def _pending_sibling(
     cursor = None
     while budget.left > 0:
         limit = min(SIBLING_PAGE, budget.left)
-        budget.left -= 1  # the query, and its first document
+        budget.left -= limit
         count = 0
-        for doc in (window if cursor is None else window.start_after(cursor)).limit(limit).stream():
+        query = (window if cursor is None else window.start_after(cursor)).limit(limit)
+        for doc in islice(query.stream(retry=FIRESTORE_NO_RETRY), limit):
             count += 1
-            if count > 1:
-                budget.left -= 1
             cursor = doc
             raw = doc.to_dict() or {}
             other = raw.get('client_device_id')
@@ -981,6 +985,7 @@ def _pending_sibling(
                 start <= s_end + silence_gap and end + silence_gap >= s_start for s_start, s_end in spans
             ):
                 return True
+        budget.left += limit - max(1, count)
         if count < limit:
             return False
     return True

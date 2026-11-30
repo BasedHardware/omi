@@ -732,16 +732,17 @@ async def _after_projection(
         metrics.safe_metric(lambda: metrics.FINISH_HELD.inc())
         await run_blocking(db_executor, enqueue, uid, at=max(min(holds), now + timedelta(minutes=1)))
     settling = [r[outline.SETTLE_UNTIL] for r in recordings.values() if r.get(outline.SETTLE_UNTIL) is not None]
+    unscheduled = False  # a settlement wake that could not be created: the pass reports more work
     if settling and not derive:
         # An older stretch left out while its speech settles is planned when its wait ends.
         metrics.safe_metric(lambda: metrics.SETTLE_OLDER.inc())
         # Each held row keeps its own wake, whichever page later loads it (a one-source wake may load another).
         for due in sorted({due for due in settling if due > now}):
-            await run_blocking(db_executor, enqueue, uid, at=due, settlement=True)
+            unscheduled |= not await _wake_settlement(uid, due)
         if any(due <= now for due in settling):
             # Held past its deadline (an unloaded pending sibling): look again in a minute, under the settlement
             # wake's own name, retried while the builder is busy.
-            await run_blocking(db_executor, enqueue, uid, at=now + RACE_RETRY, settlement=True)
+            unscheduled |= not await _wake_settlement(uid, now + RACE_RETRY)
     for row in rows:
         prior = existing.get(row['id']) or {}
         if (
@@ -758,6 +759,28 @@ async def _after_projection(
         for row in rows:
             if policy.live_title_candidate(row) and not row.get(policy.LIVE_TITLE_STATE):
                 await _maybe_publish_live_title(uid, key, token, row)
+    return unscheduled
+
+
+SETTLEMENT_WAKE_ATTEMPTS = 3
+
+
+async def _wake_settlement(uid, at):
+    """Create the settlement wake at ``at`` (idempotent by name), with a short backoff; False if it never was."""
+    failure = 'none'
+    for attempt in range(SETTLEMENT_WAKE_ATTEMPTS):
+        try:
+            await run_blocking(db_executor, enqueue, uid, at=at, settlement=True)
+            return True
+        except Exception as error:
+            failure = type(error).__name__
+            if attempt + 1 < SETTLEMENT_WAKE_ATTEMPTS:
+                await asyncio.sleep(0.2 * 2**attempt)
+    logger.warning('event=v3_settle_wake outcome=enqueue_failed exception_type=%s', failure)
+    record_fallback(
+        component='other', from_mode='dispatch', to_mode='none', reason='enqueue_failed', outcome='degraded'
+    )
+    return False
 
 
 async def _plan_projection(
@@ -1255,6 +1278,7 @@ async def reconcile(
     deferred: dict[str, datetime] = {}
     # One held-sibling read allowance for the whole pass: every load attempt and its batch-cap retry share it.
     sibling_reads = _sibling_reads or SiblingReads()
+    settlement_unscheduled = False
     if not on_open and not derive:
         backoff, parked = await run_blocking(db_executor, store.backoff_state, uid)
         # A batch-cap retry (_seed_ceiling) belongs to a pass that already got past this gate. Its own early attempt
@@ -1554,7 +1578,7 @@ async def reconcile(
             notes_queued=sum(1 for row in rows if row.get('v3_backfill_process_pending')),
             home_visible=sum(1 for row in rows if not row.get('home_hidden')),
         )
-        await _after_projection(
+        settlement_unscheduled = await _after_projection(
             uid,
             key,
             token,
@@ -1674,6 +1698,8 @@ async def reconcile(
         if skip
         else await run_blocking(db_executor, has_pending, uid)
     )
+    # A held row whose settlement wake could not be created keeps the chain going until a pass creates it.
+    pending = pending or settlement_unscheduled
     if pending and _pass < 2:
         return await reconcile(uid, background=background, _pass=_pass + 1)
     if pending:
@@ -2302,14 +2328,29 @@ def has_pending(uid: str, deferred: Collection[str] = (), now: datetime | None =
         return bool(others)
     # Only sources held until a future settlement deadline showed up. They are not owed yet (their settlement wake
     # plans them), so look for owed work ahead of them in pending order before keeping the pass chain going.
-    owed_first = (
-        coll.where(filter=FieldFilter('v3_pending', '==', True))
+    owed_first = [
+        (doc.id, doc.to_dict() or {})
+        for doc in coll.where(filter=FieldFilter('v3_pending', '==', True))
         .order_by('v3_pending_since')
         .select(['v3_pending_since', policy.SETTLE_UNTIL_FIELD])
         .limit(len(deferred) + 1)
         .stream()
-    )
-    return any(doc.id not in deferred and not _settling(doc.to_dict() or {}, now) for doc in owed_first)
+    ]
+    if any(rid not in deferred and not _settling(row, now) for rid, row in owed_first):
+        return True
+    # The earliest held source off this pass's page keeps its wake, even when the pass that held it could not create
+    # it: its settlement task is (re)created here, idempotent by name, and until that succeeds the chain goes on.
+    held = sorted(outline.utc(row[policy.SETTLE_UNTIL_FIELD]) for rid, row in owed_first if rid not in deferred)
+    if held:
+        try:
+            enqueue(uid, at=held[0], settlement=True)
+        except Exception as error:
+            logger.warning('event=v3_settle_wake outcome=enqueue_failed exception_type=%s', type(error).__name__)
+            record_fallback(
+                component='other', from_mode='dispatch', to_mode='none', reason='enqueue_failed', outcome='degraded'
+            )
+            return True
+    return False
 
 
 def _settling(row, now):

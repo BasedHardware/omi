@@ -689,8 +689,8 @@ def capture_index_reads(monkeypatch):
     reads = []
     original = MemoryQuery.stream
 
-    def count(self):
-        for snap in original(self):
+    def count(self, **options):
+        for snap in original(self, **options):
             if any(f[0] == 'v3_pending' for f in self.filters) and any(f[0] == 'started_at' for f in self.filters):
                 reads.append(snap.id)
             yield snap
@@ -870,12 +870,16 @@ def test_held_future_rows_on_other_pages_do_not_keep_the_pass_chain_going(monkey
     second = recording('second', -36000, 7200, v3_pending_since=hold, **synced_file)
     db = MemoryQuery(as_documents([first, second]))
     monkeypatch.setattr(store, 'get_firestore_client', lambda: db)
+    woken = []
+    monkeypatch.setattr(service, 'enqueue', lambda uid, **kwargs: woken.append(kwargs))
     result, _, _ = store.load(UID, pending_limit=1, firestore_client=db)
     assert list(result) == ['first']
     assert stretches(list(result.values()), at(7201), settle_older=True) == []
     deferred = [rid for rid, row in result.items() if row.get(outline.SETTLE_UNTIL)]
     assert deferred == ['first']
     assert not service.has_pending(UID, deferred, now=at(7201))
+    # The off-page hold keeps its own wake (created again here, idempotent by name).
+    assert woken == [{'at': hold, 'settlement': True}]
     # Owed work still continues the chain.
     db.rows[f'/users/{UID}/conversations/due'] = recording('due', 9000, 7100)
     assert service.has_pending(UID, deferred, now=at(7201))
@@ -968,8 +972,8 @@ def test_failed_sibling_streams_are_charged_to_the_pass_budget(monkeypatch):
     original = MemoryQuery.stream
     received = []
 
-    def stream(query):
-        for index, doc in enumerate(original(query)):
+    def stream(query, **options):
+        for index, doc in enumerate(original(query, **options)):
             if sibling_query(query):
                 if index == 15:
                     raise TranscriptPointerFetchError('synthetic stream failure after 15 documents')
@@ -994,8 +998,8 @@ def test_the_load_ladder_shares_one_sibling_budget_per_pass(monkeypatch):
     original = MemoryQuery.stream
     consumed = []
 
-    def count(query):
-        for doc in original(query):
+    def count(query, **options):
+        for doc in original(query, **options):
             if sibling_query(query):
                 consumed.append(doc.id)
             yield doc
@@ -1138,3 +1142,221 @@ async def test_every_held_deadline_keeps_its_own_wake(monkeypatch):
     # Both deadlines have their own settlement task (scheduled in whole epoch seconds).
     settlement_at = {at_ for payload, at_ in tasks.values() if payload.get('trigger') == 'settlement_deadline'}
     assert {int(deadline.timestamp()) for deadline in deadlines} <= settlement_at
+
+
+# Round 3 review replays (synthetic rows): each failed on 8d3432b10e.
+
+
+def test_the_sdk_cannot_resume_a_sibling_query_past_its_reservation(monkeypatch):
+    from types import SimpleNamespace
+
+    from google.api_core.exceptions import DeadlineExceeded
+    from google.auth.credentials import AnonymousCredentials
+    from google.cloud.firestore_v1 import Client
+    from google.cloud.firestore_v1 import query as query_module
+    from google.cloud.firestore_v1.document import DocumentSnapshot
+    from google.cloud.firestore_v1.query import Query
+
+    from database import _client
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    # The installed SDK's RunQuery stream on a fake transport that breaks every 15 results: its resume asked for the
+    # original limit again, and one lookup read 51 documents against its 32.
+    configure_loader(monkeypatch)
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', 'on')
+    seed = recording(
+        'seed', 0, 7200, v3_settle_until=at(7500), v3_pending_since=at(1), sync_content_revision=1, client_device_id='a'
+    )
+    off_page = [recording(f'other-{i:02}', 400 + i, 7200, client_device_id='b') for i in range(50)]
+    client = Client(project='review-local', credentials=AnonymousCredentials())
+    collection = client.collection('users').document(UID).collection('conversations')
+    rows = [seed, *off_page]
+    snapshots = [DocumentSnapshot(collection.document(r['id']), r, True, None, None, None) for r in rows]
+    positions = {doc.id: i for i, doc in enumerate(snapshots)}
+    rpcs, observed = [], []
+
+    def fake_rpc(query, transaction, retry, timeout, explain_options=None):
+        start = positions[query._start_at[0].id] + 1 if query._start_at else 0
+        requested = query._limit
+        rpcs.append((start, requested))
+
+        def stream():
+            page = snapshots[start : start + requested]
+            for doc in page[:15]:
+                observed.append(doc.id)
+                yield SimpleNamespace(explain_metrics=None, snapshot=doc)
+            if len(page) > 15:
+                raise DeadlineExceeded('injected retryable RunQuery interruption after 15 results')
+
+        return stream(), None
+
+    original = MemoryQuery.stream
+
+    def memory_stream(query, **options):
+        if sibling_query(query):
+            yield from collection.order_by('started_at').limit(query.cap).stream(**options)
+        else:
+            yield from original(query, **options)
+
+    monkeypatch.setattr(Query, '_get_stream_iterator', fake_rpc)
+    monkeypatch.setattr(query_module, '_query_response_to_snapshot', lambda response, *_: response.snapshot)
+    monkeypatch.setattr(
+        _client, '_run_query_retry', lambda _: SimpleNamespace(_predicate=lambda e: isinstance(e, DeadlineExceeded))
+    )
+    monkeypatch.setattr(MemoryQuery, 'stream', memory_stream)
+    loaded, _, _ = store.load(UID, pending_limit=1, firestore_client=MemoryQuery(as_documents(rows)))
+    assert list(loaded) == ['seed']
+    # One RunQuery, never resumed: the interruption ends the optional lookup instead.
+    assert rpcs == [(0, 16)] and len(observed) <= SIBLING_READS
+
+
+def overflowing_seed():
+    """A synced file whose stored audio duration overflows a timedelta."""
+    return recording(
+        'old',
+        0,
+        6700,
+        sync_content_revision=1,
+        client_device_id='a',
+        audio_files=[{'id': 'legacy', 'duration': 10**15}],
+    )
+
+
+def test_unparseable_seed_metadata_cannot_fail_the_load(monkeypatch):
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    configure_loader(monkeypatch)
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', 'on')
+    ordinary = recording('ordinary', 5500, 6600, client_device_id='b')
+    db = MemoryQuery(as_documents([ordinary, overflowing_seed()]))
+    loaded, _, _ = store.load(UID, pending_limit=2, firestore_client=db)
+    assert sorted(loaded) == ['old', 'ordinary']
+    assert not any(row.get(outline.UNLOADED_PENDING_SIBLING) for row in loaded.values())
+
+
+@pytest.mark.asyncio
+async def test_unparseable_seed_metadata_cannot_block_an_ordinary_card(strict, monkeypatch):
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    # The seed's capture bounds were parsed outside the lookup's boundary: the overflow aborted the pass.
+    configure_loader(monkeypatch)
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', 'on')
+    ordinary = recording('ordinary', 5500, 6600, client_device_id='b')
+    old = overflowing_seed()
+    for row in (ordinary, old):
+        put(strict, row)
+    db = MemoryQuery(as_documents([ordinary, old]))
+
+    def loader(uid, **kwargs):
+        return store.load(uid, **{**kwargs, 'pending_limit': 2, 'firestore_client': db})
+
+    assert await reconcile_at(strict, monkeypatch, at(7201), loader=loader) == 'committed'
+    assert cards(strict, 'ordinary')
+
+
+@pytest.mark.asyncio
+async def test_a_transient_enqueue_failure_leaves_every_hold_its_wake(strict, monkeypatch):
+    from google.api_core.exceptions import ServiceUnavailable
+
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    # Creating the later deadline's task failed once, after the commit: the pass raised, and the later hold (off
+    # the page of every one-source pass after it) had neither a task nor a continuation.
+    configure_loader(monkeypatch)
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', 'on')
+    monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://test.invalid')
+    fields = dict(client_device_id='a', sync_content_revision=1)
+    first = recording('first', 0, 7060, **fields)
+    second = recording('second', -36000, 7200, **fields)
+    newer = recording('newer', 6000, 6060, client_device_id='a')
+    for row in (first, second, newer):
+        put(strict, row)
+    tasks, fail = {}, [True]
+
+    def send(queue, url, task_id, payload, *, schedule_at):
+        if payload.get('trigger') == 'settlement_deadline' and schedule_at == int(at(7500).timestamp()) and fail[0]:
+            fail[0] = False
+            raise ServiceUnavailable('injected transient CreateTask failure for the later deadline')
+        tasks[task_id] = (payload, schedule_at)
+        return True
+
+    original_after = service._after_projection
+
+    async def after(*args, **kwargs):
+        with monkeypatch.context() as patch:
+            patch.setattr(service, 'enqueue', triggers.enqueue)
+            return await original_after(*args, **kwargs)
+
+    monkeypatch.setattr(service, '_after_projection', after)
+    monkeypatch.setattr(triggers, 'enqueue_named_task', send)
+    assert await reconcile_at(strict, monkeypatch, at(7201)) == 'committed'
+    assert strict.rows[path('first')]['v3_settle_until'] == at(7360)
+    assert strict.rows[path('second')]['v3_settle_until'] == at(7500)
+    settlement_at = {at_ for payload, at_ in tasks.values() if payload.get('trigger') == 'settlement_deadline'}
+    assert {int(at(7360).timestamp()), int(at(7500).timestamp())} <= settlement_at
+
+    def conversation_docs():
+        return as_documents([r for p, r in strict.rows.items() if len(p) == 4 and p[2] == 'conversations'])
+
+    page = []
+
+    def one_pending(uid, **kwargs):
+        result = store.load(uid, **{**kwargs, 'pending_limit': 1, 'firestore_client': MemoryQuery(conversation_docs())})
+        page.append(list(result[0]))
+        return result
+
+    # The earlier wake's one-source pass loads only the first; the second keeps its own wake.
+    assert await reconcile_at(strict, monkeypatch, at(7360), loader=one_pending) == 'committed'
+    assert page == [['first']] and strict.rows[path('second')]['v3_pending']
+
+
+def test_an_off_page_hold_whose_wake_cannot_be_created_keeps_the_chain_going(monkeypatch):
+    from google.api_core.exceptions import ServiceUnavailable
+
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    hold = at(7500)
+    held = recording(
+        'held', -36000, 7200, v3_pending_since=hold, v3_settle_until=hold, client_device_id='a', sync_content_revision=1
+    )
+    db = MemoryQuery(as_documents([held]))
+    monkeypatch.setattr(store, 'get_firestore_client', lambda: db)
+
+    def unavailable(uid, **kwargs):
+        raise ServiceUnavailable('injected CreateTask failure')
+
+    monkeypatch.setattr(service, 'enqueue', unavailable)
+    # Its wake could not be created: the pass reports more work, so a later pass creates it.
+    assert service.has_pending(UID, now=at(7201))
+    woken = []
+    monkeypatch.setattr(service, 'enqueue', lambda uid, **kwargs: woken.append(kwargs))
+    assert not service.has_pending(UID, now=at(7201))
+    assert woken == [{'at': hold, 'settlement': True}]
+
+
+@pytest.mark.asyncio
+async def test_a_settlement_wake_that_cannot_be_created_is_reported_as_more_work(monkeypatch):
+    from google.api_core.exceptions import ServiceUnavailable
+
+    attempts = []
+
+    async def blocking(pool, fn, *args, **kwargs):
+        if fn is service.enqueue:
+            attempts.append(kwargs)
+            raise ServiceUnavailable('injected CreateTask failure')
+        return fn(*args, **kwargs)
+
+    async def no_wait(seconds):
+        return None
+
+    monkeypatch.setattr(service, 'run_blocking', blocking)
+    monkeypatch.setattr(service.asyncio, 'sleep', no_wait)
+    monkeypatch.setattr(service, 'live_title_enabled', lambda: False)
+    now = ARRIVAL + LOCK - timedelta(seconds=5)
+    recordings = {'f1': synced('f1', T0, 120, ARRIVAL, **{outline.SETTLE_UNTIL: ARRIVAL + LOCK})}
+    unscheduled = await service._after_projection(
+        UID, 'builder', 'token', [], recordings, [], {}, derive=False, on_open=False, moved=set(),
+        custom_timing=False, silence_gap=LOCK, lock_delay=LOCK, now=now,
+    )  # fmt: skip
+    assert unscheduled is True
+    assert attempts == [{'at': ARRIVAL + LOCK, 'settlement': True}] * service.SETTLEMENT_WAKE_ATTEMPTS
