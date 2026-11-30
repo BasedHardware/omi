@@ -1456,7 +1456,8 @@ def _malformed_at(data: bytes, mutated_at: int):
     """(kind, byte) of a strict reading of the whole un-cut card, or None when it is valid. ``utf8``: the exact first
     byte at which no completion is valid UTF-8 (a buffered sequence must be able to complete to a scalar). ``constant``:
     a NaN or Infinity at the mutation. ``json``: the decoder's error position (for a number, possibly before the byte
-    where it is first known to be malformed)."""
+    where it is first known to be malformed). ``shape``: well-formed JSON
+    that is not a list of segments with text."""
     import codecs
 
     decoder = codecs.getincrementaldecoder('utf-8')()
@@ -1484,7 +1485,7 @@ def _malformed_at(data: bytes, mutated_at: int):
     except ValueError:
         return 'constant', mutated_at + data[mutated_at : mutated_at + 1].count(b'-')  # its first non-JSON character
     if not isinstance(value, list) or not all(isinstance(s, dict) and isinstance(s.get('text'), str) for s in value):
-        return 'json', len(data)
+        return 'shape', len(data)  # well-formed JSON, not a list of segments with text
     return None
 
 
@@ -1621,3 +1622,63 @@ def test_truncating_read_refuses_non_json_constants_in_complete_segments(constan
     blob = zlib.compress(b'[' + json.dumps(_segments(5)).encode()[1:-1] + b', ' + bad + b', ' + segments[1:])
     assert len(zlib.decompress(blob)) > 512 * 1024
     assert _shared(blob) is None
+
+
+@pytest.mark.parametrize('at', [10, 4_500])
+@pytest.mark.parametrize('constant', [b'NaN', b'Infinity', b'-Infinity'])
+def test_the_segment_cap_excerpt_refuses_non_json_constants(constant, at):
+    """Review round 10: a card past the 4,096-segment cap but within the byte limits is an excerpt too: a NaN or
+    Infinity inside it (or past the cap) refuses the card, as on every excerpt path."""
+    segments = [json.dumps({'id': f's{i}', 'text': 'w'}).encode() for i in range(5_000)]
+    segments[at] = b'{"id": "bad", "text": "w", "start": ' + constant + b'}'
+    blob = zlib.compress(b'[' + b', '.join(segments) + b']')
+    assert len(zlib.decompress(blob)) < 512 * 1024
+    assert _shared(blob) is None
+    clean = zlib.compress(json.dumps([{'id': f's{i}', 'text': 'w'} for i in range(5_000)]).encode())
+    assert len(_shared(clean)['transcript_segments']) == 4_096  # the control: a valid card's leading segments
+
+
+def test_differential_segment_cap_excerpt_against_a_strict_reading():
+    """The segment-cap trigger reads the whole card, so every JSON malformation a strict reading finds (and any shape
+    error in a returned segment) refuses it: each single-symbol mutation of every byte of a valid 30-segment card read
+    with a 20-segment cap, and every number value replaced by NaN, Infinity or -Infinity."""
+    card = [
+        {'id': f's{i}', 'text': 'café "q" ✓' if i % 3 else 'plain', 'start': -1.5e3 + i, 'end': i * 1e-3}
+        for i in range(30)
+    ]
+    data = json.dumps(card, ensure_ascii=False).encode()
+
+    def read(raw: bytes):
+        try:
+            return conversations_db._decode_public_transcript_segments_bounded(
+                'owner-1', zlib.compress(raw), compressed=True, max_segments=20, retain_anchors=True, truncate=True
+            )
+        except ValueError:
+            return None
+
+    assert [s['id'] for s in read(data)] == [f's{i}' for i in range(20)]
+    checked = refused = 0
+    for position in range(len(data)):
+        for symbol in _MUTATIONS:
+            mutated = data[:position] + symbol + data[position + 1 :]
+            malformed = _malformed_at(mutated, position)
+            if malformed == ('shape', len(mutated)):  # well-formed JSON, a segment's shape: only returned ones count
+                parsed = json.loads(mutated)
+                if all(isinstance(s, dict) and isinstance(s.get('text'), str) for s in parsed[:20]):
+                    malformed = None
+            result = read(mutated)
+            checked += 1
+            if malformed is not None:
+                assert result is None, (position, symbol, malformed)
+                refused += 1
+            elif result is not None:
+                assert len(result) <= 20
+    # Token mutations: every number value replaced whole by NaN, Infinity or -Infinity (well-formed but not JSON).
+    import re
+
+    for match in re.finditer(rb'(?<=: )-?[0-9][0-9.e+-]*', data):
+        for constant in (b'NaN', b'Infinity', b'-Infinity'):
+            mutated = data[: match.start()] + constant + data[match.end() :]
+            assert read(mutated) is None, (match.start(), constant)
+            checked += 1
+    assert checked > 20_000 and refused > 10_000

@@ -681,10 +681,13 @@ def _decode_public_transcript_segments_bounded(
             raise invalid()
 
         if whole:
-            parsed = json.loads(decoded.decode('utf-8'))
+            text = decoded.decode('utf-8')
+            parsed = json.loads(text)
             if not isinstance(parsed, list) or (len(parsed) > max_segments and not truncate):
                 raise invalid()
             excerpt = len(parsed) > max_segments
+            if excerpt:
+                parsed = _excerpt_json_decoder().decode(text)  # the segment cap's excerpt, parsed as all are
             parsed = parsed[:max_segments]
         else:
             parsed = _leading_json_segments(decoded[:max_decoded_bytes], max_segments)
@@ -848,6 +851,15 @@ def _utf8_completes(buffered: bytes) -> bool:
     return False
 
 
+def _excerpt_json_decoder() -> json.JSONDecoder:
+    """The one JSON decoder of every excerpt path (stored, decoded and segment caps): NaN and Infinity are not JSON."""
+
+    def constant(name: str) -> Any:
+        raise ValueError(f'{name} is not JSON')
+
+    return json.JSONDecoder(parse_constant=constant)
+
+
 def _leading_json_segments(prefix: bytes, max_segments: int) -> List[Any]:
     """The complete leading elements (at most ``max_segments``) of a JSON array cut at ``prefix``'s end: strict UTF-8
     up to the cut, every complete element well formed, and the element at the cut a valid prefix of one."""
@@ -858,10 +870,7 @@ def _leading_json_segments(prefix: bytes, max_segments: int) -> List[Any]:
     if pending and not _utf8_completes(buffered):
         raise ValueError('a UTF-8 prefix no character completes')  # a surrogate (ED A0) or an over-long form
 
-    def constant(name: str) -> Any:
-        raise ValueError(f'{name} is not JSON')
-
-    decoder = json.JSONDecoder(parse_constant=constant)
+    decoder = _excerpt_json_decoder()
 
     def skip(index: int) -> int:
         while index < len(text) and text[index] in _JSON_SPACE:
