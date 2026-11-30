@@ -138,9 +138,6 @@ environment_shared:
         AUDIO_ARCHIVE_READ_ENABLED:
           value: 'true'
           category: rollout
-        AUDIO_ARCHIVE_STOP_PCM_ENABLED:
-          value: 'false'
-          category: rollout
         AUDIO_ARCHIVE_SYNC_ENABLED:
           value: 'false'
           category: rollout
@@ -148,8 +145,6 @@ environment_shared:
           value: 'false'
           category: rollout
         AUDIO_ARCHIVE_PERCENT:
-          category: rollout
-        AUDIO_ARCHIVE_STOP_PCM_PERCENT:
           category: rollout
         AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
           category: rollout
@@ -627,9 +622,6 @@ environment_shared:
         AUDIO_ARCHIVE_READ_ENABLED:
           value: 'true'
           category: rollout
-        AUDIO_ARCHIVE_STOP_PCM_ENABLED:
-          value: 'false'
-          category: rollout
         AUDIO_ARCHIVE_SYNC_ENABLED:
           value: 'false'
           category: rollout
@@ -637,8 +629,6 @@ environment_shared:
           value: 'false'
           category: rollout
         AUDIO_ARCHIVE_PERCENT:
-          category: rollout
-        AUDIO_ARCHIVE_STOP_PCM_PERCENT:
           category: rollout
         AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
           category: rollout
@@ -1055,9 +1045,6 @@ environment_shared:
           AUDIO_ARCHIVE_READ_ENABLED:
             value: 'true'
             category: rollout
-          AUDIO_ARCHIVE_STOP_PCM_ENABLED:
-            value: 'false'
-            category: rollout
           AUDIO_ARCHIVE_SYNC_ENABLED:
             value: 'false'
             category: rollout
@@ -1065,8 +1052,6 @@ environment_shared:
             value: 'false'
             category: rollout
           AUDIO_ARCHIVE_PERCENT:
-            category: rollout
-          AUDIO_ARCHIVE_STOP_PCM_PERCENT:
             category: rollout
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
             category: rollout
@@ -1462,9 +1447,6 @@ environment_shared:
           AUDIO_ARCHIVE_READ_ENABLED:
             value: 'true'
             category: rollout
-          AUDIO_ARCHIVE_STOP_PCM_ENABLED:
-            value: 'false'
-            category: rollout
           AUDIO_ARCHIVE_SYNC_ENABLED:
             value: 'false'
             category: rollout
@@ -1472,8 +1454,6 @@ environment_shared:
             value: 'false'
             category: rollout
           AUDIO_ARCHIVE_PERCENT:
-            category: rollout
-          AUDIO_ARCHIVE_STOP_PCM_PERCENT:
             category: rollout
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
             category: rollout
@@ -1848,9 +1828,6 @@ environment_shared:
           AUDIO_ARCHIVE_READ_ENABLED:
             value: 'true'
             category: rollout
-          AUDIO_ARCHIVE_STOP_PCM_ENABLED:
-            value: 'false'
-            category: rollout
           AUDIO_ARCHIVE_SYNC_ENABLED:
             value: 'false'
             category: rollout
@@ -1858,8 +1835,6 @@ environment_shared:
             value: 'false'
             category: rollout
           AUDIO_ARCHIVE_PERCENT:
-            category: rollout
-          AUDIO_ARCHIVE_STOP_PCM_PERCENT:
             category: rollout
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
             category: rollout
@@ -2206,9 +2181,6 @@ environment_shared:
           AUDIO_ARCHIVE_READ_ENABLED:
             value: 'true'
             category: rollout
-          AUDIO_ARCHIVE_STOP_PCM_ENABLED:
-            value: 'false'
-            category: rollout
           AUDIO_ARCHIVE_SYNC_ENABLED:
             value: 'false'
             category: rollout
@@ -2216,8 +2188,6 @@ environment_shared:
             value: 'false'
             category: rollout
           AUDIO_ARCHIVE_PERCENT:
-            category: rollout
-          AUDIO_ARCHIVE_STOP_PCM_PERCENT:
             category: rollout
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
             category: rollout

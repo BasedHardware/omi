@@ -6868,19 +6868,17 @@ FLAC. v1/v2 offline intake archives original uploaded files before decode and
 acceptance (still behind `AUDIO_ARCHIVE_SYNC_ENABLED`). Raw metadata records
 unknown legacy provenance explicitly; storage consent never authorizes training.
 
-PCM remains available in dual-write. READ prefers complete, checksum-verified
-raw spans; STOP_PCM (default off, ramps on `AUDIO_ARCHIVE_STOP_PCM_PERCENT`,
-never the shared `AUDIO_ARCHIVE_PERCENT` that COALESCE pins at 100) skips a
-batch only when committed raw reconstructs every PCM range, verified by
-capture-PCM hash or byte-identical decode. Missing spans,
-checksum failures or identity mismatches keep today's
-path. Rollback STOP_PCM first; retain READ for raw-only history until verified
-PCM regeneration. Archive tail flushing runs after STT drain, outside its deadline.
+PCM remains available in dual-write: the pusher always writes the decoded PCM16
+chunk, even when committed raw covers it (the dark phase that skipped that write
+was retired on 2026-11-30, superseded by the durable audio outbox and lossless
+PCM compaction). READ prefers complete, checksum-verified raw spans; missing
+spans, checksum failures or identity mismatches keep the PCM path. Retain READ
+for raw-only history. Archive tail flushing runs after STT drain, outside its deadline.
 Regional cache routing never relocates canonical capture. Account and conversation
 deletion purge live and noncurrent generations across configured buckets.
 
 The [archive runbook](runbooks/sync-ingest-archive.md) owns flag phases, bucket
-provisioning, C023 estimates, playback/byte/deletion canaries and the STOP_PCM
+provisioning, C023 estimates, playback/byte/deletion canaries and the per-phase
 ≤5%/≥12h ramp.
 ### Recent LEGACY offline-sync admission
 
