@@ -1,4 +1,4 @@
 {
-  "change": "Pair your Omi with the built-in pairing sheet",
+  "change": "Pair your Omi with the built-in pairing sheet, which marks the nearest one when several are around",
   "platforms": ["ios"]
 }
