@@ -467,7 +467,14 @@ async def registered_record_response(
     duplicate_mode, shadow_slot = record_wal_duplicate.select(uid, content_id)
     position_proof = positioned and record_wal_duplicate.positions_enabled()
     if position_proof:
-        duplicate_mode = 'settle' if record_wal_duplicate.position_mode(uid) == 'settle' else 'measure'
+        duplicate_mode = 'off'
+        if record_wal_duplicate.position_mode(uid) == 'settle':
+            duplicate_mode = 'settle'
+        elif record_wal_settle_enabled() and (
+            record_wal_handoff.handoff_enabled() or row.get('record_wal_handoff_present')
+        ):
+            # Only envelope settlement needs an out-of-cohort conflict check.
+            duplicate_mode = 'measure'
     elif positioned:
         claims = capture_claims
     if duplicate_mode in ('settle', 'measure') and not prior and jobs and client_device_id and claims:

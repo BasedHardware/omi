@@ -157,21 +157,29 @@ async def test_proved_upload_commits_once_and_replay_after_rollback_reads_only(m
     monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'true')
     monkeypatch.setattr(duplicate, 'run_blocking', inline)
     monkeypatch.setattr(duplicate.sample, 'read_staged_packets', read)
-    monkeypatch.setattr(duplicate, '_recheck', Mock())
+    recheck = Mock()
+    monkeypatch.setattr(duplicate, '_recheck', recheck)
     inventory = Mock(return_value=fixture())
     monkeypatch.setattr(duplicate, '_inventory', inventory)
     pre = SimpleNamespace(prior=False, scope=SimpleNamespace(source={}))
     saved = SimpleNamespace(prior=False, reply={'status': 'completed'}, marked=True, receipt_writes=2)
-    reconcile = Mock(side_effect=[pre, saved, SimpleNamespace(prior=True, reply=saved.reply)])
+    reconcile = Mock(side_effect=[pre, pre, saved, SimpleNamespace(prior=True, reply=saved.reply)])
     monkeypatch.setattr(ledger, 'reconcile', reconcile)
     args = (None, 'u', 'c', 'omi', 'phone', 'content', None)
     claims = parse([item()])
+    measured = positions.ObservedClaims(claims)
+    assert await duplicate.evaluate(*args, [NAME], measured, 'measure', positioned=True) is None
+    assert measured.measured['drain', 'matched'] == pytest.approx(0.03)
+    reconcile.assert_called_once()
+    recheck.assert_not_called()
+
     assert await duplicate.evaluate(*args, [NAME], claims, 'settle', positioned=True) == saved.reply
-    assert reconcile.call_args_list[1].kwargs['commit'] is True
+    assert reconcile.call_args.kwargs['commit'] is True
+    recheck.assert_called_once()
     monkeypatch.setenv('RECORD_WAL_SOURCE_POSITIONS_ENABLED', 'false')
     assert duplicate.position_mode('u') == 'off'
     assert await duplicate.replay(*args, claims) == saved.reply
-    inventory.assert_called_once()
+    assert inventory.call_count == 2
     assert sum(c.kwargs.get('commit', False) for c in reconcile.call_args_list) == 1
 
 
