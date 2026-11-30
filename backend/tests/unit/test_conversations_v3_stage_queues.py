@@ -26,6 +26,7 @@ from database import conversations_v3 as store, conversations_v3_leases as lease
 from database import conversations_v3_processing as writers  # noqa: E402
 from routers import conversations_v3_tasks as route  # noqa: E402
 from utils.conversations import finalizer, lifecycle, process_conversation as processor  # noqa: E402
+from utils.conversations.processing_metrics import RETRYABLE_PROCESSING_RESPONSES_TOTAL  # noqa: E402
 from utils.conversations.v3 import created, handoff, memory, policy, service, summary_wake, triggers  # noqa: E402
 from utils.metrics import OMI_FALLBACK_TOTAL  # noqa: E402
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore  # noqa: E402
@@ -906,9 +907,14 @@ async def test_the_memory_route_answers_busy_and_provider_faults_as_retryable(mo
     assert raised.value.status_code == 503
     response = httpx.Response(502, request=httpx.Request('POST', 'https://provider.invalid/v1/chat/completions'))
     run.side_effect = openai.InternalServerError('provider request failed', response=response, body=None)
+    counted = RETRYABLE_PROCESSING_RESPONSES_TOTAL.labels(
+        failure_class='provider_status', route='conversations_v3_memory'
+    )
+    before = counted._value.get()
     with pytest.raises(HTTPException) as raised:
         await route.extract_memory(body, request_, _retry=0)
     assert raised.value.status_code == 503
+    assert counted._value.get() == before + 1  # under its own registered route label, not "other"
     run.side_effect = ValueError('bug')
     with pytest.raises(ValueError):
         await route.extract_memory(body, request_, _retry=0)
