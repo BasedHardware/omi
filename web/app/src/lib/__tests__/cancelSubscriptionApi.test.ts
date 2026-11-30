@@ -38,17 +38,27 @@ describe('cancelSubscription', () => {
   });
 
   it('carries the server refusal sentence instead of dropping it', async () => {
+    const detail =
+      "Your prepaid plan ends on its own and nothing will be charged. It can't be changed until it ends.";
     respond(409, {
-      detail: 'This plan was prepaid with a code and has no renewal to cancel.',
+      detail,
     });
     expect(await cancelSubscription()).toEqual({
       status: 'error',
-      message: 'This plan was prepaid with a code and has no renewal to cancel.',
+      message: detail,
     });
   });
 
-  it('returns null when the failure has no sentence to show', async () => {
-    respond(500, { detail: { state: 'unknown' } });
-    expect(await cancelSubscription()).toBeNull();
-  });
+  it.each([
+    [400, "No such subscription: 'sub_synthetic'"],
+    [500, "No such subscription: 'sub_synthetic'"],
+    [500, 'No active Stripe subscription found.'],
+    [500, { state: 'unknown' }],
+  ])(
+    'uses the generic error when HTTP %s has no recognized customer refusal',
+    async (status, detail) => {
+      respond(status, { detail });
+      expect(await cancelSubscription()).toBeNull();
+    },
+  );
 });
