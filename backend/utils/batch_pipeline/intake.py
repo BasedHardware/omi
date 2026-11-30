@@ -55,7 +55,7 @@ from database.sync_ledger import (
 )
 from utils.batch_pipeline.artifact_policy import artifacts_for
 from utils.batch_pipeline.audio import with_context
-from utils.batch_pipeline import frame_outcomes
+from utils.batch_pipeline import frame_outcomes, wal_overlap
 from utils.batch_pipeline.capture_decode import decode_units, is_deterministic_decode_failure
 from utils.batch_pipeline.future_capture_decode import decode_future_units
 from utils.sync import future_capture_request
@@ -69,7 +69,7 @@ from utils.sync.receipt_clock import (
 from utils.batch_pipeline.repair_lineage import language_proof, lineage_record
 from utils.batch_pipeline.packing_counterfactual import IntakePacking
 from utils.capture.batch_coverage import covered_response
-from utils.sync.source_reuse_decode import decode_for_intake
+from utils.sync.source_reuse_decode import decode_for_intake, eligible as source_reuse_eligible
 from config.refactor_modes import serving_for
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
@@ -985,6 +985,16 @@ async def accept_upload(
             'byok_enabled': byok_enabled,
             'intake_context': intake_context,
         }
+        check_overlap = wal_overlap.eligible(
+            intake_context,
+            device=client_device_id,
+            platform=client_platform,
+            conversation=conversation_id,
+            record=record_origin,
+            sampled=sampled,
+            group=_coalescing_group,
+            decode=decode,
+        )
         held_response = await _coalescing_try_offer(
             store,
             artifacts,
@@ -1009,6 +1019,7 @@ async def accept_upload(
             ),
             upload_arguments,
             evidence,
+            check_overlap=check_overlap,
         )
         if held_response is not None:
             return held_response
@@ -1024,6 +1035,16 @@ async def accept_upload(
         decode_paths = paths
         if sampled and decode is None:
             sample_directory, decode_paths = await run_blocking(sync_executor, _private_sample_paths, paths)
+        decode_context = _source_decode_context(
+            intake_context,
+            client_device_id,
+            source,
+            should_lock,
+            record_origin,
+            conversation_id,
+            sampled,
+            _coalescing_group,
+        )
         iterator = (
             decode(max_unit_seconds)
             if decode is not None
@@ -1031,22 +1052,27 @@ async def accept_upload(
                 decode_paths,
                 max_unit_seconds,
                 uid,
-                _source_decode_context(
-                    intake_context,
-                    client_device_id,
-                    source,
-                    should_lock,
-                    record_origin,
-                    conversation_id,
-                    sampled,
-                    _coalescing_group,
-                ),
+                decode_context,
                 decoder=upload_decoder(uid, client_device_id, intake_context),
             )
         )
-        items = []
-        source_aliases = {}
-
+        overlap = None
+        per_file = False
+        if check_overlap:
+            phase = 'wal_overlap'
+            overlap = wal_overlap.IntakeOverlap(
+                store,
+                artifacts,
+                uid,
+                client_device_id,
+                source,
+                should_lock,
+                context.generation,
+                content_id,
+                time.time(),
+            )
+            per_file = source_reuse_eligible(decode_paths, decode_context)
+            iterator = overlap.prepare(iterator)
         # Experiment batch_frame_outcomes: the source frames each unit holds, kept for the status read.
         frame_runs: dict[str, tuple] = {}
 
@@ -1075,8 +1101,9 @@ async def accept_upload(
                 capture_time_trust='untrusted' if getattr(unit, 'recovery_id', None) else None,
             )
 
-        from utils.stt.batch_language import resolve_language
-        from utils.batch_pipeline.language_probe_authorization import ServingLanguageProbeGuard
+        def set_phase(value):
+            nonlocal phase
+            phase = value
 
         # A sampled upload is decided whole before anything is staged: every unit's strict-VAD
         # speech must be Parakeet-safe vendor audio LID, and every further 30 s of it a Parakeet
@@ -1086,104 +1113,43 @@ async def accept_upload(
         # no unit inherits another's language.
         queue, decisions = [], {}
         if sampled:
-
-            def set_sample_phase(value):
-                nonlocal phase
-                phase = value
-
             sample = await _sample_language_units(
-                iterator, unit_item, store, input_language, uid, target, user, evidence, set_sample_phase
+                iterator, unit_item, store, input_language, uid, target, user, evidence, set_phase
             )
             if sample is None:
                 future_capture_request.mark(FutureCaptureOutcome.ROUTE_DECLINED)
                 return None
             queue, decisions = sample
-        # A missing-input repair replays these exact decisions; it never probes again.
-        repair_languages: dict[str, dict] = {}
-        packing = IntakePacking(upload_arguments, canonical_decode=decode is None)
-        phase = 'decode'
-        while unit := (
-            queue.pop(0) if queue else None if sampled else await run_blocking(sync_executor, _next_unit, iterator)
-        ):
-            if len(items) >= 128:
-                raise ValueError('capture bundle exceeds bounded conversation-unit limit')
-            item = unit_item(unit, len(items))
-            if item.source_reuse_key:
-                from utils.batch_pipeline.source_reuse_intake import stage_alias
-
-                alias = await stage_alias(
-                    store,
-                    artifacts,
-                    item,
-                    unit,
-                    {
-                        **(intake_context or {}),
-                        'owner_id': uid,
-                        'job_id': public_job_id,
-                        'content_id': content_id,
-                        'segment_id': item.segment_id,
-                        'capture_at': item.capture_at,
-                        'source': source,
-                        'should_lock': should_lock,
-                        'client_device_id': client_device_id,
-                        'client_platform': client_platform,
-                    },
-                    record_origin=record_origin,
-                )
-                if alias is not None:
-                    staged, proposal = alias
-                    items.append(staged)
-                    source_aliases[item.segment_id] = proposal
-                    packing.note_alias(item.segment_id)
-                    continue
-            if len(items) in decisions:
-                # This unit was classified above under fresh authority (silent units on their own audio).
-                language_decision = decisions[len(items)]
-            else:
-                phase = 'language_probe'
-                probe_guard = ServingLanguageProbeGuard(store, item, authorize=batch_artifact_authorize)
-                # Every self/vendor classification gets fresh dispatch authority on CPU.
-                language_decision = await run_blocking(
-                    sync_executor,
-                    resolve_language,
-                    input_language,
-                    unit.wav,
-                    surface='batch',
-                    cohort_key=uid,
-                    before_probe=probe_guard,
-                    before_self_probe=probe_guard,
-                )
-                # Refusal preserves the caller's source; never acknowledge or admit it.
-                probe_guard.raise_if_denied()
-            proof = _frozen_language_proof(input_language, language_decision)
-            repair_languages[item.segment_id] = proof
-            packing.note(item.segment_id, unit, proof)
-            phase = 'freeze_audio'
-            frozen = await run_blocking(
-                sync_executor,
-                with_context,
-                unit.wav,
-                {
-                    **(intake_context or {}),
-                    'owner_id': uid,
-                    'job_id': public_job_id,
-                    'content_id': content_id,
-                    'segment_id': item.segment_id,
-                    'capture_at': item.capture_at,
-                    'source': source,
-                    'should_lock': should_lock,
-                    'client_device_id': client_device_id,
-                    'client_platform': client_platform,
-                    'conversation_id': conversation_id,
-                    'capture_coverage_runs': list(getattr(unit, 'coverage_runs', ())),
-                    **proof,
-                },
-            )
-            phase = 'stage_audio'
-            uri = await run_blocking(storage_executor, artifacts.stage_audio, item, frozen, record_origin=record_origin)
-            # Provider units are funded by the provider stage, not GPU compute admission.
-            items.append(replace(item, audio_uri=uri, requires_compute_admission=not provider))
-            phase = 'decode'
+        items, source_aliases, repair_languages, packing = await _stage_upload_units(
+            iterator,
+            queue,
+            decisions,
+            unit_item,
+            store,
+            artifacts,
+            overlap,
+            canonical_decode=decode is None,
+            sampled=sampled,
+            provider=provider,
+            record_origin=record_origin,
+            input_language=input_language,
+            upload_arguments=upload_arguments,
+            set_phase=set_phase,
+            audio_context={
+                **(intake_context or {}),
+                'owner_id': uid,
+                'job_id': public_job_id,
+                'content_id': content_id,
+                'source': source,
+                'should_lock': should_lock,
+                'client_device_id': client_device_id,
+                'client_platform': client_platform,
+            },
+            conversation_id=conversation_id,
+        )
+        if not items and overlap is not None and overlap.cuts:
+            await run_blocking(db_executor, store.run, overlap.commit)
+            return covered_response()
         if not items and serving_for('CAPTURE_COVERAGE_MODE', uid):
             return covered_response()
         binding = ProjectionBinding(
@@ -1239,6 +1205,11 @@ async def accept_upload(
                 'lane': lane,
                 'repair_lineage': lineage_record(intake_context),
                 'repair_languages': repair_languages,
+                **(
+                    {'wal_overlap_repair': {'cuts': overlap.cuts, 'ceiling': max_unit_seconds, 'per_file': per_file}}
+                    if overlap is not None and overlap.cuts
+                    else {}
+                ),
                 **context_fields(intake_context),
                 # Funded period the owner's choice was made in (cap-hold re-entry); projection
                 # attributes usage to it across a month rollover (lane 6, Subscription ruling B).
@@ -1256,6 +1227,7 @@ async def accept_upload(
             source_aliases=source_aliases,
             packing_observations=packing_observations,
             intake_refusal=intake_refusal,
+            wal_overlap_commit=overlap.commit if overlap is not None else None,
         )
         phase = 'wake'
         for row_id, wake_token in wakes.items():
@@ -1290,6 +1262,104 @@ async def accept_upload(
             await run_blocking(sync_executor, iterator.close)
         if sample_directory is not None:
             await run_blocking(sync_executor, shutil.rmtree, sample_directory, True)
+
+
+async def _stage_upload_units(
+    iterator,
+    queue,
+    decisions,
+    unit_item,
+    store,
+    artifacts,
+    overlap,
+    *,
+    canonical_decode,
+    sampled,
+    provider,
+    record_origin,
+    input_language,
+    upload_arguments,
+    set_phase,
+    audio_context,
+    conversation_id,
+):
+    from utils.stt.batch_language import resolve_language
+    from utils.batch_pipeline.language_probe_authorization import ServingLanguageProbeGuard
+
+    uid = audio_context['owner_id']
+    # A missing-input repair replays these exact decisions; it never probes again.
+    repair_languages: dict[str, dict] = {}
+    items = []
+    source_aliases = {}
+    packing = IntakePacking(upload_arguments, canonical_decode=canonical_decode)
+    set_phase('decode')
+    while unit := (
+        queue.pop(0) if queue else None if sampled else await run_blocking(sync_executor, _next_unit, iterator)
+    ):
+        if len(items) >= 128:
+            raise ValueError('capture bundle exceeds bounded conversation-unit limit')
+        item = unit_item(unit, len(items))
+        if overlap is not None:
+            overlap.note(item)
+        if item.source_reuse_key:
+            from utils.batch_pipeline.source_reuse_intake import stage_alias
+
+            alias = await stage_alias(
+                store,
+                artifacts,
+                item,
+                unit,
+                {**audio_context, 'segment_id': item.segment_id, 'capture_at': item.capture_at},
+                record_origin=record_origin,
+            )
+            if alias is not None:
+                staged, proposal = alias
+                items.append(staged)
+                source_aliases[item.segment_id] = proposal
+                packing.note_alias(item.segment_id)
+                continue
+        if len(items) in decisions:
+            # This unit was classified above under fresh authority (silent units on their own audio).
+            language_decision = decisions[len(items)]
+        else:
+            set_phase('language_probe')
+            probe_guard = ServingLanguageProbeGuard(store, item, authorize=batch_artifact_authorize)
+            # Every self/vendor classification gets fresh dispatch authority on CPU.
+            language_decision = await run_blocking(
+                sync_executor,
+                resolve_language,
+                input_language,
+                unit.wav,
+                surface='batch',
+                cohort_key=uid,
+                before_probe=probe_guard,
+                before_self_probe=probe_guard,
+            )
+            # Refusal preserves the caller's source; never acknowledge or admit it.
+            probe_guard.raise_if_denied()
+        proof = _frozen_language_proof(input_language, language_decision)
+        repair_languages[item.segment_id] = proof
+        packing.note(item.segment_id, unit, proof)
+        set_phase('freeze_audio')
+        frozen = await run_blocking(
+            sync_executor,
+            with_context,
+            unit.wav,
+            {
+                **audio_context,
+                'segment_id': item.segment_id,
+                'capture_at': item.capture_at,
+                'conversation_id': conversation_id,
+                'capture_coverage_runs': list(getattr(unit, 'coverage_runs', ())),
+                **proof,
+            },
+        )
+        set_phase('stage_audio')
+        uri = await run_blocking(storage_executor, artifacts.stage_audio, item, frozen, record_origin=record_origin)
+        # Provider units are funded by the provider stage, not GPU compute admission.
+        items.append(replace(item, audio_uri=uri, requires_compute_admission=not provider))
+        set_phase('decode')
+    return items, source_aliases, repair_languages, packing
 
 
 async def _upload_failure_response(
@@ -1399,7 +1469,12 @@ async def _coalescing_try_offer(
     eligibility: tuple,
     arguments: dict,
     evidence: IntakeRouteEvidence | None,
+    *,
+    check_overlap: bool = False,
 ) -> JSONResponse | None:
+    if check_overlap:
+        # The unbound iOS lane compares and admits the same original bundle.
+        return None
     if upload_capture_trust(arguments.get('intake_context')) == 'untrusted':
         return None  # Do not pack independent unknown-date sources together.
     if not _coalescing_eligible(*eligibility):

@@ -67,7 +67,7 @@ def _repair_evidence(store, binding, snapshots, intake_context):
         if not isinstance(proof, dict) or not isinstance(proof.get('stt_language'), str):
             raise _hold('language_unproven')
         languages[sid] = {key: proof.get(key) for key in LANGUAGE_KEYS}
-    return {**context, **lineage}, languages
+    return {**context, **lineage}, languages, intake.get('wal_overlap_repair')
 
 
 def _original_unit(jobs, index, unit):
@@ -126,8 +126,11 @@ async def restore_upload(
     if plan is None:
         return None
     binding, jobs, snapshots = plan
-    context, languages = await run_blocking(db_executor, _repair_evidence, store, binding, snapshots, intake_context)
-    ceiling = max(job['duration_seconds'] for job in jobs)
+    context, languages, overlap = await run_blocking(
+        db_executor, _repair_evidence, store, binding, snapshots, intake_context
+    )
+    ceiling = overlap['ceiling'] if overlap else max(job['duration_seconds'] for job in jobs)
+    per_file = overlap['per_file'] if overlap else any(job.get('source_reuse_key') for job in jobs)
     if decode is not None:
         iterator = decode(ceiling)
     elif any(job.get('capture_time_trust') == 'untrusted' for job in jobs):
@@ -147,7 +150,7 @@ async def restore_upload(
                 durable_repair=True,
             ),
         )
-    elif any(job.get('source_reuse_key') for job in jobs):
+    elif per_file:
         from utils.sync.source_reuse_decode import decode_sources
 
         # Accepted units pin per-file packing, even when new reuse is OFF.
@@ -167,6 +170,10 @@ async def restore_upload(
         )
     else:
         iterator = decode_units(paths, max_seconds=ceiling)
+    if overlap:
+        from utils.batch_pipeline.wal_overlap import replay
+
+        iterator = replay(iterator, overlap['cuts'])
     uris, count = {}, 0
     try:
         while (unit := await run_blocking(sync_executor, next, iterator, None)) is not None:

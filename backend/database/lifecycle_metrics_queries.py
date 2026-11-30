@@ -214,3 +214,22 @@ def provider_stage(client, namespace, now):
         valid = isinstance(started, (int, float)) and not isinstance(started, bool)
         rows[state] = (count, max(0.0, now - started) if valid else 0.0)
     return rows
+
+
+def in_progress_capture_stock(client, now):
+    """Indexed point-in-time stock, capped to bound each aggregation."""
+    from datetime import datetime, timezone
+
+    def count(query):
+        return int(query.limit(10001).count().get(timeout=10, retry=None)[0][0].value)
+
+    captures = _where(client.collection_group('conversations'), 'status', '==', 'in_progress')
+    counts = {('all', 'all'): count(captures)}
+    for audio, query in (
+        ('all', captures),
+        ('closed', _where(captures, 'record_audio_closed', '==', True)),
+    ):
+        for age, seconds in (('over_1h', 3600), ('over_2h', 7200)):
+            cutoff = datetime.fromtimestamp(now - seconds, timezone.utc)
+            counts[audio, age] = count(_where(query, 'finished_at', '<=', cutoff))
+    return counts

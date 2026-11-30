@@ -15,6 +15,7 @@ def entries():
         DriverEntry(prefix + 'enrichment', neutrals={'now': now}),
         DriverEntry(prefix + 'blocked_byok', neutrals={'now': now}),
         DriverEntry(prefix + 'enrichment_summary_repair'),
+        DriverEntry(prefix + 'in_progress_capture_stock', neutrals={'now': now}),
         DriverEntry(
             'utils.lifecycle_pair_census.sample',
             neutrals={'now': now},
@@ -52,6 +53,7 @@ def entries():
                     'enrichment',
                     'blocked_byok',
                     'enrichment_summary_repair',
+                    'in_progress_capture_stock',
                 )
             ),
             reason='pure filter builder; terminal observations execute inside the named sampler drivers',
