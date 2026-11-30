@@ -666,3 +666,110 @@ def test_background_load_defers_unmatched_multipart_parts(store, monkeypatch):
         assert existing[card.id]['transcript_segments'] == [*heads, tail]
     finally:
         transcript_pointer.clear_memo()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('late_offsets', [(), (110,), (110, 210)])
+async def test_cold_builder_replay_multipart_document_operations(store, monkeypatch, late_offsets):
+    """Count children fetched by a settled card's source replay and late arrivals."""
+    from database import _client, conversations as codec, transcript_multipart, transcript_pointer
+    from tests.integration.test_conversations_v3_locked_closure_cost_firestore import one_pass
+    from utils.mcp_server.errors import ToolExecutionError
+    from utils.mcp_server.handlers.conversations import get_conversation_by_id
+
+    _, synthetic, _ = store
+    client = _client.get_firestore_client()
+    started = datetime.now(timezone.utc) - timedelta(hours=1)
+    turns = [turn(offset, noise_bytes=12_000) for offset in (0, 100, 200, 300)]
+    monkeypatch.setenv('CONVERSATIONS_V3_SKIP_UNCHANGED_WRITES', 'on')
+    monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://tasks.example.test')
+    monkeypatch.setenv('FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED', 'false')
+    monkeypatch.setattr(transcript_multipart, 'get_data_plane_firestore_client', lambda: client)
+    # The same transcript must fit inline in the control arm.
+    monkeypatch.setattr(transcript_multipart, 'INLINE_TARGET', 32 * 1024)
+    monkeypatch.setattr(transcript_multipart, '_SEGMENTS_PER_PART', 1)
+    requested_parts = []
+    real_get_all = client.get_all
+
+    def count_parts(references, *args, **kwargs):
+        documents = list(references)
+        requested_parts.extend(ref.id for ref in documents if ref.parent.id == transcript_multipart.COLLECTION)
+        return real_get_all(documents, *args, **kwargs)
+
+    monkeypatch.setattr(client, 'get_all', count_parts)
+
+    async def replay(mode):
+        monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', mode)
+        owner = client.collection('users').document(f'{synthetic.id}-{mode}')
+        conversations = owner.collection('conversations')
+        source = conversations.document('multipart-replay-recording')
+        source.set(
+            {
+                'id': source.id,
+                'started_at': started,
+                'finished_at': started + timedelta(seconds=301),
+                'created_at': started,
+                'source': 'omi',
+                'status': 'completed',
+                'recording': True,
+                'data_protection_level': 'enhanced',
+                'transcript_segments': turns,
+                'v3_pending': True,
+                'v3_pending_since': started,
+            }
+        )
+        try:
+            first = await one_pass(client, owner, outline_every=None)
+            cards = [doc for doc in conversations.stream() if doc.id != source.id]
+            assert len(cards) == 1, first
+            card = cards[0]
+            stored = card.get('transcript_segments')
+            assert transcript_multipart.is_multipart(stored) == (mode == 'on')
+            claims = source.get().get('claims')
+            assert claims
+            assert source.get().get('v3_pending') is False
+            paging = {'conversation_id': card.id, 'max_segments': 1}
+            cursor = None
+            if late_offsets:
+                cursor = get_conversation_by_id(owner.id, paging)['next_cursor']
+                assert cursor
+            requested_parts.clear()
+            transcript_pointer.clear_memo()
+            pending = {'v3_pending': True, 'v3_pending_since': started}
+            if late_offsets:
+                pending['transcript_segments'] = sorted(
+                    [*turns, *(turn(offset) for offset in late_offsets)], key=lambda segment: segment['start']
+                )
+            source.update(pending)
+            result = await one_pass(client, owner, outline_every=None)
+            child_reads = tuple(requested_parts)
+            assert source.get().get('claims') == claims, result
+            assert source.get().get('v3_pending') is False, result
+            current = card.reference.get()
+            if late_offsets:
+                previous_parts = transcript_multipart.Manifest.parse(stored).parts
+                assert child_reads == tuple(previous_parts[offset // 100] for offset in late_offsets), result
+                current_parts = transcript_multipart.Manifest.parse(current.get('transcript_segments')).parts
+                assert set(previous_parts) <= set(current_parts)
+                assert len(current_parts) == len(previous_parts) + len(late_offsets)
+                decoded = codec.decode_transcript_segments_verified(owner.id, current.get('transcript_segments'), True)
+                assert [line['id'] for line in decoded] == [line['id'] for line in pending['transcript_segments']]
+                with pytest.raises(ToolExecutionError, match='Discard previous pages and restart'):
+                    get_conversation_by_id(owner.id, {**paging, 'cursor': cursor})
+                assert get_conversation_by_id(owner.id, paging)['next_cursor']
+            else:
+                assert current.update_time == card.update_time, result
+            return result, child_reads
+        finally:
+            transcript_pointer.clear_memo()
+            client.recursive_delete(owner)
+
+    multipart, multipart_children = await replay('on')
+    if late_offsets:
+        return
+    inline, inline_children = await replay('off')
+    assert not inline_children
+    assert not multipart_children, multipart
+    assert multipart['reads'] == inline['reads']
+    assert multipart['writes'] == inline['writes']
+    print({'inline': inline, 'multipart': multipart, 'multipart_child_reads': len(multipart_children)})

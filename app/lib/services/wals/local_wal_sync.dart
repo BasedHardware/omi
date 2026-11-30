@@ -1241,11 +1241,12 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       if (!shouldStored) continue;
       final syncedOffset = syncedPrefixCount(runSynced);
       final frameCount = run.end - run.start;
-      final holdTransportTail = _holdNewTransportTail(retainUnconfirmed, syncedOffset, frameCount);
       final timerStart = run.claimable
           ? (selectionStartSeconds + run.start / _framesPerSecond).floor()
           : legacySelectionTimerStart + run.start ~/ _framesPerSecond;
       final first = runFrames.first;
+      final phoneOnly = onDeviceOnly ?? _pendingPhoneOnly;
+      final tail = _newTailDisposition(first, retainUnconfirmed, syncedOffset == frameCount, phoneOnly);
       final live = _liveEvidenceFor(runFrames);
       final micStart = first.micSampleStart;
       final micSamples = run.claimable &&
@@ -1275,10 +1276,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           timerStart: timerStart,
           data: runFrames.map((f) => f.payload).toList(),
           storage: WalStorage.mem,
-          onDeviceOnly: onDeviceOnly ?? _pendingPhoneOnly,
-          capturedOnDeviceOnly: onDeviceOnly ?? _pendingPhoneOnly,
-          holdForUser: holdTransportTail,
-          status: !holdTransportTail && syncedOffset == frameCount ? WalStatus.synced : WalStatus.miss,
+          onDeviceOnly: phoneOnly,
+          capturedOnDeviceOnly: phoneOnly,
+          holdForUser: tail.held,
+          status: tail.status,
           device: _deviceId ?? "omi",
           deviceModel: _deviceModel ?? "Omi",
           deviceType: _bufferDeviceType,
@@ -1341,14 +1342,22 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     if (notifyListeners) _notifyUpdated(generation);
   }
 
-  // A transport-only tail that the normal policy would have dropped remains
-  // available for manual recovery. The shutdown path does not add permission
-  // to automatically upload a copy that the server may already hold.
-  bool _holdNewTransportTail(bool retainUnconfirmed, int syncedOffset, int count) =>
-      retainUnconfirmed &&
-      syncedOffset == count &&
-      !_keepsLiveSafetyCopy &&
-      !SharedPreferencesUtil().unlimitedLocalStorageEnabled;
+  ({WalStatus status, bool held}) _newTailDisposition(
+    WalFrame first,
+    bool retainUnconfirmed,
+    bool fullySent,
+    bool phoneOnly,
+  ) {
+    if (!fullySent) return (status: WalStatus.miss, held: false);
+    final preferences = SharedPreferencesUtil();
+    if (!retainUnconfirmed || _keepsLiveSafetyCopy || preferences.unlimitedLocalStorageEnabled) {
+      return (status: WalStatus.synced, held: false);
+    }
+    // A socket send does not confirm custody. For ordinary pendant capture,
+    // use the existing pending queue and let a server receipt settle the copy.
+    final automatic = _isPendantFrame(first) && !phoneOnly;
+    return (status: WalStatus.miss, held: !automatic);
+  }
 
   ({int? start, int? end, int? ringId, int? epoch}) _liveEvidenceFor(List<WalFrame> frames) =>
       stableLiveWalEvidence(frames, _deviceId, _custody);
@@ -1411,7 +1420,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         retainUnconfirmed: retainUnconfirmed,
       );
     } else {
-      final holdTransportTail = _holdNewTransportTail(retainUnconfirmed, syncedOffset, frameCount);
+      final tail = _newTailDisposition(frames.first, retainUnconfirmed, syncedOffset == frameCount, _pendingPhoneOnly);
       final wal = Wal(
         codec: _codec,
         timerStart: timerStart,
@@ -1419,8 +1428,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         storage: WalStorage.mem,
         onDeviceOnly: _pendingPhoneOnly,
         capturedOnDeviceOnly: _pendingPhoneOnly,
-        holdForUser: holdTransportTail,
-        status: !holdTransportTail && syncedOffset == frameCount ? WalStatus.synced : WalStatus.miss,
+        holdForUser: tail.held,
+        status: tail.status,
         device: _deviceId ?? "omi",
         deviceModel: _deviceModel ?? "Omi",
         deviceType: _bufferDeviceType,
@@ -1477,6 +1486,20 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       final wal = wals[i];
 
       if (wal.storage == WalStorage.mem) {
+        if (wal.status == WalStatus.miss &&
+            !wal.holdForUser &&
+            !wal.onDeviceOnly &&
+            wal.totalFrames > 0 &&
+            wal.syncedFrameOffset == wal.totalFrames) {
+          // Ordinary live tails use the same raw consent checks as recovered
+          // audio. Malformed settings must not turn into automatic permission.
+          try {
+            wal.holdForUser = _cloudUploadNeedsHold(await SharedPreferences.getInstance());
+          } catch (_) {
+            wal.holdForUser = true;
+          }
+          if (!_isCurrent(generation)) return;
+        }
         // A policy edge may share a partially filled chunk with previously sent
         // frames. Conservatively retain the whole chunk; never upload its local tail.
         // Custody was latched when these frames were captured.
@@ -1588,6 +1611,13 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         if (!_liveProofPendingWalIds.contains(_durableKey(wal))) continue;
         await _reportDurableLiveWal(wal, generation);
         _liveProofPendingWalIds.remove(_durableKey(wal));
+      }
+      if (_isCurrent(generation)) {
+        if (durableWals.any((wal) => wal.holdForUser)) heldRevision.value++;
+        if (durableWals.any(
+            (wal) => wal.totalFrames > 0 && wal.syncedFrameOffset == wal.totalFrames && isAutoUploadEligible(wal))) {
+          unawaited(RecordingTransferCoordinator.instance.wake(WakeTrigger.liveTailDurable));
+        }
       }
     }
   }
@@ -2198,7 +2228,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         );
       } else {
         final syncedOffset = syncedPrefixCount(frameSynced);
-        final holdTransportTail = _holdNewTransportTail(retainUnconfirmed, syncedOffset, chunkFrameCount);
+        final tail =
+            _newTailDisposition(evidenceFrames.first, retainUnconfirmed, syncedOffset == chunkFrameCount, phoneOnly);
 
         // Use a distinct timerStart so we don't collide with WALs from _chunk().
         // This is the tail buffer that _chunk() left behind.
@@ -2209,8 +2240,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           storage: WalStorage.mem,
           onDeviceOnly: phoneOnly,
           capturedOnDeviceOnly: phoneOnly,
-          holdForUser: holdTransportTail,
-          status: !holdTransportTail && syncedOffset == chunkFrameCount ? WalStatus.synced : WalStatus.miss,
+          holdForUser: tail.held,
+          status: tail.status,
           device: _deviceId ?? "omi",
           deviceModel: _deviceModel ?? "Omi",
           deviceType: _bufferDeviceType,

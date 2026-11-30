@@ -6,9 +6,12 @@ encoded payload and are scoped to the owner and conversation.
 """
 
 from bisect import bisect_right
+from copy import deepcopy
 from dataclasses import dataclass
 from hashlib import sha256
+from hmac import compare_digest, digest
 import json
+import math
 import re
 import zlib
 from typing import Mapping
@@ -102,21 +105,29 @@ class Manifest:
             yield segments
 
     def load_encoded(self, uid, *, firestore_client=None):
+        blobs = self.load_parts(uid, self.parts, firestore_client=firestore_client)
+        return [*(blobs[key] for key in self.parts), self.tail]
+
+    def load_parts(self, uid, keys, *, firestore_client=None):
+        if not keys:
+            return {}
+        if not set(keys) <= set(self.parts):
+            raise InvalidMultipartTranscript('multipart transcript contains an unknown part')
         client = firestore_client or get_data_plane_firestore_client()
         card = client.collection('users').document(uid).collection('conversations').document(self.conversation_id)
         parts = card.collection(COLLECTION)
-        references = [parts.document(key) for key in self.parts]
+        references = [parts.document(key) for key in keys]
         blobs = {}
         for snapshot in client.get_all(references):
-            if not snapshot.exists or snapshot.id not in self.parts:
+            if not snapshot.exists or snapshot.id not in keys:
                 raise InvalidMultipartTranscript('multipart transcript part unavailable')
             blob = _blob((snapshot.to_dict() or {}).get('blob'))
             if part_id(blob) != snapshot.id:
                 raise InvalidMultipartTranscript('multipart transcript part integrity failed')
             blobs[snapshot.id] = blob
-        if len(blobs) != len(self.parts):
+        if len(blobs) != len(keys):
             raise InvalidMultipartTranscript('multipart transcript part unavailable')
-        return [*(blobs[key] for key in self.parts), self.tail]
+        return blobs
 
 
 def parts_for_removal(transaction, conversations, rows, *, limit):
@@ -168,24 +179,14 @@ def should_partition(row, prior, encoded):
     )
 
 
-def prepare_write(uid, row, prior, encoded):
-    """Plan all part mutations before opening a Firestore transaction."""
-    from copy import deepcopy
-    from hmac import digest
-    from database import conversations
+def _storage_segments(segments):
     from config import speaker_match_scores as match_scores
     from utils.agent_capabilities.transcripts import originals
-    from utils.conversations import speaker_grouping_storage
     from utils.conversations.transcript_hash import canonicalize_transcript_segments_for_storage
-    from utils.encryption import derive_key
 
-    old = prior.get(PRIOR_FIELD, prior.get('transcript_segments'))
-    if not should_partition(row, prior, encoded):
-        return None
-
-    segments = deepcopy(row.get('transcript_segments'))
     if not isinstance(segments, list) or any(not isinstance(segment, dict) for segment in segments):
         raise InvalidMultipartTranscript('multipart conversion requires supported transcript evidence')
+    segments = deepcopy(segments)
     if any('original_text' in segment for segment in segments):
         segments = originals(segments)
     for segment in segments:
@@ -193,7 +194,91 @@ def prepare_write(uid, row, prior, encoded):
         # Recurring voice pointers are revocable. Existing multipart rows may
         # take more speech, but these optional pointers only persist inline.
         segment.pop('recurring_voice_id', None)
-    segments = canonicalize_transcript_segments_for_storage(segments)
+    return canonicalize_transcript_segments_for_storage(segments)
+
+
+def _protect_part(uid, batch):
+    from utils.conversations import speaker_grouping_storage
+
+    protected = deepcopy(batch)
+    speaker_grouping_storage.protect_segments(protected, uid)
+    verified = deepcopy(protected)
+    if not speaker_grouping_storage.reveal_segments(verified, uid, report_rejection=False) or any(
+        before.get('provider_speaker') and before['provider_speaker'] != after.get('provider_speaker')
+        for before, after in zip(batch, verified, strict=True)
+    ):
+        return None
+    for segment in verified:
+        segment.pop(speaker_grouping_storage.FIELD, None)
+    return protected, verified
+
+
+def _fingerprint(secret, level, verified):
+    plain = json.dumps([level, verified], sort_keys=True, separators=(',', ':')).encode()
+    return digest(secret, plain, 'sha256').hex()
+
+
+def _by_starts(segments, starts):
+    groups = [[] for _ in range(max(1, len(starts)))]
+    cuts = starts[1:]
+    for segment in segments:
+        groups[bisect_right(cuts, segment['start'])].append(segment)
+    return groups
+
+
+def hydrate_replay(uid, raw, level, segments):
+    """Reuse verified source segments and hydrate only the unmatched stored parts."""
+    from utils.conversations.speaker_grouping_storage import MultipartSegments
+    from utils.encryption import derive_key
+
+    manifest = Manifest.parse(raw)
+    starts = raw.get('starts')
+    receipts = raw.get('fingerprints')
+    tail_receipt = raw.get('tail_fingerprint')
+    if (
+        not isinstance(starts, list)
+        or len(starts) != len(manifest.parts) + 1
+        or any(type(start) not in (float, int) or not math.isfinite(start) for start in starts)
+        or any(left >= right for left, right in zip(starts, starts[1:]))
+        or not isinstance(receipts, list)
+        or len(receipts) != len(manifest.parts)
+        or any(not isinstance(value, str) or _DIGEST.fullmatch(value) is None for value in [*receipts, tail_receipt])
+        or not isinstance(raw.get('decoded_sizes'), list)
+        or sum(manifest.decoded_sizes) > MAX_DECODED_TRANSCRIPT_BYTES
+        or len(segments) > (MAX_PARTS + 1) * _SEGMENTS_PER_PART
+    ):
+        return None
+    secret = derive_key(uid)
+    rebuilt = []
+    for group, start, expected in zip(
+        _by_starts(_storage_segments(segments), starts), starts, [*receipts, tail_receipt]
+    ):
+        evidence = (
+            _protect_part(uid, group) if 0 < len(group) <= _SEGMENTS_PER_PART and group[0]['start'] == start else None
+        )
+        rebuilt.append(
+            evidence[0]
+            if evidence is not None and compare_digest(_fingerprint(secret, level, evidence[1]), expected)
+            else None
+        )
+    missing = [key for key, part in zip(manifest.parts, rebuilt) if part is None]
+    blobs = manifest.load_parts(uid, missing)
+    return MultipartSegments(
+        part if part is not None else _decode_part(uid, manifest.tail if key is None else blobs[key], size)[0]
+        for part, key, size in zip(rebuilt, [*manifest.parts, None], manifest.decoded_sizes, strict=True)
+    )
+
+
+def prepare_write(uid, row, prior, encoded):
+    """Plan all part mutations before opening a Firestore transaction."""
+    from database import conversations
+    from utils.encryption import derive_key
+
+    old = prior.get(PRIOR_FIELD, prior.get('transcript_segments'))
+    if not should_partition(row, prior, encoded):
+        return None
+
+    segments = _storage_segments(row.get('transcript_segments'))
     level = row.get('data_protection_level') or 'standard'
     if level not in {'standard', 'enhanced'}:
         raise InvalidMultipartTranscript('unsupported multipart transcript protection')
@@ -223,24 +308,15 @@ def prepare_write(uid, row, prior, encoded):
     secret = derive_key(uid)
 
     def partition(batch):
-        protected = deepcopy(batch)
-        speaker_grouping_storage.protect_segments(protected, uid)
-        verified = deepcopy(protected)
-        placements_kept = speaker_grouping_storage.reveal_segments(verified, uid, report_rejection=False) and all(
-            not before.get('provider_speaker') or before['provider_speaker'] == after.get('provider_speaker')
-            for before, after in zip(batch, verified, strict=True)
-        )
-        decoded_size = len(json.dumps(protected).encode())
-        if placements_kept and decoded_size <= MAX_DECODED_PART_BYTES:
-            blob = conversations._protect_json_value(protected, uid, level)  # pyright: ignore[reportPrivateUsage]
-        else:
-            blob = None
-        if blob is not None and len(blob) < MAX_PART_BYTES:
-            for segment in verified:
-                segment.pop(speaker_grouping_storage.FIELD, None)
-            plain = json.dumps([level, verified], sort_keys=True, separators=(',', ':')).encode()
-            yield digest(secret, plain, 'sha256').hex(), blob, batch[0]['start'], decoded_size
-            return
+        evidence = _protect_part(uid, batch)
+        if evidence is not None:
+            protected, verified = evidence
+            decoded_size = len(json.dumps(protected).encode())
+            if decoded_size <= MAX_DECODED_PART_BYTES:
+                blob = conversations._protect_json_value(protected, uid, level)  # pyright: ignore[reportPrivateUsage]
+                if blob is not None and len(blob) < MAX_PART_BYTES:
+                    yield _fingerprint(secret, level, verified), blob, batch[0]['start'], decoded_size
+                    return
         if len(batch) == 1:
             raise InvalidMultipartTranscript(
                 'an atomic transcript segment or its speaker evidence exceeds its part budget'
@@ -249,11 +325,8 @@ def prepare_write(uid, row, prior, encoded):
         yield from partition(batch[:middle])
         yield from partition(batch[middle:])
 
-    groups = [[] for _ in range(max(1, len(old_starts)))]
-    for segment in segments:
-        # Preserve the boundaries of independently encoded older parts.
-        # Only a growing or edited part may need to split again.
-        groups[bisect_right(old_starts[1:], segment['start'])].append(segment)
+    # Preserve the boundaries of independently encoded older parts.
+    groups = _by_starts(segments, old_starts)
     parts = [
         item
         for group in groups

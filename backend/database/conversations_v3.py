@@ -192,7 +192,7 @@ def merge_donors_have_tasks(uid, donor_ids, *, firestore_client=None, transactio
 _DEFERRED_PARTS = '_v3_deferred_multipart_snapshot'
 
 
-def decode_row(uid, snapshot, *, data=None, defer_multipart=False) -> dict[str, Any] | None:
+def decode_row(uid, snapshot, *, data=None, defer_multipart=False, replay=None) -> dict[str, Any] | None:
     data = (snapshot.to_dict() or {}) if data is None else data
     if not snapshot.exists:
         return None
@@ -201,7 +201,10 @@ def decode_row(uid, snapshot, *, data=None, defer_multipart=False) -> dict[str, 
     loaded_fields = collisions.fingerprint(data)
     raw_transcript = data.get('transcript_segments')
     multipart = transcript_multipart.is_multipart(raw_transcript)
-    if multipart and defer_multipart:
+    if multipart and replay is not None:
+        segments = replay
+        data = {**data, 'transcript_segments': replay}
+    elif multipart and defer_multipart:
         # Keep the captured row revision. The planner first determines
         # whether the stored transcript can participate in this pass.
         data = {key: value for key, value in data.items() if key != 'transcript_segments'}
@@ -251,10 +254,36 @@ def hydrate_multipart_candidates(uid, existing, groups):
             # A locked End can own held audio after the row's stored speech.
             end = max(end, cut)
         if not start or not end or any(start <= right and left <= end for left, right in intervals):
-            full = decode_row(uid, snapshot)
+            replay = _replay_multipart_candidate(uid, row, groups) if start and end else None
+            full = decode_row(uid, snapshot, replay=replay)
             if full is None:
                 raise Conflict('recording_decode_unavailable')
             existing[cid] = full
+
+
+def _replay_multipart_candidate(uid, row, groups):
+    """Use loaded source lines to avoid reading unchanged transcript parts."""
+    start, end = row['started_at'], row['finished_at']
+    sources = set(row.get('v3_recording_ids') or ())
+    segments = sorted(
+        (
+            {
+                **line['segment'],
+                'start': (line['start'] - start).total_seconds(),
+                'end': (line['end'] - start).total_seconds(),
+            }
+            for group in groups
+            for line in group['lines']
+            if line.get('conversation_id') in sources and start <= line['start'] <= line['end'] <= end
+        ),
+        key=lambda segment: segment['start'],
+    )
+    if not segments:
+        return None
+    raw = row[transcript_multipart.PRIOR_FIELD]
+    if not isinstance(raw, dict) or raw.get('conversation_id') != row['id']:
+        return None
+    return transcript_multipart.hydrate_replay(uid, raw, row.get('data_protection_level') or 'standard', segments)
 
 
 def _projection_transcript_bytes(row):
