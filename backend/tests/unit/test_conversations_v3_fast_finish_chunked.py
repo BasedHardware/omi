@@ -559,6 +559,8 @@ def test_two_long_passes_share_the_process_chunk_pool(monkeypatch):
 # --- Soniox first ---------------------------------------------------------------------------------
 
 
+from utils.conversations.v3 import fast_finish_soniox  # noqa: E402
+
 MODULATE_ROUTE = (('modulate', 'en', 'velma-2'), 'en')
 
 
@@ -573,9 +575,9 @@ def _soniox_setup(monkeypatch, soniox, *, route=MODULATE_ROUTE, percent='100'):
         return [{'text': 'default', 'timestamp': [0.0, 1.0], 'speaker': 'SPEAKER_00'}]
 
     if percent is None:
-        monkeypatch.delenv(fast_finish.SONIOX_PERCENT_ENV, raising=False)
+        monkeypatch.delenv(fast_finish_soniox.PERCENT_ENV, raising=False)
     else:
-        monkeypatch.setenv(fast_finish.SONIOX_PERCENT_ENV, percent)
+        monkeypatch.setenv(fast_finish_soniox.PERCENT_ENV, percent)
     monkeypatch.setattr(pre_recorded, 'prerecorded_bytes_route', lambda pcm, language, **kwargs: route)
     monkeypatch.setattr(pre_recorded, 'prerecorded_from_bytes', modulate)
     monkeypatch.setattr(soniox_batch, 'transcribe', soniox)
@@ -612,7 +614,7 @@ def test_an_admitted_owner_sends_every_chunk_to_soniox_inside_the_pass_deadline(
     for header, duration, kwargs in calls:
         assert header == b'RIFF' and 0 < duration <= fast_finish.CHUNK_SECONDS
         assert kwargs['failover'] is True and kwargs['retry_rate_limits'] is False and kwargs['language'] == 'en'
-        assert kwargs['poll_seconds'] == fast_finish.SONIOX_POLL_SECONDS
+        assert kwargs['poll_seconds'] == fast_finish_soniox.POLL_SECONDS
         assert before < kwargs['until'] <= time.monotonic() + fast_finish.PASS_DEADLINE_SECONDS
 
 
@@ -622,9 +624,9 @@ def test_the_soniox_switch_is_off_by_default_and_by_uid_bucket(monkeypatch):
     for percent in (None, '0', 'many'):
         default = _soniox_setup(monkeypatch, never, percent=percent)
         assert _soniox_run(unit, read)[0] == 'written' and len(default) == 3
-        assert fast_finish.soniox_first(UID) is False
-    monkeypatch.setenv(fast_finish.SONIOX_PERCENT_ENV, '100')
-    assert fast_finish.soniox_first(UID) is True and fast_finish.soniox_first('') is False
+        assert fast_finish_soniox.first(UID) is False
+    monkeypatch.setenv(fast_finish_soniox.PERCENT_ENV, '100')
+    assert fast_finish_soniox.first(UID) is True and fast_finish_soniox.first('') is False
 
 
 def test_a_soniox_failure_moves_the_rest_of_the_pass_to_the_default_provider(monkeypatch):
@@ -638,11 +640,11 @@ def test_a_soniox_failure_moves_the_rest_of_the_pass_to_the_default_provider(mon
         raise soniox_batch.SonioxBatchError('rate_limited', status_code=429)
 
     default = _soniox_setup(monkeypatch, soniox)
-    failed = fast_finish.PROVIDER_REQUESTS.labels('soniox', 'rate_limited')._value.get()
+    failed = fast_finish_soniox.REQUESTS.labels('soniox', 'rate_limited')._value.get()
     outcome, segments = _soniox_run(unit, read)
     # The chunk's one retry went to the default provider; Soniox was asked once.
     assert outcome == 'written' and len(calls) == 1 and len(default) == 1
-    assert fast_finish.PROVIDER_REQUESTS.labels('soniox', 'rate_limited')._value.get() == failed + 1
+    assert fast_finish_soniox.REQUESTS.labels('soniox', 'rate_limited')._value.get() == failed + 1
 
 
 def test_a_soniox_refusal_sends_nothing_and_the_same_request_uses_the_default_provider(monkeypatch):
