@@ -61,7 +61,7 @@ PROBE_SECONDS = Counter(
 )
 PROBE_OUTCOMES = Counter('omi_batch_pipeline_language_probe_total', 'One outcome per LID probe call', ['outcome'])
 # Sticky per-conversation multilingual decisions at sync intake: `reused` per unit that skipped its probe,
-# `miss` and `read_error` per upload read, `recorded` and `write_error` per write attempt.
+# `miss` and `read_error` per upload read, `recorded`, `fenced` and `write_error` per write attempt.
 DECISION_REUSE = Counter(
     'omi_batch_pipeline_language_decision_reuse_total',
     'Per-conversation multilingual LID decisions reused instead of probing',

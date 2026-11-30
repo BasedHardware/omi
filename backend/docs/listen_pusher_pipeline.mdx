@@ -7477,7 +7477,10 @@ intake probe for an upload with a conversation id is a confident vendor answer (
 at or above the audio-LID confidence floor) naming a language Parakeet does not serve, intake records that
 decision for the owner and conversation in `batch_pipeline_{stage}_language_decisions` for seven days
 (`expires_at`). The row carries `owner_key` and `conversation_id`, so account and conversation erasure
-delete it like the other batch rows. Both probe sites, the sampled
+delete it like the other batch rows, and it is written in one batch store transaction behind the standard
+batch write fence (`check_privacy`: the authorized owner privacy generation and the source conversations'
+tombstones), after re-reading the row: a purge that finished first refuses the write (`fenced`), and a live
+decision another upload committed first is kept, never overwritten. Both probe sites, the sampled
 pre-pass and the per-unit loop, read it at most once per upload and reuse a live record as the same
 `LanguageDecision` instead of probing, so the frozen `stt_language*` proof is identical to a fresh
 multilingual answer. A Parakeet-safe answer is never recorded or reused, and a stored decision the current

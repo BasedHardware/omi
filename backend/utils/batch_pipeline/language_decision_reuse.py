@@ -8,7 +8,9 @@ unit of every upload. Invariants:
   leaves Parakeet and no unit inherits a Parakeet route. A low-confidence or supported-language answer
   (for example noisy English) is never recorded, so one noisy unit cannot move a conversation off
   Parakeet. A stored decision the current rules would not record is a miss, never reused.
-- One point read per upload (lazily, at the first unit that would probe) and at most one write.
+- One point read per upload (lazily, at the first unit that would probe) and at most one write, in a
+  transaction fenced like every batch intake write (owner privacy generation, conversation tombstones);
+  a refused fence writes nothing.
 - Any read or write error falls back to today's probe; a write error never fails the upload.
 - The switch off, an upload without a conversation, or a declared input language: no I/O at all.
 """
@@ -20,6 +22,7 @@ from datetime import datetime, timezone
 from config.batch_pipeline_language import language_decision_reuse_enabled
 from config.prerecorded_language import audio_lid_confidence_floor, language_class
 from database import batch_pipeline_language_decisions as decisions_store
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from utils.executors import db_executor, run_blocking
 from utils.stt import batch_language
 
@@ -58,7 +61,6 @@ class ConversationLanguageMemo:
         )
         self._read = False
         self._failed = False  # a read error: probe as today and never write blind
-        self._exists = False
         self._written = False
         self._live: batch_language.LanguageDecision | None = None
 
@@ -83,7 +85,6 @@ class ConversationLanguageMemo:
                     'event=batch_language_decision_reuse outcome=read_error exception_type=%s', type(error).__name__
                 )
                 return None
-            self._exists = result.exists
             self._live = self._decision(result.live)
             if self._live is None:
                 _count('miss')
@@ -103,43 +104,62 @@ class ConversationLanguageMemo:
         # The floors may have moved since it was recorded: a decision no longer sticky is re-probed, never inherited.
         return decision if _sticky(decision) else None
 
-    async def remember(self, decision) -> None:
-        """Record a fresh probe's multilingual answer once per upload, when no live record exists."""
+    async def remember(self, decision, item) -> None:
+        """Record a fresh probe's multilingual answer once per upload, fenced like every batch intake write.
+
+        ``item`` is the probed unit's ``WorkItem``: its owner, source conversations and the privacy
+        generation intake authorized. The write runs in one store transaction that re-proves that
+        generation and the conversations' tombstones (``record``); a refusal writes nothing, counts
+        ``fenced`` and leaves the upload exactly as it was with its own probe answer.
+        """
         if not self.enabled or not self._read or self._failed or self._written or self._live is not None:
             return
         if not _sticky(decision):
             return
         self._written = True
-        replace = self._exists
+        conversation_ids = tuple(
+            value
+            for value in (item.conversation_id, getattr(item, 'capture_source_conversation_id', None))
+            if isinstance(value, str) and value
+        )
 
         def write():
             stored = decisions_store.storable(
                 decision.language, decision.confidence, decision.evidence, decision.probe_seconds
             )
             if stored is None:
-                return None, False
-            created = decisions_store.record(
-                self._client(),
-                self.store.namespace,
-                self.uid,
-                self.conversation_id,
-                stored,
-                replace=replace,
-                now=datetime.now(timezone.utc),
+                return False, None
+            return self.store.run(
+                lambda view: decisions_store.record(
+                    view,
+                    self.uid,
+                    self.conversation_id,
+                    stored,
+                    conversation_ids=conversation_ids,
+                    expected_generation=item.privacy_generation,
+                    reusable=lambda live: self._decision(live) is not None,
+                    now=datetime.now(timezone.utc),
+                )
             )
-            return stored, created
 
         try:
-            stored, created = await run_blocking(db_executor, write)
+            written, live = await run_blocking(db_executor, write)
+        except BatchPrivacyBlocked:
+            # The owner or conversation was erased (or its generation moved) after this upload was
+            # authorized: nothing is recreated. The upload keeps its own probe answer.
+            _count('fenced')
+            logger.info('event=batch_language_decision_reuse outcome=fenced')
+            return
         except Exception as error:
             _count('write_error')
             logger.warning(
                 'event=batch_language_decision_reuse outcome=write_error exception_type=%s', type(error).__name__
             )
             return
-        if stored is None:
+        if live is None:
             return
-        if created:
+        if written:
             _count('recorded')
-        # Later units of this upload reuse it (a concurrent upload's record is equally multilingual).
-        self._live = self._decision(stored)
+        # Later units of this upload reuse the live decision: this one, or one a concurrent upload
+        # recorded first (kept, never overwritten).
+        self._live = self._decision(live)

@@ -17,8 +17,13 @@ multilingual.
   supported languages such as an unsure English, self-gate (`self_lid`) verdicts, `und` and `unavailable`
   are never recorded (`audio_lid` is the only stored evidence),
   so one noisy unit cannot move a conversation off Parakeet. Each record holds language, confidence, evidence, probe seconds, `recorded_at`
-  and `expires_at` seven days later. Create-only when no document exists; an expired or malformed one is
-  replaced. A concurrent upload's create is never overwritten.
+  and `expires_at` seven days later. The write is one batch store transaction (`Store.run`) fenced like every
+  other batch intake write: it first calls `FirestoreTransaction.check_privacy` with the probed unit's owner,
+  source conversations and the privacy generation intake authorized, then re-reads the document in the same
+  transaction. It writes only when the document is absent, expired, malformed or no longer reusable; a live
+  decision another upload committed meanwhile is kept and adopted, never overwritten. If the fence refuses
+  (account purge advanced or blocked the generation, the conversation has a deletion tombstone, a redirect or
+  recording-privacy change), nothing is written, `fenced` is counted, and the upload keeps its own probe answer.
 - Before probing a unit of an upload with a conversation id, intake reads that document once per upload.
   A live record is rebuilt into the same `LanguageDecision`, so `_frozen_language_proof` and everything
   downstream match a fresh multilingual answer. No probe guard and no vendor or self-gate call. Later units
@@ -33,7 +38,10 @@ multilingual.
   switch off do no reads or writes.
 
 **Firestore cost.** One point read per conversation upload that reaches the probe step (no query, no retry,
-5 s timeout) and at most one write per conversation per seven days. Budget: `.github/firestore-collection-budgets.json`.
+5 s timeout). At most one fenced write transaction per upload, only after a fresh sticky answer and no reusable
+record: the privacy fence's reads (5 on a live walk for one conversation, 7 with a capture-source conversation)
+plus one re-read of the document, so in steady state about one per conversation per seven days. Budget:
+`.github/firestore-collection-budgets.json`.
 The doc id is `document_id_from_seed('user:{uid}:batch_language_decision:{conversation_id}')`. The body holds
 no content; besides the decision it carries the erasure keys the other batch rows carry, `owner_key` (hashed)
 and `conversation_id`.
@@ -45,11 +53,12 @@ checkpoint's table index valid). Each owner scan is one more bounded `owner_key`
 readers ignore expired rows, so the TTL policy only reclaims storage.
 
 **Failure.** Any read or write error logs one bounded line, `event=batch_language_decision_reuse
-outcome=read_error|write_error exception_type=...` (no ids or content), and the unit probes exactly as before.
+outcome=read_error|write_error exception_type=...` or `outcome=fenced` (no ids or content), and the unit
+probes exactly as before.
 After a read error the upload writes nothing. A write error never fails the upload.
 
 **Metrics.** `omi_batch_pipeline_language_decision_reuse_total{outcome}`: `reused` per unit that skipped its
-probe, `miss` and `read_error` per upload read, `recorded` and `write_error` per write attempt. A reused
+probe, `miss` and `read_error` per upload read, `recorded`, `fenced` and `write_error` per write attempt. A reused
 decision also increments `omi_batch_pipeline_language_detection_total` (and the `stt_selection` fallback
 event) with the labels a fresh multilingual decision gets, so decision counts do not drop.
 

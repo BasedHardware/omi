@@ -287,9 +287,13 @@ def test_account_and_conversation_purge_erase_sticky_language_decisions(monkeypa
     rows: dict[str, dict] = {}
     client = _PathRef(rows, '')
     decision = decisions.StoredDecision('ja', 0.97, 'audio_lid', 30.0)
+    now = datetime.now(timezone.utc)
     for uid, cid in (('synthetic-owner', 'c1'), ('synthetic-owner', 'c2'), ('other-owner', 'c1')):
         for namespace in purge.NAMESPACES:
-            decisions.record(client, namespace, uid, cid, decision, replace=False)
+            # The exact document the fenced memo write stores.
+            rows[f'{namespace}_{decisions.TABLE}/{decisions.document_id(uid, cid)}'] = decisions.row(
+                uid, cid, decision, now
+            )
     rows['users/synthetic-owner/deleted_conversations/c1'] = {'conversation_id': 'c1'}
 
     def owner_documents(_client, namespace, table, key, *, after=None):

@@ -1348,7 +1348,7 @@ async def _classify_unit(memo, store, item, input_language, uid, wav, *, remembe
     # Refusal preserves the caller's source; never acknowledge or admit it.
     probe_guard.raise_if_denied()
     if remember:
-        await memo.remember(decision)
+        await memo.remember(decision, item)
     return decision, probe_guard
 
 

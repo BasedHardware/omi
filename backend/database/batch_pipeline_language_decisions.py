@@ -13,9 +13,7 @@ declares.
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import math
-from typing import Any
-
-from google.api_core.exceptions import AlreadyExists
+from typing import Any, Callable
 
 from database.batch_pipeline_privacy import privacy_owner_key
 from database.document_ids import document_id_from_seed
@@ -89,23 +87,9 @@ def read(client: Any, namespace: str, uid: str, conversation_id: str, *, now: da
     return ReadResult(_stored(snapshot.to_dict(), now or datetime.now(timezone.utc)), True)
 
 
-def record(
-    client: Any,
-    namespace: str,
-    uid: str,
-    conversation_id: str,
-    decision: StoredDecision,
-    *,
-    replace: bool,
-    now: datetime | None = None,
-) -> bool:
-    """Write one decision; False when a concurrent upload created it first (nothing is overwritten).
-
-    ``replace`` is the caller's read: an absent document is created (create-only), an expired or
-    malformed one is replaced.
-    """
-    stamp = now or datetime.now(timezone.utc)
-    body = {
+def row(uid: str, conversation_id: str, decision: StoredDecision, now: datetime) -> dict:
+    """The stored document: the decision, its TTL and the erasure keys the other batch rows carry."""
+    return {
         # Erasure keys, the same fields the other batch rows carry for the owner and conversation scans.
         'owner_key': privacy_owner_key(uid),
         'conversation_id': conversation_id,
@@ -113,15 +97,37 @@ def record(
         'confidence': decision.confidence,
         'evidence': decision.evidence,
         'probe_seconds': decision.probe_seconds,
-        'recorded_at': stamp,
-        'expires_at': stamp + TTL,
+        'recorded_at': now,
+        'expires_at': now + TTL,
     }
-    reference = _reference(client, namespace, uid, conversation_id)
-    if replace:
-        reference.set(body, timeout=TIMEOUT_SECONDS, retry=None)
-        return True
-    try:
-        reference.create(body, timeout=TIMEOUT_SECONDS, retry=None)
-    except AlreadyExists:
-        return False
-    return True
+
+
+def record(
+    view: Any,
+    uid: str,
+    conversation_id: str,
+    decision: StoredDecision,
+    *,
+    conversation_ids: tuple[str, ...],
+    expected_generation: int,
+    reusable: Callable[[StoredDecision], bool] = lambda _: True,
+    now: datetime | None = None,
+) -> tuple[bool, StoredDecision]:
+    """Record one decision inside a batch store transaction ``view`` (``Store.run``).
+
+    The write is fenced like every other batch intake write: ``view.check_privacy`` re-proves, in this
+    transaction, the owner's live privacy generation (an account purge advances it) and every source
+    conversation's tombstone and redirect chain (a conversation purge writes the tombstone first). It
+    raises ``BatchPrivacyBlocked`` and nothing is written. The document is then re-read in the same
+    transaction: a live decision written meanwhile (one the caller would still ``reusable``) is kept and
+    returned, never overwritten; only an absent, expired, malformed or no-longer-reusable one is replaced.
+    Returns (written, the live decision).
+    """
+    stamp = now or datetime.now(timezone.utc)
+    view.check_privacy(uid, conversation_ids=conversation_ids, expected_generation=expected_generation)
+    key = document_id(uid, conversation_id)
+    live = _stored(view.get_existing(TABLE, key), stamp)
+    if live is not None and reusable(live):
+        return False, live
+    view.put(TABLE, key, row(uid, conversation_id, decision, stamp))
+    return True, decision

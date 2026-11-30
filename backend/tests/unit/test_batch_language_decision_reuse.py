@@ -7,12 +7,11 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from google.api_core.exceptions import AlreadyExists
 from prometheus_client import REGISTRY
 import pytest
 
 from database import batch_pipeline_language_decisions as decisions_store
-from database.batch_pipeline_privacy import privacy_owner_key
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, privacy_owner_key
 from scripts.batch_pipeline_ttl import ttl_resources
 from tests.unit.test_batch_admission_language import SPEECH, speaking
 from tests.unit.test_batch_language_eligibility import upload
@@ -31,15 +30,19 @@ WITH_CONTEXT = intake.with_context  # unwrapped, so a second upload in one test 
 
 
 class FakeFirestore:
-    """Point reads and create/set of single documents; every call is counted."""
+    """The language-decision documents: point reads (``read``) and fenced store transactions (``record``)."""
 
     def __init__(self):
         self.docs: dict[tuple[str, str], dict] = {}
-        self.reads = 0
+        self.reads = 0  # non-transactional point reads
+        self.tx_reads = 0  # memo document reads inside the fenced write transaction
         self.writes: list[tuple[str, str]] = []
         self.read_error: Exception | None = None
         self.write_error: Exception | None = None
         self.collections: list[str] = []
+        self.privacy_checks: list[tuple] = []
+        self.refusal: str | None = None  # a BatchPrivacyReason the write fence raises
+        self.before_fence = None  # runs at the fence: a purge or a concurrent upload committing first
 
     def collection(self, name):
         self.collections.append(name)
@@ -58,19 +61,60 @@ class FakeDocument:
         row = self.db.docs.get(self.path)
         return SimpleNamespace(exists=row is not None, to_dict=lambda: deepcopy(row))
 
-    def _write(self, kind, body):
-        self.db.writes.append((kind, self.path[1]))
-        if self.db.write_error is not None:
-            raise self.db.write_error
-        self.db.docs[self.path] = deepcopy(body)
 
-    def create(self, body, *, timeout=None, retry='default'):
-        if self.path in self.db.docs:
-            raise AlreadyExists('exists')
-        self._write('create', body)
+class FencedView:
+    """A batch store transaction view: privacy fence, then language-decision reads, then buffered writes."""
 
-    def set(self, body, *, timeout=None, retry='default'):
-        self._write('set', body)
+    def __init__(self, db: FakeFirestore, inner):
+        self.db, self.inner, self.pending, self.reads = db, inner, {}, 0
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+    def check_privacy(self, uid, conversation_ids=(), expected_generation=None):
+        assert not self.pending and not self.reads, 'the fence reads before any memo read or write'
+        if self.db.before_fence is not None:
+            hook, self.db.before_fence = self.db.before_fence, None
+            hook()
+        self.db.privacy_checks.append((uid, tuple(conversation_ids), expected_generation))
+        if self.db.refusal is not None:
+            raise BatchPrivacyBlocked(self.db.refusal)
+        return expected_generation
+
+    def get_existing(self, table, key):
+        if table != decisions_store.TABLE:
+            return self.inner.get_existing(table, key)
+        self.db.tx_reads += 1
+        self.reads += 1
+        return deepcopy(self.db.docs.get((f'{NAMESPACE}_{table}', key)))
+
+    def put(self, table, key, value):
+        if table != decisions_store.TABLE:
+            return self.inner.put(table, key, value)
+        self.pending[(f'{NAMESPACE}_{table}', key)] = deepcopy(value)
+
+
+class ReuseStore(MemoryStore):
+    """MemoryStore whose transactions also commit language-decision documents to the fake client, atomically."""
+
+    def __init__(self, db: FakeFirestore):
+        super().__init__()
+        self.namespace, self.client = NAMESPACE, db
+
+    def run(self, body):
+        views = []
+
+        def fenced(inner):
+            views.append(FencedView(self.client, inner))
+            return body(views[-1])
+
+        result = super().run(fenced)
+        for path, value in views[-1].pending.items():
+            self.client.writes.append(('put', path[1]))
+            if self.client.write_error is not None:
+                raise self.client.write_error
+            self.client.docs[path] = value
+        return result
 
 
 def reuse_count(outcome):
@@ -87,10 +131,7 @@ def detections(language, decision):
 
 
 def store_for(db):
-    store = MemoryStore()
-    store.namespace = NAMESPACE
-    store.client = db
-    return store
+    return ReuseStore(db)
 
 
 def stored(language='ja', *, expires_in=timedelta(days=3), confidence=0.97, evidence='audio_lid'):
@@ -162,7 +203,7 @@ async def test_first_multilingual_probe_is_recorded_and_the_next_upload_reuses_i
     db = FakeFirestore()
     recorded = reuse_count('recorded')
     _, first_probe, first = await per_unit_upload(monkeypatch, db, [JA])
-    assert first_probe.call_count == 1 and db.reads == 1 and db.writes == [('create', DOC_ID)]
+    assert first_probe.call_count == 1 and db.reads == 1 and db.writes == [('put', DOC_ID)]
     row = db.docs[COLLECTION, DOC_ID]
     assert {key: row[key] for key in ('language', 'confidence', 'evidence', 'probe_seconds')} == {
         'language': 'ja',
@@ -224,7 +265,7 @@ async def test_an_unsure_multilingual_answer_is_never_recorded_and_every_unit_pr
 async def test_mixed_conversation_records_at_the_first_multilingual_unit(monkeypatch):
     db = FakeFirestore()
     _, probe, contexts = await per_unit_upload(monkeypatch, db, [EN, ZH], unit_count=2)
-    assert probe.call_count == 2 and db.writes == [('create', DOC_ID)]
+    assert probe.call_count == 2 and db.writes == [('put', DOC_ID)]
     assert db.docs[COLLECTION, DOC_ID]['language'] == 'zh'
     # The English unit kept its own Parakeet-safe decision; nothing inherited it.
     assert [proof['stt_language'] for proof in proofs(contexts)] == ['en', 'zh']
@@ -248,7 +289,7 @@ async def test_an_expired_malformed_or_now_safe_record_probes_and_is_replaced(mo
     misses = reuse_count('miss')
     _, probe, contexts = await per_unit_upload(monkeypatch, db, [JA])
     assert probe.call_count == 1 and db.reads == 1 and reuse_count('miss') == misses + 1
-    assert db.writes == [('set', DOC_ID)] and db.docs[COLLECTION, DOC_ID]['language'] == 'ja'
+    assert db.writes == [('put', DOC_ID)] and db.docs[COLLECTION, DOC_ID]['language'] == 'ja'
     assert proofs(contexts)[0]['stt_language'] == 'ja'
 
 
@@ -277,21 +318,6 @@ async def test_a_write_error_never_fails_the_upload(monkeypatch, caplog):
     assert [proof['stt_language'] for proof in proofs(contexts)] == ['ja', 'ja']
     lines = [r.getMessage() for r in caplog.records if 'batch_language_decision_reuse' in r.getMessage()]
     assert lines == ['event=batch_language_decision_reuse outcome=write_error exception_type=RuntimeError']
-
-
-@pytest.mark.asyncio
-async def test_a_concurrent_create_is_not_overwritten(monkeypatch):
-    db = FakeFirestore()
-    original = FakeDocument.get
-
-    def racing_get(self, **kwargs):
-        snapshot = original(self, **kwargs)
-        db.docs[self.path] = stored('zh')  # another upload records after this read
-        return snapshot
-
-    monkeypatch.setattr(FakeDocument, 'get', racing_get)
-    _, probe, _ = await per_unit_upload(monkeypatch, db, [JA])
-    assert probe.call_count == 1 and db.writes == [] and db.docs[COLLECTION, DOC_ID]['language'] == 'zh'
 
 
 @pytest.mark.asyncio
@@ -344,7 +370,7 @@ async def test_sampled_speech_unit_multilingual_answer_is_recorded(monkeypatch):
         store=store_for(db),
         decision=JA,
     )
-    assert response is None and probe.call_count == 1 and db.writes == [('create', DOC_ID)]
+    assert response is None and probe.call_count == 1 and db.writes == [('put', DOC_ID)]
 
 
 @pytest.mark.asyncio
@@ -389,3 +415,86 @@ def test_ttl_policy_covers_both_stages_with_the_seven_day_window():
         '/fields/expires_at'
         for stage in ('prod', 'dev')
     ]
+
+
+# --- custody: the memo write is fenced like every batch intake write (lead2 on #26818) ---
+
+
+@pytest.mark.asyncio
+async def test_the_write_fence_proves_the_authorized_generation_and_conversation_first(monkeypatch):
+    db = FakeFirestore()
+    await per_unit_upload(monkeypatch, db, [JA])
+    # Intake authorized privacy generation 0 for this owner; the fence re-proves it and the conversation.
+    assert db.privacy_checks == [('synthetic-owner', ('synthetic-conversation',), 0)]
+    assert db.tx_reads == 1 and db.writes == [('put', DOC_ID)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'reason',
+    [
+        'privacy_generation_changed',  # an account purge advanced the owner's generation
+        'account_deleted',
+        'conversation_deleted',  # a conversation purge wrote its tombstone first
+    ],
+)
+@pytest.mark.parametrize('prior', [None, 'expired'])
+async def test_a_purge_that_finishes_before_the_memo_write_is_never_undone(monkeypatch, caplog, reason, prior):
+    db = FakeFirestore()
+    if prior:
+        db.docs[COLLECTION, DOC_ID] = stored(expires_in=-timedelta(seconds=1))
+
+    def purge_finishes():
+        # The purge scanned and erased this owner's/conversation's rows while the probe ran.
+        db.docs.pop((COLLECTION, DOC_ID), None)
+        db.refusal = reason
+
+    db.before_fence = purge_finishes
+    fenced, recorded = reuse_count('fenced'), reuse_count('recorded')
+    with caplog.at_level('INFO'):
+        _, probe, contexts = await per_unit_upload(monkeypatch, db, [JA, JA], unit_count=2)
+    # Nothing recreated, nothing read or written past the refusal; the upload still stages every unit
+    # with its own probe answer, exactly as without reuse.
+    assert (COLLECTION, DOC_ID) not in db.docs and db.writes == [] and db.tx_reads == 0
+    assert probe.call_count == 2 and [proof['stt_language'] for proof in proofs(contexts)] == ['ja', 'ja']
+    assert reuse_count('fenced') == fenced + 1 and reuse_count('recorded') == recorded
+    lines = [r.getMessage() for r in caplog.records if 'batch_language_decision_reuse' in r.getMessage()]
+    assert lines == ['event=batch_language_decision_reuse outcome=fenced']
+
+
+@pytest.mark.asyncio
+async def test_a_concurrent_refresh_of_an_expired_row_is_adopted_not_overwritten(monkeypatch):
+    db = FakeFirestore()
+    db.docs[COLLECTION, DOC_ID] = stored(expires_in=-timedelta(seconds=1))
+    # Another upload read the same expired row and committed its fresh decision first.
+    db.before_fence = lambda: db.docs.__setitem__((COLLECTION, DOC_ID), stored('zh'))
+    recorded = reuse_count('recorded')
+    _, probe, contexts = await per_unit_upload(monkeypatch, db, [JA], unit_count=2)
+    assert db.writes == [] and db.docs[COLLECTION, DOC_ID]['language'] == 'zh'
+    assert reuse_count('recorded') == recorded
+    # This unit keeps its own answer; the next unit reuses the live decision without a probe.
+    assert probe.call_count == 1 and [proof['stt_language'] for proof in proofs(contexts)] == ['ja', 'zh']
+
+
+def test_two_refreshes_of_one_expired_row_keep_the_first_fresh_decision():
+    db = FakeFirestore()
+    store = ReuseStore(db)
+    db.docs[COLLECTION, DOC_ID] = stored(expires_in=-timedelta(seconds=1))
+    first = decisions_store.StoredDecision('ja', 0.97, 'audio_lid', 30.0)
+    second = decisions_store.StoredDecision('zh', 0.95, 'audio_lid', 30.0)
+
+    def record(decision):
+        return store.run(
+            lambda view: decisions_store.record(
+                view,
+                'synthetic-owner',
+                'synthetic-conversation',
+                decision,
+                conversation_ids=('synthetic-conversation',),
+                expected_generation=0,
+            )
+        )
+
+    assert record(first) == (True, first)
+    assert record(second) == (False, first)
+    assert db.writes == [('put', DOC_ID)] and db.docs[COLLECTION, DOC_ID]['language'] == 'ja'
