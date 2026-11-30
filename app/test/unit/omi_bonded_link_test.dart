@@ -19,6 +19,7 @@ import 'package:omi/services/devices/transports/native_ble_transport.dart';
 const _id = 'AA:BB:CC:DD:EE:01';
 const _iosRejected = 'Error Domain=CBATTErrorDomain Code=15 "Encryption is insufficient."';
 const _iosStaleKey = 'Error Domain=CBErrorDomain Code=14 "Peer removed pairing information"';
+const _iosNotAdmitted = 'Error Domain=CBATTErrorDomain Code=8 "Authorization is insufficient."';
 
 final _services = [
   BleService(uuid: OmiDeviceConnection.featuresServiceUuid, characteristicUuids: [
@@ -59,7 +60,10 @@ class _Native {
       if (readyOnManage) BleBridge.instance.onDeviceReady(_id, _services);
       return <Object?>[];
     });
-    _handle('unmanageDevice', (_) async => <Object?>[]);
+    _handle('unmanageDevice', (_) async {
+      calls.add('unmanage');
+      return <Object?>[];
+    });
     _handle('isPeripheralConnected', (_) async => [connected]);
     _handle('readCharacteristic', (message) async {
       final args = (message! as List<Object?>).cast<String>();
@@ -125,10 +129,18 @@ void main() {
     losses.clear();
     BleBridge.instance.pairingLostCallback = (id, loss) => losses.add((id, loss));
     OmiDeviceConnection.pairingPromptBudget = const Duration(seconds: 30);
+    OmiDeviceConnection.rejectedRetryDelay = const Duration(milliseconds: 5);
+    NativeBleTransport.secureLinkRetryDelays = const [Duration(milliseconds: 10), Duration(milliseconds: 10)];
     native = _Native()..install();
   });
 
   tearDown(() {
+    OmiDeviceConnection.rejectedRetryDelay = const Duration(seconds: 5);
+    NativeBleTransport.secureLinkRetryDelays = const [
+      Duration(seconds: 2),
+      Duration(seconds: 5),
+      Duration(seconds: 15),
+    ];
     native.uninstall();
     BleBridge.instance.pairingLostCallback = null;
     BleBridge.instance.clearPeripheralForTesting(_id);
@@ -172,8 +184,84 @@ void main() {
     native.probe = (_) => _iosRejected;
     await expectLater(connection().connect(), throwsA(isA<DeviceConnectionException>()));
 
+    // Ambiguous until the retries ran out: never refused on the first error.
+    expect(native.probes, 3);
     expect(losses, [(_id, PairingLoss.refused)]);
     expect(native.protectedTraffic, isEmpty);
+  });
+
+  test('an ATT error while the prompt is open stays in the pairing flow', () async {
+    native.probe = (attempt) => attempt < 2 ? _iosRejected : Uint8List(4);
+    final omi = connection();
+    await omi.connect();
+
+    expect(native.probes, 3);
+    expect(omi.status, DeviceConnectionState.connected);
+    expect(losses, isEmpty);
+  });
+
+  test('a link the pendant is still admitting is retried, not refused', () async {
+    native.probe = (attempt) => attempt < 3 ? _iosNotAdmitted : Uint8List(4);
+    final omi = connection();
+    await omi.connect();
+
+    expect(native.probes, 4); // more than the rejected budget: not counted as a refusal
+    expect(omi.status, DeviceConnectionState.connected);
+    expect(losses, isEmpty);
+  });
+
+  test('a pairing outcome for a replaced link is never reported', () async {
+    final omi = connection();
+    await omi.connect();
+    await pumpEventQueue();
+
+    await BleBridge.instance.onPeripheralDisconnected(_id, 'gatt_status_8');
+    final stale = Completer<Object>();
+    native.probe = (attempt) => attempt == 1 ? stale.future : Uint8List(4);
+    BleBridge.instance.onDeviceReady(_id, _services); // link 2, still proving
+    await pumpEventQueue();
+    await BleBridge.instance.onPeripheralDisconnected(_id, 'gatt_status_8');
+    BleBridge.instance.onDeviceReady(_id, _services); // link 3 replaces it
+    await pumpEventQueue();
+    expect(omi.status, DeviceConnectionState.connected);
+
+    stale.complete(_iosStaleKey); // link 2's answer arrives late
+    await pumpEventQueue();
+    expect(losses, isEmpty);
+    expect(omi.status, DeviceConnectionState.connected);
+  });
+
+  test('a saved link refused for a transient reason is retried on the same link', () async {
+    native.features = OmiFeatures.captureMute; // not yet known to need an encrypted link
+    final omi = connection();
+    await omi.connect();
+    await BleBridge.instance.onPeripheralDisconnected(_id, 'gatt_status_8');
+
+    native.features = null; // the first gate run cannot read the bitmap
+    BleBridge.instance.onDeviceReady(_id, _services);
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    expect(omi.status, DeviceConnectionState.disconnected);
+    native.features = OmiFeatures.encryptedLink;
+    await Future<void>.delayed(const Duration(milliseconds: 1500));
+
+    expect(omi.status, DeviceConnectionState.connected);
+    expect(native.calls.where((c) => c == 'unmanage'), isEmpty);
+    expect(losses, isEmpty);
+  });
+
+  test('a saved link the gate keeps refusing is retired for a fresh connection', () async {
+    native.features = OmiFeatures.captureMute;
+    final omi = connection();
+    await omi.connect();
+    await BleBridge.instance.onPeripheralDisconnected(_id, 'gatt_status_8');
+    native.features = null;
+    native.readyOnManage = false;
+    BleBridge.instance.onDeviceReady(_id, _services);
+    await Future<void>.delayed(const Duration(milliseconds: 4500));
+
+    expect(native.calls, containsAllInOrder(['unmanage', 'manage']));
+    expect(omi.status, DeviceConnectionState.disconnected);
+    expect(losses, isEmpty);
   });
 
   test('a key the pendant forgot is a stale key', () async {
@@ -261,6 +349,7 @@ void main() {
     await expectLater(connection().connect(), throwsA(isA<DeviceConnectionException>()));
 
     expect(losses, [(_id, PairingLoss.refused)]);
+    expect(native.calls, contains('read:$timeSyncReadCharacteristicUuid'));
   });
 
   test('the secure classification survives a cold launch', () async {
@@ -300,6 +389,11 @@ void main() {
     expect(
       classifyProtectedReadError(PlatformException(code: 'Exception', message: 'Read failed with status 133')),
       ProtectedReadOutcome.failed,
+    );
+    expect(classifyProtectedReadError(PlatformException(code: _iosNotAdmitted)), ProtectedReadOutcome.notAdmitted);
+    expect(
+      classifyProtectedReadError(PlatformException(code: 'Exception', message: 'Read failed with status 8')),
+      ProtectedReadOutcome.notAdmitted,
     );
   });
 }

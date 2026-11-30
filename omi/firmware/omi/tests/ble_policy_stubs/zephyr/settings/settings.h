@@ -33,4 +33,9 @@ struct settings_store {
 void settings_src_register(struct settings_store *cs);
 void settings_dst_register(struct settings_store *cs);
 
+#define SETTINGS_MAX_DIR_DEPTH 8
+#define SETTINGS_MAX_NAME_LEN (8 * SETTINGS_MAX_DIR_DEPTH)
+#define SETTINGS_EXTRA_LEN ((SETTINGS_MAX_DIR_DEPTH - 1) + 2)
+int settings_storage_get(void **storage);
+
 #endif

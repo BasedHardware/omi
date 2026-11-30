@@ -234,9 +234,10 @@ static int bt_id_create(void *a, void *b) { (void)a; (void)b; ++identities; retu
 static int bt_enable(void *cb) { (void)cb; return enable_error; }
 static void log_local_ble_addresses(void) {}
 /* Pairing policy and recovery enrollment live outside the extracted SAFE seam. */
-static unsigned policy_registrations, recovery_enrollments;
+static unsigned policy_registrations, recovery_enrollments, bt_settings_ends;
 static int register_pairing_policy(void) { ++policy_registrations; return 0; }
 static void safe_recovery_enrollment(void) { ++recovery_enrollments; }
+void safe_mode_bt_settings_end(void) { ++bt_settings_ends; }
 static int bt_gatt_service_register(struct bt_gatt_service *service) {
     ++registrations; registered = service; return register_error;
 }
@@ -325,6 +326,8 @@ int main(void) {
     /* The pairing policy is in place before advertising; recovery enrollment
      * runs only once the pendant advertises. */
     assert(policy_registrations == 1 && recovery_enrollments == 1);
+    /* The SAFE settings guard is released only once the Bluetooth load returned. */
+    assert(bt_settings_ends == 1);
     assert(connection_callbacks == &recovery_callbacks);
     connection_callbacks->disconnected(&conn, 0);
     connection_callbacks->connected(&conn, 0);
@@ -335,6 +338,7 @@ int main(void) {
     assert(ensure_local_ble_identity() == 0 && settings_reads == 2);
     enable_error = -5;
     assert(transport_start_safe() == -5 && registrations == 1 && recovery_enrollments == 1);
+    assert(bt_settings_ends == 1); /* a failed enable keeps the guard armed */
     enable_error = 0; register_error = -12;
     assert(transport_start_safe() == -12 && registrations == 2 && recovery_enrollments == 1);
     return 0;

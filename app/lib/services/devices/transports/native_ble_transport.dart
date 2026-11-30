@@ -46,7 +46,19 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
   /// connect, native reconnect, replayed ready) before this transport reports
   /// the link connected, so nothing above it touches a characteristic on a
   /// link it has not admitted. Completes to admit the link; throws to refuse it.
-  Future<void> Function()? secureLinkGate;
+  /// `isCurrent` turns false once the link is gone or replaced: a gate must not
+  /// report a pairing outcome for a link that no longer exists.
+  Future<void> Function(bool Function() isCurrent)? secureLinkGate;
+
+  /// A native reconnect the gate refused for a transient reason is retried on
+  /// the same link after these delays, then retired (native drops it and
+  /// connects again) so a saved pendant never stays connected but unusable.
+  @visibleForTesting
+  static List<Duration> secureLinkRetryDelays = const [
+    Duration(seconds: 2),
+    Duration(seconds: 5),
+    Duration(seconds: 15),
+  ];
 
   /// Bumped by every ready and every loss, so a gate that finishes after its
   /// link is gone (or replaced) admits nothing.
@@ -471,20 +483,21 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
       _admitReady(services);
       return;
     }
-    final generation = ++_linkGeneration;
     // The gate reads over this link, so it needs the discovered table.
     _services = services;
-    unawaited(_runSecureLinkGate(gate, services, generation));
+    unawaited(_runSecureLinkGate(gate, services, ++_linkGeneration, 0));
   }
 
-  Future<void> _runSecureLinkGate(Future<void> Function() gate, List<BleService> services, int generation) async {
+  Future<void> _runSecureLinkGate(Future<void> Function(bool Function() isCurrent) gate, List<BleService> services,
+      int generation, int retry) async {
+    bool isCurrent() => generation == _linkGeneration && !_nativeReleased;
     Object? refusal;
     try {
-      await gate();
+      await gate(isCurrent);
     } catch (e) {
       refusal = e;
     }
-    if (generation != _linkGeneration || _nativeReleased) return;
+    if (!isCurrent()) return;
     if (refusal == null) {
       _admitReady(services);
       return;
@@ -492,7 +505,35 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
     Logger.debug('[NativeBleTransport] link not admitted: $refusal');
     _services = [];
     final completer = _deviceReadyCompleter;
-    if (completer != null && !completer.isCompleted) completer.completeError(refusal);
+    if (completer != null && !completer.isCompleted) {
+      completer.completeError(refusal);
+      return;
+    }
+    // A native reconnect: no caller waits on it, so a transient refusal must
+    // not leave native holding a link nothing uses.
+    if (refusal is SecureLinkRefusal && refusal.loss != null) return;
+    unawaited(_retryRefusedLink(gate, services, generation, retry));
+  }
+
+  Future<void> _retryRefusedLink(Future<void> Function(bool Function() isCurrent) gate, List<BleService> services,
+      int generation, int retry) async {
+    if (retry >= secureLinkRetryDelays.length) {
+      if (generation != _linkGeneration || _nativeReleased) return;
+      Logger.debug('[NativeBleTransport] retiring a link the gate kept refusing');
+      try {
+        // The unmanage reports its own disconnect; only an explicit disconnect()
+        // from above stops the fresh connect.
+        await _hostApi.unmanageDevice(_peripheralUuid);
+        if (!_nativeReleased) await _hostApi.manageDevice(_peripheralUuid, requiresBond);
+      } catch (e) {
+        Logger.debug('[NativeBleTransport] retiring the refused link failed: $e');
+      }
+      return;
+    }
+    await Future<void>.delayed(secureLinkRetryDelays[retry]);
+    if (generation != _linkGeneration || _nativeReleased || !await isConnected()) return;
+    _services = services;
+    unawaited(_runSecureLinkGate(gate, services, ++_linkGeneration, retry + 1));
   }
 
   void _admitReady(List<BleService> services) {

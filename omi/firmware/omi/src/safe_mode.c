@@ -81,6 +81,8 @@ static volatile struct retained_boot retained;
 #endif
 #define GUARD_TELEMETRY 1u
 #define GUARD_SD_INIT 2u
+/* SAFE's mount and Bluetooth settings load for the stored bond. */
+#define GUARD_BT_SETTINGS 4u
 
 _Static_assert(sizeof(retained) <= 64, "retained boot record exceeds reservation");
 _Static_assert(sizeof(retained) == 64 && offsetof(struct retained_boot, dfu_pending) == 36 &&
@@ -134,7 +136,7 @@ static void retained_seal(void)
 static bool retained_valid(void)
 {
     return retained.magic == BOOT_MAGIC && retained.count <= BOOT_COUNT_MAX && retained.latch_reason <= 3 &&
-           retained.fatal <= 1 && retained.telemetry_blocked <= (GUARD_TELEMETRY | GUARD_SD_INIT) &&
+           retained.fatal <= 1 && retained.telemetry_blocked <= (GUARD_TELEMETRY | GUARD_SD_INIT | GUARD_BT_SETTINGS) &&
            retained.telemetry_fatal <= 1 && retained.total_seeded <= 1 && retained.dfu_pending <= DFU_RETRY_ONE &&
            retained.persist_attempted <= 1 && memcmp((const void *) retained.fw, FW, sizeof(FW)) == 0 &&
            retained.crc == retained_crc();
@@ -461,6 +463,26 @@ bool safe_mode_active(void)
 bool safe_mode_manual_entry(void)
 {
     return manual_entry;
+}
+
+bool safe_mode_bt_settings_begin(void)
+{
+    /* One attempt per SAFE session: a set guard means an earlier boot never
+     * returned from it (watchdog) or failed before clearing it. */
+    if (!retained_valid() || (retained.telemetry_blocked & GUARD_BT_SETTINGS)) {
+        return false;
+    }
+    retained.telemetry_blocked |= GUARD_BT_SETTINGS;
+    retained_seal();
+    return true;
+}
+
+void safe_mode_bt_settings_end(void)
+{
+    if (retained_valid() && (retained.telemetry_blocked & GUARD_BT_SETTINGS)) {
+        retained.telemetry_blocked &= ~GUARD_BT_SETTINGS;
+        retained_seal();
+    }
 }
 
 void safe_mode_main_loop_ready(bool advertising)

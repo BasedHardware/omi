@@ -174,6 +174,8 @@ class OmiBleForegroundService : Service() {
         var currentAttemptEstablished: Boolean = false,
         /** GATT generation whose link security was classified (secured, or legacy firmware). */
         var classifiedGattHash: Int? = null,
+        /** GATT generation whose secure-link check is in flight; a replay joins it. */
+        var securingGattHash: Int? = null,
         /** Set when pairing failed on this device: the disconnect reports it and no retry runs until Dart re-manages. */
         var pairingFailure: String? = null
     ) {
@@ -285,6 +287,7 @@ class OmiBleForegroundService : Service() {
             }
             val readDiagnostics = { readFirmwareDiagnosticsIfDue(addr) }
             managed.classifiedGattHash = null
+            managed.securingGattHash = null
 
             when {
                 managed.requiresBond -> bleManager.requestBond(addr) { result ->
@@ -335,6 +338,7 @@ class OmiBleForegroundService : Service() {
      * is not taken as legacy: the link reconnects instead.
      */
     private fun secureOmiLink(addr: String, services: List<BleService>, gattHash: Int?, afterReady: () -> Unit) {
+        managedDevices[addr]?.securingGattHash = gattHash
         bleManager.readCharacteristicWithin(
             addr, SecureLinkPolicy.FEATURES_SERVICE, SecureLinkPolicy.FEATURES_CHAR, SECURE_READ_TIMEOUT_MS,
         ) { result ->
@@ -348,7 +352,7 @@ class OmiBleForegroundService : Service() {
             when (secure) {
                 null -> failSecureLink(addr, null, "features_unreadable")
                 false -> {
-                    managedDevices[addr]?.classifiedGattHash = gattHash
+                    managedDevices[addr]?.let { it.classifiedGattHash = gattHash; it.securingGattHash = null }
                     requestMtuThenNotifyReady(addr, services, afterReady)
                 }
                 true -> {
@@ -375,7 +379,7 @@ class OmiBleForegroundService : Service() {
             val error = probe.exceptionOrNull()?.message
             when {
                 error == null -> {
-                    managedDevices[addr]?.let { it.classifiedGattHash = gattHash; it.retryCount = 0 }
+                    managedDevices[addr]?.let { it.classifiedGattHash = gattHash; it.securingGattHash = null; it.retryCount = 0 }
                     requestMtuThenNotifyReady(addr, services, afterReady)
                 }
                 // An ATT rejection on a bonded link: the pendant no longer knows this phone's key.
@@ -389,7 +393,7 @@ class OmiBleForegroundService : Service() {
     private fun failSecureLink(addr: String, reason: String?, detail: String) {
         Log.w(TAG, "Secure link not established for $addr: $detail")
         logBle(addr, "secure_link_failed", detail)
-        managedDevices[addr]?.pairingFailure = reason
+        managedDevices[addr]?.let { it.pairingFailure = reason; it.securingGattHash = null }
         bleManager.disconnectGatt(addr)
     }
 
@@ -434,13 +438,20 @@ class OmiBleForegroundService : Service() {
     private fun requestMtuThenNotifyReady(address: String, services: List<BleService>, afterReady: () -> Unit = {}) {
         val addr = address.uppercase()
         val gatt = bleManager.connectedGatts[addr] ?: return
+        // Ready belongs to this GATT generation; a late MTU callback must never
+        // report it for a replacement link.
+        val gattHash = gatt.hashCode()
 
         val originalListener = bleManager.connectionListener
         bleManager.connectionListener = object : OmiBleManager.BleConnectionListener by connectionListener {
             override fun onMtuChanged(address: String, mtu: Int, status: Int) {
+                if (address.uppercase() != addr) {
+                    originalListener?.onMtuChanged(address, mtu, status)
+                    return
+                }
                 bleManager.connectionListener = originalListener
                 Log.i(TAG, "MTU done for $addr (mtu=$mtu, status=$status)")
-                fireDeviceReady(addr, services)
+                fireDeviceReady(addr, services, gattHash)
                 afterReady()
             }
         }
@@ -452,22 +463,34 @@ class OmiBleForegroundService : Service() {
                         Log.e(TAG, "requestMtu failed for $addr")
                         bleManager.completeCommand()
                         bleManager.connectionListener = originalListener
-                        fireDeviceReady(addr, services)
+                        fireDeviceReady(addr, services, gattHash)
                         afterReady()
                     }
                 } catch (e: Exception) {
                     Log.e(TAG, "requestMtu exception for $addr: ${e.message}")
                     bleManager.completeCommand()
                     bleManager.connectionListener = originalListener
-                    fireDeviceReady(addr, services)
+                    fireDeviceReady(addr, services, gattHash)
                     afterReady()
                 }
             }
         }, MTU_REQUEST_DELAY_MS)
     }
 
-    private fun fireDeviceReady(address: String, services: List<BleService>) {
+    /**
+     * Reports [gattHash] ready, and starts background audio on it, only while it
+     * is still the current link and, for an Omi with the encrypted-link feature,
+     * the link that was secured (SecureLinkPolicy.readyAllowed).
+     */
+    private fun fireDeviceReady(address: String, services: List<BleService>, gattHash: Int?) {
         val addr = address.uppercase()
+        val managed = managedDevices[addr]
+        val gated = managed != null && !managed.requiresBond && hasOmiFeatures(services)
+        if (!SecureLinkPolicy.readyAllowed(gattHash, bleManager.connectedGatts[addr]?.hashCode(), gated, managed?.classifiedGattHash)) {
+            Log.w(TAG, "Ready for $addr dropped: GATT $gattHash is not the current secured link")
+            logBle(addr, "ready_dropped", "stale_or_unsecured")
+            return
+        }
         ensureBackgroundAudioSubscription(addr, services)
         reportSavedReconnect(addr, "connected")
         limitlessDrainEngine.onDeviceReady(addr)
@@ -516,12 +539,17 @@ class OmiBleForegroundService : Service() {
             if (managed != null && !managed.requiresBond && hasOmiFeatures(mapped) &&
                 managed.classifiedGattHash != gatt.hashCode()
             ) {
+                if (managed.securingGattHash == gatt.hashCode()) {
+                    // The in-flight check reports ready for this link when it finishes.
+                    Log.i(TAG, "notifyReadyForConnectedGatt: $addr already being secured")
+                    return true
+                }
                 Log.i(TAG, "notifyReadyForConnectedGatt: securing $addr before ready")
                 secureOmiLink(addr, mapped, gatt.hashCode()) { readFirmwareDiagnosticsIfDue(addr) }
                 return true
             }
             Log.i(TAG, "notifyReadyForConnectedGatt: re-emitting ready for $addr (${services.size} services)")
-            fireDeviceReady(addr, mapped)
+            fireDeviceReady(addr, mapped, gatt.hashCode())
             return true
         }
 

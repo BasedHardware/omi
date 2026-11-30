@@ -173,7 +173,71 @@ def test_malformed_device_allowlist_fails_closed(devices):
     assert get('latest', releases, app_headers()).status_code == 404
 
 
-def test_device_allowlist_alone_admits_only_its_units_before_the_ramp():
-    releases = [release('3.0.25', GATES + f'rollout_percent:0\nallow_device_sha256:{OWNER_DEVICE}\n')]
-    assert get('latest', releases, app_headers(), uid=None).status_code == 200
-    assert get('latest', releases, app_headers(), uid=None, device_id=OTHER_DEVICE).status_code == 404
+@pytest.mark.parametrize(
+    'audience',
+    [
+        f'allow_device_sha256:{OWNER_DEVICE}\n',  # unit only
+        f'allow_uid_sha256:{OWNER_HASH}\n',  # account only: covers every unit it owns
+        'channels:beta\n',  # a channel never grants a secure-link pilot
+        f'allow_uid_sha256:{OWNER_HASH}\nchannels:beta\n',
+    ],
+)
+def test_pilot_needs_both_owner_and_unit(audience):
+    releases = [release('3.0.25', GATES + 'rollout_percent:0\n' + audience)]
+    headers = app_headers() | {'X-Omi-App-Channel': 'beta'}
+    assert get('latest', releases, headers).status_code == 404
+    assert get('version', releases, headers).status_code == 404
+
+
+def test_pilot_owner_must_also_be_in_a_declared_channel():
+    releases = [release('3.0.25', GATES + PILOT + 'channels:beta\n')]
+    assert get('latest', releases, app_headers() | {'X-Omi-App-Channel': 'beta'}).status_code == 200
+    assert get('latest', releases, app_headers() | {'X-Omi-App-Channel': 'store'}).status_code == 404
+
+
+def _cohort_device(percent, inside=True):
+    for i in range(10000):
+        device = hashlib.sha256(f'unit-{i}'.encode()).hexdigest()
+        bucket = int.from_bytes(hashlib.sha256(device.encode()).digest()[:8], 'big') % 100
+        if (bucket < percent) == inside and device not in (OWNER_DEVICE, OTHER_DEVICE):
+            return device
+    raise AssertionError('no device found')
+
+
+def test_ramp_starts_only_once_the_pilot_metadata_is_in_place():
+    inside = _cohort_device(10)
+    outside = _cohort_device(10, inside=False)
+    bare = [release('3.0.25', GATES + 'rollout_percent:10\n')]
+    assert get('latest', bare, app_headers(), uid='someone-else', device_id=inside).status_code == 404
+    piloted = [release('3.0.25', GATES + PILOT.replace('rollout_percent:0', 'rollout_percent:10'))]
+    assert get('latest', piloted, app_headers(), uid='someone-else', device_id=inside).status_code == 200
+    assert get('latest', piloted, app_headers(), uid='someone-else', device_id=outside).status_code == 404
+    assert get('latest', piloted, app_headers()).status_code == 200  # the pilot unit stays in
+
+
+# 3.0.21 cannot report its installed loader: a unit-bound bench measurement stands in for it.
+
+MEASURED = f'measured_bootloader_sha256:{OWNER_DEVICE}={QUALIFIED}\n'
+
+
+def test_measured_loader_bridges_a_unit_that_cannot_report_one():
+    releases = [release('3.0.25', GATES + PILOT + MEASURED)]
+    assert get('latest', releases, app_headers(), loader=None).status_code == 200
+    assert get('version', releases, app_headers(), loader=None).status_code == 200
+
+
+@pytest.mark.parametrize(
+    'measured,loader,device',
+    [
+        ('', None, OWNER_DEVICE),  # no measurement: an unknown loader stays out
+        (f'measured_bootloader_sha256:{OWNER_DEVICE}={STOCK}\n', None, OWNER_DEVICE),  # measured stock loader
+        (f'measured_bootloader_sha256:{OTHER_DEVICE}={QUALIFIED}\n', None, OWNER_DEVICE),  # another unit's
+        (MEASURED, STOCK, OWNER_DEVICE),  # the unit reports a loader that disagrees
+        (f'measured_bootloader_sha256:{OWNER_DEVICE}={STOCK}\n', QUALIFIED, OWNER_DEVICE),  # and the other way
+        (f'measured_bootloader_sha256:{OWNER_DEVICE}={QUALIFIED},bad\n', QUALIFIED, OWNER_DEVICE),  # malformed
+        (MEASURED, None, None),  # a unit without a serial cannot be matched
+    ],
+)
+def test_measured_loader_fails_closed(measured, loader, device):
+    releases = [release('3.0.25', GATES + PILOT + measured)]
+    assert get('latest', releases, app_headers(), loader=loader, device_id=device).status_code == 404

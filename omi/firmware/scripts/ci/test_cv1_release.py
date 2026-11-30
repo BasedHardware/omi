@@ -475,6 +475,17 @@ class ReleaseTests(unittest.TestCase):
             with self.subTest(percent=percent), self.assertRaises(ValueError):
                 release.validate_policy(percent, 'false', emergency=True)
 
+
+    def test_secure_link_release_publishes_dark(self):
+        self.assertTrue(release.is_secure_link_version('3.0.25'))
+        self.assertTrue(release.is_secure_link_version('3.1'))
+        self.assertFalse(release.is_secure_link_version('3.0.24'))
+        self.assertFalse(release.is_secure_link_version('garbage'))
+        with self.assertRaises(ValueError):
+            release.validate_policy('1', 'false', secure_link=True)
+        release.validate_policy('0', 'false', secure_link=True)
+        release.validate_policy('1', 'false', secure_link=False)
+        release.validate_policy('100', 'false', emergency=True, secure_link=True)
     def test_version_reservation_and_bounds(self):
         conf = self.root / 'omi.conf'
         conf.write_text('CONFIG_BT_DIS_FW_REV_STR="3.0.21"\n')

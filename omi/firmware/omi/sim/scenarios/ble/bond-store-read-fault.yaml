@@ -1,0 +1,18 @@
+id: ble/bond-store-read-fault
+summary: >
+  A bond record written through the real settings/NVS backend becomes
+  unreadable after the mount succeeded. The bond store reports the read
+  failure; the stock settings loader reports no record, which migration and
+  bond clear would otherwise have taken as proof that no bond exists.
+tags: [fix]
+build: bond-store-read-fault
+timeline: []
+end: 5000
+expect:
+  boots:
+    - exit: stop
+      log:
+        - "BOND_STORE_PROBE: saved 0"
+        - "BOND_STORE_PROBE: readable 1"
+        - "BOND_STORE_PROBE: unreadable -5"
+        - "BOND_STORE_PROBE: stock loader rc 0 saw 0"

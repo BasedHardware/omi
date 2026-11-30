@@ -69,6 +69,16 @@ security in firmware, because a bonded phone's CCC subscription survives
 reconnects; audio streams only after the client writes its CCC on the current
 connection.
 
+Encryption alone does not admit a link. Protected reads, writes, CCC writes,
+MCUmgr SMP and notifications also need the link admitted
+(`CONFIG_BT_GATT_AUTHORIZATION_CUSTOM`, transport.c pairing policy): the peer
+holds the bond and its record `bt/keys/<addr>` reads back from flash through an
+error-reporting read (`src/bond_store.c`). Until then the pendant answers ATT
+Insufficient Authorization. A new bond is admitted once its record is proven
+and dropped if it is not; a reconnect with a record that is missing or
+unreadable is disconnected and keeps its bond. In charger-hold SAFE on RAM
+settings a bond made in that session is admitted.
+
 Pairing is LE Secure Connections, Just Works (Security Level 2; the pendant has
 no display or keypad), bonding required (`CONFIG_BT_BONDING_REQUIRED`). One bond
 slot, no overwrite. A new pairing is accepted only inside a pairing window that
@@ -81,15 +91,18 @@ LED blue and closes once the new bond is verified in flash:
 - Moving to another phone: a double tap followed, within 5 s, by a 3 s hold
   clears the bond (it vibrates and blinks blue three times; red means the clear
   failed) and opens a 120 s window. The hold must start inside those 5 s.
-- SAFE recovery: entering SAFE by the charger hold opens a 300 s window (see
-  `safe-mode.md`).
+- SAFE recovery: entering SAFE by the charger hold opens a 300 s window for a
+  session-only key (see `safe-mode.md`).
 
 A bond that does not reach flash is dropped and the phone disconnected, so the
 pendant never keeps a key it would forget at the next boot. The first boot of
 3.0.25 clears any bond an earlier firmware left in NVS. `omibond/policy` records
 it as PENDING before the deletion and DONE only once the deletion is verified in
 flash; the migration reruns until DONE, an unreadable or corrupt marker clears
-nothing, and no window opens before DONE. With no bond the pendant advertises
+nothing, and no window opens before DONE. The settings loader drops read errors
+and skips (and deletes) records it cannot read, so the marker and the bond
+records are read through `src/bond_store.c`, which reports an unreadable record
+as an error, never as an absence. With no bond the pendant advertises
 its identity address, so phones that knew it before bonding existed can
 reconnect; once bonded it advertises a resolvable private address.
 

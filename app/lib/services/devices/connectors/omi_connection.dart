@@ -89,7 +89,7 @@ class OmiDeviceConnection extends DeviceConnection {
     final t = transport;
     if (t is NativeBleTransport) {
       t.beforeAudioResubscribe = (_) => _audioResubscribeGate();
-      t.secureLinkGate = () => _secureLinkGate(t);
+      t.secureLinkGate = (isCurrent) => _secureLinkGate(t, isCurrent);
     }
   }
 
@@ -394,16 +394,26 @@ class OmiDeviceConnection extends DeviceConnection {
   /// How long the gate waits for this phone's pairing prompt to be answered.
   @visibleForTesting
   static Duration pairingPromptBudget = const Duration(seconds: 30);
+
+  /// Pause after a pairing that has not completed. The next read may show the
+  /// system prompt again, so they stay few.
+  @visibleForTesting
+  static Duration rejectedRetryDelay = const Duration(seconds: 5);
+  static const int _rejectedAttempts = 3;
   static const Duration _protectedReadTimeout = Duration(seconds: 10);
 
   /// The transport runs this on every native ready, before the link counts as
   /// connected: custody, time sync, capture and settings all wait for it.
   /// Firmware that advertises [OmiFeatures.encryptedLink] rejects them until
-  /// this phone has bonded, so a protected read must succeed on this link
-  /// first. Older firmware cannot keep a bond across a reboot and is never
-  /// asked to pair. Native Android bonds before it reports ready; on iOS the
-  /// protected read starts system pairing.
-  Future<void> _secureLinkGate(NativeBleTransport t) async {
+  /// this phone has bonded and the pendant has admitted the link, so a
+  /// protected read must succeed on this link first. Older firmware cannot
+  /// keep a bond across a reboot and is never asked to pair. Native Android
+  /// bonds before it reports ready; on iOS the protected read starts system
+  /// pairing. An ATT error during pairing is ambiguous (prompt still open,
+  /// pendant still verifying the bond), so it is retried until the outcome is
+  /// known; only a forgotten key is final at once. Nothing is reported for a
+  /// link that [isCurrent] says is gone.
+  Future<void> _secureLinkGate(NativeBleTransport t, bool Function() isCurrent) async {
     _linkFeatures = null;
     int? features;
     for (var attempt = 0; attempt < 3 && features == null; attempt++) {
@@ -417,35 +427,45 @@ class OmiDeviceConnection extends DeviceConnection {
       BleBridge.instance.markBondedLinkPendant(id);
     } else if (!BleBridge.instance.isBondedLinkPendant(id)) {
       // An unreadable bitmap is not legacy firmware: admit nothing yet.
-      throw DeviceConnectionException('Omi features unreadable on this link');
+      throw const SecureLinkRefusal(null, 'features unreadable');
     }
 
     final deadline = DateTime.now().add(pairingPromptBudget);
+    var rejected = 0;
     while (true) {
       final left = deadline.difference(DateTime.now());
       final outcome = await t.probeProtectedRead(timeSyncServiceUuid, timeSyncReadCharacteristicUuid,
           left < _protectedReadTimeout ? left : _protectedReadTimeout);
+      if (!isCurrent()) throw const SecureLinkRefusal(null, 'link replaced');
+      final expired = !DateTime.now().isBefore(deadline);
       switch (outcome) {
         case ProtectedReadOutcome.ok:
           return;
         case ProtectedReadOutcome.staleKey:
-          _refuseLink(id, PairingLoss.staleKey);
+          _refuseLink(id, PairingLoss.staleKey, isCurrent);
         case ProtectedReadOutcome.rejected:
-          _refuseLink(id, PairingLoss.refused);
+          if (++rejected >= _rejectedAttempts || expired) _refuseLink(id, PairingLoss.refused, isCurrent);
+          await Future<void>.delayed(rejectedRetryDelay);
+        case ProtectedReadOutcome.notAdmitted:
         case ProtectedReadOutcome.timeout:
         case ProtectedReadOutcome.failed:
           // A link that dropped mid-pairing is an ordinary disconnect.
-          if (!await t.isConnected()) throw DeviceConnectionException('Omi disconnected while pairing');
-          if (!DateTime.now().isBefore(deadline)) _refuseLink(id, PairingLoss.cancelled);
-          await Future<void>.delayed(const Duration(seconds: 1));
+          if (!await t.isConnected()) throw const SecureLinkRefusal(null, 'disconnected while pairing');
+          if (expired) {
+            _refuseLink(id, rejected > 0 ? PairingLoss.refused : PairingLoss.cancelled, isCurrent);
+          }
+          await Future<void>.delayed(outcome == ProtectedReadOutcome.notAdmitted
+              ? const Duration(milliseconds: 500)
+              : const Duration(seconds: 1));
       }
     }
   }
 
-  Never _refuseLink(String id, PairingLoss loss) {
+  Never _refuseLink(String id, PairingLoss loss, bool Function() isCurrent) {
     Logger.debug('OmiDeviceConnection: link not secured (${loss.name})');
+    if (!isCurrent()) throw const SecureLinkRefusal(null, 'link replaced');
     BleBridge.instance.reportPairingLoss(id, loss);
-    throw DeviceConnectionException('Omi link not secured: ${loss.name}');
+    throw SecureLinkRefusal(loss, 'not secured');
   }
 
   Future<bool> performSyncTime() async {

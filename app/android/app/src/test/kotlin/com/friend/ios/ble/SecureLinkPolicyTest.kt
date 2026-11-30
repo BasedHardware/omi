@@ -44,6 +44,48 @@ class SecureLinkPolicyTest {
     }
 
     @Test
+    fun `a BOND_NONE left over from an earlier link does not fail the current attempt`() {
+        val waiters = BondWaiters()
+        var outcome: BondOutcome? = null
+        waiters.add("A", 2) { outcome = it } // createBond() issued, no BONDING seen yet
+        assertFalse(waiters.complete("A", BondOutcome.REFUSED, requireBonding = true))
+        assertNull(outcome)
+        assertTrue(waiters.isWaiting("A"))
+        waiters.bondingStarted("A")
+        assertTrue(waiters.complete("A", BondOutcome.CANCELLED, requireBonding = true))
+        assertEquals(BondOutcome.CANCELLED, outcome)
+    }
+
+    @Test
+    fun `an attempt that joins a bond in progress owns its outcome`() {
+        val waiters = BondWaiters()
+        val seen = mutableListOf<BondOutcome>()
+        waiters.add("A", 1, bonding = true) { seen += it }
+        assertTrue(waiters.complete("A", BondOutcome.REFUSED, requireBonding = true))
+        // A late BONDED still means bonded, whatever the attempt saw.
+        waiters.add("B", 1) { seen += it }
+        assertTrue(waiters.complete("B", BondOutcome.BONDED))
+        // Timeouts and refusals of createBond() are bound to their generation.
+        waiters.add("C", 5) { seen += it }
+        assertFalse(waiters.complete("C", BondOutcome.TIMEOUT, generation = 4))
+        assertTrue(waiters.complete("C", BondOutcome.TIMEOUT, generation = 5))
+        assertEquals(listOf(BondOutcome.REFUSED, BondOutcome.BONDED, BondOutcome.TIMEOUT), seen)
+    }
+
+    @Test
+    fun `ready is reported only for the current secured GATT generation`() {
+        // Late MTU or replay for a replaced link.
+        assertFalse(SecureLinkPolicy.readyAllowed(gattHash = 1, currentGattHash = 2, gated = false, classifiedGattHash = null))
+        assertFalse(SecureLinkPolicy.readyAllowed(gattHash = null, currentGattHash = 2, gated = false, classifiedGattHash = null))
+        // An Omi link that was not secured, or was secured as an earlier generation.
+        assertFalse(SecureLinkPolicy.readyAllowed(gattHash = 2, currentGattHash = 2, gated = true, classifiedGattHash = null))
+        assertFalse(SecureLinkPolicy.readyAllowed(gattHash = 2, currentGattHash = 2, gated = true, classifiedGattHash = 1))
+        assertTrue(SecureLinkPolicy.readyAllowed(gattHash = 2, currentGattHash = 2, gated = true, classifiedGattHash = 2))
+        // Limitless and other devices need only the current link.
+        assertTrue(SecureLinkPolicy.readyAllowed(gattHash = 2, currentGattHash = 2, gated = false, classifiedGattHash = null))
+    }
+
+    @Test
     fun `unbond reasons separate refusal and cancellation from ordinary failures`() {
         assertEquals(BondOutcome.REFUSED, SecureLinkPolicy.fromUnbondReason(1))
         assertEquals(BondOutcome.REFUSED, SecureLinkPolicy.fromUnbondReason(2))

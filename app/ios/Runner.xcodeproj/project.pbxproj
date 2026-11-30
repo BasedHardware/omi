@@ -209,6 +209,8 @@
 		E91C0003E91C0003E91C0003 /* OmiBlePairingPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = E91C0001E91C0001E91C0001 /* OmiBlePairingPolicy.swift */; };
 		E91D0002E91D0002E91D0002 /* OmiBleDiscoveryNaming.swift in Sources */ = {isa = PBXBuildFile; fileRef = E91D0001E91D0001E91D0001 /* OmiBleDiscoveryNaming.swift */; };
 		E91D0003E91D0003E91D0003 /* OmiBleDiscoveryNaming.swift in Sources */ = {isa = PBXBuildFile; fileRef = E91D0001E91D0001E91D0001 /* OmiBleDiscoveryNaming.swift */; };
+		E91E0002E91E0002E91E0002 /* OmiBleSecureLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = E91E0001E91E0001E91E0001 /* OmiBleSecureLink.swift */; };
+		E91E0003E91E0003E91E0003 /* OmiBleSecureLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = E91E0001E91E0001E91E0001 /* OmiBleSecureLink.swift */; };
 		ECDFF5DC9FC101351FF5730A /* OmiCaptureIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A832E7FCE2964D801A4EB21F /* OmiCaptureIntents.swift */; };
 		F51480F9BEB79F68A8D7E013 /* SiriDebugProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = D289F7085D97C1A955A86231 /* SiriDebugProbe.swift */; };
 		F6E61A32FE6422652C437860 /* OnDeviceParakeet.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = E92325919D0DC3CE5C5D508B /* OnDeviceParakeet.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
@@ -435,6 +437,7 @@
 		E91B0001E91B0001E91B0001 /* OmiBleEnergyPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OmiBleEnergyPolicy.swift; sourceTree = "<group>"; };
 		E91C0001E91C0001E91C0001 /* OmiBlePairingPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OmiBlePairingPolicy.swift; sourceTree = "<group>"; };
 		E91D0001E91D0001E91D0001 /* OmiBleDiscoveryNaming.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OmiBleDiscoveryNaming.swift; sourceTree = "<group>"; };
+		E91E0001E91E0001E91E0001 /* OmiBleSecureLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OmiBleSecureLink.swift; sourceTree = "<group>"; };
 		E92325919D0DC3CE5C5D508B /* OnDeviceParakeet.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = OnDeviceParakeet.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		EDFF6508A941E8259906DDE2 /* Pods-Runner.debug-dev.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.debug-dev.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.debug-dev.xcconfig"; sourceTree = "<group>"; };
 		EF770A936DE2AA63387FD198 /* devLaunchScreen.storyboard */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = file.storyboard; name = devLaunchScreen.storyboard; path = Runner/devLaunchScreen.storyboard; sourceTree = "<group>"; };
@@ -735,6 +738,7 @@
 				CAD10001CAD10001CAD10001 /* OmiCaptureHealth.swift */,
 				E91C0001E91C0001E91C0001 /* OmiBlePairingPolicy.swift */,
 				E91D0001E91D0001E91D0001 /* OmiBleDiscoveryNaming.swift */,
+				E91E0001E91E0001E91E0001 /* OmiBleSecureLink.swift */,
 				42B17C612F69B9CF00BFDA9D /* OmiBleManager.swift */,
 				42B17C632F69B9E100BFDA9D /* BleHostApiImpl.swift */,
 			);
@@ -1248,6 +1252,7 @@
 				CAD10002CAD10002CAD10002 /* OmiCaptureHealth.swift in Sources */,
 				E91C0002E91C0002E91C0002 /* OmiBlePairingPolicy.swift in Sources */,
 				E91D0002E91D0002E91D0002 /* OmiBleDiscoveryNaming.swift in Sources */,
+				E91E0002E91E0002E91E0002 /* OmiBleSecureLink.swift in Sources */,
 				D71C4A0B2F0A11E700DE7001 /* DeviceToolsService.swift in Sources */,
 				C4A7D0E1C4A7D0E1C4A7D0E1 /* ChatVideoSampler.swift in Sources */,
 				42B17C622F69B9CF00BFDA9D /* OmiBleManager.swift in Sources */,
@@ -1327,6 +1332,7 @@
 				CAD10003CAD10003CAD10003 /* OmiCaptureHealth.swift in Sources */,
 				E91C0003E91C0003E91C0003 /* OmiBlePairingPolicy.swift in Sources */,
 				E91D0003E91D0003E91D0003 /* OmiBleDiscoveryNaming.swift in Sources */,
+				E91E0003E91E0003E91E0003 /* OmiBleSecureLink.swift in Sources */,
 				D71C4A0C2F0A11E700DE7002 /* DeviceToolsService.swift in Sources */,
 				C4A7D0E2C4A7D0E2C4A7D0E2 /* ChatVideoSampler.swift in Sources */,
 				99ADCEC5933A6FA3EE3AAE5D /* OmiBleManager.swift in Sources */,

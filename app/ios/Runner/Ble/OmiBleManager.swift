@@ -315,6 +315,8 @@ final class OmiBleManager: NSObject {
     /// Suppresses duplicate recovery callbacks while CoreBluetooth tears down a
     /// link whose protected characteristic rejected the current bond.
     private var pairingRecoveryInFlight: Set<String> = []
+    /// Holds native capture work until a protected read proves the current link (OmiBleSecureLink.swift).
+    private var secureLink = OmiBleSecureLinkGate()
 
     /// Most recent RSSI sample per peripheral, captured in didReadRSSI. Used to
     /// annotate disconnect events so we can tell range/interference-driven drops
@@ -337,7 +339,8 @@ final class OmiBleManager: NSObject {
     /// Encrypted time read that Dart's secure-link gate uses to prove a CV1 link.
     /// Its first read starts system pairing, so a failure there is a declined or
     /// refused pairing for Dart to classify, not a key the pendant forgot.
-    private static let secureLinkProbeCharUuid = CBUUID(string: "19B10032-E8F2-537E-4F6C-D104768A1214")
+    private static let secureLinkProbeCharUuid = CBUUID(string: OmiBleSecureLinkGate.probeCharUuid)
+    private static let featuresCharUuid = CBUUID(string: OmiBleSecureLinkGate.featuresCharUuid)
     private static let audioCharUuid = CBUUID(string: "19B10001-E8F2-537E-4F6C-D104768A1214")
 
     /// Retains the event that started recovery while connection attempts retry.
@@ -656,14 +659,21 @@ final class OmiBleManager: NSObject {
         finishReadyRequest(uuid: uuid)
         notifyFlutterDeviceReady(uuid: uuid, services: bleServices, source: source)
         if let recovery = captureReconnects[uuid] {
-            recovery.ready(fresh: source == "discovery" && freshConnections.contains(uuid)) { done in
-                self.setNotification(uuid, "19B10000-E8F2-537E-4F6C-D104768A1214", Self.audioCharUuid.uuidString, enabled: true) { [weak self] result in
-                    guard let self, self.captureReconnects[uuid] === recovery,
-                          recovery.stage == .subscribing else { return }
-                    done((try? result.get()) != nil)
-                    self.captureReconnects.removeValue(forKey: uuid)
+            let fresh = source == "discovery" && freshConnections.contains(uuid)
+            let subscribe = { [weak self] in
+                guard let self, self.captureReconnects[uuid] === recovery else { return }
+                recovery.ready(fresh: fresh) { done in
+                    self.setNotification(uuid, "19B10000-E8F2-537E-4F6C-D104768A1214", Self.audioCharUuid.uuidString, enabled: true) { [weak self] result in
+                        guard let self, self.captureReconnects[uuid] === recovery,
+                              recovery.stage == .subscribing else { return }
+                        done((try? result.get()) != nil)
+                        self.captureReconnects.removeValue(forKey: uuid)
+                    }
                 }
             }
+            // The audio CCC of a pendant that needs an encrypted link is written only
+            // once a protected read succeeded on this connection.
+            if secureLink.admitNow(uuid, subscribe) { subscribe() }
         }
         LimitlessFlashDrainEngine.shared.onDeviceReady(uuid)
         readFirmwareDiagnosticsIfDue(peripheral, uuid: uuid)
@@ -679,9 +689,21 @@ final class OmiBleManager: NSObject {
         savedOutageStarted.removeValue(forKey: uuid)
         savedRetryTelemetry.removeValue(forKey: uuid)
         let fresh = source == "discovery" && freshConnections.contains(uuid)
-        if captureSession(uuid).ready(fresh: fresh, recovery: captureReconnects[uuid]) {
-            captureReconnects.removeValue(forKey: uuid)
+        let admitSession = { [weak self] in
+            guard let self else { return }
+            if captureSession(uuid).ready(fresh: fresh, recovery: captureReconnects[uuid]) {
+                captureReconnects.removeValue(forKey: uuid)
+            }
         }
+        // Restored or replayed capture of a pendant that needs an encrypted link
+        // starts only on a link proven by a protected read (OmiBleSecureLink.swift).
+        let link = secureLink.ensureLink(uuid)
+        let captureNow = secureLink.admitNow(uuid) { [weak self] in
+            admitSession()
+            if self?.captureReconnects[uuid]?.stage == .finished { self?.captureSessions[uuid]?.emit() }
+        }
+        if captureNow { admitSession() }
+        startSecureLinkProbe(uuid, link: link, attempt: 0)
         guard let flutterApi else {
             logBle(uuid: uuid, event: "ready_delivery_unavailable", detail: source)
             return
@@ -691,8 +713,27 @@ final class OmiBleManager: NSObject {
                 self?.logBle(uuid: uuid, event: "ready_delivery_failed", detail: "\(source):\(error.code)")
             }
         }
-        if captureReconnects[uuid]?.stage == .finished { captureSessions[uuid]?.emit() }
+        if captureNow, captureReconnects[uuid]?.stage == .finished { captureSessions[uuid]?.emit() }
         if source == "replay" { logBle(uuid: uuid, event: "ready_replayed", detail: "") }
+    }
+
+    /// Proves the current link of a pendant that needs an encrypted link, even
+    /// with no Flutter engine (restoration). The read may start system pairing;
+    /// classifying a refusal or a forgotten key is Dart's gate's job, so a
+    /// failure only retries briefly while the link lasts.
+    private func startSecureLinkProbe(_ uuid: String, link: Int, attempt: Int) {
+        guard secureLink.requiresProof(uuid), !secureLink.isVerified(uuid), secureLink.currentLink(uuid) == link,
+              peripherals[uuid]?.state == .connected else { return }
+        readCharacteristic(
+            peripheralUuid: uuid,
+            serviceUuid: OmiBleSecureLinkGate.probeServiceUuid,
+            characteristicUuid: OmiBleSecureLinkGate.probeCharUuid
+        ) { [weak self] result in
+            guard let self, case .failure = result, attempt < 4 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(1 << attempt)) { [weak self] in
+                self?.startSecureLinkProbe(uuid, link: link, attempt: attempt + 1)
+            }
+        }
     }
 
     func disconnectPeripheral(uuid: String) {
@@ -1882,6 +1923,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
         readyNotified.remove(uuid)
         discoveryStartedAt.removeValue(forKey: uuid)
         pairingRecoveryInFlight.remove(uuid)
+        secureLink.connected(uuid)
         let connectionStartedAt = CheckedIntegerConversion.epochMs()
         healthStore.start(uuid, at: connectionStartedAt)
         connectionStartTimes[uuid] = connectionStartedAt
@@ -2106,6 +2148,13 @@ extension OmiBleManager: CBPeripheralDelegate {
             && OmiBleConnectionPolicy.requiresPairingRecovery(error)
         {
             beginPairingRecovery(for: peripheral, uuid: uuid)
+        }
+        if error == nil, peripherals[uuid] === peripheral, peripheral.state == .connected, let value = characteristic.value {
+            if characteristic.uuid == Self.featuresCharUuid {
+                secureLink.learnFeatures(uuid, value: value)
+            } else if characteristic.uuid == Self.secureLinkProbeCharUuid, let link = secureLink.currentLink(uuid) {
+                for admitted in secureLink.proven(uuid, link: link) { admitted() }
+            }
         }
 
         let serviceUuid = fullUuidString(service.uuid)

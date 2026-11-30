@@ -16,7 +16,9 @@ It checks that
     advertising data carries only CONFIG_BT_DEVICE_NAME, and nothing calls
     bt_set_name(), whose value the SDK's Generic Access Device Name
     characteristic serves with plain read permission;
-  * pairing goes through the pairing_accept hook and its physical window;
+  * pairing goes through the pairing_accept hook and its physical window, and
+    protected reads, writes, CCCs, SMP and notifications need an admitted link
+    (the peer's bond verified in flash), not just encryption;
   * the audio pusher's subscription check goes through audio_stream_ready(),
     which also requires an encrypted link and a CCC write on this connection,
     and button notifications hold a connection reference, check the link and
@@ -43,6 +45,7 @@ REQUIRED_CONF = {
     "CONFIG_BT_BONDABLE": "y",
     "CONFIG_BT_BONDING_REQUIRED": "y",
     "CONFIG_BT_SMP_APP_PAIRING_ACCEPT": "y",
+    "CONFIG_BT_GATT_AUTHORIZATION_CUSTOM": "y",
     "CONFIG_BT_DEVICE_NAME_DYNAMIC": "n",
     "CONFIG_BT_MAX_PAIRED": "1",
     "CONFIG_BT_KEYS_OVERWRITE_OLDEST": "n",
@@ -161,6 +164,17 @@ def pairing_violations(transport: Path):
             found.append(f"{transport}: pairing_accept() must refuse with {needed} outside the pairing window")
     if ".pairing_accept = pairing_accept" not in text or "bt_conn_auth_cb_register(" not in text:
         found.append(f"{transport}: the pairing_accept hook must be registered")
+    for needed in (
+        ".read_authorize = authorize_read",
+        ".write_authorize = authorize_write",
+        "bt_gatt_authorization_cb_register(&gatt_authorization)",
+    ):
+        if needed not in text:
+            found.append(f"{transport}: protected attributes must be authorized per link: missing {needed}")
+    secure = text.find("bool transport_link_secure(struct bt_conn *conn)")
+    secure_body = text[secure : text.find("\n}\n", secure)] if secure >= 0 else ""
+    if "link_admitted(conn)" not in secure_body:
+        found.append(f"{transport}: transport_link_secure() must require an admitted link, not just encryption")
     return found
 
 

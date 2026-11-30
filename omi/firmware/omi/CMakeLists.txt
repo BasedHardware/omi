@@ -36,8 +36,9 @@ endif()
 
 if(CONFIG_BT_SETTINGS)
     # SAFE keeps Bluetooth (and encrypted recovery) when the settings backend
-    # cannot mount: settings_fallback.c wraps the backend init.
-    list(APPEND app_sources src/settings_fallback.c)
+    # cannot mount: settings_fallback.c wraps the backend init. bond_store.c
+    # reads bond records with error reporting.
+    list(APPEND app_sources src/settings_fallback.c src/bond_store.c)
     zephyr_ld_options(-Wl,--wrap=settings_backend_init)
 endif()
 

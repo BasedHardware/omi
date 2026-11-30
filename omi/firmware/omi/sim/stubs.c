@@ -260,8 +260,14 @@ bool omi_sim_transport_up(void)
 {
     return transport_up;
 }
+#ifdef CONFIG_OMI_SIM_BOND_STORE_READ_FAULT
+void sim_bond_store_probe(void);
+#endif
 int transport_start(void)
 {
+#ifdef CONFIG_OMI_SIM_BOND_STORE_READ_FAULT
+    sim_bond_store_probe(); /* after app_settings_init() mounted the real backend */
+#endif
     transport_up = true;
     LOG_INF("SIM: Transport bluetooth initialized (stub; BLE disabled)");
     LOG_INF("SIM: Advertising successfully started (stub; no radio)");

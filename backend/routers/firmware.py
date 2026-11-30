@@ -141,7 +141,16 @@ _UID_SHA256_PATTERN = re.compile(r'^[0-9a-f]{64}$')
 # offer only to an app build that can pair, on a qualified loader, inside the
 # release audience. Such a release must declare both app floors and a bootloader
 # guard, and every offer path enforces them, a named-version request included.
+# Below 100% it reaches its pilot only as owner AND unit (both allowlists must
+# be declared and both must match), and the ramp starts only once that pilot
+# metadata is in place.
 SECURE_LINK_FIRMWARE_FROM = {'Omi_CV1': (3, 0, 25)}
+
+# Bench-measured installed loaders for units whose firmware cannot report one
+# (3.0.21 has no loader identity characteristic): comma-separated
+# <device_id>=<loader sha256> pairs, measured on the jig and bound to the unit.
+# A reported digest that disagrees fails closed; an unmeasured unit stays out.
+MEASURED_LOADER_KEY = 'measured_bootloader_sha256'
 APP_VERSION_FLOOR_KEY = 'minimum_app_version'
 APP_BUILD_FLOOR_KEY = 'minimum_app_version_code'
 APP_PLATFORMS = ('ios', 'android')
@@ -270,6 +279,27 @@ def _bootloader_declaration_is_valid(body: Optional[str]) -> bool:
     return kv.get(REQUIRED_BOOTLOADER_KEY) == guard_lines[0].split(':', 1)[1].strip()
 
 
+_NO_LOADER = ''  # matches no qualified digest
+
+
+def _effective_loader(kv: Dict, reported: Optional[str], device_id: Optional[str]) -> Optional[str]:
+    """The installed loader for this request: reported by the unit, else bench-measured for it."""
+    raw = kv.get(MEASURED_LOADER_KEY)
+    if raw is None:
+        return reported
+    measured = None
+    for pair in str(raw).split(','):
+        unit, separator, loader = pair.strip().partition('=')
+        unit, loader = unit.strip(), loader.strip()
+        if not separator or not _UID_SHA256_PATTERN.match(unit) or not _BOOTLOADER_SHA256_PATTERN.fullmatch(loader):
+            return _NO_LOADER  # a malformed measurement list qualifies nobody
+        if device_id and unit == device_id.strip().lower():
+            measured = loader
+    if reported and measured and reported != measured:
+        return _NO_LOADER
+    return reported or measured
+
+
 def _bootloader_is_eligible(kv: Dict, bootloader_sha256: Optional[str]) -> bool:
     """Opt-in compatibility gate, not authentication or proof of device identity.
 
@@ -291,6 +321,43 @@ def _bootloader_is_eligible(kv: Dict, bootloader_sha256: Optional[str]) -> bool:
     )
 
 
+def _rollout_percent(kv: Dict) -> Optional[int]:
+    raw_percent = str(kv.get('rollout_percent', '100')).strip()
+    if not re.fullmatch(r'[0-9]+', raw_percent):
+        return None
+    percent = int(raw_percent)
+    return percent if 0 <= percent <= 100 else None
+
+
+def _in_cohort(device_id: Optional[str], percent: int) -> bool:
+    if percent == 100:
+        return True
+    if percent == 0 or not device_id or not device_id.strip():
+        return False
+    # Hash only the identifier, not the release, so expanding the percentage
+    # retains existing members and successive releases share the same cohort.
+    bucket = int.from_bytes(hashlib.sha256(device_id.encode('utf-8')).digest()[:8], 'big') % 100
+    return bucket < percent
+
+
+def _secure_link_audience(kv: Dict, audience: Optional[ReleaseAudience], device_id: Optional[str]) -> bool:
+    """Owner AND unit for the pilot; below 100% nothing at all until both are declared."""
+    if _audience_match(kv, audience, device_id) is None:
+        return False  # malformed audience
+    if AUDIENCE_CHANNELS_KEY in kv and not (audience and audience.channel in _parse_list(kv[AUDIENCE_CHANNELS_KEY])):
+        return False  # channels restrict; alone they never grant
+    percent = _rollout_percent(kv)
+    if percent is None:
+        return False
+    if percent == 100:
+        return True
+    if AUDIENCE_UIDS_KEY not in kv or AUDIENCE_DEVICES_KEY not in kv:
+        return False
+    owner = bool(audience and audience.uid_sha256 in _parse_list(kv[AUDIENCE_UIDS_KEY]))
+    unit = bool(device_id) and device_id.strip().lower() in _parse_list(kv[AUDIENCE_DEVICES_KEY])
+    return (owner and unit) or _in_cohort(device_id, percent)
+
+
 def _release_is_eligible(
     kv: Dict,
     device_id: Optional[str],
@@ -298,6 +365,7 @@ def _release_is_eligible(
     ignore_rollout_percent: bool = False,
     audience: Optional[ReleaseAudience] = None,
     bootloader_sha256: Optional[str] = None,
+    secure_link: bool = False,
 ) -> bool:
     """Stable nested cohorts. Missing policy preserves published-release behavior.
 
@@ -310,6 +378,8 @@ def _release_is_eligible(
         return False
     if not _bootloader_is_eligible(kv, bootloader_sha256):
         return False
+    if secure_link:
+        return _secure_link_audience(kv, audience, device_id)
     if ignore_rollout_percent:
         return True
     if AUDIENCE_UIDS_KEY in kv or AUDIENCE_CHANNELS_KEY in kv or AUDIENCE_DEVICES_KEY in kv:
@@ -320,20 +390,8 @@ def _release_is_eligible(
             return True
         if AUDIENCE_CHANNELS_KEY in kv:
             return False
-    raw_percent = str(kv.get('rollout_percent', '100')).strip()
-    if not re.fullmatch(r'[0-9]+', raw_percent):
-        return False
-    percent = int(raw_percent)
-    if not 0 <= percent <= 100:
-        return False
-    if percent == 100:
-        return True
-    if percent == 0 or not device_id or not device_id.strip():
-        return False
-    # Hash only the identifier, not the release, so expanding the percentage
-    # retains existing members and successive releases share the same cohort.
-    bucket = int.from_bytes(hashlib.sha256(device_id.encode('utf-8')).digest()[:8], 'big') % 100
-    return bucket < percent
+    percent = _rollout_percent(kv)
+    return percent is not None and _in_cohort(device_id, percent)
 
 
 def _find_candidate_releases(
@@ -390,9 +448,10 @@ def _find_candidate_releases(
         if not _release_is_eligible(
             kv,
             device_id,
-            ignore_rollout_percent=ignore_rollout_percent and not secure_link,
+            ignore_rollout_percent=ignore_rollout_percent,
             audience=audience,
-            bootloader_sha256=bootloader_sha256,
+            bootloader_sha256=_effective_loader(kv, bootloader_sha256, device_id),
+            secure_link=secure_link,
         ):
             continue
 

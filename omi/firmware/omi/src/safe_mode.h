@@ -18,6 +18,12 @@ bool safe_mode_active(void);
 /* SAFE was entered by the charger hold on this boot: the physical recovery
  * authorization. False when a SAFE latch was only kept across a reset. */
 bool safe_mode_manual_entry(void);
+/* SAFE without the charger hold reuses the stored bond. begin() arms a
+ * retained guard before the settings mount and Bluetooth load and returns
+ * false, so the caller uses RAM settings, when an earlier SAFE boot armed it
+ * and never got to end(). */
+bool safe_mode_bt_settings_begin(void);
+void safe_mode_bt_settings_end(void);
 void safe_mode_main_loop_ready(bool advertising);
 void safe_mode_poll(void);
 void safe_mode_run(void);

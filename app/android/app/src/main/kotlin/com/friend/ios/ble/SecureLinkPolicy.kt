@@ -35,6 +35,14 @@ internal object SecureLinkPolicy {
         else -> null
     }
 
+    /**
+     * Ready, and the background audio subscription, for [gattHash] only while it
+     * is the current link and, when [gated] (an Omi with the features
+     * characteristic), the link whose security was classified.
+     */
+    fun readyAllowed(gattHash: Int?, currentGattHash: Int?, gated: Boolean, classifiedGattHash: Int?): Boolean =
+        gattHash != null && gattHash == currentGattHash && (!gated || classifiedGattHash == gattHash)
+
     /** Little-endian features bitmap, or null for a short read. */
     fun featuresFrom(value: ByteArray): Int? {
         if (value.size < 4) return null
@@ -51,21 +59,30 @@ internal object SecureLinkPolicy {
  * again, and a new generation ends the old one's waiters as DISCONNECTED.
  */
 internal class BondWaiters {
-    private class Entry(val generation: Int, val callbacks: MutableList<(BondOutcome) -> Unit>)
+    private class Entry(
+        val generation: Int,
+        val callbacks: MutableList<(BondOutcome) -> Unit>,
+        var sawBonding: Boolean,
+    )
 
     private val waiting = HashMap<String, Entry>()
 
-    /** True when this is the first waiter for (address, generation): the caller starts the bond. */
-    fun add(address: String, generation: Int, callback: (BondOutcome) -> Unit): Boolean {
+    /**
+     * True when this is the first waiter for (address, generation): the caller
+     * starts the bond. [bonding] is true when the device is already bonding, so
+     * its outcome belongs to this attempt.
+     */
+    fun add(address: String, generation: Int, bonding: Boolean = false, callback: (BondOutcome) -> Unit): Boolean {
         val stale: Entry?
         synchronized(this) {
             val existing = waiting[address]
             if (existing != null && existing.generation == generation) {
                 existing.callbacks += callback
+                existing.sawBonding = existing.sawBonding || bonding
                 return false
             }
             stale = existing
-            waiting[address] = Entry(generation, mutableListOf(callback))
+            waiting[address] = Entry(generation, mutableListOf(callback), bonding)
         }
         stale?.callbacks?.forEach { it(BondOutcome.DISCONNECTED) }
         return true
@@ -73,11 +90,20 @@ internal class BondWaiters {
 
     fun isWaiting(address: String): Boolean = synchronized(this) { waiting.containsKey(address) }
 
-    /** Completes [address]'s waiters, only for [generation] when it is given. */
-    fun complete(address: String, outcome: BondOutcome, generation: Int? = null): Boolean {
+    /** The device entered BOND_BONDING: a later failure belongs to this attempt. */
+    fun bondingStarted(address: String) = synchronized(this) { waiting[address]?.sawBonding = true }
+
+    /**
+     * Completes [address]'s waiters, only for [generation] when it is given. A
+     * failure broadcast ([requireBonding]) completes an attempt only after it was
+     * seen bonding: a BOND_NONE left over from an earlier link's attempt does not
+     * fail the current one.
+     */
+    fun complete(address: String, outcome: BondOutcome, generation: Int? = null, requireBonding: Boolean = false): Boolean {
         val entry = synchronized(this) {
             val current = waiting[address] ?: return false
             if (generation != null && current.generation != generation) return false
+            if (requireBonding && !current.sawBonding) return false
             waiting.remove(address)
         } ?: return false
         entry.callbacks.forEach { it(outcome) }

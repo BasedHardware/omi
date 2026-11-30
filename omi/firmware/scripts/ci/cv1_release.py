@@ -221,9 +221,21 @@ def validate_promotion_inputs(run_id, run_attempt, tested_signed_sha256):
     require(re.fullmatch(r'[0-9a-fA-F]{64}', tested_signed_sha256 or ''), 'Publishing requires tested_signed_sha256')
 
 
-def validate_policy(rollout, blocked, emergency=False):
+def is_secure_link_version(ver):
+    """3.0.25+ needs an encrypted, bonded link (SECURE_LINK_FIRMWARE_FROM, backend/routers/firmware.py)."""
+    parts = tuple(int(part) for part in str(ver).split('.')) if re.fullmatch(r'[0-9]+(\.[0-9]+){1,2}', str(ver)) else ()
+    return parts >= (3, 0, 25)
+
+
+def validate_policy(rollout, blocked, emergency=False, secure_link=False):
     require(re.fullmatch(r'[0-9]+', rollout) and 0 <= int(rollout) <= 100, 'rollout_percent must be 0-100')
     require(emergency or int(rollout) <= 1, 'Normal publish rollout_percent must be 0 or 1')
+    # The backend offers such a release below 100% only once its owner AND unit
+    # pilot is in the body; publish it dark so the ramp cannot start first.
+    require(
+        emergency or not secure_link or int(rollout) == 0,
+        'CV1 3.0.25+ publishes at rollout_percent 0; add the owner and unit pilot to the body before any ramp',
+    )
     require(blocked in ('true', 'false'), 'blocked must be true or false')
 
 
@@ -314,7 +326,10 @@ def main():
             env.get('QA_RUN_ID', ''), env.get('QA_RUN_ATTEMPT', ''), env.get('TESTED_SIGNED_SHA256', '')
         )
         validate_policy(
-            env.get('ROLLOUT_PERCENT', '1'), env.get('BLOCKED', 'false'), env.get('EMERGENCY_REVERT') == 'true'
+            env.get('ROLLOUT_PERCENT', '1'),
+            env.get('BLOCKED', 'false'),
+            env.get('EMERGENCY_REVERT') == 'true',
+            secure_link=is_secure_link_version(ver),
         )
         # Recheck the promotion receipt and bytes immediately before the write.
         receipt = json.loads((out.parent / 'cv1-validated-run.json').read_text())

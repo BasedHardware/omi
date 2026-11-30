@@ -25,12 +25,29 @@ PairingLoss? pairingLossFromDisconnectReason(String? reason) => switch (reason) 
       _ => null,
     };
 
+/// Why the secure-link gate did not admit a link. [loss] is null for a
+/// transient failure (unreadable features, a dropped link): the link is
+/// retried, and no pairing guidance is shown.
+class SecureLinkRefusal implements Exception {
+  const SecureLinkRefusal(this.loss, this.detail);
+
+  final PairingLoss? loss;
+  final String detail;
+
+  @override
+  String toString() => 'SecureLinkRefusal(${loss?.name ?? 'transient'}: $detail)';
+}
+
 enum ProtectedReadOutcome {
   /// The encrypted characteristic answered: the link is secured.
   ok,
 
-  /// The pairing this read started did not complete (declined, or refused by
-  /// the pendant).
+  /// Encrypted, but the pendant has not admitted the link yet: it is still
+  /// verifying this phone's bond (ATT insufficient authorization).
+  notAdmitted,
+
+  /// Pairing has not completed: still in progress, declined, or refused by
+  /// the pendant. Ambiguous until the gate runs out of time.
   rejected,
 
   /// The pendant does not know this phone's key.
@@ -47,14 +64,17 @@ final _staleKeyError = RegExp(
   r'CBErrorDomain Code=14\b|peerRemovedPairingInformation|Peer removed pairing|status 137\b',
   caseSensitive: false,
 );
-final _rejectedError = RegExp(r'CBATTErrorDomain Code=(5|8|12|15)\b|status (5|15)\b');
+final _notAdmittedError = RegExp(r'CBATTErrorDomain Code=8\b|status 8\b');
+final _rejectedError = RegExp(r'CBATTErrorDomain Code=(5|12|15)\b|status (5|15)\b');
 
 /// iOS reports an incomplete pairing as an ATT insufficient authentication or
-/// encryption error and a forgotten key as CBErrorDomain 14 (Pigeon carries
-/// the NSError description). Android reports GATT status 5 or 15, and 137.
+/// encryption error, a link the pendant has not admitted yet as insufficient
+/// authorization, and a forgotten key as CBErrorDomain 14 (Pigeon carries the
+/// NSError description). Android reports GATT status 5 or 15, 8 and 137.
 ProtectedReadOutcome classifyProtectedReadError(Object error) {
   final text = error is PlatformException ? '${error.code} ${error.message} ${error.details}' : '$error';
   if (_staleKeyError.hasMatch(text)) return ProtectedReadOutcome.staleKey;
+  if (_notAdmittedError.hasMatch(text)) return ProtectedReadOutcome.notAdmitted;
   if (_rejectedError.hasMatch(text)) return ProtectedReadOutcome.rejected;
   return ProtectedReadOutcome.failed;
 }

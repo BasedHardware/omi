@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Host tests for the CV1 BLE policy: button gesture, pairing window, the
-# pairing policy block of transport.c and the SAFE settings fallback.
+# error-reporting bond store, the pairing policy block of transport.c and the
+# SAFE settings fallback.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -28,11 +29,15 @@ trap 'rm -rf "$out"' EXIT
 "$cc_bin" -std=c11 -Wall -Wextra -Werror -I"$here/ble_policy_stubs" -o "$out/test_settings_fallback" \
     "$here/test_settings_fallback.c"
 "$out/test_settings_fallback"
+"$cc_bin" -std=c11 -Wall -Wextra -Werror -I"$here/ble_policy_stubs" -o "$out/test_bond_store" \
+    "$here/test_bond_store.c" "$here/../src/bond_store.c"
+"$out/test_bond_store"
 # The pairing policy block from transport.c, verbatim.
 awk '/^\/\/ Pairing policy$/{f=1} /^int transport_off\(\)/{f=0} f' "$here/../src/lib/core/transport.c" >"$out/pairing_policy.inc"
 if ! grep -q "static void safe_recovery_enrollment" "$out/pairing_policy.inc"; then
     echo "run_ble_policy_tests: pairing policy block not found in transport.c" >&2
     exit 1
 fi
-"$cc_bin" -std=gnu11 -Wall -Wextra -Werror -I"$out" -o "$out/test_bond_policy" "$here/test_bond_policy.c"
+"$cc_bin" -std=gnu11 -Wall -Wextra -Werror -I"$out" -I"$here/ble_policy_stubs" -o "$out/test_bond_policy" \
+    "$here/test_bond_policy.c" "$here/../src/bond_store.c"
 "$out/test_bond_policy"

@@ -167,6 +167,7 @@ class OmiBleManager private constructor(private val application: Application) {
 
             Log.i(TAG, "Bond state changed: $address → $bondState")
             when (bondState) {
+                BluetoothDevice.BOND_BONDING -> bondWaiters.bondingStarted(address)
                 BluetoothDevice.BOND_BONDED -> {
                     Log.i(TAG, "Bonding complete for $address")
                     finishBond(address, BondOutcome.BONDED)
@@ -174,14 +175,14 @@ class OmiBleManager private constructor(private val application: Application) {
                 BluetoothDevice.BOND_NONE -> {
                     val reason = intent.getIntExtra(SecureLinkPolicy.EXTRA_UNBOND_REASON, -1)
                     Log.w(TAG, "Bonding failed/removed for $address (reason=$reason)")
-                    finishBond(address, SecureLinkPolicy.fromUnbondReason(reason))
+                    finishBond(address, SecureLinkPolicy.fromUnbondReason(reason), requireBonding = true)
                 }
             }
         }
     }
 
-    private fun finishBond(address: String, outcome: BondOutcome, generation: Int? = null) {
-        if (bondWaiters.complete(address, outcome, generation)) {
+    private fun finishBond(address: String, outcome: BondOutcome, generation: Int? = null, requireBonding: Boolean = false) {
+        if (bondWaiters.complete(address, outcome, generation, requireBonding)) {
             bondTimeouts.remove(address)?.let { mainHandler.removeCallbacks(it) }
         }
     }
@@ -383,18 +384,18 @@ class OmiBleManager private constructor(private val application: Application) {
             return
         }
         val generation = gatt.hashCode()
-        if (!bondWaiters.add(addr, generation, completion)) {
+        val bonding = device.bondState == BluetoothDevice.BOND_BONDING
+        if (!bondWaiters.add(addr, generation, bonding, completion)) {
             Log.i(TAG, "secureBond: $addr joins the bond in progress")
             return
         }
         val timeout = Runnable {
             Log.w(TAG, "secureBond: $addr bond timeout")
-            bondTimeouts.remove(addr)
-            bondWaiters.complete(addr, BondOutcome.TIMEOUT, generation)
+            if (bondWaiters.complete(addr, BondOutcome.TIMEOUT, generation)) bondTimeouts.remove(addr)
         }
         bondTimeouts.put(addr, timeout)?.let { mainHandler.removeCallbacks(it) }
         mainHandler.postDelayed(timeout, BOND_TIMEOUT_MS)
-        if (device.bondState == BluetoothDevice.BOND_BONDING) {
+        if (bonding) {
             Log.i(TAG, "secureBond: $addr already bonding, awaiting completion")
             return
         }
@@ -493,21 +494,25 @@ class OmiBleManager private constructor(private val application: Application) {
     ) {
         var done = false
         val key = "${address.uppercase()}:$serviceUuid:$characteristicUuid".lowercase()
-        val timeout = Runnable {
+        lateinit var timeout: Runnable
+        val own: (Result<ByteArray>) -> Unit = { result ->
+            mainHandler.post {
+                if (!done) {
+                    done = true
+                    mainHandler.removeCallbacks(timeout)
+                    completion(result)
+                }
+            }
+        }
+        timeout = Runnable {
             if (done) return@Runnable
             done = true
-            readCompletions.remove(key)
+            // Only this attempt's waiter: a later read of the same characteristic keeps its own.
+            readCompletions.remove(key, own)
             completion(Result.failure(Exception("Read timed out")))
         }
         mainHandler.postDelayed(timeout, timeoutMs)
-        readCharacteristic(address, serviceUuid, characteristicUuid) { result ->
-            mainHandler.post {
-                if (done) return@post
-                done = true
-                mainHandler.removeCallbacks(timeout)
-                completion(result)
-            }
-        }
+        readCharacteristic(address, serviceUuid, characteristicUuid, own)
     }
 
     fun writeCharacteristic(

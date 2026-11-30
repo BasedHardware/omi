@@ -244,7 +244,6 @@ class OmiBleConnectionPolicyTest < Minitest::Test
 
                 let recoveryCodes = [
                     CBATTError.insufficientAuthentication.rawValue,
-                    CBATTError.insufficientAuthorization.rawValue,
                     CBATTError.insufficientEncryptionKeySize.rawValue,
                     CBATTError.insufficientEncryption.rawValue,
                 ]
@@ -252,6 +251,10 @@ class OmiBleConnectionPolicyTest < Minitest::Test
                     let error = NSError(domain: CBATTErrorDomain, code: code)
                     precondition(OmiBleConnectionPolicy.requiresPairingRecovery(error))
                 }
+                // A link the pendant has not admitted yet is not a lost key.
+                precondition(!OmiBleConnectionPolicy.requiresPairingRecovery(
+                    NSError(domain: CBATTErrorDomain, code: CBATTError.insufficientAuthorization.rawValue)
+                ))
 
                 precondition(!OmiBleConnectionPolicy.requiresPairingRecovery(nil))
                 precondition(!OmiBleConnectionPolicy.requiresPairingRecovery(

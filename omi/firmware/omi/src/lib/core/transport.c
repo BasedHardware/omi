@@ -23,6 +23,7 @@
 #include "accel.h"
 #include "battery_guard.h"
 #include "ble_perm.h"
+#include "bond_store.h"
 #include "boot_identity.h"
 #include "button.h"
 #include "config.h"
@@ -697,10 +698,13 @@ static int start_advertising(void)
 // State and Characteristics
 //
 
+static bool link_admitted(struct bt_conn *conn);
+
+/* Encrypted, and this peer's bond verified in flash (see Pairing policy). */
 bool transport_link_secure(struct bt_conn *conn)
 {
 #if defined(CONFIG_OMI_REQUIRE_BLE_ENCRYPTION)
-    return conn != NULL && bt_conn_get_security(conn) >= BT_SECURITY_L2;
+    return link_admitted(conn);
 #else
     return conn != NULL;
 #endif
@@ -1981,11 +1985,18 @@ void pusher(void)
 // Pairing policy
 //
 // A phone may create a bond only inside a pairing window that a physical
-// action on the pendant opened (pairing_window.h). The window admits one
-// bonding pairing and closes once that bond is verified in flash.
+// action on the pendant opened (pairing_window.h). Protected attributes, CCCs,
+// notifications and MCUmgr SMP need an admitted link: encrypted, with this
+// peer's bond verified in flash by an error-reporting read (bond_store.h).
+// Physically authorized SAFE recovery on RAM settings admits a bond made in
+// that session; nothing else is admitted without a stored record.
 
 static pairing_window_t pairing_window;
 static struct k_spinlock pairing_lock;
+/* The link allowed to carry protected traffic; holds a reference. */
+static struct bt_conn *admitted_conn;
+/* The link a new pairing runs on: its encryption is not a stored bond yet. */
+static struct bt_conn *pairing_conn;
 
 bool transport_pairing_window_open(void)
 {
@@ -2028,11 +2039,71 @@ static void close_pairing_window(void)
     k_spin_unlock(&pairing_lock, key);
 }
 
+static bool link_admitted(struct bt_conn *conn)
+{
+    k_spinlock_key_t key = k_spin_lock(&pairing_lock);
+    bool admitted = conn != NULL && conn == admitted_conn;
+    k_spin_unlock(&pairing_lock, key);
+    return admitted && bt_conn_get_security(conn) >= BT_SECURITY_L2;
+}
+
+static void admit_link(struct bt_conn *conn)
+{
+    struct bt_conn *ref = bt_conn_ref(conn);
+    k_spinlock_key_t key = k_spin_lock(&pairing_lock);
+    struct bt_conn *old = admitted_conn;
+    admitted_conn = ref;
+    k_spin_unlock(&pairing_lock, key);
+    if (old != NULL) {
+        bt_conn_unref(old);
+    }
+}
+
+/* conn NULL revokes whatever is admitted. */
+static void revoke_link(struct bt_conn *conn)
+{
+    struct bt_conn *old = NULL;
+    k_spinlock_key_t key = k_spin_lock(&pairing_lock);
+    if (admitted_conn != NULL && (conn == NULL || conn == admitted_conn)) {
+        old = admitted_conn;
+        admitted_conn = NULL;
+    }
+    if (conn == NULL || pairing_conn == conn) {
+        pairing_conn = NULL;
+    }
+    k_spin_unlock(&pairing_lock, key);
+    if (old != NULL) {
+        bt_conn_unref(old);
+    }
+}
+
+#define PROTECTED_READ_PERMS (BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_READ_AUTHEN | BT_GATT_PERM_READ_LESC)
+#define PROTECTED_WRITE_PERMS (BT_GATT_PERM_WRITE_ENCRYPT | BT_GATT_PERM_WRITE_AUTHEN | BT_GATT_PERM_WRITE_LESC)
+
+/* The host checks encryption first; these run after it, on every read and
+ * write, CCC writes and MCUmgr SMP included. Public attributes stay open. */
+static bool authorize_read(struct bt_conn *conn, const struct bt_gatt_attr *attr)
+{
+    return (attr->perm & PROTECTED_READ_PERMS) == 0 || link_admitted(conn);
+}
+
+static bool authorize_write(struct bt_conn *conn, const struct bt_gatt_attr *attr)
+{
+    return (attr->perm & PROTECTED_WRITE_PERMS) == 0 || link_admitted(conn);
+}
+
+static const struct bt_gatt_authorization_cb gatt_authorization = {
+    .read_authorize = authorize_read,
+    .write_authorize = authorize_write,
+};
+
 static enum bt_security_err pairing_accept(struct bt_conn *conn, const struct bt_conn_pairing_feat *const feat)
 {
-    ARG_UNUSED(conn);
     k_spinlock_key_t key = k_spin_lock(&pairing_lock);
     bool admitted = pairing_window_admits(&pairing_window, k_uptime_get(), feat->auth_req);
+    if (admitted) {
+        pairing_conn = conn;
+    }
     k_spin_unlock(&pairing_lock, key);
     if (!admitted) {
         LOG_INF("Pairing refused: no pairing window is open");
@@ -2047,35 +2118,33 @@ static struct bt_conn_auth_cb pairing_auth_callbacks = {
 };
 
 #define STORED_KEY_NAMES 4
-#define STORED_KEY_NAME_LEN 24
+#define STORED_KEY_PREFIX "bt/keys/"
 struct stored_keys {
     int count;
-    bool truncated;
-    char names[STORED_KEY_NAMES][STORED_KEY_NAME_LEN];
+    char names[STORED_KEY_NAMES][BOND_STORE_KEY_NAME_LEN + 5];
 };
 
-static int stored_keys_cb(const char *key, size_t len, settings_read_cb read_cb, void *cb_arg, void *param)
+static int stored_keys_visit(const char *name, size_t value_len, void *arg)
 {
-    ARG_UNUSED(len);
-    ARG_UNUSED(read_cb);
-    ARG_UNUSED(cb_arg);
-    struct stored_keys *found = param;
-    if (found->count < STORED_KEY_NAMES && key != NULL && strlen(key) < STORED_KEY_NAME_LEN) {
-        strcpy(found->names[found->count], key);
-    } else {
-        found->truncated = true;
+    struct stored_keys *found = arg;
+    if (value_len == 0 || strncmp(name, STORED_KEY_PREFIX, sizeof(STORED_KEY_PREFIX) - 1) != 0) {
+        return 0;
+    }
+    if (found->count < STORED_KEY_NAMES && strlen(name) < sizeof(found->names[0])) {
+        strcpy(found->names[found->count], name);
     }
     found->count++;
     return 0;
 }
 
-/* Bonds in flash, not the host's RAM table: the host drops key-delete errors. */
+/* Bonds in flash, not the host's RAM table: the host drops key-delete
+ * errors. A record that cannot be read is an error, never an absence. */
 static int stored_bond_count(struct stored_keys *found)
 {
     struct stored_keys local = {0};
     struct stored_keys *keys = found != NULL ? found : &local;
-    int err = settings_load_subtree_direct("bt/keys", stored_keys_cb, keys);
-    return err ? err : keys->count;
+    int err = bond_store_walk(stored_keys_visit, keys);
+    return err < 0 ? err : keys->count;
 }
 
 /* Remove every bond from the host and from flash, and prove both. */
@@ -2095,73 +2164,163 @@ static int clear_bonds_durably(void)
     }
     /* bt_unpair() could not delete these; delete them by name and recount. */
     for (int i = 0; i < count && i < STORED_KEY_NAMES; i++) {
-        char name[sizeof("bt/keys/") + STORED_KEY_NAME_LEN];
-        snprintk(name, sizeof(name), "bt/keys/%s", found.names[i]);
-        int err = settings_delete(name);
+        int err = settings_delete(found.names[i]);
         if (err) {
-            LOG_WRN("Deleting stored bond %s failed (err %d)", name, err);
+            LOG_WRN("Deleting stored bond %s failed (err %d)", found.names[i], err);
         }
     }
     count = stored_bond_count(NULL);
     if (count != 0) {
-        LOG_ERR("A stored bond survived the clear (%d)", count);
+        LOG_ERR("A stored bond survived the clear, or the store is unreadable (%d)", count);
         return count < 0 ? count : -EIO;
     }
     return 0;
 }
 
-static struct bt_conn *bond_check_conn;
-static bool bond_check_bonded;
+struct peer_match {
+    const bt_addr_le_t *peer;
+    bool found;
+};
 
-static void bond_check_work_handler(struct k_work *work)
+static void match_bond(const struct bt_bond_info *info, void *user_data)
+{
+    struct peer_match *match = user_data;
+    if (bt_addr_le_eq(&info->addr, match->peer)) {
+        match->found = true;
+    }
+}
+
+/* 1 when this peer's bond is held by the host and its record is in flash, 0
+ * when either is absent, a negative errno when the store could not be read.
+ * On RAM settings (SAFE recovery) the host table is the only store. */
+static int peer_bond_state(struct bt_conn *conn)
+{
+    const bt_addr_le_t *peer = bt_conn_get_dst(conn);
+    struct peer_match match = {.peer = peer};
+    bt_foreach_bond(BT_ID_DEFAULT, match_bond, &match);
+    if (!match.found) {
+        return 0;
+    }
+    if (settings_fallback_active()) {
+        return 1;
+    }
+    char name[BOND_STORE_KEY_NAME_LEN + 1];
+    bond_store_key_name(peer->a.val, peer->type, name, sizeof(name));
+    ssize_t len = bond_store_read(name, NULL, 0);
+    if (len == -ENOENT) {
+        return 0;
+    }
+    if (len < 0) {
+        return (int) len;
+    }
+    return len > 0 ? 1 : 0;
+}
+
+static struct bt_conn *admission_conn;
+static bool admission_paired; /* pairing_complete asked: an unstored bond is dropped */
+static bool admission_bonded;
+
+/* Verifies the peer's bond outside the Bluetooth RX thread, then admits the
+ * link or drops it. A new bond that missed flash is deleted from the host, so
+ * the phone never keeps a key the pendant would forget at the next boot. A
+ * stored bond that cannot be proven keeps its record but carries nothing. */
+static void admission_work_handler(struct k_work *work)
 {
     ARG_UNUSED(work);
     k_spinlock_key_t key = k_spin_lock(&pairing_lock);
-    struct bt_conn *conn = bond_check_conn;
-    bool bonded = bond_check_bonded;
-    bond_check_conn = NULL;
+    struct bt_conn *conn = admission_conn;
+    bool paired = admission_paired;
+    bool bonded = admission_bonded;
+    admission_conn = NULL;
+    admission_paired = false;
+    admission_bonded = false;
     k_spin_unlock(&pairing_lock, key);
     if (conn == NULL) {
         return;
     }
-    int stored = settings_fallback_active() ? 1 : stored_bond_count(NULL);
-    if (!bonded || stored < 1) {
-        /* A key the pendant would forget at the next boot must not stay
-         * with the phone: drop it, the window stays open for a retry. */
-        LOG_ERR("Bond not stored (bonded %d, stored %d); dropping it", bonded, stored);
-        (void) bt_unpair(BT_ID_DEFAULT, bt_conn_get_dst(conn));
-        (void) bt_conn_disconnect(conn, BT_HCI_ERR_AUTH_FAIL);
+    int state = (paired && !bonded) ? 0 : peer_bond_state(conn);
+    if (state == 1 && bt_conn_get_security(conn) >= BT_SECURITY_L2) {
+        admit_link(conn);
+        if (paired) {
+            close_pairing_window();
+        }
+        LOG_INF("Link admitted (%s)", paired ? "new bond stored" : "stored bond");
     } else {
-        close_pairing_window();
-        LOG_INF("Bond stored; pairing window closed");
+        LOG_ERR("Bond not verified (state %d, paired %d, bonded %d); dropping the link", state, paired, bonded);
+        if (paired) {
+            (void) bt_unpair(BT_ID_DEFAULT, bt_conn_get_dst(conn));
+        }
+        (void) bt_conn_disconnect(conn, BT_HCI_ERR_AUTH_FAIL);
     }
     bt_conn_unref(conn);
     schedule_advertising_address_check();
 }
 
-static K_WORK_DEFINE(bond_check_work, bond_check_work_handler);
+static K_WORK_DEFINE(admission_work, admission_work_handler);
+
+static void request_admission(struct bt_conn *conn, bool paired, bool bonded)
+{
+    k_spinlock_key_t key = k_spin_lock(&pairing_lock);
+    if (admission_conn == NULL) {
+        admission_conn = bt_conn_ref(conn);
+    }
+    if (admission_conn == conn) {
+        admission_paired = admission_paired || paired;
+        admission_bonded = admission_bonded || bonded;
+    }
+    k_spin_unlock(&pairing_lock, key);
+    k_work_submit(&admission_work);
+}
 
 static void pairing_complete(struct bt_conn *conn, bool bonded)
 {
-    /* Verify the bond reached flash outside the Bluetooth RX thread. */
     k_spinlock_key_t key = k_spin_lock(&pairing_lock);
-    if (bond_check_conn == NULL) {
-        bond_check_conn = bt_conn_ref(conn);
-        bond_check_bonded = bonded;
+    if (pairing_conn == conn) {
+        pairing_conn = NULL;
     }
     k_spin_unlock(&pairing_lock, key);
-    k_work_submit(&bond_check_work);
+    request_admission(conn, true, bonded);
 }
 
 static void pairing_failed(struct bt_conn *conn, enum bt_security_err reason)
 {
-    ARG_UNUSED(conn);
+    k_spinlock_key_t key = k_spin_lock(&pairing_lock);
+    if (pairing_conn == conn) {
+        pairing_conn = NULL;
+    }
+    k_spin_unlock(&pairing_lock, key);
     LOG_WRN("Pairing failed (reason %d)", (int) reason);
 }
 
 static struct bt_conn_auth_info_cb pairing_info_callbacks = {
     .pairing_complete = pairing_complete,
     .pairing_failed = pairing_failed,
+};
+
+/* Re-encryption with a stored key (no pairing on this link) is admitted only
+ * once that key's record is proven; a new pairing waits for pairing_complete. */
+static void policy_security_changed(struct bt_conn *conn, bt_security_t level, enum bt_security_err err)
+{
+    if (err || level < BT_SECURITY_L2) {
+        return;
+    }
+    k_spinlock_key_t key = k_spin_lock(&pairing_lock);
+    bool pairing = pairing_conn == conn;
+    k_spin_unlock(&pairing_lock, key);
+    if (!pairing) {
+        request_admission(conn, false, false);
+    }
+}
+
+static void policy_disconnected(struct bt_conn *conn, uint8_t reason)
+{
+    ARG_UNUSED(reason);
+    revoke_link(conn);
+}
+
+static struct bt_conn_cb policy_conn_callbacks = {
+    .security_changed = policy_security_changed,
+    .disconnected = policy_disconnected,
 };
 
 static int register_pairing_policy(void)
@@ -2174,7 +2333,16 @@ static int register_pairing_policy(void)
         return err;
     }
     err = bt_conn_auth_info_cb_register(&pairing_info_callbacks);
-    return (err == -EALREADY) ? 0 : err;
+    if (err && err != -EALREADY) {
+        return err;
+    }
+    (void) bt_gatt_authorization_cb_register(NULL);
+    err = bt_gatt_authorization_cb_register(&gatt_authorization);
+    if (err) {
+        return err;
+    }
+    err = bt_conn_cb_register(&policy_conn_callbacks);
+    return (err == -EEXIST) ? 0 : err;
 }
 
 /* Firmware before this policy never used a stored bond, but 3.0.18 persisted
@@ -2182,8 +2350,9 @@ static int register_pairing_policy(void)
  * This migration clears every bond once. It is restartable: PENDING is
  * written before the deletion and DONE only after the deletion is verified in
  * flash, and enrollment stays closed until DONE is durable, so a bond made
- * later can never be removed by it. An unreadable or corrupt marker is not
- * treated as absent: it keeps enrollment closed and clears nothing. */
+ * later can never be removed by it. The marker and the bond records are read
+ * with error reporting: an unreadable or corrupt record is not an absence, so
+ * it keeps enrollment closed and clears nothing. */
 #define BOND_POLICY_KEY "omibond/policy"
 #define BOND_POLICY_PENDING 1U
 #define BOND_POLICY_DONE 2U
@@ -2195,43 +2364,20 @@ enum bond_policy_state {
     BOND_POLICY_UNREADABLE,
 };
 
-struct bond_policy_read {
-    int found;
-    size_t len;
-    ssize_t rc;
-    uint8_t value;
-};
-
-static int bond_policy_load_cb(const char *key, size_t len, settings_read_cb read_cb, void *cb_arg, void *param)
-{
-    if (key != NULL && key[0] != '\0') {
-        return 0; /* A deeper key is not the marker. */
-    }
-    struct bond_policy_read *marker = param;
-    marker->found++;
-    marker->len = len;
-    if (len == sizeof(marker->value)) {
-        marker->rc = read_cb(cb_arg, &marker->value, sizeof(marker->value));
-    }
-    return 0;
-}
-
 static enum bond_policy_state read_bond_policy(void)
 {
-    struct bond_policy_read marker = {0};
-    if (settings_load_subtree_direct(BOND_POLICY_KEY, bond_policy_load_cb, &marker)) {
-        return BOND_POLICY_UNREADABLE;
-    }
-    if (marker.found == 0) {
+    uint8_t value = 0;
+    ssize_t len = bond_store_read(BOND_POLICY_KEY, &value, sizeof(value));
+    if (len == -ENOENT) {
         return BOND_POLICY_ABSENT;
     }
-    if (marker.found != 1 || marker.len != sizeof(marker.value) || marker.rc != (ssize_t) sizeof(marker.value)) {
+    if (len != (ssize_t) sizeof(value)) {
         return BOND_POLICY_UNREADABLE;
     }
-    if (marker.value == BOND_POLICY_DONE) {
+    if (value == BOND_POLICY_DONE) {
         return BOND_POLICY_COMPLETE;
     }
-    return marker.value == BOND_POLICY_PENDING ? BOND_POLICY_IN_PROGRESS : BOND_POLICY_UNREADABLE;
+    return value == BOND_POLICY_PENDING ? BOND_POLICY_IN_PROGRESS : BOND_POLICY_UNREADABLE;
 }
 
 static bool write_bond_policy(uint8_t value, enum bond_policy_state expect)
@@ -2263,25 +2409,16 @@ static bool complete_bond_migration(void)
     return false;
 }
 
-/* SAFE: the charger hold on this boot is the physical authorization. The
- * owner may have lost the key, so clear the bond and admit one new phone for
- * recovery. Every other SAFE boot keeps the bond and opens no window: the
- * owner's phone recovers over its existing key, and a latch kept across a
- * watchdog or software reset cannot reopen pairing or erase a phone enrolled
- * earlier in the same session. With RAM settings there is no stored bond. */
+/* SAFE: the charger hold on this boot is the physical authorization, and SAFE
+ * then runs on RAM settings (settings_fallback.c). The stored bond is neither
+ * read nor changed; one phone may pair in a 300 s window and keeps a
+ * session-only key for the recovery update. Every other SAFE boot reuses the
+ * stored bond and opens no window. Durable enrollment happens in normal mode. */
 static void safe_recovery_enrollment(void)
 {
-    if (!safe_mode_manual_entry()) {
+    if (!safe_mode_manual_entry() || !settings_fallback_active()) {
         set_enrollment_ready(false);
         return;
-    }
-    int err = clear_bonds_durably();
-    if (err) {
-        /* The RAM table is empty: recovery proceeds, and normal mode will
-         * refuse to enroll until its migration proves the flash clear. */
-        LOG_WRN("Recovery bond clear not durable (err %d)", err);
-    } else if (!settings_fallback_active() && read_bond_policy() != BOND_POLICY_COMPLETE) {
-        (void) write_bond_policy(BOND_POLICY_DONE, BOND_POLICY_COMPLETE);
     }
     set_enrollment_ready(true);
     (void) open_pairing_window(PAIRING_WINDOW_RECOVERY_MS);
@@ -2316,6 +2453,7 @@ int transport_clear_bonds(void)
      * key and the next phone can connect. */
     struct bt_conn *conn = get_current_connection_ref();
     if (conn != NULL) {
+        revoke_link(conn);
         int err = bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
         if (err && err != -ENOTCONN) {
             LOG_WRN("Disconnect before bond clear failed (err %d)", err);
@@ -2338,6 +2476,7 @@ int transport_clear_bonds(void)
     }
 
     /* Also disconnects a bonded phone that reconnected in the meantime. */
+    revoke_link(NULL);
     int err = clear_bonds_durably();
     if (err) {
         LOG_ERR("Bond clear not durable (err %d)", err);
@@ -2428,6 +2567,9 @@ int transport_start_safe(void)
     if (err) {
         return err;
     }
+    /* Mount and Bluetooth load returned: a later SAFE boot may try them again
+     * (settings_fallback.c skips them after one that never returned). */
+    safe_mode_bt_settings_end();
     err = register_pairing_policy();
     if (err) {
         return err;
