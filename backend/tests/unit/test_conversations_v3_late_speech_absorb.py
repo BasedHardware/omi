@@ -104,3 +104,15 @@ def test_nothing_joins_a_card_that_is_still_open():
     kept = planner.preserve_finished_windows(plan(), existing, recordings, protect_provisional=True, absorb_late=True)
     assert {w.get('existing_id') for w in kept} >= {'p', 'q'}
     assert not any(w.get('_absorbed_late') for w in kept)
+
+
+@pytest.mark.parametrize('spent', ['rewritten', 'stale'])
+def test_nothing_joins_a_card_whose_late_rewrite_is_spent(spent):
+    # Absorbed speech must reach the card's notes: without its one late rewrite (planner.late_rewrite) the
+    # late speech keeps its own card, as with absorption off.
+    existing, recordings = published(**({'v3_rewrites': 1} if spent == 'rewritten' else {}))
+    now = NOW + (timedelta(hours=2) if spent == 'rewritten' else timedelta(days=2))
+    kept = planner.preserve_finished_windows(plan(), existing, recordings, absorb_late=True, now=now)
+    assert not any(w.get('_absorbed_late') for w in kept)
+    fresh = planner.preserve_finished_windows(plan(), *published(), absorb_late=True, now=NOW + timedelta(hours=2))
+    assert any(w.get('_absorbed_late') for w in fresh)

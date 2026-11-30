@@ -885,6 +885,10 @@ def build(uid, window, recordings, existing=None, *, allocated=None, manual_end_
             'emoji': structured.get('emoji') if title_locked else window.get('emoji', '💬'),
         },
     }
+    if existing:
+        # A card keeps what it was published with: speech absorbed before its first line never re-derives these.
+        kept = ('source', 'language', 'private_cloud_sync_enabled')
+        row.update({k: existing[k] for k in kept if existing.get(k) is not None})
     if transcript_size_cap_enabled() and not row.get(SIZE_EXTENDED_FIELD):
         if sum(_transcript_bytes({'segment': segment}) for segment in segments) > MAIN_TRANSCRIPT_BUDGET:
             row[SIZE_EXTENDED_FIELD] = True  # kept across live rewrites: the prior's fields carry into each build
@@ -1115,13 +1119,18 @@ def _contains_line(row, line, spans):
     return _holds_line(row, line)
 
 
-def _absorbing(owner):
+def _absorbing(owner, now):
     """A published finished card that may take late speech: never a deleted or discarded one (its speech stays
-    gone), and never one still open (``is_unlocked``: ordinary planning and the size check own its extent)."""
-    return owner is not None and not owner.get('deleted') and not owner.get('discarded') and not is_unlocked(owner)
+    gone), never one still open (``is_unlocked``: ordinary planning and the size check own its extent), and only
+    while its one late notes rewrite (``late_rewrite``) is still available, so absorbed speech reaches its notes."""
+    if owner is None or owner.get('deleted') or owner.get('discarded') or is_unlocked(owner):
+        return False
+    ended = owner.get('finished_at')
+    fresh = now is None or (ended is not None and timedelta(0) <= now - ended <= timedelta(days=1))
+    return owner.get('v3_rewrites', 0) == 0 and fresh
 
 
-def _absorb_unowned(owners):
+def _absorb_unowned(owners, now=None):
     """Give each unowned line of one planned window the next published owner after it in the window. The
     outline planned the window as one conversation, so late speech before or inside a published card
     belongs with it. Speech after the window's last published line stays its own (it is the live
@@ -1131,14 +1140,22 @@ def _absorb_unowned(owners):
     for index in range(len(owners) - 1, -1, -1):
         owner = owners[index]
         if owner is not None:
-            carry = owner if _absorbing(owner) else None
+            carry = owner if _absorbing(owner, now) else None
         elif carry is not None:
             result[index] = carry
     return result
 
 
 def preserve_finished_windows(
-    planned, existing, recordings=None, *, protect_provisional=False, ownership=None, held=(), absorb_late=False
+    planned,
+    existing,
+    recordings=None,
+    *,
+    protect_provisional=False,
+    ownership=None,
+    held=(),
+    absorb_late=False,
+    now=None,
 ):
     """Late speech cannot move a published finished conversation's boundaries.
 
@@ -1203,7 +1220,7 @@ def preserve_finished_windows(
             owners.append(owner if owner is not None and owner['id'] in protected else None)
         absorbed = set()
         if absorb and any(owners):
-            filled = _absorb_unowned(owners)
+            filled = _absorb_unowned(owners, now)
             absorbed = {owner['id'] for before, owner in zip(owners, filled) if before is None and owner is not None}
             owners = filled
         for line, owner in zip(window['lines'], owners):

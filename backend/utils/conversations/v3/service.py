@@ -802,6 +802,7 @@ async def _plan_projection(
             ownership=ownership,
             held=hold,
             absorb_late=absorb,
+            now=now,
         )
         windows = preserve(candidates, immutable, recordings)
         if reserved.intersection(window.get('existing_id') for window in windows):
