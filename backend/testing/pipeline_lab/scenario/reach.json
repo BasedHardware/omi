@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "measured_at": "2026-11-30",
- "ref": "e254784cb5ff5d2d22fd249d8560517165fa4a22",
+ "ref": "ce5fd69d7e7771cbf2ee959055420dff35a93605",
  "dirty": false,
  "how": "scenario run --trace-calls, then scenario reach (scenario/reach.py)",
  "common": [
