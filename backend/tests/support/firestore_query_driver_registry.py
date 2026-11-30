@@ -10,6 +10,7 @@ test time: a newly discovered function has no entry until one is added here.
 from __future__ import annotations
 
 import importlib
+import os
 import unittest.mock
 from itertools import cycle
 
@@ -1597,6 +1598,10 @@ _add(
                 importlib.import_module('database.home_visibility_index'),
                 '_cutoffs',
                 importlib.import_module('database.home_visibility_index')._Cutoffs(),
+            ),
+            # Before the writer fence cutoff() reads nothing; a fence long past lets it certify.
+            lambda client: unittest.mock.patch.dict(
+                os.environ, {'OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT': '2020-01-01T00:00:00+00:00'}
             ),
         ),
     )

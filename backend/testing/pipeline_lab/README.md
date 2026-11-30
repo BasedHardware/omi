@@ -188,7 +188,7 @@ taps of the same button with `again_at`), real voices and an enrolled gallery (`
 floor, media, raw recording and discarded rows, in runs), an `env` overlay on top of this checkout's
 production `backend-sync` profile, an operation `budget`, and `expect` rows. A row targets
 `conversation_of` a label or `@finish` (`recordings`, `recordings_include`, `visible`, `on_home`,
-`manual_end`, `hidden_reason`, `min_words`, `kind`, `titled`, `has_notes`, `home_titled`, `home_has_notes`,
+`manual_end`, `hidden_reason`, `min_words`, `max_words`, `lines` (transcript lines with text: a repeated capture shows as extra lines), `kind`, `titled`, `has_notes`, `home_titled`, `home_has_notes`,
 `holders`, `speakers`: see [Speakers in scenarios](#speakers-in-scenarios)), `no_hidden_with`, `recording` (its `fast_finish` outcome), `finish_response` (what tap N
 answered: `outcome`, `titled`, `has_notes`, `discarded`, `recordings`) or `home_paging` (`visible_once`:
 Home paged to its end shows every visible conversation once). Each row is optionally checked at an instant
@@ -265,7 +265,7 @@ hash is not a committed public corpus file). To commit one, record it with `--st
 | Record admission, fast finish | `batch_pipeline.live._manual_finish_admitted` -> `promote_manual_end` -> `fast_finish.run` | `admit_recording` does not run; one unit over the whole recording (one retained reference, read as silence), a privacy check that allows, funding open. STT returns the recording's lines: scripted, or the cassette words of an audio recording; per chunk (`_transcribe_words`, the lines inside the chunk's window, no language probe) on the chunked path that ships, per unit (`_transcribe`) on the kill-switch path. |
 | Batch transcript landing | `update_conversation_segments`, `triggers.committed_sync_assignment` | The landing stamps `record_projection_revision` and the sibling completion's seal proof (`record_units_landed_seal_at`). The projection transaction (`replace_record`, its manual-end promotion, receipts) does not run, nor does the native completion that writes the sync-content ledger and consumes a recording-scoped Finish intent. So a Finish after a batch transcript landed is answered `requested` in the lab (`_native_projection_state` reads no ledger: `pending`) where production cuts, and a recording-scoped intent (#26288 fallback) is never consumed: scenarios do not judge `manual_end` in those two shapes. |
 | Account settings | `users.set_user_private_cloud_sync_enabled` (start, `sync_off_at`) | The fast-finish privacy check reads that setting through `users.get_user_private_cloud_sync_enabled` instead of the batch privacy fence's generation read; the in-transaction fence of the write is the product's. |
-| Device-sync fragment | `mark_new`, `upsert_conversation_with_lifecycle`, `committed_sync_assignment` | `/v2/sync-local-files` intake and its job do not run. |
+| Device-sync fragment | `mark_new`, `upsert_conversation_with_lifecycle`, `committed_sync_assignment` | `/v2/sync-local-files` intake and its job do not run, so a fragment is always its own recording (production can also append it to the live recording it overlaps; that shape is covered by `tests/unit/test_sync_live_repeat_lines.py`). Its lines carry the `sync:` speaker scope the sync pipeline stamps. |
 | Reconcile, planner, notes, Home | `service.reconcile`, `service.sweep`, loopback named Cloud Tasks, the Home routes | Every LLM answer is the lab's fake gateway: one conversation per stretch, a new one at a line containing `switching topics`. |
 
 ### Speakers in scenarios
