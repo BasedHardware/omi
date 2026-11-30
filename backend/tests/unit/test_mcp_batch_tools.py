@@ -1069,6 +1069,21 @@ class TestGetConversationsIncludeTranscript:
         assert first["structured"]["title"] == "title-c2"
         assert result["has_more"] is False
 
+    def test_reads_transcripts_in_chunks_as_cards_are_admitted(self):
+        big_text = "x" * 30_000
+        rows = [_conversation(f"c{i}") for i in range(20)]
+        docs = {row["id"]: _conversation(row["id"], text=big_text) for row in rows}
+        result, _, fetch = self._run(rows, docs, {"include_transcript": True, "limit": 20})
+        read_ids = [cid for call in fetch.call_args_list for cid in call.args[1]]
+        assert len(result["conversations"]) < 5
+        assert len(read_ids) <= len(result["conversations"]) + conversations_handler._LIST_TRANSCRIPT_READ_CHUNK
+        assert len(read_ids) == len(set(read_ids))
+
+    def test_guidance_does_not_promise_in_progress_cards(self):
+        description = TOOLS_BY_NAME["get_conversations"].description
+        assert "in_progress" not in description
+        assert "dedupe by id" in description
+
     def test_lines_format(self):
         rows = [_conversation("c1")]
         result, _, _ = self._run(

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from utils.other.list_budget import ListReadBudget
 
-from typing import Any, Dict, List, Optional, cast
+from typing import Any, Callable, Dict, List, Optional, cast
 
 from fastapi import HTTPException
 from google.api_core.exceptions import FailedPrecondition
@@ -178,13 +178,40 @@ def conversation_list_cursor_after(
     )
 
 
-def fetch_transcripts_for_cards(uid: str, cards: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
-    """One batch document read with transcripts for a page of list cards, keyed by id."""
-    ids = [str(card["id"]) for card in cards if card.get("id")]
-    if not ids:
-        return {}
-    rows = conversations_db.get_mcp_conversations_by_id(uid, ids, include_transcript=True, include_discarded=False)
-    return {str(row.get("id")): transcribing_hold.project(row) for row in rows}
+class CardTranscripts:
+    """Transcript documents for a page of list cards, read in small batches as cards are admitted.
+
+    A transcript page usually admits only the first few cards of a card page (the response
+    budget fills), so reading ahead in chunks keeps document reads close to the cards returned
+    instead of the whole page. Rows missing from a batch read are cached as absent.
+    """
+
+    def __init__(
+        self,
+        uid: str,
+        cards: List[Dict[str, Any]],
+        chunk: int,
+        on_batch: Optional[Callable[[List[Dict[str, Any]]], None]] = None,
+    ):
+        self._uid = uid
+        self._on_batch = on_batch
+        self._ids = [str(card.get("id")) for card in cards]
+        self._chunk = max(1, chunk)
+        self._rows: Dict[str, Optional[Dict[str, Any]]] = {}
+
+    def get(self, index: int) -> Optional[Dict[str, Any]]:
+        cid = self._ids[index]
+        if cid not in self._rows:
+            batch = [i for i in self._ids[index : index + self._chunk] if i not in self._rows]
+            rows = conversations_db.get_mcp_conversations_by_id(
+                self._uid, batch, include_transcript=True, include_discarded=False
+            )
+            found = {str(row.get("id")): transcribing_hold.project(row) for row in rows}
+            if self._on_batch is not None and found:
+                self._on_batch(list(found.values()))
+            for i in batch:
+                self._rows[i] = found.get(i)
+        return self._rows[cid]
 
 
 def is_safe_conversation_id(raw_id: Any) -> bool:
@@ -292,6 +319,8 @@ def get_conversations(
 
 # Room for the list envelope (has_more, effective_limit, next_cursor, timezone) around the cards.
 _LIST_ENVELOPE_RESERVE = 2048
+# Transcript documents read per batch while admitting cards (default bounds admit about 4 per page).
+_LIST_TRANSCRIPT_READ_CHUNK = 5
 
 
 def _list_transcript_filters(arguments: Dict[str, Any]) -> Dict[str, Any]:
@@ -312,13 +341,14 @@ def _attach_list_transcripts(
     large for the budget on its own gets a smaller transcript page, as get_conversation_by_id
     does, and its transcript_next_cursor still carries the requested bounds.
     """
-    by_id = fetch_transcripts_for_cards(uid, cards)
+    transcripts = CardTranscripts(uid, cards, chunk=_LIST_TRANSCRIPT_READ_CHUNK)
     fmt = filters.get("format", "segments")
     budget = MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS - _LIST_ENVELOPE_RESERVE
 
-    def build(card: Dict[str, Any], page_segments: Optional[int] = None, page_chars: Optional[int] = None):
+    def build(index: int, page_segments: Optional[int] = None, page_chars: Optional[int] = None):
+        card = cards[index]
         cid = str(card.get("id"))
-        conversation = by_id.get(cid)
+        conversation = transcripts.get(index)
         if conversation is None:
             error = {"code": "not_found", "message": "Conversation is no longer available."}
             return {**card, "transcript_error": error}, None
@@ -348,7 +378,7 @@ def _attach_list_transcripts(
     counted: List[bool] = []
     stopped_after: Optional[int] = None
     for index, card in enumerate(cards):
-        item, truncated = build(card)
+        item, truncated = build(index)
         if not fits(admitted + [item]):
             if admitted:
                 stopped_after = index - 1
@@ -356,7 +386,7 @@ def _attach_list_transcripts(
             page_segments, page_chars = filters["max_segments"], filters["max_chars"]
             while not fits([item]) and truncated is not None and (page_segments > 1 or page_chars > 1):
                 page_segments, page_chars = max(1, page_segments // 2), max(1, page_chars // 2)
-                item, truncated = build(card, page_segments, page_chars)
+                item, truncated = build(index, page_segments, page_chars)
             if not fits([item]):
                 raise ToolExecutionError(
                     "Conversation card exceeds the 120000-character serialized response budget. "

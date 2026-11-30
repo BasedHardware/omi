@@ -15,11 +15,7 @@ from models.memories import MemoryCategory
 from utils.memory.product_authorization import ProductAuthorizationContext
 from utils.mcp_server.constants import (
     MCP_CONVERSATION_BATCH_MAX_IDS,
-    MCP_CONVERSATION_FETCH_DEFAULT_MAX_CHARS,
-    MCP_CONVERSATION_FETCH_DEFAULT_MAX_SEGMENTS,
     conversation_fetch_default_max_segments,
-    MCP_CONVERSATION_FETCH_MAX_CHARS,
-    MCP_CONVERSATION_FETCH_MAX_SEGMENTS,
     MCP_CONVERSATION_LIST_MAX_LIMIT,
     MCP_MEMORY_BATCH_MAX_ITEMS,
     MCP_MEMORY_LIST_DEFAULT_LIMIT,
@@ -133,23 +129,7 @@ _DETAIL_CARD_FIELDS: Dict[str, Any] = {
     'transcript_range': detail_views.RANGE_OUTPUT,
 }
 
-_LIST_CARD_FIELDS: Dict[str, Any] = {
-    **_DETAIL_CARD_FIELDS,
-    'total_segments': {'type': 'integer', 'minimum': 0, 'description': 'With include_transcript: readable segments'},
-    'transcript_truncated': {
-        'type': 'boolean',
-        'description': 'With include_transcript: more transcript remains; continue with transcript_next_cursor',
-    },
-    'transcript_next_cursor': {
-        'type': ['string', 'null'],
-        'description': 'Pass as cursor to get_conversation_by_id with this id and the same format/max_segments/max_chars',
-    },
-    'transcript_error': {
-        'type': 'object',
-        'properties': {'code': {'type': 'string'}, 'message': {'type': 'string'}},
-        'description': 'With include_transcript: why this card has no transcript (paid_plan_required, not_found)',
-    },
-}
+_LIST_CARD_FIELDS: Dict[str, Any] = {**_DETAIL_CARD_FIELDS, **detail_views.LIST_TRANSCRIPT_OUTPUT}
 
 _ACTION_ITEM_TIMESTAMPS: Dict[str, Any] = {
     "created_at": _DATETIME_OR_NULL,
@@ -571,9 +551,10 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
             "get_conversations_by_ids. To copy or sync the user's conversations verbatim (into notes, a repo, "
             "another system), pass include_transcript=true (format=lines is about a third of the size): each card "
             "then carries its transcript; page with next_cursor until has_more is false, continue a card whose "
-            "transcript_truncated is true with get_conversation_by_id(cursor=transcript_next_cursor), re-read cards "
-            "whose status is in_progress or processing on the next pass, and remove deletions listed by "
-            "get_deleted_conversations. Pages with transcripts may hold fewer cards than limit."
+            "transcript_truncated is true with get_conversation_by_id(cursor=transcript_next_cursor), and remove "
+            "deletions listed by get_deleted_conversations. Conversations are listed only once complete, ordered by "
+            "created_at, so a long or late-synced one can appear behind cards you hold: each pass, re-read a few days "
+            "back from your newest card and dedupe by id. Pages with transcripts may hold fewer cards than limit."
         ),
         annotations=_read_annotations("Get conversations"),
         input_schema={
@@ -616,20 +597,10 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
                     "description": "Attach each card's verbatim transcript (bounded by max_segments/max_chars)",
                 },
                 "format": detail_views.FORMAT_INPUT,
-                "max_segments": {
-                    "type": "integer",
-                    "description": "With include_transcript: maximum transcript segments per card",
-                    "default": MCP_CONVERSATION_FETCH_DEFAULT_MAX_SEGMENTS,
-                    "minimum": 1,
-                    "maximum": MCP_CONVERSATION_FETCH_MAX_SEGMENTS,
-                },
-                "max_chars": {
-                    "type": "integer",
-                    "description": "With include_transcript: maximum transcript text characters per card",
-                    "default": MCP_CONVERSATION_FETCH_DEFAULT_MAX_CHARS,
-                    "minimum": 1,
-                    "maximum": MCP_CONVERSATION_FETCH_MAX_CHARS,
-                },
+                **detail_views.transcript_bounds_input(
+                    "With include_transcript: maximum transcript segments per card",
+                    "With include_transcript: maximum transcript text characters per card",
+                ),
             },
         },
         output_schema=_output_schema(
@@ -703,20 +674,9 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
                     "type": "string",
                     "description": "Opaque next_cursor from this conversation detail or its batch item; keep all options unchanged.",
                 },
-                "max_segments": {
-                    "type": "integer",
-                    "description": "Maximum transcript segments to return",
-                    "default": MCP_CONVERSATION_FETCH_DEFAULT_MAX_SEGMENTS,
-                    "minimum": 1,
-                    "maximum": MCP_CONVERSATION_FETCH_MAX_SEGMENTS,
-                },
-                "max_chars": {
-                    "type": "integer",
-                    "description": "Maximum total transcript text characters to return",
-                    "default": MCP_CONVERSATION_FETCH_DEFAULT_MAX_CHARS,
-                    "minimum": 1,
-                    "maximum": MCP_CONVERSATION_FETCH_MAX_CHARS,
-                },
+                **detail_views.transcript_bounds_input(
+                    "Maximum transcript segments to return", "Maximum total transcript text characters to return"
+                ),
             },
             "required": ["conversation_id"],
         },
@@ -772,20 +732,10 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
                     "maxItems": MCP_CONVERSATION_BATCH_MAX_IDS,
                     "items": {"type": "string", "minLength": 1},
                 },
-                "max_segments": {
-                    "type": "integer",
-                    "description": "Maximum transcript segments to return per conversation",
-                    "default": MCP_CONVERSATION_FETCH_DEFAULT_MAX_SEGMENTS,
-                    "minimum": 1,
-                    "maximum": MCP_CONVERSATION_FETCH_MAX_SEGMENTS,
-                },
-                "max_chars": {
-                    "type": "integer",
-                    "description": "Maximum total transcript text characters to return per conversation",
-                    "default": MCP_CONVERSATION_FETCH_DEFAULT_MAX_CHARS,
-                    "minimum": 1,
-                    "maximum": MCP_CONVERSATION_FETCH_MAX_CHARS,
-                },
+                **detail_views.transcript_bounds_input(
+                    "Maximum transcript segments to return per conversation",
+                    "Maximum total transcript text characters to return per conversation",
+                ),
             },
             "required": ["conversation_ids"],
         },

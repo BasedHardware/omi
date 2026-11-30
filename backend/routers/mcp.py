@@ -641,6 +641,10 @@ def get_conversations(
     ]
 
 
+# Transcript documents read per batch while admitting REST list cards.
+_REST_LIST_TRANSCRIPT_READ_CHUNK = 10
+
+
 def _conversations_with_transcripts(
     uid: str,
     page: List[Dict[str, Any]],
@@ -653,24 +657,25 @@ def _conversations_with_transcripts(
 ) -> JSONResponse:
     """``include_transcript=true``: the same card page, each with its bounded verbatim transcript.
 
-    One batch document read covers the page. Cards are admitted in order until their
+    Transcript documents are read in small batches as cards are admitted, in order, until their
     transcripts reach the page character budget; X-Next-Cursor then resumes after the
     last admitted card, so a sync client pages every conversation without gaps.
     """
-    try:
-        by_id = mcp_conversation_handlers.fetch_transcripts_for_cards(uid, page)
-    except ToolExecutionError as e:
-        raise _http_error_from_tool_error(e)
-    readable = [row for row in by_id.values() if not row.get("is_locked", False)]
-    if readable:
-        populate_speaker_names(uid, readable)
 
+    def name_speakers(rows: List[Dict[str, Any]]) -> None:
+        readable = [row for row in rows if not row.get("is_locked", False)]
+        if readable:
+            populate_speaker_names(uid, readable)
+
+    transcripts = mcp_conversation_handlers.CardTranscripts(
+        uid, page, chunk=_REST_LIST_TRANSCRIPT_READ_CHUNK, on_batch=name_speakers
+    )
     items: List[dict] = []
     used_chars = 0
     for index, conv in enumerate(page):
         card = conversation_card(transcribing_hold.project(conv))
         card["apps_results"] = conv.get("apps_results") or []
-        full = by_id.get(str(conv.get("id")))
+        full = transcripts.get(index)
         if full is None:
             card["transcript_error"] = "not_found"
         elif full.get("is_locked", False):
