@@ -937,7 +937,7 @@ async def accept_upload(
         provider = mode is not LegacySyncMode.ON and route.stt_route == 'provider'
         # Existing legacy exits above still apply. This second decision covers
         # units of uploads that have already reached batch intake.
-        route_guarded_units = vendor_table and not provider and guarded_unit_provider_enabled()
+        route_guarded_units = not provider and guarded_unit_provider_enabled()
         # Contract (c): admission records the route it actually takes. A unit that
         # stays on Parakeet keeps only the BYOK funding decision (lane 6's dispatch
         # re-check reads job['policy']['provider_reason']).
@@ -1164,7 +1164,7 @@ async def accept_upload(
             frozen_language = proof['stt_language']
             if route_guarded_units and language_class(frozen_language) != 'supported':
                 unit_routes[item.segment_id] = await run_blocking(
-                    db_executor, _guarded_unit_route, frozen_language, uid, policy.batch_percent, byok_enabled
+                    db_executor, _guarded_unit_route, frozen_language, uid, policy, vendor_table
                 )
             repair_languages[item.segment_id] = proof
             packing.note(item.segment_id, unit, proof)
@@ -1618,15 +1618,15 @@ def _frozen_language_proof(input_language, decision):
     return language_proof(frozen, decision)
 
 
-def _guarded_unit_route(language: str, uid: str, batch_percent: float, byok: bool) -> SttRoute:
+def _guarded_unit_route(language: str, uid: str, policy: BatchUnitPolicy, vendor_table: bool) -> SttRoute:
     # The batch model advertises "multi", but its worker rejects it. Use the
     # unavailable language code to select a multilingual vendor with auto LID.
     return select_route(
         'und' if language_class(language) == 'unknown' else language,
-        byok=byok,
+        byok=policy.provider_reason == 'byok',
         uid=uid,
-        batch_percent=batch_percent,
-        vendor_eligible=True,
+        batch_percent=policy.batch_percent,
+        vendor_eligible=vendor_table,
     ).route
 
 

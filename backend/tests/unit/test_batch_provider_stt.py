@@ -1062,7 +1062,10 @@ async def test_active_legacy_owner_is_acknowledged_never_readmitted(dark_intake)
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('enabled', [True, False])
-async def test_guarded_sync_units_use_provider_before_gpu_admission(dark_intake, monkeypatch, enabled):
+@pytest.mark.parametrize('vendor_table,service', [(True, 'soniox'), (False, 'modulate')])
+async def test_guarded_sync_units_use_provider_before_gpu_admission(
+    dark_intake, monkeypatch, enabled, vendor_table, service
+):
     from types import SimpleNamespace
 
     from utils.stt import batch_language
@@ -1115,7 +1118,10 @@ async def test_guarded_sync_units_use_provider_before_gpu_admission(dark_intake,
     monkeypatch.setattr(intake, 'admit', admit_real)
     monkeypatch.setattr(batch_language, 'resolve_language', classify)
 
-    assert (await intake.accept_upload(**{**UPLOAD, 'conversation_id': 'conv-1'}, decode=decode)).status_code == 202
+    response = await intake.accept_upload(
+        **{**UPLOAD, 'conversation_id': 'conv-1'}, decode=decode, vendor_table=vendor_table
+    )
+    assert response.status_code == 202
     receipt = store.get('content', f'{OWNER}/content')
     ids = store.get('intakes', receipt['job_id'])['segment_ids']
     rows = [job(store, segment_id) for segment_id in ids]
@@ -1124,7 +1130,7 @@ async def test_guarded_sync_units_use_provider_before_gpu_admission(dark_intake,
     if not enabled:
         assert outbox.enqueued == [] and dark_intake.woken == []
         return
-    assert [row['policy']['provider_service'] for row in rows] == ['none', 'soniox', 'soniox']
+    assert [row['policy']['provider_service'] for row in rows] == ['none', service, service]
     assert [row['stt_route']['language'] for row in rows[1:]] == ['ja', 'und']
     assert [entry[0] for entry in outbox.enqueued] == ids[1:]
     assert [entry[0] for entry in dark_intake.woken] == ids[1:]
@@ -1141,7 +1147,7 @@ async def test_guarded_sync_units_use_provider_before_gpu_admission(dark_intake,
         assert provider.run(segment_id).reason == 'processed'
         assert job(store, segment_id)['state'] == 'result_ready'
     assert vendor.calls == 2
-    assert {result['words_provider'] for result in artifacts.results.values()} == {'soniox'}
+    assert {result['words_provider'] for result in artifacts.results.values()} == {service}
     merge = OrderedMerge(store)
     assert [merge.commit_next(OWNER, now)['segment_id'] for _ in ids] == ids
 

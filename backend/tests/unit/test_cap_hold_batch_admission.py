@@ -121,6 +121,7 @@ async def test_admits_under_the_derived_identity_and_is_idempotent(held):
     call = held.calls[0]
     assert call['content_id'] == content_id and call['job_id'] == content_id[:32]
     assert call['should_lock'] is False and 'byok_enabled' not in call
+    assert call['vendor_table'] is False
     assert (call['conversation_id'], call['source'], call['lane']) == ('conv-1', 'omi', 'backfill')
     assert held.calls[1]['content_id'] == content_id  # a retried sweep re-presents the same content
     assert held.directory.cleaned
