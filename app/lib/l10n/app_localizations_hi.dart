@@ -536,6 +536,10 @@ class AppLocalizationsHi extends AppLocalizations {
       'डिवाइस अनपेयर किया गया। अनपेयरिंग पूरी करने के लिए सेटिंग्स > ब्लूटूथ पर जाएं और डिवाइस को भूल जाएं।';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi किसी दूसरे फ़ोन से पेयर है, या इस फ़ोन की पेयरिंग खो गई है। इसे रीसेट करने के लिए, Omi के बटन पर दो बार टैप करें, फिर उसे 3 सेकंड तक दबाए रखें जब तक Omi वाइब्रेट न करे और नीला न चमके। इसके बाद ब्लूटूथ सेटिंग्स में Omi को भूल जाएँ और फिर से कनेक्ट करें।';
+
+  @override
   String get unpairDialogTitle => 'डिवाइस अनपेयर करें';
 
   @override

@@ -173,6 +173,7 @@
     "unpairAndForget": "Entkoppeln und Gerät vergessen",
     "deviceDisconnectedMessage": "Ihr Omi wurde getrennt 😔",
     "deviceUnpairedMessage": "Gerät entkoppelt. Gehen Sie zu Einstellungen > Bluetooth und vergessen Sie das Gerät, um die Entkopplung abzuschließen.",
+    "omiPairingResetMessage": "Omi ist mit einem anderen Telefon gekoppelt oder dieses Telefon hat die Kopplung verloren. Tippen Sie zum Zurücksetzen zweimal auf die Taste von Omi und halten Sie sie dann 3 Sekunden lang gedrückt, bis Omi vibriert und blau blinkt. Entfernen Sie Omi anschließend in den Bluetooth-Einstellungen und verbinden Sie sich erneut.",
     "unpairDialogTitle": "Gerät entkoppeln",
     "unpairDialogMessage": "Dies entkoppelt das Gerät, damit es mit einem anderen Telefon verbunden werden kann. Sie müssen zu Einstellungen > Bluetooth gehen und das Gerät vergessen, um den Vorgang abzuschließen.",
     "deviceNotConnected": "Gerät nicht verbunden",

@@ -171,6 +171,7 @@
     "unpairAndForget": "Pura laitepari ja unohda laite",
     "deviceDisconnectedMessage": "Omin yhteys on katkaistu 😔",
     "deviceUnpairedMessage": "Laitteen pariliitos poistettu. Siirry Asetukset > Bluetooth ja unohda laite pariliitoksen poistamisen viimeistelemiseksi.",
+    "omiPairingResetMessage": "Omi on yhdistetty pariksi toisen puhelimen kanssa, tai tämä puhelin on menettänyt pariliitoksen. Nollaa se kaksoisnapauttamalla Omin painiketta ja pitämällä sitä sitten painettuna 3 sekuntia, kunnes Omi värisee ja vilkkuu sinisenä. Unohda sitten Omi Bluetooth-asetuksista ja yhdistä uudelleen.",
     "unpairDialogTitle": "Pura laitepari",
     "unpairDialogMessage": "Tämä purkaa laiteparin, jotta se voidaan yhdistää toiseen puhelimeen. Sinun on siirryttävä kohtaan Asetukset > Bluetooth ja unohdettava laite prosessin viimeistelemiseksi.",
     "deviceNotConnected": "Laitetta ei ole yhdistetty",

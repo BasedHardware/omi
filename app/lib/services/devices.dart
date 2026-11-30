@@ -35,6 +35,10 @@ class OmiFeatures {
   static const int ledDimming = 1 << 7;
   static const int micGain = 1 << 8;
   static const int captureMute = 1 << 10;
+
+  /// Firmware rejects audio, storage, settings and controls until the phone
+  /// has bonded and the link is encrypted.
+  static const int encryptedLink = 1 << 12;
 }
 
 abstract class IDeviceServiceSubsciption {

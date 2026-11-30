@@ -14,6 +14,9 @@ FSM_STATE_T get_current_button_state();
 
 void force_button_state(FSM_STATE_T state);
 
+/* True while the bond-clear gesture's LED feedback owns the LEDs. */
+bool button_led_feedback_active(void);
+
 // Input message queue from evt/button.c
 extern struct k_msgq input_button;
 

@@ -689,6 +689,7 @@
     "@deviceUnpairedMessage": {
         "description": "Message shown after device is unpaired"
     },
+    "omiPairingResetMessage": "Omi је упарен са другим телефоном или је овај телефон изгубио упаривање. Да бисте га ресетовали, двапут додирните дугме на Omi уређају, а затим га притисните и држите 3 секунде док Omi не завибрира и не затрепери плаво. Затим заборавите Omi у Bluetooth подешавањима и поново се повежите.",
     "unpairDialogTitle": "Распари уређај",
     "@unpairDialogTitle": {
         "description": "Unpair dialog title"

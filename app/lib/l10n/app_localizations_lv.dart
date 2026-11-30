@@ -539,6 +539,10 @@ class AppLocalizationsLv extends AppLocalizations {
       'Ierīce atvienota. Dodieties uz Iestatījumi > Bluetooth un aizmirstiet ierīci, lai pabeigtu sapārošanas atcelšanu.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi ir savienots pārī ar citu tālruni, vai arī šis tālrunis ir zaudējis savienojumu pārī. Lai to atiestatītu, divreiz pieskarieties Omi pogai, pēc tam turiet to nospiestu 3 sekundes, līdz Omi novibrē un mirgo zilā krāsā. Pēc tam aizmirstiet Omi Bluetooth iestatījumos un izveidojiet savienojumu vēlreiz.';
+
+  @override
   String get unpairDialogTitle => 'Atpārošana ierīci';
 
   @override

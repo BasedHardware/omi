@@ -537,6 +537,10 @@ class AppLocalizationsSl extends AppLocalizations {
       'Naprava je preklopljena. Pojdite v Nastavitve > Bluetooth in pozabite napravo, da dokončate preklapljanje.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi je seznanjen z drugim telefonom ali pa je ta telefon izgubil seznanitev. Za ponastavitev dvakrat tapnite gumb na Omiju, nato ga pritisnite in držite 3 sekunde, dokler Omi ne zavibrira in utripa modro. Nato pozabite Omi v nastavitvah Bluetooth in se znova povežite.';
+
+  @override
   String get unpairDialogTitle => 'Prekinji povezavo naprave';
 
   @override

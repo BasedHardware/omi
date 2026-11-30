@@ -539,6 +539,10 @@ class AppLocalizationsTr extends AppLocalizations {
       'Cihaz eşleştirmesi kaldırıldı. Eşleştirme kaldırmayı tamamlamak için Ayarlar > Bluetooth\'a gidin ve cihazı unutun.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi başka bir telefonla eşleştirilmiş veya bu telefon eşleştirmeyi kaybetmiş. Sıfırlamak için Omi üzerindeki düğmeye iki kez dokunun, ardından Omi titreyip mavi yanıp sönene kadar 3 saniye basılı tutun. Ardından Bluetooth ayarlarında Omi\'yi unutun ve yeniden bağlanın.';
+
+  @override
   String get unpairDialogTitle => 'Cihazı Eşleştirmeyi Kaldır';
 
   @override

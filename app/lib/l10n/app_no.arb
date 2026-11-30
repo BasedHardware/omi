@@ -171,6 +171,7 @@
     "unpairAndForget": "Fjern paring og glem enhet",
     "deviceDisconnectedMessage": "Din Omi har blitt frakoblet 😔",
     "deviceUnpairedMessage": "Enhet frakoblet. Gå til Innstillinger > Bluetooth og glem enheten for å fullføre frakoblingen.",
+    "omiPairingResetMessage": "Omi er paret med en annen telefon, eller denne telefonen har mistet paringen. For å tilbakestille den, dobbelttrykk på knappen på Omi og hold den deretter inne i 3 sekunder til Omi vibrerer og blinker blått. Glem deretter Omi i Bluetooth-innstillingene og koble til på nytt.",
     "unpairDialogTitle": "Fjern paring av enhet",
     "unpairDialogMessage": "Dette vil fjerne paringen av enheten slik at den kan kobles til en annen telefon. Du må gå til Innstillinger > Bluetooth og glemme enheten for å fullføre prosessen.",
     "deviceNotConnected": "Enhet ikke tilkoblet",

@@ -536,6 +536,10 @@ class AppLocalizationsFi extends AppLocalizations {
       'Laitteen pariliitos poistettu. Siirry Asetukset > Bluetooth ja unohda laite pariliitoksen poistamisen viimeistelemiseksi.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi on yhdistetty pariksi toisen puhelimen kanssa, tai tämä puhelin on menettänyt pariliitoksen. Nollaa se kaksoisnapauttamalla Omin painiketta ja pitämällä sitä sitten painettuna 3 sekuntia, kunnes Omi värisee ja vilkkuu sinisenä. Unohda sitten Omi Bluetooth-asetuksista ja yhdistä uudelleen.';
+
+  @override
   String get unpairDialogTitle => 'Pura laitepari';
 
   @override

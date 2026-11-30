@@ -83,6 +83,11 @@ static int k_work_reschedule(struct k_work_delayable *work, int delay)
 static int bt_set_name(const char *name);
 static int bt_le_adv_update_data(const struct bt_data *, size_t, const struct bt_data *, size_t);
 static int bt_le_adv_start(const void *, const struct bt_data *, size_t, const struct bt_data *, size_t);
+/* Production picks identity- or private-address parameters by bond state. */
+static const void *advertising_param(void)
+{
+    return BT_LE_ADV_CONN;
+}
 #include "advertising.inc"
 static const char *expected;
 static const char *interleave;

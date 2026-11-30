@@ -171,6 +171,7 @@
     "unpairAndForget": "Koppla bort och glöm enhet",
     "deviceDisconnectedMessage": "Din Omi har kopplats från 😔",
     "deviceUnpairedMessage": "Enhet bortkopplad. Gå till Inställningar > Bluetooth och glöm enheten för att slutföra bortkopplingen.",
+    "omiPairingResetMessage": "Omi är parkopplad med en annan telefon, eller så har den här telefonen tappat parkopplingen. Återställ den genom att dubbeltrycka på knappen på Omi och sedan hålla den intryckt i 3 sekunder tills Omi vibrerar och blinkar blått. Glöm sedan Omi i Bluetooth-inställningarna och anslut igen.",
     "unpairDialogTitle": "Koppla bort enhet",
     "unpairDialogMessage": "Detta kommer att koppla bort enheten så att den kan anslutas till en annan telefon. Du behöver gå till Inställningar > Bluetooth och glömma enheten för att slutföra processen.",
     "deviceNotConnected": "Enheten är inte ansluten",

@@ -278,7 +278,10 @@ class OmiBleForegroundService : Service() {
             }
             val readDiagnostics = { readFirmwareDiagnosticsIfDue(addr) }
 
-            if (managed.requiresBond) {
+            // CV1 firmware that requires an encrypted link asks for security as
+            // soon as it connects. Finish that pairing before reporting ready,
+            // so nothing touches a protected characteristic first.
+            if (managed.requiresBond || bleManager.isBonding(addr)) {
                 bleManager.requestBond(addr) { result ->
                     val bonded = result.getOrDefault(false)
                     Log.i(TAG, "Bond result for $addr: $bonded")

@@ -537,6 +537,10 @@ class AppLocalizationsPt extends AppLocalizations {
       'Dispositivo desvinculado. Vá para Configurações > Bluetooth e esqueça o dispositivo para concluir a desvinculação.';
 
   @override
+  String get omiPairingResetMessage =>
+      'O Omi está emparelhado com outro telefone, ou este telefone perdeu o emparelhamento. Para redefini-lo, toque duas vezes no botão do Omi e depois mantenha-o pressionado por 3 segundos até o Omi vibrar e piscar em azul. Em seguida, esqueça o Omi nas configurações de Bluetooth e conecte-se novamente.';
+
+  @override
   String get unpairDialogTitle => 'Desparear dispositivo';
 
   @override

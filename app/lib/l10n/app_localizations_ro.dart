@@ -540,6 +540,10 @@ class AppLocalizationsRo extends AppLocalizations {
       'Dispozitiv deconectat. Mergeți la Setări > Bluetooth și uitați dispozitivul pentru a finaliza deconectarea.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi este asociat cu alt telefon sau acest telefon a pierdut asocierea. Pentru a-l reseta, atinge de două ori butonul de pe Omi, apoi ține-l apăsat timp de 3 secunde până când Omi vibrează și clipește albastru. Apoi elimină Omi din setările Bluetooth și conectează-te din nou.';
+
+  @override
   String get unpairDialogTitle => 'Deperechează dispozitivul';
 
   @override

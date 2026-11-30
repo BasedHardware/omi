@@ -540,6 +540,10 @@ class AppLocalizationsCa extends AppLocalizations {
       'Dispositiu desvinculat. Vés a Configuració > Bluetooth i oblida el dispositiu per completar la desvinculació.';
 
   @override
+  String get omiPairingResetMessage =>
+      'L\'Omi està vinculat a un altre telèfon o aquest telèfon ha perdut la vinculació. Per restablir-lo, toca dues vegades el botó de l\'Omi i després mantén-lo premut 3 segons fins que l\'Omi vibri i parpellegi en blau. Després, oblida l\'Omi a la configuració de Bluetooth i torna a connectar-te.';
+
+  @override
   String get unpairDialogTitle => 'Desvincular dispositiu';
 
   @override

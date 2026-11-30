@@ -540,6 +540,10 @@ class AppLocalizationsVi extends AppLocalizations {
       'Đã hủy ghép nối thiết bị. Đi tới Cài đặt > Bluetooth và quên thiết bị để hoàn tất việc hủy ghép nối.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi đang được ghép nối với điện thoại khác, hoặc điện thoại này đã mất thông tin ghép nối. Để đặt lại, hãy chạm hai lần vào nút trên Omi, sau đó nhấn giữ trong 3 giây cho đến khi Omi rung và nhấp nháy màu xanh lam. Sau đó, hãy quên Omi trong cài đặt Bluetooth và kết nối lại.';
+
+  @override
   String get unpairDialogTitle => 'Hủy ghép nối thiết bị';
 
   @override

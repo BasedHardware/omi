@@ -360,6 +360,10 @@ class OmiBleManager private constructor(private val application: Application) {
 
     // ── Bonding ──
 
+    /** True while pairing is in progress, e.g. after the peripheral asked for security on connect. */
+    fun isBonding(address: String): Boolean =
+        connectedGatts[address.uppercase()]?.device?.bondState == BluetoothDevice.BOND_BONDING
+
     fun requestBond(address: String, completion: (Result<Boolean>) -> Unit) {
         val addr = address.uppercase()
         val device = connectedGatts[addr]?.device

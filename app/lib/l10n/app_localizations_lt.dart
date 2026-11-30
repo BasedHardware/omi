@@ -539,6 +539,10 @@ class AppLocalizationsLt extends AppLocalizations {
       'Įrenginys atjungtas. Eikite į Nustatymai > Bluetooth ir pamiršite įrenginį, kad užbaigtumėte atsiejimą.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi susietas su kitu telefonu arba šis telefonas prarado susiejimą. Norėdami jį atstatyti, du kartus bakstelėkite Omi mygtuką, tada palaikykite jį nuspaudę 3 sekundes, kol Omi suvibruos ir sumirksės mėlynai. Tada pamirškite Omi „Bluetooth“ nustatymuose ir prisijunkite iš naujo.';
+
+  @override
   String get unpairDialogTitle => 'Atjungti įrenginį';
 
   @override

@@ -173,6 +173,7 @@
     "unpairAndForget": "取消配对并遗忘设备",
     "deviceDisconnectedMessage": "您的 Omi 已断开连接 😔",
     "deviceUnpairedMessage": "设备已取消配对。转到设置 > 蓝牙并忘记设备以完成取消配对。",
+    "omiPairingResetMessage": "Omi 已与另一部手机配对，或此手机已丢失配对信息。要重置，请双击 Omi 上的按钮，然后按住 3 秒，直到 Omi 振动并闪烁蓝光。然后在蓝牙设置中忽略 Omi 并重新连接。",
     "unpairDialogTitle": "取消配对设备",
     "unpairDialogMessage": "这将取消配对设备，使其可以连接到其他手机。您必须前往 设置 > 蓝牙 并遗忘该设备以完成此过程。",
     "deviceNotConnected": "设备未连接",

@@ -537,6 +537,10 @@ class AppLocalizationsUr extends AppLocalizations {
       'ڈیوائس سے جوڑی ہٹائی گئی۔ ترتیبات > Bluetooth پر جائیں اور جوڑی ہٹانا مکمل کرنے کے لیے ڈیوائس بھول جائیں۔';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi کسی دوسرے فون کے ساتھ جوڑا گیا ہے، یا اس فون کی جوڑ ختم ہو گئی ہے۔ اسے ری سیٹ کرنے کے لیے، Omi کے بٹن کو دو بار تھپتھپائیں، پھر اسے 3 سیکنڈ تک دبائے رکھیں یہاں تک کہ Omi وائبریٹ کرے اور نیلا چمکے۔ پھر بلوٹوتھ سیٹنگز میں Omi کو بھول جائیں اور دوبارہ کنیکٹ کریں۔';
+
+  @override
   String get unpairDialogTitle => 'ڈیوائس سے جوڑی ہٹائیں';
 
   @override

@@ -228,6 +228,16 @@ struct bt_conn *get_current_connection(void)
 {
     return omi_sim_connected() ? (struct bt_conn *) &fake_conn : NULL;
 }
+/* The simulated link counts as encrypted so button notifications still flow. */
+bool transport_link_secure(struct bt_conn *conn)
+{
+    return conn != NULL;
+}
+int transport_clear_bonds(void)
+{
+    printk("SIM: transport_clear_bonds\n");
+    return 0;
+}
 static bool transport_up;
 bool omi_sim_transport_up(void)
 {

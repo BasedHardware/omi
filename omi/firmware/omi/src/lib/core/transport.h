@@ -44,6 +44,32 @@ struct bt_conn *get_current_connection();
 struct bt_conn *get_current_connection_ref(void);
 
 /**
+ * @brief Whether @p conn may carry user data.
+ *
+ * With CONFIG_OMI_REQUIRE_BLE_ENCRYPTION the link must be encrypted
+ * (BT_SECURITY_L2). Check this before every notification: a bonded phone keeps
+ * its CCC subscriptions across reconnects, so a subscription alone does not
+ * prove the current link is encrypted, and a notification sent through a
+ * characteristic declaration skips the host's own permission check.
+ *
+ * @return true when @p conn is non-NULL and secure enough
+ */
+bool transport_link_secure(struct bt_conn *conn);
+
+/**
+ * @brief Clear the stored BLE bond so a different phone can pair.
+ *
+ * Disconnects the current central, removes every bond with
+ * bt_unpair(BT_ID_DEFAULT, NULL) and restarts advertising with the identity
+ * address. With CONFIG_BT_MAX_PAIRED=1 and no key overwrite this is the only
+ * way to move the pendant to a new phone. Blocks for up to about 1 s; do not
+ * call it from the Bluetooth RX thread or the system workqueue.
+ *
+ * @return 0 on success, negative errno on failure
+ */
+int transport_clear_bonds(void);
+
+/**
  * @brief Acquire / release a shared BLE TX-throttle slot.
  *
  * The audio pusher and the storage-sync path both take a slot before each bulk

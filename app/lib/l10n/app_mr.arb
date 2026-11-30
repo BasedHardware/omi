@@ -689,6 +689,7 @@
     "@deviceUnpairedMessage": {
         "description": "Message shown after device is unpaired"
     },
+    "omiPairingResetMessage": "Omi दुसऱ्या फोनशी पेअर केलेले आहे, किंवा या फोनचे पेअरिंग हरवले आहे. ते रीसेट करण्यासाठी, Omi च्या बटणावर दोनदा टॅप करा, नंतर Omi कंप पावून निळा लुकलुकेपर्यंत ते 3 सेकंद दाबून धरा. त्यानंतर ब्लूटूथ सेटिंग्जमध्ये Omi विसरा आणि पुन्हा कनेक्ट करा.",
     "unpairDialogTitle": "डिव्हाइस अनपेअर करा",
     "@unpairDialogTitle": {
         "description": "Unpair dialog title"

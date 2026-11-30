@@ -537,6 +537,10 @@ class AppLocalizationsSr extends AppLocalizations {
       'Уређај је распарен. Идите на Подешавања > Bluetooth и забавите уређај да завршите распаривање.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi је упарен са другим телефоном или је овај телефон изгубио упаривање. Да бисте га ресетовали, двапут додирните дугме на Omi уређају, а затим га притисните и држите 3 секунде док Omi не завибрира и не затрепери плаво. Затим заборавите Omi у Bluetooth подешавањима и поново се повежите.';
+
+  @override
   String get unpairDialogTitle => 'Распари уређај';
 
   @override

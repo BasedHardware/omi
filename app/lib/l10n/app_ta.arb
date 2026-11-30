@@ -689,6 +689,7 @@
     "@deviceUnpairedMessage": {
         "description": "Message shown after device is unpaired"
     },
+    "omiPairingResetMessage": "Omi வேறொரு ஃபோனுடன் இணைக்கப்பட்டுள்ளது, அல்லது இந்த ஃபோன் இணைப்பை இழந்துவிட்டது. மீட்டமைக்க, Omi-இன் பட்டனை இருமுறை தட்டி, பின்னர் Omi அதிர்ந்து நீல நிறத்தில் மின்னும் வரை 3 விநாடிகள் அழுத்திப் பிடிக்கவும். பிறகு புளூடூத் அமைப்புகளில் Omi-ஐ மறந்து மீண்டும் இணைக்கவும்.",
     "unpairDialogTitle": "சாதனத்தை பொருத்தம் நீக்கவும்",
     "@unpairDialogTitle": {
         "description": "Unpair dialog title"

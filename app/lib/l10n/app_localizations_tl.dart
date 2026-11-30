@@ -540,6 +540,10 @@ class AppLocalizationsTl extends AppLocalizations {
       'Device ay nai-unpair na. Pumunta sa Settings > Bluetooth at kalimutan ang device upang makumpleto ang pag-unpair.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Naka-pair ang Omi sa ibang phone, o nawala ang pairing ng phone na ito. Para i-reset ito, i-double tap ang button sa Omi, pagkatapos ay pindutin ito nang matagal sa loob ng 3 segundo hanggang mag-vibrate ang Omi at kumislap ng asul. Pagkatapos, i-forget ang Omi sa Bluetooth settings at kumonekta muli.';
+
+  @override
   String get unpairDialogTitle => 'I-unpair ang Device';
 
   @override

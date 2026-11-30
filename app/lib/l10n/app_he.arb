@@ -689,6 +689,7 @@
     "@deviceUnpairedMessage": {
         "description": "Message shown after device is unpaired"
     },
+    "omiPairingResetMessage": "Omi מותאם לטלפון אחר, או שהטלפון הזה איבד את ההתאמה. כדי לאפס אותו, הקישו פעמיים על הכפתור של Omi ואז לחצו והחזיקו אותו 3 שניות עד ש-Omi ירטוט ויהבהב בכחול. לאחר מכן, שכחו את Omi בהגדרות ה-Bluetooth והתחברו מחדש.",
     "unpairDialogTitle": "בטל זיווג מכשיר",
     "@unpairDialogTitle": {
         "description": "Unpair dialog title"

@@ -533,6 +533,10 @@ class AppLocalizationsAr extends AppLocalizations {
       'تم إلغاء إقران الجهاز. انتقل إلى الإعدادات > البلوتوث وانسَ الجهاز لإكمال إلغاء الإقران.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi مقترن بهاتف آخر، أو فقد هذا الهاتف الاقتران. لإعادة تعيينه، انقر نقرًا مزدوجًا على الزر الموجود على Omi، ثم اضغط عليه مع الاستمرار لمدة 3 ثوانٍ حتى يهتز Omi ويومض باللون الأزرق. ثم احذف Omi من إعدادات البلوتوث واتصل مرة أخرى.';
+
+  @override
   String get unpairDialogTitle => 'إلغاء إقران الجهاز';
 
   @override

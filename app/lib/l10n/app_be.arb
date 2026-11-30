@@ -689,6 +689,7 @@
     "@deviceUnpairedMessage": {
         "description": "Message shown after device is unpaired"
     },
+    "omiPairingResetMessage": "Omi спалучаны з іншым тэлефонам, або гэты тэлефон страціў спалучэнне. Каб скінуць яго, двойчы націсніце кнопку на Omi, затым націсніце і ўтрымлівайце яе 3 секунды, пакуль Omi не завібруе і не замігціць сінім. Потым выдаліце Omi у наладах Bluetooth і падключыцеся зноў.",
     "unpairDialogTitle": "Адключыць прыладу ад пары",
     "@unpairDialogTitle": {
         "description": "Unpair dialog title"

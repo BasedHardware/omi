@@ -538,6 +538,10 @@ class AppLocalizationsNo extends AppLocalizations {
       'Enhet frakoblet. Gå til Innstillinger > Bluetooth og glem enheten for å fullføre frakoblingen.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi er paret med en annen telefon, eller denne telefonen har mistet paringen. For å tilbakestille den, dobbelttrykk på knappen på Omi og hold den deretter inne i 3 sekunder til Omi vibrerer og blinker blått. Glem deretter Omi i Bluetooth-innstillingene og koble til på nytt.';
+
+  @override
   String get unpairDialogTitle => 'Fjern paring av enhet';
 
   @override

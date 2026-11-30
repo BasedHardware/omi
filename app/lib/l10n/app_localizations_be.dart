@@ -537,6 +537,10 @@ class AppLocalizationsBe extends AppLocalizations {
       'Прылада адключана ад пары. Перайдзіце ў Параметры > Bluetooth і забудзьцеся прыладе, каб завяршыць адключэнне ад пары.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi спалучаны з іншым тэлефонам, або гэты тэлефон страціў спалучэнне. Каб скінуць яго, двойчы націсніце кнопку на Omi, затым націсніце і ўтрымлівайце яе 3 секунды, пакуль Omi не завібруе і не замігціць сінім. Потым выдаліце Omi у наладах Bluetooth і падключыцеся зноў.';
+
+  @override
   String get unpairDialogTitle => 'Адключыць прыладу ад пары';
 
   @override

@@ -539,6 +539,10 @@ class AppLocalizationsSk extends AppLocalizations {
       'Zariadenie odpárované. Prejdite do Nastavenia > Bluetooth a zabudnite zariadenie na dokončenie odpárovania.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi je spárované s iným telefónom alebo tento telefón stratil spárovanie. Ak ho chcete resetovať, dvakrát ťuknite na tlačidlo na Omi a potom ho podržte 3 sekundy, kým Omi nezavibruje a nezabliká namodro. Potom Omi zabudnite v nastaveniach Bluetooth a znova sa pripojte.';
+
+  @override
   String get unpairDialogTitle => 'Zrušiť párovanie zariadenia';
 
   @override

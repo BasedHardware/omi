@@ -538,6 +538,10 @@ class AppLocalizationsFa extends AppLocalizations {
       'دستگاه جدا شد. به تنظیمات > Bluetooth بروید و دستگاه را فراموش کنید تا جدایی تکمیل شود.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi با گوشی دیگری جفت شده است، یا این گوشی جفت‌شدن را از دست داده است. برای بازنشانی، دکمه Omi را دو بار لمس کنید، سپس آن را ۳ ثانیه نگه دارید تا Omi بلرزد و آبی چشمک بزند. سپس Omi را در تنظیمات بلوتوث فراموش کنید و دوباره وصل شوید.';
+
+  @override
   String get unpairDialogTitle => 'جدا کردن دستگاه';
 
   @override

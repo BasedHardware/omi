@@ -689,6 +689,7 @@
     "@deviceUnpairedMessage": {
         "description": "Message shown after device is unpaired"
     },
+    "omiPairingResetMessage": "Omi کسی دوسرے فون کے ساتھ جوڑا گیا ہے، یا اس فون کی جوڑ ختم ہو گئی ہے۔ اسے ری سیٹ کرنے کے لیے، Omi کے بٹن کو دو بار تھپتھپائیں، پھر اسے 3 سیکنڈ تک دبائے رکھیں یہاں تک کہ Omi وائبریٹ کرے اور نیلا چمکے۔ پھر بلوٹوتھ سیٹنگز میں Omi کو بھول جائیں اور دوبارہ کنیکٹ کریں۔",
     "unpairDialogTitle": "ڈیوائس سے جوڑی ہٹائیں",
     "@unpairDialogTitle": {
         "description": "Unpair dialog title"

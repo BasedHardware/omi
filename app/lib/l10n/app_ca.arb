@@ -171,6 +171,7 @@
     "unpairAndForget": "Desvincular i oblidar dispositiu",
     "deviceDisconnectedMessage": "El vostre Omi s'ha desconnectat 😔",
     "deviceUnpairedMessage": "Dispositiu desvinculat. Vés a Configuració > Bluetooth i oblida el dispositiu per completar la desvinculació.",
+    "omiPairingResetMessage": "L'Omi està vinculat a un altre telèfon o aquest telèfon ha perdut la vinculació. Per restablir-lo, toca dues vegades el botó de l'Omi i després mantén-lo premut 3 segons fins que l'Omi vibri i parpellegi en blau. Després, oblida l'Omi a la configuració de Bluetooth i torna a connectar-te.",
     "unpairDialogTitle": "Desvincular dispositiu",
     "unpairDialogMessage": "Això desvin cularà el dispositiu perquè es pugui connectar a un altre telèfon. Haureu d'anar a Configuració > Bluetooth i oblidar el dispositiu per completar el procés.",
     "deviceNotConnected": "Dispositiu no connectat",

@@ -171,6 +171,7 @@
     "unpairAndForget": "Atpārošana un aizmirst ierīci",
     "deviceDisconnectedMessage": "Jūsu Omi ir atvienots 😔",
     "deviceUnpairedMessage": "Ierīce atvienota. Dodieties uz Iestatījumi > Bluetooth un aizmirstiet ierīci, lai pabeigtu sapārošanas atcelšanu.",
+    "omiPairingResetMessage": "Omi ir savienots pārī ar citu tālruni, vai arī šis tālrunis ir zaudējis savienojumu pārī. Lai to atiestatītu, divreiz pieskarieties Omi pogai, pēc tam turiet to nospiestu 3 sekundes, līdz Omi novibrē un mirgo zilā krāsā. Pēc tam aizmirstiet Omi Bluetooth iestatījumos un izveidojiet savienojumu vēlreiz.",
     "unpairDialogTitle": "Atpārošana ierīci",
     "unpairDialogMessage": "Tas atpāros ierīci, lai to varētu savienot ar citu tālruni. Jums būs jādodas uz Iestatījumi > Bluetooth un jāaizmirst ierīce, lai pabeigtu procesu.",
     "deviceNotConnected": "Ierīce nav savienota",

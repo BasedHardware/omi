@@ -538,6 +538,10 @@ class AppLocalizationsMs extends AppLocalizations {
       'Peranti dinyahpasangkan. Pergi ke Tetapan > Bluetooth dan lupakan peranti untuk melengkapkan penyahpasangan.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi dipasangkan dengan telefon lain, atau telefon ini telah kehilangan pemasangannya. Untuk menetapkannya semula, ketik dua kali butang pada Omi, kemudian tekan dan tahan selama 3 saat sehingga Omi bergetar dan berkelip biru. Kemudian lupakan Omi dalam tetapan Bluetooth dan sambung semula.';
+
+  @override
   String get unpairDialogTitle => 'Nyahpasang Peranti';
 
   @override

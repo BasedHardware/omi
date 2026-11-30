@@ -378,10 +378,10 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     if (pairedDeviceId.isNotEmpty) {
       unawaited(ServiceManager.instance().device.disconnectDevice(pairedDeviceId));
     }
-    _showPairingLostDialog(generation);
+    _showPairingLostDialog(generation, pendantReset: BleBridge.instance.lastPairingLostNeedsPendantReset);
   }
 
-  void _showPairingLostDialog(int generation) {
+  void _showPairingLostDialog(int generation, {required bool pendantReset}) {
     if (_pairingLostDialogShowing) return;
 
     void present() {
@@ -399,7 +399,9 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
         // One answer only (acknowledge), so an alert, not a confirmation.
         builder: (dialogContext) => OmiAlertDialog(
           title: dialogContext.l10n.bluetooth,
-          message: dialogContext.l10n.deviceUnpairedMessage,
+          // A pendant that refused this phone only pairs again once its own
+          // bond is cleared with the on-device gesture.
+          message: pendantReset ? dialogContext.l10n.omiPairingResetMessage : dialogContext.l10n.deviceUnpairedMessage,
           actions: [
             OmiDialogAction(
               label: dialogContext.l10n.gotIt,

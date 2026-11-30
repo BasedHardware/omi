@@ -530,6 +530,10 @@ class AppLocalizationsJa extends AppLocalizations {
   String get deviceUnpairedMessage => 'デバイスのペアリングが解除されました。設定 > Bluetoothに移動し、デバイスを削除してペアリング解除を完了してください。';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi は別のスマートフォンとペアリングされているか、このスマートフォンのペアリング情報が失われています。リセットするには、Omi のボタンをダブルタップしてから、Omi が振動して青く点滅するまで 3 秒間長押ししてください。その後、Bluetooth 設定で Omi の登録を解除してから、もう一度接続してください。';
+
+  @override
   String get unpairDialogTitle => 'デバイスのペアリング解除';
 
   @override

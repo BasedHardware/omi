@@ -530,6 +530,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deviceUnpairedMessage => '设备已取消配对。转到设置 > 蓝牙并忘记设备以完成取消配对。';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi 已与另一部手机配对，或此手机已丢失配对信息。要重置，请双击 Omi 上的按钮，然后按住 3 秒，直到 Omi 振动并闪烁蓝光。然后在蓝牙设置中忽略 Omi 并重新连接。';
+
+  @override
   String get unpairDialogTitle => '取消配对设备';
 
   @override

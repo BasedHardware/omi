@@ -171,6 +171,7 @@
     "unpairAndForget": "Zrušiť párovanie a zabudnúť zariadenie",
     "deviceDisconnectedMessage": "Vaše Omi bolo odpojené 😔",
     "deviceUnpairedMessage": "Zariadenie odpárované. Prejdite do Nastavenia > Bluetooth a zabudnite zariadenie na dokončenie odpárovania.",
+    "omiPairingResetMessage": "Omi je spárované s iným telefónom alebo tento telefón stratil spárovanie. Ak ho chcete resetovať, dvakrát ťuknite na tlačidlo na Omi a potom ho podržte 3 sekundy, kým Omi nezavibruje a nezabliká namodro. Potom Omi zabudnite v nastaveniach Bluetooth a znova sa pripojte.",
     "unpairDialogTitle": "Zrušiť párovanie zariadenia",
     "unpairDialogMessage": "Týmto sa zruší párovanie zariadenia, aby sa mohlo pripojiť k inému telefónu. Budete musieť prejsť do Nastavenia > Bluetooth a zabudnúť zariadenie pre dokončenie procesu.",
     "deviceNotConnected": "Zariadenie nie je pripojené",

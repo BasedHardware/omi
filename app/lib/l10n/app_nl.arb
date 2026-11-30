@@ -171,6 +171,7 @@
     "unpairAndForget": "Apparaat ontkoppelen en vergeten",
     "deviceDisconnectedMessage": "Je Omi is losgekoppeld 😔",
     "deviceUnpairedMessage": "Apparaat ontkoppeld. Ga naar Instellingen > Bluetooth en vergeet het apparaat om het ontkoppelen te voltooien.",
+    "omiPairingResetMessage": "Omi is gekoppeld aan een andere telefoon, of deze telefoon is de koppeling kwijt. Tik om te resetten twee keer op de knop van Omi en houd hem daarna 3 seconden ingedrukt tot Omi trilt en blauw knippert. Vergeet Omi daarna in de Bluetooth-instellingen en maak opnieuw verbinding.",
     "unpairDialogTitle": "Apparaat ontkoppelen",
     "unpairDialogMessage": "Dit ontkoppelt het apparaat zodat het met een andere telefoon kan worden verbonden. Je moet naar Instellingen > Bluetooth gaan en het apparaat vergeten om het proces te voltooien.",
     "deviceNotConnected": "Apparaat niet verbonden",

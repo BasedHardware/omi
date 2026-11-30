@@ -171,6 +171,7 @@
     "unpairAndForget": "Rozparuj i zapomnij urządzenie",
     "deviceDisconnectedMessage": "Twoje Omi zostało rozłączone 😔",
     "deviceUnpairedMessage": "Urządzenie rozłączone. Przejdź do Ustawienia > Bluetooth i zapomnij urządzenie, aby zakończyć rozłączanie.",
+    "omiPairingResetMessage": "Omi jest sparowane z innym telefonem lub ten telefon utracił parowanie. Aby je zresetować, dwukrotnie dotknij przycisku na Omi, a następnie przytrzymaj go przez 3 sekundy, aż Omi zawibruje i zamiga na niebiesko. Następnie zapomnij Omi w ustawieniach Bluetooth i połącz się ponownie.",
     "unpairDialogTitle": "Rozparuj urządzenie",
     "unpairDialogMessage": "Spowoduje to rozparowanie urządzenia, aby można je było podłączyć do innego telefonu. Musisz przejść do Ustawienia > Bluetooth i zapomnieć urządzenie, aby zakończyć proces.",
     "deviceNotConnected": "Urządzenie nie jest podłączone",

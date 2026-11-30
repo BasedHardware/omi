@@ -540,6 +540,10 @@ class AppLocalizationsBg extends AppLocalizations {
       'Устройството е разкачено. Отидете в Настройки > Bluetooth и забравете устройството, за да завършите разкачването.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi е сдвоено с друг телефон или този телефон е загубил сдвояването. За да го нулирате, натиснете два пъти бутона на Omi, след което го задръжте за 3 секунди, докато Omi завибрира и замига в синьо. След това забравете Omi в настройките за Bluetooth и се свържете отново.';
+
+  @override
   String get unpairDialogTitle => 'Разедини устройство';
 
   @override

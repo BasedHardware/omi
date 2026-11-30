@@ -79,6 +79,11 @@ void set_led_state()
         return;
     }
 
+    // The bond-clear gesture is blinking its own confirmation.
+    if (button_led_feedback_active()) {
+        return;
+    }
+
 #ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
     // If RTC not synced, blink red to warn user to connect phone app
     if (!rtc_is_valid()) {

@@ -173,6 +173,7 @@
     "unpairAndForget": "Desvincular y olvidar dispositivo",
     "deviceDisconnectedMessage": "Tu Omi se desconectó 😔",
     "deviceUnpairedMessage": "Dispositivo desvinculado. Ve a Configuración > Bluetooth y olvida el dispositivo para completar la desvinculación.",
+    "omiPairingResetMessage": "Omi está vinculado a otro teléfono o este teléfono perdió la vinculación. Para restablecerlo, toca dos veces el botón de Omi y luego mantenlo presionado 3 segundos hasta que Omi vibre y parpadee en azul. Después, olvida Omi en los ajustes de Bluetooth y vuelve a conectarte.",
     "unpairDialogTitle": "Desvincular dispositivo",
     "unpairDialogMessage": "Esto desvinculará el dispositivo para que pueda usarse en otro teléfono. Debes ir a Ajustes > Bluetooth y olvidar el dispositivo para completar el proceso.",
     "deviceNotConnected": "Dispositivo no conectado",

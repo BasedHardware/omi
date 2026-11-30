@@ -55,6 +55,18 @@ checks:
     lanes: ["local", "ci"]
     platforms: ["linux", "macos"]
     reason: "3.0.24 field report 2026-11-15: a 250 ms status poll flushed the SD batch, rewriting 16 KiB plus a metadata sector about four times a second during live capture; the custody, SD-ring and storage harnesses existed since #20450 but ran in no lane and did not build on Linux"
+  - id: firmware-ble-link-security
+    command: ["python3", ".github/scripts/check_firmware_ble_permissions.py"]
+    triggers: ["omi/firmware/omi/src/**", "omi/firmware/omi/omi.conf", ".github/scripts/check_firmware_ble_permissions.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    platforms: ["linux", "macos"]
+    reason: "BLE hardening (encrypted, bonded links) is silently reversible: a merge that moved the button GATT service between files restored plain permissions with nothing failing, one omi.conf line would let a second phone evict the owner's bond, and no firmware harness runs GATT or SMP on a host"
+  - id: firmware-button-gesture-tests
+    command: ["bash", "omi/firmware/omi/tests/run_button_gesture_test.sh"]
+    triggers: ["omi/firmware/omi/src/lib/core/button_gesture.h", "omi/firmware/omi/src/lib/core/button.c", "omi/firmware/omi/tests/test_button_gesture.c", "omi/firmware/omi/tests/run_button_gesture_test.sh", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    platforms: ["linux", "macos"]
+    reason: "the bond-clear gesture was first armed by any press inside the double-tap window, so tap-then-hold wiped the bond instead of powering off; only a completed double-tap may arm it"
   - id: cv1-bootloader-region-tests
     command: ["python3", "omi/firmware/scripts/ci/test_cv1_bootloader.py"]
     triggers: ["omi/firmware/scripts/ci/**", "omi/firmware/bootloader/cv1-bootloader-policy.json", "omi/firmware/omi/sysbuild*", "omi/firmware/omi/sysbuild/**", "omi/firmware/omi/src/mcuboot_boot_zephyr.c", ".github/workflows/firmware_release.yml", ".github/checks-manifest.yaml"]

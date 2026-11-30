@@ -171,6 +171,7 @@
     "unpairAndForget": "Batalkan Pasangan dan Lupakan Perangkat",
     "deviceDisconnectedMessage": "Omi Anda telah terputus 😔",
     "deviceUnpairedMessage": "Perangkat diputuskan pemasangannya. Buka Pengaturan > Bluetooth dan lupakan perangkat untuk menyelesaikan pemutusan pemasangan.",
+    "omiPairingResetMessage": "Omi dipasangkan dengan ponsel lain, atau ponsel ini kehilangan pemasangannya. Untuk meresetnya, ketuk dua kali tombol pada Omi, lalu tekan dan tahan selama 3 detik hingga Omi bergetar dan berkedip biru. Lalu lupakan Omi di pengaturan Bluetooth dan sambungkan lagi.",
     "unpairDialogTitle": "Batalkan Pasangan Perangkat",
     "unpairDialogMessage": "Ini akan membatalkan pasangan perangkat sehingga dapat dihubungkan ke ponsel lain. Anda perlu pergi ke Pengaturan > Bluetooth dan melupakan perangkat untuk menyelesaikan proses.",
     "deviceNotConnected": "Perangkat Tidak Terhubung",

@@ -539,6 +539,10 @@ class AppLocalizationsNl extends AppLocalizations {
       'Apparaat ontkoppeld. Ga naar Instellingen > Bluetooth en vergeet het apparaat om het ontkoppelen te voltooien.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi is gekoppeld aan een andere telefoon, of deze telefoon is de koppeling kwijt. Tik om te resetten twee keer op de knop van Omi en houd hem daarna 3 seconden ingedrukt tot Omi trilt en blauw knippert. Vergeet Omi daarna in de Bluetooth-instellingen en maak opnieuw verbinding.';
+
+  @override
   String get unpairDialogTitle => 'Apparaat ontkoppelen';
 
   @override

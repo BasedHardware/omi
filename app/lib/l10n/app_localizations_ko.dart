@@ -530,6 +530,10 @@ class AppLocalizationsKo extends AppLocalizations {
   String get deviceUnpairedMessage => '기기 페어링이 해제되었습니다. 설정 > Bluetooth로 이동하여 기기를 삭제하면 페어링 해제가 완료됩니다.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi가 다른 휴대폰과 페어링되어 있거나 이 휴대폰의 페어링 정보가 사라졌습니다. 재설정하려면 Omi의 버튼을 두 번 탭한 다음, Omi가 진동하고 파란색으로 깜박일 때까지 3초간 길게 누르세요. 그런 다음 블루투스 설정에서 Omi를 삭제하고 다시 연결하세요.';
+
+  @override
   String get unpairDialogTitle => '기기 페어링 해제';
 
   @override

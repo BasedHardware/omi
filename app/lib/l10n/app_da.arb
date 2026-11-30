@@ -171,6 +171,7 @@
     "unpairAndForget": "Afpar og glem enhed",
     "deviceDisconnectedMessage": "Din Omi er blevet afbrudt 😔",
     "deviceUnpairedMessage": "Enhed afparret. Gå til Indstillinger > Bluetooth og glem enheden for at fuldføre afparringen.",
+    "omiPairingResetMessage": "Omi er parret med en anden telefon, eller denne telefon har mistet parringen. For at nulstille den skal du dobbelttrykke på knappen på Omi og derefter holde den nede i 3 sekunder, indtil Omi vibrerer og blinker blåt. Glem derefter Omi i Bluetooth-indstillingerne, og opret forbindelse igen.",
     "unpairDialogTitle": "Afpar enhed",
     "unpairDialogMessage": "Dette vil afparre enheden, så den kan tilsluttes en anden telefon. Du skal gå til Indstillinger > Bluetooth og glemme enheden for at fuldføre processen.",
     "deviceNotConnected": "Enhed ikke tilsluttet",

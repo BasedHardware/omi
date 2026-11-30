@@ -542,6 +542,10 @@ class AppLocalizationsFr extends AppLocalizations {
       'Appareil dissocié. Allez dans Paramètres > Bluetooth et oubliez l\'appareil pour terminer la dissociation.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi est associé à un autre téléphone, ou ce téléphone a perdu l\'association. Pour le réinitialiser, appuyez deux fois sur le bouton d\'Omi, puis maintenez-le enfoncé pendant 3 secondes jusqu\'à ce qu\'Omi vibre et clignote en bleu. Ensuite, oubliez Omi dans les réglages Bluetooth et reconnectez-vous.';
+
+  @override
   String get unpairDialogTitle => 'Dissocier l\'appareil';
 
   @override

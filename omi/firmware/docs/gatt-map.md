@@ -15,7 +15,10 @@ diagnostics service and registers storage last, existing attributes keep their
 relative order. Backlog settings additions follow the original charging CCC, and
 diagnostics registers once, after storage. That is a change from the unreleased
 07f3866 candidate, which placed diagnostics before storage. Absolute handles can
-change; discover by UUID.
+change; discover by UUID. From 3.0.25 these services register before
+`bt_enable()`, in the same order, so the GATT hash computed when the Bluetooth
+settings load commits covers the whole database and bonded phones are not told
+it changed on every boot.
 
 | Service | Characteristic / descriptor order |
 | --- | --- |
@@ -43,9 +46,36 @@ Zephyr's static services (DIS, SMP, configured BAS). Device telemetry `41` and a
 other application services, capture callbacks and workers are absent. A minimal
 connection callback invalidates only the recovery read cache. This avoids normal
 telemetry claiming initialized capture/battery/storage state. SAFE uses the default
-`CONFIG_BT_DEVICE_NAME`, without loading application settings, identities or bonds;
-normal mode retains the persisted name in the scan response. Both advertise the
-existing audio-service UUID, which alone does not establish capture availability.
+`CONFIG_BT_DEVICE_NAME`, without loading application settings; from 3.0.25 it loads
+the Bluetooth settings subtree (identity, IRK and bond) because SMP requires an
+encrypted link, and advertises the identity address. Normal mode retains the
+persisted name in the scan response. Both advertise the existing audio-service
+UUID, which alone does not establish capture availability.
+
+## Link security (3.0.25)
+
+Every characteristic and CCC that carries user content or changes device state
+requires an encrypted link (`OMI_GATT_PERM_*` in `src/lib/core/ble_perm.h`,
+`CONFIG_OMI_REQUIRE_BLE_ENCRYPTION`): button `25`, haptic `96`, audio `01`, `02`
+and optional `03`, settings `11` `12` `13` `15` `16` `14`, time sync `31` `32`,
+storage `81` `82`, the optional accelerometer, and MCUmgr SMP
+(`CONFIG_MCUMGR_TRANSPORT_BT_PERM_RW_ENCRYPT`). DIS, BAS, features `21` and
+diagnostics `41` `42` `43` stay readable without pairing. A central without a key
+gets ATT Insufficient Authentication; one whose key the pendant no longer holds
+gets Insufficient Encryption. Notifications additionally check the link
+security in firmware, because a bonded phone's CCC subscription survives
+reconnects; audio streams only after the client writes its CCC on the current
+connection.
+
+Pairing is LE Secure Connections, Just Works (Security Level 2; the pendant has
+no display or keypad). One bond slot, no overwrite: the first phone to pair owns
+the pendant until the bond is cleared on the device by a double tap followed,
+within 5 s, by a 3 s hold (it vibrates and blinks blue three times; red means the
+clear failed). The pendant asks for security as soon as a phone connects. The
+first boot of 3.0.25 clears any bond an earlier firmware left in NVS
+(`omibond/policy` records that this ran). With no bond the pendant advertises its
+identity address, so phones that knew it before bonding existed can reconnect
+and pair; once bonded it advertises a resolvable private address.
 
 ## Device telemetry (`19B10041`)
 
@@ -180,7 +210,8 @@ payload size. See [safe mode](safe-mode.md) for lifecycle, test plan and limits.
 ## Allocations and reserved claims
 
 Device name `14` uses feature bit 9; capture mute `15` uses bit 10; power control
-`16` uses bit 11. Device-name duplicates #14289, #23938 and #13704 must converge;
+`16` uses bit 11; bit 12 marks firmware that requires a bonded, encrypted link
+(the app bonds only when it is set). Device-name duplicates #14289, #23938 and #13704 must converge;
 #10604 cannot reuse these slots. #20483 contributes battery behavior, with no
 additional diagnostics characteristic.
 

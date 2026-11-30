@@ -539,6 +539,10 @@ class AppLocalizationsMk extends AppLocalizations {
       'Уредот е раскачен. Одите на Поставки > Bluetooth и заборавете го уредот за завршување раскачување.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi е спарен со друг телефон или овој телефон го изгубил спарувањето. За да го ресетирате, допрете двапати на копчето на Omi, па притиснете го и држете го 3 секунди додека Omi не вибрира и не трепне сино. Потоа заборавете го Omi во поставките за Bluetooth и поврзете се повторно.';
+
+  @override
   String get unpairDialogTitle => 'Раскачи уред';
 
   @override

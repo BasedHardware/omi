@@ -538,6 +538,10 @@ class AppLocalizationsMr extends AppLocalizations {
       'डिव्हाइस अनपेअर केला. अनपेअरिंग पूर्ण करण्यासाठी सेटिंग्ज > Bluetooth वर जा आणि डिव्हाइस विसरा.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Omi दुसऱ्या फोनशी पेअर केलेले आहे, किंवा या फोनचे पेअरिंग हरवले आहे. ते रीसेट करण्यासाठी, Omi च्या बटणावर दोनदा टॅप करा, नंतर Omi कंप पावून निळा लुकलुकेपर्यंत ते 3 सेकंद दाबून धरा. त्यानंतर ब्लूटूथ सेटिंग्जमध्ये Omi विसरा आणि पुन्हा कनेक्ट करा.';
+
+  @override
   String get unpairDialogTitle => 'डिव्हाइस अनपेअर करा';
 
   @override

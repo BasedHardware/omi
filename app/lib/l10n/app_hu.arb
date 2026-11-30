@@ -171,6 +171,7 @@
     "unpairAndForget": "Párosítás megszüntetése és elfelejtés",
     "deviceDisconnectedMessage": "Az Omi leválasztásra került 😔",
     "deviceUnpairedMessage": "Eszköz párosítása megszüntetve. Menjen a Beállítások > Bluetooth menüpontba, és felejtse el az eszközt a párosítás megszüntetésének befejezéséhez.",
+    "omiPairingResetMessage": "Az Omi egy másik telefonnal van párosítva, vagy ez a telefon elvesztette a párosítást. A visszaállításhoz koppintson kétszer az Omi gombjára, majd tartsa lenyomva 3 másodpercig, amíg az Omi rezeg és kéken villog. Ezután felejtse el az Omit a Bluetooth-beállításokban, és csatlakozzon újra.",
     "unpairDialogTitle": "Eszköz párosításának megszüntetése",
     "unpairDialogMessage": "Ez megszünteti az eszköz párosítását, így másik telefonhoz csatlakoztatható. Menned kell a Beállítások > Bluetooth menübe, és el kell felejtened az eszközt a folyamat befejezéséhez.",
     "deviceNotConnected": "Eszköz nincs csatlakoztatva",

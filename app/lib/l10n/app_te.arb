@@ -689,6 +689,7 @@
     "@deviceUnpairedMessage": {
         "description": "Message shown after device is unpaired"
     },
+    "omiPairingResetMessage": "Omi వేరే ఫోన్‌తో జత చేయబడింది, లేదా ఈ ఫోన్ తన జత చేయడాన్ని కోల్పోయింది. రీసెట్ చేయడానికి, Omi బటన్‌ను రెండుసార్లు నొక్కి, ఆపై Omi వైబ్రేట్ అయి నీలం రంగులో మెరిసే వరకు 3 సెకన్ల పాటు నొక్కి పట్టుకోండి. తర్వాత బ్లూటూత్ సెట్టింగ్‌లలో Omiని మరచిపోయి మళ్లీ కనెక్ట్ చేయండి.",
     "unpairDialogTitle": "డివైస్‌ను అన్‌పెయిర్ చేయండి",
     "@unpairDialogTitle": {
         "description": "Unpair dialog title"

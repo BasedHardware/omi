@@ -125,6 +125,26 @@ class BleBridge implements BleFlutterApi {
   void Function(List<String> peripheralUuids)? stateRestoredCallback;
   VoidCallback? pairingLostCallback;
 
+  /// Pendants whose firmware requires a bonded, encrypted link. A lost or
+  /// refused pairing on one of them is fixed by clearing the bond on the
+  /// pendant itself, not only in the phone's Bluetooth settings.
+  final Set<String> _bondedLinkPendants = {};
+  String? _lastPairingLostPeripheral;
+
+  void markBondedLinkPendant(String peripheralUuid) => _bondedLinkPendants.add(peripheralUuid.toUpperCase());
+
+  /// Whether the most recent pairing loss came from a pendant that needs the
+  /// on-device pairing reset.
+  bool get lastPairingLostNeedsPendantReset =>
+      _lastPairingLostPeripheral != null && _bondedLinkPendants.contains(_lastPairingLostPeripheral);
+
+  /// Same handling as a native `pairing_lost` disconnect, for a pairing that
+  /// Dart saw fail (Android reports a refused bond, not a disconnect reason).
+  void reportPairingLost(String peripheralUuid) {
+    _lastPairingLostPeripheral = peripheralUuid.toUpperCase();
+    pairingLostCallback?.call();
+  }
+
   final List<void Function(String fileName)> _batchRecordingFinalizedListeners = [];
 
   void addBatchRecordingFinalizedListener(void Function(String fileName) cb) =>
@@ -251,7 +271,10 @@ class BleBridge implements BleFlutterApi {
     // Disconnect notification must not wait for optional telemetry storage.
     if (!cccdRecovery) _invalidateIngress(key);
     _disconnectCallbacks[key]?.call(false, error);
-    if (error == 'pairing_lost') pairingLostCallback?.call();
+    if (error == 'pairing_lost') {
+      _lastPairingLostPeripheral = key;
+      pairingLostCallback?.call();
+    }
     try {
       // Without a binding, no native diagnostics channel exists. Fail here
       // synchronously so disconnect listeners keep their original ordering.

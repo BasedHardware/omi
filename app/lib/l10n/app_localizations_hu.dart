@@ -540,6 +540,10 @@ class AppLocalizationsHu extends AppLocalizations {
       'Eszköz párosítása megszüntetve. Menjen a Beállítások > Bluetooth menüpontba, és felejtse el az eszközt a párosítás megszüntetésének befejezéséhez.';
 
   @override
+  String get omiPairingResetMessage =>
+      'Az Omi egy másik telefonnal van párosítva, vagy ez a telefon elvesztette a párosítást. A visszaállításhoz koppintson kétszer az Omi gombjára, majd tartsa lenyomva 3 másodpercig, amíg az Omi rezeg és kéken villog. Ezután felejtse el az Omit a Bluetooth-beállításokban, és csatlakozzon újra.';
+
+  @override
   String get unpairDialogTitle => 'Eszköz párosításának megszüntetése';
 
   @override

@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:version/version.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/transports/native_ble_transport.dart';
@@ -382,9 +383,31 @@ class OmiDeviceConnection extends DeviceConnection {
   @override
   Future<void> connect({Function(String deviceId, DeviceConnectionState state)? onConnectionStateChanged}) async {
     await super.connect(onConnectionStateChanged: onConnectionStateChanged);
+    await _pairIfRequired();
     await retryRingCustodyProbe();
 
     await performSyncTime();
+  }
+
+  /// Firmware that advertises [OmiFeatures.encryptedLink] rejects audio,
+  /// storage, settings and controls until this phone has bonded, so pair
+  /// before touching them. Older firmware cannot keep a bond across a reboot
+  /// and is never asked to pair: a key it forgot would break the next
+  /// reconnect. iOS pairs on its own when a protected characteristic is first
+  /// touched; Android bonds here.
+  Future<void> _pairIfRequired() async {
+    final features = await getFeatures();
+    if ((features & OmiFeatures.encryptedLink) == 0) return;
+    final peripheralId = transport.deviceId;
+    BleBridge.instance.markBondedLinkPendant(peripheralId);
+    if (await transport.requestBond()) return;
+    // A link that dropped mid-pairing is an ordinary disconnect.
+    if (!await transport.isConnected()) throw DeviceConnectionException('Omi disconnected while pairing');
+    // The pendant keeps a single bond and refuses a second phone until its
+    // bond is cleared on the device; stop here instead of retrying.
+    Logger.debug('OmiDeviceConnection: pendant refused to pair with this phone');
+    BleBridge.instance.reportPairingLost(peripheralId);
+    throw DeviceConnectionException('Omi refused to pair with this phone');
   }
 
   Future<bool> performSyncTime() async {
