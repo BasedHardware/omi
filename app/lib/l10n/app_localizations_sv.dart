@@ -15955,8 +15955,8 @@ class AppLocalizationsSv extends AppLocalizations {
   String get cancelCheckMyOmi => 'Kolla min Omi';
 
   @override
-  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
+  String get onboardingLiveSpeechReason => 'Se dina ord i realtid medan du talar. Valfritt.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Having trouble? Skip for now';
+  String get deviceOnboardingTranscriptionSkipHint => 'Har du problem? Hoppa över för tillfället';
 }

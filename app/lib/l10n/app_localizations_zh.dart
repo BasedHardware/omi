@@ -15688,8 +15688,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get cancelCheckMyOmi => '检查我的 Omi';
 
   @override
-  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
+  String get onboardingLiveSpeechReason => '说话时实时查看您的文字。可选。';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Having trouble? Skip for now';
+  String get deviceOnboardingTranscriptionSkipHint => '遇到问题？暂时跳过';
 }

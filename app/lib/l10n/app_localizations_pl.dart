@@ -15993,8 +15993,8 @@ class AppLocalizationsPl extends AppLocalizations {
   String get cancelCheckMyOmi => 'Sprawdź moje Omi';
 
   @override
-  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
+  String get onboardingLiveSpeechReason => 'Zobacz swoje słowa na żywo podczas mówienia. Opcjonalne.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Having trouble? Skip for now';
+  String get deviceOnboardingTranscriptionSkipHint => 'Masz problem? Pomiń na razie';
 }

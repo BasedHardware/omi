@@ -16005,8 +16005,8 @@ class AppLocalizationsHu extends AppLocalizations {
   String get cancelCheckMyOmi => 'Omim ellenőrzése';
 
   @override
-  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
+  String get onboardingLiveSpeechReason => 'Lásd a szavaidat élőben, miközben beszélsz. Opcionális.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Having trouble? Skip for now';
+  String get deviceOnboardingTranscriptionSkipHint => 'Probléma van? Egyelőre hagyd ki';
 }

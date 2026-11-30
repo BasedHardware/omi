@@ -15949,8 +15949,8 @@ class AppLocalizationsVi extends AppLocalizations {
   String get cancelCheckMyOmi => 'Kiểm tra Omi của tôi';
 
   @override
-  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
+  String get onboardingLiveSpeechReason => 'Xem lời nói của bạn trực tiếp khi bạn nói. Không bắt buộc.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Having trouble? Skip for now';
+  String get deviceOnboardingTranscriptionSkipHint => 'Gặp vấn đề? Bỏ qua lúc này';
 }

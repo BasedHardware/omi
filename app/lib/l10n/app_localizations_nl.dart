@@ -15988,8 +15988,8 @@ class AppLocalizationsNl extends AppLocalizations {
   String get cancelCheckMyOmi => 'Mijn Omi controleren';
 
   @override
-  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
+  String get onboardingLiveSpeechReason => 'Zie je woorden live terwijl je spreekt. Optioneel.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Having trouble? Skip for now';
+  String get deviceOnboardingTranscriptionSkipHint => 'Lukt het niet? Voor nu overslaan';
 }

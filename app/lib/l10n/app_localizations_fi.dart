@@ -15952,8 +15952,8 @@ class AppLocalizationsFi extends AppLocalizations {
   String get cancelCheckMyOmi => 'Tarkista Omini';
 
   @override
-  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
+  String get onboardingLiveSpeechReason => 'Näe sanasi reaaliajassa puhuessa. Valinnainen.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Having trouble? Skip for now';
+  String get deviceOnboardingTranscriptionSkipHint => 'Onko ongelmia? Ohita toistaiseksi';
 }

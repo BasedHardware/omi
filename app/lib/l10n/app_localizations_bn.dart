@@ -15941,8 +15941,8 @@ class AppLocalizationsBn extends AppLocalizations {
   String get cancelCheckMyOmi => 'আমার Omi দেখুন';
 
   @override
-  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
+  String get onboardingLiveSpeechReason => 'কথা বলার সময় আপনার শব্দগুলো লাইভ দেখুন। ঐচ্ছিক।';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Having trouble? Skip for now';
+  String get deviceOnboardingTranscriptionSkipHint => 'সমস্যা হচ্ছে? আপাতত এড়িয়ে যান';
 }

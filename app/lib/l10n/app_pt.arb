@@ -4830,6 +4830,6 @@
     "onTheWayCheckingTitle": "Em verificação",
     "onTheWayCheckingFootnote": "Cópias de conversas que você já tem. Elas ficam neste telefone até o servidor confirmar que nada está faltando e, então, são limpas automaticamente.",
     "cancelCheckMyOmi": "Verificar meu Omi",
-    "onboardingLiveSpeechReason": "See your words live as you speak. Optional.",
-    "deviceOnboardingTranscriptionSkipHint": "Having trouble? Skip for now"
+    "onboardingLiveSpeechReason": "Veja suas palavras em tempo real enquanto fala. Opcional.",
+    "deviceOnboardingTranscriptionSkipHint": "Está com problemas? Pular por enquanto"
 }

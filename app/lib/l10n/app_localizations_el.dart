@@ -16053,8 +16053,8 @@ class AppLocalizationsEl extends AppLocalizations {
   String get cancelCheckMyOmi => 'Έλεγχος του Omi μου';
 
   @override
-  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
+  String get onboardingLiveSpeechReason => 'Δείτε τις λέξεις σας ζωντανά καθώς μιλάτε. Προαιρετικό.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Having trouble? Skip for now';
+  String get deviceOnboardingTranscriptionSkipHint => 'Αντιμετωπίζετε πρόβλημα; Παράλειψη προς το παρόν';
 }

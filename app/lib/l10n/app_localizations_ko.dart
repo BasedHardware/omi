@@ -15718,8 +15718,8 @@ class AppLocalizationsKo extends AppLocalizations {
   String get cancelCheckMyOmi => '내 Omi 확인';
 
   @override
-  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
+  String get onboardingLiveSpeechReason => '말하는 동안 내 말을 실시간으로 확인할 수 있습니다. 선택 사항입니다.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Having trouble? Skip for now';
+  String get deviceOnboardingTranscriptionSkipHint => '문제가 있나요? 지금은 건너뛰기';
 }

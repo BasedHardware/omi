@@ -4830,6 +4830,6 @@
     "onTheWayCheckingTitle": "На проверке",
     "onTheWayCheckingFootnote": "Копии разговоров, которые у вас уже есть. Они остаются на этом телефоне, пока сервер не подтвердит, что ничего не пропало, а затем удаляются сами.",
     "cancelCheckMyOmi": "Проверить мой Omi",
-    "onboardingLiveSpeechReason": "See your words live as you speak. Optional.",
-    "deviceOnboardingTranscriptionSkipHint": "Having trouble? Skip for now"
+    "onboardingLiveSpeechReason": "Ваши слова отображаются в реальном времени, пока вы говорите. Необязательно.",
+    "deviceOnboardingTranscriptionSkipHint": "Возникли проблемы? Пропустить пока"
 }

@@ -15942,8 +15942,8 @@ class AppLocalizationsSk extends AppLocalizations {
   String get cancelCheckMyOmi => 'Skontrolovať môj Omi';
 
   @override
-  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
+  String get onboardingLiveSpeechReason => 'Vaše slová sa zobrazujú v reálnom čase počas rozprávania. Voliteľné.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Having trouble? Skip for now';
+  String get deviceOnboardingTranscriptionSkipHint => 'Máte problém? Zatiaľ preskočiť';
 }

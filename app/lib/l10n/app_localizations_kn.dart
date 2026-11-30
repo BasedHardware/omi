@@ -15999,8 +15999,8 @@ class AppLocalizationsKn extends AppLocalizations {
   String get cancelCheckMyOmi => 'ನನ್ನ Omi ಪರಿಶೀಲಿಸಿ';
 
   @override
-  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
+  String get onboardingLiveSpeechReason => 'ಮಾತನಾಡುವಾಗ ನಿಮ್ಮ ಮಾತುಗಳನ್ನು ಲೈವ್ ಆಗಿ ನೋಡಿ. ಐಚ್ಛಿಕ.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Having trouble? Skip for now';
+  String get deviceOnboardingTranscriptionSkipHint => 'ತೊಂದರೆಯಾಗುತ್ತಿದೆಯೇ? ಈಗ ಸ್ಕಿಪ್ ಮಾಡಿ';
 }

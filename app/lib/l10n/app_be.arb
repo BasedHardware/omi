@@ -12316,6 +12316,6 @@
     "onTheWayCheckingTitle": "Правяраюцца",
     "onTheWayCheckingFootnote": "Копіі размоў, якія ў вас ужо ёсць. Яны застаюцца на гэтым тэлефоне, пакуль сервер не пацвердзіць, што нічога не страчана, а затым выдаляюцца самі.",
     "cancelCheckMyOmi": "Праверыць мой Omi",
-    "onboardingLiveSpeechReason": "See your words live as you speak. Optional.",
-    "deviceOnboardingTranscriptionSkipHint": "Having trouble? Skip for now"
+    "onboardingLiveSpeechReason": "Бачце свае словы ў рэальным часе падчас размовы. Неабавязкова.",
+    "deviceOnboardingTranscriptionSkipHint": "Узніклі праблемы? Прапусціць пакуль"
 }

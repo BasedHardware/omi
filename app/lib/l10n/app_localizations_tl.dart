@@ -16076,8 +16076,8 @@ class AppLocalizationsTl extends AppLocalizations {
   String get cancelCheckMyOmi => 'Tingnan ang Aking Omi';
 
   @override
-  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
+  String get onboardingLiveSpeechReason => 'Makita ang iyong mga salita nang live habang nagsasalita. Opsyonal.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Having trouble? Skip for now';
+  String get deviceOnboardingTranscriptionSkipHint => 'May problema? I-skip muna';
 }

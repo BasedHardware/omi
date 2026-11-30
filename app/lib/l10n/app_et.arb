@@ -4795,6 +4795,6 @@
     "onTheWayCheckingTitle": "Kontrollimisel",
     "onTheWayCheckingFootnote": "Koopiad vestlustest, mis teil juba on. Need jäävad sellesse telefoni, kuni server kinnitab, et midagi ei puudu, ja seejärel kaovad iseenesest.",
     "cancelCheckMyOmi": "Kontrolli minu Omit",
-    "onboardingLiveSpeechReason": "See your words live as you speak. Optional.",
-    "deviceOnboardingTranscriptionSkipHint": "Having trouble? Skip for now"
+    "onboardingLiveSpeechReason": "Vaata oma sõnu reaalajas, kui räägid. Valikuline.",
+    "deviceOnboardingTranscriptionSkipHint": "On raskusi? Jäta praegu vahele"
 }

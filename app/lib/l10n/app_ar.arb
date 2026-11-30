@@ -4795,6 +4795,6 @@
     "onTheWayCheckingTitle": "قيد التحقق",
     "onTheWayCheckingFootnote": "نسخ من محادثات لديك بالفعل. تبقى على هذا الهاتف حتى يؤكد الخادم أن لا شيء مفقود، ثم تُمسح تلقائيًا.",
     "cancelCheckMyOmi": "تحقّق من Omi",
-    "onboardingLiveSpeechReason": "See your words live as you speak. Optional.",
-    "deviceOnboardingTranscriptionSkipHint": "Having trouble? Skip for now"
+    "onboardingLiveSpeechReason": "شاهد كلماتك مباشرةً أثناء الكلام. اختياري.",
+    "deviceOnboardingTranscriptionSkipHint": "هل تواجه مشكلة؟ تخطَّ في الوقت الحالي"
 }

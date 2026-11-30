@@ -4891,6 +4891,6 @@
     "onTheWayCheckingTitle": "Ellenőrzés alatt",
     "onTheWayCheckingFootnote": "Olyan beszélgetések másolatai, amik már megvannak. Addig maradnak ezen a telefonon, amíg a szerver meg nem erősíti, hogy semmi nem hiányzik, aztán maguktól törlődnek.",
     "cancelCheckMyOmi": "Omim ellenőrzése",
-    "onboardingLiveSpeechReason": "See your words live as you speak. Optional.",
-    "deviceOnboardingTranscriptionSkipHint": "Having trouble? Skip for now"
+    "onboardingLiveSpeechReason": "Lásd a szavaidat élőben, miközben beszélsz. Opcionális.",
+    "deviceOnboardingTranscriptionSkipHint": "Probléma van? Egyelőre hagyd ki"
 }

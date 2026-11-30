@@ -15963,8 +15963,8 @@ class AppLocalizationsId extends AppLocalizations {
   String get cancelCheckMyOmi => 'Periksa Omi Saya';
 
   @override
-  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
+  String get onboardingLiveSpeechReason => 'Lihat kata-kata Anda secara langsung saat berbicara. Opsional.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Having trouble? Skip for now';
+  String get deviceOnboardingTranscriptionSkipHint => 'Mengalami masalah? Lewati dulu';
 }

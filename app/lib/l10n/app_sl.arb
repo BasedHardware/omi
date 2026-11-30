@@ -12316,6 +12316,6 @@
     "onTheWayCheckingTitle": "V preverjanju",
     "onTheWayCheckingFootnote": "Kopije pogovorov, ki jih že imate. Ostanejo na tem telefonu, dokler strežnik ne potrdi, da nič ne manjka, nato pa se same izbrišejo.",
     "cancelCheckMyOmi": "Preveri moj Omi",
-    "onboardingLiveSpeechReason": "See your words live as you speak. Optional.",
-    "deviceOnboardingTranscriptionSkipHint": "Having trouble? Skip for now"
+    "onboardingLiveSpeechReason": "Svoje besede si v realnem času oglejte med govorjenjem. Neobvezno.",
+    "deviceOnboardingTranscriptionSkipHint": "Imate težave? Za zdaj preskočite"
 }

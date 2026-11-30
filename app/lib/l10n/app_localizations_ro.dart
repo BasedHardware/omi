@@ -16013,8 +16013,8 @@ class AppLocalizationsRo extends AppLocalizations {
   String get cancelCheckMyOmi => 'Verifică Omi-ul meu';
 
   @override
-  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
+  String get onboardingLiveSpeechReason => 'Vezi-ți cuvintele în timp real pe măsură ce vorbești. Opțional.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Having trouble? Skip for now';
+  String get deviceOnboardingTranscriptionSkipHint => 'Ai probleme? Sari peste pentru moment';
 }

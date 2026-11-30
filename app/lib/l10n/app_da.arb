@@ -4837,6 +4837,6 @@
     "onTheWayCheckingTitle": "Tjekkes",
     "onTheWayCheckingFootnote": "Kopier af samtaler, du allerede har. De bliver på denne telefon, indtil serveren bekræfter, at intet mangler, og derefter ryddes de af sig selv.",
     "cancelCheckMyOmi": "Tjek min Omi",
-    "onboardingLiveSpeechReason": "See your words live as you speak. Optional.",
-    "deviceOnboardingTranscriptionSkipHint": "Having trouble? Skip for now"
+    "onboardingLiveSpeechReason": "Se dine ord live, mens du taler. Valgfrit.",
+    "deviceOnboardingTranscriptionSkipHint": "Har du problemer? Spring over for nu"
 }

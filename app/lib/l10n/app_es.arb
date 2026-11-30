@@ -4795,6 +4795,6 @@
     "onTheWayCheckingTitle": "En comprobación",
     "onTheWayCheckingFootnote": "Copias de conversaciones que ya tienes. Permanecen en este teléfono hasta que el servidor confirme que no falta nada, y luego se borran solas.",
     "cancelCheckMyOmi": "Revisar mi Omi",
-    "onboardingLiveSpeechReason": "See your words live as you speak. Optional.",
-    "deviceOnboardingTranscriptionSkipHint": "Having trouble? Skip for now"
+    "onboardingLiveSpeechReason": "Ve tus palabras en vivo mientras hablas. Opcional.",
+    "deviceOnboardingTranscriptionSkipHint": "¿Tienes problemas? Omitir por ahora"
 }

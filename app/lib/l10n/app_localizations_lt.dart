@@ -15972,8 +15972,8 @@ class AppLocalizationsLt extends AppLocalizations {
   String get cancelCheckMyOmi => 'Patikrinti mano Omi';
 
   @override
-  String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
+  String get onboardingLiveSpeechReason => 'Matykite savo žodžius realiuoju laiku kalbėdami. Neprivaloma.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Having trouble? Skip for now';
+  String get deviceOnboardingTranscriptionSkipHint => 'Kyla problemų? Kol kas praleiskite';
 }
