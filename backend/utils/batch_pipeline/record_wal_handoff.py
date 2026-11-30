@@ -5,7 +5,6 @@ import math
 from pathlib import Path
 
 import logging
-import time
 
 from config.batch_pipeline_record_wal_handoff import handoff_enabled
 from database import record_wal_handoff as receipts
