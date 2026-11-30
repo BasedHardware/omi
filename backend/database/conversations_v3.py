@@ -1063,8 +1063,8 @@ def _mark_successor_pending(coll, recordings, *, uid=None, firestore_client=None
     if latest.get('_v3_page_continues'):
         return
     now = datetime.now(timezone.utc)
-    cap = latest.get(policy.ROTATION_CAP_FIELD)
-    if type(cap) in (int, float) and 0 < cap <= 3600:
+    cap = _rotation_cap(latest)
+    if cap is not None:
         silence_gap = timedelta(seconds=boundary_seconds(cohesion=stretch_cohesion_enabled())[0])
         end = speech_end(latest)
         query = (
@@ -1151,18 +1151,26 @@ def _hold_on_first(source, docs, device, now, landed):
     return False
 
 
+def _rotation_cap(row):
+    """The cap of a recording listen rotation sealed (a valid ROTATION_CAP_FIELD); else None."""
+    cap = row.get(policy.ROTATION_CAP_FIELD)
+    return cap if type(cap) in (int, float) and 0 < cap <= 3600 else None
+
+
 def _live_cut(row, now):
     """Where the last line of a recording ends, when its server seal cut that speech live; else None.
 
     Listen seals for quiet no sooner than CONTINUE_GAP_SECONDS after the last speech, so a seal (the server close
     stamp, never finished_at: that is the last archived audio frame) within policy.LIVE_SEAL_GAP of the last
     line, either side within policy.CAPTURE_SKEW, came while the speech went on. An ended capture was meant to
-    end; a seal older than both waits can hold nothing any more.
+    end; a seal older than both waits can hold nothing any more. A rotation seal is never one: main's rotation
+    hold alone decides it.
     """
     closed = policy.capture_closed_at(row)
     device = row.get('client_device_id')
     if (
         closed is None
+        or _rotation_cap(row) is not None
         or row.get('status') == 'in_progress'
         or row.get('v3_manual_end')
         or row.get('v3_manual_end_requested')
