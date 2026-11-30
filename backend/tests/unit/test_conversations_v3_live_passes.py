@@ -2250,3 +2250,127 @@ async def test_a_large_stored_card_compares_equal_and_unchanged_rearms_write_not
     rows = derived(strict)
     changed = [row for row in rows if any(line['id'] == 's600' for line in decoded(row))]
     assert len(changed) == 1 and writes == [changed[0]['id']]  # it is written; the unchanged cards are not
+
+
+def degraded_sources(strict, sources, per_source, words, step, rng):
+    """Sources whose lines carry device-sync placements (scope ``sync:<id>``) that only per-segment sidecars keep, so
+    a row joining them loses that evidence to the codec's capacity. Returns the landing instant."""
+    vocab = ['example', 'planning', 'practical', 'result', 'meeting', 'learning', 'analysis', 'shipping']
+    landed = T0 + timedelta(seconds=len(sources) * per_source * step)
+    for index, rid in enumerate(sources):
+        segments = [
+            {
+                'id': f'{rid}-{i}',
+                'start': i * step,
+                'end': (i + 1) * step - 1,
+                'text': ' '.join(rng.choices(vocab, k=words)),
+                'speaker': 'SPEAKER_00',
+                'speaker_id': 0,
+                'is_user': True,
+                'person_id': 'synthetic-person',
+                'provider_speaker': {'provider': 'soniox', 'id': 0, 'scope': f'sync:{rid}-{i}', 'timing_store': 'sync'},
+            }
+            for i in range(per_source)
+        ]
+        put_source(
+            strict,
+            rid,
+            T0 + timedelta(seconds=index * per_source * step),
+            segments,
+            status='in_progress',
+            landed=landed,
+        )
+        strict.rows[path(rid)] = REAL_PREPARE(strict.rows[path(rid)], UID, 'standard', allow_offload=False)
+    return landed
+
+
+def count_derived_writes(monkeypatch):
+    writes = []
+    original = StrictFirestoreTransaction.set
+
+    def counted(tx, ref, row, **kwargs):
+        if row.get('v3_derived'):
+            writes.append(ref.id)
+        return original(tx, ref, row, **kwargs)
+
+    monkeypatch.setattr(StrictFirestoreTransaction, 'set', counted)
+    return writes
+
+
+def size_cap_env(monkeypatch):
+    from database import conversations
+
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
+    monkeypatch.setenv('CONVERSATIONS_V3_SKIP_UNCHANGED_WRITES', 'on')
+    monkeypatch.setenv('CONVERSATIONS_V3_LIVE_TITLE', 'off')
+    monkeypatch.setattr(conversations, '_prepare_conversation_for_write', REAL_PREPARE)
+
+
+@pytest.mark.asyncio
+async def test_a_degraded_row_keeps_its_revision_until_its_content_changes(strict, monkeypatch):
+    """#26786 round 1: one row joining 560 device-sync lines stores without their placements (main's writer bytes).
+    Re-arms with identical sources keep revision 1 and write nothing (the planner's comparison saw the dropped evidence
+    as a change: 1 -> 2 -> 3, one derived write each); a real change of one line still bumps it and writes."""
+    size_cap_env(monkeypatch)
+    loader = production_loader(strict, monkeypatch)
+    writes = count_derived_writes(monkeypatch)
+    sources = ('a', 'b', 'c', 'd')
+    landed = degraded_sources(strict, sources, 140, 67, 4, random.Random(26786))
+    assert await reconcile_at(strict, monkeypatch, landed + timedelta(seconds=20), loader=loader) == 'committed'
+    (card,) = derived(strict)
+    assert len(decoded(card)) == 560 and sum(placements_of([card])) == 0 and card['sync_content_revision'] == 1
+    for j in (1, 2):
+        writes.clear()
+        for rid in sources:
+            strict.rows[path(rid)]['v3_pending'] = True
+        assert (
+            await reconcile_at(strict, monkeypatch, landed + timedelta(seconds=20 + 20 * j), loader=loader)
+            == 'committed'
+        )
+        (card,) = derived(strict)
+        assert card['sync_content_revision'] == 1 and writes == []
+    source = strict.rows[path('d')]
+    lines = decoded(source)
+    lines[-1]['text'] = 'example result changed'
+    put_source(strict, 'd', source['started_at'], lines, status='in_progress', landed=landed)
+    writes.clear()
+    assert await reconcile_at(strict, monkeypatch, landed + timedelta(seconds=80), loader=loader) == 'committed'
+    (card,) = derived(strict)
+    assert card['sync_content_revision'] == 2 and writes == [card['id']]
+    assert decoded(card)[-1]['text'] == 'example result changed'
+
+
+@pytest.mark.asyncio
+async def test_a_degraded_row_past_the_bounded_read_limits_keeps_main_cuts(strict, monkeypatch):
+    """#26786 round 1: a 271-line row within the soft limits decoded to 541,205 B, past the bounded reader's 512 KiB:
+    shared chat rejected it and v3 write equality rewrote it on every unchanged re-arm. Such a row keeps main's cuts,
+    every card resolves through the bounded reader, and unchanged re-arms write nothing."""
+    from database import conversations
+    from database.conversations_v3_write_equality import same_conversation
+
+    size_cap_env(monkeypatch)
+    loader = production_loader(strict, monkeypatch)
+    writes = count_derived_writes(monkeypatch)
+    sources = ('a', 'b')
+    landed = degraded_sources(strict, sources, 150, 214, 26, random.Random(26786))
+    for j in range(3):
+        writes.clear()
+        if j:
+            for rid in sources:
+                strict.rows[path(rid)]['v3_pending'] = True
+        assert (
+            await reconcile_at(strict, monkeypatch, landed + timedelta(seconds=20 + 20 * j), loader=loader)
+            == 'committed'
+        )
+        cards = derived(strict)
+        assert len(cards) > 2 and sum(len(decoded(card)) for card in cards) == 300
+        for card in cards:
+            conversations._decode_public_transcript_segments_bounded(  # pyright: ignore[reportPrivateUsage]
+                UID,
+                card['transcript_segments'],
+                compressed=card.get('transcript_segments_compressed') is True,
+                retain_anchors=True,
+            )
+            assert same_conversation(UID, card, card)
+        if j:
+            assert writes == []
