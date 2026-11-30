@@ -9,6 +9,7 @@ import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
+import 'package:omi/env/env.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/transcription_pending_conversations.dart';
@@ -109,6 +110,84 @@ void main() {
         isA<ReprocessFailed>(),
       );
       expect(reprocessResultFromResponse(http.Response('', 500)), isA<ReprocessFailed>());
+    });
+
+    test('reprocess retry delay follows Retry-After and is bounded', () {
+      expect(
+        reprocessRetryDelay(http.Response('', 503, headers: {'retry-after': '30'}), DateTime.now),
+        const Duration(seconds: 10),
+      );
+      expect(
+        reprocessRetryDelay(http.Response('', 503), DateTime.now),
+        const Duration(seconds: 1),
+      );
+    });
+  });
+
+  group('reProcessConversationServer retry contract', () {
+    setUp(() => Env.overrideApiBaseUrl('https://api.test/'));
+    tearDown(Env.clearApiBaseUrlOverrideForTesting);
+
+    final retryable = _json(503, {
+      'detail': {'code': 'conversation_processing_retryable', 'message': 'The conversation was unchanged'},
+    }, headers: {
+      'retry-after': '3'
+    });
+
+    test('typed retryable 503 waits and retries once', () async {
+      var calls = 0;
+      final waits = <Duration>[];
+      final result = await reProcessConversationServer(
+        'conversation-id',
+        send: (_) async {
+          calls++;
+          return calls == 1 ? retryable : _json(200, summaryConversation(overview: 'Retried').toJson());
+        },
+        waitBeforeRetry: (delay) async => waits.add(delay),
+      );
+
+      expect(calls, 2);
+      expect(waits, [const Duration(seconds: 3)]);
+      expect(result, isA<ReprocessSuccess>());
+      expect(result.conversation!.structured.overview, 'Retried');
+    });
+
+    test('a generic 503 is not replayed', () async {
+      var calls = 0;
+      var waits = 0;
+      final result = await reProcessConversationServer(
+        'conversation-id',
+        send: (_) async {
+          calls++;
+          return _json(503, {
+            'detail': {'code': 'provider_unavailable'}
+          });
+        },
+        waitBeforeRetry: (_) async {
+          waits++;
+        },
+      );
+
+      expect(calls, 1);
+      expect(waits, 0);
+      expect(result, isA<ReprocessFailed>());
+      expect((result as ReprocessFailed).statusCode, 503);
+    });
+
+    test('a second typed 503 is returned without another retry', () async {
+      var calls = 0;
+      final result = await reProcessConversationServer(
+        'conversation-id',
+        send: (_) async {
+          calls++;
+          return retryable;
+        },
+        waitBeforeRetry: (_) async {},
+      );
+
+      expect(calls, 2);
+      expect(result, isA<ReprocessFailed>());
+      expect((result as ReprocessFailed).statusCode, 503);
     });
   });
 

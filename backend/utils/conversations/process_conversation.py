@@ -262,7 +262,11 @@ from utils.llm.external_integrations import get_message_structure
 from utils.llm.clients import generate_embedding
 from utils.notifications import send_notification
 from utils.other.from_segments_timing import mark_from_segments_persisted
-from utils.other.request_deadline import RequestDeadlineExceeded, require_request_budget
+from utils.other.request_deadline import (
+    RequestDeadlineExceeded,
+    future_result_within_request_deadline,
+    require_request_budget,
+)
 from utils.webhooks import conversation_created_webhook
 from utils.notifications import send_action_item_data_message, sync_action_item_reminder
 from utils.task_sync import auto_sync_action_items_batch
@@ -1096,10 +1100,17 @@ def trigger_conversation_apps(
     succeeded = True
     for future in futures:
         try:
-            future.result()
+            future_result_within_request_deadline(future)
+        except RequestDeadlineExceeded:
+            raise
         except Exception as e:
+            # The app provider uses the remaining request budget as its timeout.
+            # If that timeout was spent, preserve the retryable deadline all the
+            # way to run_external instead of turning it into an explicit-app 500.
+            require_request_budget()
             succeeded = False
             logger.error(f"Error executing app: {e}")
+        require_request_budget()
 
     if app_id:
         # Explicit selection is fail-closed: the client asked for THIS app's summary, so a
@@ -3318,6 +3329,10 @@ def _process_conversation_steps(
                 record_usage(uid, insights_gained=insights_gained)
 
             yield
+            # A request-scoped budget (from-segments, reprocess) must stop before the
+            # selected app's own call: starting it with a spent budget would answer a
+            # 502 app failure instead of the retryable budget answer.
+            require_request_budget()
             try:
                 trigger_conversation_apps(
                     uid,

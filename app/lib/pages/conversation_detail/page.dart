@@ -249,6 +249,10 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
   int _claimedSummaryOpen = 0;
   ServerConversation? _summaryOpenSnapshot;
   bool _liveEndRequested = false;
+
+  /// Reliability experiment fast_end_feedback: End was pressed here and the page stays as the ended
+  /// conversation's page.
+  bool get _endKeepsPage => _liveEndRequested && ReliabilityExperiments.enabled('fast_end_feedback');
   bool _resultViewedRecorded = false;
 
   /// When the summary of this conversation first showed; leaving after [ValueMomentPaywall.summaryDwell]
@@ -1909,11 +1913,11 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                 onTap: _closeSearchIfEmpty,
                 child: Builder(builder: (context) {
                   final scrolls = ExperimentalDesign.of(context);
-                  final summaryHidden = scrolls && _hidesSummaryTab(conversation);
+                  final summaryHidden = scrolls && !_endKeepsPage && _hidesSummaryTab(conversation);
                   _followSummaryTab(summaryHidden);
                   final header = <Widget>[
                     // Title and facts, shared by both tabs (#17297), then the tab row (v3).
-                    ConversationDetailHeader(onOpenRecordings: _openRecordings),
+                    ConversationDetailHeader(onOpenRecordings: _openRecordings, ended: _endKeepsPage),
                     if (conversation.processingDeferred)
                       const Padding(padding: EdgeInsets.all(OmiSpacing.xs), child: ProcessingDeferredMarker()),
                     // Only a page that replaced the Listening layout animates its tabs in; any
@@ -1950,6 +1954,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                               liveSummaryTick: _liveSummaryTick,
                               claimLiveSummaryOpen: _claimSummaryOpen,
                               isLiveSummaryVisible: _summaryTabIsVisible,
+                              liveSummaryEnding: _endKeepsPage,
                               liveSummaryInterval: _liveSummaryIntervalForDispatch,
                               onOpenSource: (id) {
                                 final segments = detailProvider.conversation.transcriptSegments;
@@ -2067,6 +2072,7 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                         _controller!.animateTo(index);
                       }
                     },
+                    liveEndKept: _endKeepsPage,
                     onLiveEndSuppressionChanged: (suppressed) {
                       if (!mounted) return;
                       _liveEndRequested = suppressed;
@@ -2077,7 +2083,16 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                         context
                             .read<ConversationsV3Provider?>()
                             ?.awaitSummaryAfterEnd(_detailProvider.conversationOrNull?.id);
+                        // fast_end_feedback: the page turns to Summary, where the title and the summary
+                        // land. A hidden tab row is revealed by the next build, and that reveal opens it.
+                        if (_endKeepsPage && _summaryTabHidden) {
+                          _summaryWasDefault = true;
+                          _hasExplicitTabSelection = false;
+                        } else if (_endKeepsPage) {
+                          _openSummaryTab();
+                        }
                       }
+                      setState(() {});
                     },
                     onStopPressed: () {
                       // Empty since we don't show the stop button in detail mode

@@ -10,6 +10,7 @@ test time: a newly discovered function has no entry until one is added here.
 from __future__ import annotations
 
 import importlib
+import os
 import unittest.mock
 from itertools import cycle
 
@@ -172,7 +173,7 @@ BODY_DIGEST = {
     'utils.support.retention._select_conversations': 'f36920350f4e3a557e0e474e8801ae414c21ce67203e0627f7a39ba820243d16',
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
-    'database.conversations_v3.commit_projection': 'f6f6c894b77c617cd877358fc70396033bde60277f1c47af8e2adaf22fe24ae9',
+    'database.conversations_v3.commit_projection': '9ae4803c418c72b7f295a8729b2ae77c41428ae4777976d680f3d980554bf56c',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
@@ -424,6 +425,18 @@ _add(
     )
 )
 _add(DriverEntry('database._client.get_users_uid'))
+_add(
+    DriverEntry(
+        'database.transcript_multipart.parts_for_removal',
+        base={
+            'transaction': ref_transaction(),
+            'conversations': ref_collection(f'users/{UID}/conversations'),
+            'rows': [('conv-1', {'transcript_parts_present': True})],
+        },
+        neutrals={'limit': _LIMIT},
+    )
+)
+
 # Conversation batch-purge reconciler: one single-field ``due_at`` range, oldest first, over the
 # purge obligations or the accepted-delete erasure obligations.
 _add(
@@ -1585,6 +1598,10 @@ _add(
                 importlib.import_module('database.home_visibility_index'),
                 '_cutoffs',
                 importlib.import_module('database.home_visibility_index')._Cutoffs(),
+            ),
+            # Before the writer fence cutoff() reads nothing; a fence long past lets it certify.
+            lambda client: unittest.mock.patch.dict(
+                os.environ, {'OMI_HOME_VISIBILITY_INDEX_WRITERS_SERVING_AT': '2020-01-01T00:00:00+00:00'}
             ),
         ),
     )
@@ -3724,8 +3741,13 @@ for entry in (
     ),
     CoveredByEntry(
         'database.conversations_v3.commit_projection',
-        covered_by=('database.conversations_v3.merge_donors_have_tasks', 'database.memories.linked_conversation_ids'),
-        reason='Refinement and live repair use the same bounded donor-task query and write point markers with donor redirects. '
+        covered_by=(
+            'database.conversations_v3.merge_donors_have_tasks',
+            'database.memories.linked_conversation_ids',
+            'database.transcript_multipart.parts_for_removal',
+        ),
+        reason='Multipart removals enumerate bounded child IDs in the parent transaction. '
+        'Refinement and live repair use the same bounded donor-task query and write point markers with donor redirects. '
         'Backfill uses that task query and scans projected memory links before writing a removal marker and deleting. '
         'The WAL custody guard uses the existing observation rows before donor-task queries or projection writes. '
         'The Home index bit is derived from the flags already present in those writes. '
@@ -3744,7 +3766,10 @@ for entry in (
         'batch cap is decided before any lake upload (no Firestore read); no new query. Re-reviewed 2026-11-27 (Codex r4715443730): a locked-closure batch preloads its transcript '
         'pointers from the lake before its transaction and runs its body at most three times; no new Firestore query. '
         'The locked-closure cap is now decided on one preparation pass with uploads deferred '
-        '(transcript_pointer.deferred_offloads); no new Firestore query.',
+        '(transcript_pointer.deferred_offloads); no new Firestore query. Re-reviewed 2026-11-29 (#26705): the row '
+        'codec moved to encode_row, unchanged and shared with the v3 size check; a checked row commits its checked '
+        'encoding, every staged row and source claim update is size-guarded before it is sent, and a checked row\'s '
+        'speaker-storage telemetry is reported after its write. No new Firestore query.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
     ),

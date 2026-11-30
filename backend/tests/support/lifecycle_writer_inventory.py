@@ -129,7 +129,26 @@ FIELD_SITES = {
         ),
     ],
     # Client polling adapter only; never writes conversation lifecycle status.
+    # 'completed' answers a settled handoff (SCA-5807 phase 2); 'processing' a held one.
     'database/record_wal_handoff.py': [
+        (
+            'status',
+            'status',
+            "'completed'",
+            (
+                'failed_segments',
+                'job_id',
+                'lane',
+                'poll_after_ms',
+                'processed_segments',
+                'reason_code',
+                'result',
+                'status',
+                'successful_segments',
+                'total_files',
+                'total_segments',
+            ),
+        ),
         (
             'status',
             'status',
@@ -321,8 +340,8 @@ FIELD_SITES = {
         ),
     ],
     'utils/conversations/v3/service.py': [
-        ('_plan_projection', 'status', "'in_progress'", ('status',)),
-        ('_plan_projection', 'status', "prior['status']", ('status',)),
+        ('_plan_projection.build', 'status', "'in_progress'", ('status',)),
+        ('_plan_projection.build', 'status', "prior['status']", ('status',)),
         # Unmatched native Finish tiles stay addressable with their stale work settled.
         (
             'reconcile',
@@ -3237,6 +3256,8 @@ FIELD_SITES = {
                 'policy',
                 'policy_source',
                 'protocol_version',
+                'provider_eligibility_source',
+                'provider_eligible_at',
                 'state',
                 'stt_route',
                 'token',

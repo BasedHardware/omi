@@ -283,6 +283,42 @@ def _drain_erasures(monkeypatch, route, passes=30):
     return outcomes
 
 
+def test_lost_response_worker_leaves_audio_owed_until_the_runner_erases_it(monkeypatch, plane, route, tmp_path):
+    from database import conversation_batch_purge_jobs as purge_jobs
+    from utils.other import storage
+
+    cid = 'lost-worker'
+    _conversation(plane, cid)
+    local_storage = LocalStorageClient(tmp_path / 'purge-audio')
+    bucket = local_storage.bucket('qa-conversation-audio')
+    audio = bucket.blob(f'audio/{plane.uid}/{cid}/recording.wav')
+    unrelated = bucket.blob(f'audio/{plane.uid}/different-recording/recording.wav')
+    for blob in (audio, unrelated):
+        blob.upload_from_string(b'synthetic audio')
+    monkeypatch.delenv('BUCKET_CANONICAL_AUDIO', raising=False)
+    monkeypatch.delenv('BUCKET_AUDIO_DERIVED', raising=False)
+    monkeypatch.setattr(storage, 'private_cloud_sync_bucket', bucket.name)
+    monkeypatch.setattr(storage, '_get_storage_client', lambda: local_storage)
+    monkeypatch.setattr(route.routes, 'delete_privacy_conversation_audio', storage.delete_privacy_conversation_audio)
+    # Discard the response callback to model a process exit after sending the 204.
+    monkeypatch.setattr(route.routes, '_delete_privacy_audio_after_response', lambda *args, **kwargs: None)
+
+    with TestClient(route.app) as client:
+        response = client.delete(f'/v1/conversations/{cid}?cascade=true')
+        assert response.status_code == 204 and response.headers['X-Omi-Delete-Outcome'] == 'tombstoned'
+        job = purge_jobs.erasure_job_ref(plane.client, plane.uid, cid)
+        owed = job.get().to_dict()
+        assert owed is not None and owed['due_at'] > purge_jobs._now()
+        retry = client.delete(f'/v1/conversations/{cid}?cascade=true')
+        assert retry.status_code == 204 and retry.headers['X-Omi-Delete-Outcome'] == 'already_deleted'
+        assert job.get().to_dict() == owed
+
+    assert audio.exists()
+    assert _drain_erasures(monkeypatch, route) == ['erased']
+    assert not audio.exists() and unrelated.exists()
+    assert not job.get().exists
+
+
 def test_53_same_second_deletes_are_accepted_and_erased_in_order_on_real_transactions(monkeypatch, plane, route):
     """Prod 2026-11-12 shape: one phone sent 53 cascade deletes in the same second."""
     from database import conversation_batch_purge_jobs as purge_jobs
@@ -2105,7 +2141,7 @@ def test_tokenless_write_cache_is_limited_to_existing_compute_admitted_leases(pl
     monkeypatch.setattr(cache, '_redis', lambda: redis)
     monkeypatch.setattr(cache, 'available', lambda client: True)
     monkeypatch.setattr(authority, 'ttl_disabled', lambda: False)
-    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_tokenless_write_cache":100,"bpp_tokenless_write_audit":100}')
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_tokenless_write_cache":100}')
     store = FirestoreStore('batch_pipeline_dev', firestore_client=plane.client)
     assert store.run(lambda tx: tx._probe_write_privacy(plane.uid, ('source',), 0)) == 0
 
@@ -2142,6 +2178,8 @@ def test_tokenless_write_cache_is_limited_to_existing_compute_admitted_leases(pl
         'submit',
         lambda run, *args: pending_audits.append((run, args)) or MagicMock(),
     )
+    # Install the controlled executor before enabling any audit reads.
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_tokenless_write_cache":100,"bpp_tokenless_write_audit":100}')
     monkeypatch.setattr(audit, '_ROLE', 'integration')
     agree_by_role = audit.AUDIT_BY_ROLE.labels('integration', 'agree')._value
     before_role = agree_by_role.get()

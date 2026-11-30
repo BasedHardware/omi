@@ -31,6 +31,8 @@ import 'dart:convert';
 import 'package:uuid/uuid.dart';
 import 'package:crypto/crypto.dart';
 import 'dart:math';
+import 'package:omi/services/experiments/wal_source_positions.dart';
+import 'package:omi/services/wals/wal_ring_position.dart';
 import 'wal_index_inventory.dart';
 import 'package:omi/utils/wal_index_worker.dart';
 
@@ -1239,12 +1241,22 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       if (!shouldStored) continue;
       final syncedOffset = syncedPrefixCount(runSynced);
       final frameCount = run.end - run.start;
-      final holdTransportTail = _holdNewTransportTail(retainUnconfirmed, syncedOffset, frameCount);
       final timerStart = run.claimable
           ? (selectionStartSeconds + run.start / _framesPerSecond).floor()
           : legacySelectionTimerStart + run.start ~/ _framesPerSecond;
       final first = runFrames.first;
+      final phoneOnly = onDeviceOnly ?? _pendingPhoneOnly;
+      final tail = _newTailDisposition(first, retainUnconfirmed, syncedOffset == frameCount, phoneOnly);
       final live = _liveEvidenceFor(runFrames);
+      final micStart = first.micSampleStart;
+      final micSamples = run.claimable &&
+              micStart != null &&
+              runFrames.indexed.every((item) =>
+                  item.$2.micEpoch == first.micEpoch &&
+                  item.$2.payload.length == 320 &&
+                  item.$2.micSampleStart == micStart + 160 * item.$1)
+          ? micStart
+          : null;
       Wal wal;
       var walIdx = -1;
       if (extendMemWal) {
@@ -1264,10 +1276,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           timerStart: timerStart,
           data: runFrames.map((f) => f.payload).toList(),
           storage: WalStorage.mem,
-          onDeviceOnly: onDeviceOnly ?? _pendingPhoneOnly,
-          capturedOnDeviceOnly: onDeviceOnly ?? _pendingPhoneOnly,
-          holdForUser: holdTransportTail,
-          status: !holdTransportTail && syncedOffset == frameCount ? WalStatus.synced : WalStatus.miss,
+          onDeviceOnly: phoneOnly,
+          capturedOnDeviceOnly: phoneOnly,
+          holdForUser: tail.held,
+          status: tail.status,
           device: _deviceId ?? "omi",
           deviceModel: _deviceModel ?? "Omi",
           deviceType: _bufferDeviceType,
@@ -1277,6 +1289,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           ownerUid: _currentWalOwnerUid(),
           captureRoot: run.claimable ? first.captureRoot : null,
           sourceFrameStart: run.claimable ? first.sourceFramePosition : null,
+          micSampleStart: micSamples,
+          micEpoch: micSamples == null ? null : first.micEpoch,
           sourceClockEpoch: run.claimable ? first.sourceClockEpoch : null,
           geolocation: _copyGeolocation(_sessionGeolocation),
           recordingSessionId: _activeRecordingSessionId,
@@ -1293,6 +1307,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         wal = _wals[walIdx];
         final priorTotal = wal.totalFrames;
         final priorPrefix = wal.syncedFrameOffset;
+        if (wal.micEpoch != first.micEpoch ||
+            wal.micSampleStart == null ||
+            micSamples != wal.micSampleStart! + priorTotal * 160) {
+          wal.micSampleStart = null;
+        }
         wal.data.addAll(runFrames.map((f) => f.payload).toList());
         wal.storage = WalStorage.mem;
         wal.totalFrames = priorTotal + frameCount;
@@ -1323,14 +1342,22 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     if (notifyListeners) _notifyUpdated(generation);
   }
 
-  // A transport-only tail that the normal policy would have dropped remains
-  // available for manual recovery. The shutdown path does not add permission
-  // to automatically upload a copy that the server may already hold.
-  bool _holdNewTransportTail(bool retainUnconfirmed, int syncedOffset, int count) =>
-      retainUnconfirmed &&
-      syncedOffset == count &&
-      !_keepsLiveSafetyCopy &&
-      !SharedPreferencesUtil().unlimitedLocalStorageEnabled;
+  ({WalStatus status, bool held}) _newTailDisposition(
+    WalFrame first,
+    bool retainUnconfirmed,
+    bool fullySent,
+    bool phoneOnly,
+  ) {
+    if (!fullySent) return (status: WalStatus.miss, held: false);
+    final preferences = SharedPreferencesUtil();
+    if (!retainUnconfirmed || _keepsLiveSafetyCopy || preferences.unlimitedLocalStorageEnabled) {
+      return (status: WalStatus.synced, held: false);
+    }
+    // A socket send does not confirm custody. For ordinary pendant capture,
+    // use the existing pending queue and let a server receipt settle the copy.
+    final automatic = _isPendantFrame(first) && !phoneOnly;
+    return (status: WalStatus.miss, held: !automatic);
+  }
 
   ({int? start, int? end, int? ringId, int? epoch}) _liveEvidenceFor(List<WalFrame> frames) =>
       stableLiveWalEvidence(frames, _deviceId, _custody);
@@ -1393,7 +1420,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         retainUnconfirmed: retainUnconfirmed,
       );
     } else {
-      final holdTransportTail = _holdNewTransportTail(retainUnconfirmed, syncedOffset, frameCount);
+      final tail = _newTailDisposition(frames.first, retainUnconfirmed, syncedOffset == frameCount, _pendingPhoneOnly);
       final wal = Wal(
         codec: _codec,
         timerStart: timerStart,
@@ -1401,8 +1428,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         storage: WalStorage.mem,
         onDeviceOnly: _pendingPhoneOnly,
         capturedOnDeviceOnly: _pendingPhoneOnly,
-        holdForUser: holdTransportTail,
-        status: !holdTransportTail && syncedOffset == frameCount ? WalStatus.synced : WalStatus.miss,
+        holdForUser: tail.held,
+        status: tail.status,
         device: _deviceId ?? "omi",
         deviceModel: _deviceModel ?? "Omi",
         deviceType: _bufferDeviceType,
@@ -1459,6 +1486,20 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       final wal = wals[i];
 
       if (wal.storage == WalStorage.mem) {
+        if (wal.status == WalStatus.miss &&
+            !wal.holdForUser &&
+            !wal.onDeviceOnly &&
+            wal.totalFrames > 0 &&
+            wal.syncedFrameOffset == wal.totalFrames) {
+          // Ordinary live tails use the same raw consent checks as recovered
+          // audio. Malformed settings must not turn into automatic permission.
+          try {
+            wal.holdForUser = _cloudUploadNeedsHold(await SharedPreferences.getInstance());
+          } catch (_) {
+            wal.holdForUser = true;
+          }
+          if (!_isCurrent(generation)) return;
+        }
         // A policy edge may share a partially filled chunk with previously sent
         // frames. Conservatively retain the whole chunk; never upload its local tail.
         // Custody was latched when these frames were captured.
@@ -1488,6 +1529,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         final file = File(filePath);
         if (writeId != null) _liveWalWrites.add(fileName);
         try {
+          if (WalSourcePositions.enabled && wal.liveRingId != null) {
+            wal.ringPosition = _custody
+                .sourceMarks(wal.device, wal.liveConnectionEpoch, wal.liveRingId)
+                ?.forWal(wal.captureRoot, wal.sourceClockEpoch, wal.sourceFrameStart, wal.totalFrames, wal.liveRingId!);
+          }
           String? digest;
           if (writeId != null) {
             // Exclusive creation keeps a failed receipt from falling through
@@ -1502,7 +1548,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
             }
           }
           await file.writeAsBytes(data, flush: true);
-          wal.fileSha256 = digest ?? (wal.liveRingId == null ? null : sha256.convert(data).toString());
+          wal.fileSha256 =
+              digest ?? (wal.liveRingId == null && wal.micSampleStart == null ? null : sha256.convert(data).toString());
           wal.liveFileWriteId = digest == null ? null : writeId;
           if (wal.liveRingId != null) wal.liveDeviceId = wal.device;
           wal.filePath = fileName;
@@ -1564,6 +1611,13 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         if (!_liveProofPendingWalIds.contains(_durableKey(wal))) continue;
         await _reportDurableLiveWal(wal, generation);
         _liveProofPendingWalIds.remove(_durableKey(wal));
+      }
+      if (_isCurrent(generation)) {
+        if (durableWals.any((wal) => wal.holdForUser)) heldRevision.value++;
+        if (durableWals.any(
+            (wal) => wal.totalFrames > 0 && wal.syncedFrameOffset == wal.totalFrames && isAutoUploadEligible(wal))) {
+          unawaited(RecordingTransferCoordinator.instance.wake(WakeTrigger.liveTailDurable));
+        }
       }
     }
   }
@@ -2174,7 +2228,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         );
       } else {
         final syncedOffset = syncedPrefixCount(frameSynced);
-        final holdTransportTail = _holdNewTransportTail(retainUnconfirmed, syncedOffset, chunkFrameCount);
+        final tail =
+            _newTailDisposition(evidenceFrames.first, retainUnconfirmed, syncedOffset == chunkFrameCount, phoneOnly);
 
         // Use a distinct timerStart so we don't collide with WALs from _chunk().
         // This is the tail buffer that _chunk() left behind.
@@ -2185,8 +2240,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           storage: WalStorage.mem,
           onDeviceOnly: phoneOnly,
           capturedOnDeviceOnly: phoneOnly,
-          holdForUser: holdTransportTail,
-          status: !holdTransportTail && syncedOffset == chunkFrameCount ? WalStatus.synced : WalStatus.miss,
+          holdForUser: tail.held,
+          status: tail.status,
           device: _deviceId ?? "omi",
           deviceModel: _deviceModel ?? "Omi",
           deviceType: _bufferDeviceType,
@@ -2532,11 +2587,20 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         }
       }
     }
+    final ordinal = captureRoot == null ? null : _nextSourceFramePosition++;
+    final mark = WalSourcePositions.enabled && liveOrdinal != null && captureRoot != null
+        ? _custody.sourceMarks(_deviceId!, liveEpoch, liveRingId)?.frame(
+            _deviceId!, liveRingId!, liveOrdinal, captureRoot, _sourceClockEpoch, ordinal!, frame.payload.length,
+            recordingSession: _activeRecordingSessionId, owner: _currentWalOwnerUid())
+        : null;
     final positioned = WalFrame(
       payload: frame.payload,
       syncKey: frame.syncKey,
       captureRoot: captureRoot,
-      sourceFramePosition: captureRoot == null ? null : _nextSourceFramePosition++,
+      sourceFramePosition: ordinal,
+      ringMark: mark,
+      micSampleStart: frame.micSampleStart,
+      micEpoch: frame.micEpoch,
       sourceClockEpoch: captureRoot == null ? null : _sourceClockEpoch,
       connectionEpoch: liveEpoch,
       livePacketCounter: liveOrdinal != null ? _packetCounterOf(frame) : null,
@@ -2895,14 +2959,26 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         clockRecoveryAttempted = walCaptureTimeClass(batchWals.first, batchNowSeconds) == WalCaptureTimeClass.unknown;
         final oldest = batchWals.reduce((a, b) => a.timerStart <= b.timerStart ? a : b);
         final mobileBatch = isMobileStandardBatchWal(oldest);
+        final holdState = mobileBatch ? holdLabel?.call(oldest) ?? 'none' : null;
+        final journalRecovery = mobileBatch ? _journalRecoveryForUpload(batchWals) : null;
+        // Use the same original for the seal clock and state. Legacy or
+        // mixed files cannot qualify the upload for a latency comparison.
+        final pairedSeal = mobileBatch &&
+            journalRecovery != WalJournalRecovery.mixed &&
+            batchWals.every((wal) =>
+                isMobileStandardBatchWal(wal) &&
+                (wal.sealedAtMs ?? 0) > 0 &&
+                (holdLabel?.call(wal) ?? 'none') == holdState &&
+                wal.recoveredMobileBatchHold == oldest.recoveredMobileBatchHold);
         UploadTrace.instance.prepare(
           firstFilePath: files.first.path,
           oldestId: oldest.id,
           sealedAtSeconds: oldest.timerStart + oldest.seconds,
-          holdState: mobileBatch ? holdLabel?.call(oldest) ?? 'none' : null,
+          holdState: holdState,
           holdSealedAtMs: MobileBatchUploadHold.oldestSealedAtMs(batchWals),
+          sealedAtMs: pairedSeal ? oldest.sealedAtMs : null,
           recovered: oldest.recoveredMobileBatchHold,
-          journalRecovery: mobileBatch ? _journalRecoveryForUpload(batchWals) : null,
+          journalRecovery: journalRecovery,
         );
         final result = await _uploadGate.upload(
           files,
@@ -3054,6 +3130,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           'filesInBatch': files.length,
           'statusCode': e.statusCode,
           'terminal': definitive,
+          // Server-supplied tokens only; an absent reasonCode marks a platform 5xx.
+          if (e.reasonCode != null) 'reasonCode': e.reasonCode,
+          if (e.retryAfterSeconds != null) 'retryAfterSeconds': e.retryAfterSeconds,
+          if (e.recordingWaitSeconds != null) 'recordingWaitSeconds': e.recordingWaitSeconds,
         });
         if (e.statusCode >= 500 && !scopedWait && (e.retryAfterSeconds ?? 0) <= 0) {
           // Unscoped 5xx (e.g. platform shedding under load): the server gave
@@ -3246,6 +3326,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
             ? mobileBatchUploadHold?.label(walToSync) ?? MobileBatchUploadHold.indexedLabel(walToSync)
             : null,
         holdSealedAtMs: walToSync.mobileBatchHold?.sealedAtMs,
+        sealedAtMs: mobileBatch ? walToSync.sealedAtMs : null,
         recovered: walToSync.recoveredMobileBatchHold,
         journalRecovery: mobileBatch ? _journalRecoveryForUpload([walToSync]) : null,
       );

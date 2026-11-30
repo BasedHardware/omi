@@ -125,6 +125,72 @@ def _decode_comparable_transcript(uid: str, value: bytes | str) -> list:
     )
 
 
+# A stored card past public chat's inline bound (#26705 keeps cards to ~600 KB decoded) is compared as streams of its
+# decompressed bytes in fixed chunks, never materialized. Supported: fields the writer stores (its own field sizing,
+# HARD_FIELD_LIMIT) with no grouping sidecar (sidecar ciphertext differs per encode and needs serving validation)
+# and at most this much decoded; anything else writes, as before.
+_STREAM_CHUNK = 64 * 1024
+_STREAM_MAX_DECODED_BYTES = 32 * 1024 * 1024
+_SIDECAR_KEY = json.dumps(SPEAKER_GROUPING).encode()
+
+
+def _stored_transcript_bytes(uid: str, value: bytes | str) -> bytes:
+    from database.conversations_v3_row_codec import HARD_FIELD_LIMIT
+    from utils.firestore_document_size import estimate_firestore_value_bytes
+
+    if estimate_firestore_value_bytes(value) > HARD_FIELD_LIMIT:
+        raise ValueError('past the writer field limit')
+    return bytes.fromhex(_plaintext(uid, value)) if isinstance(value, str) else bytes(value)
+
+
+def _decompressed_chunks(compressed: bytes, sizes: list):
+    decompressor, data, total = zlib.decompressobj(), compressed, 0
+    while data:
+        chunk = decompressor.decompress(data, _STREAM_CHUNK)
+        data = decompressor.unconsumed_tail
+        total += len(chunk)
+        if total > _STREAM_MAX_DECODED_BYTES:
+            raise ValueError('past the streaming decode ceiling')
+        if chunk:
+            yield chunk
+    if not decompressor.eof or decompressor.unused_data:
+        raise ValueError('truncated transcript')
+    sizes.append((len(compressed), total))
+
+
+def _same_large_transcript(uid: str, left: bytes | str, right: bytes | str) -> bool:
+    """Byte-equal decompressed transcripts with no grouping sidecar, compared in bounded scratch space. Only for a
+    transcript main's inline decode refuses for its size: one it refuses for its shape writes, as on main."""
+    sizes: list = []
+    streams = [_decompressed_chunks(_stored_transcript_bytes(uid, value), sizes) for value in (left, right)]
+    pending, tails, ended = [b'', b''], [b'', b''], [False, False]
+    keep = len(_SIDECAR_KEY) - 1
+    while True:
+        for side in (0, 1):
+            if not ended[side] and len(pending[side]) < _STREAM_CHUNK:
+                chunk = next(streams[side], None)
+                if chunk is None:
+                    ended[side] = True
+                    continue
+                window = tails[side] + chunk
+                if _SIDECAR_KEY in window:
+                    raise ValueError('grouping sidecar')
+                tails[side] = window[-keep:]
+                pending[side] += chunk
+        size = min(len(pending[0]), len(pending[1]))
+        if pending[0][:size] != pending[1][:size]:
+            return False
+        pending = [pending[0][size:], pending[1][size:]]
+        if all(ended) and pending == [b'', b'']:
+            stored_limit = conversations._PUBLIC_TRANSCRIPT_MAX_STORED_BYTES  # pyright: ignore[reportPrivateUsage]
+            decoded_limit = conversations._PUBLIC_TRANSCRIPT_MAX_DECODED_BYTES  # pyright: ignore[reportPrivateUsage]
+            if not any(stored > stored_limit or decoded > decoded_limit for stored, decoded in sizes):
+                raise ValueError('refused for its shape, not its size')
+            return True
+        if any(ended[side] and not pending[side] and pending[1 - side] for side in (0, 1)):
+            return False  # one transcript is longer
+
+
 def _same_transcript(uid: str, left: Any, right: Any) -> bool:
     # Preserve pointer identity without resolving it or opening another read.
     if isinstance(left, dict) or isinstance(right, dict):
@@ -134,6 +200,10 @@ def _same_transcript(uid: str, left: Any, right: Any) -> bool:
     try:
         return same_value(_decode_comparable_transcript(uid, left), _decode_comparable_transcript(uid, right))
     except (ValueError, TypeError, OverflowError, AttributeError, RecursionError, zlib.error):
+        pass
+    try:
+        return _same_large_transcript(uid, left, right)
+    except (ValueError, TypeError, zlib.error):
         return _write_on_uncertainty()
 
 

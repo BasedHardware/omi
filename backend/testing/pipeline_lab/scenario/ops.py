@@ -29,7 +29,8 @@ Stand-ins (each is listed in the README's gap table with its follow-up):
   the lines are the scenario's speech, or for an ``audio_file`` recording the cassette words the batch lane
   turned into segments (``scenario/audio.py``);
 - ``STAND_IN_PROJECTION``: the canonical batch transcript lands through the live transcript writer and then
-  stamps ``record_projection_revision``; the projection transaction (replace_record, its own manual-end
+  stamps ``record_projection_revision`` and, as the sibling completion does, the seal whose units all landed
+  (``capture_end.UNITS_LANDED_FIELD``); the projection transaction (replace_record, its own manual-end
   promotion ``_v3_finish_update``, receipts) is not run;
 - ``STAND_IN_SYNC``: a device-sync fragment is written as a completed recording with its transcript and woken
   as the projection would; ``/v2/sync-local-files`` intake and its batch job are not run.
@@ -99,7 +100,10 @@ class LabBatchStore:
 
 
 def segment_dicts(rec: Recording, origin: float) -> list[dict[str, Any]]:
-    """The recording's scripted lines as stored segments, seconds from ``origin`` (scenario seconds)."""
+    """The recording's scripted lines as stored segments, seconds from ``origin`` (scenario seconds).
+
+    A device-sync fragment's lines carry a ``sync:`` speaker scope, as the sync pipeline stamps every segment
+    it writes (``utils/sync/pipeline.py``: ``sync:<file timestamp>`` or ``sync:<segment id>``)."""
     from models.transcript_segment import TranscriptSegment
 
     out = []
@@ -116,6 +120,7 @@ def segment_dicts(rec: Recording, origin: float) -> list[dict[str, Any]]:
             is_user=line.is_user,
             start=round(line.start - origin, 3),
             end=round(line.end - origin, 3),
+            speaker_id_scope=f'sync:{rec.doc_id}' if rec.lane == 'sync' else None,
         )
         out.append(segment.model_dump())
     return out
@@ -403,6 +408,7 @@ class ScenarioOps(ProductV3Ops):
 
     async def _on_transcript(self, uid: str, rec: Recording) -> dict[str, Any]:
         from database import conversations as conversations_db
+        from utils.sync import capture_end
 
         self._stand_in(STAND_IN_PROJECTION, rec)
         segments = segment_dicts(rec, rec.audio[0])
@@ -413,8 +419,11 @@ class ScenarioOps(ProductV3Ops):
             segments,
             finished_at=self.scenario.at(rec.audio[1]),
         )
+        # One event lands the whole recording: the sibling completion's proof names the seal it covered.
+        landed = {capture_end.UNITS_LANDED_FIELD: self.scenario.at(rec.sealed_at or rec.audio[1]).timestamp()}
         await asyncio.to_thread(
-            self._ref(uid, rec).update, {'record_projection_revision': PROJECTION_REVISION, 'has_content': True}
+            self._ref(uid, rec).update,
+            {'record_projection_revision': PROJECTION_REVISION, 'has_content': True, **landed},
         )
         await asyncio.to_thread(self._wake, uid, rec)
         return {'outcome': 'landed' if wrote is not False else 'refused', 'words': rec.words(), **self._stt(rec)}
@@ -465,8 +474,9 @@ class ScenarioOps(ProductV3Ops):
         for row in derived:
             if str(row.get('id') or '')[:8] in self.seeded:
                 continue
-            words = sum(text_word_count(str(s.get('text') or '')) for s in row.get('transcript_segments') or [])
-            summary = conversation_row(row, self.scenario.label_of, words)
+            segments = [s for s in row.get('transcript_segments') or [] if str(s.get('text') or '').strip()]
+            words = sum(text_word_count(str(s.get('text') or '')) for s in segments)
+            summary = conversation_row(row, self.scenario.label_of, words, lines=len(segments))
             if self.speaker_scoring is not None and self.speaker_scoring.label in summary['recordings']:
                 summary['speakers'] = self.speaker_scoring.card(row)
             rows.append(summary)
