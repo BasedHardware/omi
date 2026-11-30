@@ -11,7 +11,7 @@ from datetime import timedelta
 
 import pytest
 
-from utils.conversations.v3 import outline, preview_wakes
+from utils.conversations.v3 import outline, preview_wakes, service
 from tests.unit.test_conversations_v3_claim_growth import strict, owners_import, path, UID  # noqa: F401
 from tests.unit.test_conversations_v3_live_passes import T0, derived, planner_open, reconcile_at
 
@@ -111,11 +111,62 @@ def test_main_plans_the_older_stretch_whenever_it_is_not_an_unplaced_settling_on
     assert all(group['finished'] for group in groups[:-1])
 
 
+@pytest.mark.parametrize('bound', ['manual_end', 'window_cap'])
+def test_stretches_a_manual_end_or_the_window_cap_bounds_are_planned_as_on_main(bound):
+    newer = talk('live', ARRIVAL - timedelta(minutes=10), 590, ARRIVAL, status='in_progress')
+    kwargs = {}
+    if bound == 'manual_end':
+        # A Finish cut the older talk; the speech after the cut starts its own stretch.
+        first = talk('f1', T0, 120, ARRIVAL, v3_manual_end=True)
+        second = talk('f2', T0 + timedelta(seconds=121), 120, ARRIVAL)
+    else:
+        # The window cap cuts the older talk at its first line 30 minutes in.
+        first = talk('f1', T0, 1780, ARRIVAL)
+        second = talk('f2', T0 + timedelta(seconds=1800), 600, ARRIVAL)
+        kwargs['max_window'] = timedelta(minutes=30)
+    groups = stretches([first, second, newer], ARRIVAL + timedelta(seconds=5), settle_older=True, **kwargs)
+    assert [outline.group_rids(group) for group in groups] == [{'f1'}, {'f2'}, {'live'}]
+    assert groups[0]['finished'] and groups[1]['finished']
+    assert outline.SETTLE_UNTIL not in first and outline.SETTLE_UNTIL not in second
+
+
 def test_the_newest_stretch_is_never_left_out():
     first = talk('f1', T0, 120, ARRIVAL)
     (group,) = stretches([first], ARRIVAL + timedelta(seconds=5), settle_older=True)
     assert outline.group_rids(group) == {'f1'} and not group['finished']
     assert outline.SETTLE_UNTIL not in first
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('derive', [False, True])
+async def test_the_owner_is_woken_when_the_wait_ends(monkeypatch, derive):
+    woken = []
+
+    async def blocking(pool, fn, *args, **kwargs):
+        if fn is service.enqueue:
+            woken.append(kwargs['at'])
+
+    monkeypatch.setattr(service, 'run_blocking', blocking)
+    monkeypatch.setattr(service, 'live_title_enabled', lambda: False)
+    now = ARRIVAL + timedelta(seconds=5)
+    recordings = {'f1': talk('f1', T0, 120, ARRIVAL, **{outline.SETTLE_UNTIL: ARRIVAL + LOCK})}
+    await service._after_projection(
+        UID,
+        'builder',
+        'token',
+        [],
+        recordings,
+        [],
+        {},
+        derive=derive,
+        on_open=False,
+        moved=set(),
+        custom_timing=False,
+        silence_gap=LOCK,
+        lock_delay=LOCK,
+        now=now,
+    )
+    assert woken == ([] if derive else [ARRIVAL + LOCK])
 
 
 def put(strict, row):
@@ -161,6 +212,28 @@ async def test_two_sync_files_of_one_older_talk_make_one_card(strict, monkeypatc
     assert not strict.rows[path('f1')]['v3_pending'] and not strict.rows[path('f2')]['v3_pending']
     (live,) = cards(strict, 'live')
     assert planner_open(live)
+
+
+@pytest.mark.asyncio
+async def test_a_second_file_appended_to_the_same_recording_joins_its_card(strict, monkeypatch):
+    # The production shape (test account, 2026-11-30): sync appended the second file to the first file's recording.
+    # Main finished the first file's card on arrival, and the appended speech became a second card in that recording.
+    monkeypatch.delenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', raising=False)
+    live_until(strict, ARRIVAL)
+    put(strict, talk('f1', T0, 120, ARRIVAL))
+    assert await reconcile_at(strict, monkeypatch, ARRIVAL + timedelta(seconds=2)) == 'committed'
+    assert not cards(strict, 'f1')
+    landed = ARRIVAL + timedelta(seconds=60)
+    live_until(strict, landed)
+    put(strict, talk('f1', T0, 240, landed))
+    assert await reconcile_at(strict, monkeypatch, landed + timedelta(seconds=2)) == 'committed'
+    assert not cards(strict, 'f1') and strict.rows[path('f1')]['v3_pending_since'] == landed + LOCK
+    settled = landed + LOCK + timedelta(seconds=30)
+    live_until(strict, settled)
+    assert await reconcile_at(strict, monkeypatch, settled) == 'committed'
+    (card,) = cards(strict, 'f1')
+    assert card['started_at'] == T0 and card['finished_at'] == T0 + timedelta(seconds=238)
+    assert len(card['transcript_segments']) == 12 and not planner_open(card)
 
 
 @pytest.mark.asyncio
