@@ -1,5 +1,6 @@
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
+import json
 from math import gcd
 from random import Random
 import unittest
@@ -12,6 +13,7 @@ from scripts.listen_canary_guard import (
     SocketCloses,
     Window,
     evaluate,
+    parse_evidence,
     stt_sample_floor,
 )
 
@@ -28,6 +30,16 @@ def evidence() -> Evidence:
         Arm('incumbent', Population(120, 200), SocketCloses(225, 1080)),
         capacity_healthy=True,
         telemetry_complete=True,
+    )
+
+
+def promotion_evidence() -> Evidence:
+    before = evidence()
+    healthy = Population(0, 2_000)
+    return replace(
+        before,
+        candidate=replace(before.candidate, stt=healthy, stream_errors=healthy, reconnects=healthy),
+        incumbent=replace(before.incumbent, stt=healthy, stream_errors=healthy, reconnects=healthy),
     )
 
 
@@ -64,13 +76,13 @@ class TestListenCanaryGuard(unittest.TestCase):
                     )
 
     def test_equal_close_rates_at_different_exposure_pass(self):
-        before = evidence()
+        before = promotion_evidence()
         self.assertEqual(evaluate(before).action, 'PASS')
         swapped = replace(before, candidate=before.incumbent, incumbent=before.candidate)
         self.assertEqual(evaluate(swapped).action, 'PASS')
 
     def test_holds_if_any_floor_or_telemetry_is_missing(self):
-        before = evidence()
+        before = promotion_evidence()
         low_stt = replace(before.candidate, stt=Population(0, 0))
         low_closes = replace(before.candidate, closes=SocketCloses(24, 120))
         for receipt in (
@@ -80,6 +92,66 @@ class TestListenCanaryGuard(unittest.TestCase):
             replace(before, stt_window=Window(START + timedelta(minutes=1), END)),
         ):
             self.assertEqual(evaluate(receipt).action, 'HOLD')
+
+    def test_reviewed_25_percent_stt_regression_holds_promotion(self):
+        before = promotion_evidence()
+        receipt = replace(
+            before,
+            stage=STAGES[1],
+            stt_window=Window(END - timedelta(minutes=20), END),
+            candidate=replace(before.candidate, stt=Population(9, 28)),
+            incumbent=replace(before.incumbent, stt=Population(200, 1_000)),
+        )
+        result = evaluate(receipt)
+        self.assertEqual(result.action, 'HOLD')
+        self.assertGreater(result.stt['two_arm_upper_tail'], result.stt['trip_alpha'])
+        self.assertGreater(result.stt['upper_99'], 0.005)
+
+    def test_each_promotion_signal_requires_1000_observations_in_both_arms(self):
+        before = promotion_evidence()
+        for arm_name in ('candidate', 'incumbent'):
+            for signal in ('stt', 'stream_errors', 'reconnects'):
+                with self.subTest(arm=arm_name, signal=signal):
+                    arm = replace(getattr(before, arm_name), **{signal: Population(0, 999)})
+                    receipt = replace(before, **{arm_name: arm})
+                    self.assertEqual(evaluate(receipt).reason, 'insufficient eligible observations for promotion')
+
+    def test_each_promotion_signal_requires_an_upper_bound_within_its_margin(self):
+        before = promotion_evidence()
+        for signal, margin in (('stt', 0.005), ('stream_errors', 0.005), ('reconnects', 0.01)):
+            with self.subTest(signal=signal):
+                counts = Population(100 if signal == 'reconnects' else 20, 2_000)
+                receipt = replace(
+                    before,
+                    candidate=replace(before.candidate, **{signal: counts}),
+                    incumbent=replace(before.incumbent, **{signal: counts}),
+                )
+                result = evaluate(receipt)
+                self.assertEqual(result.action, 'HOLD')
+                self.assertEqual(result.promotion[signal]['margin'], margin)
+                self.assertGreater(result.promotion[signal]['upper_99'], margin)
+
+    def test_promotion_can_pass_at_the_floor_with_a_clear_improvement(self):
+        before = promotion_evidence()
+        healthy = Population(0, 1_000)
+        baseline = Population(20, 1_000)
+        receipt = replace(
+            before,
+            candidate=replace(before.candidate, stt=healthy, stream_errors=healthy, reconnects=healthy),
+            incumbent=replace(before.incumbent, stt=baseline, stream_errors=baseline, reconnects=baseline),
+        )
+        self.assertEqual(evaluate(receipt).action, 'PASS')
+
+    def test_receipt_parses_new_populations_and_holds_without_them(self):
+        before = promotion_evidence()
+        receipt = asdict(before)
+        receipt['share'] = before.stage.share
+        receipt = json.loads(json.dumps(receipt, default=datetime.isoformat))
+        self.assertEqual(evaluate(parse_evidence(receipt)).action, 'PASS')
+        for signal in ('stream_errors', 'reconnects'):
+            del receipt['candidate'][signal]
+            del receipt['incumbent'][signal]
+        self.assertEqual(evaluate(parse_evidence(receipt)).action, 'HOLD')
 
     def test_trips_on_health_and_each_gross_signal(self):
         before = evidence()

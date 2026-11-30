@@ -10,26 +10,26 @@ revision feeds the control arm.
 
 The rollout guard consumes simultaneous observations for the two slots.
 Report `no_transcript` out of `no_transcript + transcribed` and the one-sided
-99% Newcombe bounds. The provisional trip uses the exact upper binomial
-tail under the incumbent window's rate. Trip at a tail probability of 1%
+99% Newcombe bounds. The STT trip uses a one-sided Fisher exact test of
+the two concurrent arms. Trip at a tail probability of 1%
 or less when the candidate rate exceeds the incumbent by at least the
 smaller of 10 percentage points and half the incumbent's remaining
-headroom. The floor for both arms is the first count for which all
-candidate outcomes failing would trip. An incumbent at 100% failure has
-no usable comparison.
+headroom. The trip floor is the smallest sample in the smaller arm at
+which total candidate loss trips at the routed ratio. An incumbent at
+100% failure has no usable comparison.
 
-| Candidate share | Minimum bake | Floor at 60% incumbent | Floor at 77% incumbent |
+| Candidate share | Minimum bake | Trip floor at 60% incumbent | Trip floor at 77% incumbent |
 | ---: | ---: | ---: | ---: |
-| 10% | 30 min | 10 | 18 |
-| 25% | 20 min | 10 | 18 |
-| 50% | 20 min | 10 | 18 |
-| 75% | 20 min | 10 | 18 |
-| 90% | 20 min | 10 | 18 |
+| 10% | 30 min | 10 | 19 |
+| 25% | 20 min | 12 | 22 |
+| 50% | 20 min | 14 | 29 |
+| 75% | 20 min | 9 | 16 |
+| 90% | 20 min | 4 | 7 |
 
-At the 77% example, the first stage needs 18 sessions per arm and trips
+At the 77% example, the first stage needs 19 sessions in the smaller arm and trips
 only on total candidate failure at that floor. With the measured median
-20-minute volume, approximately 27 of 28 failures at 25% and 50 of 55
-failures at 50% would trip. Report smaller regressions with their bounds.
+20-minute volume, 28 of 28 failures at 25% and 52 of 55 failures at 50%
+would trip.
 These examples illustrate detection limits. The November 26–29 baseline
 contains real provider-path failures and does not identify live dispatch
 or terminal branch on each session outcome. Keep the lane dark pending the
@@ -40,8 +40,19 @@ same window. Exclude planned drain closes, require 25 remaining closes per
 arm, and trip when closes per observed socket-hour exceed three times the
 incumbent's rate. Normalizing by exposure lets the arms carry different
 weights without making a larger arm look less healthy solely from volume.
-Missing telemetry or a sample below a floor holds the stage. Health or
-capacity failure trips immediately.
+Health or capacity failure trips immediately. Promotion requires a
+completed bake, complete telemetry, and at least 1,000 eligible observations
+per arm for each of STT, stream errors, and reconnects. The one-sided 99%
+upper bound on candidate minus incumbent must be at most 0.5 percentage
+points for STT and stream errors, and 1 percentage point for reconnects.
+Insufficient evidence or an upper bound above its margin holds the stage.
+At the documented 25% median volume of about 28 candidate STT sessions
+per 20 minutes, the stage holds on the observation floor alone.
+
+Supply `stream_errors` and `reconnects` on each receipt arm as
+`{"bad": count, "total": eligible_count}` using the exact rollout counters
+over the same window as STT. Older receipts without these populations
+can still trigger rollback and hold if evaluated for promotion.
 
 The read-only tools are `python3 -m scripts.listen_canary_preflight`,
 `python3 -m scripts.listen_canary_guard RECEIPT.json`, and
