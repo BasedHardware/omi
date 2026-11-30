@@ -33,6 +33,41 @@ final class CaptureHonorsOffSettingTests: XCTestCase {
   }
 
   @MainActor
+  func testPermissionRetryDoesNotStartAfterTurningCaptureOff() {
+    var reportedDisabled = false
+    ProactiveAssistantsPlugin.retryMonitoringAfterPermissionDelay(
+      authorizationIsCurrent: true,
+      screenAnalysisEnabled: false,
+      restart: { XCTFail("Capture restarted after being turned off") },
+      completion: { success, error in
+        XCTAssertFalse(success)
+        XCTAssertEqual(error, "Screen recording is disabled")
+        reportedDisabled = true
+      })
+    XCTAssertTrue(reportedDisabled)
+  }
+
+  @MainActor
+  func testPermissionRetryDropsTheOldOwnersStartAndCompletion() {
+    ProactiveAssistantsPlugin.retryMonitoringAfterPermissionDelay(
+      authorizationIsCurrent: false,
+      screenAnalysisEnabled: true,
+      restart: { XCTFail("A stale permission retry restarted capture") },
+      completion: { _, _ in XCTFail("A stale permission retry completed in another session") })
+  }
+
+  @MainActor
+  func testPermissionRetryRestartsForTheCurrentOwnerWhenStillEnabled() {
+    var restarted = false
+    ProactiveAssistantsPlugin.retryMonitoringAfterPermissionDelay(
+      authorizationIsCurrent: true,
+      screenAnalysisEnabled: true,
+      restart: { restarted = true },
+      completion: { _, _ in XCTFail("The retry should leave completion to the next attempt") })
+    XCTAssertTrue(restarted)
+  }
+
+  @MainActor
   func testNotificationResumeSetsIntentOnBeforeStarting() {
     var events: [String] = []
     NotificationService.resumeScreenCapture(

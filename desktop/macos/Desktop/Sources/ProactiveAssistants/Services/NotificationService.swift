@@ -405,16 +405,15 @@ class NotificationService: NSObject, UNUserNotificationCenterDelegate {
   /// one user-initiated capture attempt — which either just works (the user allowed
   /// the OS dialog) or surfaces the consent dialog exactly once, at a moment the user
   /// chose. Deliberately not the reset flow: the TCC grant is intact.
+  @MainActor
   private func handleScreenCaptureResumeAction(source: String) {
     log("Screen capture resume triggered from \(source)")
-    Task { @MainActor in
-      Self.resumeScreenCapture(
-        setUserIntent: { SettingsSyncManager.shared.setUserScreenAnalysisEnabled($0) },
-        startMonitoring: { done in ProactiveAssistantsPlugin.shared.startMonitoring(completion: done) }
-      ) { success, error in
-        if !success, let error {
-          log("Screen capture resume from \(source) failed to start monitoring: \(error)")
-        }
+    Self.resumeScreenCapture(
+      setUserIntent: { SettingsSyncManager.shared.setUserScreenAnalysisEnabled($0) },
+      startMonitoring: { done in ProactiveAssistantsPlugin.shared.startMonitoring(completion: done) }
+    ) { success, error in
+      if !success, let error {
+        log("Screen capture resume from \(source) failed to start monitoring: \(error)")
       }
     }
   }

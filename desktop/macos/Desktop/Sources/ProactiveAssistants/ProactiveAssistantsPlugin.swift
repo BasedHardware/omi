@@ -296,13 +296,22 @@ public class ProactiveAssistantsPlugin: NSObject {
       // enable flows request permission before calling this; the retry loop
       // below picks up out-of-band grants without prompting.
       if retryCount < maxRetries {
+        guard let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot() else {
+          isStartingMonitoring = false
+          completion(false, "Screen recording owner is unavailable")
+          return
+        }
         let delay = retryDelays[retryCount]
         log(
           "Screen recording permission not yet granted, retrying in \(delay)s (attempt \(retryCount + 1)/\(maxRetries))"
         )
         isStartingMonitoring = false
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-          self?.startMonitoring(retryCount: retryCount + 1, completion: completion)
+          Self.retryMonitoringAfterPermissionDelay(
+            authorizationIsCurrent: RuntimeOwnerIdentity.isAuthorizationCurrent(authorization),
+            screenAnalysisEnabled: AssistantSettings.shared.screenAnalysisEnabled,
+            restart: { self?.startMonitoring(retryCount: retryCount + 1, completion: completion) },
+            completion: completion)
         }
         return
       }
@@ -317,6 +326,22 @@ public class ProactiveAssistantsPlugin: NSObject {
     // run without system banners, and must never turn launch/wake into a consent
     // request.
     continueStartMonitoring(completion: completion)
+  }
+
+  /// Recheck both the owner and the latest capture preference at the time of the retry.
+  static func retryMonitoringAfterPermissionDelay(
+    authorizationIsCurrent: Bool,
+    screenAnalysisEnabled: Bool,
+    restart: () -> Void,
+    completion: (Bool, String?) -> Void
+  ) {
+    // A former owner's completion can also mutate settings, so drop it with the retry.
+    guard authorizationIsCurrent else { return }
+    guard screenAnalysisEnabled else {
+      completion(false, "Screen recording is disabled")
+      return
+    }
+    restart()
   }
 
   /// Repair LaunchServices registration when notification authorization fails with "not allowed".
