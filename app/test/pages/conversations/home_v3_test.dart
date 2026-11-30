@@ -48,7 +48,6 @@ import 'package:omi/pages/conversations/widgets/live_conversation_end_button.dar
 import 'package:omi/pages/conversations/conversations_page.dart';
 import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
 import 'package:omi/pages/conversations/widgets/recording_list_item.dart';
-import 'package:omi/pages/conversations/widgets/processing_capture.dart';
 import 'package:omi/pages/conversation_detail/widgets.dart' show ConversationTitleField;
 import 'package:omi/pages/conversations/widgets/date_list_item.dart';
 import 'package:omi/pages/conversations/widgets/empty_conversations.dart';
@@ -998,11 +997,8 @@ void main() {
       expect(home.conversations.recentSince!.isAfter(home.liveStart), isFalse,
           reason: 'the bounded re-read reaches back to when the closed conversation opened');
 
-      // The pendant is still streaming with no window open: the live row's placeholder stands in, and
-      // the pendant capture card does not come back between windows.
+      // The pendant is still streaming with no window open: the live row's placeholder stands in.
       expect(_placeholder, findsOneWidget);
-      expect(find.descendant(of: find.byType(ConversationCaptureWidget), matching: find.byType(GestureDetector)),
-          findsNothing);
       // It sits under Today, first in the day, never above the day list (David, 2026-11-21).
       final today =
           tester.getRect(find.byKey(ValueKey('date_${DateTime(_now.year, _now.month, _now.day).toIso8601String()}')));

@@ -13,7 +13,7 @@ covers:
   - app/lib/providers/capture_provider.dart
   - app/lib/providers/device_provider.dart
   - app/lib/pages/episodes/live_episode_page.dart
-  - app/lib/pages/conversations/widgets/processing_capture.dart
+  - app/lib/pages/conversations/home/home_live_rows.dart
 preconditions:
   - auth_ready  # User signed in and onboarding completed. App shows home screen.
   - omi_device_connected  # Omi BLE device paired and connected. Battery indicator shows device icon with percentage. "Listening" status visible on home screen. Recording auto-started on connect.

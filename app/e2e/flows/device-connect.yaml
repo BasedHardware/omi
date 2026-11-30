@@ -15,7 +15,7 @@ covers:
   - app/lib/pages/home/device.dart
   - app/lib/pages/home/widgets/battery_info_widget.dart
   - app/lib/pages/capture/connect.dart
-  - app/lib/pages/conversations/widgets/processing_capture.dart
+  - app/lib/pages/conversations/home/home_prompt_slot.dart
 preconditions:
   - auth_ready  # User signed in and onboarding completed. App shows home screen.
   - no_omi_device  # No Omi device currently paired. The battery indicator area should show the Omi logo without a device name.
