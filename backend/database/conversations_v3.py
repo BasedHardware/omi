@@ -4,6 +4,7 @@ Only lifecycle calls commit_projection. Speech uses the existing conversation
 codec; cached outlines are encrypted. Nothing is cleared after a lost race.
 """
 
+import copy
 import hashlib
 import json
 import functools
@@ -35,9 +36,11 @@ from database.transcript_pointer import (
     run_preloaded_transaction_with_contention_retry,
 )
 from database import conversations, conversations_v3_leases as leases
+from database.conversations_v3_row_codec import CHECKED_ENCODING, encode_row, guard_staged, report_written
 from database import conversations_v3_commit_cost as commit_cost
 from database import conversations_v3_collisions as collisions
 from database.conversations_v3_finish_predecessors import attach as attach_finish_predecessors
+from database.conversations_v3_home_owners import attach as attach_home_owners
 from database.conversations_v3_undo_removals import removal_ref
 from database import conversations_v3_write_equality as write_equality
 from database.recurring_voice_privacy import filter_processing_write
@@ -71,7 +74,6 @@ from utils.conversations.v3.outline import SUCCESSOR_HOLD
 from utils.conversations import terminal_settled
 from utils.conversations.v3 import Conflict, UnlockedPage, metrics, policy, preview_wakes, request_log_trace_id
 from utils.observability.fallback import record_fallback
-from utils.open_loops.extraction import OPEN_LOOP_EXTRACTIONS_COMPRESSED_FIELD, OPEN_LOOP_EXTRACTIONS_FIELD
 
 logger = logging.getLogger(__name__)
 
@@ -1024,6 +1026,7 @@ def load(
             raise Conflict('recording_decode_unavailable')
     _mark_successor_pending(coll, recordings, uid=uid, firestore_client=client)
     attach_finish_predecessors(coll, recordings, existing)
+    attach_home_owners(client, coll, existing)
     if unlocked_page is not None:
         unlocked_page.remaining = frozenset(
             set(state.get('unlocked_ids') or ()) - existing.keys() - set(ordered_unlocked)
@@ -1489,28 +1492,9 @@ def commit_projection(
     }
 
     def prepare(row):
-        clean = {k: v for k, v in row.items() if not k.startswith('_v3_') and k != 'updated_at'}
-        # A prior row carries its stored open-loop extractions as the protected blob (the read
-        # path never decodes them); the codec accepts only the decoded object.
-        blob = clean.pop(OPEN_LOOP_EXTRACTIONS_FIELD, None)
-        marker = clean.pop(OPEN_LOOP_EXTRACTIONS_COMPRESSED_FIELD, None)
-        level = clean.get('data_protection_level') or 'standard'
-        encoded = conversations._prepare_conversation_for_write(  # pyright: ignore[reportPrivateUsage] -- reuse the authoritative encryption codec
-            clean, uid, level, allow_offload=True
-        )
-        if blob:
-            prior_level = (existing.get(row['id']) or {}).get('data_protection_level') or 'standard'
-            if marker and prior_level == level:
-                encoded[OPEN_LOOP_EXTRACTIONS_FIELD] = blob
-                encoded[OPEN_LOOP_EXTRACTIONS_COMPRESSED_FIELD] = marker
-            else:
-                retained = conversations.decode_open_loop_extractions(uid, blob, bool(marker))
-                encoded.update(
-                    conversations._prepare_conversation_for_write(  # pyright: ignore[reportPrivateUsage]
-                        {OPEN_LOOP_EXTRACTIONS_FIELD: retained}, uid, level
-                    )
-                )
-        return home_visibility_index.stamp(encoded)
+        # A row v3/size_check sized is written as exactly the bytes it was checked as, on every attempt.
+        checked = row.get(CHECKED_ENCODING)
+        return copy.deepcopy(checked) if checked is not None else encode_row(uid, row, existing.get(row['id']))
 
     encrypted_cache = encrypt(json.dumps(cache, default=str), uid)
     batch_reads = os.getenv('CONVERSATIONS_V3_BATCH_COMMIT_READS', 'on').strip().lower() != 'off'
@@ -1653,6 +1637,8 @@ def commit_projection(
             ):
                 skipped_ids.add(cid)
                 continue
+            # Every staged row, after its stamps and lineage, within Firestore's hard limits before it is sent.
+            guard_staged(row, f'users/{uid}/conversations/{cid}')
             tx.set(coll.document(cid), row)
             written.add(cid)
         for cid, survivor in absorbed.items():
@@ -1717,6 +1703,7 @@ def commit_projection(
                     or datetime.now(timezone.utc),
                 }
                 staged['recordings'][rid] = (observed[rid], update)
+                guard_staged({**observed[rid], **update}, f'users/{uid}/conversations/{rid}')
                 update_if_changed(coll.document(rid), observed[rid], update)
                 continue
             claims = [c for c in recording.get('claims') or [] if c['conversation_id'] not in replaced]
@@ -1763,6 +1750,7 @@ def commit_projection(
                 # claims: it never arms or cancels an audio purge, so undo can restore every row it touched.
                 update = {'claims': claims}
             staged['recordings'][rid] = (observed.get(rid) or {}, update)
+            guard_staged({**observed[rid], **update}, f'users/{uid}/conversations/{rid}')
             update_if_changed(coll.document(rid), observed[rid], update)
         lease_update = {
             **({'v3_blocked_count': 0, 'v3_backoff_until': None, 'v3_blocked_reason': None} if final else {}),
@@ -1867,6 +1855,7 @@ def commit_projection(
             else:
                 result = execute()
             observed, batch_moved, committed_prepared, skipped_ids, written, skipped, deleting = result
+            report_written(batch_rows, written)
         except Conflict:
             raise
         except Exception as error:
