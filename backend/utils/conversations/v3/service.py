@@ -90,7 +90,7 @@ OUTLINE_MIN_FLEX_BUDGET_SECONDS = 60
 OUTLINE_PUBLICATION_RESERVE_SECONDS = 15
 OUTLINE_PUBLICATION_DEADLINE = timedelta(hours=2)
 
-RACES = frozenset({'source_changed', 'lease_lost', 'recording_decode_retryable'})
+RACES = frozenset({'source_changed', 'lease_lost'})
 RACE_RETRY = timedelta(minutes=1)
 
 # Conflicts that fail identically until the data or code changes. Other races (summary/processing
@@ -728,35 +728,14 @@ async def _after_projection(
         metrics.safe_metric(lambda: metrics.FINISH_HELD.inc())
         await run_blocking(db_executor, enqueue, uid, at=max(min(holds), now + timedelta(minutes=1)))
     settling = [r[outline.SETTLE_UNTIL] for r in recordings.values() if r.get(outline.SETTLE_UNTIL) is not None]
-    past_due_settle = False
     if settling and not derive:
         # An older stretch left out while its speech settles is planned when its wait ends.
         metrics.safe_metric(lambda: metrics.SETTLE_OLDER.inc())
         future = [due for due in settling if due > now]
         if future:
             await run_blocking(db_executor, enqueue, uid, at=min(future), settlement=True)
-        past_due_settle = any(due <= now for due in settling)
-        if past_due_settle:
-            await run_blocking(db_executor, enqueue, uid, at=now + RACE_RETRY)
-    unreadable_retryable = [
-        r
-        for r in recordings.values()
-        if r.get('_v3_unreadable_retryable')
-        and r.get('v3_pending')
-        and policy.builder_eligible({**r, '_v3_unreadable': False})
-    ]
-    if unreadable_retryable and not derive and not past_due_settle:
-        if any(
-            now
-            < (
-                outline.utc(r.get('v3_speech_landed_at'))
-                or outline.utc(r.get('created_at'))
-                or outline.utc(r.get('started_at'))
-                or now
-            )
-            + policy.TRANSCRIPT_WAIT
-            for r in unreadable_retryable
-        ):
+        if any(due <= now for due in settling):
+            # Held past its deadline (an unloaded pending sibling): look again in a minute.
             await run_blocking(db_executor, enqueue, uid, at=now + RACE_RETRY)
     for row in rows:
         prior = existing.get(row['id']) or {}
@@ -1252,7 +1231,6 @@ async def reconcile(
     report=None,
     _pass=0,
     _seed_ceiling=None,
-    _seen_unreadable: bool = False,
 ):
     """One builder pass. ``derive`` is one planned backfill partition ([since, until), one owner).
 
@@ -1269,7 +1247,6 @@ async def reconcile(
     parked = None
     moved = set()
     deferred: dict[str, datetime] = {}
-    retryable_unreadable: set[str] = set()
     if not on_open and not derive:
         backoff, parked = await run_blocking(db_executor, store.backoff_state, uid)
         # A batch-cap retry (_seed_ceiling) belongs to a pass that already got past this gate. Its own early attempt
@@ -1364,14 +1341,6 @@ async def reconcile(
             return 'stored'
         now = datetime.now(timezone.utc)
         eligible = [r for r in recordings.values() if policy.builder_eligible(r)]
-        unreadable_held = [
-            r
-            for r in recordings.values()
-            if r.get('_v3_unreadable_retryable')
-            and r.get('v3_pending')
-            and not r.get('claims')
-            and policy.builder_eligible({**r, '_v3_unreadable': False})
-        ]
         custom_timing = (silence_seconds, lock_seconds) != (DEFAULT_BOUNDARY_SECONDS, DEFAULT_BOUNDARY_SECONDS)
         silence_gap, lock_delay = timedelta(seconds=silence_seconds), timedelta(seconds=lock_seconds)
         owner_cuts = []
@@ -1395,7 +1364,6 @@ async def reconcile(
                 # Live passes only: backfill and re-derive keep their windowing (cuts there are long settled).
                 continuity=capture_continuity_enabled() and not derive,
                 settle_older=not (derive or on_open),
-                unreadable_held=unreadable_held,
             )
         if live and any(not g['finished'] or (g.get('window_cap_end') and not g['locked']) for g in groups):
             # Speech within five minutes of now is still the live builder's; refuse before any paid call.
@@ -1596,13 +1564,6 @@ async def reconcile(
         )
         metrics.safe_metric(lambda: metrics.RECONCILES.labels('committed').inc())
         deferred = preview_wakes(rows, recordings)
-        retryable_unreadable = {
-            rid
-            for rid, r in recordings.items()
-            if r.get('_v3_unreadable_retryable')
-            and r.get('v3_pending')
-            and policy.builder_eligible({**r, '_v3_unreadable': False})
-        }
     except Conflict as error:
         primary_failed = True
         reason = str(error)
@@ -1678,7 +1639,6 @@ async def reconcile(
             report=report,
             _pass=_pass,
             _seed_ceiling=smaller_seeds,
-            _seen_unreadable=_seen_unreadable,
         )
     if blocked is not None:
         if not derive and not on_open:
@@ -1698,25 +1658,15 @@ async def reconcile(
         await drain_processing(uid)
     if moved:
         return 'committed'
-    # Size-quarantined and retryable unreadable recordings stay pending for repair/retry;
-    # they must not keep the owner's pass chain hot when no other due work is waiting.
-    # Use the durable v3_pending_since timestamp (due_at) rather than excluding unreadable
-    # ids: if one is repaired before this check, its clamped due timestamp still schedules
-    # the follow-up even when a same-minute wake was deduplicated.
-    seen_unreadable = _seen_unreadable or bool(retryable_unreadable)
+    # Size-quarantined recordings stay pending for repair; they must not keep the owner's pass chain hot.
     skip = {*deferred, *(unlocked_page.quarantined if unlocked_page is not None else ())}
-    due_at = datetime.now(timezone.utc) if seen_unreadable else None
     pending = (
-        await run_blocking(db_executor, has_pending, uid, skip, due_at)
-        if due_at is not None
-        else (
-            await run_blocking(db_executor, has_pending, uid, skip)
-            if skip
-            else await run_blocking(db_executor, has_pending, uid)
-        )
+        await run_blocking(db_executor, has_pending, uid, skip)
+        if skip
+        else await run_blocking(db_executor, has_pending, uid)
     )
     if pending and _pass < 2:
-        return await reconcile(uid, background=background, _pass=_pass + 1, _seen_unreadable=seen_unreadable)
+        return await reconcile(uid, background=background, _pass=_pass + 1)
     if pending:
         await run_blocking(db_executor, enqueue, uid, at=datetime.now(timezone.utc) + timedelta(minutes=1))
     return 'committed'
@@ -2328,17 +2278,12 @@ async def measure_legacy_users():
     return {'active_legacy_users': count, 'measured_at': datetime.now(timezone.utc).isoformat()}
 
 
-def has_pending(uid: str, deferred: Collection[str] = (), due_at: datetime | None = None) -> bool:
+def has_pending(uid: str, deferred: Collection[str] = ()) -> bool:
     # One beyond the deferred sources is enough to find any newly owed work.
-    query = store.user_conversations(store.get_firestore_client(), uid).where(
-        filter=FieldFilter('v3_pending', '==', True)
-    )
-    if due_at is not None:
-        query = query.where(filter=FieldFilter('v3_pending_since', '<=', due_at)).order_by('v3_pending_since')
     pending = (
-        query.select(
-            ['v3_pending_since'] if due_at is not None else ['v3_pending']
-        )  # Only ids are needed: up to 65 for an owner holding a full quarantine.
+        store.user_conversations(store.get_firestore_client(), uid)
+        .where(filter=FieldFilter('v3_pending', '==', True))
+        .select(['v3_pending'])  # Only ids are needed: up to 65 for an owner holding a full quarantine.
         .limit(len(deferred) + 1)
         .stream()
     )

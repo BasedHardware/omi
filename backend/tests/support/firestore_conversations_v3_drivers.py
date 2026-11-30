@@ -344,7 +344,7 @@ def entries():
         DriverEntry(
             'utils.conversations.v3.service.has_pending',
             base={'uid': SHAPE_UID},
-            domains={'deferred': [(), ('preview-source',)], 'due_at': [None, FROZEN_NOW]},
+            domains={'deferred': [(), ('preview-source',)]},
         ),
         DriverEntry('utils.conversations.v3.service.pending_processing', base={'uid': SHAPE_UID}),
         DriverEntry('utils.conversations.v3.service.sweep'),

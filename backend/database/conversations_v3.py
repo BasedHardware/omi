@@ -32,8 +32,6 @@ from database import transcript_multipart, transcript_pointer
 from database.transcript_pointer import (
     MAX_PRELOAD_DOCUMENTS,
     TranscriptBlobAbsent,
-    TranscriptPointerFetchError,
-    TranscriptSegmentsDecodeError,
     TranscriptShredded,
     run_preloaded_transaction_with_contention_retry,
 )
@@ -296,8 +294,6 @@ def recording_input(uid, snapshot, *, skip_terminal=False):
     if not snapshot.exists:
         return None
     raw = snapshot.to_dict() or {}
-    retryable_unreadable = False
-    transient_fetch = False
     if (
         not (skip_terminal and terminal_recording(raw))
         and raw.get('data_protection_level') != 'private'
@@ -305,15 +301,8 @@ def recording_input(uid, snapshot, *, skip_terminal=False):
     ):
         try:
             row = decode_row(uid, snapshot)
-        except (FileNotFoundError, TranscriptBlobAbsent, TranscriptShredded, TranscriptSegmentsDecodeError):
+        except (ValueError, TypeError, FileNotFoundError, TranscriptBlobAbsent, TranscriptShredded, Conflict):
             row = None
-        except TranscriptPointerFetchError:
-            row = None
-            retryable_unreadable = True
-            transient_fetch = True
-        except (ValueError, TypeError, Conflict):
-            row = None
-            retryable_unreadable = True
         if row is not None:
             row['_v3_fence'] = source_fence(raw)
             return row
@@ -322,8 +311,6 @@ def recording_input(uid, snapshot, *, skip_terminal=False):
         'id': snapshot.id,
         '_v3_revision': snapshot.update_time,
         '_v3_unreadable': True,
-        **({'_v3_unreadable_retryable': True} if retryable_unreadable else {}),
-        **({'_v3_unreadable_fetch': True} if transient_fetch else {}),
         '_v3_fence': source_fence(raw),
         collisions.FIELDS_KEY: collisions.fingerprint(raw),
     }
@@ -1129,8 +1116,6 @@ def load(
                 except (TranscriptBlobAbsent, TranscriptShredded) as error:
                     # Keep the published owner in place when its transcript is unavailable.
                     raise Conflict('recording_decode_unavailable') from error
-                except TranscriptPointerFetchError as error:
-                    raise Conflict('recording_decode_retryable') from error
                 if row:
                     add(row)
                     if unlocked_page is not None:
@@ -1234,19 +1219,13 @@ def load(
         if row.get('v3_unlocked') and not row.get('deleted')
         for rid in row.get('v3_recording_ids') or ()
     }
-    blocked_preview_sources = [
-        unreadable[rid]
-        for rid in preview_sources & unreadable.keys()
-        if not (skip_terminal and terminal_recording(unreadable[rid]))
-        and policy.builder_eligible({**unreadable[rid], '_v3_unreadable': False})
-    ]
-    if blocked_preview_sources:
+    for rid in preview_sources & unreadable.keys():
         # Fail closed when an otherwise eligible source temporarily cannot be
         # decoded. Replanning without it could clear the preview's index and wake.
-        # Keep transient lake fetch failures out of deterministic owner backoff.
-        if any(not row.get('_v3_unreadable_fetch') for row in blocked_preview_sources):
+        if skip_terminal and terminal_recording(unreadable[rid]):
+            continue
+        if policy.builder_eligible({**unreadable[rid], '_v3_unreadable': False}):
             raise Conflict('recording_decode_unavailable')
-        raise Conflict('recording_decode_retryable')
     _mark_successor_pending(coll, recordings, uid=uid, firestore_client=client)
     attach_finish_predecessors(coll, recordings, existing)
     attach_home_owners(client, coll, existing)
@@ -1544,17 +1523,12 @@ def mark_pending(uid, cid, *, manual_end=False, firestore_client=None):
         if not row.get('recording') or row.get('deleted'):
             changed[0] = 'skipped'
             return False, None
-        now = datetime.now(timezone.utc)
-        existing_since = row.get('v3_pending_since')
-        existing_utc = utc(existing_since)
-        pending_since = existing_since if existing_utc is not None and existing_utc <= now else now
         # True still owes a wake even when the durable marker is already set.
         # A legacy marker without a timestamp is invisible to the ordered loader and sweeper.
         if (
             skip_unchanged
             and row.get('v3_pending') is True
-            and isinstance(existing_since, datetime)
-            and pending_since == existing_since
+            and isinstance(row.get('v3_pending_since'), datetime)
             and (not manual_end or row.get('v3_manual_end') is True)
         ):
             # Already marked: no write now, but the read still took the row's lock inside a transaction.
@@ -1562,7 +1536,7 @@ def mark_pending(uid, cid, *, manual_end=False, firestore_client=None):
             return True, 'skipped'
         # The landing time (SPEECH_LANDED_FIELD) is stamped by the transaction that commits the speech,
         # not here: a reconcile can run between that commit and this re-arm.
-        update = {'v3_pending': True, 'v3_pending_since': pending_since}
+        update = {'v3_pending': True, 'v3_pending_since': row.get('v3_pending_since') or datetime.now(timezone.utc)}
         if manual_end:
             update['v3_manual_end'] = True
         changed[0] = 'already_pending' if all(row.get(k) == v for k, v in update.items()) else 'armed'
@@ -1608,11 +1582,7 @@ def promote_manual_end(uid, cid, *, firestore_client=None):
         if row.get('v3_speech_landed_at') is not None:
             # Speech already landed, so its reconcile may have run without the cut. Leave the
             # recording pending: the sweep re-enqueues an owner whose pending is older than ten minutes.
-            now = datetime.now(timezone.utc)
-            existing_since = row.get('v3_pending_since')
-            existing_utc = utc(existing_since)
-            pending_since = existing_since if existing_utc is not None and existing_utc <= now else now
-            update.update(v3_pending=True, v3_pending_since=pending_since)
+            update.update(v3_pending=True, v3_pending_since=row.get('v3_pending_since') or datetime.now(timezone.utc))
         tx.update(ref, update)
         return True
 
@@ -1985,12 +1955,9 @@ def commit_projection(
             if recording.get('discarded'):
                 continue  # Existing custody is retained even when terminal cleanup is disabled.
             hold_patch = {}
-            unreadable = (
-                recording.get('_v3_unreadable_retryable')
-                and recording.get('v3_pending')
-                and policy.builder_eligible({**recording, '_v3_unreadable': False})
-            )
-            if key == 'builder' and final and clear_pending and not unreadable:
+            if key == 'builder' and final and clear_pending:
+                # The settlement deadline an older stretch waits for is stored, so the wait survives a pass that
+                # no longer loads the newer speech; a planned or released source clears it.
                 deadline = recording.get(SETTLE_UNTIL)
                 if deadline != observed[rid].get(policy.SETTLE_UNTIL_FIELD):
                     hold_patch[policy.SETTLE_UNTIL_FIELD] = deadline
@@ -2030,8 +1997,8 @@ def commit_projection(
             existing_pending_at = recording.get('v3_pending_since')
             wake_utc = utc(wake_at)
             if key == 'builder' and final and clear_pending and wake_utc is not None and wake_utc <= now:
-                # A readable source held past its settlement deadline keeps its stored SETTLE_UNTIL_FIELD
-                # intact while rotating behind fresh pending work (<= now) and ahead of unreadable peers (+60s).
+                # A source held past its settlement deadline (an unloaded pending sibling) keeps its stored
+                # SETTLE_UNTIL_FIELD and rotates behind fresh pending work instead of heading every page.
                 wake_at = now + timedelta(seconds=30)
             if not clear_pending and wake_at is not None and recording.get('v3_pending'):
                 wake_at = min(wake_at, existing_pending_at or wake_at)
@@ -2062,29 +2029,6 @@ def commit_projection(
                 and recording.get('status') == 'completed',
                 **(backfill_conversion(recording) if recording.get('_v3_derive') else {}),
             }
-            if unreadable:
-                # A failed read cannot discharge the source's pending work, hold, or audio purge;
-                # rotate its queue timestamp past healthy peers so retryable faults cannot starve the page.
-                update.pop('v3_audio_purge_pending')
-                if key == 'builder' and final and clear_pending:
-                    wait_origin = (
-                        utc(recording.get('v3_speech_landed_at'))
-                        or utc(recording.get('created_at'))
-                        or utc(recording.get('started_at'))
-                        or now
-                    )
-                    retry_delay = (
-                        timedelta(minutes=1) if now < wait_origin + policy.TRANSCRIPT_WAIT else policy.TRANSCRIPT_WAIT
-                    )
-                    retry_at = now + retry_delay
-                    existing_utc = utc(existing_pending_at)
-                    update['v3_pending'] = True
-                    update['v3_pending_since'] = (
-                        existing_pending_at if existing_utc and existing_utc > now else retry_at
-                    )
-                else:
-                    update.pop('v3_pending')
-                    update.pop('v3_pending_since')
             if recording.get('_v3_rederive_live'):
                 # A live re-derive loads only settled sources (never pending) and changes nothing but their
                 # claims: it never arms or cancels an audio purge, so undo can restore every row it touched.

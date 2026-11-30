@@ -268,7 +268,6 @@ def stretches(
     manual_cuts=(),
     continuity=False,
     settle_older=False,
-    unreadable_held=(),
 ):
     """``manual_cuts`` are owner-level end instants (experiment ``end_open_conversation``); empty is the baseline.
 
@@ -563,7 +562,7 @@ def stretches(
             ).encode()
         ).hexdigest()
     if settle_older and settle_on_landing:
-        groups = _settle_older(groups, members, now, silence_gap, lock_delay, unreadable_held=unreadable_held)
+        groups = _settle_older(groups, members, now, silence_gap, lock_delay)
     return groups
 
 
@@ -661,22 +660,7 @@ def capture_span_without_transcript(row, lock_delay):
     return start, end
 
 
-def _blocked_by_unreadable_held(group, unreadable_held, now, deadline, silence_gap, lock_delay):
-    """Whether a retryable unreadable pending recording sits within silence_gap of this stretch."""
-    if not unreadable_held or now >= deadline + policy.TRANSCRIPT_WAIT:
-        return False
-    group_start = group['lines'][0]['start']
-    group_end = group['end']
-    for row in unreadable_held:
-        start, end = capture_span_without_transcript(row, lock_delay)
-        if start is None:
-            continue
-        if start <= group_end + silence_gap and end + silence_gap >= group_start:
-            return True
-    return False
-
-
-def _settle_older(groups, members, now, silence_gap, lock_delay, *, unreadable_held=()):
+def _settle_older(groups, members, now, silence_gap, lock_delay):
     """The stretches to plan now: an older one of old speech that landed recently waits while it settles.
 
     Only the newest stretch may stay open, so every older one finishes at once, however recently its speech landed.
@@ -685,10 +669,9 @@ def _settle_older(groups, members, now, silence_gap, lock_delay, *, unreadable_h
     is old by its speech clock but not yet by its landing clock, and whose next silence gap of audio has not landed,
     is left out until its own lock delay has passed after its last landing, as the newest stretch waits, with its
     sources pending until then (SETTLE_UNTIL); a file landing meanwhile joins it. The stored hold remembers this
-    decision when the newer speech leaves the loaded page. A stretch within ``silence_gap`` of a temporarily
-    unreadable or unloaded pending sibling is also deferred (bounded by ``policy.TRANSCRIPT_WAIT``) so a transient
-    read error or saturated page boundary cannot split it. A placed, shared, manually ended or capped stretch is
-    planned as before.
+    decision when the newer speech leaves the loaded page. A stretch with a pending sibling the loader could not
+    load (UNLOADED_PENDING_SIBLING) also waits, bounded by ``policy.TRANSCRIPT_WAIT``, so a saturated page boundary
+    cannot split it. A placed, shared, manually ended or capped stretch is planned as before.
     """
     by_id = {row['id']: row for row in members}
     stretch_of = {}
@@ -708,12 +691,10 @@ def _settle_older(groups, members, now, silence_gap, lock_delay, *, unreadable_h
             and not group.get('after_window_cap')
             and all(not by_id[rid].get('claims') and stretch_of[rid] == {index} for rid in rids)
         )
-        if deferrable and (
-            _blocked_by_unreadable_held(group, unreadable_held, now, deadline, silence_gap, lock_delay)
-            or (
-                now < deadline + policy.TRANSCRIPT_WAIT
-                and any(by_id[rid].get(UNLOADED_PENDING_SIBLING) for rid in rids)
-            )
+        if (
+            deferrable
+            and now < deadline + policy.TRANSCRIPT_WAIT
+            and any(by_id[rid].get(UNLOADED_PENDING_SIBLING) for rid in rids)
         ):
             for rid in rids:
                 by_id[rid][SETTLE_UNTIL] = deadline

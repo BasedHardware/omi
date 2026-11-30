@@ -4936,16 +4936,9 @@ def update_conversation_segments(
         ):
             update_payload['home_append_only'] = True
         if current.get('recording'):
-            now_utc = datetime.now(timezone.utc)
-            existing_since = current.get('v3_pending_since')
-            if isinstance(existing_since, datetime):
-                existing_utc = (
-                    existing_since.replace(tzinfo=timezone.utc) if existing_since.tzinfo is None else existing_since
-                )
-                pending_since = existing_since if existing_utc <= now_utc else now_utc
-            else:
-                pending_since = now_utc
-            update_payload.update(v3_pending=True, v3_pending_since=pending_since)
+            update_payload.update(
+                v3_pending=True, v3_pending_since=current.get('v3_pending_since') or datetime.now(timezone.utc)
+            )
             if segment_update_fields is None:
                 # The landing time commits with the speech it describes, and only when speech changed:
                 # field-only writes and no-op retries must not extend the v3 lock.

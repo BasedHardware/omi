@@ -203,10 +203,13 @@ processing has separate write attribution.
 timing settles from the later of recorded speech end and `v3_speech_landed_at`, so a late
 batch of short topics joins its sit-down instead of locking on arrival. An older stretch
 (newer speech follows it) whose speech is older than the lock delay but landed less than
-the lock delay ago, with no loaded audio covering the silence gap after it, and that no
+the lock delay ago, with no transcribed audio covering the silence gap after it, and that no
 conversation has placed yet, is left out of live passes and its recordings stay pending
 until its lock delay after landing has passed, so the next file of an offline-synced talk
-joins it. Set it to `off` to
+joins it. The deadline is stored on each recording as `v3_settle_until` (cleared once the
+stretch is planned), and the builder is woken at it by a Cloud Task with payload
+`trigger: "settlement_deadline"`, which answers 503 while the builder lease is busy so the
+queue retries it. Set it to `off` to
 restore the recorded clock at the default timing; custom timing always uses landing. See the
 [short-topic sit-down change note](./listen_pusher_pipeline/changes/2026-11-25-v3-short-topic-sitdown.md)
 and the [older-stretch note](./listen_pusher_pipeline/changes/2026-11-30-v3-older-stretch-settles-on-landing.md).

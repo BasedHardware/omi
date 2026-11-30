@@ -29,7 +29,6 @@ from utils.conversations.v3.live import (
     FINISH_WINDOW_FIELD,
     MAX_IDLE,
     active,
-    due_pending_since,
     finish_stamp,
     has_finish_content,
 )
@@ -447,7 +446,7 @@ def _window_tail_plan(
         {
             'v3_manual_end': True,
             'v3_pending': True,
-            'v3_pending_since': due_pending_since(row.get('v3_pending_since'), now),
+            'v3_pending_since': row.get('v3_pending_since') or now,
             FINISH_WINDOW_FIELD: window_id,
             # A consuming cut keeps the stamp of the Finish that stored the request.
             **({} if requested_here else stamp),
@@ -766,7 +765,7 @@ def _finish_capture(
         {
             'v3_manual_end': True,
             'v3_pending': True,
-            'v3_pending_since': due_pending_since(row.get('v3_pending_since'), now),
+            'v3_pending_since': row.get('v3_pending_since') or now,
             FINISH_RECORDING_FIELD: True,
             # A consuming cut keeps the stamp of the Finish that stored the request.
             **({} if row.get('v3_manual_end_requested') is True else stamp),
