@@ -118,7 +118,15 @@ def segment_dicts(rec: Recording, origin: float) -> list[dict[str, Any]]:
             start=round(line.start - origin, 3),
             end=round(line.end - origin, 3),
         )
-        out.append(segment.model_dump())
+        stored = segment.model_dump()
+        if rec.speaker_evidence == 'sync':
+            stored['provider_speaker'] = {
+                'id': segment.speaker_id,
+                'scope': 'sync:' + str(segment.id),
+                'provider': 'lab',
+                'timing_store': 'sync',
+            }
+        out.append(stored)
     return out
 
 

@@ -181,7 +181,8 @@ process, prints a timeline, the resulting conversations and each check. Exit: 0 
 or failed as expected, 1 on a failure, an unexpected pass or a repeat that differs, 2 on an error.
 
 **Format.** Documented at the top of `scenario/spec.py`: origins, batch-lane recordings (audio span,
-recording session, seal, batch transcript landing, scripted lines with speaker and `is_user`), stream gaps,
+recording session, seal, batch transcript landing, scripted lines with speaker and `is_user`; `speaker_evidence: "sync"` gives each line the device-sync speaker placement
+the batch projection writes, which only per-segment sidecars keep), stream gaps,
 device-sync fragments with arrival instants, a Finish tap (fast finish on or off, provisional latency, more
 taps of the same button with `again_at`), real voices and an enrolled gallery (`speakers`), the account (`account`: cloud audio off takes the live lane;
 `sync_off_at` turns sync off mid-run), Home history before the run (`seed`: visible, hidden-below-the-word-

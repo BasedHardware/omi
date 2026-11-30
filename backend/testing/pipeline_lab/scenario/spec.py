@@ -13,6 +13,7 @@ A scenario is one JSON object. Times are seconds from ``t0`` (a synthetic UTC in
       "recordings": [                                    # batch-lane captures (audio now, transcript later)
         {"id": "B", "origin": "O", "session": "S1", "audio": [0, 40],
          "sealed_at": 41,                                 # capture close; default: audio end
+         "speaker_evidence": "sync",                      # optional: lines carry device-sync speaker placements
          "transcript_at": 120,                            # canonical batch transcript lands; null = never
          "speech": [ {"at": 0.5, "end": 3.5, "text": "...", "speaker": "SPEAKER_00", "is_user": true},
                      {"fill": [4, 40], "every": 4, "words": 10, "speakers": ["SPEAKER_00", "SPEAKER_01"]} ]}
@@ -217,6 +218,9 @@ class Recording:
     transcript_at: Optional[float] = None  # batch; None = never lands
     arrives_at: Optional[float] = None  # sync
     audio_file: Optional[str] = None  # absolute path; ``lines`` are filled from its cassette at run time
+    # "sync": each scripted line carries the device-sync speaker placement ``projection_parts.stamp_speaker`` writes
+    # (scope ``sync:<id>``), which only per-segment sidecars keep: past their capacity the codec drops it.
+    speaker_evidence: Optional[str] = None
 
     @property
     def doc_id(self) -> str:
@@ -504,13 +508,16 @@ def _recording(
 ) -> Recording:
     if not isinstance(raw, Mapping):
         raise ScenarioError(f'{where}: expected an object')
-    allowed = ('id', 'origin', 'audio', 'speech', 'audio_file', 'session')
+    allowed = ('id', 'origin', 'audio', 'speech', 'audio_file', 'session', 'speaker_evidence')
     allowed += ('sealed_at', 'transcript_at') if lane == 'batch' else ('arrives_at',)
     _keys(raw, allowed, where)
     label = _label(raw.get('id'), where + '.id')
     origin = raw.get('origin')
     if origin not in origins:
         raise ScenarioError(f'{where}: origin {origin!r} is not declared in origins')
+    evidence = raw.get('speaker_evidence')
+    if evidence not in (None, 'sync') or (evidence and 'speech' not in raw):
+        raise ScenarioError(f'{where}.speaker_evidence: "sync", on scripted speech only')
     if ('speech' in raw) == ('audio_file' in raw):
         raise ScenarioError(f'{where}: give exactly one of speech (scripted lines) or audio_file (a WAV file)')
     audio_file: Optional[str] = None
@@ -535,7 +542,15 @@ def _recording(
         if arrives < audio[1]:
             raise ScenarioError(f'{where}: a sync fragment arrives after its audio ends')
         return Recording(
-            label, origin, lane, audio, lines, session=raw.get('session'), arrives_at=arrives, audio_file=audio_file
+            label,
+            origin,
+            lane,
+            audio,
+            lines,
+            session=raw.get('session'),
+            arrives_at=arrives,
+            audio_file=audio_file,
+            speaker_evidence=evidence,
         )
     sealed = _number(raw['sealed_at'], where + '.sealed_at') if raw.get('sealed_at') is not None else audio[1]
     if sealed < audio[1]:
@@ -553,6 +568,7 @@ def _recording(
         sealed_at=sealed,
         transcript_at=landed,
         audio_file=audio_file,
+        speaker_evidence=evidence,
     )
 
 

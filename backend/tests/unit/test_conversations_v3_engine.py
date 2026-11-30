@@ -1295,35 +1295,82 @@ def entropy_text(rng, words):
     return ' '.join(base64.b64encode(rng.randbytes(15)).decode() for _ in range(words))
 
 
-@pytest.mark.asyncio
-async def test_evidence_only_sidecars_keep_falls_back_to_main_cuts(monkeypatch, caplog):
-    """Round-8 review: two sources whose per-line evidence has no timing stamps (only per-segment sidecars keep it,
-    up to MAX_SEGMENTS per row). A longer row would lose it; validation on the final bytes falls back to main's cuts,
-    and every line keeps its placement (470/470 at full scale, 48/48 here)."""
-    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
-    scaled(monkeypatch)
-    rng = random.Random(470)
+def visible_speakers(rows):
+    """``{(segment id, start): (speaker, speaker_id, is_user)}``: the speaker a card shows for each line."""
+    return {
+        (segment['id'], round(row['started_at'].timestamp() + segment['start'], 3)): (
+            segment.get('speaker'),
+            segment.get('speaker_id'),
+            segment.get('is_user'),
+        )
+        for row in rows
+        for segment in row['transcript_segments']
+    }
+
+
+def evidence_only_sources(rng, words=61):
+    """Two sources whose per-line evidence has no timing stamps: only per-segment sidecars (up to MAX_SEGMENTS per
+    row) keep it, so one row holding both loses it to the codec's capacity."""
 
     def source(cid, at, label):
         segments = provenance_segments(24, 'unused', label)
         for segment in segments:
-            segment['text'] = entropy_text(rng, 61)
+            segment['text'] = entropy_text(rng, words)
             segment['id'] = f'{cid}-{segment["id"]}'
             segment['provider_speaker'] = {'provider': 'soniox', 'id': label}  # no unit, no timing store
         return recording(cid, at=at, segments=segments)
 
-    first, second = source('a', NOW, 1), source('b', NOW + timedelta(seconds=490), 2)
+    return source('a', NOW, 1), source('b', NOW + timedelta(seconds=490), 2)
+
+
+@pytest.mark.asyncio
+async def test_evidence_loss_within_the_soft_limits_keeps_the_row_whole(monkeypatch, caplog):
+    """Evidence lost to the codec's capacity, in bytes far under the soft limits (prod: 60 fallbacks in 6 h, all
+    evidence_kept=False, median field 198 KB): main's budget re-cut only split the stretch and the evidence stayed
+    lost. The row is written whole with main's writer bytes; every line keeps the speaker its card shows."""
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
+    size_check = scaled(monkeypatch)
+    first, second = evidence_only_sources(random.Random(470), words=40)
     groups = outline.stretches([first, second], NOW + timedelta(hours=2))
     assert len(groups) == 1 and len(groups[0]['lines']) == 48
     with caplog.at_level('INFO'):
         rows = await plan_rows(monkeypatch, groups, {'a': first, 'b': second})
     main = await main_rows(monkeypatch, groups, {'a': first, 'b': second})
-    assert 'evidence_kept=False' in caplog.text
+    assert len(main) > 1 and row_ids(rows) == [[i for ids_ in row_ids(main) for i in ids_]]
+    assert 'outcome=evidence_degraded' in caplog.text
+    assert 'outcome=fallback' not in caplog.text and 'outcome=replan' not in caplog.text
+    assert 'event=v3_transcript_size_cap_split' not in caplog.text
     # Rejected candidates are encoded quietly: no speaker-grouping fallback telemetry, as on main.
     assert 'from=speaker_grouping' not in caplog.text and 'outcome=evidence_dropped' not in caplog.text
-    assert row_ids(rows) == row_ids(main)
+    from database.conversations_v3_row_codec import CHECKED_ENCODING
+
+    (row,) = rows
+    assert row.get(CHECKED_ENCODING) is not None  # the probed bytes, the codec's own capacity drop, are written
+    assert all(f <= size_check.FIELD_LIMIT and d <= size_check.DOCUMENT_LIMIT for f, d in committed(rows, {}))
+    assert visible_speakers(rows) == visible_speakers(main)
+    assert {value[1] for value in visible_speakers(rows).values()} == {1, 2}
     found = placements(rows)
-    assert len(found) == 48 and all(value[0] == 'soniox' for value in found.values())
+    assert len(found) == 48 and set(found.values()) == {(None, None, None, None)}  # no timing stamp to degrade to
+
+
+@pytest.mark.asyncio
+async def test_evidence_loss_past_the_soft_limits_still_falls_back_to_main_cuts(monkeypatch, caplog):
+    """Main's path where the bytes do not fit: the same sources with soft limits under the whole row replan at
+    main's budget, and are written as main writes them."""
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
+    size_check = scaled(monkeypatch)
+    first, second = evidence_only_sources(random.Random(470), words=40)
+    groups = outline.stretches([first, second], NOW + timedelta(hours=2))
+    whole = await plan_rows(monkeypatch, groups, {'a': first, 'b': second})
+    ((field, document),) = committed(whole, {})
+    monkeypatch.setattr(size_check, 'FIELD_LIMIT', field - 1)
+    monkeypatch.setattr(size_check, 'DOCUMENT_LIMIT', document - 1)
+    with caplog.at_level('INFO'):
+        rows = await plan_rows(monkeypatch, groups, {'a': first, 'b': second})
+    main = await main_rows(monkeypatch, groups, {'a': first, 'b': second})
+    assert 'outcome=fallback' in caplog.text and 'outcome=replan' in caplog.text
+    assert len(whole) == 1 and row_ids(rows) == row_ids(main) and len(rows) > 1
+    assert placements(rows) == placements(main) and visible_speakers(rows) == visible_speakers(main)
 
 
 @pytest.mark.asyncio

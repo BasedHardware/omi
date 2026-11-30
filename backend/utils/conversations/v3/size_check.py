@@ -2,10 +2,11 @@
 
 ``prepare`` encodes a row as the commit stages it (codec, settle stamp, Firestore's storage-size rules) and reads
 back every line's speaker placement; a codec fault is retried once and never cached. A planned row past the soft
-limits or losing evidence plans its stretch with ``planner.MAIN_TRANSCRIPT_BUDGET``, never shrinking a published
-row (``pinned``). Only bytes that pass are carried (``CHECKED_ENCODING``). A published row whose rebuild still
-passes a hard limit is not kept at its stored extent: an unlocked one is cut by main's budget, as main would cut it; a
-locked one is refused by ``guard_staged`` before it is sent and the pass parks, as on main.
+limits plans its stretch with ``planner.MAIN_TRANSCRIPT_BUDGET``, never shrinking a published row (``pinned``). A row
+within them that loses evidence to the codec's capacity is written whole with those bytes, as main's writer would write
+them (placements degrade to the timing markers). Only bytes that pass are carried (``CHECKED_ENCODING``). A published
+row whose rebuild still passes a hard limit is not kept at its stored extent: an unlocked one is cut by main's budget,
+as main would cut it; a locked one is refused by ``guard_staged`` before it is sent and the pass parks, as on main.
 """
 
 import logging
@@ -134,7 +135,7 @@ def prepare(uid, row, prior):
 
 def check(uid, rows, existing):
     """(stretch keys to plan again with main's budget, ids of rows past a hard limit). Every row whose exact bytes are
-    storable and keep every speaker placement carries them."""
+    storable and keep every speaker placement, or that are within the soft limits, carries them."""
     over, hard = set(), set()
     for row in rows:
         row.pop(CHECKED_ENCODING, None)
@@ -153,15 +154,24 @@ def check(uid, rows, existing):
                 encoded, field, document, kept, failed, seen = prepare(uid, row, prior)
         locked = prior is not None and not planner.is_unlocked(prior)
         # A locked row appends as main, whose codec may drop evidence past capacity: its probed bytes are written.
-        if encoded is not None and (kept or locked) and not failed and storable(field, document):
+        # So is a row within the soft limits: re-cutting it at main's budget only splits it (evidence stays lost).
+        if (
+            encoded is not None
+            and (kept or locked or fits(field, document))
+            and not failed
+            and storable(field, document)
+        ):
             row[CHECKED_ENCODING] = encoded
             row[SUPPRESSED] = seen.suppressed if seen else []
         elif encoded is not None and not storable(field, document):
             hard.add(row['id'])  # even with a readback fault: the commit's guard refuses these bytes
-        # A codec that keeps failing is left to the normal writer (main's path); only a capacity loss or a size
-        # past the soft limits replans the stretch.
-        lost = encoded is not None and not kept and not failed
-        if not locked and (lost or (encoded is not None and not fits(field, document))):
+        # A codec that keeps failing is left to the normal writer (main's path); only a size past the soft limits
+        # replans the stretch.
+        if not locked and not kept and not failed and row.get(CHECKED_ENCODING) is not None:
+            logger.info(
+                'event=v3_transcript_size_check outcome=evidence_degraded field_bytes=%d doc_bytes=%d', field, document
+            )
+        if not locked and encoded is not None and not fits(field, document):
             logger.info(
                 'event=v3_transcript_size_check outcome=fallback field_bytes=%d doc_bytes=%d evidence_kept=%s',
                 max(field, 0),

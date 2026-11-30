@@ -212,6 +212,25 @@ def test_finish_alias_needs_a_finish():
         parse_scenario(raw)
 
 
+def test_sync_speaker_evidence_stamps_each_scripted_line_as_device_sync():
+    from testing.pipeline_lab.scenario.ops import segment_dicts
+
+    raw = copy.deepcopy(BASE)
+    raw['recordings'][0]['speaker_evidence'] = 'sync'
+    parsed = parse_scenario(raw)
+    first, second = parsed.recordings[0], parsed.recordings[1]
+    segments = segment_dicts(first, first.audio[0])
+    assert segments and all(
+        s['provider_speaker']
+        == {'id': s['speaker_id'], 'scope': f"sync:{s['id']}", 'provider': 'lab', 'timing_store': 'sync'}
+        for s in segments
+    )
+    assert all('provider_speaker' not in s for s in segment_dicts(second, second.audio[0]))
+    raw['recordings'][0]['speaker_evidence'] = 'batch'
+    with pytest.raises(ScenarioError, match='speaker_evidence'):
+        parse_scenario(raw)
+
+
 # ---- plan ------------------------------------------------------------------------------------------
 
 
