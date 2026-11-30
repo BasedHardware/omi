@@ -57,7 +57,7 @@ class _Ring extends RingStorageSyncImpl {
   @override
   Future<List<Wal>> getMissingWals() async => pending.status == WalStatus.miss ? [pending] : [];
   @override
-  Future<SyncLocalFilesResponse?> syncAll({IWalSyncProgressListener? progress}) async {
+  Future<SyncLocalFilesResponse?> syncAll({IWalSyncProgressListener? progress, bool manual = false}) async {
     reads++;
     final read = _read = Completer<void>();
     await read.future;
