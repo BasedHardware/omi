@@ -856,6 +856,7 @@ def _load_held_pending_siblings(
             or not isinstance(device, str)
             or not device
             or start is None
+            or end is None
         ):
             continue
         if row.get(policy.SETTLE_UNTIL_FIELD) is not None or (
