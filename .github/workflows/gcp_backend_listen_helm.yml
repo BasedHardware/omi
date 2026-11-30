@@ -323,7 +323,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          reviewed_scripts_tree=3562810cd1cfd3a0ca13f71ae0f2bdcb630f781e
+          reviewed_scripts_tree=7e2762c7267295649090fe97be4b2f6cd2adabe4
           test "$(git rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
           test "$(git rev-parse HEAD:.github/scripts)" = "$reviewed_scripts_tree"
           changed=$(git status --porcelain=v1 --untracked-files=all --ignored -- .github/scripts)
