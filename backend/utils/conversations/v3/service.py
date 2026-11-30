@@ -724,7 +724,11 @@ async def _after_projection(
     if settling and not derive:
         # A stretch left out while its speech settles is planned when its wait ends.
         metrics.safe_metric(lambda: metrics.SETTLE_OLDER.inc())
-        await run_blocking(db_executor, enqueue, uid, at=min(settling), settlement=True)
+        future = [due for due in settling if due > now]
+        if future:
+            await run_blocking(db_executor, enqueue, uid, at=min(future), settlement=True)
+        if any(due <= now for due in settling):
+            await run_blocking(db_executor, enqueue, uid, at=now + RACE_RETRY)
     for row in rows:
         prior = existing.get(row['id']) or {}
         if (
@@ -777,7 +781,7 @@ async def _plan_projection(
     size_cap = transcript_size_cap_enabled()  # off: main's plan, append and writer (the rollback)
     # Locked rows whose evidence choice this attempt (``chose``) or an earlier one (``plain``) failed the hard limits:
     # their late turns outside the claims then go to visible continuations instead.
-    chose, plain = set(), set()
+    chose, plain, no_reunite = set(), set(), set()
 
     async def plan(budgets=None, cuts=None):
         proposed = planner.windows(
@@ -795,10 +799,22 @@ async def _plan_projection(
             merge = None
         reserved = set()
         candidates = proposed
+        reunite_by_index = {}
         if merge is not None:
             index, merged = merge
             reserved = {merged['id'], *merged['_v3_absorbed']}
             candidates = proposed[:index] + proposed[index + 1 :]
+        elif not derive:
+            for index, winner, absorbed_ids in refinement.batch_recovery_candidates(
+                proposed, immutable, recordings, ownership=ownership, exclude=no_reunite
+            ):
+                if absorbed_ids and await run_blocking(db_executor, store.merge_donors_have_tasks, uid, absorbed_ids):
+                    continue
+                reunite_by_index[index] = (winner, absorbed_ids)
+                reserved.add(winner['id'])
+                reserved.update(absorbed_ids)
+            if reunite_by_index:
+                candidates = [window for i, window in enumerate(proposed) if i not in reunite_by_index]
         hold = cuts[2] if cuts else ()
         absorb = not derive and not budgets  # late speech joins a published card only on an uncut plan
         preserve = partial(
@@ -812,8 +828,28 @@ async def _plan_projection(
         windows = preserve(candidates, immutable, recordings)
         if reserved.intersection(window.get('existing_id') for window in windows):
             merge = None
+            reunite_by_index.clear()
             reserved.clear()
             windows = preserve(proposed, immutable, recordings)
+        elif reunite_by_index:
+            for index in sorted(reunite_by_index):
+                winner, absorbed_ids = reunite_by_index[index]
+                base = proposed[index]
+                reunited = {
+                    **base,
+                    'existing_id': winner['id'],
+                    'finished': True,
+                    '_defer_lock': False,
+                    '_absorbed_late': True,
+                    '_v3_reunite': True,
+                    '_v3_absorbed': absorbed_ids,
+                }
+                if not base.get('title'):
+                    reunited['kind'] = winner.get('outline_kind') or winner.get('kind', base['kind'])
+                    reunited['title'] = (winner.get('structured') or {}).get('title', '')
+                    reunited['emoji'] = (winner.get('structured') or {}).get('emoji', base.get('emoji', '💬'))
+                windows.append(reunited)
+            windows.sort(key=lambda window: (window['lines'][0]['start'], window.get('existing_id') or ''))
         return windows, merge, reserved
 
     async def build(windows, merge, reserved, effects=None):
@@ -888,6 +924,9 @@ async def _plan_projection(
                 allocated=allocated,
                 manual_end_home_visible=manual_end_home_visible_enabled(),
             )
+            if window.get('_v3_reunite') and window.get('_v3_absorbed'):
+                row['_v3_absorbed'] = list(window['_v3_absorbed'])
+                row['v3_refined'] = True
             # A continuation the hard limits required shows on Home as its owner does (main appended there).
             locked_append.shown_as_owner(row, window, planned, existing)
             if (
@@ -896,6 +935,7 @@ async def _plan_projection(
                 and not planner.is_unlocked(prior)
                 and not prior.get('deleted')
                 and not revoked_native
+                and not window.get('_v3_reunite')
             ):
                 # A locked row that late speech would grow past Firestore's hard limits, or make lose speaker
                 # evidence, keeps what it published plus the new turns inside its own claimed audio (only it can
@@ -1065,13 +1105,18 @@ async def _plan_projection(
             rewrite = bool(
                 prior is not None
                 and was_ended
-                and not custom_timing
-                and planner.late_rewrite(
-                    previous_words=before,
-                    new_words=unseen_words,
-                    ended_at=prior['finished_at'],
-                    now=now,
-                    rewrites=prior.get('v3_rewrites', 0),
+                and (
+                    window.get('_v3_reunite')
+                    or (
+                        not custom_timing
+                        and planner.late_rewrite(
+                            previous_words=before,
+                            new_words=unseen_words,
+                            ended_at=prior['finished_at'],
+                            now=now,
+                            rewrites=prior.get('v3_rewrites', 0),
+                        )
+                    )
                 )
             )
             if rewrite:
@@ -1162,6 +1207,7 @@ async def _plan_projection(
         last = attempt + 1 == size_check.ATTEMPTS
         cuts = set(), set(), set()
         windows, merge, reserved = await plan(budgets=fallback, cuts=cuts)
+        reunited_winners = {w['existing_id'] for w in windows if w.get('_v3_reunite') and w.get('existing_id')}
         pins = size_check.pinned(groups, size_check.protected_cuts(groups, cuts, fallback), ownership)
         pins -= ownership.released
         if pins and not last:
@@ -1183,6 +1229,12 @@ async def _plan_projection(
             # Try the smaller plan, including any pinned prior extent, before recutting published speech.
             logger.info('event=v3_transcript_size_check outcome=replan stretches=%d', len(over - fallback.keys()))
             fallback.update(dict.fromkeys(over, planner.MAIN_TRANSCRIPT_BUDGET))
+            continue
+        oversized_reunite = reunited_winners & (
+            hard | {row['id'] for row in rows if row.get(planner.STRETCH_FIELD) in over}
+        )
+        if oversized_reunite and not last:
+            no_reunite |= oversized_reunite
             continue
         loose = {rid for rid in hard - ownership.released if planner.is_unlocked(existing.get(rid) or {})}
         if loose and not last:
@@ -1325,6 +1377,14 @@ async def reconcile(
             return 'stored'
         now = datetime.now(timezone.utc)
         eligible = [r for r in recordings.values() if policy.builder_eligible(r)]
+        unreadable_held = [
+            r
+            for r in recordings.values()
+            if r.get('_v3_unreadable_retryable')
+            and r.get('v3_pending')
+            and not r.get('claims')
+            and policy.builder_eligible({**r, '_v3_unreadable': False})
+        ]
         custom_timing = (silence_seconds, lock_seconds) != (DEFAULT_BOUNDARY_SECONDS, DEFAULT_BOUNDARY_SECONDS)
         silence_gap, lock_delay = timedelta(seconds=silence_seconds), timedelta(seconds=lock_seconds)
         owner_cuts = []
@@ -1348,6 +1408,7 @@ async def reconcile(
                 # Live passes only: backfill and re-derive keep their windowing (cuts there are long settled).
                 continuity=capture_continuity_enabled() and not derive,
                 settle_older=not (derive or on_open),
+                unreadable_held=unreadable_held,
             )
         if live and any(not g['finished'] or (g.get('window_cap_end') and not g['locked']) for g in groups):
             # Speech within five minutes of now is still the live builder's; refuse before any paid call.

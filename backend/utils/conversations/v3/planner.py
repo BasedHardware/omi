@@ -698,13 +698,26 @@ def build(uid, window, recordings, existing=None, *, allocated=None, manual_end_
     pieces, files, claims = [], [], {}
     published = window.get('_published', {})
     retained = existing and not is_unlocked(existing)
+    absorbed_ids = set(window.get('_v3_absorbed') or ())
     for rid in dict.fromkeys(line['conversation_id'] for line in lines):
         recording = recordings[rid]
         owned = [line for line in lines if line['conversation_id'] == rid]
         left, right = min(l['start'] for l in owned), max(l['end'] for l in owned)
         occupied = published.get(rid, {})
         held = [(c['start'], c['end']) for c in recording.get('claims') or [] if c['conversation_id'] == cid]
-        if (retained or window.get('_held_provisional')) and held:
+        if window.get('_v3_reunite'):
+            others = [
+                (c['start'], c['end'])
+                for c in recording.get('claims') or []
+                if c['conversation_id'] != cid and c['conversation_id'] not in absorbed_ids
+            ]
+            others.extend((allocated or {}).get(rid, ()))
+            span_left = min([left, *(a for a, _ in held)])
+            span_right = max([right, *(b for _, b in held)])
+            spans = list(_unowned_spans(span_left, span_right, others))
+            if span_left == span_right and not any(a <= span_left < b for a, b in others):
+                spans = [(span_left, span_right)]
+        elif (retained or window.get('_held_provisional')) and held:
             spans = sorted(set(held))
             if window.get('_absorbed_late'):
                 # Absorbed late speech of a recording this card already claims: claim the rest of it too,
@@ -739,7 +752,7 @@ def build(uid, window, recordings, existing=None, *, allocated=None, manual_end_
                         'recording_file_id': af['id'],
                     }
                 )
-    if existing is not None and retained:
+    if existing is not None and retained and not window.get('_v3_reunite'):
         # Finished copies own user edits and mixed-source merge speech. Append
         # new recorded lines rather than rebuilding away those edits/windows.
         old_segments = deepcopy(existing.get('transcript_segments') or [])

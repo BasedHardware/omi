@@ -171,6 +171,29 @@ def entries():
             patchers=(_decode,),
         ),
         DriverEntry(
+            'database.conversations_v3._load_held_pending_siblings',
+            base={
+                'uid': SHAPE_UID,
+                'coll': ref_collection(f'users/{SHAPE_UID}/conversations'),
+                'recordings': {
+                    'held': {
+                        'id': 'held',
+                        'started_at': FROZEN_NOW,
+                        'finished_at': FROZEN_NOW + timedelta(seconds=120),
+                        'v3_settle_until': FROZEN_LATER,
+                        'claims': [],
+                    }
+                },
+                'unreadable': {},
+                'quarantined': frozenset(),
+                'silence_gap': timedelta(seconds=300),
+                'lock_delay': timedelta(seconds=300),
+                'margin': timedelta(minutes=20),
+                'skip_terminal': False,
+            },
+            patchers=(_decode,),
+        ),
+        DriverEntry(
             'database.conversations_v3_finish_predecessors.attach',
             base={
                 'coll': ref_collection(f'users/{SHAPE_UID}/conversations'),

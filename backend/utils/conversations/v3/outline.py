@@ -5,6 +5,7 @@ Engine carried from d5798e416a6; no episode/daypart policy or persistence.
 
 import hashlib
 import json
+import math
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 
@@ -155,6 +156,8 @@ HOLD_UNTIL = '_v3_hold_until'
 # Set by ``stretches`` on the sources of a stretch it leaves out while that speech settles
 # (``_settle_older``): the commit keeps them pending until then (``preview_wakes``).
 SETTLE_UNTIL = '_v3_settle_until'
+# Set by the loader when SOURCE_LIMIT prevented loading an adjacent pending sibling of a held source.
+UNLOADED_PENDING_SIBLING = '_v3_unloaded_pending_sibling'
 # Set by the loader on a source whose next capture may still carry the stretch's speech (a rotation, or a seal
 # that cut live speech): the last stretch holding that source stays open, whichever source spoke last.
 SUCCESSOR_HOLD = '_v3_successor_hold'
@@ -266,6 +269,7 @@ def stretches(
     manual_cuts=(),
     continuity=False,
     settle_older=False,
+    unreadable_held=(),
 ):
     """``manual_cuts`` are owner-level end instants (experiment ``end_open_conversation``); empty is the baseline.
 
@@ -566,11 +570,19 @@ def stretches(
             ).encode()
         ).hexdigest()
     if settle_older and settle_on_landing:
-        groups = _settle_older(groups, members, now, silence_gap, lock_delay, sealed_batches)
+        groups = _settle_older(
+            groups,
+            members,
+            now,
+            silence_gap,
+            lock_delay,
+            sealed_batches,
+            unreadable_held=unreadable_held,
+        )
     return groups
 
 
-def _audio_covers(members, left, right, *, pending_batches):
+def _audio_covers(members, left, right, *, incomplete_batches=()):
     """Whether successfully transcribed audio covers the gap, allowing capture clock skew at joins."""
     spans = []
     for row in members:
@@ -579,7 +591,7 @@ def _audio_covers(members, left, right, *, pending_batches):
             row.get('status') != 'completed'
             or policy.transcription_pending(row)
             or policy.transcription_failed(row)
-            or row['id'] in pending_batches
+            or row['id'] in incomplete_batches
             or (row.get('record_lane_owner') in policy.BATCH_RECORD_OWNERS and not projected)
             or not (projected or row.get('transcript_segments'))
         ):
@@ -593,7 +605,6 @@ def _audio_covers(members, left, right, *, pending_batches):
             policy.capture_clock(row.get('server_batch_audio_end'))
             or utc(row.get('sync_recorded_end_at'))
             or utc(row.get('recorded_end'))
-            or utc(row.get('finished_at'))
         )
         if start is not None and end is not None and end > start:
             spans.append((start, end))
@@ -605,7 +616,78 @@ def _audio_covers(members, left, right, *, pending_batches):
     return cursor >= right
 
 
-def _settle_older(groups, members, now, silence_gap, lock_delay, sealed_batches):
+def capture_span_without_transcript(row, lock_delay):
+    """Best capture-time ``(start, end)`` available without decoding ``transcript_segments``.
+
+    Never trusts an arrival-stamped ``finished_at`` as capture extent so a late sync recording
+    whose ``finished_at`` equals its upload wall clock cannot falsely overlap unrelated talks.
+    """
+    start = (
+        policy.capture_clock(row.get('server_batch_audio_start'))
+        or utc(row.get('recorded_start'))
+        or utc(row.get('started_at'))
+    )
+    if start is None:
+        return None, None
+    end = (
+        policy.capture_clock(row.get('server_batch_audio_end'))
+        or utc(row.get('sync_recorded_end_at'))
+        or utc(row.get('recorded_end'))
+    )
+    if end is None:
+        audio_ends = []
+        total_duration = 0.0
+        for af in row.get('audio_files') or ():
+            if not isinstance(af, dict):
+                continue
+            dur = af.get('duration')
+            if not (isinstance(dur, (int, float)) and not isinstance(dur, bool) and dur > 0 and math.isfinite(dur)):
+                continue
+            af_start = utc(af.get('started_at'))
+            if af_start is not None:
+                audio_ends.append(af_start + timedelta(seconds=float(dur)))
+            else:
+                total_duration += float(dur)
+        if audio_ends:
+            end = max(audio_ends)
+        elif total_duration > 0:
+            end = start + timedelta(seconds=total_duration)
+    if end is None:
+        finished = utc(row.get('finished_at'))
+        created = utc(row.get('created_at'))
+        arrivals = [
+            stamp
+            for stamp in (
+                utc(row.get('v3_speech_landed_at')),
+                utc(row.get('arrival_at')),
+                utc(row.get('processing_admitted_at')),
+                created if created is not None and created > start + lock_delay else None,
+            )
+            if stamp is not None
+        ]
+        if finished is not None and arrivals and finished < min(arrivals) - lock_delay:
+            end = finished
+    if end is None or end < start:
+        end = start
+    return start, end
+
+
+def _blocked_by_unreadable_held(group, unreadable_held, now, deadline, silence_gap, lock_delay):
+    """Whether a retryable unreadable pending recording sits within silence_gap of this stretch."""
+    if not unreadable_held or now >= deadline + policy.TRANSCRIPT_WAIT:
+        return False
+    group_start = group['lines'][0]['start']
+    group_end = group['end']
+    for row in unreadable_held:
+        start, end = capture_span_without_transcript(row, lock_delay)
+        if start is None:
+            continue
+        if start <= group_end + silence_gap and end + silence_gap >= group_start:
+            return True
+    return False
+
+
+def _settle_older(groups, members, now, silence_gap, lock_delay, sealed_batches, *, unreadable_held=()):
     """Leave out unplaced stretches that may still gain speech before the lock deadline.
 
     Only the newest stretch may stay open, so every older one finishes at once, however recently its speech landed.
@@ -617,13 +699,19 @@ def _settle_older(groups, members, now, silence_gap, lock_delay, sealed_batches)
     decision when the newer speech leaves the loaded page. A sealed batch can receive units out of order.
     Until the sibling receipts settle the seal, its unplaced stretches wait even when they share the recording
     or include the newest speech. A gap or window cap in a partial projection can move when a sibling lands.
+    A stretch within ``silence_gap`` of a temporarily unreadable or unloaded pending sibling is also deferred
+    (bounded by ``policy.TRANSCRIPT_WAIT``) so a transient read error or saturated page boundary cannot split it.
+    A placed, shared, manually ended or capped stretch is planned as before.
     """
     by_id = {row['id']: row for row in members}
-    pending_batches = {
+    unsettled_batches = {
         rid
         for rid in sealed_batches
         if not (capture_end.units_landed(by_id[rid]) or capture_end.units_settled(by_id[rid]))
     }
+    # Only a batch whose units have all landed proves recorded silence; a quarantined unit
+    # (`units_settled` without `units_landed`) permits publication but leaves unlanded audio.
+    incomplete_batches = {rid for rid in sealed_batches if not capture_end.units_landed(by_id[rid])}
     stretch_of = {}
     for index, group in enumerate(groups):
         for rid in group_rids(group):
@@ -631,17 +719,38 @@ def _settle_older(groups, members, now, silence_gap, lock_delay, sealed_batches)
     kept = []
     for index, group in enumerate(groups):
         rids = group_rids(group)
-        # Re-evaluate a batch hold from the receipt on each pass, including the pass that releases it.
-        held = (
-            []
-            if rids & sealed_batches
-            else [by_id[rid][policy.SETTLE_UNTIL_FIELD] for rid in rids if by_id[rid].get(policy.SETTLE_UNTIL_FIELD)]
-        )
+        # Re-evaluate a batch's own hold from its receipt on each pass, while preserving active
+        # settlement holds stored on non-batch sources that share this stretch.
+        held = [
+            by_id[rid][policy.SETTLE_UNTIL_FIELD]
+            for rid in rids
+            if rid not in sealed_batches and by_id[rid].get(policy.SETTLE_UNTIL_FIELD)
+        ]
         deadline = max([group['settle_from'] + lock_delay, *held])
-        if now >= deadline or group['manual_end'] or group.get('after_manual_end'):
+        if group['manual_end'] or group.get('after_manual_end'):
             kept.append(group)
             continue
-        if rids & pending_batches:
+        deferrable = (
+            now - group['end'] >= lock_delay
+            and not group.get('window_cap_end')
+            and not group.get('after_window_cap')
+            and all(not by_id[rid].get('claims') and stretch_of[rid] == {index} for rid in rids)
+        )
+        if deferrable and (
+            _blocked_by_unreadable_held(group, unreadable_held, now, deadline, silence_gap, lock_delay)
+            or (
+                now < deadline + policy.TRANSCRIPT_WAIT
+                and any(by_id[rid].get(UNLOADED_PENDING_SIBLING) for rid in rids)
+            )
+        ):
+            for rid in rids:
+                source = by_id[rid]
+                source[SETTLE_UNTIL] = min(source.get(SETTLE_UNTIL, deadline), deadline)
+            continue
+        if now >= deadline:
+            kept.append(group)
+            continue
+        if rids & unsettled_batches:
             start = group['lines'][0]['start']
             wait = not any(
                 claim['start'] < group['end'] and start < claim['end']
@@ -650,14 +759,11 @@ def _settle_older(groups, members, now, silence_gap, lock_delay, sealed_batches)
             )
         else:
             wait = (
-                (index + 1 < len(groups) or held)
-                and now - group['end'] >= lock_delay
-                and not group.get('window_cap_end')
-                and not group.get('after_window_cap')
-                and all(not by_id[rid].get('claims') and stretch_of[rid] == {index} for rid in rids)
+                deferrable
+                and (index + 1 < len(groups) or held)
                 # Recorded silence after it proves it ended; audio not yet landed may still carry its speech.
                 and not _audio_covers(
-                    members, group['end'], group['end'] + silence_gap, pending_batches=pending_batches
+                    members, group['end'], group['end'] + silence_gap, incomplete_batches=incomplete_batches
                 )
             )
         if wait:
