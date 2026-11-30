@@ -291,6 +291,7 @@ def test_billable_bound_holds_for_every_sequence():
 
 def test_attempt_round_trips_and_rejects_inconsistent_records():
     attempt = _attempt(1, 'modulate', Outcome.ERROR_5XX)
+    assert 'eligible_at' not in attempt.to_dict()  # historical attempts remain unknown
     assert c.VendorAttempt.from_dict(attempt.to_dict()) == attempt
     bad = {**attempt.to_dict(), 'settled_at': None}
     with pytest.raises(ValueError):
