@@ -1,5 +1,77 @@
 # Listen canary ownership and image admission
 
+## Weighted deployment canary (SCA-5567)
+
+The weighted deployment canary uses separate backend services and stable
+slot identities. Reserve `track=canary` for the coordinator-owned STT
+experiment described below. Complete that experiment and drain its pods
+before a weighted deployment bake so that only the recorded incumbent
+revision feeds the control arm.
+
+The rollout guard consumes simultaneous observations for the two slots.
+Report `no_transcript` out of `no_transcript + transcribed` and the one-sided
+99% Newcombe bounds. The provisional trip uses the exact upper binomial
+tail under the incumbent window's rate. Trip at a tail probability of 1%
+or less when the candidate rate exceeds the incumbent by at least the
+smaller of 10 percentage points and half the incumbent's remaining
+headroom. The floor for both arms is the first count for which all
+candidate outcomes failing would trip. An incumbent at 100% failure has
+no usable comparison.
+
+| Candidate share | Minimum bake | Floor at 60% incumbent | Floor at 77% incumbent |
+| ---: | ---: | ---: | ---: |
+| 10% | 30 min | 10 | 18 |
+| 25% | 20 min | 10 | 18 |
+| 50% | 20 min | 10 | 18 |
+| 75% | 20 min | 10 | 18 |
+| 90% | 20 min | 10 | 18 |
+
+At the 77% example, the first stage needs 18 sessions per arm and trips
+only on total candidate failure at that floor. With the measured median
+20-minute volume, approximately 27 of 28 failures at 25% and 50 of 55
+failures at 50% would trip. Report smaller regressions with their bounds.
+These examples illustrate detection limits. The November 26–29 baseline
+contains real provider-path failures and does not identify live dispatch
+or terminal branch on each session outcome. Keep the lane dark pending the
+Release desk investigation and an off-peak incumbent instrumentation run.
+
+The provisional socket-close ceiling uses the final five minutes of the
+same window. Exclude planned drain closes, require 25 remaining closes per
+arm, and trip when closes per observed socket-hour exceed three times the
+incumbent's rate. Normalizing by exposure lets the arms carry different
+weights without making a larger arm look less healthy solely from volume.
+Missing telemetry or a sample below a floor holds the stage. Health or
+capacity failure trips immediately.
+
+The read-only tools are `python3 -m scripts.listen_canary_preflight`,
+`python3 -m scripts.listen_canary_guard RECEIPT.json`, and
+`python3 -m scripts.listen_canary_routes SNAPSHOT.json --incumbent a
+--from-share 0 --to-share 10`, run from `backend/`. The route plan carries
+the snapshot fingerprint and preserves unrelated path matchers.
+
+The protected Listen workflow's `canary-permissions` mode runs only
+the readback job, with the pinned main SHA and existing prod WIF identity.
+It checks the named map, both backend services and both zonal NEG sets.
+Its receipt distinguishes a missing resource from an omitted permission
+and refuses all unresolved results. The release owner can dispatch it
+after workflow review and merge by setting `environment=prod` and
+`expected_sha` to the exact current main SHA. A successful readback only
+establishes the tested permissions.
+
+The zero-replica slot B overlay is
+`backend/deploy/listen-canary-slot-b.values.yaml`. Render the existing chart
+with the production values followed by this overlay and a pinned image,
+under release name `prod-omi-backend-listen-slot-b`. The distinct release
+selector and NEG keep it separate from the serving endpoints. It reuses
+the existing workload identity and starts with HPA disabled.
+
+Deployment still needs an authorized route writer, stage and drain
+orchestration, and a dispatch-recorded rollback target. Both slots must
+expose the exact reconnect and stream-error series after the off-peak
+instrumentation roll before peak activation.
+
+## Coordinator-owned STT experiment
+
 `backend/scripts/render_listen_canary.py` renders **only** the chart's Deployment,
 renames it `prod-omi-backend-listen-canary`, pins a registry digest and fixes
 replicas. Prod requires an explicit coordinator-captured main Deployment

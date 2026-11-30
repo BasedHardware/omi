@@ -1929,3 +1929,4 @@ admission.
 | `OCCASION_CONVERSATIONS_ENABLED` | 2026-11-29 | SCA-5535 PR4b deleted the Episodes engine; nothing reads it (ruling: David 2026-11-29, delete Episodes, recorded on anx card:m-legacy). |
 | `MEETING_NOTES_EPISODE_EFFORT` | 2026-11-29 | SCA-5535 PR4a deleted its only reader with the unreachable Episodes modules. |
 | `MEETING_NOTES_EPISODE_THINKING_MAX_INPUT_BYTES` | 2026-11-29 | SCA-5535 PR4a deleted its only reader with the unreachable Episodes modules. |
+| `DREAM_STATE_PASS_MODE` | 2026-11-16 | SCA-5315: a96ada8922c deleted the Dream state pass and its only reader on 2026-11-16. The shadow value stayed on backend-sync and backend-sync-backfill; this row lets the deployer drop it. |
