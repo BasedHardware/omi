@@ -245,6 +245,22 @@ async def test_closed_record_with_an_uncommitted_unit_keeps_phone_custody_then_s
     assert capacity.sample(covered.client) == {'bytes': 0, 'files': 0}
 
 
+async def test_record_with_a_prior_handoff_and_an_uncommitted_unit_answers_retry_then_settles(covered, monkeypatch):
+    # Review F5 re-check: with a prior handoff the legacy path must not run, and a
+    # new hold would only be polled; answer the retry wait so a later upload settles.
+    covered.client.rows[ROW_PATH] = {**covered.client.rows[ROW_PATH], 'record_wal_handoff_present': True}
+    covered.client.rows[(f'{NS}_jobs', 'segment')]['state'] = 'leased'
+    real_handoff = handoff.handoff
+    monkeypatch.setattr(handoff, 'handoff', AsyncMock(side_effect=AssertionError('held before commit')))
+    response = await covered.upload()
+    assert response.status_code == 503
+    assert json.loads(response.body)['code'] == 'record_capture_pending'
+    covered.check.assert_not_awaited()
+    covered.client.rows[(f'{NS}_jobs', 'segment')]['state'] = 'committed'
+    monkeypatch.setattr(handoff, 'handoff', real_handoff)
+    assert (await covered.upload()).status_code == 200
+
+
 async def test_settlement_kill_switch_restores_phase_1(covered, monkeypatch):
     monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'false')
     response = await covered.upload()
