@@ -580,11 +580,15 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
       ];
 }
 
-/// iOS accessibility text sizes (AX1 and up) and Android's largest font sizes.
-bool _accessibilityText(BuildContext context) => MediaQuery.textScalerOf(context).scale(1) >= 1.6;
+/// The first iOS accessibility text size (AX1); Android's largest font sizes reach it too.
+const _accessibilityScale = 1.6;
 
-/// The pinned footer. At accessibility text sizes it stops at 40% of the screen and scrolls, anchored
-/// to the bottom so the button and legal line stay in view and the page above keeps room for the plans.
+/// iOS accessibility text sizes (AX1 and up) and Android's largest font sizes.
+bool _accessibilityText(BuildContext context) => MediaQuery.textScalerOf(context).scale(1) >= _accessibilityScale;
+
+/// The pinned footer. At accessibility text sizes its text stops growing at AX1, so the price line and
+/// the button fit on screen together (the timeline above repeats the price at full size), and it stops
+/// at 40% of the screen and scrolls, anchored to the bottom so the button and legal line stay in view.
 class _Footer extends StatelessWidget {
   const _Footer({super.key, required this.scrollable, required this.child});
 
@@ -596,7 +600,10 @@ class _Footer extends StatelessWidget {
     if (!scrollable) return child;
     return ConstrainedBox(
       constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.4),
-      child: SingleChildScrollView(reverse: true, child: child),
+      child: SingleChildScrollView(
+        reverse: true,
+        child: MediaQuery.withClampedTextScaling(maxScaleFactor: _accessibilityScale, child: child),
+      ),
     );
   }
 }

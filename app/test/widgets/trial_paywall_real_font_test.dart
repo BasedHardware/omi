@@ -16,7 +16,8 @@ import 'guided_voice_render_test.dart' show loadFonts;
 // The trial paywall laid out with the real SF Pro metrics an iPhone uses, not the square test glyphs:
 // long Restore labels keep their full size at the default text size, a small phone at the first
 // accessibility size still shows the price line and the button, and at the largest accessibility size
-// the brand is whole, the dates read as words and the footer leaves the page most of the screen.
+// the brand is whole, the dates read as words, the price line sits right above the button and the
+// footer leaves the page most of the screen.
 
 const _offer = PaywallOffer(
   tierId: 'unlimited',
@@ -107,14 +108,11 @@ void main() {
         expect(rect.top, greaterThanOrEqualTo(footer.top), reason: key);
         expect(rect.bottom, lessThanOrEqualTo(size.height - 34), reason: key);
       }
-      // The price line scrolls inside the footer; its last line ("year") stays next to the button.
+      // The whole price line is on screen right above the button, without scrolling.
       final price = tester.getRect(find.byKey(const Key('trial_paywall_price_terms')));
-      expect(price.bottom, greaterThan(footer.top), reason: 'price $price');
-      await tester.drag(find.byKey(const Key('trial_paywall_footer')), const Offset(0, 600));
-      await tester.pumpAndSettle();
-      expect(tester.getRect(find.byKey(const Key('trial_paywall_price_terms'))).top,
-          greaterThanOrEqualTo(footer.top - 0.5),
-          reason: 'the whole price line is reachable');
+      final cta = tester.getRect(find.byKey(const Key('trial_paywall_cta')));
+      expect(price.top, greaterThanOrEqualTo(footer.top), reason: 'price $price');
+      expect(price.bottom, lessThanOrEqualTo(cta.top), reason: 'price $price above button $cta');
       debugDefaultTargetPlatformOverride = null;
     });
 
@@ -149,6 +147,9 @@ void main() {
       expect(
           find.ancestor(of: find.byKey(const Key('trial_paywall_cta')), matching: find.byType(SingleChildScrollView)),
           findsNothing);
+      final list = find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first;
+      await tester.scrollUntilVisible(find.text('Nov 22, 2026'), 120, scrollable: list);
+      await tester.pumpAndSettle();
       final today = tester.getRect(find.text('Today'));
       final date = tester.getRect(find.text('Nov 22, 2026'));
       expect(date.left, greaterThan(today.right), reason: 'date chip beside the title');
