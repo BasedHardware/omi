@@ -106,7 +106,7 @@ class _RecordEnvelope:
             offset = int(round((item.capture_at - start) * RATE / HOP_SAMPLES))
             lo, hi = max(0, offset), min(count, offset + len(env))
             if hi > lo:
-                out[lo:hi] = np.where(np.isnan(out[lo:hi]), env[lo - offset : hi - offset], out[lo:hi])
+                out[lo:hi] = np.fmax(out[lo:hi], env[lo - offset : hi - offset])  # NaN-aware overlap
         return out
 
 
@@ -120,7 +120,7 @@ def _unit_outcome(levels: np.ndarray, starts: np.ndarray, record: np.ndarray, pa
         window = record[index]
         missing = np.isnan(window).any(axis=1)
         with np.errstate(invalid='ignore'):
-            median = np.median(np.where(np.isnan(window), SILENCE_DBFS, window), axis=1)
+            median = np.median(np.nan_to_num(window, nan=SILENCE_DBFS), axis=1)
         heard = ~missing & ((median >= SPEECH_FLOOR_DBFS) | (median >= levels - MARGIN_DB))
         count = int(heard.sum())
         if count == len(levels):
