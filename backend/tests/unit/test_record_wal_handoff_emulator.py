@@ -459,6 +459,8 @@ async def test_positioned_upload_commits_and_replays_before_handoff(duplicate_wo
     request = case.request('scope')
     monkeypatch.setenv('K_SERVICE', 'backend-sync')
     monkeypatch.setenv('RECORD_WAL_DUPLICATE_SOURCE_FENCE_VERIFIED', 'true')
+    # The fence qualifies; an explicit cohort enables settlement (review F3).
+    monkeypatch.setenv('RECORD_WAL_DUPLICATE_PERCENT', '100')
     monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'true')
     monkeypatch.setenv('SYNC_CONTENT_ID_SECRET', 'fixture')
     monkeypatch.setattr(live_upload, 'FirestoreStore', lambda *_: case.store)
