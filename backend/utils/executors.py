@@ -46,6 +46,7 @@ import logging
 import os
 import queue
 import threading
+import time
 from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
@@ -363,6 +364,7 @@ postprocess_executor = MonitoredThreadPoolExecutor(
     max_workers=int(os.getenv('POSTPROCESS_EXECUTOR_WORKERS', '24')),
     thread_name_prefix="postproc",
 )
+mcp_rollup_executor = MonitoredThreadPoolExecutor(name="mcp_rollup", max_workers=2, thread_name_prefix="mcp-rollup")
 cleanup_executor = MonitoredThreadPoolExecutor(name="cleanup", max_workers=4, thread_name_prefix="cleanup")
 # Sized to the conversation-erasure queue's maxConcurrentDispatches: a delivered task
 # never waits here against its dispatch deadline, and a cleanup burst never waits in
@@ -428,6 +430,7 @@ _ALL_EXECUTORS = [
     ios_from_segments_executor,
     record_language_executor,
     postprocess_executor,
+    mcp_rollup_executor,
     cleanup_executor,
     erasure_executor,
     storage_executor,
@@ -894,11 +897,26 @@ async def drain_background_tasks(timeout: float = 10.0) -> int:
     return len(tasks)
 
 
+def shutdown_mcp_rollup_executor():
+    """Close admission and give both rollup workers one shared drain budget."""
+    deadline = time.monotonic() + 2.0
+    mcp_rollup_executor.shutdown(wait=False, cancel_futures=False)
+    # The worker set is stable once shutdown closes admission. ThreadPoolExecutor
+    # has no timed shutdown, so join the existing workers against one deadline.
+    for worker in mcp_rollup_executor._threads:
+        worker.join(timeout=max(0.0, deadline - time.monotonic()))
+    if any(worker.is_alive() for worker in mcp_rollup_executor._threads):
+        logger.warning('MCP rollup executor still draining after shutdown deadline')
+
+
 def shutdown_executors():
     """Shut down all shared executors. Called at app shutdown."""
     for executor in _ALL_EXECUTORS:
         try:
-            executor.shutdown(wait=False, cancel_futures=True)
+            if executor is mcp_rollup_executor:
+                shutdown_mcp_rollup_executor()
+            else:
+                executor.shutdown(wait=False, cancel_futures=True)
         except Exception as e:
             logger.warning(f"Error shutting down {executor.name} executor: {e}")
 

@@ -231,6 +231,7 @@ def test_get_executor_metrics_returns_all_pools():
         'sync',
         'record_language',
         'postprocess',
+        'mcp_rollup',
         'cleanup',
         'erasure',
         'storage',
@@ -677,6 +678,42 @@ def test_shutdown_cancels_deferred_payloads_without_retrying_on_a_closed_pool():
     finally:
         release.set()
         pool.shutdown()
+
+
+def test_shutdown_preserves_rollup_queue_after_shared_worker_deadline(monkeypatch, caplog):
+    from utils import executors
+
+    release = threading.Event()
+
+    def hold_worker(started):
+        started.set()
+        release.wait(10)
+
+    with (
+        MonitoredThreadPoolExecutor('test-mcp-rollup', max_workers=2) as rollup,
+        MonitoredThreadPoolExecutor('test-postprocess', max_workers=1) as postprocess,
+    ):
+        monkeypatch.setattr(executors, 'mcp_rollup_executor', rollup)
+        monkeypatch.setattr(executors, '_ALL_EXECUTORS', [rollup, postprocess])
+        try:
+            for pool in (rollup, rollup, postprocess):
+                entered = threading.Event()
+                pool.submit(hold_worker, entered)
+                assert entered.wait(2)
+            pending_rollup = rollup.submit(lambda: 'recorded')
+            pending_postprocess = postprocess.submit(lambda: pytest.fail('shutdown ran queued shared work'))
+
+            started = time.monotonic()
+            executors.shutdown_executors()
+            assert time.monotonic() - started < 3.5
+            assert 'MCP rollup executor still draining after shutdown deadline' in caplog.text
+            assert not pending_rollup.done()
+            assert pending_postprocess.cancelled()
+            with pytest.raises(RuntimeError, match='cannot schedule new futures after shutdown'):
+                rollup.submit(lambda: None)
+        finally:
+            release.set()
+        assert pending_rollup.result(2) == 'recorded'
 
 
 @pytest.mark.asyncio

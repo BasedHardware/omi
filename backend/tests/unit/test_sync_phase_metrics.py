@@ -290,7 +290,12 @@ def app_shutdown_handler():
 
 
 def test_app_shutdown_stops_and_joins_metrics_worker(monkeypatch, app_shutdown_handler):
+    from utils import executors
+
+    shutdown_rollup = Mock()
+    monkeypatch.setattr(executors, 'shutdown_mcp_rollup_executor', shutdown_rollup)
     namespace = {
+        'asyncio': asyncio,
         'app': SimpleNamespace(state=SimpleNamespace()),
         'batch_pressure': SimpleNamespace(stop=AsyncMock()),
         'flush_active': AsyncMock(),
@@ -306,6 +311,7 @@ def test_app_shutdown_stops_and_joins_metrics_worker(monkeypatch, app_shutdown_h
     monkeypatch.setattr(metrics, '_flush', flush)
     try:
         asyncio.run(namespace['shutdown_event']())
+        shutdown_rollup.assert_called_once_with()
         assert metrics._flush_shutdown.is_set()
         assert not flush.worker.is_alive()
         assert flush.pending.unfinished_tasks == 0

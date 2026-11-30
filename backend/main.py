@@ -595,13 +595,14 @@ async def shutdown_event():
     # Keep the shutdown cleanup self-contained for isolated lifecycle callers.
     import logging
 
-    from utils.executors import db_executor, run_blocking
+    from utils.executors import db_executor, run_blocking, shutdown_mcp_rollup_executor
     from database.pinecone_partition_state import drain_mutations
     from database.pinecone_mutation_lifecycle import drain_on_shutdown
 
     # Run before other bounded drains consume the platform shutdown grace.
     # Do not queue behind the same DB workers whose provider calls are draining.
-    await drain_on_shutdown(drain_mutations)
+    # Uvicorn can exit via SIGTERM after lifespan shutdown, before atexit runs.
+    await asyncio.gather(drain_on_shutdown(drain_mutations), asyncio.to_thread(shutdown_mcp_rollup_executor))
     if restore_signal := getattr(app.state, 'pinecone_restore_signal', None):
         restore_signal()
 

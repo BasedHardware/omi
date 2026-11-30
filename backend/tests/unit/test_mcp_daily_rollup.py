@@ -124,13 +124,14 @@ def test_success_path_queues_rollup_without_blocking_raw_event(monkeypatch):
     capture = Mock(return_value=True)
     queued = []
     monkeypatch.setattr(analytics, 'emit_product_event', capture)
-    monkeypatch.setattr(analytics, 'submit_with_context', lambda executor, fn, **kw: queued.append((fn, kw)))
+    monkeypatch.setattr(analytics, 'submit_with_context', lambda executor, fn, **kw: queued.append((executor, fn, kw)))
     monkeypatch.delenv(rollup.ENABLED_ENV, raising=False)
     analytics.schedule_mcp_tool_use_succeeded(uid='u', tool_name='get_memories', client_name='codex', initiator='user')
     assert capture.call_args.kwargs['event'] == 'MCP Tool Use Succeeded'
     assert len(queued) == 1
-    fn, kwargs = queued[0]
+    executor, fn, kwargs = queued[0]
     occurred_at = capture.call_args.kwargs['timestamp']
+    assert executor is analytics.mcp_rollup_executor
     assert fn is rollup.record_success
     assert kwargs == {'uid': 'u', 'client': 'codex', 'tool': 'get_memories', 'initiator': 'user', 'now': kwargs['now']}
     # The UTC day comes from the success time, not from when the queued task runs.

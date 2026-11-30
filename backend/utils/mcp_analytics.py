@@ -28,7 +28,7 @@ from typing import Any, List, Mapping, Optional
 
 import database.redis_db as redis_db
 from utils import mcp_daily_rollup
-from utils.executors import postprocess_executor, submit_with_context
+from utils.executors import mcp_rollup_executor, postprocess_executor, submit_with_context
 from utils.product_telemetry import emit_product_event
 from utils.mcp_server.constants import MCP_MAX_BATCH_MESSAGES
 from utils.mcp_server.registry import TOOL_SPECS
@@ -443,7 +443,7 @@ def schedule_mcp_daily_rollup(
         return
     try:
         submit_with_context(
-            postprocess_executor,
+            mcp_rollup_executor,
             mcp_daily_rollup.record_success,
             uid=uid,
             client=client_name if client_name in _MCP_CLIENT_NAMES else "unknown",
