@@ -42,7 +42,7 @@ func (s *Service) Admit(ctx context.Context, req AdmissionRequest) (Intent, erro
 		if req.RequiresBYOK || !req.DispatchAvailable || s.Folded == nil {
 			return Intent{}, ErrDispatchUnavailable
 		}
-		return s.admitFoldedSync(ctx, req.Ref)
+		return s.admitFoldedSync(ctx, req)
 	}
 	if req.Trigger == rules.SilentBackfill && (req.BackfillRunID == "" || req.ExpectedUpdateTime.IsZero() || req.RequiresBYOK) {
 		return Intent{}, ErrInvalid

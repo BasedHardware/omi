@@ -6,7 +6,8 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 )
 
-func (s *Service) admitFoldedSync(ctx context.Context, ref Ref) (Intent, error) {
+func (s *Service) admitFoldedSync(ctx context.Context, req AdmissionRequest) (Intent, error) {
+	ref := req.Ref
 	var intent Intent
 	err := s.Queue.Tenant(ctx, ref.Owner, func(scope *queue.Scope) error {
 		return scope.Subject(ctx, Kind, ref.ID, func() error {
@@ -18,6 +19,12 @@ func (s *Service) admitFoldedSync(ctx context.Context, ref Ref) (Intent, error) 
 			}
 			if intent.Ref != ref || !intent.FoldedSync() {
 				return ErrInvalid
+			}
+			if req.PendingOwnerEpoch > 0 && intent.OwnerEpoch-1 != req.PendingOwnerEpoch {
+				return ErrStale
+			}
+			if !bound && req.ExpectedSourceRevision > 0 && intent.SourceRevision != req.ExpectedSourceRevision {
+				return ErrSourceChanged
 			}
 			job, err := enqueueIntent(ctx, scope, intent)
 			if err != nil {

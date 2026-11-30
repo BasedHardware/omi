@@ -90,6 +90,8 @@ type AdmissionRequest struct {
 	RequiresBYOK            bool
 	RequiresDispatch        bool
 	DispatchAvailable       bool
+	PendingOwnerEpoch       int64
+	ExpectedSourceRevision  int64
 	RecoveryCutoff          time.Time
 	QuietGeneration         int64
 	RequireExpiredLease     bool

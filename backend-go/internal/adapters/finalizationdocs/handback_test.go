@@ -26,6 +26,15 @@ func TestCompletedHandbackSealsEpochAndKeepsReceipts(t *testing.T) {
 	kind.Formats = append(kind.Formats, finalization.FoldedSyncFormat)
 	h := queuetest.Open(t, queuetest.Policy(), kind)
 	service := &finalization.Service{Queue: h.Store, Lifecycle: store, Folded: store, Handback: store}
+	req.PendingOwnerEpoch = 2
+	if _, err := service.Admit(t.Context(), req); !errors.Is(err, finalization.ErrStale) {
+		t.Fatalf("outdated owner event: %v", err)
+	}
+	req.PendingOwnerEpoch, req.ExpectedSourceRevision = 1, 3
+	if _, err := service.Admit(t.Context(), req); !errors.Is(err, finalization.ErrSourceChanged) {
+		t.Fatalf("outdated source event: %v", err)
+	}
+	req.ExpectedSourceRevision = 4
 	intent, err := service.Admit(t.Context(), req)
 	if err != nil || !intent.FoldedSync() {
 		t.Fatalf("admit: %+v %v", intent, err)

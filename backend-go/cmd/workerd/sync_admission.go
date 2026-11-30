@@ -21,8 +21,10 @@ const syncHandbackPath = "/internal/finalization/sync-handback"
 const syncRedrivePath = "/internal/finalization/sync-redrive"
 
 type syncAdmissionRequest struct {
-	Owner        string `json:"owner"`
-	Conversation string `json:"conversation"`
+	Owner          string `json:"owner"`
+	Conversation   string `json:"conversation"`
+	PendingEpoch   int64  `json:"pending_epoch,omitempty"`
+	SourceRevision int64  `json:"source_revision,omitempty"`
 }
 
 type syncAdmissionResponse struct {
@@ -92,13 +94,14 @@ func (h syncAdmissionEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&req); err != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) ||
-		!validStatusID(req.Owner) || !validStatusID(req.Conversation) {
+		!validStatusID(req.Owner) || !validStatusID(req.Conversation) || req.PendingEpoch <= 0 {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
 	intent, err := h.family.Admit(ctx, finalization.AdmissionRequest{
 		Ref: finalization.Ref{Owner: req.Owner, ID: req.Conversation}, Trigger: rules.SyncUpdate,
-		RequiresDispatch: true, DispatchAvailable: true,
+		RequiresDispatch: true, DispatchAvailable: true, PendingOwnerEpoch: req.PendingEpoch,
+		ExpectedSourceRevision: req.SourceRevision,
 	})
 	switch {
 	case errors.Is(err, queue.ErrErased), errors.Is(err, finalization.ErrStale):

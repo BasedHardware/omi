@@ -143,7 +143,7 @@ func TestOrdinarySyncReplay(t *testing.T) {
 
 func replaySyncAdmission(t *testing.T, family *finalization.Service, input ordinaryReplayInput) finalization.Intent {
 	t.Helper()
-	body, err := json.Marshal(syncAdmissionRequest{Owner: input.Owner, Conversation: input.Conversation})
+	body, err := json.Marshal(syncAdmissionRequest{Owner: input.Owner, Conversation: input.Conversation, PendingEpoch: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
