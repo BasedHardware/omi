@@ -440,11 +440,9 @@ void omi_sim_dfu(int op)
 static void finish_dfu(struct k_work *work)
 {
     ARG_UNUSED(work);
-    if (!sim_dfu_callback) {
-        return;
-    }
-    if (!safe_mode_active()) {
-        /* Manual entry samples the button for up to 10 s before SAFE starts. */
+    if (!sim_dfu_callback || !safe_mode_active()) {
+        /* Manual entry samples the button for up to 10 s, before any settings
+         * access and before SAFE starts and registers its DFU callback. */
         k_work_schedule(k_work_delayable_from_work(work), K_SECONDS(1));
         return;
     }
