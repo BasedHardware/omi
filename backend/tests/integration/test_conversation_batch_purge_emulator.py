@@ -2141,7 +2141,7 @@ def test_tokenless_write_cache_is_limited_to_existing_compute_admitted_leases(pl
     monkeypatch.setattr(cache, '_redis', lambda: redis)
     monkeypatch.setattr(cache, 'available', lambda client: True)
     monkeypatch.setattr(authority, 'ttl_disabled', lambda: False)
-    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_tokenless_write_cache":100,"bpp_tokenless_write_audit":100}')
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_tokenless_write_cache":100}')
     store = FirestoreStore('batch_pipeline_dev', firestore_client=plane.client)
     assert store.run(lambda tx: tx._probe_write_privacy(plane.uid, ('source',), 0)) == 0
 
@@ -2178,6 +2178,8 @@ def test_tokenless_write_cache_is_limited_to_existing_compute_admitted_leases(pl
         'submit',
         lambda run, *args: pending_audits.append((run, args)) or MagicMock(),
     )
+    # Install the controlled executor before enabling any audit reads.
+    monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_tokenless_write_cache":100,"bpp_tokenless_write_audit":100}')
     monkeypatch.setattr(audit, '_ROLE', 'integration')
     agree_by_role = audit.AUDIT_BY_ROLE.labels('integration', 'agree')._value
     before_role = agree_by_role.get()
