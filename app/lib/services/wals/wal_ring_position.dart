@@ -1,3 +1,5 @@
+// Translate witnessed live frame ordinals into physical ring positions.
+// The sealed WAL retains only geometry established within one connection.
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
