@@ -5,8 +5,9 @@
 `utils/conversations/v3/outline.py` `stretches` takes `settle_older`, which only the live builder pass sets
 (`service.reconcile`, never derive or on-open). With `CONVERSATIONS_V3_SETTLE_ON_LANDING`, `_settle_older` leaves out
 an older stretch (newer speech follows it) whose speech is older than the lock delay but landed less than the lock
-delay ago, when no conversation has placed any of its recordings yet (no claims) and none of them has lines in
-another stretch. Manual-end and window-cap stretches are planned as before. Its recordings carry
+delay ago, when no loaded recording's audio covers the silence gap after its last line (recorded silence proves it
+ended), no conversation has placed any of its recordings yet (no claims) and none of them has lines in another
+stretch. Manual-end and window-cap stretches are planned as before. Its recordings carry
 `outline.SETTLE_UNTIL` (landing plus the lock delay): `preview_wakes` keeps them pending until then and
 `_after_projection` wakes the owner at that instant (`omi_conversations_v3_settle_older_total`). Contract:
 [Recording-derived conversations v3](../../listen_pusher_pipeline.mdx#recording-derived-conversations-v3).
@@ -28,10 +29,13 @@ case this change waits for.
 
 ## Latency and cost
 
-- **Old speech landing behind newer speech:** its card appears up to the lock delay (5 min) after its last file
-  lands instead of at once, as the newest stretch already waits. A file landing in that window joins it.
-- **Everything else:** unchanged. Live speech, the newest stretch, placed stretches, backfill, re-derive and on-open
-  passes keep their plan.
+- **Old speech landing behind newer speech, with no recorded audio after it:** its card appears up to the lock delay
+  (5 min) after its last file lands instead of at once, as the newest stretch already waits. A file landing in that
+  window joins it. Production, same 24 h: 25,308 of 116,211 completed v3 cards were built from speech over 5 minutes
+  old and finished within 4 minutes; in a 1,500-card sample, 71% had their own recorded silence after them and are
+  unchanged, so at most about 7,200 cards a day (about 6%, half of them hidden from Home) wait.
+- **Everything else:** unchanged. Live speech, the newest stretch, older stretches followed by recorded silence,
+  placed stretches, backfill, re-derive and on-open passes keep their plan.
 - **Reads and writes:** passes during the wait re-read the waiting recordings and rewrite their pending stamp; the
   stretch gets no outline call until it is planned. In the lab scenario the fix made 42 fewer reads, 13 fewer
   writes and 4 fewer outline calls than `origin/main`.

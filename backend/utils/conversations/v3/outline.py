@@ -557,20 +557,30 @@ def stretches(
             ).encode()
         ).hexdigest()
     if settle_older and settle_on_landing:
-        groups = _settle_older(groups, members, now, lock_delay)
+        groups = _settle_older(groups, members, now, silence_gap, lock_delay)
     return groups
 
 
-def _settle_older(groups, members, now, lock_delay):
+def _audio_covers(members, left, right):
+    """Whether the loaded recordings' audio covers ``[left, right]`` (joins within policy.CAPTURE_SKEW)."""
+    cursor = left
+    for start, end in sorted(bounds for bounds in map(_bounds, members) if None not in bounds):
+        if start > cursor + policy.CAPTURE_SKEW:
+            break
+        cursor = max(cursor, end)
+    return cursor >= right
+
+
+def _settle_older(groups, members, now, silence_gap, lock_delay):
     """The stretches to plan now: an older one of old speech that landed recently waits while it settles.
 
     Only the newest stretch may stay open, so every older one finishes at once, however recently its speech landed.
     Device sync delivers old audio file by file, often after newer speech: each file's stretch then finished on
     arrival, and the next file of the same talk, landing a minute later, became a card of its own. A stretch that
-    is old by its speech clock but not yet by its landing clock is left out until its own lock delay has passed after
-    its last landing, as the newest stretch waits, with its sources pending until then (SETTLE_UNTIL); a file
-    landing meanwhile joins it. A stretch with a placed source (claims), a source it shares with another stretch, or
-    a manual-end or window-cap bound is planned as before.
+    is old by its speech clock but not yet by its landing clock, and whose next silence gap of audio has not landed,
+    is left out until its own lock delay has passed after its last landing, as the newest stretch waits, with its
+    sources pending until then (SETTLE_UNTIL); a file landing meanwhile joins it. A stretch with a placed source
+    (claims), a source it shares with another stretch, or a manual-end or window-cap bound is planned as before.
     """
     by_id = {row['id']: row for row in members}
     stretch_of = {}
@@ -586,6 +596,8 @@ def _settle_older(groups, members, now, lock_delay):
             # delay has passed or a manual end cut it): old speech that has just landed.
             and now - group['end'] >= lock_delay
             and not group['locked']
+            # Recorded silence after it proves it ended; audio not yet landed may still carry its speech.
+            and not _audio_covers(members, group['end'], group['end'] + silence_gap)
             and not group.get('after_manual_end')
             and not group.get('window_cap_end')
             and not group.get('after_window_cap')

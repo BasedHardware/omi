@@ -82,7 +82,7 @@ def test_a_file_landing_inside_the_wait_joins_the_stretch_and_moves_its_deadline
 
 @pytest.mark.parametrize(
     'case',
-    ['placed', 'shared', 'manual_end', 'settled', 'recent_speech'],
+    ['placed', 'shared', 'manual_end', 'settled', 'recent_speech', 'recorded_silence'],
 )
 def test_main_plans_the_older_stretch_whenever_it_is_not_an_unplaced_settling_one(case):
     first = talk('f1', T0, 120, ARRIVAL)
@@ -103,6 +103,9 @@ def test_main_plans_the_older_stretch_whenever_it_is_not_an_unplaced_settling_on
         first['transcript_segments'].append({'id': 'late', 'text': 'word ' * 12, 'start': 3000.0, 'end': 3010.0})
     elif case == 'manual_end':
         first['v3_manual_end'] = True
+    elif case == 'recorded_silence':
+        # Its audio runs on past a whole silence gap with no speech: it ended, and nothing more of it can land.
+        first['finished_at'] = T0 + timedelta(minutes=15)
     else:
         first['v3_speech_landed_at'] = ARRIVAL - LOCK
     groups = stretches([first, newer], now, settle_older=True)
