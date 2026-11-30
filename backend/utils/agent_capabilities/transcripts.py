@@ -134,13 +134,21 @@ def filter_projected_translations(uid, conversation):
         ]
 
 
-def load_entries(uid, conversation_id, *, firestore_client=None, transaction=None, read_budget=None):
-    """Owner-scoped overlay read, including use inside a source-bind transaction."""
+def load_overlay_document(uid, conversation_id, *, firestore_client=None, transaction=None, read_budget=None):
+    """Read the owner-scoped correction snapshot for a legacy conversation."""
     client = firestore_client or review_store.client()
     reference = client.collection('users').document(uid).collection('transcript_corrections').document(conversation_id)
     raw = budgeted_document_get(reference, read_budget, transaction=transaction).to_dict()
     if raw is None:
         raise review_store.ReviewConflict('Transcript correction overlay unavailable')
+    return raw
+
+
+def load_entries(uid, conversation_id, *, firestore_client=None, transaction=None, read_budget=None):
+    """Owner-scoped overlay read, including use inside a source-bind transaction."""
+    raw = load_overlay_document(
+        uid, conversation_id, firestore_client=firestore_client, transaction=transaction, read_budget=read_budget
+    )
     rows = review_store.require_doc(uid, raw).get('source')
     if not isinstance(rows, list) or len(rows) > 10000:
         raise review_store.ReviewConflict('Transcript correction overlay invalid')
