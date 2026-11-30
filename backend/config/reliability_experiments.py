@@ -40,6 +40,7 @@ COMMIT_WAKE_FLAG_KEY = 'commit_wake'
 VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY = 'vendor_recognizer_on_opened_app'
 TITLE_AT_END_FLAG_KEY = 'title_at_end'
 LIVE_WORDS_CASCADE_FLAG_KEY = 'live_words_cascade'
+ONE_CAPTURE_TRANSPORT_FLAG_KEY = 'one_capture_transport'
 
 # name -> what turning it on changes. Register here before using a name.
 EXPERIMENTS = {
@@ -144,6 +145,16 @@ EXPERIMENTS = {
         'exception to "client-authored text is display only": phone-authored words reach the summary prompt, '
         'and only there, so the notes (title, summary, proposed action items) can reflect them. Off, the message is ignored, live_tail is dropped unread, nothing is stored and the '
         'summary and the rewrite rule are the baseline.'
+    ),
+    ONE_CAPTURE_TRANSPORT_FLAG_KEY: (
+        'One transport per listen session. (1) The phone-file grant (mobile_standard_batch with the on-phone '
+        'preview) is given only to a session the server itself transcribes in batch (server_batch_only). A '
+        'session it recognises live (a language batch does not take, a profile mismatch, a capture it does not '
+        'own) is refused with outcome live_session, keeps its ordinary provider stream from the first frame and '
+        'gets no grant on renewal, so its audio never also arrives as phone files. (2) mobile_batch_admission '
+        'carries server_batch_only, true or false, on every renewal, so a phone can keep pendant audio off a '
+        'batch-only socket and resume at once if the session turns live (the app half of this experiment). Off, '
+        'the grant ignores how the session is transcribed and the renewal carries no session mode.'
     ),
 }
 
