@@ -14,8 +14,9 @@
 - Uncovered uploads for a closed record are held as in phase 1. Uploads for an open record, or a closed record with
   an uncommitted job, are never settled: they keep today's strict 503 until the record closes and commits.
 - An envelope match never stands in for a source-position proof: when the upload carries positions and that proof
-  is in settle mode or found a conflict, settlement is skipped (`position_proof_required`) and the strict 503 keeps
-  phone custody. A bundle settles only when every file is covered.
+  is in settle mode or found a conflict, settlement is skipped (`position_proof_required`) and the upload takes the
+  unchanged strict path: only a byte-identical match aliases, anything else gets the 503 that keeps phone custody.
+  A bundle settles only when every file is covered.
 
 Contract: [Native record WAL custody handoff (phase 2: settlement)](../../listen_pusher_pipeline.mdx#native-record-wal-custody-handoff-phase-2-settlement).
 

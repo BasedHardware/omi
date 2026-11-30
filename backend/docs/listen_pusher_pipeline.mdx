@@ -10332,9 +10332,11 @@ memoized under the coverage-wait key with an `envelope_v1:` prefix).
 - **Source positions present:** when the upload carries source positions
   (`RECORD_WAL_SOURCE_POSITIONS_ENABLED`) and that proof is in settle mode or
   found a conflicting span, the envelope check never runs and never settles
-  (`position_proof_required`). The upload keeps the strict 503 (or, with a
-  prior handoff, the pending 503), so a failed position proof cannot fall
-  through to a covered answer.
+  (`position_proof_required`). With a prior handoff the route answers the
+  pending 503. Without one the upload takes the existing strict path,
+  unchanged: only a byte-identical match against committed record audio can
+  alias and answer covered; anything else gets the 503 that keeps phone
+  custody. A failed position proof never reaches an envelope settlement.
 - **Partially covered bundle:** every file of the bundle must be covered; one
   uncovered file keeps the whole bundle held and the phone copy unreleased.
 - A privacy or authority change between handoff and settlement leaves the
