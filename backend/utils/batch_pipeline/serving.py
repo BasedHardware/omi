@@ -50,12 +50,13 @@ from utils.batch_pipeline.merge import OrderedMerge
 from utils.batch_pipeline.metrics import QueueMetrics
 from utils.batch_pipeline.scheduler import Scheduler
 from database.batch_pipeline_recovery_discovery import RecoveryCaller
-from utils.batch_pipeline.allowance_hold import AllowanceHolds, entitlement
+from utils.batch_pipeline.allowance_hold import OWNER_BATCH_SIZE, AllowanceHolds, entitlement
 from utils.batch_pipeline.retention import cleanup_completed_artifacts
 from utils.sync.stage import current_stage
 from utils.sync import reprocess
 
 HELD_PARTIAL_INTERVAL_SECONDS = 300
+ALLOWANCE_HOLD_TICK_SECONDS = 20.0
 # One maintenance tick chains held-partial pages into at most this much sweep
 # time; a pass stopped by either budget keeps its cursor and resumes on the
 # next supervisor tick instead of waiting out the interval above.
@@ -104,7 +105,6 @@ class Serving:
         self.reap_staging = reap_staging
         self.enrichment_sweep = enrichment_sweep
         self.recovery = recovery
-        self.allowance_hold_due = 0.0
         # Optional single-owner lease for periodic maintenance (see reconcile).
         self.leader = leader
         # A non-serving legacy /metrics process still runs idempotent maintenance,
@@ -119,6 +119,9 @@ class Serving:
         self.held_partial_due = 0.0
         # Restore redrives are rarer still: one bounded page per slow tick.
         self.release_held_due = 0.0
+        # Share one cadence across the dedicated loop and skipped-expiry maintenance.
+        self.allowance_hold_due = 0.0
+        self.allowance_hold_lock = Lock()
         # (monotonic instant, reads charged) pairs: the hourly read governor.
         # Per serving instance; the maintenance lease usually pins one leader.
         self.held_partial_reads: list[tuple[float, int]] = []
@@ -228,6 +231,19 @@ class Serving:
         if not run_held_expiry and self.legacy_metrics_leader is not None:
             return self.legacy_metrics_leader
         return self.leader
+
+    @with_batch_privacy_attempt
+    def tick_allowance_holds(self) -> int:
+        """Check one bounded due-owner batch on the shared maintenance lease."""
+        maintenance_leader = self._maintenance_leader(run_held_expiry=False)
+        if not self._leads(True, leader=maintenance_leader):
+            return 0
+        with self.allowance_hold_lock:
+            now = time.monotonic()
+            if now < self.allowance_hold_due:
+                return 0
+            self.allowance_hold_due = now + ALLOWANCE_HOLD_TICK_SECONDS
+        return AllowanceHolds(self.store, entitlement).tick(time.time(), owners=OWNER_BATCH_SIZE)
 
     def refresh_serving_fresh_guard(self) -> bool:
         """Use the same lease as the serving loop, which leaves expiry to its supervisor."""
@@ -400,6 +416,13 @@ class Serving:
         maintenance_leader=None,
     ):
         """Idempotent, transaction-fenced maintenance: cleanup, sweeps, discovery, recovery, drain."""
+        if not run_held_expiry:
+            try:
+                self.tick_allowance_holds()
+            except Exception as error:
+                logging.getLogger(__name__).warning(
+                    'event=batch_allowance_hold outcome=retry exception_type=%s', type(error).__name__
+                )
         leads = self.refresh_fresh_guard(leader=maintenance_leader)
         if self.metrics:
             if leads:
@@ -463,9 +486,6 @@ class Serving:
                 'event=batch_projection action=redrive_expired outcome=retry exception_type=%s', type(error).__name__
             )
         self.queue().recover(time.time(), caller=recovery_caller)
-        if time.monotonic() >= self.allowance_hold_due and self._leads(True, leader=maintenance_leader):
-            self.allowance_hold_due = time.monotonic() + 30
-            AllowanceHolds(self.store, entitlement).tick(time.time())
         page = self.ready_discovery.page()
         if page is not None:
             for _, owner_id in self.ready_discovery.owners(page):
@@ -578,6 +598,27 @@ async def _supervise_fresh_guard(stop):
             await asyncio.wait_for(stop.wait(), timeout=20)
         except asyncio.TimeoutError:
             pass
+
+
+async def _supervise_allowance_holds(stop):
+    # Keep allowance discovery independent of the broader reconciliation
+    # pass. Its bounded batches need a fixed cadence even when maintenance
+    # has unrelated slow work.
+    while not stop.is_set():
+        started = time.monotonic()
+        try:
+            service = await run_blocking(sync_executor, serving_for_stage, current_stage())
+            await run_blocking(sync_executor, service.tick_allowance_holds)
+        except Exception as error:
+            logging.getLogger(__name__).warning(
+                'event=batch_allowance_hold outcome=retry exception_type=%s', type(error).__name__
+            )
+        remaining = max(0.0, ALLOWANCE_HOLD_TICK_SECONDS - (time.monotonic() - started))
+        if remaining:
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=remaining)
+            except asyncio.TimeoutError:
+                pass
 
 
 async def _supervise_held_dead_letters(stop):
@@ -763,6 +804,7 @@ def start_serving_from_env():
             else:
                 loops = (
                     supervise(),
+                    _supervise_allowance_holds(stop),
                     drain(),
                     dispatch_recovery(),
                     _supervise_held_dead_letters(stop),
