@@ -376,7 +376,6 @@ class SummaryRepairDiscoveryOutcome(StrEnum):
 class RetryReason(StrEnum):
     UNKNOWN = 'unknown'
     LOCKED = 'locked'
-    ACCOUNT_GATE_BUSY = 'account_gate_busy'
     CALLBACK_PENDING = 'callback_pending'
     PERSISTENCE_FENCED = 'persistence_fenced'
     KILL_SWITCH_OFF = 'kill_switch_off'
