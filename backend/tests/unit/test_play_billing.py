@@ -709,33 +709,40 @@ def prod_play_env():
     return {key: str(env[key]['value']) for key in keys}
 
 
-def test_deployed_prod_values_send_nobody_to_play_without_the_rollout_cohort(
+def test_deployed_prod_values_send_every_play_build_to_google_play_and_nobody_else(
     monkeypatch, env, warm_subscription_route, prod_play_env
 ):
+    """Google rejects an Android update whose paywall is not Play's (Subscriptions policy, currency display)."""
     prod = prod_play_env
     assert prod == {
-        'ANDROID_BILLING': 'stripe',
+        'ANDROID_BILLING': 'play',
         'ANDROID_PLAY_BILLING_MIN_BUILD': '1617',
         'ANDROID_PLAY_BILLING_COHORT': '',
     }
     environ = {**prod, KEY_ENV: TEST_ACCOUNT_KEY}
-    for build in ('1617', '9999'):
+    # The answer for a store reviewer's fresh account must not depend on a cohort document.
+    monkeypatch.setattr(config.rollout_cohorts, 'in_rollout_cohort', lambda uid, name: pytest.fail('cohort read'))
+    for build in ('1617', '1659', '9999'):
+        assert config.client_uses_play('android', build, UID, environ) is True
+        assert config.client_uses_play('android', build, OTHER, environ) is True
+    # Builds without the Play code keep Stripe: the live store build (1500), the last rejected one (1605), 1616.
+    for build in ('1500', '1605', '1616', '', None):
         assert config.client_uses_play('android', build, UID, environ) is False
-    # The android-play-billing rollout cohort alone admits a test uid, on 1617 and later only.
-    with monkeypatch.context() as patch:
-        patch.setattr(
-            config.rollout_cohorts, 'in_rollout_cohort', lambda uid, name: uid == UID and name == 'android-play-billing'
-        )
-        assert config.client_uses_play('android', '1617', UID, environ) is True
-        assert config.client_uses_play('android', '1616', UID, environ) is False
-        assert config.client_uses_play('android', '9999', OTHER, environ) is False
-    # Switch-off response stays byte-identical under the deployed values.
-    baseline = _byok_subscription_json(monkeypatch, 'android', '9999')
+    for platform in ('ios', 'web', 'macos', 'windows', '', None):
+        assert config.client_uses_play(platform, '9999', UID, environ) is False
+    # Without the account-id secret no purchase can be bound, so nobody is sent to Play.
+    assert config.client_uses_play('android', '1617', UID, prod) is False
+    # Subscription response under the deployed values: unchanged below 1617 and off Android, Play block from 1617.
+    baseline = _byok_subscription_json(monkeypatch, 'android', '1616')
+    assert 'play_billing' not in baseline
     for key, value in prod.items():
         monkeypatch.setenv(key, value)
+    assert _byok_subscription_json(monkeypatch, 'android', '1616') == baseline
+    assert _byok_subscription_json(monkeypatch, 'ios', '9999') == baseline
     for build in ('1617', '9999'):
-        assert _byok_subscription_json(monkeypatch, 'android', build) == baseline
-    assert 'play_billing' not in baseline
+        served = json.loads(_byok_subscription_json(monkeypatch, 'android', build))
+        assert served['play_billing']['product_id'] == 'omi_pro'
+        assert [plan['id'] for plan in served['play_billing']['base_plans']] == ['monthly', 'yearly']
 
 
 def test_play_subscriber_cannot_open_stripe_checkout(monkeypatch):

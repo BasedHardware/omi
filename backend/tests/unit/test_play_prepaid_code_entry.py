@@ -42,7 +42,8 @@ REDEEM = '/v1/payments/prepaid-code/redeem'
 CODE = {'code': 'OMI-TRYBE-ABCD1234'}
 REDEEMED = {'status': 'redeemed', 'plan': 'Omi Pro', 'ends_at': 1, 'months': 12}
 
-# Production today: Stripe for every Android build, empty Play cohort, redemption cohort empty.
+# Play Billing switched off (production until the 2026-11-30 switch-on): Stripe for every Android build, empty
+# Play cohort, redemption cohort empty. Still the state after a rollback to ANDROID_BILLING=stripe.
 PROD = {
     'ANDROID_BILLING': 'stripe',
     'ANDROID_PLAY_BILLING_MIN_BUILD': '1617',
