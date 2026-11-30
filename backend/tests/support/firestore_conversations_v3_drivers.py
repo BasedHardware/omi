@@ -114,6 +114,17 @@ def _finish_clock(client):
     return patch('database.conversations_v3_finish_predecessors.datetime', Clock)
 
 
+def _successor_clock(client):
+    """The seal is fresh, so the reconnect lookup runs as well as the rotation one."""
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return FROZEN_NOW
+
+    return patch('database.conversations_v3.datetime', Clock)
+
+
 def _pick_none(rows, now):
     return None
 
@@ -178,18 +189,34 @@ def entries():
         ),
         DriverEntry(
             'database.conversations_v3._mark_successor_pending',
-            base={
-                'coll': ref_collection(f'users/{SHAPE_UID}/conversations'),
-                'recordings': {
-                    'source': {
-                        'id': 'source',
-                        'started_at': FROZEN_NOW,
-                        'finished_at': FROZEN_NOW,
-                        'transcript_segments': [{'text': 'shape', 'start': 0, 'end': 1}],
-                        'v3_rotation_cap_seconds': 300.0,
-                    }
-                },
+            neutrals={'uid': (SHAPE_UID, 'names the ledger document a closed successor reads; no query')},
+            base={'coll': ref_collection(f'users/{SHAPE_UID}/conversations')},
+            domains={
+                'recordings': [
+                    {  # rotation: main's lookup after the latest recording
+                        'source': {
+                            'id': 'source',
+                            'started_at': FROZEN_NOW,
+                            'finished_at': FROZEN_NOW,
+                            'transcript_segments': [{'text': 'shape', 'start': 0, 'end': 1}],
+                            'v3_rotation_cap_seconds': 300.0,
+                        }
+                    },
+                    {  # a seal that cut live speech: the window lookup anchored at its last line
+                        'source': {
+                            'id': 'source',
+                            'status': 'completed',
+                            'started_at': FROZEN_NOW - timedelta(seconds=60),
+                            'finished_at': FROZEN_NOW,
+                            'record_sealed_at': FROZEN_NOW.timestamp(),
+                            'client_device_id': 'ios_0a1b2c3d',
+                            'record_lane_owner': 'batch_live_v1',
+                            'transcript_segments': [{'text': 'shape', 'start': 0, 'end': 59}],
+                        }
+                    },
+                ]
             },
+            patchers=(_successor_clock,),
         ),
         DriverEntry(
             'database.conversations_v3.load_derive',

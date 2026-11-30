@@ -89,6 +89,7 @@ async def test_on_open_scopes_load_and_queues_processing(builder, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_same_start_fresh_windows_get_distinct_ids_and_audio(builder, monkeypatch):
+    monkeypatch.setenv('CONVERSATIONS_V3_SITDOWN_AT_DEFAULT', 'off')  # hard topic boundaries at the default gap
     from uuid import NAMESPACE_URL, uuid5
 
     committed, _ = builder
@@ -308,7 +309,7 @@ class MemoryQuery:
     def document(self, name):
         return self.copy(path=self.path + '/' + name)
 
-    def get(self):
+    def get(self, **_options):
         from types import SimpleNamespace
 
         data = self.rows.get(self.path)
@@ -360,6 +361,7 @@ class MemoryQuery:
                         '==': lambda: actual == expected,
                         'in': lambda: actual in expected,
                         '>': lambda: actual > expected,
+                        '<': lambda: actual < expected,
                         '>=': lambda: actual >= expected,
                         '<=': lambda: actual <= expected,
                     }[op]():
@@ -1128,6 +1130,7 @@ async def test_one_hour_lock_leaves_only_the_last_stretch_open(builder, monkeypa
 
 @pytest.mark.asyncio
 async def test_multiple_previews_defer_topic_lock_and_owe_no_notes(builder, monkeypatch):
+    monkeypatch.setenv('CONVERSATIONS_V3_SITDOWN_AT_DEFAULT', 'off')  # hard topic boundaries at the default gap
     committed, messages = builder
     monkeypatch.setenv('CONVERSATIONS_V3_LOCK_SECONDS', '3600')
     start = datetime.now(timezone.utc) - timedelta(minutes=12)

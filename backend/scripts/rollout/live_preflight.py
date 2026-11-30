@@ -25,6 +25,9 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 METRIC = re.compile(r'\bomi_[a-z0-9_]+\b')
+# One Prometheus staleness window: a sample older than this cannot testify that a
+# target is up now.
+SCRAPE_STALE_SECONDS = 300
 SHA = re.compile(r'[0-9a-f]{7,40}')
 # OCI-built images are the norm for GKE roles; a Docker-only Accept list makes
 # every one of them read as HTTP 404 MANIFEST_UNKNOWN (`transport_failed`).
@@ -116,12 +119,18 @@ def image_family(image: str | None) -> str | None:
     return image
 
 
-def serving_revision(service: dict) -> str | None:
-    # Vendored algorithm from omi-workspace infra/rollout/bin/serving_revision.py.
+def serving_arms(service: dict) -> list[dict]:
+    """Every arm that serves traffic, not only a single 100% revision.
+
+    R-20261129-01 lets a deployer hold a split between two revisions (90/10 today),
+    and a routing flag applies to both, so every arm has to be proved. A traffic
+    entry with no revision name, or no traffic at all, is unreadable: the caller
+    refuses rather than proving a subset.
+    """
     traffic = [t for t in service.get('status', {}).get('traffic', []) if t.get('percent')]
-    if len(traffic) == 1 and traffic[0].get('percent') == 100:
-        return traffic[0].get('revisionName')
-    return None
+    if not traffic or any(not t.get('revisionName') for t in traffic):
+        return []
+    return [{'revision': t['revisionName'], 'percent': t['percent']} for t in traffic]
 
 
 class MixedWrite(ValueError):
@@ -371,21 +380,28 @@ class Prover:
             service = self.json_command(
                 gcloud + ['services', 'describe', name, *options, '--format=json(status.traffic)']
             )
-            revision = serving_revision(service)
-            if not revision:
+            arms = serving_arms(service)
+            if not arms:
                 return [(None, 'unknown')]
-            doc = self.json_command(
-                gcloud + ['revisions', 'describe', revision, *options, self.cloud_run_format('spec.containers')]
-            )
-            container = doc['spec']['containers'][0]
-            env_sha = next(
-                (e.get('value') for e in container.get('env', []) if e.get('name') == 'OMI_BACKEND_RELEASE_SHA'), None
-            )
-            image = container['image']
-            if env_sha:
-                return [(self.commit(env_sha), image)]
-            sha = self.image_commit(image)
-            return [(sha or self.commit(doc.get('metadata', {}).get('labels', {}).get('commit-sha')), image)]
+            commits = []
+            for arm in arms:
+                doc = self.json_command(
+                    gcloud
+                    + ['revisions', 'describe', arm['revision'], *options, self.cloud_run_format('spec.containers')]
+                )
+                container = doc['spec']['containers'][0]
+                env_sha = next(
+                    (e.get('value') for e in container.get('env', []) if e.get('name') == 'OMI_BACKEND_RELEASE_SHA'),
+                    None,
+                )
+                image = container['image']
+                sha = self.commit(env_sha) if env_sha else None
+                if sha is None:
+                    sha = self.image_commit(image)
+                if sha is None:
+                    sha = self.commit(doc.get('metadata', {}).get('labels', {}).get('commit-sha'))
+                commits.append((sha, image))
+            return commits
         if platform == 'cloud-run-job':
             doc = self.json_command(
                 gcloud
@@ -467,6 +483,37 @@ class Prover:
         if any(not math.isfinite(v) for series in values for v in series):
             raise Unread('prometheus', 'invalid_sample')
         return values
+
+    def metric_latest(self, query: str) -> list[tuple[float, float]]:
+        """Latest (value, age_seconds) per series.
+
+        The write-boundary gate asks whether a target is up now; a single zero
+        sample inside the window is revision churn under R-20261129-01, and the
+        coverage alerts already own sustained outages with a 30m `for`. Returning
+        every sample would make the gate unpassable while a deployer holds 90/10.
+        A target that disappears keeps its last value for a staleness window, so
+        the sample's age is part of the answer: anything older than
+        SCRAPE_STALE_SECONDS refuses even when that stale value is 1.
+        """
+        end = time.time()
+        params = urllib.parse.urlencode({'query': query, 'start': end - 1800, 'end': end, 'step': 60})
+        data = self.request(
+            f'https://monitoring.googleapis.com/v1/projects/{self.project}/location/global/'
+            f'prometheus/api/v1/query_range?{params}'
+        )
+        if data.get('status') != 'success' or data.get('data', {}).get('resultType') != 'matrix':
+            raise Unread('prometheus', 'invalid_matrix')
+        latest = []
+        for series in data['data']['result']:
+            points = series.get('values') or []
+            if not points:
+                latest.append((float('nan'), float('inf')))
+                continue
+            value, stamp = float(points[-1][1]), float(points[-1][0])
+            if not math.isfinite(value):
+                raise Unread('prometheus', 'invalid_sample')
+            latest.append((value, end - stamp))
+        return latest
 
     def check(self, key: str) -> tuple[bool, str, dict]:
         if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_-]*', key):
@@ -578,13 +625,28 @@ class Prover:
             if entry['name'] in checked:
                 continue
             checked.add(entry['name'])
+            # Routing scope only: an entry whose metrics are not this ramp's
+            # evidence (declared, reviewed) cannot refuse the step. Absence of a
+            # declaration keeps the entry in scope.
+            if entry.get('ramp_coverage') == 'outside':
+                print(
+                    f"RAMP_PREFLIGHT NOTE scrape_out_of_scope job={entry['name']} runtime={runtime['name']}"
+                    f" reason={entry.get('ramp_coverage_reason', '-')}"
+                )
+                continue
             # An entry may pin the live matcher when the scrape label differs from
             # its display name (parakeet already does); the name alone can query a
             # job that never exists and read every healthy scrape as dead.
             matcher = entry.get('job_matcher') or 'job=' + json.dumps(entry['name'])
-            samples = self.metric('min(up{' + matcher + '})')
-            flat = [v for series in samples for v in series]
-            if not flat or any(not points for points in samples) or any(v != 1 for v in flat):
+            samples = self.metric_latest('min(up{' + matcher + '})')
+            if not samples:
+                return (
+                    False,
+                    'scrape_dead',
+                    {'key': key, 'job': entry['name'], 'matcher': matcher, 'up': 'absent'},
+                )
+            stale = [age for _, age in samples if age > SCRAPE_STALE_SECONDS]
+            if any(value != 1 for value, _ in samples) or stale:
                 return (
                     False,
                     'scrape_dead',
@@ -592,7 +654,8 @@ class Prover:
                         'key': key,
                         'job': entry['name'],
                         'matcher': matcher,
-                        'up': min(flat) if flat else 'absent',
+                        'up': min(value for value, _ in samples),
+                        'stale': len(stale),
                     },
                 )
         rows = self.source('config/feature-flags.yaml')['flags']
