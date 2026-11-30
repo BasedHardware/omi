@@ -32,6 +32,7 @@ from database import transcript_pointer
 from database.transcript_pointer import (
     MAX_PRELOAD_DOCUMENTS,
     TranscriptBlobAbsent,
+    TranscriptSegmentsDecodeError,
     TranscriptShredded,
     run_preloaded_transaction_with_contention_retry,
 )
@@ -70,7 +71,13 @@ from config.conversations_v3 import (
 )
 from utils.batch_pipeline import empty_transcription
 from utils.sync import capture_end
-from utils.conversations.v3.outline import SETTLE_UNTIL, SUCCESSOR_HOLD
+from utils.conversations.v3.outline import (
+    SETTLE_UNTIL,
+    SUCCESSOR_HOLD,
+    UNLOADED_PENDING_SIBLING,
+    capture_span_without_transcript,
+    utc,
+)
 from utils.conversations import terminal_settled
 from utils.conversations.v3 import Conflict, UnlockedPage, metrics, policy, preview_wakes, request_log_trace_id
 from utils.observability.fallback import record_fallback
@@ -241,7 +248,7 @@ def recording_input(uid, snapshot, *, skip_terminal=False):
     ):
         try:
             row = decode_row(uid, snapshot)
-        except (FileNotFoundError, TranscriptBlobAbsent, TranscriptShredded):
+        except (FileNotFoundError, TranscriptBlobAbsent, TranscriptShredded, TranscriptSegmentsDecodeError):
             row = None
         except (ValueError, TypeError, Conflict):
             row = None
@@ -755,6 +762,110 @@ def _select_unlocked(state, existing, limit, page):
     return ordered[: min(limit, DERIVED_LIMIT)]
 
 
+def _load_held_pending_siblings(
+    uid,
+    coll,
+    recordings,
+    unreadable,
+    *,
+    quarantined,
+    silence_gap,
+    lock_delay,
+    margin,
+    skip_terminal,
+):
+    """Pull adjacent pending siblings of held/late-landing unclaimed sources across a page boundary.
+
+    Pending order is ``v3_pending_since``, not capture order: a saturated 1- or 32-source page can hold
+    F2 while earlier-captured F1 sits off-page, so the forward-only continuation probe misses F1 and F2
+    would settle alone. Uses the existing ``conversations_v3_pending_capture_continuation`` index.
+    """
+    held = []
+    for r in recordings.values():
+        if r.get('claims'):
+            continue
+        r_start = utc(r.get('started_at'))
+        if r_start is None:
+            continue
+        landed = utc(r.get('v3_speech_landed_at'))
+        if r.get(policy.SETTLE_UNTIL_FIELD) is not None or (landed is not None and landed - r_start >= silence_gap):
+            held.append(r)
+    if not held:
+        return
+    lookback = max(margin, timedelta(hours=2))
+    clusters = []
+    for row in sorted(held, key=lambda r: (utc(r['started_at']), r['id'])):
+        start = utc(row['started_at'])
+        end = max(start, utc(speech_end(row)))
+        if clusters and start <= clusters[-1][1] + lookback + silence_gap:
+            c_start, c_end, members = clusters[-1]
+            members.append(row)
+            clusters[-1] = (c_start, max(c_end, end), members)
+        else:
+            clusters.append((start, end, [row]))
+    for c_start, c_end, members in clusters:
+        left = c_start - lookback
+        right = c_end + silence_gap
+        query_limit = len(recordings) + len(unreadable) + len(quarantined) + 33
+        candidates = []
+        for doc in (
+            coll.where(filter=FieldFilter('v3_pending', '==', True))
+            .where(filter=FieldFilter('started_at', '>=', left))
+            .order_by('started_at')
+            .limit(query_limit)
+            .stream()
+        ):
+            if doc.id in recordings or doc.id in unreadable or doc.id in quarantined:
+                continue
+            raw = doc.to_dict() or {}
+            if skip_terminal and terminal_recording(raw):
+                continue
+            if not policy.builder_eligible({**raw, '_v3_unreadable': False}):
+                continue
+            doc_start, doc_end = capture_span_without_transcript(raw, lock_delay)
+            if doc_start is None:
+                continue
+            if doc_start > right:
+                break
+            right = max(right, doc_end + silence_gap)
+            candidates.append((doc, doc_start, doc_end))
+        if not candidates:
+            continue
+        spans = [(utc(r['started_at']), max(utc(r['started_at']), utc(speech_end(r))), r) for r in members]
+        remaining = candidates
+        while remaining:
+            next_remaining = []
+            progressed = False
+            for doc, doc_start, doc_end in remaining:
+                matched = [
+                    r
+                    for s_start, s_end, r in spans
+                    if doc_start <= s_end + silence_gap and doc_end + silence_gap >= s_start
+                ]
+                if not matched:
+                    next_remaining.append((doc, doc_start, doc_end))
+                    continue
+                progressed = True
+                if len(recordings) + len(unreadable) < SOURCE_LIMIT:
+                    row = recording_input(uid, doc, skip_terminal=skip_terminal)
+                    if row and row.get('_v3_unreadable'):
+                        unreadable[doc.id] = row
+                    elif row:
+                        recordings[doc.id] = row
+                        r_start = utc(row.get('started_at'))
+                        r_end = utc(speech_end(row))
+                        if isinstance(r_start, datetime):
+                            spans.append(
+                                (r_start, r_end if isinstance(r_end, datetime) and r_end > r_start else r_start, row)
+                            )
+                else:
+                    for r in matched:
+                        r[UNLOADED_PENDING_SIBLING] = True
+            if not progressed:
+                break
+            remaining = next_remaining
+
+
 def load(
     uid,
     *,
@@ -774,7 +885,8 @@ def load(
     if allowed != (0, 0) and not _charge_locked_attempt(client, uid, lease_token):
         allowed = (0, 0)
     coll = user_conversations(client, uid)
-    silence_gap = timedelta(seconds=boundary_seconds(cohesion=stretch_cohesion_enabled())[0])
+    silence_seconds, lock_seconds = boundary_seconds(cohesion=stretch_cohesion_enabled())
+    silence_gap, lock_delay = timedelta(seconds=silence_seconds), timedelta(seconds=lock_seconds)
     margin = max(timedelta(minutes=20), silence_gap)
     opened = decode_row(uid, coll.document(conversation_id).get()) if conversation_id else None
     skip_terminal = not conversation_id and bounded_pending_enabled()
@@ -807,6 +919,18 @@ def load(
             unreadable[doc.id] = row
         elif row:
             recordings[doc.id] = row
+    if recordings and not conversation_id and pending_limit and len(pending) >= pending_limit:
+        _load_held_pending_siblings(
+            uid,
+            coll,
+            recordings,
+            unreadable,
+            quarantined=quarantined,
+            silence_gap=silence_gap,
+            lock_delay=lock_delay,
+            margin=margin,
+            skip_terminal=skip_terminal,
+        )
     if recordings and not conversation_id:
         # Pending obligation order is not capture order (late sync can be older).
         latest = max(recordings.values(), key=lambda r: r['started_at'])

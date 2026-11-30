@@ -5,6 +5,7 @@ Engine carried from d5798e416a6; no episode/daypart policy or persistence.
 
 import hashlib
 import json
+import math
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 
@@ -154,6 +155,8 @@ HOLD_UNTIL = '_v3_hold_until'
 # Set by ``stretches`` on the sources of an older stretch it leaves out while that speech settles
 # (``_settle_older``): the commit keeps them pending until then (``preview_wakes``).
 SETTLE_UNTIL = '_v3_settle_until'
+# Set by the loader when SOURCE_LIMIT prevented loading an adjacent pending sibling of a held source.
+UNLOADED_PENDING_SIBLING = '_v3_unloaded_pending_sibling'
 # Set by the loader on a source whose next capture may still carry the stretch's speech (a rotation, or a seal
 # that cut live speech): the last stretch holding that source stays open, whichever source spoke last.
 SUCCESSOR_HOLD = '_v3_successor_hold'
@@ -597,31 +600,72 @@ def _audio_covers(members, left, right):
     return cursor >= right
 
 
-def _blocked_by_unreadable_held(group, held, unreadable_held, silence_gap):
-    """Whether a retryable unreadable pending recording shares this stretch's hold or sits within silence_gap."""
-    if not unreadable_held:
+def capture_span_without_transcript(row, lock_delay):
+    """Best capture-time ``(start, end)`` available without decoding ``transcript_segments``.
+
+    Never trusts an arrival-stamped ``finished_at`` as capture extent so a late sync recording
+    whose ``finished_at`` equals its upload wall clock cannot falsely overlap unrelated talks.
+    """
+    start = (
+        policy.capture_clock(row.get('server_batch_audio_start'))
+        or utc(row.get('recorded_start'))
+        or utc(row.get('started_at'))
+    )
+    if start is None:
+        return None, None
+    end = (
+        policy.capture_clock(row.get('server_batch_audio_end'))
+        or utc(row.get('sync_recorded_end_at'))
+        or utc(row.get('recorded_end'))
+    )
+    if end is None:
+        audio_ends = []
+        total_duration = 0.0
+        for af in row.get('audio_files') or ():
+            if not isinstance(af, dict):
+                continue
+            dur = af.get('duration')
+            if not (isinstance(dur, (int, float)) and not isinstance(dur, bool) and dur > 0 and math.isfinite(dur)):
+                continue
+            af_start = utc(af.get('started_at'))
+            if af_start is not None:
+                audio_ends.append(af_start + timedelta(seconds=float(dur)))
+            else:
+                total_duration += float(dur)
+        if audio_ends:
+            end = max(audio_ends)
+        elif total_duration > 0:
+            end = start + timedelta(seconds=total_duration)
+    if end is None:
+        finished = utc(row.get('finished_at'))
+        created = utc(row.get('created_at'))
+        arrivals = [
+            stamp
+            for stamp in (
+                utc(row.get('v3_speech_landed_at')),
+                utc(row.get('arrival_at')),
+                utc(row.get('processing_admitted_at')),
+                created if created is not None and created > start + lock_delay else None,
+            )
+            if stamp is not None
+        ]
+        if finished is not None and arrivals and finished < min(arrivals) - lock_delay:
+            end = finished
+    if end is None or end < start:
+        end = start
+    return start, end
+
+
+def _blocked_by_unreadable_held(group, unreadable_held, now, deadline, silence_gap, lock_delay):
+    """Whether a retryable unreadable pending recording sits within silence_gap of this stretch."""
+    if not unreadable_held or now >= deadline + policy.TRANSCRIPT_WAIT:
         return False
     group_start = group['lines'][0]['start']
     group_end = group['end']
     for row in unreadable_held:
-        row_hold = row.get(policy.SETTLE_UNTIL_FIELD)
-        if row_hold is not None and row_hold in held:
-            return True
-        start = (
-            policy.capture_clock(row.get('server_batch_audio_start'))
-            or utc(row.get('recorded_start'))
-            or utc(row.get('started_at'))
-        )
-        end = (
-            policy.capture_clock(row.get('server_batch_audio_end'))
-            or utc(row.get('sync_recorded_end_at'))
-            or utc(row.get('recorded_end'))
-            or utc(row.get('finished_at'))
-        )
+        start, end = capture_span_without_transcript(row, lock_delay)
         if start is None:
             continue
-        if end is None or end < start:
-            end = start
         if start <= group_end + silence_gap and end + silence_gap >= group_start:
             return True
     return False
@@ -636,9 +680,10 @@ def _settle_older(groups, members, now, silence_gap, lock_delay, *, unreadable_h
     is old by its speech clock but not yet by its landing clock, and whose next silence gap of audio has not landed,
     is left out until its own lock delay has passed after its last landing, as the newest stretch waits, with its
     sources pending until then (SETTLE_UNTIL); a file landing meanwhile joins it. The stored hold remembers this
-    decision when the newer speech leaves the loaded page. A stretch sharing a hold or within ``silence_gap`` of a
-    temporarily unreadable pending source is also deferred so a transient read error cannot split it. A placed,
-    shared, manually ended or capped stretch is planned as before.
+    decision when the newer speech leaves the loaded page. A stretch within ``silence_gap`` of a temporarily
+    unreadable or unloaded pending sibling is also deferred (bounded by ``policy.TRANSCRIPT_WAIT``) so a transient
+    read error or saturated page boundary cannot split it. A placed, shared, manually ended or capped stretch is
+    planned as before.
     """
     by_id = {row['id']: row for row in members}
     stretch_of = {}
@@ -658,7 +703,13 @@ def _settle_older(groups, members, now, silence_gap, lock_delay, *, unreadable_h
             and not group.get('after_window_cap')
             and all(not by_id[rid].get('claims') and stretch_of[rid] == {index} for rid in rids)
         )
-        if deferrable and _blocked_by_unreadable_held(group, held, unreadable_held, silence_gap):
+        if deferrable and (
+            _blocked_by_unreadable_held(group, unreadable_held, now, deadline, silence_gap, lock_delay)
+            or (
+                now < deadline + policy.TRANSCRIPT_WAIT
+                and any(by_id[rid].get(UNLOADED_PENDING_SIBLING) for rid in rids)
+            )
+        ):
             for rid in rids:
                 by_id[rid][SETTLE_UNTIL] = deadline
             continue

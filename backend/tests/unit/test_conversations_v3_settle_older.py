@@ -328,7 +328,10 @@ async def test_transient_decode_failure_preserves_held_source_until_recovery(str
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('exc_cls', [store.TranscriptBlobAbsent, store.TranscriptShredded, FileNotFoundError])
+@pytest.mark.parametrize(
+    'exc_cls',
+    [store.TranscriptBlobAbsent, store.TranscriptShredded, store.TranscriptSegmentsDecodeError, FileNotFoundError],
+)
 async def test_permanently_unreadable_recording_clears_pending_and_hold(strict, monkeypatch, exc_cls):
     live_until(strict, ARRIVAL)
     put(strict, talk('f1', T0, 120, ARRIVAL))
@@ -582,3 +585,210 @@ async def test_a_file_after_a_placed_card_is_planned_as_on_main(strict, monkeypa
     (second,) = cards(strict, 'f2')
     assert second['v3_recording_ids'] == ['f2'] and not planner_open(second)
     assert strict.rows[path('f2')]['v3_pending'] is False
+
+
+@pytest.mark.asyncio
+async def test_corrupt_compressed_transcript_clears_pending_and_does_not_block_sibling(strict, monkeypatch):
+    # Invalid compressed bytes raise TranscriptSegmentsDecodeError (a ValueError subclass); it must be treated
+    # as terminal so F1 clears pending and readable F2 publishes on the first pass at +5761s.
+    def at(seconds):
+        return T0 + timedelta(seconds=seconds)
+
+    async def run(seconds):
+        return await reconcile_at(
+            strict, monkeypatch, at(seconds), loader=lambda *a, **kw: load_pending_page(strict, *a, **kw)
+        )
+
+    put(strict, talk('live', at(4415), 600, at(5015)))
+    assert await run(5015) == 'committed'
+    put(strict, talk('f1', T0, 120, at(5270)))
+    assert await run(5270) == 'committed'
+    assert await run(5315) == 'committed'
+    put(strict, talk('f2', at(121), 120, at(5461)))
+    assert await run(5461) == 'committed'
+
+    strict.rows[path('f1')]['transcript_segments'] = b'not-valid-zlib'
+    strict.rows[path('f1')]['transcript_segments_compressed'] = True
+
+    assert await run(5761) == 'committed'
+    (card,) = cards(strict, 'f2')
+    assert card['v3_recording_ids'] == ['f2'] and not planner_open(card)
+    assert not cards(strict, 'f1')
+    for rid in ('f1', 'f2'):
+        row = strict.rows[path(rid)]
+        assert row['v3_pending'] is False
+        assert row['v3_pending_since'] is None
+        assert row[policy.SETTLE_UNTIL_FIELD] is None
+
+
+@pytest.mark.asyncio
+async def test_persistent_retryable_failure_stops_blocking_sibling_after_transcript_wait(strict, monkeypatch):
+    def at(seconds):
+        return T0 + timedelta(seconds=seconds)
+
+    async def run(seconds):
+        return await reconcile_at(
+            strict, monkeypatch, at(seconds), loader=lambda *a, **kw: load_pending_page(strict, *a, **kw)
+        )
+
+    put(strict, talk('live', at(4415), 600, at(5015)))
+    assert await run(5015) == 'committed'
+    put(strict, talk('f1', T0, 120, at(5270)))
+    assert await run(5270) == 'committed'
+    assert await run(5315) == 'committed'
+    put(strict, talk('f2', at(121), 120, at(5461)))
+    assert await run(5461) == 'committed'
+    decode = store.conversations.decode_transcript_segments_verified
+
+    def always_fail_f1(uid, segments, compressed):
+        if segments and segments[0].get('id') == 'f1-0':
+            raise ValueError('persistent transient fault')
+        return decode(uid, segments, compressed)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(store.conversations, 'decode_transcript_segments_verified', always_fail_f1)
+        assert await run(5761) == 'committed'
+        assert not cards(strict, 'f2')
+        assert await run(5761 + int(policy.TRANSCRIPT_WAIT.total_seconds())) == 'committed'
+    (card,) = cards(strict, 'f2')
+    assert card['v3_recording_ids'] == ['f2'] and not planner_open(card)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('variant', ['shared_deadline', 'arrival_stamped_finished_at'])
+async def test_f1_read_failure_does_not_suppress_unrelated_talk(strict, monkeypatch, variant):
+    # An unrelated talk recorded at +2000s must still publish at +5761s even if it shares F1's settlement
+    # deadline or F1's finished_at was arrival-stamped at upload time.
+    def at(seconds):
+        return T0 + timedelta(seconds=seconds)
+
+    async def run(seconds):
+        return await reconcile_at(
+            strict, monkeypatch, at(seconds), loader=lambda *a, **kw: load_pending_page(strict, *a, **kw)
+        )
+
+    put(strict, talk('live', at(4415), 600, at(5015)))
+    assert await run(5015) == 'committed'
+    f1_updates = {'finished_at': at(5270)} if variant == 'arrival_stamped_finished_at' else {}
+    put(strict, talk('f1', T0, 120, at(5270), **f1_updates))
+    assert await run(5270) == 'committed'
+    assert await run(5315) == 'committed'
+    # A newer live stretch keeps both F1/F2 and the unrelated +2000s talk older when they land.
+    put(strict, talk('next', at(5320), 140, at(5460)))
+    other_landed = at(5461) if variant == 'shared_deadline' else at(5300)
+    put(strict, talk('other', at(2000), 120, other_landed))
+    put(strict, talk('f2', at(121), 120, at(5461)))
+    assert await run(5461) == 'committed'
+    if variant == 'shared_deadline':
+        assert strict.rows[path('other')][policy.SETTLE_UNTIL_FIELD] == at(5761)
+    else:
+        assert strict.rows[path('other')][policy.SETTLE_UNTIL_FIELD] == at(5600)
+    assert strict.rows[path('f1')][policy.SETTLE_UNTIL_FIELD] == at(5761)
+    assert strict.rows[path('f2')][policy.SETTLE_UNTIL_FIELD] == at(5761)
+
+    decode = store.conversations.decode_transcript_segments_verified
+
+    def fail_for_f1(uid, segments, compressed):
+        if segments and segments[0].get('id') == 'f1-0':
+            raise ValueError('synthetic transient decode failure')
+        return decode(uid, segments, compressed)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(store.conversations, 'decode_transcript_segments_verified', fail_for_f1)
+        assert await run(5761) == 'committed'
+
+    assert len(cards(strict, 'other')) == 1
+    assert not cards(strict, 'f1') and not cards(strict, 'f2')
+
+    assert await run(5762) == 'committed'
+    (card,) = cards(strict, 'f1')
+    assert cards(strict, 'f2') == [card]
+    assert card['v3_recording_ids'] == ['f1', 'f2'] and not planner_open(card)
+
+
+@pytest.mark.parametrize('pending_limit', [1, 32])
+def test_page_boundary_pulls_earlier_captured_held_sibling(monkeypatch, pending_limit):
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    def at(seconds):
+        return T0 + timedelta(seconds=seconds)
+
+    prefix = f'/users/{UID}/conversations/'
+    rows = {}
+    for index in range(pending_limit - 1):
+        # Earlier unrelated pending sources fill the page ahead of F2.
+        start = at(10000 + index * 600)
+        rid = f'fill-{index:02d}'
+        rows[prefix + rid] = talk(rid, start, 60, at(5000 + index), v3_pending_since=at(5000 + index))
+    # F2 lands on the page at index pending_limit - 1; earlier-captured F1 sits past the page boundary.
+    rows[prefix + 'f2'] = talk(
+        'f2', at(121), 120, at(5461), v3_pending_since=at(5761), **{policy.SETTLE_UNTIL_FIELD: at(5761)}
+    )
+    rows[prefix + 'z-f1'] = talk(
+        'z-f1', T0, 120, at(5270), v3_pending_since=at(5761), **{policy.SETTLE_UNTIL_FIELD: at(5761)}
+    )
+    monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *a: False)
+    monkeypatch.setattr(
+        store, 'decode_row', lambda uid, snap: dict(snap.to_dict(), _v3_revision=1) if snap.exists else None
+    )
+
+    recordings, _, _ = store.load(UID, pending_limit=pending_limit, firestore_client=MemoryQuery(rows))
+    assert 'f2' in recordings and 'z-f1' in recordings
+    groups = stretches(list(recordings.values()), at(5761), settle_older=True)
+    f_groups = [g for g in groups if outline.group_rids(g) & {'z-f1', 'f2'}]
+    assert len(f_groups) == 1 and outline.group_rids(f_groups[0]) == {'z-f1', 'f2'}
+
+
+def test_page_boundary_with_unreadable_earlier_sibling_defers_f2(monkeypatch):
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    def at(seconds):
+        return T0 + timedelta(seconds=seconds)
+
+    prefix = f'/users/{UID}/conversations/'
+    rows = {
+        prefix
+        + 'f2': talk('f2', at(121), 120, at(5461), v3_pending_since=at(5761), **{policy.SETTLE_UNTIL_FIELD: at(5761)}),
+        prefix
+        + 'z-f1': talk('z-f1', T0, 120, at(5270), v3_pending_since=at(5761), **{policy.SETTLE_UNTIL_FIELD: at(5761)}),
+    }
+    monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *a: False)
+
+    def decode_fail_f1(uid, snap):
+        if snap.id == 'z-f1':
+            raise ValueError('synthetic transient decode failure')
+        return dict(snap.to_dict(), _v3_revision=1) if snap.exists else None
+
+    monkeypatch.setattr(store, 'decode_row', decode_fail_f1)
+    recordings, _, _ = store.load(UID, pending_limit=1, firestore_client=MemoryQuery(rows))
+    assert 'f2' in recordings and recordings['z-f1'].get('_v3_unreadable_retryable') is True
+    eligible = [r for r in recordings.values() if policy.builder_eligible(r)]
+    unreadable_held = [r for r in recordings.values() if r.get('_v3_unreadable_retryable')]
+    assert stretches(eligible, at(5761), settle_older=True, unreadable_held=unreadable_held) == []
+    assert recordings['f2'][outline.SETTLE_UNTIL] == at(5761)
+
+
+def test_page_boundary_at_source_limit_marks_f2_deferred(monkeypatch):
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    def at(seconds):
+        return T0 + timedelta(seconds=seconds)
+
+    prefix = f'/users/{UID}/conversations/'
+    rows = {
+        prefix
+        + 'f2': talk('f2', at(121), 120, at(5461), v3_pending_since=at(5761), **{policy.SETTLE_UNTIL_FIELD: at(5761)}),
+        prefix
+        + 'z-f1': talk('z-f1', T0, 120, at(5270), v3_pending_since=at(5761), **{policy.SETTLE_UNTIL_FIELD: at(5761)}),
+    }
+    monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *a: False)
+    monkeypatch.setattr(store, 'SOURCE_LIMIT', 1)
+    monkeypatch.setattr(
+        store, 'decode_row', lambda uid, snap: dict(snap.to_dict(), _v3_revision=1) if snap.exists else None
+    )
+
+    recordings, _, _ = store.load(UID, pending_limit=1, firestore_client=MemoryQuery(rows))
+    assert list(recordings) == ['f2']
+    assert recordings['f2'].get(outline.UNLOADED_PENDING_SIBLING) is True
+    assert stretches(list(recordings.values()), at(5761), settle_older=True) == []
+    assert recordings['f2'][outline.SETTLE_UNTIL] == at(5761)
