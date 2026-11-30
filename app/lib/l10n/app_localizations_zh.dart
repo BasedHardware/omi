@@ -14278,8 +14278,11 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '添加银行卡即可开始。今天无需付款。$days 天后，除非你提前取消，付费套餐将按下方价格开始。可在“设置 > 套餐与用量”中取消。';
+  String get trialUpsellCardNote => '添加银行卡即可开始。今天无需付款。';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return '$days 天后，除非你提前取消，付费套餐将按下方价格开始。可在“设置 > 套餐与用量”中取消。';
   }
 
   @override

@@ -14498,8 +14498,11 @@ class AppLocalizationsSk extends AppLocalizations {
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return 'Na začiatok pridajte kartu. Dnes nič neplatíte. Po $days dňoch sa začne platený plán za cenu nižšie, ak predtým nezrušíte. Zrušiť môžete v „Nastavenia > Plán a využitie“.';
+  String get trialUpsellCardNote => 'Na začiatok pridajte kartu. Dnes nič neplatíte.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Po $days dňoch sa začne platený plán za cenu nižšie, ak predtým nezrušíte. Zrušiť môžete v „Nastavenia > Plán a využitie“.';
   }
 
   @override

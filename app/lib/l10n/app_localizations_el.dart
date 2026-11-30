@@ -14599,8 +14599,11 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return 'Πρόσθεσε μια κάρτα για να ξεκινήσεις. Σήμερα δεν πληρώνεις τίποτα. Μετά από $days ημέρες ξεκινά το πληρωμένο πρόγραμμα στην παρακάτω τιμή, εκτός αν ακυρώσεις νωρίτερα. Ακύρωση από Ρυθμίσεις > Πρόγραμμα & Χρήση.';
+  String get trialUpsellCardNote => 'Πρόσθεσε μια κάρτα για να ξεκινήσεις. Σήμερα δεν πληρώνεις τίποτα.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Μετά από $days ημέρες ξεκινά το πληρωμένο πρόγραμμα στην παρακάτω τιμή, εκτός αν ακυρώσεις νωρίτερα. Ακύρωση από Ρυθμίσεις > Πρόγραμμα & Χρήση.';
   }
 
   @override

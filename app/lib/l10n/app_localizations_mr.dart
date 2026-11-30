@@ -14513,8 +14513,11 @@ class AppLocalizationsMr extends AppLocalizations {
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return 'सुरू करण्यासाठी कार्ड जोडा. आज तुम्ही काहीही भरत नाही. $days दिवसांनंतर, आधी रद्द न केल्यास खालील किमतीत तुमची सशुल्क योजना सुरू होईल. सेटिंग्ज > योजना आणि वापर मध्ये रद्द करा.';
+  String get trialUpsellCardNote => 'सुरू करण्यासाठी कार्ड जोडा. आज तुम्ही काहीही भरत नाही.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return '$days दिवसांनंतर, आधी रद्द न केल्यास खालील किमतीत तुमची सशुल्क योजना सुरू होईल. सेटिंग्ज > योजना आणि वापर मध्ये रद्द करा.';
   }
 
   @override

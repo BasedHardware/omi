@@ -14537,8 +14537,11 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return 'Lai sāktu, pievienojiet karti. Šodien jūs neko nemaksājat. Pēc $days dienām sāksies maksas plāns par zemāk norādīto cenu, ja vien neatcelsiet iepriekš. Atcelt var sadaļā “Iestatījumi > Plāns un lietojums”.';
+  String get trialUpsellCardNote => 'Lai sāktu, pievienojiet karti. Šodien jūs neko nemaksājat.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Pēc $days dienām sāksies maksas plāns par zemāk norādīto cenu, ja vien neatcelsiet iepriekš. Atcelt var sadaļā “Iestatījumi > Plāns un lietojums”.';
   }
 
   @override

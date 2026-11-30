@@ -14516,8 +14516,11 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return 'Başlamak için bir kart ekle. Bugün hiçbir şey ödemezsin. $days gün sonra, daha önce iptal etmezsen ücretli plan aşağıdaki fiyatla başlar. İptal için Ayarlar > Plan ve Kullanım.';
+  String get trialUpsellCardNote => 'Başlamak için bir kart ekle. Bugün hiçbir şey ödemezsin.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return '$days gün sonra, daha önce iptal etmezsen ücretli plan aşağıdaki fiyatla başlar. İptal için Ayarlar > Plan ve Kullanım.';
   }
 
   @override

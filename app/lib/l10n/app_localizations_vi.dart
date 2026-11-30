@@ -14504,8 +14504,11 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return 'Thêm thẻ để bắt đầu. Hôm nay bạn không phải trả gì. Sau $days ngày, gói trả phí sẽ bắt đầu với giá bên dưới, trừ khi bạn hủy trước. Hủy trong Cài đặt > Gói & Mức sử dụng.';
+  String get trialUpsellCardNote => 'Thêm thẻ để bắt đầu. Hôm nay bạn không phải trả gì.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Sau $days ngày, gói trả phí sẽ bắt đầu với giá bên dưới, trừ khi bạn hủy trước. Hủy trong Cài đặt > Gói & Mức sử dụng.';
   }
 
   @override

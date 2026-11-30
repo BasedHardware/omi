@@ -14298,8 +14298,11 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '開始するにはカードを登録してください。今日のお支払いはありません。$days日後、それまでにキャンセルしない限り下記の料金で有料プランが始まります。キャンセルは「設定 > プランと使用状況」から。';
+  String get trialUpsellCardNote => '開始するにはカードを登録してください。今日のお支払いはありません。';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return '$days日後、それまでにキャンセルしない限り下記の料金で有料プランが始まります。キャンセルは「設定 > プランと使用状況」から。';
   }
 
   @override

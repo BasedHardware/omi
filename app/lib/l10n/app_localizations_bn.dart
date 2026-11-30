@@ -14499,8 +14499,11 @@ class AppLocalizationsBn extends AppLocalizations {
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return 'শুরু করতে একটি কার্ড যোগ করুন। আজ আপনাকে কিছুই দিতে হবে না। $days দিন পরে নিচের দামে আপনার পেইড প্ল্যান শুরু হবে, যদি না আগে বাতিল করেন। সেটিংস > পরিকল্পনা এবং ব্যবহার থেকে বাতিল করুন।';
+  String get trialUpsellCardNote => 'শুরু করতে একটি কার্ড যোগ করুন। আজ আপনাকে কিছুই দিতে হবে না।';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return '$days দিন পরে নিচের দামে আপনার পেইড প্ল্যান শুরু হবে, যদি না আগে বাতিল করেন। সেটিংস > পরিকল্পনা এবং ব্যবহার থেকে বাতিল করুন।';
   }
 
   @override

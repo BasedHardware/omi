@@ -14507,8 +14507,11 @@ class AppLocalizationsNo extends AppLocalizations {
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return 'Legg til et kort for å starte. Du betaler ingenting i dag. Etter $days dager starter det betalte abonnementet til prisen nedenfor, med mindre du avbryter før. Avbryt under Innstillinger > Abonnement og forbruk.';
+  String get trialUpsellCardNote => 'Legg til et kort for å starte. Du betaler ingenting i dag.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Etter $days dager starter det betalte abonnementet til prisen nedenfor, med mindre du avbryter før. Avbryt under Innstillinger > Abonnement og forbruk.';
   }
 
   @override

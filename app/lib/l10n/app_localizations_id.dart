@@ -14517,8 +14517,11 @@ class AppLocalizationsId extends AppLocalizations {
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return 'Tambahkan kartu untuk mulai. Hari ini kamu tidak membayar apa pun. Setelah $days hari, paket berbayar dimulai dengan harga di bawah, kecuali kamu batalkan sebelumnya. Batalkan di Pengaturan > Paket & Penggunaan.';
+  String get trialUpsellCardNote => 'Tambahkan kartu untuk mulai. Hari ini kamu tidak membayar apa pun.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Setelah $days hari, paket berbayar dimulai dengan harga di bawah, kecuali kamu batalkan sebelumnya. Batalkan di Pengaturan > Paket & Penggunaan.';
   }
 
   @override

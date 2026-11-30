@@ -14487,8 +14487,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return 'Add a card to start. You pay nothing today. After $days days, your paid plan starts at the price below unless you cancel first. Cancel in Settings > Plan & Usage.';
+  String get trialUpsellCardNote => 'Add a card to start. You pay nothing today.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'After $days days, your paid plan starts at the price below unless you cancel first. Cancel in Settings > Plan & Usage.';
   }
 
   @override

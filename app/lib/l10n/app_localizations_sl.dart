@@ -14530,8 +14530,11 @@ class AppLocalizationsSl extends AppLocalizations {
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return 'Za začetek dodaj kartico. Danes ne plačaš nič. Po $days dneh se začne plačljivi načrt po spodnji ceni, razen če prej prekličeš. Prekliči v »Nastavitve > Načrt in uporaba«.';
+  String get trialUpsellCardNote => 'Za začetek dodaj kartico. Danes ne plačaš nič.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Po $days dneh se začne plačljivi načrt po spodnji ceni, razen če prej prekličeš. Prekliči v »Nastavitve > Načrt in uporaba«.';
   }
 
   @override

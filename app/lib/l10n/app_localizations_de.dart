@@ -14613,8 +14613,11 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return 'Füge eine Karte hinzu, um zu starten. Heute zahlst du nichts. Nach $days Tagen startet dein bezahltes Abo zum Preis unten, außer du kündigst vorher. Kündigen unter Einstellungen > Abonnement & Nutzung.';
+  String get trialUpsellCardNote => 'Füge eine Karte hinzu, um zu starten. Heute zahlst du nichts.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Nach $days Tagen startet dein bezahltes Abo zum Preis unten, außer du kündigst vorher. Kündigen unter Einstellungen > Abonnement & Nutzung.';
   }
 
   @override

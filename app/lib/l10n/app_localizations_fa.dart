@@ -14498,8 +14498,11 @@ class AppLocalizationsFa extends AppLocalizations {
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return 'برای شروع یک کارت اضافه کنید. امروز چیزی پرداخت نمی‌کنید. بعد از $days روز طرح پولی شما با قیمت زیر شروع می‌شود، مگر اینکه قبل از آن لغو کنید. لغو از تنظیمات، سپس طرح و استفاده.';
+  String get trialUpsellCardNote => 'برای شروع یک کارت اضافه کنید. امروز چیزی پرداخت نمی‌کنید.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'بعد از $days روز طرح پولی شما با قیمت زیر شروع می‌شود، مگر اینکه قبل از آن لغو کنید. لغو از تنظیمات، سپس طرح و استفاده.';
   }
 
   @override

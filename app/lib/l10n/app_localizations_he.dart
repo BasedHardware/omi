@@ -14399,8 +14399,11 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return 'כדי להתחיל, הוסיפו כרטיס. היום לא תשלמו כלום. אחרי $days ימים התוכנית בתשלום מתחילה במחיר שלמטה, אלא אם תבטלו לפני כן. ביטול דרך הגדרות, ואז תוכנית ושימוש.';
+  String get trialUpsellCardNote => 'כדי להתחיל, הוסיפו כרטיס. היום לא תשלמו כלום.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'אחרי $days ימים התוכנית בתשלום מתחילה במחיר שלמטה, אלא אם תבטלו לפני כן. ביטול דרך הגדרות, ואז תוכנית ושימוש.';
   }
 
   @override

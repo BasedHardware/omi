@@ -17678,9 +17678,13 @@
             }
         }
     },
-    "trialUpsellBody": "Add a card to start. You pay nothing today. After {days} days, your paid plan starts at the price below unless you cancel first. Cancel in Settings > Plan & Usage.",
-    "@trialUpsellBody": {
-        "description": "Pocket onboarding arm: trialUpsellBody",
+    "trialUpsellCardNote": "Add a card to start. You pay nothing today.",
+    "@trialUpsellCardNote": {
+        "description": "30-day trial offer sheet: card needed, nothing charged today. Scrolls with the title."
+    },
+    "trialUpsellRenewalTerms": "After {days} days, your paid plan starts at the price below unless you cancel first. Cancel in Settings > Plan & Usage.",
+    "@trialUpsellRenewalTerms": {
+        "description": "30-day trial offer sheet: automatic paid renewal and where to cancel. Pinned directly above the price line and Claim button.",
         "placeholders": {
             "days": {
                 "type": "int"

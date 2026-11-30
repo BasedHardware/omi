@@ -14508,8 +14508,11 @@ class AppLocalizationsFi extends AppLocalizations {
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return 'Lisää kortti aloittaaksesi. Tänään et maksa mitään. $days päivän jälkeen maksullinen paketti alkaa alla olevalla hinnalla, ellet peru sitä ennen. Peru kohdassa Asetukset > Paketti ja käyttö.';
+  String get trialUpsellCardNote => 'Lisää kortti aloittaaksesi. Tänään et maksa mitään.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return '$days päivän jälkeen maksullinen paketti alkaa alla olevalla hinnalla, ellet peru sitä ennen. Peru kohdassa Asetukset > Paketti ja käyttö.';
   }
 
   @override

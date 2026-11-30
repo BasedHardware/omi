@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -24,6 +27,7 @@ import '../helpers/sfpro_font_fixtures.dart';
 const _textScales = [1.0, 53 / 17];
 const _iphone17Pro = Size(402, 874);
 const _iphoneSE = Size(375, 667);
+const _iphoneSE1 = Size(320, 568);
 
 const _offer = PaywallOffer(
   tierId: 'unlimited_v2',
@@ -70,7 +74,7 @@ Future<BuildContext> _pumpHost(WidgetTester tester, double textScale, _Usage usa
     {Size size = _iphone17Pro, Locale locale = const Locale('en')}) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
-  tester.view.padding = size == _iphoneSE ? const FakeViewPadding(top: 20) : const FakeViewPadding(top: 62, bottom: 34);
+  tester.view.padding = size.height < 700 ? const FakeViewPadding(top: 20) : const FakeViewPadding(top: 62, bottom: 34);
   tester.platformDispatcher.textScaleFactorTestValue = textScale;
   addTearDown(tester.view.reset);
   addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
@@ -218,46 +222,34 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('30-day offer sheet reaches Claim and No Thanks at text scale $scale', (tester) async {
+    testWidgets('30-day offer pins the renewal terms, price, Claim and No Thanks at text scale $scale', (tester) async {
       final home = await _pumpHost(tester, scale, _Usage());
       PaywallPrice? checkoutPrice;
       bool? result;
-      showOmiSheet<bool>(
-        context: home,
-        showCloseButton: false,
-        builder: (_) => TrialUpsellContent(
-          offer: _offer,
-          price: _offer.yearly!,
-          source: 'test',
-          checkout: (_, price, __) async {
-            checkoutPrice = price;
-            return PaywallCheckoutOutcome.cancelled;
-          },
-        ),
-      ).then((value) => result = value);
+      _showOffer(home, (_, price, __) async {
+        checkoutPrice = price;
+        return PaywallCheckoutOutcome.cancelled;
+      }).then((value) => result = value);
       await tester.pumpAndSettle();
 
-      final sheetScroll = find.descendant(of: find.byType(TrialUpsellContent), matching: find.byType(Scrollable));
-      final position = tester.state<ScrollableState>(sheetScroll).position;
+      final l10n = AppLocalizations.of(tester.element(find.byType(TrialUpsellContent)));
+      _expectOfferOnFirstScreen(tester, l10n);
+      final title = find.text(l10n.trialUpsellTitle(TrialUpsellSheet.trialDays));
+      // The title keeps the reader's full text size; only the pinned offer stops at the cap.
+      expect(_drawnScale(tester, title), scale);
+      final offerScale = _drawnScale(tester, find.byKey(const Key('trial_upsell_price_terms')));
+      expect(_drawnScale(tester, find.byKey(const Key('trial_upsell_renewal_terms'))), offerScale);
       if (scale == 1.0) {
-        // Default text fits as before: nothing to scroll.
-        expect(position.maxScrollExtent, 0);
+        // Default text fits as before: drawn at 1x, nothing to scroll.
+        expect(offerScale, 1.0);
+        final scroll = find.descendant(of: _sheetScroll, matching: find.byType(Scrollable));
+        expect(tester.state<ScrollableState>(scroll).position.maxScrollExtent, 0);
       } else {
-        expect(position.maxScrollExtent, greaterThan(0));
-        await tester.drag(sheetScroll, const Offset(0, -3000));
-        await tester.pumpAndSettle();
+        // Capped only as far as needed, never below the default size.
+        expect(offerScale, inInclusiveRange(1.0, scale));
+        expect(offerScale, greaterThan(1.0));
       }
 
-      // At the end of the sheet the price terms sit on screen with the button that commits, and both
-      // labels show in full (the old fixed 56 pt pill cut Claim to "Claim my").
-      final l10n = AppLocalizations.of(tester.element(find.byType(TrialUpsellContent)));
-      _expectReachable(find.byKey(const Key('trial_upsell_price_terms')));
-      _expectFullLabel(tester, const Key('trial_upsell_claim'), l10n.trialUpsellClaim(TrialUpsellSheet.trialDays));
-      _expectFullLabel(tester, const Key('trial_upsell_decline'), l10n.noThanks);
-      expect(
-        tester.getRect(find.byKey(const Key('trial_upsell_price_terms'))).bottom,
-        lessThanOrEqualTo(tester.getRect(find.byKey(const Key('trial_upsell_claim'))).top),
-      );
       await tester.tap(find.byKey(const Key('trial_upsell_claim')));
       await tester.pumpAndSettle();
       expect(checkoutPrice, _offer.yearly);
@@ -269,55 +261,122 @@ void main() {
     });
   }
 
-  // A 375 x 667 phone (iPhone SE) at the largest text, in a right-to-left and a long left-to-right
-  // locale: the whole renewal price and interval stay on screen with the whole Claim label.
-  for (final locale in const [Locale('ar'), Locale('ro')]) {
-    testWidgets('30-day offer shows the full price beside the full Claim label on a small phone in $locale',
-        (tester) async {
-      await _loadSfPro(tester);
-      final home = await _pumpHost(tester, _textScales.last, _Usage(), size: _iphoneSE, locale: locale);
-      var claims = 0;
-      showOmiSheet<bool>(
-        context: home,
-        showCloseButton: false,
-        builder: (_) => TrialUpsellContent(
-          offer: _offer,
-          price: _offer.yearly!,
-          source: 'test',
-          checkout: (_, __, ___) async {
-            claims++;
-            return PaywallCheckoutOutcome.cancelled;
-          },
-        ),
-      );
-      await tester.pumpAndSettle();
-      final sheet = tester.element(find.byType(TrialUpsellContent));
-      final l10n = AppLocalizations.of(sheet);
-      expect(Directionality.of(sheet), locale.languageCode == 'ar' ? TextDirection.rtl : TextDirection.ltr);
+  // Nik, 2026-11-30: the price and the buy button stay on the first screen. At the largest text on
+  // the smallest phones, in a long, a right-to-left and a CJK locale, the renewal terms, the whole
+  // price line, the whole Claim label and No Thanks all show together before any scroll.
+  for (final size in const [_iphoneSE, _iphoneSE1]) {
+    for (final locale in const [Locale('en'), Locale('de'), Locale('ar'), Locale('ja')]) {
+      testWidgets('30-day offer shows terms, price, Claim and No Thanks together at AX5 on $size in $locale',
+          (tester) async {
+        await _loadSfPro(tester);
+        final home = await _pumpHost(tester, _textScales.last, _Usage(), size: size, locale: locale);
+        var claims = 0;
+        _showOffer(home, (_, __, ___) async {
+          claims++;
+          return PaywallCheckoutOutcome.cancelled;
+        });
+        await tester.pumpAndSettle();
+        final sheet = tester.element(find.byType(TrialUpsellContent));
+        final l10n = AppLocalizations.of(sheet);
+        expect(Directionality.of(sheet), locale.languageCode == 'ar' ? TextDirection.rtl : TextDirection.ltr);
 
-      final sheetScroll = find.descendant(of: find.byType(TrialUpsellContent), matching: find.byType(Scrollable));
-      await tester.drag(sheetScroll, const Offset(0, -3000));
-      await tester.pumpAndSettle();
-      final viewport = tester.getRect(sheetScroll);
+        _expectOfferOnFirstScreen(tester, l10n);
+        final priceLine = _offer.yearly!.trialLabel(sheet, TrialUpsellSheet.trialDays);
+        expect(priceLine, contains(_offer.yearly!.formatted));
+        expect(tester.widget<Text>(find.byKey(const Key('trial_upsell_price_terms'))).data, priceLine);
+        // The title still scrolls at the full size above the pinned offer, with room to show.
+        expect(_drawnScale(tester, find.text(l10n.trialUpsellTitle(TrialUpsellSheet.trialDays))), _textScales.last);
+        expect(tester.getRect(_sheetScroll).height, greaterThanOrEqualTo(48));
 
-      final priceLine = _offer.yearly!.trialLabel(sheet, TrialUpsellSheet.trialDays);
-      expect(priceLine, contains(_offer.yearly!.formatted));
-      final priceTerms = find.byKey(const Key('trial_upsell_price_terms'));
-      expect(tester.widget<Text>(priceTerms).data, priceLine);
-      _expectFullyShown(tester, priceTerms, viewport, 'the price line "$priceLine"');
-      final claimLabel = l10n.trialUpsellClaim(TrialUpsellSheet.trialDays);
-      _expectFullyShown(
-          tester,
-          find.descendant(of: find.byKey(const Key('trial_upsell_claim')), matching: find.text(claimLabel)),
-          viewport,
-          'the Claim label "$claimLabel"');
-      _expectFullLabel(tester, const Key('trial_upsell_claim'), claimLabel);
-      _expectFullLabel(tester, const Key('trial_upsell_decline'), l10n.noThanks);
-
-      await tester.tap(find.byKey(const Key('trial_upsell_claim')));
-      await tester.pumpAndSettle();
-      expect(claims, 1);
-      expect(tester.takeException(), isNull);
-    });
+        await tester.tap(find.byKey(const Key('trial_upsell_claim')));
+        await tester.pumpAndSettle();
+        expect(claims, 1);
+        expect(tester.takeException(), isNull);
+      });
+    }
   }
+
+  testWidgets('30-day offer Claim is locked while checkout runs, and a declined charge stays on the sheet',
+      (tester) async {
+    final home = await _pumpHost(tester, 1.0, _Usage());
+    final pending = <Completer<PaywallCheckoutOutcome>>[];
+    final prices = <PaywallPrice>[];
+    bool? result;
+    var closed = false;
+    _showOffer(home, (_, price, __) {
+      prices.add(price);
+      pending.add(Completer<PaywallCheckoutOutcome>());
+      return pending.last.future;
+    }).then((value) {
+      closed = true;
+      result = value;
+    });
+    await tester.pumpAndSettle();
+    final l10n = AppLocalizations.of(tester.element(find.byType(TrialUpsellContent)));
+    final claim = find.byKey(const Key('trial_upsell_claim'));
+
+    // A double tap starts one checkout, for the offer on screen.
+    await tester.tap(claim);
+    await tester.tap(claim, warnIfMissed: false);
+    await tester.pump();
+    expect(prices, [_offer.yearly]);
+    expect(find.descendant(of: claim, matching: find.text(l10n.pleaseWait)), findsOneWidget);
+    await tester.tap(claim, warnIfMissed: false);
+    await tester.pump();
+    expect(prices, hasLength(1));
+
+    // The card is declined in checkout: the reader is back on the same offer, free to retry.
+    pending.single.complete(PaywallCheckoutOutcome.failed);
+    await tester.pumpAndSettle();
+    expect(closed, isFalse);
+    expect(find.byType(TrialUpsellContent), findsOneWidget);
+    _expectOfferOnFirstScreen(tester, l10n);
+
+    // Retry binds to the same shown offer; a purchase closes the sheet as started.
+    await tester.tap(claim);
+    await tester.pump();
+    expect(prices, [_offer.yearly, _offer.yearly]);
+    pending.last.complete(PaywallCheckoutOutcome.purchased);
+    await tester.pumpAndSettle();
+    expect(result, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+final _sheetScroll = find.byKey(const Key('trial_upsell_scroll'));
+
+Future<bool?> _showOffer(
+        BuildContext home, Future<PaywallCheckoutOutcome> Function(BuildContext, PaywallPrice, String) checkout) =>
+    showOmiSheet<bool>(
+      context: home,
+      showCloseButton: false,
+      builder: (_) => TrialUpsellContent(offer: _offer, price: _offer.yearly!, source: 'test', checkout: checkout),
+    );
+
+/// The text scale [text] is drawn at.
+double _drawnScale(WidgetTester tester, Finder text) =>
+    tester.renderObject<RenderParagraph>(text).textScaler.scale(17) / 17;
+
+/// Without scrolling, the renewal terms, the whole price line, and the whole Claim and No Thanks
+/// labels are drawn inside the sheet, on screen, in that order, and both buttons take a tap.
+void _expectOfferOnFirstScreen(WidgetTester tester, AppLocalizations l10n) {
+  final screen = Offset.zero & tester.view.physicalSize / tester.view.devicePixelRatio;
+  final sheetRect = tester.getRect(find.byType(TrialUpsellContent)).intersect(screen);
+  final visible = Rect.fromLTRB(sheetRect.left, sheetRect.top, sheetRect.right,
+      math.min(sheetRect.bottom, screen.bottom - tester.view.padding.bottom / tester.view.devicePixelRatio));
+  final terms = find.byKey(const Key('trial_upsell_renewal_terms'));
+  final price = find.byKey(const Key('trial_upsell_price_terms'));
+  final claimLabel = l10n.trialUpsellClaim(TrialUpsellSheet.trialDays);
+  final claimText = find.descendant(of: find.byKey(const Key('trial_upsell_claim')), matching: find.text(claimLabel));
+  final declineText =
+      find.descendant(of: find.byKey(const Key('trial_upsell_decline')), matching: find.text(l10n.noThanks));
+  _expectFullyShown(tester, terms, visible, 'the renewal terms');
+  _expectFullyShown(tester, price, visible, 'the price line');
+  _expectFullyShown(tester, claimText, visible, 'the Claim label "$claimLabel"');
+  _expectFullyShown(tester, declineText, visible, 'No Thanks');
+  _expectFullLabel(tester, const Key('trial_upsell_claim'), claimLabel);
+  _expectFullLabel(tester, const Key('trial_upsell_decline'), l10n.noThanks);
+  expect(tester.getRect(terms).bottom, lessThanOrEqualTo(tester.getRect(price).top));
+  expect(
+      tester.getRect(price).bottom, lessThanOrEqualTo(tester.getRect(find.byKey(const Key('trial_upsell_claim'))).top));
 }

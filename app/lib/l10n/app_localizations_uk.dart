@@ -14534,8 +14534,11 @@ class AppLocalizationsUk extends AppLocalizations {
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return 'Щоб почати, додайте картку. Сьогодні ви нічого не платите. Через $days днів почнеться платний план за ціною нижче, якщо ви не скасуєте раніше. Скасувати можна в «Налаштування > План та використання».';
+  String get trialUpsellCardNote => 'Щоб почати, додайте картку. Сьогодні ви нічого не платите.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Через $days днів почнеться платний план за ціною нижче, якщо ви не скасуєте раніше. Скасувати можна в «Налаштування > План та використання».';
   }
 
   @override

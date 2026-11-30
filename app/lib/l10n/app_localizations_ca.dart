@@ -14576,8 +14576,11 @@ class AppLocalizationsCa extends AppLocalizations {
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return 'Afegeix una targeta per començar. Avui no pagues res. Després de $days dies comença el pla de pagament al preu de sota, si no el cancel·les abans. Cancel·la a Configuració > Pla i ús.';
+  String get trialUpsellCardNote => 'Afegeix una targeta per començar. Avui no pagues res.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Després de $days dies comença el pla de pagament al preu de sota, si no el cancel·les abans. Cancel·la a Configuració > Pla i ús.';
   }
 
   @override

@@ -14566,8 +14566,11 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return 'Adaugă un card ca să începi. Astăzi nu plătești nimic. După $days de zile începe planul plătit la prețul de mai jos, dacă nu anulezi înainte. Anulezi din Setări > Plan și utilizare.';
+  String get trialUpsellCardNote => 'Adaugă un card ca să începi. Astăzi nu plătești nimic.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'După $days de zile începe planul plătit la prețul de mai jos, dacă nu anulezi înainte. Anulezi din Setări > Plan și utilizare.';
   }
 
   @override

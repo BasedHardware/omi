@@ -34,9 +34,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Try Omi Pro free for 30 days'), findsOneWidget);
+    expect(find.text('Add a card to start. You pay nothing today.'), findsOneWidget);
     expect(
-      find.text('Add a card to start. You pay nothing today. After 30 days, your paid plan starts at the price below '
-          'unless you cancel first. Cancel in Settings > Plan & Usage.'),
+      find.text('After 30 days, your paid plan starts at the price below unless you cancel first. '
+          'Cancel in Settings > Plan & Usage.'),
       findsOneWidget,
     );
     // No promise of a reminder: it rides on a push that some buyers never get.
@@ -52,11 +53,13 @@ void main() {
     for (final locale in AppLocalizations.supportedLocales) {
       final l10n = await AppLocalizations.delegate.load(locale);
       expect(l10n.trialUpsellTitle(30), contains('30'), reason: '$locale title');
-      expect(l10n.trialUpsellBody(30), isNot(contains('{')), reason: '$locale body');
-      // Names the real cancel path, in that locale's own words for Settings and Plan & Usage.
-      expect(l10n.trialUpsellBody(30), contains(l10n.planAndUsage), reason: '$locale cancel path');
-      expect(l10n.trialUpsellBody(30), contains('30'), reason: '$locale trial end');
-      expect(l10n.trialUpsellTitle(30) + l10n.trialUpsellBody(30), isNot(matches(RegExp('[–—]'))),
+      final terms = l10n.trialUpsellRenewalTerms(30);
+      expect(l10n.trialUpsellCardNote + terms, isNot(contains('{')), reason: '$locale body');
+      // The pinned terms name the real cancel path, in that locale's own words for Settings and
+      // Plan & Usage, and when the trial ends.
+      expect(terms, contains(l10n.planAndUsage), reason: '$locale cancel path');
+      expect(terms, contains('30'), reason: '$locale trial end');
+      expect(l10n.trialUpsellTitle(30) + l10n.trialUpsellCardNote + terms, isNot(matches(RegExp('[–—]'))),
           reason: '$locale dashes');
     }
   });

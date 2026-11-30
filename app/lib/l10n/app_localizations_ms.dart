@@ -14539,8 +14539,11 @@ class AppLocalizationsMs extends AppLocalizations {
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return 'Tambah kad untuk bermula. Anda tidak membayar apa-apa hari ini. Selepas $days hari, pelan berbayar anda bermula pada harga di bawah melainkan anda batal lebih awal. Batal di Tetapan > Pelan & Penggunaan.';
+  String get trialUpsellCardNote => 'Tambah kad untuk bermula. Anda tidak membayar apa-apa hari ini.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Selepas $days hari, pelan berbayar anda bermula pada harga di bawah melainkan anda batal lebih awal. Batal di Tetapan > Pelan & Penggunaan.';
   }
 
   @override

@@ -14551,8 +14551,11 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return 'Чтобы начать, добавьте карту. Сегодня вы ничего не платите. Через $days дней начнётся платный тариф по цене ниже, если вы не отмените раньше. Отменить можно в «Настройки > Тариф и использование».';
+  String get trialUpsellCardNote => 'Чтобы начать, добавьте карту. Сегодня вы ничего не платите.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Через $days дней начнётся платный тариф по цене ниже, если вы не отмените раньше. Отменить можно в «Настройки > Тариф и использование».';
   }
 
   @override
