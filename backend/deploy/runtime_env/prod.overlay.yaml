@@ -161,8 +161,6 @@ overlay:
           value: based-hardware-batch-pipeline-staging
         AUDIO_ARCHIVE_PERCENT:
           value: '100'
-        AUDIO_ARCHIVE_STOP_PCM_PERCENT:
-          value: '0'
         AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
           value: '0'
         LIVE_CAPTURE_WINDOW_MERGE_UNION:
@@ -377,8 +375,6 @@ overlay:
         OMI_FLAGS_SOURCE: {value: posthog, category: rollout}
         AUDIO_ARCHIVE_PERCENT:
           value: '100'
-        AUDIO_ARCHIVE_STOP_PCM_PERCENT:
-          value: '0'
         AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
           value: '0'
         LIVE_CAPTURE_WINDOW_MERGE_UNION:
@@ -792,8 +788,6 @@ overlay:
             value: syncing-local
           AUDIO_ARCHIVE_PERCENT:
             value: '100'
-          AUDIO_ARCHIVE_STOP_PCM_PERCENT:
-            value: '0'
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
             value: '5'
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
@@ -1255,8 +1249,6 @@ overlay:
             value: based-hardware-batch-pipeline-staging
           AUDIO_ARCHIVE_PERCENT:
             value: '100'
-          AUDIO_ARCHIVE_STOP_PCM_PERCENT:
-            value: '0'
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
             value: '5'
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
@@ -1723,8 +1715,6 @@ overlay:
             value: based-hardware-batch-pipeline-staging
           AUDIO_ARCHIVE_PERCENT:
             value: '100'
-          AUDIO_ARCHIVE_STOP_PCM_PERCENT:
-            value: '0'
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
             value: '5'
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
@@ -2219,8 +2209,6 @@ overlay:
             value: based-hardware-batch-pipeline-staging
           AUDIO_ARCHIVE_PERCENT:
             value: '100'
-          AUDIO_ARCHIVE_STOP_PCM_PERCENT:
-            value: '0'
           AUDIO_ARCHIVE_REGIONAL_CACHE_PERCENT:
             value: '5'
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
