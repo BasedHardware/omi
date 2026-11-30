@@ -25,6 +25,7 @@ import json
 import logging
 import math
 import os
+import re
 import uuid
 import zlib
 from collections.abc import Mapping
@@ -657,9 +658,11 @@ def _decode_public_transcript_segments_bounded(
             decrypted_hex = encryption.decrypt(raw_segments, uid)
             if len(decrypted_hex) > readable * 2 or len(decrypted_hex) % 2 != 0:
                 raise invalid()
+            stored_cut = len(decrypted_hex) > max_stored_bytes * 2
             compressed_bytes = bytes.fromhex(decrypted_hex[: max_stored_bytes * 2] if truncate else decrypted_hex)
         elif isinstance(raw_segments, (bytes, bytearray, memoryview)):
-            if len(raw_segments) > max_stored_bytes and not truncate:
+            stored_cut = len(raw_segments) > max_stored_bytes
+            if stored_cut and not truncate:
                 raise invalid()
             compressed_bytes = bytes(raw_segments[:max_stored_bytes])
         else:
@@ -670,24 +673,23 @@ def _decode_public_transcript_segments_bounded(
 
         decompressor = decompressor_factory()
         decoded = decompressor.decompress(compressed_bytes, max_decoded_bytes + 1)
-        whole = not (
-            len(decoded) > max_decoded_bytes
-            or decompressor.unconsumed_tail
-            or not decompressor.eof
-            or decompressor.unused_data
-        )
-        if not whole and not (truncate and not decompressor.unused_data):
+        decoded_cut = len(decoded) > max_decoded_bytes
+        whole = not (decoded_cut or decompressor.unconsumed_tail or not decompressor.eof or decompressor.unused_data)
+        # An excerpt only where the read reached a limit; an incomplete or corrupt stream within both is refused.
+        excerpt = truncate and not whole and (stored_cut or decoded_cut) and not decompressor.unused_data
+        if not whole and not excerpt:
             raise invalid()
 
         if whole:
             parsed = json.loads(decoded.decode('utf-8'))
+            if not isinstance(parsed, list) or (len(parsed) > max_segments and not truncate):
+                raise invalid()
+            excerpt = len(parsed) > max_segments
+            parsed = parsed[:max_segments]
         else:
             parsed = _leading_json_segments(decoded[:max_decoded_bytes], max_segments)
-        if not isinstance(parsed, list) or (len(parsed) > max_segments and not truncate):
-            raise invalid()
-        parsed = parsed[:max_segments]
-        if truncate and not parsed:
-            raise invalid()
+            if not parsed:
+                raise invalid()
 
         safe_segments: List[Dict[str, Any]] = []
         for segment in parsed:
@@ -717,38 +719,144 @@ def _decode_public_transcript_segments_bounded(
                             raise invalid()
                         safe_segment[field] = value
             safe_segments.append(safe_segment)
-        return safe_segments
+        return TranscriptExcerpt(safe_segments) if excerpt else safe_segments
     except (json.JSONDecodeError, RecursionError, TypeError, UnicodeDecodeError, ValueError, zlib.error) as exc:
         if isinstance(exc, ValueError) and str(exc) == 'invalid bounded public transcript':
             raise
         raise invalid() from exc
 
 
+class TranscriptExcerpt(list):
+    """The leading segments of a transcript a truncating read cut at its limits."""
+
+
+_JSON_NUMBER = re.compile(r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?')
+_JSON_NUMBER_PREFIX = re.compile(r'-?(?:0|[1-9][0-9]*)?(?:\.[0-9]*)?(?:[eE][+-]?[0-9]*)?')
+_JSON_SPACE = ' \t\r\n'
+
+
+def _json_string_end(text: str, index: int) -> int:
+    """End of the JSON string opening at ``index``; -1 if the text ends inside it, -2 if it is malformed."""
+    index += 1
+    while index < len(text):
+        char = text[index]
+        if char == '"':
+            return index + 1
+        if ord(char) < 0x20:
+            return -2
+        if char == '\\':
+            escape = text[index + 1 : index + 2]
+            if not escape:
+                return -1
+            if escape == 'u':
+                digits = text[index + 2 : index + 6]
+                if any(c not in '0123456789abcdefABCDEF' for c in digits):
+                    return -2
+                if len(digits) < 4:
+                    return -1
+                index += 6
+                continue
+            if escape not in '"\\/bfnrt':
+                return -2
+            index += 2
+            continue
+        index += 1
+    return -1
+
+
+def _json_value_cut(text: str, index: int) -> bool:
+    """Whether ``text[index:]`` is one JSON value cut short by the end of the text (not malformed). Iterative."""
+    stack: List[str] = []
+    expect = 'value'
+    while index < len(text):
+        char = text[index]
+        if char in _JSON_SPACE:
+            index += 1
+            continue
+        if expect in ('next', 'key_or_close', 'value_or_close') and char in '}]':
+            if char != ('}' if stack[-1] == '{' else ']'):
+                return False
+            stack.pop()
+            if not stack:
+                return False  # a complete value: the decoder rejected it, so it is malformed
+            expect, index = 'next', index + 1
+            continue
+        if expect == 'next':
+            if char != ',':
+                return False
+            expect, index = ('key' if stack[-1] == '{' else 'value'), index + 1
+            continue
+        if expect == 'colon':
+            if char != ':':
+                return False
+            expect, index = 'value', index + 1
+            continue
+        if expect in ('key', 'key_or_close'):
+            if char != '"':
+                return False
+            end = _json_string_end(text, index)
+            if end < 0:
+                return end == -1
+            expect, index = 'colon', end
+            continue
+        if char in '{[':
+            stack.append(char)
+            expect, index = ('key_or_close' if char == '{' else 'value_or_close'), index + 1
+            continue
+        if char == '"':
+            end = _json_string_end(text, index)
+            if end < 0:
+                return end == -1
+            index = end
+        elif char == '-' or char.isdigit():
+            end = _JSON_NUMBER_PREFIX.match(text, index).end()  # type: ignore[union-attr]
+            if end == len(text):
+                return True
+            if not _JSON_NUMBER.fullmatch(text, index, end):
+                return False
+            index = end
+        else:
+            literal = next((word for word in ('true', 'false', 'null') if text.startswith(word, index)), None)
+            if literal is None:
+                return any(word.startswith(text[index:]) for word in ('true', 'false', 'null'))
+            index += len(literal)
+        if not stack:
+            return False
+        expect = 'next'
+    return True
+
+
 def _leading_json_segments(prefix: bytes, max_segments: int) -> List[Any]:
-    """The complete leading elements of a JSON array cut at ``prefix``'s end (strict UTF-8 up to the cut)."""
+    """The complete leading elements (at most ``max_segments``) of a JSON array cut at ``prefix``'s end: strict UTF-8
+    up to the cut, every complete element well formed, and the element at the cut a valid prefix of one."""
     text = codecs.getincrementaldecoder('utf-8')().decode(prefix, final=False)
     decoder = json.JSONDecoder()
-    index = len(text) - len(text.lstrip())
+
+    def skip(index: int) -> int:
+        while index < len(text) and text[index] in _JSON_SPACE:
+            index += 1
+        return index
+
+    index = skip(0)
     if not text.startswith('[', index):
         raise ValueError('not a JSON array')
-    index += 1
+    index = skip(index + 1)
     segments: List[Any] = []
-    while len(segments) < max_segments:
-        while index < len(text) and text[index] in ' \t\r\n':
-            index += 1
-        if index < len(text) and text[index] == ']':
-            break
+    while index < len(text):
         try:
-            value, index = decoder.raw_decode(text, index)
+            value, end = decoder.raw_decode(text, index)
         except json.JSONDecodeError:
-            break  # the element cut at the prefix's end
-        segments.append(value)
-        while index < len(text) and text[index] in ' \t\r\n':
-            index += 1
-        if index < len(text) and text[index] == ',':
-            index += 1
-        elif index >= len(text) or text[index] != ']':
+            if _json_value_cut(text, index):
+                break  # the element the limit cut
+            raise
+        if len(segments) < max_segments:
+            segments.append(value)
+        index = skip(end)
+        if index == len(text):
             break
+        if text[index] != ',':
+            raise ValueError('malformed transcript array')  # an array that ends before a limit is not cut
+        index = skip(index + 1)
     return segments
 
 
@@ -2526,17 +2634,19 @@ def get_public_shared_conversation_bounded(
         return None
     from utils.agent_capabilities.transcripts import project
 
+    excerpt = isinstance(public_conversation['transcript_segments'], TranscriptExcerpt)
     public_conversation.update(
         id=conversation_id, has_transcript_corrections=raw.get('has_transcript_corrections', False)
     )
     try:
-        projected = project(uid, public_conversation, firestore_client=client)
+        projected = project(uid, public_conversation, firestore_client=client, excerpt=excerpt)
         segments = projected['transcript_segments']
         if any(len(segment['text']) > _PUBLIC_TRANSCRIPT_MAX_SEGMENT_TEXT_CHARS for segment in segments):
             return None
         while len(json.dumps(segments, ensure_ascii=False).encode()) > _PUBLIC_TRANSCRIPT_MAX_DECODED_BYTES:
-            # Projection can lengthen a truncated read past the inline limit: keep the leading segments that fit.
-            if len(segments) <= 1:
+            # A whole card past the limit after projection is refused, as always. An excerpt (already cut at the
+            # limits) that projection lengthens keeps its leading segments that fit.
+            if not excerpt or len(segments) <= 1:
                 return None
             del segments[max(1, len(segments) * 9 // 10) :]
         for segment in segments:

@@ -1248,18 +1248,11 @@ def _truncated(raw: object, **limits):
 @pytest.mark.parametrize('count', [0, 1, 300])
 def test_truncating_read_returns_a_card_within_the_inline_limits_exactly_as_main(count):
     blob = zlib.compress(json.dumps(_segments(count)).encode())
-    expected = (
-        conversations_db._decode_public_transcript_segments_bounded(
-            'owner-1', blob, compressed=True, retain_anchors=True
-        )
-        if count
-        else None
+    expected = conversations_db._decode_public_transcript_segments_bounded(
+        'owner-1', blob, compressed=True, retain_anchors=True
     )
-    if count:
-        assert _truncated(blob) == expected
-    else:
-        with pytest.raises(ValueError, match='bounded public transcript'):
-            _truncated(blob)  # an empty transcript has nothing to show
+    result = _truncated(blob)
+    assert result == expected and type(result) is list  # not an excerpt
 
 
 def test_truncating_read_returns_the_leading_segments_of_a_large_card_in_bounded_memory():
@@ -1325,3 +1318,99 @@ def test_truncating_read_bounds_an_encrypted_field_before_decryption(monkeypatch
     with pytest.raises(ValueError, match='bounded public transcript'):
         _truncated('x' * 3_000_000)  # past what Firestore stores in one field
     assert calls == []
+
+
+def _shared(segments_blob, monkeypatch=None, corrections=None, lengthen=None):
+    firestore = _PublicConversationFirestore(
+        {
+            'visibility': 'shared',
+            'is_locked': False,
+            'transcript_segments_compressed': True,
+            'transcript_segments': segments_blob,
+            'has_transcript_corrections': corrections is not None or lengthen is not None,
+        }
+    )
+    from utils.agent_capabilities import transcripts
+
+    if corrections is not None:
+        monkeypatch.setattr(transcripts, 'load_entries', lambda *_args, **_kwargs: corrections)
+        monkeypatch.setattr(transcripts, 'filter_projected_translations', lambda *_args: None)
+    if lengthen is not None:
+
+        def project(uid, conversation, **_kwargs):
+            for segment in conversation['transcript_segments']:
+                segment['text'] = lengthen
+            return conversation
+
+        monkeypatch.setattr(transcripts, 'project', project)
+    return conversations_db.get_public_shared_conversation_bounded('owner-1', 'c1', firestore_client=firestore)
+
+
+def test_shared_chat_returns_an_empty_transcript_as_main():
+    """Review round 7: a valid empty card is a 200 with no segments on main, not a refusal."""
+    conversation = _shared(zlib.compress(b'[]'))
+    assert conversation is not None and conversation['transcript_segments'] == []
+
+
+def test_shared_chat_still_refuses_a_whole_card_its_projection_lengthens_past_the_limit(monkeypatch):
+    """Review round 7: a card within the stored limits whose correction projection passes the decoded limit is refused
+    as on main (404), never cut."""
+    blob = zlib.compress(json.dumps(_segments(200, words=4)).encode())
+    assert len(zlib.decompress(blob)) < 512 * 1024
+    assert _shared(blob, monkeypatch, lengthen='x' * 3_000) is None
+
+
+@pytest.mark.parametrize(
+    'blob',
+    [
+        zlib.compress(json.dumps(_segments(300)).encode())[:-40],  # a stream cut short within both byte limits
+        zlib.compress(json.dumps(_segments(300)).encode()) + b'junk',  # data after the stream
+    ],
+)
+def test_shared_chat_refuses_an_incomplete_stream_within_the_limits(blob):
+    """Review round 7: no limit was reached, so an incomplete stream is corrupt, as on main (404)."""
+    with pytest.raises(ValueError, match='bounded public transcript'):
+        _truncated(blob)
+    assert _shared(blob) is None
+
+
+@pytest.mark.parametrize(
+    'malformed',
+    [
+        b'{"id": "bad", "text": "x",, "start": 1}',  # a malformed element before the cut
+        b'{"id": "bad", "text": "x"}]',  # the array ends before a limit, with more data after it
+        b'{"id": "bad", "text": "x"} {"id": "next"}',  # elements without a separator
+    ],
+)
+def test_truncating_read_refuses_malformed_content_inside_the_excerpt(malformed):
+    """Review round 7: an excerpt only where a limit was reached, and every byte up to it well formed."""
+    good = json.dumps(_segments(10)).encode()[1:-1]
+    tail = json.dumps(_segments(3_000)).encode()[1:-1]
+    blob = zlib.compress(b'[' + good + b', ' + malformed + b', ' + tail + b']')
+    assert len(zlib.decompress(blob)) > 512 * 1024
+    with pytest.raises(ValueError, match='bounded public transcript'):
+        _truncated(blob)
+
+
+def test_shared_chat_keeps_corrections_on_returned_segments_when_another_targets_the_omitted_tail(monkeypatch):
+    """Review round 7: one correction on a returned segment, another anchored past the excerpt. The returned segment
+    carries its correction; the tail's is not applied (and does not discard the other)."""
+    segments = _segments(3_000)
+    blob = zlib.compress(json.dumps(segments).encode())
+
+    def correction(index, after):
+        return {
+            'undone': False,
+            'segment_index': index,
+            'segment_id': segments[index]['id'],
+            'start': segments[index]['start'],
+            'kind': 'transcript',
+            'before': segments[index]['text'],
+            'after': after,
+            'conversation_id': 'c1',
+        }
+
+    conversation = _shared(blob, monkeypatch, corrections=[correction(0, 'corrected lead'), correction(2_999, 'tail')])
+    assert conversation is not None
+    texts = [segment['text'] for segment in conversation['transcript_segments']]
+    assert 0 < len(texts) < 3_000 and texts[0] == 'corrected lead' and 'tail' not in texts
