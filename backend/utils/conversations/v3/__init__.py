@@ -55,9 +55,11 @@ SIBLING_READS = 32
 
 @dataclass
 class SiblingReads:
-    """The held-sibling read allowance of one builder pass, shared by every load attempt in it."""
+    """The held-sibling read allowance of one builder pass, shared by every load attempt in it. ``failed``: a lookup
+    in this pass failed, so no later attempt looks again and every stretch keeps main's plan."""
 
     left: int = SIBLING_READS
+    failed: bool = False
 
 
 def preview_wakes(rows, recordings) -> dict[str, datetime]:

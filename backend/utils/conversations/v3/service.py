@@ -2328,19 +2328,27 @@ def has_pending(uid: str, deferred: Collection[str] = (), now: datetime | None =
         return bool(others)
     # Only sources held until a future settlement deadline showed up. They are not owed yet (their settlement wake
     # plans them), so look for owed work ahead of them in pending order before keeping the pass chain going.
-    owed_first = [
-        (doc.id, doc.to_dict() or {})
-        for doc in coll.where(filter=FieldFilter('v3_pending', '==', True))
-        .order_by('v3_pending_since')
-        .select(['v3_pending_since', policy.SETTLE_UNTIL_FIELD])
-        .limit(len(deferred) + 1)
-        .stream()
-    ]
+    try:
+        owed_first = [
+            (doc.id, doc.to_dict() or {})
+            for doc in coll.where(filter=FieldFilter('v3_pending', '==', True))
+            .order_by('v3_pending_since')
+            .select(['v3_pending_since', policy.SETTLE_UNTIL_FIELD])
+            .limit(len(deferred) + 1)
+            .stream()
+        ]
+    except Exception as error:  # this read only narrows main's answer: without it, main's answer stands
+        logger.warning('event=v3_pending_order outcome=unread exception_type=%s', type(error).__name__)
+        return True
     if any(rid not in deferred and not _settling(row, now) for rid, row in owed_first):
         return True
     # The earliest held source off this pass's page keeps its wake, even when the pass that held it could not create
     # it: its settlement task is (re)created here, idempotent by name, and until that succeeds the chain goes on.
-    held = sorted(outline.utc(row[policy.SETTLE_UNTIL_FIELD]) for rid, row in owed_first if rid not in deferred)
+    held = sorted(
+        due
+        for rid, row in owed_first
+        if rid not in deferred and (due := outline.instant(row.get(policy.SETTLE_UNTIL_FIELD))) is not None
+    )
     if held:
         try:
             enqueue(uid, at=held[0], settlement=True)
@@ -2354,6 +2362,7 @@ def has_pending(uid: str, deferred: Collection[str] = (), now: datetime | None =
 
 
 def _settling(row, now):
-    """Held by an older stretch until a settlement deadline still ahead (``v3_settle_until``, its pending stamp)."""
-    until, since = outline.utc(row.get(policy.SETTLE_UNTIL_FIELD)), outline.utc(row.get('v3_pending_since'))
+    """Held by an older stretch until a settlement deadline still ahead (``v3_settle_until``, its pending stamp). A
+    stamp that is not a valid instant is no hold: the source counts as owed work, as on main."""
+    until, since = outline.instant(row.get(policy.SETTLE_UNTIL_FIELD)), outline.instant(row.get('v3_pending_since'))
     return until is not None and until > now and since is not None and since > now

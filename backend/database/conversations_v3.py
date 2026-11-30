@@ -82,7 +82,7 @@ from utils.conversations.v3.outline import (
     UNLOADED_PENDING_SIBLING,
     capture_span_without_transcript,
     device_sync_landing,
-    utc,
+    instant,
 )
 from utils.conversations import terminal_settled
 from utils.conversations.v3 import (
@@ -878,32 +878,39 @@ def _hold_for_pending_siblings(
     files with a known device whose old speech landed within the lock delay, or that store a settlement deadline.
     Each cluster reads pending captures that start within ``margin`` of its capture span (never ``finished_at``,
     which can be a late upload's arrival), on the existing ``conversations_v3_pending_capture_continuation`` index.
-    One of its device's captures that span reaches within the silence gap, or a cluster the pass's read allowance
-    cannot reach, marks the cluster's seeds UNLOADED_PENDING_SIBLING, so the stretch waits (bounded by
-    ``policy.TRANSCRIPT_WAIT``) until both share a page. It only reads capture metadata: it never decodes a sibling
-    or adds it to the pass. Any failure (a read, a capture field it cannot parse) ends the lookup for the pass and
-    leaves every stretch it has not marked on main's plan; it never fails the pass.
+    Only one of its device's captures found there that the span reaches within the silence gap marks the cluster's
+    seeds UNLOADED_PENDING_SIBLING, so the stretch waits (bounded by ``policy.TRANSCRIPT_WAIT``) until both share a
+    page. A lookup that cannot finish (the pass's read allowance is spent) or fails (a read, a capture field it cannot
+    parse) marks nothing, so the stretch keeps main's plan; a failure also ends the lookup for the rest of the pass,
+    every later load attempt included (``budget.failed``). It only reads capture metadata: it never decodes a
+    sibling or adds it to the pass, and it never fails the pass.
     """
+    if budget.failed:
+        return
     try:
         for device, c_start, c_end, members in _held_sync_clusters(recordings, now, silence_gap, lock_delay):
-            if budget.left <= 0 or _pending_sibling(
-                coll,
-                recordings,
-                unreadable,
-                quarantined=quarantined,
-                budget=budget,
-                device=device,
-                spans=[capture_span_without_transcript(row, lock_delay) for row in members],
-                left=c_start - margin,
-                right=c_end + margin,
-                silence_gap=silence_gap,
-                lock_delay=lock_delay,
-                skip_terminal=skip_terminal,
+            if (
+                budget.left > 0
+                and _pending_sibling(
+                    coll,
+                    recordings,
+                    unreadable,
+                    quarantined=quarantined,
+                    budget=budget,
+                    device=device,
+                    spans=[capture_span_without_transcript(row, lock_delay) for row in members],
+                    left=c_start - margin,
+                    right=c_end + margin,
+                    silence_gap=silence_gap,
+                    lock_delay=lock_delay,
+                    skip_terminal=skip_terminal,
+                )
+                is True
             ):
                 for row in members:
                     row[UNLOADED_PENDING_SIBLING] = True
     except Exception as error:  # an optional lookup: the pass goes on with main's plan
-        budget.left = 0
+        budget.failed, budget.left = True, 0
         logger.warning('event=v3_settle_siblings outcome=unread exception_type=%s', type(error).__name__)
         record_fallback(component='other', from_mode='load', to_mode='none', reason='other', outcome='degraded')
 
@@ -915,11 +922,11 @@ def _held_sync_clusters(recordings, now, silence_gap, lock_delay):
         device = row.get('client_device_id')
         if row.get('claims') or not device_sync_landing(row) or not isinstance(device, str) or not device:
             continue
-        landed = utc(row.get('v3_speech_landed_at'))
+        landed = instant(row.get('v3_speech_landed_at'))
         start, end = capture_span_without_transcript(row, lock_delay)
         if start is None or end is None:
             continue
-        if row.get(policy.SETTLE_UNTIL_FIELD) is not None or (
+        if instant(row.get(policy.SETTLE_UNTIL_FIELD)) is not None or (
             landed is not None and now - landed < lock_delay and landed - end >= lock_delay
         ):
             seeds.append((device, start, end, row))
@@ -947,8 +954,8 @@ def _pending_sibling(
     lock_delay,
     skip_terminal,
 ):
-    """Whether a pending capture of ``device`` that ``spans`` reach within the silence gap is off the page, or the
-    allowance ran out first.
+    """True when a pending capture of ``device`` that ``spans`` reach within the silence gap is off the page, False
+    when the window holds none, None when the allowance ran out first (unknown: the caller keeps main's plan).
 
     Each RunQuery's whole limit is taken from the allowance before it is sent, and it is never resumed
     (``FIRESTORE_NO_RETRY``: the SDK's resume after a mid-stream error would ask for that limit again), so no call can
@@ -988,7 +995,7 @@ def _pending_sibling(
         budget.left += limit - max(1, count)
         if count < limit:
             return False
-    return True
+    return None
 
 
 def load(
@@ -2061,7 +2068,7 @@ def commit_projection(
             claims = unique_claims(claims)
             wake_at = deferred_wakes.get(rid) if final or not clear_pending else None
             existing_pending_at = recording.get('v3_pending_since')
-            wake_utc = utc(wake_at)
+            wake_utc = instant(wake_at)
             if key == 'builder' and final and clear_pending and wake_utc is not None and wake_utc <= now:
                 # A source held past its settlement deadline (an unloaded pending sibling) keeps its stored
                 # SETTLE_UNTIL_FIELD and rotates behind fresh pending work instead of heading every page.

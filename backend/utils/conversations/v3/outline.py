@@ -21,6 +21,15 @@ def utc(value):
     return value.replace(tzinfo=timezone.utc) if value and value.tzinfo is None else value
 
 
+def instant(value):
+    """``utc(value)`` for stored data read best effort: None for anything that is not a valid instant."""
+    try:
+        parsed = utc(value)
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return None
+    return parsed if isinstance(parsed, datetime) else None
+
+
 def playback_origin(audio_file, recording):
     value = audio_file.get('playback_start')
     if isinstance(value, (int, float)) and not isinstance(value, bool):
@@ -595,30 +604,18 @@ def stretches(
 
 
 def _audio_covers(members, left, right):
-    """Whether successfully transcribed audio covers the gap, allowing capture clock skew at joins."""
+    """Whether successfully transcribed audio covers the gap, allowing capture clock skew at joins.
+
+    Coverage only ever lets a stretch be planned as on main, so a row whose fields cannot be read counts as no
+    coverage: it never fails the pass."""
     spans = []
     for row in members:
-        projected = row.get('record_projection_revision')
-        if (
-            row.get('status') != 'completed'
-            or policy.transcription_pending(row)
-            or policy.transcription_failed(row)
-            or (row.get('record_lane_owner') in policy.BATCH_RECORD_OWNERS and not projected)
-            or not (projected or row.get('transcript_segments'))
-        ):
-            continue
-        start = (
-            policy.capture_clock(row.get('server_batch_audio_start'))
-            or utc(row.get('recorded_start'))
-            or utc(row.get('started_at'))
-        )
-        end = (
-            policy.capture_clock(row.get('server_batch_audio_end'))
-            or utc(row.get('sync_recorded_end_at'))
-            or utc(row.get('recorded_end'))
-        )
-        if start is not None and end is not None and end > start:
-            spans.append((start, end))
+        try:
+            span = _transcribed_span(row)
+        except Exception:  # unreadable stored fields: no coverage from this row
+            span = None
+        if span is not None:
+            spans.append(span)
     cursor = left
     for start, end in sorted(spans):
         if start > cursor + policy.CAPTURE_SKEW:
@@ -627,26 +624,51 @@ def _audio_covers(members, left, right):
     return cursor >= right
 
 
+def _transcribed_span(row):
+    """The capture-time ``(start, end)`` of a successfully transcribed recording, else None."""
+    projected = row.get('record_projection_revision')
+    if (
+        row.get('status') != 'completed'
+        or policy.transcription_pending(row)
+        or policy.transcription_failed(row)
+        or (row.get('record_lane_owner') in policy.BATCH_RECORD_OWNERS and not projected)
+        or not (projected or row.get('transcript_segments'))
+    ):
+        return None
+    start = (
+        _capture_instant(row.get('server_batch_audio_start'))
+        or instant(row.get('recorded_start'))
+        or instant(row.get('started_at'))
+    )
+    end = (
+        _capture_instant(row.get('server_batch_audio_end'))
+        or instant(row.get('sync_recorded_end_at'))
+        or instant(row.get('recorded_end'))
+    )
+    return (start, end) if start is not None and end is not None and end > start else None
+
+
 def capture_span_without_transcript(row, lock_delay):
     """Best capture-time ``(start, end)`` available without decoding ``transcript_segments``.
 
     Never trusts an arrival-stamped ``finished_at`` as capture extent so a late sync recording
     whose ``finished_at`` equals its upload wall clock cannot falsely overlap unrelated talks.
+    Stored fields are read best effort: a value that is not a valid instant or duration counts as absent.
     """
     start = (
-        policy.capture_clock(row.get('server_batch_audio_start'))
-        or utc(row.get('recorded_start'))
-        or utc(row.get('started_at'))
+        _capture_instant(row.get('server_batch_audio_start'))
+        or instant(row.get('recorded_start'))
+        or instant(row.get('started_at'))
     )
     if start is None:
         return None, None
     capture_ends = [
         stamp
         for stamp in (
-            policy.capture_clock(row.get('server_batch_audio_end')),
-            utc(row.get('sync_recorded_end_at')),
-            utc(row.get('recorded_end')),
-            utc(row.get('last_speech_at')),
+            _capture_instant(row.get('server_batch_audio_end')),
+            instant(row.get('sync_recorded_end_at')),
+            instant(row.get('recorded_end')),
+            instant(row.get('last_speech_at')),
         )
         if stamp is not None
     ]
@@ -656,27 +678,33 @@ def capture_span_without_transcript(row, lock_delay):
         if not isinstance(af, dict):
             continue
         dur = af.get('duration')
-        if not (isinstance(dur, (int, float)) and not isinstance(dur, bool) and dur > 0 and math.isfinite(dur)):
+        if not (
+            isinstance(dur, (int, float))
+            and not isinstance(dur, bool)
+            and math.isfinite(dur)
+            and 0 < dur <= AUDIO_FILE_MAX
+        ):
             continue
-        af_start = utc(af.get('started_at'))
+        af_start = instant(af.get('started_at'))
         if af_start is not None:
-            audio_ends.append(af_start + timedelta(seconds=float(dur)))
+            audio_ends.append(_plus(af_start, dur))
         else:
             total_duration += float(dur)
+    audio_ends = [stamp for stamp in audio_ends if stamp is not None]
     if audio_ends:
         capture_ends.append(max(audio_ends))
-    elif total_duration > 0:
-        capture_ends.append(start + timedelta(seconds=total_duration))
+    elif total_duration > 0 and (summed := _plus(start, total_duration)) is not None:
+        capture_ends.append(summed)
     end = max(capture_ends) if capture_ends else None
     if end is None:
-        finished = utc(row.get('finished_at'))
-        created = utc(row.get('created_at'))
+        finished = instant(row.get('finished_at'))
+        created = instant(row.get('created_at'))
         arrivals = [
             stamp
             for stamp in (
-                utc(row.get('v3_speech_landed_at')),
-                utc(row.get('arrival_at')),
-                utc(row.get('processing_admitted_at')),
+                instant(row.get('v3_speech_landed_at')),
+                instant(row.get('arrival_at')),
+                instant(row.get('processing_admitted_at')),
                 created if created is not None and created > start + lock_delay else None,
             )
             if stamp is not None
@@ -686,6 +714,25 @@ def capture_span_without_transcript(row, lock_delay):
     if end is None or end < start:
         end = start
     return start, end
+
+
+# A stored audio file longer than this is no capture extent (it can only be a corrupt duration).
+AUDIO_FILE_MAX = 7 * 24 * 3600
+
+
+def _capture_instant(value):
+    """``policy.capture_clock(value)`` for stored data read best effort: None when it is not a valid instant."""
+    try:
+        return policy.capture_clock(value)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def _plus(stamp, seconds):
+    try:
+        return stamp + timedelta(seconds=float(seconds))
+    except OverflowError:
+        return None
 
 
 def _settle_older(groups, members, now, silence_gap, lock_delay):
@@ -714,7 +761,8 @@ def _settle_older(groups, members, now, silence_gap, lock_delay):
     kept = []
     for index, group in enumerate(groups):
         rids = group_rids(group)
-        held = [by_id[rid][policy.SETTLE_UNTIL_FIELD] for rid in rids if by_id[rid].get(policy.SETTLE_UNTIL_FIELD)]
+        # A stored deadline that is not a valid instant is no deadline: the stretch keeps main's plan.
+        held = [due for rid in rids if (due := instant(by_id[rid].get(policy.SETTLE_UNTIL_FIELD))) is not None]
         deadline = max([group['settle_from'] + lock_delay, *held])
         devices = {_device(by_id[rid]) for rid in rids}
         deferrable = (

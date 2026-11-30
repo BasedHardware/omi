@@ -173,7 +173,7 @@ BODY_DIGEST = {
     'utils.support.retention._select_conversations': 'f36920350f4e3a557e0e474e8801ae414c21ce67203e0627f7a39ba820243d16',
     'database.conversations_v3_live._recent_window_query': '6f2c323bfa8df890362c6bdc4796182a70e4c704376bcb4944358560b12edc75',
     'database.conversations_v3._oldest_pending': 'e2da208a3dcbae7d7c7c59335883b422e27dc71c9cfae51568883aa452bcfc57',
-    'database.conversations_v3.commit_projection': 'f6c9a860cc773438ce6aa1198ae16743024df688695d55ef5260f8fc661306b4',
+    'database.conversations_v3.commit_projection': '7d66f0d06b868342347925a5271ad2e21ee4662099123c1da26f2cbd0f815330',
     'services.first_week_summary_closeout.durable_outcome_counts': '2d897eaed1ab4b371b208b10e3297bf4f02d7090f0c4f82aa97b25bf8c2d20a2',
     'database.batch_pipeline_conversation_purge_scans._claim': '662c759fc79795f0851e0b18082b7dcb006e109253e45ba1fde2190d542bddf8',
     'database.batch_privacy_dead_letter_stock.publish_dead_letter_stock': '95836f087ba8b4a8087b7b15f85c14f4f370844024fa786fff25a0d761d90617',
@@ -3771,7 +3771,8 @@ for entry in (
         'encoding, every staged row and source claim update is size-guarded before it is sent, and a checked row\'s '
         'speaker-storage telemetry is reported after its write. No new Firestore query. '
         'Re-reviewed 2026-11-30 (#26771): the stored settlement deadline uses the source snapshot '
-        'already read by the commit fence. No new query.',
+        'already read by the commit fence, and the past-deadline wake reads its stamp best effort (outline.instant). '
+        'No new query.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations_v3.commit_projection'],
     ),

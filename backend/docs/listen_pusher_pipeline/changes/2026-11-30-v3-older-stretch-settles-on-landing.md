@@ -32,15 +32,19 @@ When the pending page is full and settling on landing is on, `database/conversat
 off-page pending siblings of a held device-sync file (`_hold_for_pending_siblings`): pending captures that start
 within 20 minutes of its capture span, on the existing `conversations_v3_pending_capture_continuation` index. It
 reads capture metadata only: it never decodes a sibling or adds it to the pass, so a sibling can trigger no
-transcript read and no neighbour reads. One of that device's captures its capture span reaches within the silence
-gap, or a lookup the pass cannot finish, marks the stretch, which then waits until both share a page, up to
-`policy.TRANSCRIPT_WAIT` past its deadline. One pass reads at most 32 documents for every held cluster across all
+transcript read and no neighbour reads. Only one of that device's captures found within the silence gap of its
+capture span marks the stretch, which then waits until both share a page, up to `policy.TRANSCRIPT_WAIT` past its
+deadline; a lookup that cannot finish or fails marks nothing, so the stretch keeps main's plan. One pass reads at most 32 documents for every held cluster across all
 its load attempts (`SiblingReads`, shared by the bounded-load ladder and its batch-cap retry). Each RunQuery's whole
 limit is taken from that allowance before it is sent, and it is never resumed (`FIRESTORE_NO_RETRY`: the SDK's resume
 after a mid-stream error would ask for the same limit again), so no call returns more than was charged; a finished
 call gives back what it did not return. Any failure, a read or a capture field it cannot parse, ends the lookup for
-the pass, leaves the stretches it has not marked on main's plan, is logged and counted as a degraded fallback, and
-the pass goes on. `omi_conversations_v3_settle_older_total` counts passes that
+the rest of the pass, every later load attempt included (`SiblingReads.failed`), is logged and counted as a degraded
+fallback, and the pass goes on with main's plan.
+
+Every stored field this path reads is read best effort (`outline.instant`): a value that is not a valid instant or
+duration counts as absent. Unreadable coverage is no coverage, an unreadable stored deadline is no hold, and in
+`has_pending` an unreadable stamp is owed work, as on main; none of them fails the pass. `omi_conversations_v3_settle_older_total` counts passes that
 hold an older stretch, and `backend-sync`'s managed Prometheus keeps it. Contract:
 [Recording-derived conversations v3](../../listen_pusher_pipeline.mdx#recording-derived-conversations-v3).
 

@@ -7,7 +7,7 @@ delay after landing, as the newest stretch does; every other capture keeps main'
 run the real ``service.reconcile`` and projection commit on the strict Firestore rows. Synthetic rows only.
 """
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 import re
 
@@ -601,7 +601,7 @@ def test_the_sibling_lookup_never_decodes_a_sibling(monkeypatch):
 
 
 @pytest.mark.parametrize('pending_limit', [1, 32])
-def test_a_sibling_lookup_the_read_budget_cannot_finish_marks_f2_unloaded(monkeypatch, pending_limit):
+def test_a_sibling_lookup_the_read_budget_cannot_finish_leaves_f2_on_mains_plan(monkeypatch, pending_limit):
     from tests.unit.test_conversations_v3_review import MemoryQuery
 
     def at(seconds):
@@ -635,12 +635,12 @@ def test_a_sibling_lookup_the_read_budget_cannot_finish_marks_f2_unloaded(monkey
 
     recordings, _, _ = store.load(UID, pending_limit=pending_limit, firestore_client=MemoryQuery(rows))
     assert 'f2' in recordings and 'z-f1' not in recordings
-    assert recordings['f2'].get(outline.UNLOADED_PENDING_SIBLING) is True
+    # An unfinished lookup is no evidence of a sibling: F2 is planned at its deadline, as on main.
+    assert not recordings['f2'].get(outline.UNLOADED_PENDING_SIBLING)
     f2_groups = [
         g for g in stretches(list(recordings.values()), at(5761), settle_older=True) if 'f2' in outline.group_rids(g)
     ]
-    assert f2_groups == []
-    assert recordings['f2'][outline.SETTLE_UNTIL] == at(5761)
+    assert len(f2_groups) == 1 and outline.SETTLE_UNTIL not in recordings['f2']
 
 
 # Round 1 review replays (synthetic rows): each failed while the wait applied to every late capture.
@@ -787,8 +787,8 @@ def test_every_held_sync_cluster_shares_one_small_read_budget(monkeypatch):
     result, _, _ = store.load(UID, pending_limit=32, firestore_client=MemoryQuery(as_documents(rows)))
     assert len(result) == 32
     assert len(reads) <= SIBLING_READS + 1
-    # A cluster the budget did not finish waits for its sibling (bounded) instead of settling without it.
-    assert all(result[f'seed-{group}'].get(outline.UNLOADED_PENDING_SIBLING) for group in range(32))
+    # A cluster the budget did not finish has no evidence of a sibling: it keeps main's plan.
+    assert not any(result[f'seed-{group}'].get(outline.UNLOADED_PENDING_SIBLING) for group in range(32))
 
 
 def test_an_ordinary_held_row_reads_no_unrelated_recording(monkeypatch):
@@ -1360,3 +1360,200 @@ async def test_a_settlement_wake_that_cannot_be_created_is_reported_as_more_work
     )  # fmt: skip
     assert unscheduled is True
     assert attempts == [{'at': ARRIVAL + LOCK, 'settlement': True}] * service.SETTLEMENT_WAKE_ATTEMPTS
+
+
+# Round 4 review replays and the audit of the new path (synthetic rows): each failed on 46c4b82471.
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_coverage_stamp_cannot_block_an_ordinary_card(strict, monkeypatch):
+    from database import recurring_voice_privacy
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    # A legacy row's optional recorded_start is not an instant: coverage parsing raised before any commit, where
+    # main publishes the ordinary card.
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', 'on')
+    rows = [
+        recording('held', 0, 7200, client_device_id='a', sync_content_revision=1),
+        recording('newer-same-device', 6000, 6060, client_device_id='a'),
+        recording('ordinary', 5000, 5100, client_device_id='b', recorded_start='legacy-invalid'),
+    ]
+    rows[-1]['transcript_segments'][0]['text'] *= 3
+    for row in rows:
+        put(strict, row)
+    monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *args: False)
+    monkeypatch.setattr(recurring_voice_privacy, 'filter_segments', lambda *args, **kwargs: None)
+    db = MemoryQuery(as_documents(rows))
+
+    def loader(uid, **options):
+        return store.load(uid, **{**options, 'pending_limit': len(rows), 'firestore_client': db})
+
+    assert await reconcile_at(strict, monkeypatch, at(7201), loader=loader) == 'committed'
+    published = {rid for row in derived(strict) if not row.get('home_hidden') for rid in row['v3_recording_ids']}
+    assert 'ordinary' in published
+
+
+@pytest.mark.asyncio
+async def test_a_failed_sibling_lookup_keeps_mains_plan_through_the_load_ladder(strict, monkeypatch):
+    from google.api_core.exceptions import ServiceUnavailable
+
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    # The 32- and 8-seed loads overflow a real claim closure. The first one's sibling query fails: the smaller
+    # loads read the spent allowance as an unloaded sibling and held the card past its deadline. Main publishes it.
+    configure_loader(monkeypatch)
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', 'on')
+    seed = recording(
+        'seed', 0, 7000, client_device_id='a', sync_content_revision=1, v3_settle_until=at(7300),
+        v3_pending_since=at(7300),
+    )  # fmt: skip
+    seed['transcript_segments'][0]['text'] *= 3
+    filler = [recording(f'ordinary-{n}', 2000 + n * 700, 7600, client_device_id='b') for n in range(31)]
+    filler[0]['claims'] = [
+        {'conversation_id': f'previous-{n}', 'start': at(2000), 'end': at(2050)} for n in range(store.DERIVED_LIMIT + 1)
+    ]
+    for row in [seed, *filler]:
+        put(strict, row)
+    stream = MemoryQuery.stream
+    calls, attempts = [], []
+
+    def fail_query(self, **options):
+        if sibling_query(self):
+            calls.append(self.cap)
+            raise ServiceUnavailable('synthetic optional RunQuery interruption')
+        return stream(self, **options)
+
+    def loader(uid, **kwargs):
+        page = kwargs.get('pending_limit', 32)
+        try:
+            result = store.load(uid, **{**kwargs, 'firestore_client': MemoryQuery(as_documents([seed, *filler]))})
+        except service.Conflict as error:
+            attempts.append((page, str(error)))
+            raise
+        attempts.append((page, bool(result[0]['seed'].get(outline.UNLOADED_PENDING_SIBLING))))
+        return result
+
+    monkeypatch.setattr(MemoryQuery, 'stream', fail_query)
+    assert await reconcile_at(strict, monkeypatch, at(7360), loader=loader) == 'committed'
+    assert attempts == [(32, 'v3_derived_budget'), (8, 'v3_derived_budget'), (1, False)]
+    assert len(calls) == 1  # the failure ends the lookup for the whole pass
+    published = {rid for row in derived(strict) if not row.get('home_hidden') for rid in row['v3_recording_ids']}
+    assert 'seed' in published
+
+
+@pytest.mark.parametrize(
+    'bad, covered',
+    [
+        # An unreadable field counts as absent: the next readable one still proves coverage.
+        ({'recorded_start': 'legacy-invalid'}, True),
+        ({'server_batch_audio_end': 1e20}, True),
+        # With no readable end left there is no coverage.
+        ({'recorded_end': 17}, False),
+        ({'server_batch_audio_end': 1e20, 'recorded_end': 'legacy-invalid'}, False),
+    ],
+)
+def test_unreadable_coverage_fields_count_as_absent(bad, covered):
+    first = synced('f1', T0, 120, ARRIVAL)
+    newer = talk('live', ARRIVAL - timedelta(minutes=10), 590, ARRIVAL, status='in_progress')
+    silence = talk(
+        'silence', T0 + timedelta(seconds=120), 320, ARRIVAL, record_lane_owner='batch_live_v1',
+        record_projection_revision=1, recorded_end=T0 + timedelta(seconds=440), transcript_segments=[],
+    )  # fmt: skip
+    silence.update(bad)
+    groups = stretches([first, silence, newer], ARRIVAL, settle_older=True)
+    # Nothing raises: covered, the older file is planned as on main; uncovered, it keeps waiting.
+    assert [outline.group_rids(group) for group in groups] == ([{'f1'}, {'live'}] if covered else [{'live'}])
+
+
+def test_an_unreadable_stored_deadline_is_no_hold():
+    first = synced('f1', T0, 120, ARRIVAL - LOCK, **{policy.SETTLE_UNTIL_FIELD: 'not-an-instant'})
+    groups = stretches([first], ARRIVAL + timedelta(seconds=5), settle_older=True)
+    # Only the stored deadline could hold it (its landing is past the lock delay): unreadable, it keeps main's plan.
+    assert [outline.group_rids(group) for group in groups] == [{'f1'}]
+
+
+@pytest.mark.parametrize(
+    'bad',
+    [
+        {'started_at': 'not-an-instant', 'recorded_start': 3},
+        {'server_batch_audio_start': 1e20},
+        {'audio_files': [{'duration': 10**15}, {'duration': float('nan')}, {'started_at': 'x', 'duration': 30}]},
+        {'last_speech_at': 'x', 'sync_recorded_end_at': 7, 'finished_at': 'x', 'created_at': [], 'arrival_at': {}},
+    ],
+)
+def test_capture_spans_read_unreadable_fields_as_absent(bad):
+    row = synced('f1', T0, 120, ARRIVAL, recorded_end=T0 + timedelta(seconds=120))
+    row.update(bad)
+    start, end = outline.capture_span_without_transcript(row, LOCK)
+    assert start is None or (isinstance(start, datetime) and isinstance(end, datetime) and end >= start)
+
+
+@pytest.mark.parametrize(
+    'stamps',
+    [
+        {'v3_pending_since': at(7600), 'v3_settle_until': 'not-an-instant'},
+        {'v3_pending_since': 'not-an-instant', 'v3_settle_until': at(7600)},
+        {'v3_pending_since': at(7600), 'v3_settle_until': 17},
+    ],
+)
+def test_unreadable_pending_stamps_count_as_owed_work(monkeypatch, stamps):
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    odd = recording('odd', 100, 7200, client_device_id='a', sync_content_revision=1, **stamps)
+    db = MemoryQuery(as_documents([odd]))
+    monkeypatch.setattr(store, 'get_firestore_client', lambda: db)
+    monkeypatch.setattr(service, 'enqueue', lambda uid, **kwargs: None)
+    # Not a readable hold: owed work, as main counts every pending source; nothing raises.
+    assert service.has_pending(UID, now=at(7201))
+
+
+def test_a_failed_pending_order_read_keeps_mains_answer(monkeypatch):
+    from google.api_core.exceptions import ServiceUnavailable
+
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    hold = at(7500)
+    held = recording(
+        'held', 0, 7200, v3_pending_since=hold, v3_settle_until=hold, client_device_id='a', sync_content_revision=1
+    )
+    db = MemoryQuery(as_documents([held]))
+    monkeypatch.setattr(store, 'get_firestore_client', lambda: db)
+    stream = MemoryQuery.stream
+
+    def fail_ordered(self, **options):
+        if self.orders:
+            raise ServiceUnavailable('synthetic pending-order read failure')
+        return stream(self, **options)
+
+    monkeypatch.setattr(MemoryQuery, 'stream', fail_ordered)
+    # Main counts the held source as owed work; without the narrowing read, so does the head.
+    assert service.has_pending(UID, now=at(7201))
+
+
+def test_a_failed_lookup_ends_it_for_every_later_load_attempt(monkeypatch):
+    from google.api_core.exceptions import ServiceUnavailable
+
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+    from utils.conversations.v3 import SiblingReads
+
+    configure_loader(monkeypatch)
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', 'on')
+    rows = held_clusters(2, 100)
+    stream = MemoryQuery.stream
+    calls = []
+
+    def fail_once(self, **options):
+        if sibling_query(self):
+            calls.append(self.cap)
+            if len(calls) == 1:
+                raise ServiceUnavailable('synthetic optional RunQuery interruption')
+        return stream(self, **options)
+
+    monkeypatch.setattr(MemoryQuery, 'stream', fail_once)
+    reads = SiblingReads()
+    for page in (32, 8, 1):
+        loaded, _, _ = store.load(
+            UID, pending_limit=page, firestore_client=MemoryQuery(as_documents(rows)), sibling_reads=reads
+        )
+        assert not any(row.get(outline.UNLOADED_PENDING_SIBLING) for row in loaded.values())
+    assert len(calls) == 1 and reads.failed
