@@ -177,11 +177,13 @@ def test_native_intake_attests_only_its_exact_retained_slices():
 
 
 def test_independent_shadow_and_settlement_controls_fail_closed(monkeypatch):
+    # Handoff admission is on by default (SCA-5807); these controls are defined with it off.
+    monkeypatch.setenv('RECORD_WAL_HANDOFF_ENABLED', 'false')
     assert mode('owner', 1080) == ('off', None)
     monkeypatch.setenv('K_SERVICE', 'backend-sync')
     monkeypatch.setenv('RECORD_WAL_DUPLICATE_SOURCE_FENCE_VERIFIED', 'true')
     monkeypatch.setenv('RECORD_WAL_DUPLICATE_SHADOW_EPOCH', '1080')
-    assert mode('owner', 1080) == ('shadow', 6)
+    assert mode('owner', 1080) == ('shadow', 36)
     assert mode('owner', 1080 + 86400) == ('off', None)
     monkeypatch.setenv('RECORD_WAL_DUPLICATE_PERCENT', '100')
     assert mode('owner', 1080) == ('off', None)

@@ -25,7 +25,7 @@ class ServiceManager {
     sm._mic = MicRecorderBackgroundService(runner: BackgroundService());
     sm._device = DeviceService();
     sm._socket = SocketServicePool();
-    sm._wal = WalService();
+    sm._wal = WalService(fleetConnection: sm._device.connectionFor);
 
     return sm;
   }

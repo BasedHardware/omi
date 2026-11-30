@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/pages/conversation_detail/widgets/conversation_scrolling_header.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/pages/episodes/episode_moments_section.dart';
 import 'package:omi/providers/conversation_provider.dart';
@@ -38,6 +39,9 @@ class SummaryTab extends StatefulWidget {
   final int liveSummaryTick;
   final bool Function(int)? claimLiveSummaryOpen;
   final bool Function()? isLiveSummaryVisible;
+
+  /// See [LiveSummarySection.ending].
+  final bool liveSummaryEnding;
   final String? Function()? liveSummaryInterval;
   final ValueChanged<String>? onOpenSource;
   final String searchQuery;
@@ -59,6 +63,7 @@ class SummaryTab extends StatefulWidget {
       this.liveSummaryTick = 0,
       this.claimLiveSummaryOpen,
       this.isLiveSummaryVisible,
+      this.liveSummaryEnding = false,
       this.liveSummaryInterval,
       this.onOpenSource,
       this.searchQuery = '',
@@ -154,6 +159,8 @@ class _SummaryTabState extends State<SummaryTab> with AutomaticKeepAliveClientMi
                   // The page leaves the side margin to each tab; everything here sits inside it
                   // except the screenshot strip, which scrolls edge to edge.
                   slivers: [
+                    // Room for the page's header when it scrolls with this list (experimental design).
+                    SliverToBoxAdapter(child: SizedBox(height: ConversationScrollingHeader.insetOf(context))),
                     SliverPadding(
                       padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
                       sliver: SliverMainAxisGroup(slivers: [
@@ -174,6 +181,7 @@ class _SummaryTabState extends State<SummaryTab> with AutomaticKeepAliveClientMi
                             detailHydrated: provider.hasHydratedDetail(conversation.id),
                             detailReadFailed: provider.detailLoad == ConversationDetailLoad.failed,
                             isSummaryVisible: widget.isLiveSummaryVisible,
+                            ending: widget.liveSummaryEnding,
                             refresh: provider.refreshConversation,
                             onActiveChanged: (active) {
                               if (mounted && active != _liveSummaryActive) {

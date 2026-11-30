@@ -87,13 +87,6 @@ def _custody_manifests(bucket, uid: str, conversation_id: str, *, deadline=None,
     return manifests
 
 
-def _gap_count_matches(frames: list[dict], gap_count: int) -> bool:
-    """The writer counts a discontinuity and a retained zero-sample frame alike."""
-    return (
-        sum(frame['gap_before'] for frame in frames) + sum(1 for frame in frames if frame['samples'] == 0) == gap_count
-    )
-
-
 @object_get_reader(Reader.PLAYBACK_INVENTORY)
 def list_packs(
     bucket,
@@ -210,9 +203,8 @@ def list_packs(
                     listed_manifest=manifest,
                     reuse_inventory_body=reuse_manifest_bodies,
                     memo=memo,
+                    expected_gap_count=int(metadata['gap_count']),
                 )
-                if not _gap_count_matches(frames, int(metadata['gap_count'])):
-                    raise CoverageMismatch('capture gap count differs from frame table')
                 remember_gapped_manifest(memo, bucket, blob, uid, manifest)
                 packs.extend(entries(frames, rate, source, allow_empty=True))
                 if len(packs) > max_count:
@@ -382,42 +374,6 @@ def read_pack(
     pcm = _read_pack(bucket, path, uid, download_kwargs, sample_rate, frames=frames, memo=memo)
     record('ok')
     return pcm
-
-
-def verified_pcm_paths(bucket, uid: str, conversation_id: str, chunks, sample_rate):
-    """Only skip a write with full committed coverage and a capture-PCM identity proof."""
-    if sample_rate != 16000:
-        return None
-    packs = list_packs(bucket, uid, conversation_id)
-    verified = []
-    decoded = {}
-    for chunk in chunks:
-        span = chunk.get('span') or {}
-        if span.get('sample_rate') != 16000:
-            return None
-        start = float(chunk['timestamp'])
-        payload = chunk['data']
-        end = start + len(payload) / 32000
-        pack = next(
-            (item for item in packs if item['timestamp'] <= start + 0.0001 and item['raw_end'] >= end - 0.0001), None
-        )
-        if pack is None:
-            return None
-        path = pack['path']
-        if path not in decoded:
-            decoded[path] = read_pack(bucket, path, uid)
-        offset = (pack.get('raw_offset_samples', 0) + round((start - pack['timestamp']) * 16000)) * 2
-        whole_pack_proof = (
-            'raw_offset_samples' not in pack
-            and offset == 0
-            and len(payload) == len(decoded[path])
-            and pack.get('pcm_sha256') == hashlib.sha256(payload).hexdigest()
-        )
-        if not whole_pack_proof and decoded[path][offset : offset + len(payload)] != payload:
-            return None
-        if path not in verified:
-            verified.append(path)
-    return verified
 
 
 def pcm_for_span(bucket, uid: str, conversation_id: str, span, *, expected_sha256: str | None = None, memo=None):

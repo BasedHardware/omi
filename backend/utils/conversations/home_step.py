@@ -31,7 +31,7 @@ from typing import Any
 
 from prometheus_client import Counter
 
-from config.episodes import (
+from config.home import (
     DEFAULT_HOME_PROCESSING_MAX_AGE_SECONDS,
     home_empty_output_noise_enabled,
     home_processing_max_age_seconds,

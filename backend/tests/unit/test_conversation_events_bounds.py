@@ -53,6 +53,12 @@ _list_budget_path = _BACKEND / "utils" / "other" / "list_budget.py"
 _list_budget_spec = _importlib_util.spec_from_file_location("_omi_real_list_budget", str(_list_budget_path))
 list_budget_real = _importlib_util.module_from_spec(_list_budget_spec)
 _list_budget_spec.loader.exec_module(list_budget_real)
+_request_deadline_path = _BACKEND / "utils" / "other" / "request_deadline.py"
+_request_deadline_spec = _importlib_util.spec_from_file_location(
+    "_omi_real_request_deadline_events", str(_request_deadline_path)
+)
+request_deadline_real = _importlib_util.module_from_spec(_request_deadline_spec)
+_request_deadline_spec.loader.exec_module(request_deadline_real)
 
 
 def _pkg(name):
@@ -142,6 +148,13 @@ def router():
     deletion_marker = ModuleType("database.account_deletion_marker")
     deletion_marker.account_deletion_blocks_user_work = lambda _uid: False
 
+    v3_fence = ModuleType("database.conversations_v3_fence")
+    v3_fence.ProcessingPersistenceFenced = type("ProcessingPersistenceFenced", (RuntimeError,), {})
+
+    gateway_error_contract = ModuleType("utils.llm.gateway_error_contract")
+    gateway_error_contract.reprocess_not_completed_http_exception = lambda _error: HTTPException(status_code=503)
+    gateway_error_contract.reprocess_request_budget_http_exception = lambda **kwargs: HTTPException(status_code=503)
+
     legal_holds = _pkg("database.legal_holds")
     for error_name in (
         "DestructiveGateTakeover",
@@ -159,6 +172,7 @@ def router():
         "database": _pkg("database"),
         "database._client": client_mod,
         "database.account_deletion_marker": deletion_marker,
+        "database.conversations_v3_fence": v3_fence,
         "database.legal_holds": legal_holds,
         "database.conversations": _pkg("database.conversations"),
         "database.conversation_scan": _pkg("database.conversation_scan"),
@@ -207,6 +221,7 @@ def router():
         "utils.other.endpoints": endpoints,
         "utils.other.account_gate_http": _pkg("utils.other.account_gate_http"),
         "utils.other.list_budget": list_budget_real,
+        "utils.other.request_deadline": request_deadline_real,
         # These tests exercise event/speaker handlers, not list serving. Keep
         # the new router collaborator inside this fixture's existing isolation.
         "utils.cloud_tasks": cloud_tasks,
@@ -216,6 +231,7 @@ def router():
         **package_submodule_stubs("utils.conversations"),
         "utils.llm": _pkg("utils.llm"),
         "utils.llm.conversation_processing": _pkg("utils.llm.conversation_processing"),
+        "utils.llm.gateway_error_contract": gateway_error_contract,
         "utils.speaker_identification": _pkg("utils.speaker_identification"),
         "utils.speaker_tag_prompts.service": _pkg("utils.speaker_tag_prompts.service"),
         "utils.subscription": _pkg("utils.subscription"),
@@ -231,7 +247,6 @@ def router():
         "utils.retrieval.tools.calendar_tools": _pkg("utils.retrieval.tools.calendar_tools"),
         "utils.retrieval.tools.google_utils": _pkg("utils.retrieval.tools.google_utils"),
         # Detail escalation is outside these bounds tests; keep its outbox behind a stubbed seam.
-        "utils.episodes.member_notes": _pkg("utils.episodes.member_notes"),
         "utils.request_validation": request_validation,
     }
 

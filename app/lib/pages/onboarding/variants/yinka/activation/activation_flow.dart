@@ -331,17 +331,16 @@ class _Stage extends StatelessWidget {
 }
 
 class _ContinueButton extends StatelessWidget {
-  const _ContinueButton({required this.stage, required this.onPressed, this.label});
+  const _ContinueButton({required this.stage, required this.onPressed});
 
   final String stage;
-  final String? label;
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
     return OmiButton(
       key: Key('activation_continue_$stage'),
-      label: label ?? context.l10n.continueButton,
+      label: context.l10n.continueButton,
       expand: true,
       onPressed: () {
         OmiHaptics.selection();

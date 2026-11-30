@@ -14,7 +14,9 @@ from database import conversations_v3 as store, conversations_v3_leases as lease
 from database import conversations_v3_processing as writers
 from utils.app_integrations import ExternalIntegrationFanoutError
 from utils.conversations.v3 import created, outline, planner, processing, service
-from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_WINDOW_FIELD
+from utils.conversations.v3.finish_stamp import FINALIZATION_FINISH_OBSERVED_AT, FINALIZATION_JOB_PATH
+from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
+from utils.other.request_deadline import RequestDeadlineExceeded
 from tests.unit.test_conversations_v3_review import AT, builder, source  # noqa: F401
 from tests.unit.test_conversations_v3_transactions import strict  # noqa: F401
 
@@ -34,10 +36,10 @@ def derived(**updates):
     }
 
 
-def settle(strict, *, notes=True):
-    token = leases.acquire('synthetic', 'summary-c', firestore_client=strict)
-    armed = writers.settle_processing('synthetic', 'c', token, 1, AT, notes=notes, firestore_client=strict)
-    leases.release('synthetic', 'summary-c', token, firestore_client=strict)
+def settle(strict, *, notes=True, cid='c'):
+    token = leases.acquire('synthetic', f'summary-{cid}', firestore_client=strict)
+    armed = writers.settle_processing('synthetic', cid, token, 1, AT, notes=notes, firestore_client=strict)
+    leases.release('synthetic', f'summary-{cid}', token, firestore_client=strict)
     return armed
 
 
@@ -142,6 +144,137 @@ def test_manual_end_visibility_counts_successful_settlements(strict, monkeypatch
     else:
         counter.labels.assert_called_once_with(*outcome)
         counter.labels.return_value.inc.assert_called_once_with()
+
+
+def _finish_latency(monkeypatch):
+    histogram = Mock()
+    monkeypatch.setattr(writers.metrics, 'FINISH_TO_VISIBLE', histogram)
+    return histogram
+
+
+@pytest.mark.parametrize('path', ['tail', 'newer', 'newer_dual'])
+def test_finish_to_visible_is_observed_once_at_the_first_visible_settlement(strict, monkeypatch, path):
+    requested = datetime.now(timezone.utc) - timedelta(seconds=42)
+    strict.rows[C] = derived(
+        manual_end=True,
+        v3_process_pending=True,
+        kind='conversation',
+        **{FINISH_WINDOW_FIELD: 'c', FINISH_STAMP_FIELD: {'at': requested, 'path': path}},
+    )
+    histogram = _finish_latency(monkeypatch)
+
+    settle(strict, notes=False)
+    # A late rewrite re-settles the same row, and a second settle finds nothing owed: neither samples again.
+    strict.rows[C].update(v3_process_pending=True, summary_covers_through=None)
+    settle(strict, notes=False)
+    settle(strict, notes=False)
+
+    histogram.labels.assert_called_once_with(path)
+    histogram.labels.return_value.observe.assert_called_once()
+    (seconds,), _ = histogram.labels.return_value.observe.call_args
+    assert 42 <= seconds < 120
+
+
+@pytest.mark.parametrize(
+    'updates',
+    [
+        {FINISH_STAMP_FIELD: {'at': datetime.now(timezone.utc) - timedelta(hours=2, minutes=1), 'path': 'tail'}},
+        {FINISH_STAMP_FIELD: {'at': datetime.now(timezone.utc), 'path': 'tail'}, 'home_hidden': True},
+        {FINISH_STAMP_FIELD: {'at': datetime.now(timezone.utc), 'path': 'unexpected'}},
+        {FINISH_STAMP_FIELD: {'path': 'tail'}},
+        {},
+    ],
+    ids=['stale', 'hidden', 'unknown_path', 'no_time', 'unstamped'],
+)
+def test_finish_to_visible_drops_stale_hidden_and_unstamped_rows(strict, monkeypatch, updates):
+    strict.rows[C] = derived(manual_end=True, v3_process_pending=True, kind='conversation', **updates)
+    histogram = _finish_latency(monkeypatch)
+    counter = Mock()
+    monkeypatch.setattr(writers.metrics, 'MANUAL_END_HOME', counter)
+
+    settle(strict, notes=False)
+
+    counter.labels.assert_called_once()  # the settlement itself still counts
+    histogram.labels.assert_not_called()
+
+
+def test_finish_to_visible_dual_card_samples_only_the_response_target(strict, monkeypatch):
+    """A's window carries the newer_dual stamp; B's own card has no stamp. Settling both samples A alone."""
+    requested = datetime.now(timezone.utc) - timedelta(seconds=30)
+    strict.rows[C] = derived(
+        manual_end=True,
+        v3_process_pending=True,
+        **{FINISH_WINDOW_FIELD: 'c', FINISH_STAMP_FIELD: {'at': requested, 'path': 'newer_dual'}},
+    )
+    b_card = ('users', 'synthetic', 'conversations', 'b-card')
+    strict.rows[b_card] = {**derived(manual_end=True, v3_process_pending=True), 'id': 'b-card'}
+    histogram = _finish_latency(monkeypatch)
+
+    settle(strict, notes=False)
+    token = leases.acquire('synthetic', 'summary-b-card', firestore_client=strict)
+    writers.settle_processing('synthetic', 'b-card', token, 1, AT, notes=False, firestore_client=strict)
+
+    histogram.labels.assert_called_once_with('newer_dual')
+    assert strict.rows[b_card]['v3_manual_end_home_counted'] is True
+
+
+def test_finalization_finish_samples_first_visible_summary_across_rows_and_reprocessing(strict, monkeypatch):
+    now = datetime.now(timezone.utc)
+    requested = now - timedelta(seconds=42)
+    stamp = {'at': requested, 'path': FINALIZATION_JOB_PATH}
+    recording = source(v3_manual_end=True, **{FINISH_STAMP_FIELD: stamp})
+    raw = (*C[:-1], 'r')
+    strict.rows[raw] = recording
+    [stretch] = outline.stretches([recording], now)
+    [window] = planner.windows([stretch], [[{'first_line': 1, 'kind': 'conversation', 'title': 'Plan', 'line': ''}]])
+    row = planner.build('synthetic', window, {'r': recording})
+    assert row[FINISH_STAMP_FIELD] == {**stamp, 'recording_id': 'r'}
+    histogram = _finish_latency(monkeypatch)
+
+    for cid, hidden, notes in [('hidden', True, True), ('other', False, False), ('c', False, True)]:
+        strict.rows[(*C[:-1], cid)] = {
+            **row,
+            'id': cid,
+            'status': 'completed',
+            'home_hidden': hidden,
+            'v3_process_pending': True,
+        }
+        settle(strict, cid=cid, notes=notes)
+    for cid in ('c', 'other'):
+        strict.rows[(*C[:-1], cid)]['v3_process_pending'] = True
+        settle(strict, cid=cid)
+
+    assert strict.rows[raw][FINALIZATION_FINISH_OBSERVED_AT] == requested
+    histogram.labels.assert_called_once_with(FINALIZATION_JOB_PATH)
+    histogram.labels.return_value.observe.assert_called_once()
+    (seconds,), _ = histogram.labels.return_value.observe.call_args
+    assert 42 <= seconds < 120
+
+
+@pytest.mark.parametrize('offset', [None, timedelta(hours=-3), timedelta(minutes=5)])
+def test_finalization_finish_does_not_claim_missing_stale_or_future_anchors(strict, monkeypatch, offset):
+    at = datetime.now(timezone.utc) + offset if offset is not None else None
+    stamp = {'at': at, 'path': FINALIZATION_JOB_PATH}
+    raw = (*C[:-1], 'r')
+    strict.rows[raw] = source(v3_manual_end=True, **{FINISH_STAMP_FIELD: stamp})
+    strict.rows[C] = derived(
+        manual_end=True, v3_process_pending=True, **{FINISH_STAMP_FIELD: {**stamp, 'recording_id': 'r'}}
+    )
+    histogram = _finish_latency(monkeypatch)
+    settle(strict)
+    assert FINALIZATION_FINISH_OBSERVED_AT not in strict.rows[raw]
+    histogram.labels.assert_not_called()
+
+
+def test_cloud_run_sync_scrapes_finish_to_visible():
+    profile = Path(__file__).resolve().parents[2] / 'deploy' / 'cloud_run_gmp_sync.yaml'
+    rules = yaml.safe_load(profile.read_text())['spec']['endpoints'][0]['metricRelabeling']
+    (rule,) = [r for r in rules if r['action'] == 'keep' and r['sourceLabels'] == ['__name__']]
+    names = {s.name for f in writers.metrics.FINISH_TO_VISIBLE.collect() for s in f.samples}
+    assert {n for n in names if not n.endswith('_created')} == {
+        f'omi_conversations_v3_finish_to_visible_seconds_{suffix}' for suffix in ('bucket', 'count', 'sum')
+    }
+    assert all(re.fullmatch(rule['regex'], n) for n in names if not n.endswith('_created'))
 
 
 def test_manual_end_visibility_ignores_late_rewrite_resettlement(strict, monkeypatch):
@@ -380,6 +513,38 @@ def test_explicit_retry_settle_wakes_the_owner_to_deliver(monkeypatch):
     assert processing.run_external(fn, 'u', 'en', conversation) is result
     assert settles[0]['notes'] is True
     assert len(wakes) == 1 and wakes[0][0] == 'u'
+
+
+def test_persisted_summary_deadline_settles_processing_and_preserves_retry(monkeypatch):
+    monkeypatch.setattr(processing.leases, 'acquire', lambda *a: 'token')
+    monkeypatch.setattr(processing.leases, 'keepalive', lambda *a: nullcontext())
+    monkeypatch.setattr(processing.leases, 'release', lambda *a: None)
+    monkeypatch.setattr(processing.fence, 'writer', lambda *a: nullcontext())
+    monkeypatch.setattr(processing.models, 'notes_mode', lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(processing.writers, 'begin_processing', lambda *a, **kw: True)
+    settles = []
+    monkeypatch.setattr(processing.writers, 'settle_processing', lambda *a, **kw: settles.append(kw) or True)
+    monkeypatch.setattr(
+        processing.writers,
+        'fail_processing',
+        lambda *a, **kw: pytest.fail('persisted summary must not be marked failed'),
+    )
+    monkeypatch.setattr(processing, 'enqueue', lambda *a, **kw: None)
+    conversation = SimpleNamespace(
+        id='c',
+        is_locked=False,
+        finished_at=AT,
+        model_dump=lambda: {'id': 'c', 'sync_content_revision': 1},
+    )
+
+    def fn(uid, language, conversation, *, persistence_observer, **kwargs):
+        persistence_observer(True)
+        raise RequestDeadlineExceeded('request budget spent after summary persistence')
+
+    with pytest.raises(RequestDeadlineExceeded, match='after summary persistence'):
+        processing.run_external(fn, 'u', 'en', conversation)
+
+    assert len(settles) == 1 and settles[0]['notes'] is True
 
 
 def test_exhausted_row_settles_as_a_no_op_instead_of_raising(monkeypatch):

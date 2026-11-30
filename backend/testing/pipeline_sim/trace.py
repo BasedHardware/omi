@@ -62,6 +62,8 @@ _DROP_FIELDS = frozenset(
         # Slice D's per-vendor attempt ledger (tokens, timings): metadata like 'policy'. Its rules
         # are pinned by test_batch_provider_failover.py; provider_intent stays in the trace.
         'provider_attempts',
+        'provider_eligibility_source',
+        'eligibility_source',
         'segment_id',
         'segment_ids',
         'log_tail',

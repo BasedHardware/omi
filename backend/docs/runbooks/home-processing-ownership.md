@@ -17,23 +17,10 @@ the app does not read these server environment switches.
   `X-Omi-Home-Episode-Ids` pair. Missing or mismatched echoes keep recordings visible;
   older clients and date-filtered Home lists retain their recordings. Writer-lease
   probes remain unfiltered. Live-state-dependent lists bypass version caching.
-- `HOME_LIVE_MEMBER_NOTES_DEFERRED_ENABLED=true`: automatic notes for a linked
-  live member wait for episode close. Durable finalization yields without spending
-  a processing attempt; enrichment uses its existing deferred settlement.
-  An authenticated recording detail read with `X-Omi-Recording-Detail: 1` grants that recording a 70-minute
-  escalation lease (the one-hour maximum hold plus a quiet-window delivery margin) and wakes its existing durable enrichment obligation. Home lifecycle
-  probes omit this explicit-open header and cannot escalate notes. Explicit
-  reprocess and finalize retain their intent. Transcription and custody continue.
-- `HOME_PROCESSING_OWNERSHIP_UIDS` optionally restricts both switches to named
-  accounts. Empty allows all only when the respective switch is true.
+- `HOME_PROCESSING_OWNERSHIP_UIDS` optionally restricts the switch to named
+  accounts. Empty allows all only when the switch is true.
 
-The notes switch narrows Phase 2's watched-Home behavior: a Home/watch lease or
-owner-wide promotion cannot override it. Recording detail can. Phase 2 retains
-its own seal, patient deadline, close and composer controls. The finalizer hook is
-after `_episode_at_finalization_start` and batch registration, so automatic boundary closure cannot wait on notes.
-Both switches ship on by default per David's 2026-11-07 ruling, including the
-closed-member notes gate. Review the combined scheduling policy with Phase 2's owner
-using the verification below.
+The live-member notes switch (`HOME_LIVE_MEMBER_NOTES_DEFERRED_ENABLED`) was retired with Episodes (SCA-5535).
 
 `create_sync_job` persists supplied `recording_ids` and `target_conversation_id`
 with its original Redis TTL before any transcript result. Live WAL upload already

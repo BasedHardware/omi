@@ -26,6 +26,7 @@ from dataclasses import dataclass, fields
 import asyncio
 import io
 import logging
+import math
 import re
 import time
 from typing import Any, Awaitable, Callable, ClassVar, Literal
@@ -35,6 +36,7 @@ import wave
 from config.batch_conversation_speakers import vendor_turns_enabled
 from config.batch_language_recovery import enabled as independent_recovery_enabled, language_guarded
 from config.batch_pipeline import provider_merge_membership_enabled
+from config.batch_pipeline_retention import LIFECYCLE_SECONDS
 from config.batch_pipeline_vendor_failover import (
     failover_enabled,
     held_redrive_enabled,
@@ -43,6 +45,7 @@ from config.batch_pipeline_vendor_failover import (
 )
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason
 from database.batch_pipeline_projection_protocol import ProjectionBlocked
+from database.firestore_transaction_retry import is_transaction_retry_failure
 from database.outbox import Claim, OutboxKind, Outcome
 from database.batch_pipeline_quarantine_recovery import RecoveryStore
 from utils.batch_pipeline import vendor_route_contracts as contracts
@@ -66,7 +69,15 @@ from utils.batch_pipeline.recovery_disposition import (
 )
 from utils.batch_pipeline.scheduler import owner_key
 from utils.batch_pipeline.input_retention import TERMINAL_SECONDS, staged_enqueue
-from utils.batch_pipeline.provider_stt_admission import PENDING, SttRoute
+from utils.batch_pipeline.provider_stt_admission import (
+    ELIGIBILITY_SOURCE_FIELD,
+    ELIGIBILITY_SOURCE_OBSERVED,
+    ELIGIBILITY_SOURCE_DEFERRED,
+    ELIGIBILITY_SOURCE_REDRIVE,
+    ELIGIBLE_AT_FIELD,
+    PENDING,
+    SttRoute,
+)
 from utils.batch_pipeline.vendor_route_contracts import (
     ATTEMPTS_FIELD,
     HOLD_FIELD,
@@ -113,8 +124,8 @@ ABANDON_SECONDS = 900.0
 # Same wait as batch compute admission's cap deferral (admission.authorize).
 FUNDING_RETRY_SECONDS = 60.0
 
-# Services this stage can actually call: Velma batch and Soniox async (failover capacity only;
-# the route table marks it failover_only). Deepgram is retired.
+# Services this stage can actually call: Velma batch and Soniox async (the route table decides which
+# starts a unit and which is failover). Deepgram is retired.
 _CALLABLE_SERVICES = frozenset(contracts.VENDOR_SERVICES)
 
 
@@ -185,6 +196,8 @@ def _settled(attempt: VendorAttempt, outcome: VendorAttemptOutcome, now: float, 
         privacy_generation=attempt.privacy_generation,
         started_at=attempt.started_at,
         table_version=attempt.table_version,
+        eligible_at=attempt.eligible_at,
+        eligibility_source=attempt.eligibility_source,
         outcome=outcome,
         settled_at=now,
         audio_seconds=audio_seconds if outcome not in contracts.UNBILLED_OUTCOMES else 0.0,
@@ -279,7 +292,35 @@ class ProviderSttStore:
                 return None
             attempts = bounding_attempts(attempts_of(job))
             number = check_new_attempt(attempts, service)
-            attempt = VendorAttempt(number, service, token, binding.privacy_generation, now, table_version)
+            eligible_at = job.get(ELIGIBLE_AT_FIELD)
+            eligibility_source = job.get(ELIGIBILITY_SOURCE_FIELD)
+            if (
+                isinstance(eligible_at, bool)
+                or not isinstance(eligible_at, (int, float))
+                or not math.isfinite(eligible_at)
+                or eligible_at > now
+                or eligibility_source == ELIGIBILITY_SOURCE_OBSERVED
+            ):
+                # A start-time observation is not an eligibility boundary. Keep legacy and
+                # otherwise unstamped attempts missing instead of manufacturing a zero wait.
+                job.pop(ELIGIBLE_AT_FIELD, None)
+                job.pop(ELIGIBILITY_SOURCE_FIELD, None)
+                eligible_at = None
+                eligibility_source = None
+            elif not isinstance(eligibility_source, str) or not eligibility_source:
+                eligibility_source = 'unknown'
+            if eligible_at is not None:
+                eligible_at = float(eligible_at)
+            attempt = VendorAttempt(
+                number,
+                service,
+                token,
+                binding.privacy_generation,
+                now,
+                table_version,
+                eligible_at=eligible_at,
+                eligibility_source=eligibility_source,
+            )
             # A failover still owns the same immutable audio. Keep earlier
             # evidence if its next inspection is unavailable or lower.
             prior = (job.get('provider_intent') or {}).get('measured_vad_speech_seconds')
@@ -297,6 +338,9 @@ class ProviderSttStore:
                 'privacy_generation': binding.privacy_generation,
                 'started_at': now,
             }
+            if eligible_at is not None:
+                job['provider_intent']['eligible_at'] = eligible_at
+                job['provider_intent']['eligibility_source'] = eligibility_source
             if measurements:
                 job['provider_intent']['measured_vad_speech_seconds'] = max(measurements)
             if vendor_skipped:
@@ -433,13 +477,15 @@ class ProviderSttStore:
             if job.get('state') != PENDING or job.get('result') or tx.get('results', segment_id):
                 return False
             job['state'] = VENDOR_HELD
+            job.pop(ELIGIBLE_AT_FIELD, None)
+            job.pop(ELIGIBILITY_SOURCE_FIELD, None)
             job[HOLD_FIELD] = hold.to_dict()
             tx.put('jobs', segment_id, job)
             return True
 
         return self.store.run(commit)
 
-    def redrive(self, segment_id: str) -> dict | None:
+    def redrive(self, segment_id: str, now: float) -> dict | None:
         """CAS vendor_held -> pending (attempts preserved, the hold kept as history). Returns the job."""
 
         def commit(tx):
@@ -450,8 +496,30 @@ class ProviderSttStore:
             hold['redrives'] = int(hold.get('redrives', 0)) + 1
             job[HOLD_FIELD] = hold
             job['state'] = PENDING
+            job[ELIGIBLE_AT_FIELD] = now
+            job[ELIGIBILITY_SOURCE_FIELD] = ELIGIBILITY_SOURCE_REDRIVE
             tx.put('jobs', segment_id, job)
             return job
+
+        return self.store.run(commit)
+
+    def invalidate_eligibility(self, segment_id: str, *, eligible_at: float | None = None) -> bool:
+        """Clear a parked period, or persist the next period's scheduled eligibility boundary."""
+
+        def commit(tx):
+            job, _ = self.fence.checked(tx, segment_id)
+            if job.get('state') != PENDING or job.get('result') or tx.get('results', segment_id):
+                return False
+            if eligible_at is None:
+                if ELIGIBLE_AT_FIELD not in job and ELIGIBILITY_SOURCE_FIELD not in job:
+                    return True
+                job.pop(ELIGIBLE_AT_FIELD, None)
+                job.pop(ELIGIBILITY_SOURCE_FIELD, None)
+            else:
+                job[ELIGIBLE_AT_FIELD] = eligible_at
+                job[ELIGIBILITY_SOURCE_FIELD] = ELIGIBILITY_SOURCE_DEFERRED
+            tx.put('jobs', segment_id, job)
+            return True
 
         return self.store.run(commit)
 
@@ -856,6 +924,12 @@ class ProviderSttStage:
                 return UnitOutcome('retry', 'dependency_warming')
             self._log('superseded', 'projection_blocked')
             return UnitOutcome('discarded', 'superseded')
+        except Exception as error:
+            if not is_transaction_retry_failure(error):
+                raise
+            # The provider intent and any result artifact stay durable. Release only
+            # the outbox lease so redelivery can resume the same provider attempt.
+            return UnitOutcome('retry', 'dependency_warming')
 
     def _call_sync(self, plan: _Call) -> dict | RecoveryFailure:
         if plan.failure is not None or plan.inspected is None:
@@ -937,14 +1011,17 @@ class ProviderSttStage:
         # A BYOK unit was funded at admission; the keyless re-check would hold it forever.
         if route.provider_reason == 'byok':
             record_decision(DispatchPath.BATCH_PROVIDER, True, DispatchReason.BYOK)
-        elif (
-            wait := funding_retry_seconds(
+        else:
+            funding_now = self.clock()
+            wait = funding_retry_seconds(
                 self.allowed(item.owner_id, item.duration_seconds, route.provider_service),
                 job=job,
-                now=self.clock(),
+                now=funding_now,
             )
-        ) is not None:
-            return UnitOutcome('deferred', 'not_due', self.clock() + wait)
+            if wait is not None:
+                retry_at = funding_now + wait
+                self.protocol.invalidate_eligibility(segment_id, eligible_at=retry_at)
+                return UnitOutcome('deferred', 'not_due', retry_at)
         audio = self.artifacts.fetch_audio(item)
         inspected, failure = None, None
         try:
@@ -953,18 +1030,17 @@ class ProviderSttStage:
             failure = {'stage': error.stage, 'reason': error.reason}
         # Download/inspection can queue behind other work. Recheck before the
         # one durable provider intent; denial must leave it unspent.
-        if (
-            route.provider_reason != 'byok'
-            and (
-                wait := funding_retry_seconds(
-                    self.allowed(item.owner_id, item.duration_seconds, route.provider_service),
-                    job=job,
-                    now=self.clock(),
-                )
+        if route.provider_reason != 'byok':
+            funding_now = self.clock()
+            wait = funding_retry_seconds(
+                self.allowed(item.owner_id, item.duration_seconds, route.provider_service),
+                job=job,
+                now=funding_now,
             )
-            is not None
-        ):
-            return UnitOutcome('deferred', 'not_due', self.clock() + wait)
+            if wait is not None:
+                retry_at = funding_now + wait
+                self.protocol.invalidate_eligibility(segment_id, eligible_at=retry_at)
+                return UnitOutcome('deferred', 'not_due', retry_at)
         attempts = attempts_of(job)
         candidates = self._candidates(route)
         open_services = [service for service in candidates if _can_attempt(attempts, service)]
@@ -1173,7 +1249,7 @@ class ProviderSttStage:
             early = any(self._allows_quietly(service) for service in hold.waiting_for)
             if now < hold.redrive_at and not early:
                 return UnitOutcome('deferred', 'not_due', hold.redrive_at)
-        if self.protocol.redrive(segment_id) is None:
+        if self.protocol.redrive(segment_id, now) is None:
             return UnitOutcome('done', 'superseded')
         vendor_metrics.hold_transition(VendorHoldOutcome.REDRIVEN)
         self._log('redriven', hold.reason.value if hold else 'malformed_hold')
@@ -1234,14 +1310,19 @@ class ProviderSttStage:
             # No strict-VAD speech means _call_sync answered silence locally: no vendor call, so
             # nothing was sent or billed (attempt audio, vendor audio metrics and overflow spend).
             sent = 0.0 if intent.get('measured_vad_speech_seconds') == 0 else item.duration_seconds
+            now = self.clock()
+            staged_at = staged_enqueue(job) or job.get('enqueued_at', now)
+            # Job-side repair can reach attempts after the audio lifecycle. Settle them
+            # without scheduling a paid failover that would need the original input.
+            can_fail_over = now - staged_at < LIFECYCLE_SECONDS and failover_enabled() and self._armed()
             settled = self.protocol.settle(
                 segment_id,
                 intent['token'],
-                self.clock(),
+                now,
                 failure=failure,
                 attempt_outcome=VendorAttemptOutcome.ABANDONED,
                 audio_seconds=sent,
-                failover_to=tuple(self._candidates(route)) if failover_enabled() and self._armed() else (),
+                failover_to=tuple(self._candidates(route)) if can_fail_over else (),
             )
             if not settled:
                 return UnitOutcome('done', 'superseded')

@@ -1,3 +1,4 @@
+import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/pages/phone_calls/phone_calls_feature.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/material.dart';
@@ -20,6 +21,7 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/widgets/header_circle_button.dart';
+import 'package:omi/widgets/footer_glass.dart';
 
 /// The header pills paint 36pt tall; this transparent margin, inside an opaque
 /// GestureDetector, makes the touch target [kMinTapTarget] without moving them
@@ -46,7 +48,7 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
         // This reduces battery drain by avoiding unnecessary rebuilds during other provider updates
         return Selector<DeviceProvider, (int, BtDevice?, BtDevice?, bool, bool)>(
           selector: (_, provider) => (
-            provider.batteryLevel,
+            provider.displayBatteryLevel,
             provider.connectedDevice,
             provider.pairedDevice,
             provider.isConnecting,
@@ -60,7 +62,7 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
               final low = hasBattery && batteryLevel <= kLowBatteryPercent && !isCharging;
               final semantics = [
                 connectedDevice.name,
-                if (hasBattery) l10n.batteryLevelSemantics(batteryLevel),
+                if (hasBattery) l10n.batteryLevelSemantics(batteryLevel) else ...[l10n.battery, l10n.unknown],
                 if (isCharging) l10n.charging,
               ].join(', ');
               final batteryPill = _DevicePill(
@@ -85,6 +87,11 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
                       ),
                     ),
                   ),
+                  // A charging bolt shows even when the percentage is unknown or withheld.
+                  if (isCharging && !hasBattery) ...[
+                    const SizedBox(width: 6.0),
+                    Icon(Icons.bolt, key: const Key('battery_pill_charging'), color: OmiColors.textSecondary, size: 13),
+                  ],
                   // Only show battery indicator and percentage when battery level is valid (> 0)
                   if (hasBattery) ...[
                     const SizedBox(width: 6.0),
@@ -238,13 +245,30 @@ class _DevicePill extends StatelessWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
-        child: Container(
-          height: 36,
-          margin: _pillTargetMargin,
-          padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm),
-          decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.pillAll),
-          child: Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.center, children: children),
-        ),
+        // Experimental design: the footer's surface (fill, rim and shadow) instead of the flat pill.
+        child: ExperimentalDesign.of(context)
+            ? Padding(
+                padding: _pillTargetMargin,
+                child: IntrinsicWidth(
+                  child: FooterGlassSurface(
+                    height: 36,
+                    padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: children,
+                    ),
+                  ),
+                ),
+              )
+            : Container(
+                height: 36,
+                margin: _pillTargetMargin,
+                padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm),
+                decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.pillAll),
+                child: Row(
+                    mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.center, children: children),
+              ),
       ),
     );
   }
