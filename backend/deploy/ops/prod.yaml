@@ -165,8 +165,10 @@ cloud_tasks:
     max_backoff: 300s
     log_sampling_ratio: 0.1
   conversations-v3-memory:
-    # One conversation's memory extraction per task. Nobody waits on it, so it gets fewer slots; a 503
-    # (the owner already extracts another conversation) is retried by the queue.
+    # The lowest priority: work nobody waits for. One conversation's memory extraction per task, and the
+    # rewrite of an automatic conversation's summary (late speech joined a conversation that already
+    # shows one). Fewer slots than the summary queue; a 503 (the owner already extracts another
+    # conversation, or the conversation is held) is retried by the queue.
     enabled: false
     max_concurrent_dispatches: 24
     max_dispatches_per_second: 10

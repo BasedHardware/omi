@@ -11,7 +11,10 @@ now in the same task or is enqueued to its own queue:
     user         run now, in the same task            enqueue conversations-v3-memory
 
 The ``user`` lane is a wake that carries a user's End; it travels on ``conversations-v3-user`` so it does
-not wait behind automatic work. Queue names are the builder queue's name (``CONVERSATIONS_V3_TASKS_QUEUE``)
+not wait behind automatic work. Which queue an enqueued summary takes is ``summary_queue``: a user-ended
+conversation's goes to the user queue, the rewrite of an automatic conversation's summary (late speech
+joined a conversation that already had one) to the lowest-priority queue, ``conversations-v3-memory``,
+and a first summary to ``conversations-v3-summary``. Queue names are the builder queue's name (``CONVERSATIONS_V3_TASKS_QUEUE``)
 plus a suffix (``triggers.queue``), so no deployment needs a new setting.
 
 Rollout switch ``stage_queues`` (config/reliability_experiments.py), per account. It is read here and
@@ -49,8 +52,10 @@ STAGED = {
     (USER, MEMORY): ENQUEUE,
 }
 
-# What each queue carries: a stage's own tasks, or the user lane's builder wakes. The suffix is added to
-# the builder queue's name (triggers.queue), so staging's prefixed queues and a renamed builder queue follow.
+# What each queue carries: first summaries, the work nobody waits for (memory extraction and rewrites of
+# automatic conversations' summaries), and the user lane (builder wakes that carry an End, and user-ended
+# conversations' summaries). The suffix is added to the builder queue's name (triggers.queue), so staging's
+# prefixed queues and a renamed builder queue follow.
 SUFFIXES = {SUMMARY: '-summary', MEMORY: '-memory', USER: '-user'}
 
 
@@ -62,6 +67,18 @@ def staged(uid) -> bool:
 def step(uid, lane, stage) -> str:
     """``RUN`` or ``ENQUEUE`` for the stage that follows on this lane."""
     return (STAGED if staged(uid) else INLINE)[(lane, stage)]
+
+
+def summary_queue(*, user_ended, rewrite) -> str:
+    """Which queue (a ``SUFFIXES`` key) carries one conversation's summary task.
+
+    A user is waiting for a conversation they ended, first summary or rewrite. Nobody waits for the
+    rewrite of an automatic conversation: it already shows a summary, so it yields to first summaries and
+    shares the queue of the other work nobody waits for.
+    """
+    if user_ended:
+        return USER
+    return MEMORY if rewrite else SUMMARY
 
 
 def wake_lane(uid, *, user_end) -> str:

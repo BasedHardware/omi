@@ -1804,8 +1804,8 @@ async def drain_processing(uid, lane=handoff.BACKGROUND):
 
     Where each starts is the hand-off's decision (handoff.py): in this task, as before the stages were
     split, or as a task of its own. On the ``user`` lane only the conversations a user ended are written
-    here; the rest are handed off like any background summary. A background pass that finds a
-    user-ended conversation owed sends its summary task to the user queue, not the summary queue.
+    here; the rest are handed off like any background summary. ``handoff.summary_queue`` picks the queue
+    of a handed-off summary: user-ended, the rewrite of an automatic conversation's, or a first summary.
     """
     rows = await run_blocking(db_executor, pending_processing, uid)
     if lane == handoff.USER:

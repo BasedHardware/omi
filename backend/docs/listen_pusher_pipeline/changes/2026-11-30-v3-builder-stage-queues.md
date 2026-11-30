@@ -12,10 +12,14 @@ runs in the same task or as a task of its own (`utils/conversations/v3/handoff.p
 |---|---|---|---|
 | Automatic (text lands, silence closes the conversation) | `conversations-v3` | `conversations-v3-summary` | `conversations-v3-memory` |
 | User End or Finish | `conversations-v3-user`: one task does both, for that conversation | same task | `conversations-v3-memory` |
+| Late speech joins an automatic conversation that already has a summary | `conversations-v3` | rewrite on `conversations-v3-memory`, the lowest priority | `conversations-v3-memory` |
 
 - **Grouping and title** is `service.reconcile` up to its commit, unchanged. After the commit it hands each owed
-  summary off (`service.drain_processing`) instead of writing it. A background pass that finds a user-ended
-  conversation owed sends its summary task to the user queue.
+  summary off (`service.drain_processing`) instead of writing it. The queue is `handoff.summary_queue`: a
+  background pass that finds a user-ended conversation owed sends its summary task to the user queue, and the
+  rewrite of an automatic conversation's summary (`v3_rewrites` on the row) goes to `conversations-v3-memory`
+  behind everything nobody waits for, so rewrites never delay first summaries. Rewrites were 2 to 3% of summary
+  writes until late speech started joining its published card (#26769) and 20 to 26% in the hours after.
 - **Summary** is `service.summarise`: one conversation under its `summary-<id>` lease, the loop body the grouping
   task ran before. Summary tasks reuse `POST /v1/conversations-v3/reconcile` with extra payload fields (`stage`,
   `cid`); a revision that predates this ignores them and runs a whole pass, which writes the same summary. A

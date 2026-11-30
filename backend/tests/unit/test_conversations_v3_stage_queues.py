@@ -261,6 +261,27 @@ def test_stage_task_names_change_only_with_the_work(monkeypatch, tasks):
     assert tasks.seen[-1][3] == {'uid': UID, 'cid': 'c'}
 
 
+def test_a_summary_takes_the_queue_of_who_is_waiting_for_it(tasks):
+    """User-ended: the user queue, rewrite or not. Automatic: first summaries before rewrites."""
+    assert handoff.summary_queue(user_ended=False, rewrite=False) == handoff.SUMMARY
+    assert handoff.summary_queue(user_ended=False, rewrite=True) == handoff.MEMORY
+    assert handoff.summary_queue(user_ended=True, rewrite=False) == handoff.USER
+    assert handoff.summary_queue(user_ended=True, rewrite=True) == handoff.USER
+    first = derived(id='first', v3_process_pending=True)
+    rewrite = derived(id='rewrite', v3_process_pending=True, v3_rewrites=1)
+    triggers.enqueue_summary(UID, first)
+    triggers.enqueue_summary(UID, {**first, 'v3_rewrites': 0})
+    triggers.enqueue_summary(UID, rewrite)
+    triggers.enqueue_summary(UID, {**rewrite, 'id': 'ended', 'manual_end': True}, user_ended=True)
+    assert [(queue, url, payload) for queue, url, _, payload, _ in tasks.seen] == [
+        ('conversations-v3-summary', triggers.RECONCILE_PATH, {'uid': UID, 'stage': 'summary', 'cid': 'first'}),
+        ('conversations-v3-summary', triggers.RECONCILE_PATH, {'uid': UID, 'stage': 'summary', 'cid': 'first'}),
+        # The lowest-priority queue, and still a summary task on the reconcile route.
+        ('conversations-v3-memory', triggers.RECONCILE_PATH, {'uid': UID, 'stage': 'summary', 'cid': 'rewrite'}),
+        ('conversations-v3-user', triggers.RECONCILE_PATH, {'uid': UID, 'stage': 'summary', 'cid': 'ended'}),
+    ]
+
+
 def test_stage_task_names_are_valid_cloud_tasks_ids_and_carry_no_raw_ids(tasks):
     triggers.enqueue_summary('owner/with:odd chars', derived(id='conversation id', v3_process_pending=True))
     triggers.enqueue_memory('owner/with:odd chars', 'conversation id', None, 0)
@@ -334,6 +355,32 @@ async def test_on_the_grouping_task_enqueues_one_summary_task_per_conversation(m
     assert drain.tasks.seen[1][3] == {'uid': UID, 'stage': 'summary', 'cid': 'ended'}
     assert len({name for _, _, name, _, _ in drain.tasks.seen}) == 2  # the second pass repeated both names
     drain.memory.assert_not_awaited()  # no summary was written here, so no marker query is paid here
+
+
+@pytest.mark.asyncio
+async def test_on_an_automatic_rewrite_is_handed_to_the_lowest_priority_queue(monkeypatch, drain):
+    on(monkeypatch)
+    rows = [
+        derived(id='auto', v3_process_pending=True, v3_rewrites=1),
+        derived(id='ended', v3_process_pending=True, v3_rewrites=1, manual_end=True),
+    ]
+    monkeypatch.setattr(service, 'pending_processing', lambda uid: [dict(row) for row in rows])
+    await service.drain_processing(UID)
+    assert drain.processed == []
+    assert [(queue, payload) for queue, _, _, payload, _ in drain.tasks.seen] == [
+        ('conversations-v3-memory', {'uid': UID, 'stage': 'summary', 'cid': 'auto'}),
+        ('conversations-v3-user', {'uid': UID, 'stage': 'summary', 'cid': 'ended'}),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_off_a_rewrite_is_written_in_the_grouping_task_like_any_summary(monkeypatch, drain):
+    off(monkeypatch)
+    monkeypatch.setattr(
+        service, 'pending_processing', lambda uid: [derived(id='auto', v3_process_pending=True, v3_rewrites=1)]
+    )
+    await service.drain_processing(UID)
+    assert drain.processed == ['auto'] and drain.tasks.seen == []
 
 
 @pytest.mark.asyncio
@@ -446,10 +493,15 @@ def test_on_the_sweep_re_creates_the_summary_task_instead_of_waking_the_builder(
     assert service._sweep_summary_task(UID, 'auto', raw) is True
     assert service._sweep_summary_task(UID, 'auto', raw) is True  # still waiting: the duplicate is refused
     assert service._sweep_summary_task(UID, 'ended', {**raw, 'manual_end': True}) is True
+    assert service._sweep_summary_task(UID, 'rewrite', {**raw, 'v3_rewrites': 1}) is True
+    assert service._sweep_summary_task(UID, 'ended-rewrite', {**raw, 'v3_rewrites': 1, 'manual_end': True}) is True
     assert [(queue, payload) for queue, _, _, payload, _ in tasks.seen] == [
         ('conversations-v3-summary', {'uid': UID, 'stage': 'summary', 'cid': 'auto'}),
         ('conversations-v3-summary', {'uid': UID, 'stage': 'summary', 'cid': 'auto'}),
         ('conversations-v3-user', {'uid': UID, 'stage': 'summary', 'cid': 'ended'}),
+        # The same queues the grouping task would choose: an automatic rewrite waits behind everything.
+        ('conversations-v3-memory', {'uid': UID, 'stage': 'summary', 'cid': 'rewrite'}),
+        ('conversations-v3-user', {'uid': UID, 'stage': 'summary', 'cid': 'ended-rewrite'}),
     ]
     assert tasks.seen[0][2] == tasks.seen[1][2]
     # The same name the grouping task gave it: a sweep never adds a second task for work already queued.

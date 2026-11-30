@@ -46,9 +46,12 @@ evidence: `backend/docs/listen_pusher_pipeline/changes/2026-11-30-v3-builder-sta
 | Queue | Carries | Handler |
 |---|---|---|
 | `conversations-v3` | builder wakes: grouping, outline, title | `POST /v1/conversations-v3/reconcile` |
-| `conversations-v3-summary` | one conversation's summary and derived effects | same route, payload `stage: summary`, `cid` |
-| `conversations-v3-memory` | one conversation's memory extraction | `POST /v1/conversations-v3/memory` |
-| `conversations-v3-user` | wakes that carry a user's End (grouping and that conversation's summary in one task), and the summary task of a user-ended conversation a background pass found owed | reconcile route, payload `lane: user` or `stage: summary` |
+| `conversations-v3-summary` | one conversation's first summary and derived effects | same route, payload `stage: summary`, `cid` |
+| `conversations-v3-memory` | the lowest priority, work nobody waits for: one conversation's memory extraction, and the rewrite of an automatic conversation's summary (`v3_rewrites` > 0, not user-ended) | `POST /v1/conversations-v3/memory`; a rewrite is a reconcile-route task with `stage: summary` |
+| `conversations-v3-user` | wakes that carry a user's End (grouping and that conversation's summary in one task), and the summary task, first or rewrite, of a user-ended conversation a background pass found owed | reconcile route, payload `lane: user` or `stage: summary` |
+
+Size the memory queue for both of its loads: one extraction per summarised conversation plus the rewrites
+(`omi_conversations_v3_summary_writes_total{kind="rewrite"}` against `kind="first"`).
 
 Order of a rollout:
 

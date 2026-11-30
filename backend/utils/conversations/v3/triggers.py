@@ -168,9 +168,11 @@ def enqueue_summary(uid, row, *, user_ended=False):
     """One task that writes one conversation's owed summary. Raises when the task cannot be created.
 
     It reuses the reconcile route with extra payload fields. A revision that predates the split ignores
-    them and runs a whole builder pass for the account, which writes the same summary. The summary of a
-    conversation a user ended goes to the user queue, so it does not wait behind automatic summaries
-    when a background pass, not the End's own wake, was the one that found it owed.
+    them and runs a whole builder pass for the account, which writes the same summary. The queue is the
+    hand-off's choice (``handoff.summary_queue``): the user queue for a conversation a user ended, so it
+    does not wait behind automatic summaries when a background pass, not the End's own wake, found it
+    owed; the lowest-priority queue for the rewrite of an automatic conversation's summary (``v3_rewrites``
+    counts them on the row); the summary queue for a first summary.
     """
     retry_at = row.get('v3_process_retry_after')
     stamp = '-'.join(
@@ -182,7 +184,7 @@ def enqueue_summary(uid, row, *, user_ended=False):
         )
     )
     return enqueue_named_task(
-        queue(handoff.USER if user_ended else handoff.SUMMARY),
+        queue(handoff.summary_queue(user_ended=user_ended, rewrite=int(row.get('v3_rewrites') or 0) > 0)),
         task_base() + RECONCILE_PATH,
         _stage_task_id(handoff.SUMMARY, uid, row['id'], stamp),
         {'uid': uid, 'stage': handoff.SUMMARY, 'cid': row['id']},
