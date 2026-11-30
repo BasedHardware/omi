@@ -11,8 +11,9 @@ as main would cut it; a locked one is refused by ``guard_staged`` before it is s
 """
 
 import logging
+import threading
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from database import conversations
 from database.conversations_v3_row_codec import (
@@ -154,6 +155,52 @@ def bounded(uid, encoded):
     return True
 
 
+_probing = threading.local()
+
+
+class _QuietProbe(logging.Filter):
+    """Drops planner log lines (split events) a probe of main's cut makes on its own thread: it is not a plan."""
+
+    def filter(self, record):
+        return not getattr(_probing, 'on', False)
+
+
+planner.logger.addFilter(_QuietProbe())
+
+
+def main_keeps_more(uid, row, encoded):
+    """Whether main's cut of this row's lines (its budget and the evidence budget) keeps more speaker placements than
+    the whole row's bytes: the sidecar codec keeps them only up to its capacity per row, so smaller rows can."""
+    whole = len(placed(uid, row, encoded) or ())
+    origin = row['started_at']
+    lines = [
+        {
+            'start': origin + timedelta(seconds=float(segment.get('start') or 0)),
+            'end': origin + timedelta(seconds=float(segment.get('end') or 0)),
+            'conversation_id': row['id'],
+            'segment': segment,
+        }
+        for segment in row.get('transcript_segments') or []
+    ]
+    _probing.on = True
+    try:
+        parts = planner._capped(lines, size_cap=True, budget=planner.MAIN_TRANSCRIPT_BUDGET)  # pyright: ignore
+    finally:
+        _probing.on = False
+    if len(parts) < 2:
+        return False
+    kept = 0
+    for index, part in enumerate(parts):
+        piece = {**row, 'id': f"{row['id']}:{index}", 'transcript_segments': [line['segment'] for line in part]}
+        piece_encoded, _, _, _, failed, _ = prepare(uid, piece, None)
+        if piece_encoded is None or failed:
+            return False  # unknown: the whole row's bytes stand
+        kept += len(placed(uid, piece, piece_encoded) or ())
+        if kept > whole:
+            return True
+    return False
+
+
 def keep_revision(uid, row, prior, encoded):
     """A degraded row's built lines carry evidence its bytes drop, so the planner's comparison with the stored lines
     always differs. When the bytes read back exactly the stored lines (and the native binding is unchanged), the
@@ -175,7 +222,8 @@ def keep_revision(uid, row, prior, encoded):
 
 def check(uid, rows, existing):
     """(stretch keys to plan again with main's budget, ids of rows past a hard limit). Every row whose exact bytes are
-    storable and keep every speaker placement, or are within the soft limits and ``bounded``, carries them."""
+    storable and keep every speaker placement, or are within the soft limits and ``bounded`` and keep at least the
+    placements main's cut would, carries them."""
     over, hard = set(), set()
     for row in rows:
         row.pop(CHECKED_ENCODING, None)
@@ -197,6 +245,7 @@ def check(uid, rows, existing):
         # A capacity loss within the soft limits and the bounded readers' limits keeps the row whole with main's
         # writer bytes: re-cutting it at main's budget only splits it (the evidence stays lost).
         degraded = lost and not locked and fits(field, document) and bounded(uid, encoded)
+        degraded = degraded and not main_keeps_more(uid, row, encoded)
         # A locked row appends as main, whose codec may drop evidence past capacity: its probed bytes are written.
         if encoded is not None and (kept or locked or degraded) and not failed and storable(field, document):
             row[CHECKED_ENCODING] = encoded

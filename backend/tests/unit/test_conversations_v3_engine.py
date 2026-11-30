@@ -1308,31 +1308,32 @@ def visible_speakers(rows):
     }
 
 
-def evidence_only_sources(rng, words=61):
+def evidence_only_sources(rng, words=61, count=24):
     """Two sources whose per-line evidence has no timing stamps: only per-segment sidecars (up to MAX_SEGMENTS per
     row) keep it, so one row holding both loses it to the codec's capacity."""
 
     def source(cid, at, label):
-        segments = provenance_segments(24, 'unused', label)
+        segments = provenance_segments(count, 'unused', label)
         for segment in segments:
             segment['text'] = entropy_text(rng, words)
             segment['id'] = f'{cid}-{segment["id"]}'
             segment['provider_speaker'] = {'provider': 'soniox', 'id': label}  # no unit, no timing store
         return recording(cid, at=at, segments=segments)
 
-    return source('a', NOW, 1), source('b', NOW + timedelta(seconds=490), 2)
+    return source('a', NOW, 1), source('b', NOW + timedelta(seconds=20 * count + 10), 2)
 
 
 @pytest.mark.asyncio
 async def test_evidence_loss_within_the_soft_limits_keeps_the_row_whole(monkeypatch, caplog):
     """Evidence lost to the codec's capacity, in bytes far under the soft limits (prod: 60 fallbacks in 6 h, all
-    evidence_kept=False, median field 198 KB): main's budget re-cut only split the stretch and the evidence stayed
-    lost. The row is written whole with main's writer bytes; every line keeps the speaker its card shows."""
+    evidence_kept=False, median field 198 KB): main's budget re-cut only split the stretch, and main's rows (each past
+    the sidecar capacity) kept no placement either. The row is written whole with main's writer bytes; every line keeps
+    the speaker its card shows."""
     monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
     size_check = scaled(monkeypatch)
-    first, second = evidence_only_sources(random.Random(470), words=40)
+    first, second = evidence_only_sources(random.Random(470), words=8, count=60)
     groups = outline.stretches([first, second], NOW + timedelta(hours=2))
-    assert len(groups) == 1 and len(groups[0]['lines']) == 48
+    assert len(groups) == 1 and len(groups[0]['lines']) == 120
     with caplog.at_level('INFO'):
         rows = await plan_rows(monkeypatch, groups, {'a': first, 'b': second})
     main = await main_rows(monkeypatch, groups, {'a': first, 'b': second})
@@ -1350,7 +1351,8 @@ async def test_evidence_loss_within_the_soft_limits_keeps_the_row_whole(monkeypa
     assert visible_speakers(rows) == visible_speakers(main)
     assert {value[1] for value in visible_speakers(rows).values()} == {1, 2}
     found = placements(rows)
-    assert len(found) == 48 and set(found.values()) == {(None, None, None, None)}  # no timing stamp to degrade to
+    assert len(found) == 120 and set(found.values()) == {(None, None, None, None)}  # no timing stamp to degrade to
+    assert set(placements(main).values()) == {(None, None, None, None)}  # main's rows (each past capacity) keep none
 
 
 @pytest.mark.asyncio
@@ -1359,7 +1361,7 @@ async def test_evidence_loss_past_the_soft_limits_still_falls_back_to_main_cuts(
     main's budget, and are written as main writes them."""
     monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
     size_check = scaled(monkeypatch)
-    first, second = evidence_only_sources(random.Random(470), words=40)
+    first, second = evidence_only_sources(random.Random(470), words=8, count=60)
     groups = outline.stretches([first, second], NOW + timedelta(hours=2))
     whole = await plan_rows(monkeypatch, groups, {'a': first, 'b': second})
     ((field, document),) = committed(whole, {})

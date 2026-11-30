@@ -1,32 +1,35 @@
 {
   "name": "long_sync_evidence_stays_whole",
-  "description": "Production 2026-11-30 after #26705, synthetic. A 45-minute conversation captured as six back-to-back 7.5-minute recordings (672 lines) whose lines carry device-sync speaker placements (scope sync:<id>). Per-segment sidecars keep those only up to 256 lines a row, so the whole conversation's row drops them, as main's writer does, while its stored bytes stay far under the store caps. The size check counted that as a loss and replanned the stretch at main's 900 KiB estimate budget, cutting the conversation mid-speech (production, 6 h: 60 fallbacks, all evidence_kept=False, median field 198 KB; 21 replans). The six recordings must stay one visible conversation.",
+  "description": "Production 2026-11-30 after #26705, synthetic. A 52-minute conversation captured as seven back-to-back 7.5-minute recordings (784 lines) whose lines carry device-sync speaker placements (scope sync:<id>), landing together as a device-sync upload does. Per-segment sidecars keep those only up to 256 lines a row, so the whole conversation's row drops them, as main's writer does, while its stored bytes stay far under the store caps. The size check counted that as a loss and replanned the stretch at main's 900 KiB estimate budget, cutting the conversation mid-speech (production, 6 h: 60 fallbacks, all evidence_kept=False, median field 198 KB; 21 replans). Main's cut (about 500 + 284 lines) keeps no placement either, both parts being past the sidecar capacity, so the seven recordings must stay one visible conversation.",
   "origins": [{"id": "O", "source": "omi"}],
   "recordings": [
-    {"id": "A", "origin": "O", "session": "S1", "audio": [0, 450], "sealed_at": 452, "transcript_at": 480, "speaker_evidence": "sync", "speech": [{"fill": [1, 449], "every": 4, "words": 30, "speakers": ["SPEAKER_00", "SPEAKER_01"]}]},
-    {"id": "B", "origin": "O", "session": "S2", "audio": [454, 904], "sealed_at": 906, "transcript_at": 934, "speaker_evidence": "sync", "speech": [{"fill": [455, 903], "every": 4, "words": 30, "speakers": ["SPEAKER_00", "SPEAKER_01"]}]},
-    {"id": "C", "origin": "O", "session": "S3", "audio": [908, 1358], "sealed_at": 1360, "transcript_at": 1388, "speaker_evidence": "sync", "speech": [{"fill": [909, 1357], "every": 4, "words": 30, "speakers": ["SPEAKER_00", "SPEAKER_01"]}]},
-    {"id": "D", "origin": "O", "session": "S4", "audio": [1362, 1812], "sealed_at": 1814, "transcript_at": 1842, "speaker_evidence": "sync", "speech": [{"fill": [1363, 1811], "every": 4, "words": 30, "speakers": ["SPEAKER_00", "SPEAKER_01"]}]},
-    {"id": "E", "origin": "O", "session": "S5", "audio": [1816, 2266], "sealed_at": 2268, "transcript_at": 2296, "speaker_evidence": "sync", "speech": [{"fill": [1817, 2265], "every": 4, "words": 30, "speakers": ["SPEAKER_00", "SPEAKER_01"]}]},
-    {"id": "F", "origin": "O", "session": "S6", "audio": [2270, 2720], "sealed_at": 2722, "transcript_at": 2750, "speaker_evidence": "sync", "speech": [{"fill": [2271, 2719], "every": 4, "words": 30, "speakers": ["SPEAKER_00", "SPEAKER_01"]}]}
+    {"id": "A", "origin": "O", "session": "S1", "audio": [0, 450], "sealed_at": 452, "transcript_at": 3204, "speaker_evidence": "sync", "speech": [{"fill": [1, 449], "every": 4, "words": 20, "speakers": ["SPEAKER_00", "SPEAKER_01"]}]},
+    {"id": "B", "origin": "O", "session": "S2", "audio": [454, 904], "sealed_at": 906, "transcript_at": 3204, "speaker_evidence": "sync", "speech": [{"fill": [455, 903], "every": 4, "words": 20, "speakers": ["SPEAKER_00", "SPEAKER_01"]}]},
+    {"id": "C", "origin": "O", "session": "S3", "audio": [908, 1358], "sealed_at": 1360, "transcript_at": 3204, "speaker_evidence": "sync", "speech": [{"fill": [909, 1357], "every": 4, "words": 20, "speakers": ["SPEAKER_00", "SPEAKER_01"]}]},
+    {"id": "D", "origin": "O", "session": "S4", "audio": [1362, 1812], "sealed_at": 1814, "transcript_at": 3204, "speaker_evidence": "sync", "speech": [{"fill": [1363, 1811], "every": 4, "words": 20, "speakers": ["SPEAKER_00", "SPEAKER_01"]}]},
+    {"id": "E", "origin": "O", "session": "S5", "audio": [1816, 2266], "sealed_at": 2268, "transcript_at": 3204, "speaker_evidence": "sync", "speech": [{"fill": [1817, 2265], "every": 4, "words": 20, "speakers": ["SPEAKER_00", "SPEAKER_01"]}]},
+    {"id": "F", "origin": "O", "session": "S6", "audio": [2270, 2720], "sealed_at": 2722, "transcript_at": 3204, "speaker_evidence": "sync", "speech": [{"fill": [2271, 2719], "every": 4, "words": 20, "speakers": ["SPEAKER_00", "SPEAKER_01"]}]},
+    {"id": "G", "origin": "O", "session": "S7", "audio": [2724, 3174], "sealed_at": 3176, "transcript_at": 3204, "speaker_evidence": "sync", "speech": [{"fill": [2725, 3173], "every": 4, "words": 20, "speakers": ["SPEAKER_00", "SPEAKER_01"]}]}
   ],
   "gaps": [
     {"origin": "O", "between": ["A", "B"], "reason": "reconnect"},
     {"origin": "O", "between": ["B", "C"], "reason": "reconnect"},
     {"origin": "O", "between": ["C", "D"], "reason": "reconnect"},
     {"origin": "O", "between": ["D", "E"], "reason": "reconnect"},
-    {"origin": "O", "between": ["E", "F"], "reason": "reconnect"}
+    {"origin": "O", "between": ["E", "F"], "reason": "reconnect"},
+    {"origin": "O", "between": ["F", "G"], "reason": "reconnect"}
   ],
   "expect": [
-    {"label": "one_conversation", "conversation_of": "A", "recordings": ["A", "B", "C", "D", "E", "F"], "visible": true, "holders": 1},
+    {"label": "one_conversation", "conversation_of": "A", "recordings": ["A", "B", "C", "D", "E", "F", "G"], "visible": true, "holders": 1},
     {"no_hidden_with": "B"},
     {"no_hidden_with": "C"},
     {"no_hidden_with": "D"},
     {"no_hidden_with": "E"},
-    {"no_hidden_with": "F"}
+    {"no_hidden_with": "F"},
+    {"no_hidden_with": "G"}
   ],
   "budget": {
-    "reads": 960, "writes": 190, "deletes": 1, "noop_writes": 44, "vendor_calls": {"stt": 0, "llm": 8},
-    "note": "Measured 2026-11-30 (874 reads, 174 writes, 1 delete, 44 no-op, 0 STT, 7 LLM; caps about +10%). Each recording is held about once a minute until the next lands. noop_writes=44 is the current count, not a target: every one is database/conversations_v3_leases.py renew rewriting the lease until at the instant it was claimed, a lab-clock repeat as in the other scenarios."
+    "reads": 410, "writes": 106, "deletes": 1, "noop_writes": 7, "vendor_calls": {"stt": 0, "llm": 8},
+    "note": "Measured 2026-11-30 (370 reads, 96 writes, 1 delete, 7 no-op, 0 STT, 7 LLM; caps about +10%). noop_writes=7 is the current count, not a target: every one is database/conversations_v3_leases.py renew rewriting the lease until at the instant it was claimed, a lab-clock repeat as in the other scenarios."
   }
 }

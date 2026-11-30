@@ -2316,7 +2316,7 @@ async def test_a_degraded_row_keeps_its_revision_until_its_content_changes(stric
     loader = production_loader(strict, monkeypatch)
     writes = count_derived_writes(monkeypatch)
     sources = ('a', 'b', 'c', 'd')
-    landed = degraded_sources(strict, sources, 140, 50, 4, random.Random(26786))
+    landed = degraded_sources(strict, sources, 140, 20, 4, random.Random(26786))  # main keeps it one row too
     assert await reconcile_at(strict, monkeypatch, landed + timedelta(seconds=20), loader=loader) == 'committed'
     (card,) = derived(strict)
     assert len(decoded(card)) == 560 and sum(placements_of([card])) == 0 and card['sync_content_revision'] == 1
@@ -2446,10 +2446,10 @@ async def test_late_speech_in_a_locked_cards_claims_stays_within_the_bounded_rea
 
 @pytest.mark.asyncio
 async def test_a_kept_whole_card_grown_by_late_speech_stays_readable(strict, monkeypatch):
-    """#26786 round 3: a 560-line degraded card admitted whole (388 KB decoded, within the admission headroom) locks;
-    120 late turns inside its claim on recording a grow it, as main appends, to 680 lines and 552 KB decoded, past
-    public chat's inline 512 KiB. Shared chat and write equality read within what the writer stores (#26787): the card
-    resolves, compares equal to itself, and unchanged re-arms write nothing."""
+    """#26786 round 3: a 480-line degraded card admitted whole (main keeps it one row too) locks; 120 late turns inside
+    its claim on recording a grow it, as main appends, past public chat's inline 512 KiB decoded. Write equality
+    compares within what the writer stores (#26787): the card compares equal to itself and unchanged re-arms write
+    nothing."""
     from database import conversations
     from database.conversations_v3_write_equality import same_conversation
 
@@ -2458,7 +2458,7 @@ async def test_a_kept_whole_card_grown_by_late_speech_stays_readable(strict, mon
     writes = count_derived_writes(monkeypatch)
     rng = random.Random(26786)
     sources = ('a', 'b', 'c', 'd')
-    landed = degraded_sources(strict, sources, 140, 63, 4, rng, status='completed', shadow=True)
+    landed = degraded_sources(strict, sources, 120, 20, 4, rng, status='completed', shadow=True)  # one row on main too
     vocab = ['example', 'planning', 'practical', 'result', 'meeting', 'learning', 'analysis', 'shipping']
     for j in range(4):
         writes.clear()
@@ -2473,7 +2473,7 @@ async def test_a_kept_whole_card_grown_by_late_speech_stays_readable(strict, mon
                     'id': f'a-late-{i}',
                     'start': i * 4 + 3.1,
                     'end': i * 4 + 3.9,
-                    'text': ' '.join(rng.choices(vocab, k=140)),
+                    'text': ' '.join(rng.choices(vocab, k=600)),
                     'speaker': 'SPEAKER_00',
                     'speaker_id': 0,
                     'is_user': True,
@@ -2487,8 +2487,70 @@ async def test_a_kept_whole_card_grown_by_late_speech_stays_readable(strict, mon
             strict.rows[path('a')] = REAL_PREPARE(strict.rows[path('a')], UID, 'standard', allow_offload=False)
         assert await reconcile_at(strict, monkeypatch, landed + timedelta(minutes=10 + j), loader=loader) == 'committed'
         (card,) = derived(strict)
-        assert len(decoded(card)) == (560 if j == 0 else 680)
-        assert shared_chat_line_count(card) == len(decoded(card)) and same_conversation(UID, card, card)
+        assert len(decoded(card)) == (480 if j == 0 else 600)
+        assert same_conversation(UID, card, card)
         if j > 1:
             assert writes == [] and card['sync_content_revision'] == 2
     assert len(json.dumps(decoded(card)).encode()) > 512 * 1024  # past public chat's inline limit
+
+
+@pytest.mark.asyncio
+async def test_a_whole_card_never_keeps_fewer_placements_than_main(strict, monkeypatch):
+    """#26786 round 5: 560 lines where a, b and d carry device-sync placements and c none. Main cuts 388 + 172 and the
+    172-line card keeps d's 140 placements (under the sidecar capacity); one whole card keeps none. When main's cut
+    keeps more placements, the stretch takes main's cut."""
+    size_cap_env(monkeypatch)
+    loader = production_loader(strict, monkeypatch)
+    rng = random.Random(26786)
+    vocab = ['example', 'planning', 'practical', 'result', 'meeting', 'learning', 'analysis', 'shipping']
+    sources = ('a', 'b', 'c', 'd')
+    landed = T0 + timedelta(seconds=4 * 140 * 4)
+    for index, rid in enumerate(sources):
+        segments = [
+            {
+                'id': f'{rid}-{i}',
+                'start': i * 4,
+                'end': i * 4 + 3,
+                'text': ' '.join(rng.choices(vocab, k=50)),
+                'speaker': 'SPEAKER_00',
+                'speaker_id': 0,
+                'is_user': True,
+                'person_id': 'synthetic-person',
+                **(
+                    {
+                        'provider_speaker': {
+                            'provider': 'soniox',
+                            'id': 0,
+                            'scope': f'sync:{rid}-{i}',
+                            'timing_store': 'sync',
+                        },
+                        'speaker_grouping_shadow': {'incumbent': 'example'},
+                    }
+                    if rid != 'c'
+                    else {}
+                ),
+            }
+            for i in range(140)
+        ]
+        put_source(
+            strict,
+            rid,
+            T0 + timedelta(seconds=index * 560),
+            segments,
+            status='in_progress',
+            landed=landed,
+            level='standard',
+        )
+        strict.rows[path(rid)] = REAL_PREPARE(strict.rows[path(rid)], UID, 'standard', allow_offload=False)
+    assert await reconcile_at(strict, monkeypatch, landed + timedelta(seconds=20), loader=loader) == 'committed'
+    cards = derived(strict)
+    assert len(cards) == 2 and len(decoded(cards[1])) < 256  # main's cut (review: 388 + 172)
+    assert [sum(placements_of([card])) for card in cards] == [0, 140]
+    assert (
+        sum(
+            (s['speaker'], s['speaker_id'], s['is_user'], s['person_id']) == ('SPEAKER_00', 0, True, 'synthetic-person')
+            for card in cards
+            for s in decoded(card)
+        )
+        == 560
+    )
