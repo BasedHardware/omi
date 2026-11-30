@@ -11,6 +11,9 @@ import (
 // Service admits durable intents and runs ordinary finalization. The binary
 // supplies the ports. Admitting and running can be deployed separately.
 type Service struct {
+	InterruptedHandback InterruptedNotesHandback
+	ConfirmNotesReceipt CommittedNotesLookup
+
 	Queue        *queue.Store
 	Outbox       Outbox
 	Folded       FoldedAdmission
