@@ -242,7 +242,7 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
     final slides = _slideSpecs(l10n);
     // At accessibility text sizes the pinned footer would fill the screen, so the cancel note and the
     // code hint scroll with the page there; at every other size they stay pinned under the button.
-    final notesScroll = MediaQuery.textScalerOf(context).scale(1) >= 1.6;
+    final notesScroll = _accessibilityText(context);
     final canRedeemCode = context.select<UsageProvider, bool>((usage) => usage.canRedeemPrepaidCode);
     final playBilled = context.select<UsageProvider, bool>((usage) => usage.playBilledPurchaser);
     final notes = [
@@ -497,35 +497,39 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
                       ],
                     ),
                   ),
-                  Padding(
-                    padding: EdgeInsets.fromLTRB(20, 8, 20, bottom + 8),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (selected != null) ...[
-                          Text(
-                            selected.trialLabel(context, trialDays),
-                            key: const Key('trial_paywall_price_terms'),
-                            textAlign: TextAlign.center,
-                            style: OmiType.subhead.copyWith(color: _Paper.text, fontWeight: FontWeight.w600),
+                  _Footer(
+                    key: const Key('trial_paywall_footer'),
+                    scrollable: notesScroll,
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(20, 8, 20, bottom + 8),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (selected != null) ...[
+                            Text(
+                              selected.trialLabel(context, trialDays),
+                              key: const Key('trial_paywall_price_terms'),
+                              textAlign: TextAlign.center,
+                              style: OmiType.subhead.copyWith(color: _Paper.text, fontWeight: FontWeight.w600),
+                            ),
+                            const SizedBox(height: 10),
+                          ],
+                          _Button(
+                            key: const Key('trial_paywall_cta'),
+                            // Google Play readers: Play's own trial-phase string, never an app-formatted zero.
+                            label: !usage.playBilledPurchaser
+                                ? l10n.paywallTrialCta(zero)
+                                : selected?.trialDisplay != null
+                                    ? l10n.paywallTrialCta(selected!.trialDisplay!)
+                                    : l10n.subscribe,
+                            busy: _busy,
+                            onPressed: offer == null || _busy ? null : () => _checkout(offer),
                           ),
-                          const SizedBox(height: 10),
+                          if (!notesScroll) ...[const SizedBox(height: 10), ...notes],
+                          // Like the plan cards: nothing on the page reacts while a checkout or restore runs.
+                          IgnorePointer(ignoring: _locked, child: const _LegalLinks()),
                         ],
-                        _Button(
-                          key: const Key('trial_paywall_cta'),
-                          // Google Play readers: Play's own trial-phase string, never an app-formatted zero.
-                          label: !usage.playBilledPurchaser
-                              ? l10n.paywallTrialCta(zero)
-                              : selected?.trialDisplay != null
-                                  ? l10n.paywallTrialCta(selected!.trialDisplay!)
-                                  : l10n.subscribe,
-                          busy: _busy,
-                          onPressed: offer == null || _busy ? null : () => _checkout(offer),
-                        ),
-                        if (!notesScroll) ...[const SizedBox(height: 10), ...notes],
-                        // Like the plan cards: nothing on the page reacts while a checkout or restore runs.
-                        IgnorePointer(ignoring: _locked, child: const _LegalLinks()),
-                      ],
+                      ),
                     ),
                   ),
                 ],
@@ -576,6 +580,27 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
       ];
 }
 
+/// iOS accessibility text sizes (AX1 and up) and Android's largest font sizes.
+bool _accessibilityText(BuildContext context) => MediaQuery.textScalerOf(context).scale(1) >= 1.6;
+
+/// The pinned footer. At accessibility text sizes it stops at 40% of the screen and scrolls, anchored
+/// to the bottom so the button and legal line stay in view and the page above keeps room for the plans.
+class _Footer extends StatelessWidget {
+  const _Footer({super.key, required this.scrollable, required this.child});
+
+  final bool scrollable;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!scrollable) return child;
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.4),
+      child: SingleChildScrollView(reverse: true, child: child),
+    );
+  }
+}
+
 /// Light paper tokens for this one screen: it sits between the light onboarding pages.
 abstract final class _Paper {
   static const background = Color(0xFFF5F5F7); // omi-ux-allow: color-literal -- fixed light design canvas
@@ -619,7 +644,7 @@ class _Header extends StatelessWidget {
     final l10n = context.l10n;
     // Equal side slots keep the brand centred. Each side is 3/8 of the width, so a long Restore label
     // ("Wiederherstellen") keeps its full size at the default text size; at large text sizes the brand
-    // ellipsizes and the Restore label shrinks to its slot instead of running into the brand.
+    // and the Restore label shrink to their slots instead of running into each other or cutting off.
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 44),
       child: Row(
@@ -647,13 +672,15 @@ class _Header extends StatelessWidget {
           ),
           Flexible(
             flex: 2,
-            child: Text(
-              brand,
-              key: const Key('trial_paywall_brand'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: _Paper.label(size: 19, color: _Paper.textTertiary, weight: FontWeight.w600),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                brand,
+                key: const Key('trial_paywall_brand'),
+                maxLines: 1,
+                textAlign: TextAlign.center,
+                style: _Paper.label(size: 19, color: _Paper.textTertiary, weight: FontWeight.w600),
+              ),
             ),
           ),
           Expanded(
@@ -1003,6 +1030,14 @@ class _TimelineRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // At accessibility text sizes the date goes on its own line under the body, where it wraps by word;
+    // beside the title it squeezed "Today" to one letter per line.
+    final dateBelow = _accessibilityText(context);
+    final dateChip = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(color: _Paper.dateChip, borderRadius: BorderRadius.circular(OmiRadius.sm)),
+      child: Text(date, style: _Paper.label(size: 12, color: _Paper.dateText, weight: FontWeight.w600)),
+    );
     final ring = switch (emphasis) {
       _TimelineEmphasis.first => Border.all(color: _Paper.text, width: 1.2),
       _TimelineEmphasis.accent => null,
@@ -1060,16 +1095,11 @@ class _TimelineRow extends StatelessWidget {
                         Text(title, style: _Paper.label(size: 17, weight: FontWeight.w600)),
                         const SizedBox(height: 3),
                         Text(body, style: _Paper.body(size: 13)),
+                        if (dateBelow) ...[const SizedBox(height: 6), dateChip],
                       ],
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration:
-                        BoxDecoration(color: _Paper.dateChip, borderRadius: BorderRadius.circular(OmiRadius.sm)),
-                    child: Text(date, style: _Paper.label(size: 12, color: _Paper.dateText, weight: FontWeight.w600)),
-                  ),
+                  if (!dateBelow) ...[const SizedBox(width: 8), dateChip],
                 ],
               ),
             ),

@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -13,14 +14,19 @@ import '../helpers/sfpro_font_fixtures.dart';
 import 'guided_voice_render_test.dart' show loadFonts;
 
 // The trial paywall laid out with the real SF Pro metrics an iPhone uses, not the square test glyphs:
-// long Restore labels keep their full size at the default text size, and a small phone at the first
-// accessibility size still shows the price line and the button.
+// long Restore labels keep their full size at the default text size, a small phone at the first
+// accessibility size still shows the price line and the button, and at the largest accessibility size
+// the brand is whole, the dates read as words and the footer leaves the page most of the screen.
 
 const _offer = PaywallOffer(
   tierId: 'unlimited',
   monthly: PaywallPrice(priceId: 'm', interval: 'month', amountMinor: 2999, currency: 'usd'),
   yearly: PaywallPrice(priceId: 'y', interval: 'year', amountMinor: 26991, currency: 'usd'),
 );
+
+/// iOS's largest accessibility text size (AX5): body text 17pt -> 53pt.
+const _largestText = 53 / 17;
+const _phones = [Size(402, 874), Size(375, 667)];
 
 Future<void> _pump(WidgetTester tester, {required Size size, Locale? locale, double textScale = 1}) async {
   debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
@@ -86,4 +92,68 @@ void main() {
     }
     debugDefaultTargetPlatformOverride = null;
   });
+
+  for (final size in _phones) {
+    final name = '${size.width.toInt()}x${size.height.toInt()}';
+
+    testWidgets('$name at the largest text size: footer under 40% of the screen, button and legal line on screen',
+        (tester) async {
+      await _pump(tester, size: size, textScale: _largestText);
+      expect(tester.takeException(), isNull);
+      final footer = tester.getRect(find.byKey(const Key('trial_paywall_footer')));
+      expect(footer.height, lessThanOrEqualTo(size.height * 0.4 + 0.5), reason: 'footer $footer');
+      for (final key in const ['trial_paywall_cta', 'trial_paywall_terms', 'trial_paywall_privacy']) {
+        final rect = tester.getRect(find.byKey(Key(key)));
+        expect(rect.top, greaterThanOrEqualTo(footer.top), reason: key);
+        expect(rect.bottom, lessThanOrEqualTo(size.height - 34), reason: key);
+      }
+      // The price line scrolls inside the footer; its last line ("year") stays next to the button.
+      final price = tester.getRect(find.byKey(const Key('trial_paywall_price_terms')));
+      expect(price.bottom, greaterThan(footer.top), reason: 'price $price');
+      await tester.drag(find.byKey(const Key('trial_paywall_footer')), const Offset(0, 600));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.byKey(const Key('trial_paywall_price_terms'))).top,
+          greaterThanOrEqualTo(footer.top - 0.5),
+          reason: 'the whole price line is reachable');
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('$name at the largest text size the brand is whole and the dates read as words', (tester) async {
+      await _pump(tester, size: size, textScale: _largestText);
+      final brand = tester.renderObject<RenderParagraph>(
+          find.descendant(of: find.byKey(const Key('trial_paywall_brand')), matching: find.byType(RichText)));
+      expect(brand.didExceedMaxLines, isFalse, reason: 'brand is not ellipsized');
+      final restore = tester.getRect(find.byKey(const Key('trial_paywall_restore')));
+      final brandRect = tester.getRect(find.byKey(const Key('trial_paywall_brand')));
+      final close = tester.getRect(find.byKey(const Key('trial_paywall_close')));
+      expect(restore.right, lessThanOrEqualTo(brandRect.left));
+      expect(brandRect.right, lessThanOrEqualTo(close.left));
+      final list = find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first;
+      for (final (title, date) in const [('Today', 'Nov 22, 2026'), ('In 7 days', 'Nov 29, 2026')]) {
+        await tester.scrollUntilVisible(find.text(date), 120, scrollable: list);
+        await tester.pumpAndSettle();
+        final dateRect = tester.getRect(find.text(date));
+        final titleRect = tester.getRect(find.text(title));
+        expect(dateRect.top, greaterThanOrEqualTo(titleRect.bottom), reason: '$date sits under $title');
+        expect(dateRect.width, greaterThan(dateRect.height), reason: '$date is not a column of letters: $dateRect');
+        expect(titleRect.width, greaterThan(titleRect.height), reason: '$title is not a column of letters: $titleRect');
+      }
+      expect(tester.takeException(), isNull);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('$name at the default text size keeps main\'s layout: date beside the title, footer not scrolling',
+        (tester) async {
+      await _pump(tester, size: size);
+      expect(tester.takeException(), isNull);
+      expect(
+          find.ancestor(of: find.byKey(const Key('trial_paywall_cta')), matching: find.byType(SingleChildScrollView)),
+          findsNothing);
+      final today = tester.getRect(find.text('Today'));
+      final date = tester.getRect(find.text('Nov 22, 2026'));
+      expect(date.left, greaterThan(today.right), reason: 'date chip beside the title');
+      expect(date.top, lessThan(today.bottom), reason: 'same line as the title');
+      debugDefaultTargetPlatformOverride = null;
+    });
+  }
 }
