@@ -32,6 +32,8 @@ from feature_flag_registry import (
 )
 
 AS_OF = re.compile(r"<!-- feature-flag-registry as-of: (\d{4}-\d{2}-\d{2}) -->")
+REGISTRY_PATH = "config/feature-flags.yaml"
+DOC_PATH = "backend/docs/feature-flag-registry.md"
 
 # Only new rollout rows are gated; existing rows still contribute to the count.
 MAX_UNRAMPED_PER_OWNER = 5
@@ -83,7 +85,7 @@ def load_base_registry(root: Path) -> dict[str, Any]:
         timeout=30,
     ).stdout.strip()
     content = subprocess.run(
-        ["git", "show", f"{base}:config/feature-flags.yaml"],
+        ["git", "show", f"{base}:{REGISTRY_PATH}"],
         cwd=root,
         env=env,
         capture_output=True,
@@ -159,9 +161,16 @@ def check_owner_backlog(
                 warnings.append(f"WARNING: owner backlog exception expires {expires}: {message} ({reason})")
 
 
-def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -> tuple[list[str], list[str]]:
+def check(
+    root: Path,
+    *,
+    check_render: bool = True,
+    as_of: date | None = None,
+    changed_files: set[str] | None = None,
+) -> tuple[list[str], list[str]]:
+    """Validate the registry. A None change set enforces every deadline."""
     current_date = as_of or datetime.now(timezone.utc).date()
-    registry_path = root / "config/feature-flags.yaml"
+    registry_path = root / REGISTRY_PATH
     registry = load_registry(registry_path)
     errors = validate_registry(registry, root=root, as_of=current_date)
     if errors:
@@ -232,7 +241,7 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
             "or declare it in the manifest gke section that validates this chart"
         )
 
-    doc = root / "backend/docs/feature-flag-registry.md"
+    doc = root / DOC_PATH
     if check_render:
         old = doc.read_text(encoding="utf-8") if doc.is_file() else ""
         match = AS_OF.search(old)
@@ -249,6 +258,15 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
                 errors.append(
                     f"{doc.relative_to(root)}: rendered doc drift; regenerate with python3 scripts/render_feature_flag_registry.py --as-of {as_of.isoformat()}"
                 )
+    # ruling: R-20261130-01
+    blocking_keys = set(flags)
+    if changed_files is not None and not changed_files.intersection({REGISTRY_PATH, DOC_PATH}):
+        blocking_keys = {
+            alias_to_key.get(location.key, location.key)
+            for location in reads + declarations
+            if location.path in changed_files
+        }
+    overdue_reports: set[str] = set()
     in_grace_rows: set[str] = set()
     beyond_grace_rows: set[str] = set()
     dark_over_14d = 0
@@ -277,15 +295,20 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
                 if entry["decision"] in {"graduate", "ship", "kill", "kill_after_readout"} and (
                     key in present or any(alias in present for alias in entry.get("aliases", []))
                 ):
-                    errors.append(
+                    message = (
                         f"{key} decided {entry['decision']} but code still reads it (due {due}): retire the code path"
                     )
                 else:
                     field = "due" if kind == "review" else "done_by"
-                    errors.append(
+                    message = (
                         f"{kind} overdue beyond the {REVIEW_GRACE_DAYS}-day grace: {key} "
                         f"({field} {due}, owner {owner}): ramp, retire, or add one extension"
                     )
+                if key in blocking_keys:
+                    errors.append(message)
+                else:
+                    overdue_reports.add(message)
+    warnings.extend(f"WARNING: {message}" for message in sorted(overdue_reports))
     print(f"FLAG_OVERDUE_COUNT n={len(in_grace_rows - beyond_grace_rows)}")
     print(f"FLAG_DARK_OVER_14D n={dark_over_14d}")
     return sorted(set(errors)), warnings
@@ -296,9 +319,28 @@ def main() -> int:
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--skip-render", action="store_true")
     parser.add_argument("--as-of", type=date.fromisoformat, help="YYYY-MM-DD; defaults to today")
+    parser.add_argument("--changed-files", type=Path, help="Newline-delimited PR or pre-push paths from run_checks.py")
+    parser.add_argument(
+        "--scope",
+        choices=("changed", "all"),
+        default="changed",
+        help="Deadline enforcement: changed (default) blocks only affected flags in PR or pre-push diffs. "
+        "With no diff, report deadlines; the Feature Flag Deadlines workflow keeps the full scan status. "
+        "Use all to restore repository-wide blocking. Structural checks always block.",
+    )
     args = parser.parse_args()
     try:
-        errors, warnings = check(args.root.resolve(), check_render=not args.skip_render, as_of=args.as_of)
+        event = os.getenv("GITHUB_EVENT_NAME", "")
+        # The scheduled tracker consumes stdout and forwards the original scan status.
+        daily_report = event == "schedule" and os.getenv("GITHUB_WORKFLOW") == "Feature Flag Deadlines"
+        changed_files = None
+        if args.scope == "changed" and not daily_report:
+            changed_files = set()
+            if args.changed_files is not None and event in {"", "pull_request"}:
+                changed_files = set(args.changed_files.read_text(encoding="utf-8").splitlines())
+        errors, warnings = check(
+            args.root.resolve(), check_render=not args.skip_render, as_of=args.as_of, changed_files=changed_files
+        )
         sys.stdout.flush()
     except (OSError, ValueError, SyntaxError) as error:
         print(f"feature-flag registry: {error}", file=sys.stderr)
