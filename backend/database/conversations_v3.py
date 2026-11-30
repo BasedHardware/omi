@@ -242,6 +242,7 @@ def recording_input(uid, snapshot, *, skip_terminal=False):
         return None
     raw = snapshot.to_dict() or {}
     retryable_unreadable = False
+    transient_fetch = False
     if (
         not (skip_terminal and terminal_recording(raw))
         and raw.get('data_protection_level') != 'private'
@@ -251,7 +252,11 @@ def recording_input(uid, snapshot, *, skip_terminal=False):
             row = decode_row(uid, snapshot)
         except (FileNotFoundError, TranscriptBlobAbsent, TranscriptShredded, TranscriptSegmentsDecodeError):
             row = None
-        except (TranscriptPointerFetchError, ValueError, TypeError, Conflict):
+        except TranscriptPointerFetchError:
+            row = None
+            retryable_unreadable = True
+            transient_fetch = True
+        except (ValueError, TypeError, Conflict):
             row = None
             retryable_unreadable = True
         if row is not None:
@@ -263,6 +268,7 @@ def recording_input(uid, snapshot, *, skip_terminal=False):
         '_v3_revision': snapshot.update_time,
         '_v3_unreadable': True,
         **({'_v3_unreadable_retryable': True} if retryable_unreadable else {}),
+        **({'_v3_unreadable_fetch': True} if transient_fetch else {}),
         '_v3_fence': source_fence(raw),
         collisions.FIELDS_KEY: collisions.fingerprint(raw),
     }
@@ -1067,6 +1073,8 @@ def load(
                 except (TranscriptBlobAbsent, TranscriptShredded) as error:
                     # Keep the published owner in place when its transcript is unavailable.
                     raise Conflict('recording_decode_unavailable') from error
+                except TranscriptPointerFetchError as error:
+                    raise Conflict('recording_decode_retryable') from error
                 if row:
                     add(row)
                     if unlocked_page is not None:
@@ -1170,13 +1178,19 @@ def load(
         if row.get('v3_unlocked') and not row.get('deleted')
         for rid in row.get('v3_recording_ids') or ()
     }
-    for rid in preview_sources & unreadable.keys():
+    blocked_preview_sources = [
+        unreadable[rid]
+        for rid in preview_sources & unreadable.keys()
+        if not (skip_terminal and terminal_recording(unreadable[rid]))
+        and policy.builder_eligible({**unreadable[rid], '_v3_unreadable': False})
+    ]
+    if blocked_preview_sources:
         # Fail closed when an otherwise eligible source temporarily cannot be
         # decoded. Replanning without it could clear the preview's index and wake.
-        if skip_terminal and terminal_recording(unreadable[rid]):
-            continue
-        if policy.builder_eligible({**unreadable[rid], '_v3_unreadable': False}):
+        # Keep transient lake fetch failures out of deterministic owner backoff.
+        if any(not row.get('_v3_unreadable_fetch') for row in blocked_preview_sources):
             raise Conflict('recording_decode_unavailable')
+        raise Conflict('recording_decode_retryable')
     _mark_successor_pending(coll, recordings, uid=uid, firestore_client=client)
     attach_finish_predecessors(coll, recordings, existing)
     attach_home_owners(client, coll, existing)

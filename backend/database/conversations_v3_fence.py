@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from utils.conversations.v3 import policy
+from utils.conversations.v3.live import due_pending_since
 
 _UNSPECIFIED = object()
 _NATIVE_REARMED = 'v3_native_manual_rearmed_revision'
@@ -149,7 +150,7 @@ def permits_native_source(transaction, client, uid, derived, *, repairs=None):
             {
                 _NATIVE_REARMED: revision,
                 'v3_pending': True,
-                'v3_pending_since': row.get('v3_pending_since') or datetime.now(timezone.utc),
+                'v3_pending_since': due_pending_since(row.get('v3_pending_since'), datetime.now(timezone.utc)),
             },
         )
         wake = (cid, revision)

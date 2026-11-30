@@ -65,6 +65,12 @@ def _aware(value: Any) -> Optional[datetime]:
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
+def due_pending_since(existing: Any, now: datetime) -> datetime:
+    """Keep an earlier pending timestamp while clamping future retries back to ``now``."""
+    existing_utc, now_utc = _aware(existing), _aware(now)
+    return existing if existing_utc is not None and now_utc is not None and existing_utc <= now_utc else now
+
+
 def finish_stamp(at: datetime, path: str) -> dict:
     return {'at': at, 'path': path}
 

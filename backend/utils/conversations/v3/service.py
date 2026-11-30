@@ -87,7 +87,7 @@ OUTLINE_MIN_FLEX_BUDGET_SECONDS = 60
 OUTLINE_PUBLICATION_RESERVE_SECONDS = 15
 OUTLINE_PUBLICATION_DEADLINE = timedelta(hours=2)
 
-RACES = frozenset({'source_changed', 'lease_lost'})
+RACES = frozenset({'source_changed', 'lease_lost', 'recording_decode_retryable'})
 RACE_RETRY = timedelta(minutes=1)
 
 # Conflicts that fail identically until the data or code changes. Other races (summary/processing
@@ -1239,7 +1239,7 @@ async def reconcile(
     report=None,
     _pass=0,
     _seed_ceiling=None,
-    _seen_unreadable: frozenset[str] = frozenset(),
+    _seen_unreadable: bool = False,
 ):
     """One builder pass. ``derive`` is one planned backfill partition ([since, until), one owner).
 
@@ -1685,8 +1685,11 @@ async def reconcile(
         return 'committed'
     # Size-quarantined and retryable unreadable recordings stay pending for repair/retry;
     # they must not keep the owner's pass chain hot when no other due work is waiting.
-    seen_unreadable = _seen_unreadable | retryable_unreadable
-    skip = {*deferred, *seen_unreadable, *(unlocked_page.quarantined if unlocked_page is not None else ())}
+    # Use the durable v3_pending_since timestamp (due_at) rather than excluding unreadable
+    # ids: if one is repaired before this check, its clamped due timestamp still schedules
+    # the follow-up even when a same-minute wake was deduplicated.
+    seen_unreadable = _seen_unreadable or bool(retryable_unreadable)
+    skip = {*deferred, *(unlocked_page.quarantined if unlocked_page is not None else ())}
     due_at = datetime.now(timezone.utc) if seen_unreadable else None
     pending = (
         await run_blocking(db_executor, has_pending, uid, skip, due_at)

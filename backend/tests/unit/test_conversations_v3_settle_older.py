@@ -1251,3 +1251,269 @@ async def test_repaired_speech_after_all_future_failure_page_clamps_queue_and_pu
         ctx.setattr(store, 'datetime', _FrozenDateTime)
         assert store.mark_pending(UID, 'bad-000', firestore_client=strict) is True
     assert strict.rows[path('bad-000')]['v3_pending_since'] == at(9362)
+
+
+@pytest.mark.asyncio
+async def test_repair_during_reconcile_of_rotated_unreadable_source_still_schedules_followup(strict, monkeypatch):
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    def at(seconds):
+        return T0 + timedelta(seconds=seconds)
+
+    for index in range(33):
+        rid = f'bad-{index:03d}'
+        put(strict, talk(rid, at(index * 600), 60, at(5270), v3_pending_since=at(5270 + index)))
+
+    def memory_view():
+        return MemoryQuery({'/' + '/'.join(k): v for k, v in strict.rows.items()})
+
+    def real_loader(uid, **kw):
+        kw['pending_limit'] = 32
+        kw['firestore_client'] = memory_view()
+        recordings, existing, cache = store.load(uid, **kw)
+        for row in recordings.values():
+            row['_v3_revision'] = 1
+        for row in existing.values():
+            row['_v3_revision'] = 1
+        return recordings, existing, cache
+
+    broken = {f'bad-{i:03d}' for i in range(33)}
+    decode = store.conversations.decode_transcript_segments_verified
+
+    def fail_broken(uid, segments, compressed):
+        if segments and segments[0].get('id', '').rsplit('-', 1)[0] in broken:
+            raise ValueError('synthetic transient decode failure')
+        return decode(uid, segments, compressed)
+
+    monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *a: False)
+    monkeypatch.setattr(store.conversations, 'decode_transcript_segments_verified', fail_broken)
+
+    orig_has_pending = service.has_pending
+    pending_checks = 0
+
+    def repair_before_second_check(uid, deferred=(), due_at=None):
+        nonlocal pending_checks
+        pending_checks += 1
+        if pending_checks == 2:
+            # Repair bad-000 after Pass 0 rotated it and right before Pass 1's pending check
+            # (simulating an in-minute append whose Cloud Tasks wake was deduplicated).
+            broken.remove('bad-000')
+            strict.rows[path('bad-000')]['v3_pending_since'] = at(9361)
+        with monkeypatch.context() as ctx:
+            ctx.setattr(store, 'get_firestore_client', memory_view)
+            return orig_has_pending(uid, deferred, due_at)
+
+    enqueued = []
+    with monkeypatch.context() as ctx:
+        real_reconcile = service.reconcile
+
+        async def wrapped_reconcile(*args, **kwargs):
+            ctx.setattr(service, 'has_pending', repair_before_second_check)
+            ctx.setattr(service, 'enqueue', lambda uid, **kw: enqueued.append(kw))
+            return await real_reconcile(*args, **kwargs)
+
+        ctx.setattr(service, 'reconcile', wrapped_reconcile)
+        outcome = await reconcile_at(strict, ctx, at(9361), loader=real_loader)
+
+    assert outcome == 'committed'
+    assert pending_checks == 3
+    assert len(cards(strict, 'bad-000')) == 1
+    assert strict.rows[path('bad-000')]['v3_pending'] is False
+    # All un-repaired failures remain rotated into the future with no 1-minute failure-loop wake.
+    assert all(item['at'] > at(9361) + timedelta(minutes=1) for item in enqueued)
+
+
+@pytest.mark.asyncio
+async def test_named_finish_clamps_future_pending_since_ahead_of_failure_page(strict, monkeypatch):
+    from database import conversations_v3_live as live_store
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+    from utils.conversations.v3.live import due_pending_since
+
+    def at(seconds):
+        return T0 + timedelta(seconds=seconds)
+
+    # Verify due_pending_since preserves earlier pending times and clamps future retries to now.
+    assert due_pending_since(at(5000), at(9362)) == at(5000)
+    assert due_pending_since(at(10261), at(9362)) == at(9362)
+    assert due_pending_since(None, at(9362)) == at(9362)
+
+    for index in range(33):
+        rid = f'bad-{index:03d}'
+        put(
+            strict,
+            talk(
+                rid,
+                at(index * 60),
+                60,
+                at(5270),
+                created_at=at(index * 60),
+                has_content=True,
+                v3_pending_since=at(9361) + policy.TRANSCRIPT_WAIT + timedelta(seconds=index),
+            ),
+        )
+
+    # Window-tail Finish cut writer must also clamp future v3_pending_since.
+    window = {'id': 'win-0', 'finished_at': at(60)}
+    outcome, cut_rid, patch = live_store._window_tail_plan(
+        strict, None, UID, window, 'win-0', 'bad-000', strict.rows[path('bad-000')], at(9362)
+    )
+    assert outcome == 'cut' and cut_rid == 'bad-000'
+    assert patch is not None and patch['v3_pending_since'] == at(9362)
+
+    # Make the 33rd rotated recording readable and run named Finish on it.
+    broken = {f'bad-{i:03d}' for i in range(32)}
+    decode = store.conversations.decode_transcript_segments_verified
+
+    def fail_broken(uid, segments, compressed):
+        if segments and segments[0].get('id', '').rsplit('-', 1)[0] in broken:
+            raise ValueError('synthetic transient decode failure')
+        return decode(uid, segments, compressed)
+
+    monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *a: False)
+    monkeypatch.setattr(store.conversations, 'decode_transcript_segments_verified', fail_broken)
+
+    tx = strict.transaction()
+    coll = strict.collection('users').document(UID).collection('conversations')
+    finish_outcome, _ = live_store._finish_capture(
+        strict, tx, coll, UID, 'bad-032', strict.rows[path('bad-032')], at(9362)
+    )
+    assert finish_outcome == 'recording_cut'
+    assert strict.rows[path('bad-032')]['v3_manual_end'] is True
+    assert strict.rows[path('bad-032')]['v3_pending_since'] == at(9362)
+
+    def memory_view():
+        return MemoryQuery({'/' + '/'.join(k): v for k, v in strict.rows.items()})
+
+    def real_loader(uid, **kw):
+        kw['pending_limit'] = 32
+        kw['firestore_client'] = memory_view()
+        recordings, existing, cache = store.load(uid, **kw)
+        for row in recordings.values():
+            row['_v3_revision'] = 1
+        for row in existing.values():
+            row['_v3_revision'] = 1
+        return recordings, existing, cache
+
+    orig_has_pending = service.has_pending
+
+    def real_has_pending(uid, deferred=(), due_at=None):
+        with monkeypatch.context() as ctx:
+            ctx.setattr(store, 'get_firestore_client', memory_view)
+            return orig_has_pending(uid, deferred, due_at)
+
+    enqueued = []
+    with monkeypatch.context() as ctx:
+        real_reconcile = service.reconcile
+
+        async def wrapped_reconcile(*args, **kwargs):
+            ctx.setattr(service, 'has_pending', real_has_pending)
+            ctx.setattr(service, 'enqueue', lambda uid, **kw: enqueued.append(kw))
+            return await real_reconcile(*args, **kwargs)
+
+        ctx.setattr(service, 'reconcile', wrapped_reconcile)
+        reconcile_outcome = await reconcile_at(strict, ctx, at(9362), loader=real_loader)
+
+    assert reconcile_outcome == 'committed'
+    published = cards(strict, 'bad-032')
+    assert len(published) == 1
+    assert published[0]['status'] == 'processing'
+    assert not published[0].get('v3_unlocked')
+    assert strict.rows[path('bad-032')]['v3_pending'] is False
+    assert enqueued == []
+
+
+@pytest.mark.asyncio
+async def test_transient_lake_fault_on_unlocked_preview_skips_owner_backoff_and_recovers_at_60s(strict, monkeypatch):
+    from database.transcript_pointer import TranscriptBlobAbsent, TranscriptPointerFetchError
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    def at(seconds):
+        return T0 + timedelta(seconds=seconds)
+
+    # Seed an unlocked preview under custom timing and an unrelated healthy pending recording.
+    put(strict, talk('preview-src', at(0), 60, at(60), v3_pending=False, v3_pending_since=None))
+    put(strict, talk('healthy-src', at(1800), 60, at(1860), v3_pending=True, v3_pending_since=at(1860)))
+    preview_id = 'preview-win'
+    strict.rows[path(preview_id)] = {
+        'id': preview_id,
+        'v3_derived': True,
+        'v3_unlocked': True,
+        'status': 'in_progress',
+        'tile_state': 'live',
+        'started_at': at(0),
+        'finished_at': at(60),
+        'v3_recording_ids': ['preview-src'],
+        'transcript_segments': list(strict.rows[path('preview-src')]['transcript_segments']),
+    }
+    strict.rows[path('preview-src')]['claims'] = [{'conversation_id': preview_id, 'start': at(0), 'end': at(60)}]
+    strict.rows[('users', UID, 'conversation_v3_leases', 'builder')] = {'unlocked_ids': [preview_id]}
+
+    def memory_view():
+        return MemoryQuery({'/' + '/'.join(k): v for k, v in strict.rows.items()})
+
+    def real_loader(uid, **kw):
+        kw['pending_limit'] = 32
+        kw['firestore_client'] = memory_view()
+        recordings, existing, cache = store.load(uid, **kw)
+        for row in recordings.values():
+            row['_v3_revision'] = 1
+        for row in existing.values():
+            row['_v3_revision'] = 1
+        return recordings, existing, cache
+
+    lake_down = True
+    decode = store.conversations.decode_transcript_segments_verified
+
+    def flaky_lake(uid, segments, compressed):
+        if lake_down and segments and segments[0].get('id', '').startswith('preview-src-'):
+            raise TranscriptPointerFetchError('synthetic transient object-lake outage')
+        return decode(uid, segments, compressed)
+
+    monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *a: False)
+    monkeypatch.setattr(store.conversations, 'decode_transcript_segments_verified', flaky_lake)
+
+    # First pass during the transient lake outage: preview survives, no 5m owner backoff, +60s retry scheduled.
+    enqueued = []
+    with monkeypatch.context() as ctx:
+        real_reconcile = service.reconcile
+
+        async def wrapped_reconcile(*args, **kwargs):
+            ctx.setattr(service, 'enqueue', lambda uid, **kw: enqueued.append(kw))
+            return await real_reconcile(*args, **kwargs)
+
+        ctx.setattr(service, 'reconcile', wrapped_reconcile)
+        ctx.setattr(
+            store,
+            'record_blocked',
+            lambda *a, **kw: pytest.fail('transient lake fetch must not enter deterministic owner backoff'),
+        )
+        outcome = await reconcile_at(strict, ctx, at(1865), loader=real_loader)
+
+    assert outcome == 'raced'
+    assert strict.rows[path(preview_id)]['v3_unlocked'] is True
+    assert not strict.rows[path(preview_id)].get('deleted')
+    assert strict.rows[('users', UID, 'conversation_v3_leases', 'builder')].get('v3_backoff_until') is None
+    assert len(enqueued) == 1 and enqueued[0]['at'] == at(1865) + service.RACE_RETRY
+
+    # Restore the lake and retry at +60s: must commit immediately (not backoff) and publish healthy speech.
+    lake_down = False
+    with monkeypatch.context() as ctx:
+        ctx.setattr(service, 'enqueue', lambda uid, **kw: None)
+        outcome = await reconcile_at(strict, ctx, at(1925), loader=real_loader)
+
+    assert outcome == 'committed'
+    assert len(cards(strict, 'healthy-src')) == 1
+    assert strict.rows[path('healthy-src')]['v3_pending'] is False
+
+    # A permanent decode error (TranscriptBlobAbsent) on a preview source still raises recording_decode_unavailable.
+    strict.rows[path(preview_id)]['v3_unlocked'] = True
+    strict.rows[('users', UID, 'conversation_v3_leases', 'builder')]['unlocked_ids'] = [preview_id]
+
+    def permanent_absent(uid, segments, compressed):
+        if segments and segments[0].get('id', '').startswith('preview-src-'):
+            raise TranscriptBlobAbsent('synthetic absent blob')
+        return decode(uid, segments, compressed)
+
+    monkeypatch.setattr(store.conversations, 'decode_transcript_segments_verified', permanent_absent)
+    with pytest.raises(store.Conflict, match='recording_decode_unavailable'):
+        store.load(UID, pending_limit=32, firestore_client=memory_view())
