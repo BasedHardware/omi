@@ -1226,7 +1226,6 @@ def test_held_expiry_tick_failure_does_not_abort_maintenance(monkeypatch):
     service.ready_discovery.page = Mock(return_value=None)
     service._drain_ready_page = Mock()
     service.merge.reoffer_marked = Mock()
-    service.allowance_hold_due = time.monotonic() + 60
     monkeypatch.setattr(serving, 'batch_held_dead_letter_enabled', lambda: True)
 
     assert service.reconcile() == []
@@ -1235,6 +1234,40 @@ def test_held_expiry_tick_failure_does_not_abort_maintenance(monkeypatch):
     service.projection_held_dead_letter.tick.assert_called_once()
     recover.assert_called_once()
     service.merge.reoffer_marked.assert_called_once()
+
+
+def test_allowance_hold_tick_uses_maintenance_lease_and_full_batch(monkeypatch):
+    from utils.batch_pipeline import serving
+
+    service = Serving(MemoryStore())
+    controller = SimpleNamespace(tick=Mock())
+    factory = Mock(return_value=controller)
+    service._maintenance_leader = Mock(return_value='maintenance')
+    service._leads = Mock(return_value=True)
+    monkeypatch.setattr(serving, 'AllowanceHolds', factory)
+
+    assert service.tick_allowance_holds() == controller.tick.return_value
+    assert service.tick_allowance_holds() == 0
+
+    factory.assert_called_once_with(service.store, serving.entitlement)
+    assert service._maintenance_leader.call_count == 2
+    assert service._leads.call_count == 2
+    controller.tick.assert_called_once()
+    assert controller.tick.call_args.kwargs['owners'] == serving.OWNER_BATCH_SIZE
+
+
+def test_skipped_expiry_maintenance_runs_allowance_hold_tick():
+    service = Serving(MemoryStore())
+    service.tick_allowance_holds = Mock()
+    service.projection_held_dead_letter.tick = Mock()
+    service.queue = Mock(return_value=SimpleNamespace(recover=Mock()))
+    service.ready_discovery.page = Mock(return_value=None)
+    service._drain_ready_page = Mock()
+    service.merge.reoffer_marked = Mock()
+
+    service._maintain(recover_quarantine=False, run_held_expiry=False)
+
+    service.tick_allowance_holds.assert_called_once_with()
 
 
 def test_serving_maintenance_fails_open_when_lease_store_errors():

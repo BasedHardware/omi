@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import os
 import sys
+from functools import partial
 
 THREADS_ENV = "OMI_HARNESS_BATCH_WORKER_THREADS"
 WORKERS_ENV = "OMI_HARNESS_BATCH_WORKERS"
@@ -79,16 +80,12 @@ def main() -> int:
     def load_worker(artifacts):
         return startup.load_local_worker(artifacts, device="cpu", dtype="float32", model_batch_size=batch_size)
 
-    class CpuSynchronizedWorker(runtime.SynchronizedWorker):
-        def __init__(self, worker, synchronize=None, on_fatal=None, memory_probe=None, timings=None):
-            super().__init__(worker, synchronize=lambda: None, on_fatal=on_fatal, memory_probe=None, timings=timings)
-
     def local_identity_token(_request, audience):
         identity = os.environ["BATCH_PIPELINE_WORKER_SERVICE_ACCOUNT"]
         return f"{local_task_queue.TOKEN_PREFIX}:{secret}:{audience}:{identity}"
 
     runtime.load_worker = load_worker
-    runtime.SynchronizedWorker = CpuSynchronizedWorker
+    runtime.SynchronizedWorker = partial(runtime.SynchronizedWorker, synchronize=lambda: None)
     runtime.ChainMemoryProbe = lambda: None
     compute_client.fetch_id_token = local_identity_token
     print("harness_batch_worker event=starting device=cpu dtype=float32", flush=True)

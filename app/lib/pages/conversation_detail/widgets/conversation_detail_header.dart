@@ -38,7 +38,11 @@ import 'package:omi/utils/platform/platform_manager.dart';
 /// long it ran, and — when they apply — its folder, who spoke and the event's recordings. Visibility
 /// lives in the ⋯ menu ([ConversationVisibilitySheet]).
 class ConversationDetailHeader extends StatelessWidget {
-  const ConversationDetailHeader({super.key, required this.onOpenRecordings});
+  const ConversationDetailHeader({super.key, required this.onOpenRecordings, this.ended = false});
+
+  /// Reliability experiment fast_end_feedback: End was pressed on this page, which stays. The header
+  /// stops saying Live from that tap, before the server reports the conversation ended.
+  final bool ended;
 
   /// Opens the recordings sheet for an event several devices recorded.
   final void Function(List<CaptureRecording> recordings) onOpenRecordings;
@@ -130,7 +134,7 @@ class ConversationDetailHeader extends StatelessWidget {
               : presentableConversationTitle(conversation, title: stored),
           // A hint shows only while the field is empty, so a live conversation's empty field reads
           // Listening even if the server named it during an edit that skipped the server title.
-          hintText: conversation.v3?.tileState == ConversationTileState.live
+          hintText: conversation.v3?.tileState == ConversationTileState.live && !ended
               ? context.l10n.listening
               : transcriptFallbackTitle(conversation) ??
                   recordingFallbackTitle(conversation, context.l10n, dates: OmiDateFormat.of(context)),
@@ -143,7 +147,8 @@ class ConversationDetailHeader extends StatelessWidget {
   /// linked calendar event shows its logo and opens the event. A v3 conversation still in progress
   /// shows "● Live · 11m" instead: the speech so far, the same length its Home row shows.
   Widget _whenChip(BuildContext context, ServerConversation conversation) {
-    final live = context.select<ConversationsV3Provider?, bool>((p) => p?.v3 ?? false) &&
+    final live = !ended &&
+        context.select<ConversationsV3Provider?, bool>((p) => p?.v3 ?? false) &&
         conversation.v3?.tileState == ConversationTileState.live;
     if (live) {
       Widget tag(BuildContext context, String duration) {

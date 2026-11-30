@@ -27,6 +27,7 @@ import time
 from urllib.parse import urljoin
 
 from database import (
+    apps as apps_db,
     users as users_db,
     conversations as conversations_db,
     memories as memories_db,
@@ -142,13 +143,13 @@ PREPAID_PLAN_DETAIL = (
 def _stripe_client_error_detail(e: stripe.error.StripeError, fallback: str) -> str:
     """User-safe detail for a Stripe error HTTP response.
 
-    Stripe's `user_message` is written to be shown to end users; anything else on
-    the exception (internal error text, account/customer/subscription IDs) is
-    diagnostic detail that belongs in server logs (via `sanitize()`), not the
-    response body.
+    Only a card error's message is written for end users. stripe-python's `user_message`
+    is the raw message for every error type, so for any other error it can carry
+    account/customer/subscription IDs; that detail belongs in server logs (via
+    `sanitize()`), not the response body.
     """
     user_message = getattr(e, 'user_message', None)
-    return user_message if user_message else fallback
+    return user_message if isinstance(e, stripe.error.CardError) and user_message else fallback
 
 
 class CreateCheckoutRequest(BaseModel):
@@ -1625,12 +1626,23 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
             current_period_end = None
             if session.get("subscription"):
                 subscription_id = session["subscription"]
-                subscription = await run_blocking(
-                    stripe_executor,
-                    stripe_utils.modify_subscription,
-                    subscription_id,
-                    metadata={"uid": uid, "app_id": app_id},
-                )
+                try:
+                    await run_blocking(
+                        db_executor, apps_db.record_paid_app_subscription_id, uid, app_id, subscription_id
+                    )
+                except Exception as error:
+                    # Acknowledge only when a later cancel can find this purchase without Stripe Search.
+                    logger.warning('App subscription checkout receipt failed: %s', type(error).__name__)
+                    raise HTTPException(503, 'App subscription receipt unavailable') from error
+                try:
+                    subscription = await run_blocking(
+                        stripe_executor,
+                        stripe_utils.modify_subscription,
+                        subscription_id,
+                        metadata={"uid": uid, "app_id": app_id},
+                    )
+                except Exception:  # modify_subscription logs; keep granting the app as before
+                    subscription = None
                 current_period_end = subscription.get('current_period_end') if subscription else None
                 # Store the customer ID for app subscription so that it is easy to cancel the subscription
                 customer_id = session.get("customer")
@@ -2469,20 +2481,49 @@ def cancel_app_subscription(app_id: str, uid: str = Depends(auth.get_current_use
     """Cancel user's subscription for a specific app"""
     try:
 
+        # A payment link makes a new customer + subscription per purchase, so cancel every live one.
         target_subscription = find_app_subscription(app_id, uid, status_filter='active')
+        subscription_ids = []
+        if target_subscription:
+            if not target_subscription.get('id'):
+                raise HTTPException(status_code=404, detail="Invalid subscription data")
+            subscription_ids.append(target_subscription['id'])
+        discovery_incomplete = False
+        try:
+            recorded_ids = apps_db.get_paid_app_subscription_ids(uid, app_id)
+        except Exception as error:
+            recorded_ids = []
+            discovery_incomplete = True
+            logger.warning('App subscription receipts unavailable: %s', type(error).__name__)
+        subscription_ids = list(dict.fromkeys(subscription_ids + recorded_ids))
+        try:
+            # Legacy purchases predate the checkout receipt. Search can be stale or unavailable.
+            legacy_ids = stripe_utils.find_app_subscription_ids(app_id, uid)
+            subscription_ids = list(dict.fromkeys(subscription_ids + legacy_ids))
+        except stripe.error.StripeError as error:
+            discovery_incomplete = True
+            logger.warning('Legacy app subscription search unavailable: %s', type(error).__name__)
 
-        if not target_subscription:
+        # Cancel at period end; attempt all before surfacing the first failure.
+        # The response describes the first one cancelled (the primary lookup's when it found one).
+        updated_sub = None
+        failure_detail = None
+        for sub_id in subscription_ids:
+            try:
+                if sub_id in recorded_ids and not stripe_utils.app_subscription_is_cancelable(sub_id):
+                    continue
+                updated = stripe_utils.modify_subscription(sub_id, cancel_at_period_end=True)
+                updated_sub = updated_sub or updated
+            except stripe.error.StripeError as e:
+                logger.error(f"Stripe error canceling app subscription: {sanitize(str(e))}")
+                if failure_detail is None:
+                    failure_detail = _stripe_client_error_detail(e, "Could not cancel subscription. Please try again.")
+        if failure_detail:
+            raise HTTPException(status_code=400, detail=failure_detail)
+        if discovery_incomplete:
+            raise HTTPException(status_code=503, detail="Could not verify all app subscriptions. Please try again.")
+        if updated_sub is None:
             raise HTTPException(status_code=404, detail="Active subscription not found for this app")
-
-        target_subscription_id = target_subscription.get('id')
-        if not target_subscription_id:
-            raise HTTPException(status_code=404, detail="Invalid subscription data")
-
-        # Cancel the subscription at period end
-        updated_sub = stripe_utils.modify_subscription(
-            target_subscription_id,
-            cancel_at_period_end=True,
-        )
 
         updated_sub_dict = updated_sub.to_dict()
 

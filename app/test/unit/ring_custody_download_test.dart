@@ -19,6 +19,7 @@ import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 import 'package:omi/services/wals/ring_storage_sync.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/sync_upload_batch.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/services/wals/device_capture_clock.dart';
@@ -690,6 +691,31 @@ void main() {
     await sync.stop();
   }, skip: !ringDrainRecoveryEnabled);
 
+  test('mixed empty and audio records preserve their source indices through disk and upload', () async {
+    final card = _FakeRingDevice(
+        ringInfo: _info(writeSeq: 8, caps: RingProtocol.capMaskV1, ringId: 42), caps: RingProtocol.capMaskV1);
+    final local = _FakeLocalSync();
+    final wal = ringWal(records: 3);
+    final sync = syncWith(local, card, wal);
+    final pending = sync.syncWal(wal: wal);
+    await card.readReady;
+    card.emit(_readBegin(5, 3));
+    card.emit(_record(frameSizes: [8, 4]));
+    card.emit(_record(frameSizes: []));
+    card.emit(_record(frameSizes: [12]));
+    card.emit(_done(0, 8));
+    await pending;
+    final saved = Wal.fromJson(local.added.single.toJson());
+    final file = File((await Wal.getFilePath(saved.filePath))!);
+    final claim = jsonDecode(captureEvidenceUploadHeader([saved], [file])!)['files'].single;
+    expect(claim['position']['counts'], [2, 0, 1]);
+    expect(claim['position']['seq'], 5);
+    expect(claim['position']['sha256'], sha256.convert(await file.readAsBytes()).toString());
+    expect(saved.recordingSessionId, isNull);
+    await card.controller.close();
+    await sync.stop();
+  }, skip: !ringDrainRecoveryEnabled);
+
   test('R16 empty records wait for a durable indexed marker before ADVANCE', () async {
     final card =
         _FakeRingDevice(ringInfo: _info(caps: RingProtocol.capMaskV1, ringId: 42), caps: RingProtocol.capMaskV1);
@@ -708,6 +734,7 @@ void main() {
     local.indexGate!.complete();
     await pending;
     expect(local.added.single.totalFrames, 0);
+    expect(Wal.fromJson(local.added.single.toJson()).ringPosition!.counts, [0]);
     expect(local.added.single.status, WalStatus.synced);
     expect(local.added.single.fileSha256, hasLength(64));
     expect(card.advances.single.seq, 6);
@@ -738,6 +765,7 @@ void main() {
     await checked;
     expect(card.advances.map((a) => a.seq), [65]);
     expect(local.added.single.totalFrames, 6000);
+    expect(Wal.fromJson(local.added.single.toJson()).ringPosition!.counts, List.filled(60, 100));
     expect(sync.isSyncing, isFalse);
     await card.controller.close();
     await sync.stop();

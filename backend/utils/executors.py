@@ -503,18 +503,18 @@ _fast_finish_chunk_executor_lock = threading.Lock()
 
 
 def get_fast_finish_chunk_executor() -> MonitoredThreadPoolExecutor:
-    """Leaf provider requests for v3 fast-finish chunks: six at once per process.
+    """Leaf provider requests for v3 fast-finish chunks: sixteen at once per process.
 
     The pass that submits them coordinates from ``storage_executor``, never from this pool. The queue
     is bounded by its callers, not here: two short-pass slots of four chunks plus one long-pass slot
-    of three is eleven submissions at most, and a submission-slot bound would race the done callback
-    that frees it. A long pass's three leave three workers for short Finishes.
+    of twelve is twenty submissions at most, and a submission-slot bound would race the done callback
+    that frees it. A long pass's twelve leave four workers for short Finishes.
     """
     global _fast_finish_chunk_executor
     with _fast_finish_chunk_executor_lock:
         if _fast_finish_chunk_executor is None:
             _fast_finish_chunk_executor = MonitoredThreadPoolExecutor(
-                name='fast_finish_chunk', max_workers=6, thread_name_prefix='ff-chunk'
+                name='fast_finish_chunk', max_workers=16, thread_name_prefix='ff-chunk'
             )
             _ALL_EXECUTORS.append(_fast_finish_chunk_executor)
         return _fast_finish_chunk_executor

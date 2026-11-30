@@ -21,17 +21,21 @@ from google.api_core.exceptions import Aborted
 
 from database import _client as firestore_client
 from database import firestore_transaction_retry
+from database.legal_holds import DestructiveOperationInProgress, LegalHoldActive, LegalHoldAuthorityUnavailable
 from database.outbox_firestore import ENRICHMENT_OUTBOX
 from database.summary_processing import EmptyFailureOutcome
 import database.summary_processing as summary_processing
-from routers import enrichment as route
+from routers import conversation_finalization, enrichment as route
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from tests.unit.test_conversation_smart_merge import UID as MERGE_UID, world  # noqa: F401
 from tests.unit.test_sync_reprocess_coalesce import state, sweep_query  # noqa: F401
+from utils.batch_pipeline import enrichment as batch_enrichment
 from utils.enrichment import callback  # noqa: F401 (heavy import at collection time, not in a test call)
 from utils.enrichment.admission import TRANSCRIPT_DECODE_FAILURES
 from utils.enrichment import consumer as consumer_module
 from utils.enrichment import custody
 from utils.enrichment import outbox as reprocess
+from utils.metrics_smart_merge import CONVERSATION_SMART_MERGE_REFRESH_TOTAL
 from utils.sync.assignment_errors import SyncAssignmentConflict, SyncAssignmentConflictReason
 from utils.workers.consumer import run_push
 
@@ -63,6 +67,8 @@ def client(rows, monkeypatch):
     app = FastAPI()
     app.include_router(route.router)
     app.dependency_overrides[route.verify_enrichment_task] = lambda: 0
+    app.include_router(conversation_finalization.router)
+    app.dependency_overrides[conversation_finalization.verify_listen_finalization_cloud_tasks_oidc] = lambda: 0
     return TestClient(app)
 
 
@@ -86,6 +92,78 @@ def test_callback_pending_is_a_409_retry_that_keeps_the_wake(rows, client, monke
     assert response.status_code == 409
     assert response.json() == {'status': 'retry', 'reason': 'callback_pending'}
     assert rows[0][KEY]['lease_until'] == 0 and rows[0][KEY]['task_token'] == token  # the queue retry reclaims
+
+
+@pytest.mark.parametrize(
+    'endpoint, kind, deferred_body, processed_body',
+    [
+        (
+            '/v2/enrichment/run',
+            'enrichment',
+            {'status': 'deferred', 'reason': 'not_due'},
+            {'status': 'done', 'reason': 'processed'},
+        ),
+        (
+            '/v1/conversation-finalization-jobs/run',
+            'sync_reprocess',
+            {'status': 'deferred'},
+            {'status': 'processed'},
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    'fence_error', [DestructiveOperationInProgress, LegalHoldActive, LegalHoldAuthorityUnavailable]
+)
+def test_survivor_vector_replays_after_the_write_fence_clears(
+    rows, client, world, monkeypatch, endpoint, kind, deferred_body, processed_body, fence_error  # noqa: F811
+):
+    survivor = world.add(
+        'survivor',
+        0,
+        10,
+        smart_merge={'role': 'survivor', 'revision': 1, 'refreshed_revision': 0},
+        sync_content_revision=1,
+    )
+    monkeypatch.setattr(callback, 'get_firestore_client', lambda: world.store)
+    monkeypatch.setattr(callback, 'claim_from_snapshot', lambda *_args: True)
+    monkeypatch.setattr(batch_enrichment, 'discard_blocked', lambda _row_id: False)
+    monkeypatch.setenv('SYNC_PROCESSING_HOLD_ENABLED', 'true')
+    now = 7200.0
+    monkeypatch.setattr(time, 'time', lambda: now)
+    reprocess.mark(MERGE_UID, survivor['id'], 'en', now=0, sync_hold=True)
+    key = reprocess.key(MERGE_UID, survivor['id'])
+    token = rows[0][key]['task_token']
+    payload = {'kind': kind, 'key': key, 'task_token': token}
+    world.vector_error = fence_error('synthetic write fence')
+    deferred = CONVERSATION_SMART_MERGE_REFRESH_TOTAL.labels(outcome='deferred')
+    failed = CONVERSATION_SMART_MERGE_REFRESH_TOTAL.labels(outcome='failed')
+    deferred_before, failed_before = deferred._value.get(), failed._value.get()
+
+    response = client.post(endpoint, json=payload)
+
+    assert response.status_code == 200
+    assert response.json() == deferred_body
+    pending = rows[0][key]
+    assert pending['lease_until'] == 0 and pending['owner'] is None
+    assert pending['deferred_reason'] == 'survivor_vector_fenced'
+    assert pending['task_due_at'] == now + reprocess.LIVE_DEFER_SECONDS
+    assert pending['task_token'] != token and rows[1][-1]['task_token'] == pending['task_token']
+    assert deferred._value.get() == deferred_before + 1
+    assert failed._value.get() == failed_before
+    state = world.raw(survivor['id'])['smart_merge']
+    assert state['processed_revision'] == 1 and state['refreshed_revision'] == 0
+    assert 'refresh_lease' not in state
+    assert world.vectors == []
+
+    world.vector_error = None
+    now = pending['task_due_at']
+    response = client.post(endpoint, json={**payload, 'task_token': pending['task_token']})
+
+    assert response.status_code == 200
+    assert response.json() == processed_body
+    assert world.vectors == [survivor['id']]
+    assert [cid for cid, _ in world.processed] == [survivor['id']]
+    assert world.raw(survivor['id'])['smart_merge']['refreshed_revision'] == 1
 
 
 @pytest.fixture

@@ -2084,6 +2084,8 @@ CONVERSATION_DELETE_GATE_WAIT_SECONDS = 20.0
 # The obligation runner's erasure waits this long behind same-account erasures (lease is 300 s);
 # the reconciler sends at most MAX_ERASURES_PER_ACCOUNT per pass, which fit inside it.
 ACCEPTED_ERASURE_GATE_WAIT_SECONDS = 45.0
+# A response-time audio purge normally settles within seconds; only an unsettled one reaches the runner.
+AUDIO_PURGE_REDRIVE_SECONDS = 600
 
 
 def _same_account_delete_running(uid: str, db_client) -> bool:
@@ -2209,7 +2211,9 @@ def erase_accepted_conversation(uid: str, conversation_id: str, audio_source_ids
         func(*args, **kwargs)
 
 
-def _delete_privacy_audio_after_response(uid: str, conversation_id: str, *, source_ids: List[str]) -> None:
+def _delete_privacy_audio_after_response(
+    uid: str, conversation_id: str, *, source_ids: List[str], owed_revision: str | None = None
+) -> None:
     from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, StoragePrefixPurgeError
 
     try:
@@ -2219,7 +2223,9 @@ def _delete_privacy_audio_after_response(uid: str, conversation_id: str, *, sour
         # resume even if the hold releases before this write reaches support's scan.
         conversation_tombstones.defer_audio_erasure(uid, conversation_id, source_ids=source_ids)
         logger.info('event=conversation_audio_purge outcome=held_deferred')
+        return
     except StoragePrefixPurgeError as error:
+        # A purge owed before the 204 stays owed: the erasure runner retries it.
         logger.error(
             'event=conversation_audio_purge uid=%s conversation_id=%s outcome=%s reason=%s',
             uid,
@@ -2227,6 +2233,9 @@ def _delete_privacy_audio_after_response(uid: str, conversation_id: str, *, sour
             'blocked' if isinstance(error, StoragePrefixPurgeBlocked) else 'failed',
             sanitize(error),
         )
+        return
+    if owed_revision is not None:
+        conversation_tombstones.settle_audio_purge(uid, conversation_id, revision=owed_revision, source_ids=source_ids)
 
 
 def _delete_conversation_under_gate(
@@ -2307,8 +2316,17 @@ def _delete_conversation_under_gate(
             except Exception as error:
                 raise HTTPException(503, 'Conversation storage deletion is busy, please retry') from error
             source_ids = (raw or {}).get('sync_merged_from', [])
+        purge_kwargs: dict = {'source_ids': source_ids}
+        if record_event and accepts_conversation_deletes():
+            # Owe the purge before the 204, so a lost worker or a failed purge still leaves the runner a job.
+            try:
+                purge_kwargs['owed_revision'] = conversation_tombstones.owe_audio_purge(
+                    uid, conversation_id, source_ids=source_ids, due_in_seconds=AUDIO_PURGE_REDRIVE_SECONDS
+                )
+            except Exception as error:
+                raise HTTPException(503, 'Conversation storage deletion is busy, please retry') from error
         purge_audio = _delete_privacy_audio_after_response if record_event else delete_privacy_conversation_audio
-        background_tasks.add_task(purge_audio, uid, conversation_id, source_ids=source_ids)
+        background_tasks.add_task(purge_audio, uid, conversation_id, **purge_kwargs)
 
     # Screen frames (meeting-note screenshots) are primary conversation
     # content, not cascade-only derived data, so this runs unconditionally

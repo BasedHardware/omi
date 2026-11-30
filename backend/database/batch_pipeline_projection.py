@@ -10,6 +10,7 @@ from database.batch_pipeline_upload_metrics import observe_completion
 from contextlib import nullcontext
 from datetime import datetime, timezone
 import logging
+from time import time
 from typing import Any
 
 from google.cloud import firestore
@@ -1276,6 +1277,7 @@ class ProjectionStore:
             changed=changed,
             result=result,
             now=now,
+            published_at=time(),
         )
         if changed and not binding.native_record and experiment('receipt_long_poll', binding.owner_id):
             # Experiment receipt_long_poll: the upload's durable status just became completed.
