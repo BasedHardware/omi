@@ -388,11 +388,12 @@ def _within(options, ceiling):
     return pending <= ceiling[0] and unlocked <= ceiling[1] and pending + unlocked <= ceiling[2]
 
 
-async def _load_live_batch(uid, token, parked, unlocked_page=None, seed_ceiling=None):
+async def _load_live_batch(uid, token, parked, unlocked_page=None, seed_ceiling=None, sibling_reads=None):
     """Reduce pending seeds without clipping any selected source's ownership closure.
 
     ``seed_ceiling`` is the retry after a commit-time locked-closure batch cap: only the ladder's attempts
-    within that (pending, unlocked, total) ceiling run."""
+    within that (pending, unlocked, total) ceiling run. Every attempt shares the pass's ``sibling_reads``."""
+    sibling_reads = sibling_reads or store.SiblingReads()
     if parked in store.BOUNDED_RETRY_REASONS:
         # Spend a legacy park's one early attempt under this lease before any paid work.
         await run_blocking(db_executor, store.mark_bounded_attempt, uid, token)
@@ -417,7 +418,9 @@ async def _load_live_batch(uid, token, parked, unlocked_page=None, seed_ceiling=
     for index, options in enumerate(attempts):
         try:
             extra = {'unlocked_page': unlocked_page} if unlocked_page is not None else {}
-            result = await run_blocking(db_executor, store.load, uid, **options, **extra, lease_token=token)
+            result = await run_blocking(
+                db_executor, store.load, uid, **options, **extra, lease_token=token, sibling_reads=sibling_reads
+            )
         except Conflict as error:
             if index == len(attempts) - 1 or str(error) not in budget_reasons:
                 raise
@@ -731,9 +734,9 @@ async def _after_projection(
     if settling and not derive:
         # An older stretch left out while its speech settles is planned when its wait ends.
         metrics.safe_metric(lambda: metrics.SETTLE_OLDER.inc())
-        future = [due for due in settling if due > now]
-        if future:
-            await run_blocking(db_executor, enqueue, uid, at=min(future), settlement=True)
+        # Each held row keeps its own wake, whichever page later loads it (a one-source wake may load another).
+        for due in sorted({due for due in settling if due > now}):
+            await run_blocking(db_executor, enqueue, uid, at=due, settlement=True)
         if any(due <= now for due in settling):
             # Held past its deadline (an unloaded pending sibling): look again in a minute, under the settlement
             # wake's own name, retried while the builder is busy.
@@ -1232,6 +1235,7 @@ async def reconcile(
     report=None,
     _pass=0,
     _seed_ceiling=None,
+    _sibling_reads=None,
 ):
     """One builder pass. ``derive`` is one planned backfill partition ([since, until), one owner).
 
@@ -1248,6 +1252,8 @@ async def reconcile(
     parked = None
     moved = set()
     deferred: dict[str, datetime] = {}
+    # One held-sibling read allowance for the whole pass: every load attempt and its batch-cap retry share it.
+    sibling_reads = _sibling_reads or store.SiblingReads()
     if not on_open and not derive:
         backoff, parked = await run_blocking(db_executor, store.backoff_state, uid)
         # A batch-cap retry (_seed_ceiling) belongs to a pass that already got past this gate. Its own early attempt
@@ -1309,7 +1315,7 @@ async def reconcile(
         elif not on_open and bounded_pending_enabled():
             unlocked_page = UnlockedPage()
             recordings, existing, cached, bounded_pending_limit = await _load_live_batch(
-                uid, token, parked, unlocked_page, _seed_ceiling
+                uid, token, parked, unlocked_page, _seed_ceiling, sibling_reads
             )
         else:
             recordings, existing, cached = await run_blocking(
@@ -1318,6 +1324,7 @@ async def reconcile(
                 uid,
                 **({'conversation_id': conversation_id} if on_open and conversation_id else {}),
                 lease_token=token,
+                sibling_reads=sibling_reads,
             )
         # The legacy backfill delete set must never depend on native Finish planning.
         if (
@@ -1640,6 +1647,7 @@ async def reconcile(
             report=report,
             _pass=_pass,
             _seed_ceiling=smaller_seeds,
+            _sibling_reads=sibling_reads,
         )
     if blocked is not None:
         if not derive and not on_open:

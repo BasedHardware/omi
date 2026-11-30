@@ -178,14 +178,14 @@ def entries():
                 'unlocked_page': (None, 'bounds indexed point reads; source and neighbor query shapes are unchanged'),
                 'unlocked_limit': (None, 'caps indexed point reads; adds no query shape'),
                 'lease_token': (None, 'names the lease the allowance charge must match; adds no query shape'),
+                'sibling_reads': (None, 'the pass allowance of held-sibling reads; adds no query shape'),
             },
             setup=_pending_source,
             patchers=(_decode,),
         ),
         DriverEntry(
-            'database.conversations_v3._load_held_pending_siblings',
+            'database.conversations_v3._hold_for_pending_siblings',
             base={
-                'uid': SHAPE_UID,
                 'coll': ref_collection(f'users/{SHAPE_UID}/conversations'),
                 'recordings': {
                     'held': {
@@ -200,6 +200,7 @@ def entries():
                 },
                 'unreadable': {},
                 'quarantined': frozenset(),
+                'budget': import_module('database.conversations_v3').SiblingReads(),
                 'now': FROZEN_NOW,
                 'silence_gap': timedelta(seconds=300),
                 'lock_delay': timedelta(seconds=300),
@@ -207,6 +208,23 @@ def entries():
                 'skip_terminal': False,
             },
             patchers=(_decode,),
+        ),
+        DriverEntry(
+            'database.conversations_v3._pending_sibling',
+            base={
+                'coll': ref_collection(f'users/{SHAPE_UID}/conversations'),
+                'recordings': {},
+                'unreadable': {},
+                'quarantined': frozenset(),
+                'budget': import_module('database.conversations_v3').SiblingReads(),
+                'device': 'ios_0123abcd',
+                'spans': [(FROZEN_NOW, FROZEN_NOW + timedelta(seconds=120))],
+                'left': FROZEN_NOW - timedelta(minutes=20),
+                'right': FROZEN_NOW + timedelta(minutes=22),
+                'silence_gap': timedelta(seconds=300),
+                'lock_delay': timedelta(seconds=300),
+                'skip_terminal': False,
+            },
         ),
         DriverEntry(
             'database.conversations_v3_finish_predecessors.attach',

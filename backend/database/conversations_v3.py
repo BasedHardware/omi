@@ -843,36 +843,44 @@ def _select_unlocked(state, existing, limit, page):
     return ordered[: min(limit, DERIVED_LIMIT)]
 
 
-# One builder load reads at most SIBLING_READS pending capture-index documents for every held device-sync cluster
-# together (an empty query counts as one), SIBLING_PAGE at a time.
+# One builder pass reads at most SIBLING_READS pending capture-index documents for every held device-sync cluster
+# together, across all of its load attempts (a query counts one read even when it returns nothing), SIBLING_PAGE at a
+# time.
 SIBLING_PAGE = 16
 SIBLING_READS = 32
 
 
-def _load_held_pending_siblings(
-    uid,
+class SiblingReads:
+    """The held-sibling read allowance of one builder pass, shared by every load attempt in it."""
+
+    def __init__(self, limit=SIBLING_READS):
+        self.left = limit
+
+
+def _hold_for_pending_siblings(
     coll,
     recordings,
     unreadable,
     *,
     quarantined,
+    budget,
     now,
     silence_gap,
     lock_delay,
     margin,
     skip_terminal,
 ):
-    """Load the off-page pending siblings of a held device-sync file, by capture time.
+    """Keep a held device-sync file waiting while a pending sibling of its talk sits off the page.
 
     Pending order is ``v3_pending_since``, not capture order: on a full page, a held sync file's neighbouring file
     of the same talk can sit off the page, and its stretch would settle without it. Seeds are unplaced device-sync
     files with a known device whose old speech landed within the lock delay, or that store a settlement deadline.
     Each cluster reads pending captures that start within ``margin`` of its capture span (never ``finished_at``,
-    which can be a late upload's arrival), on the existing ``conversations_v3_pending_capture_continuation`` index,
-    and loads those of its device that its capture span reaches within the silence gap. All clusters share one
-    budget of SIBLING_READS documents. A cluster the budget cannot finish, or a sibling this lookup cannot read now,
-    marks its seeds UNLOADED_PENDING_SIBLING, so the stretch waits (bounded by ``policy.TRANSCRIPT_WAIT``) instead
-    of settling without it. Nothing read here can fail the pass.
+    which can be a late upload's arrival), on the existing ``conversations_v3_pending_capture_continuation`` index.
+    One of its device's captures that span reaches within the silence gap, or a lookup this pass cannot finish (its
+    budget, any failure), marks the cluster's seeds UNLOADED_PENDING_SIBLING, so the stretch waits (bounded by
+    ``policy.TRANSCRIPT_WAIT``) until both share a page. It only reads capture metadata: it never decodes a sibling
+    or adds it to the pass, and nothing here can fail the pass.
     """
     seeds = []
     for row in recordings.values():
@@ -898,57 +906,85 @@ def _load_held_pending_siblings(
             clusters[-1] = (device, clusters[-1][1], max(clusters[-1][2], end), [*clusters[-1][3], row])
         else:
             clusters.append((device, start, end, [row]))
-    reads = 0
     for device, c_start, c_end, members in clusters:
-        spans = [capture_span_without_transcript(row, lock_delay) for row in members]
-        window = (
-            coll.where(filter=FieldFilter('v3_pending', '==', True))
-            .where(filter=FieldFilter('started_at', '>=', c_start - margin))
-            .where(filter=FieldFilter('started_at', '<=', c_end + margin))
-            .order_by('started_at')
-        )
-        cursor, complete, blocked = None, False, False
-        try:
-            while not (complete or blocked) and reads < SIBLING_READS:
-                limit = min(SIBLING_PAGE, SIBLING_READS - reads)
-                page = list((window if cursor is None else window.start_after(cursor)).limit(limit).stream())
-                reads += max(1, len(page))
-                for doc in page:
-                    raw = doc.to_dict() or {}
-                    other = raw.get('client_device_id')
-                    if (
-                        doc.id in recordings
-                        or doc.id in unreadable
-                        or doc.id in quarantined
-                        or (isinstance(other, str) and other and other != device)
-                        or (skip_terminal and terminal_recording(raw))
-                        or not policy.builder_eligible({**raw, '_v3_unreadable': False})
-                    ):
-                        continue
-                    doc_start, doc_end = capture_span_without_transcript(raw, lock_delay)
-                    if doc_start is None or not any(
-                        doc_start <= s_end + silence_gap and doc_end + silence_gap >= s_start
-                        for s_start, s_end in spans
-                    ):
-                        continue
-                    if len(recordings) + len(unreadable) >= SOURCE_LIMIT:
-                        blocked = True  # the source limit leaves this sibling unloaded
-                        break
-                    row = recording_input(uid, doc, skip_terminal=skip_terminal)
-                    if row and row.get('_v3_unreadable'):
-                        unreadable[doc.id] = row
-                    elif row:
-                        recordings[doc.id] = row
-                        spans.append(capture_span_without_transcript(row, lock_delay))
-                complete = len(page) < limit
-                cursor = page[-1] if page else None
-        except Exception as error:  # an optional read: the pass goes on and the held stretch waits instead
-            complete = False
-            logger.warning('event=v3_settle_siblings outcome=unread exception_type=%s', type(error).__name__)
-            record_fallback(component='other', from_mode='load', to_mode='none', reason='other', outcome='degraded')
-        if blocked or not complete:
+        waiting = True
+        if budget.left > 0:
+            try:
+                waiting = _pending_sibling(
+                    coll,
+                    recordings,
+                    unreadable,
+                    quarantined=quarantined,
+                    budget=budget,
+                    device=device,
+                    spans=[capture_span_without_transcript(row, lock_delay) for row in members],
+                    left=c_start - margin,
+                    right=c_end + margin,
+                    silence_gap=silence_gap,
+                    lock_delay=lock_delay,
+                    skip_terminal=skip_terminal,
+                )
+            except Exception as error:  # an optional read: it ends the lookup for this pass, never the pass
+                budget.left = 0
+                logger.warning('event=v3_settle_siblings outcome=unread exception_type=%s', type(error).__name__)
+                record_fallback(component='other', from_mode='load', to_mode='none', reason='other', outcome='degraded')
+        if waiting:
             for row in members:
                 row[UNLOADED_PENDING_SIBLING] = True
+
+
+def _pending_sibling(
+    coll,
+    recordings,
+    unreadable,
+    *,
+    quarantined,
+    budget,
+    device,
+    spans,
+    left,
+    right,
+    silence_gap,
+    lock_delay,
+    skip_terminal,
+):
+    """Whether a pending capture of ``device`` that ``spans`` reach within the silence gap is off the page, or the
+    budget ran out first. Every query and every document it streams is charged before it is used."""
+    window = (
+        coll.where(filter=FieldFilter('v3_pending', '==', True))
+        .where(filter=FieldFilter('started_at', '>=', left))
+        .where(filter=FieldFilter('started_at', '<=', right))
+        .order_by('started_at')
+    )
+    cursor = None
+    while budget.left > 0:
+        limit = min(SIBLING_PAGE, budget.left)
+        budget.left -= 1  # the query, and its first document
+        count = 0
+        for doc in (window if cursor is None else window.start_after(cursor)).limit(limit).stream():
+            count += 1
+            if count > 1:
+                budget.left -= 1
+            cursor = doc
+            raw = doc.to_dict() or {}
+            other = raw.get('client_device_id')
+            if (
+                doc.id in recordings
+                or doc.id in unreadable
+                or doc.id in quarantined
+                or (isinstance(other, str) and other and other != device)
+                or (skip_terminal and terminal_recording(raw))
+                or not policy.builder_eligible({**raw, '_v3_unreadable': False})
+            ):
+                continue
+            start, end = capture_span_without_transcript(raw, lock_delay)
+            if start is not None and any(
+                start <= s_end + silence_gap and end + silence_gap >= s_start for s_start, s_end in spans
+            ):
+                return True
+        if count < limit:
+            return False
+    return True
 
 
 def load(
@@ -960,6 +996,7 @@ def load(
     unlocked_limit=None,
     lease_token=None,
     firestore_client=None,
+    sibling_reads: SiblingReads | None = None,
 ):
     client = firestore_client or get_firestore_client()
     defer_multipart = not conversation_id and multipart_transcript_write_enabled()
@@ -1017,12 +1054,12 @@ def load(
             derive=False,
         )
     ):
-        _load_held_pending_siblings(
-            uid,
+        _hold_for_pending_siblings(
             coll,
             recordings,
             unreadable,
             quarantined=quarantined,
+            budget=sibling_reads or SiblingReads(),
             now=datetime.now(timezone.utc),
             silence_gap=silence_gap,
             lock_delay=lock_delay,

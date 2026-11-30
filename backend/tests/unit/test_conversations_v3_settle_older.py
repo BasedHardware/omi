@@ -526,7 +526,7 @@ async def test_a_file_after_a_placed_card_is_planned_as_on_main(strict, monkeypa
 
 
 @pytest.mark.parametrize('pending_limit', [1, 32])
-def test_page_boundary_pulls_earlier_captured_held_sibling(monkeypatch, pending_limit):
+def test_an_off_page_held_sibling_keeps_f2_waiting_until_both_share_a_page(monkeypatch, pending_limit):
     from tests.unit.test_conversations_v3_review import MemoryQuery
 
     def at(seconds):
@@ -550,17 +550,27 @@ def test_page_boundary_pulls_earlier_captured_held_sibling(monkeypatch, pending_
     )
     monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *a: False)
     monkeypatch.setattr(
-        store, 'decode_row', lambda uid, snap: dict(snap.to_dict(), _v3_revision=1) if snap.exists else None
+        store, 'decode_row', lambda uid, snap, **kw: dict(snap.to_dict(), _v3_revision=1) if snap.exists else None
     )
 
     recordings, _, _ = store.load(UID, pending_limit=pending_limit, firestore_client=MemoryQuery(rows))
-    assert 'f2' in recordings and 'z-f1' in recordings
-    groups = stretches(list(recordings.values()), at(5761), settle_older=True)
-    f_groups = [g for g in groups if outline.group_rids(g) & {'z-f1', 'f2'}]
+    assert 'f2' in recordings and 'z-f1' not in recordings
+    assert recordings['f2'][outline.UNLOADED_PENDING_SIBLING] is True
+    assert not [
+        g for g in stretches(list(recordings.values()), at(5761), settle_older=True) if 'f2' in outline.group_rids(g)
+    ]
+    # Once both share a page (here: one more seed), they are one stretch, planned at the deadline.
+    recordings, _, _ = store.load(UID, pending_limit=pending_limit + 1, firestore_client=MemoryQuery(rows))
+    assert not recordings['f2'].get(outline.UNLOADED_PENDING_SIBLING)
+    f_groups = [
+        g
+        for g in stretches(list(recordings.values()), at(5761), settle_older=True)
+        if outline.group_rids(g) & {'z-f1', 'f2'}
+    ]
     assert len(f_groups) == 1 and outline.group_rids(f_groups[0]) == {'z-f1', 'f2'}
 
 
-def test_page_boundary_at_source_limit_marks_f2_deferred(monkeypatch):
+def test_the_sibling_lookup_never_decodes_a_sibling(monkeypatch):
     from tests.unit.test_conversations_v3_review import MemoryQuery
 
     def at(seconds):
@@ -575,15 +585,17 @@ def test_page_boundary_at_source_limit_marks_f2_deferred(monkeypatch):
         prefix
         + 'z-f1': synced('z-f1', T0, 120, at(5270), v3_pending_since=at(5761), **{policy.SETTLE_UNTIL_FIELD: at(5761)}),
     }
+    decoded = []
     monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *a: False)
-    monkeypatch.setattr(store, 'SOURCE_LIMIT', 1)
-    monkeypatch.setattr(
-        store, 'decode_row', lambda uid, snap: dict(snap.to_dict(), _v3_revision=1) if snap.exists else None
-    )
 
+    def decode(uid, snap, **kw):
+        decoded.append(snap.id)
+        return dict(snap.to_dict(), _v3_revision=1) if snap.exists else None
+
+    monkeypatch.setattr(store, 'decode_row', decode)
     recordings, _, _ = store.load(UID, pending_limit=1, firestore_client=MemoryQuery(rows))
-    assert list(recordings) == ['f2']
-    assert recordings['f2'].get(outline.UNLOADED_PENDING_SIBLING) is True
+    assert list(recordings) == ['f2'] and decoded == ['f2']
+    assert recordings['f2'][outline.UNLOADED_PENDING_SIBLING] is True
     assert stretches(list(recordings.values()), at(5761), settle_older=True) == []
     assert recordings['f2'][outline.SETTLE_UNTIL] == at(5761)
 
@@ -802,7 +814,7 @@ def test_an_ordinary_held_row_reads_no_unrelated_recording(monkeypatch):
     assert list(result) == ['old-held']
 
 
-def test_a_held_sync_file_loads_its_devices_siblings_by_capture_time_and_survives_a_lake_fault(monkeypatch):
+def test_a_held_sync_file_waits_for_its_devices_off_page_sibling_without_reading_it(monkeypatch):
     from tests.unit.test_conversations_v3_review import MemoryQuery
 
     monkeypatch.delenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', raising=False)
@@ -814,22 +826,36 @@ def test_a_held_sync_file_loads_its_devices_siblings_by_capture_time_and_survive
         'f1', 0, 7200, length=120, v3_pending_since=hold, finished_at=at(7200), v3_settle_until=hold, **synced_file
     )
     f2 = recording('f2', 121, 7400, length=120, v3_pending_since=at(7503), **synced_file)
-    other = recording('other', 125, 7300, v3_pending_since=at(7501), client_device_id='b', sync_content_revision=1)
-    later = recording('later', 3600, 7300, v3_pending_since=at(7502), **synced_file)
-    db = MemoryQuery(as_documents([f1, f2, other, later]))
-    result, _, _ = store.load(UID, pending_limit=1, firestore_client=db)
-    assert sorted(result) == ['f1', 'f2'] and not result['f1'].get(outline.UNLOADED_PENDING_SIBLING)
     decode = store.decode_row
+    decoded = []
 
     def unavailable(uid, snap, **kw):
+        decoded.append(snap.id)
         if snap.id == 'f2':
             raise TranscriptPointerFetchError('synthetic unavailable lake')
         return decode(uid, snap, **kw)
 
     monkeypatch.setattr(store, 'decode_row', unavailable)
-    result, _, _ = store.load(UID, pending_limit=1, firestore_client=db)
-    # The pass goes on with F1, which waits for the sibling it could not read instead of settling without it.
+    result, _, _ = store.load(UID, pending_limit=1, firestore_client=MemoryQuery(as_documents([f1, f2])))
+    # F1 waits for the sibling of its talk; F2's transcript is never read here.
     assert list(result) == ['f1'] and result['f1'][outline.UNLOADED_PENDING_SIBLING] is True
+    assert decoded == ['f1']
+
+
+def test_another_devices_capture_or_a_far_one_does_not_hold_a_sync_file(monkeypatch):
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    monkeypatch.delenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', raising=False)
+    configure_loader(monkeypatch)
+    hold = at(7500)
+    synced_file = {'client_device_id': 'a', 'sync_content_revision': 1}
+    f1 = recording(
+        'f1', 0, 7200, length=120, v3_pending_since=hold, finished_at=at(7200), v3_settle_until=hold, **synced_file
+    )
+    other = recording('other', 125, 7300, v3_pending_since=at(7501), client_device_id='b', sync_content_revision=1)
+    later = recording('later', 3600, 7300, v3_pending_since=at(7502), **synced_file)
+    result, _, _ = store.load(UID, pending_limit=1, firestore_client=MemoryQuery(as_documents([f1, other, later])))
+    assert list(result) == ['f1'] and not result['f1'].get(outline.UNLOADED_PENDING_SIBLING)
 
 
 def test_held_future_rows_on_other_pages_do_not_keep_the_pass_chain_going(monkeypatch):
@@ -893,3 +919,222 @@ async def test_an_overdue_settlement_wake_is_not_swallowed_by_an_ordinary_wake(m
     assert len(tasks) == 2
     (overdue,) = [payload for name, (payload, _) in tasks.items() if '-settle-' in name]
     assert overdue['trigger'] == 'settlement_deadline'
+
+
+# Round 2 review replays (synthetic rows): each failed on 776621f5eb.
+
+
+def sibling_query(query):
+    return ('v3_pending', '==', True) in query.filters and any(
+        field == 'started_at' and op == '<=' for field, op, _ in query.filters
+    )
+
+
+def held_clusters(siblings, offset):
+    """32 held sync seeds on the page, each with ``siblings`` pending captures of its device off the page."""
+    rows = []
+    for group in range(32):
+        start = group * 20000
+        rows.append(
+            recording(
+                f'seed-{group}',
+                start,
+                start + 3600,
+                v3_pending_since=at(group),
+                client_device_id='a',
+                sync_content_revision=1,
+                v3_settle_until=at(start + 3900),
+            )
+        )
+        rows.extend(
+            recording(
+                f'near-{group}-{i}',
+                start + offset + 10 * i,
+                start + 3800,
+                v3_pending_since=at(100 + i),
+                client_device_id='a',
+            )
+            for i in range(siblings)
+        )
+    return rows
+
+
+def test_failed_sibling_streams_are_charged_to_the_pass_budget(monkeypatch):
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    # Every sibling stream fails after 15 documents. They went uncharged, so each of 32 clusters read 15 (480).
+    configure_loader(monkeypatch)
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', 'on')
+    original = MemoryQuery.stream
+    received = []
+
+    def stream(query):
+        for index, doc in enumerate(original(query)):
+            if sibling_query(query):
+                if index == 15:
+                    raise TranscriptPointerFetchError('synthetic stream failure after 15 documents')
+                received.append(doc.id)
+            yield doc
+
+    monkeypatch.setattr(MemoryQuery, 'stream', stream)
+    loaded, _, _ = store.load(UID, pending_limit=32, firestore_client=MemoryQuery(as_documents(held_clusters(17, 400))))
+    assert len(loaded) == 32
+    assert len(received) <= store.SIBLING_READS
+
+
+def test_the_load_ladder_shares_one_sibling_budget_per_pass(monkeypatch):
+    import asyncio
+
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    # Closure pressure walks the ladder (32, 8, 1 seeds): each attempt had a fresh 32-read budget (96 in all).
+    configure_loader(monkeypatch)
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', 'on')
+    db = MemoryQuery(as_documents(held_clusters(33, 500)))
+    original = MemoryQuery.stream
+    consumed = []
+
+    def count(query):
+        for doc in original(query):
+            if sibling_query(query):
+                consumed.append(doc.id)
+            yield doc
+
+    load = store.load
+    by_page = []
+
+    def with_closure_pressure(uid, **options):
+        before = len(consumed)
+        result = load(uid, firestore_client=db, **options)
+        page_size = options.get('pending_limit', 32)
+        by_page.append((page_size, len(consumed) - before))
+        if page_size > 1:
+            raise service.Conflict('v3_derived_budget')
+        return result
+
+    async def direct(pool, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    monkeypatch.setattr(MemoryQuery, 'stream', count)
+    monkeypatch.setattr(store, 'load', with_closure_pressure)
+    monkeypatch.setattr(store, 'clear_terminal_pending', lambda *args: None)
+    monkeypatch.setattr(service, 'run_blocking', direct)
+    monkeypatch.setattr(service.leases, 'renew', lambda *args: None)
+    _, _, _, limit = asyncio.run(service._load_live_batch(UID, 'synthetic', None))
+    assert limit == 1 and [size for size, _ in by_page] == [32, 8, 1]
+    assert len(consumed) <= store.SIBLING_READS
+
+
+def neighbour_fault_rows():
+    """A held sync file, its device's sibling just before it off the page, and another device's historical card
+    a silence before that sibling, whose lake read fails."""
+    held = recording(
+        'held', 0, 7200, sync_content_revision=1, client_device_id='a', sync_recorded_end_at=at(60),
+        v3_pending_since=at(7500), v3_settle_until=at(7500),
+    )  # fmt: skip
+    sibling = recording(
+        'sibling', -200, 7201, sync_content_revision=1, client_device_id='a', sync_recorded_end_at=at(-140),
+        v3_pending_since=at(7501),
+    )  # fmt: skip
+    historical = recording(
+        'historical-card', -1350, -1290, recording=False, v3_derived=True, v3_pending=False, client_device_id='b'
+    )
+    return held, sibling, historical
+
+
+def failing_lake(monkeypatch, *ids):
+    decode = store.decode_row
+    decoded = []
+
+    def unavailable(uid, snap, **kwargs):
+        decoded.append(snap.id)
+        if snap.id in ids:
+            raise TranscriptPointerFetchError('synthetic lake unavailable')
+        return decode(uid, snap, **kwargs)
+
+    monkeypatch.setattr(store, 'decode_row', unavailable)
+    return decoded
+
+
+def test_an_optional_siblings_neighbour_cannot_fail_the_load(monkeypatch):
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    # The sibling was decoded into the pass, so main's closure read its neighbours: the historical card's lake
+    # fault aborted a load main completes.
+    configure_loader(monkeypatch)
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', 'on')
+    held, sibling, historical = neighbour_fault_rows()
+    decoded = failing_lake(monkeypatch, 'sibling', 'historical-card')
+    loaded, _, _ = store.load(
+        UID, pending_limit=1, firestore_client=MemoryQuery(as_documents([held, sibling, historical]))
+    )
+    assert list(loaded) == ['held'] and loaded['held'][outline.UNLOADED_PENDING_SIBLING] is True
+    assert decoded == ['held']
+
+
+@pytest.mark.asyncio
+async def test_an_optional_siblings_neighbour_cannot_block_an_ordinary_card(strict, monkeypatch):
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    configure_loader(monkeypatch)
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_ON_LANDING', 'on')
+    held, sibling, historical = neighbour_fault_rows()
+    ordinary = recording('ordinary', 5500, 7200, client_device_id='b')
+    rows = [ordinary, held, sibling, historical]
+    for row in rows:
+        put(strict, row)
+    db = MemoryQuery(as_documents(rows))
+    failing_lake(monkeypatch, 'historical-card')
+
+    def loader(uid, **kwargs):
+        return store.load(uid, **{**kwargs, 'pending_limit': 2, 'firestore_client': db})
+
+    assert await reconcile_at(strict, monkeypatch, at(7501), loader=loader) == 'committed'
+    assert cards(strict, 'ordinary')
+
+
+@pytest.mark.asyncio
+async def test_every_held_deadline_keeps_its_own_wake(monkeypatch):
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    # Two holds with distinct deadlines: only the first had a task. Its one-source wake loads only the first, and
+    # the second (off the page, held) had neither a task nor a continuation.
+    now = at(7201)
+    device = dict(client_device_id='a', sync_content_revision=1)
+    first = recording('first', 0, 7060, **device)
+    second = recording('second', -36000, 7200, **device)
+    newest = recording('newest', 6950, 7200, client_device_id='a', status='in_progress', length=60)
+    rows = {row['id']: row for row in (first, second, newest)}
+    groups = outline.stretches(list(rows.values()), now, settle_on_landing=True, settle_older=True)
+    assert not {'first', 'second'} & {rid for group in groups for rid in outline.group_rids(group)}
+    tasks = {}
+
+    def enqueue_named_task(queue, url, task_id, payload, *, schedule_at):
+        tasks[task_id] = (payload, schedule_at)
+        return True
+
+    async def direct(pool, fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://test.invalid')
+    monkeypatch.setattr(triggers, 'enqueue_named_task', enqueue_named_task)
+    monkeypatch.setattr(service, 'run_blocking', direct)
+    await service._after_projection(
+        UID, 'builder', 'synthetic', [], rows, [], {}, derive=False, on_open=False, moved=set(), custom_timing=False,
+        silence_gap=LOCK, lock_delay=LOCK, now=now,
+    )  # fmt: skip
+    deadlines = [first[outline.SETTLE_UNTIL], second[outline.SETTLE_UNTIL]]
+    assert deadlines == [at(7360), at(7500)]
+    # The first deadline's one-source pass loads and plans the first; the second stays held off the page.
+    configure_loader(monkeypatch)
+    for row, deadline in zip((first, second), deadlines):
+        row['v3_pending_since'] = row['v3_settle_until'] = deadline
+    db = MemoryQuery(as_documents([first, second]))
+    monkeypatch.setattr(store, 'get_firestore_client', lambda: db)
+    loaded, _, _ = store.load(UID, pending_limit=1, firestore_client=db)
+    assert list(loaded) == ['first']
+    first['v3_pending'] = False
+    assert not service.has_pending(UID, now=deadlines[0])
+    # Both deadlines have their own settlement task (scheduled in whole epoch seconds).
+    settlement_at = {at_ for payload, at_ in tasks.values() if payload.get('trigger') == 'settlement_deadline'}
+    assert {int(deadline.timestamp()) for deadline in deadlines} <= settlement_at

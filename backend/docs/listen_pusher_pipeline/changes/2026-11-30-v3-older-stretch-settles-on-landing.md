@@ -19,18 +19,22 @@ Live, batch and rotation captures, and synced speech behind only another device'
 The held recordings stay pending until the lock delay after the stretch's last landing. The commit stores that
 deadline on each recording as `v3_settle_until` and clears it once the stretch is planned, so the wait holds after
 the newer conversation locks and leaves the loaded page. `_after_projection` enqueues a `settlement_deadline` Cloud
-Task at the deadline (`triggers.enqueue(settlement=True)`, its own per-second task name), and one a minute past it
-while a sibling is missing; the task route answers 503 while the builder lease is busy, so the queue retries it.
+Task at every distinct deadline it holds (`triggers.enqueue(settlement=True)`, its own per-second task name), so a held
+row keeps its wake whichever page later loads it, and one a minute past a deadline while a sibling is missing; the
+task route answers 503 while the builder lease is busy, so the queue retries it.
 `service.has_pending` reads pending work in `v3_pending_since` order and does not count a recording held until a
 future settlement deadline, so held recordings on other pages do not keep the pass chain going.
 
-When the pending page is full and settling on landing is on, `database/conversations_v3.load` also reads the
-pending siblings of a held device-sync file (`_load_held_pending_siblings`): pending captures that start within
-20 minutes of its capture span, on the existing `conversations_v3_pending_capture_continuation` index, at most 32
-documents per load for every held cluster together. It loads only that device's captures its capture span reaches
-within the silence gap. A sibling it cannot load (the budget, the source limit, or a read that fails) marks the
-stretch, which then waits up to `policy.TRANSCRIPT_WAIT` past its deadline; a failed read there is logged and
-counted as a degraded fallback, and the pass goes on. `omi_conversations_v3_settle_older_total` counts passes that
+When the pending page is full and settling on landing is on, `database/conversations_v3.load` also looks for the
+off-page pending siblings of a held device-sync file (`_hold_for_pending_siblings`): pending captures that start
+within 20 minutes of its capture span, on the existing `conversations_v3_pending_capture_continuation` index. It
+reads capture metadata only: it never decodes a sibling or adds it to the pass, so a sibling can trigger no
+transcript read and no neighbour reads. One of that device's captures its capture span reaches within the silence
+gap, or a lookup the pass cannot finish, marks the stretch, which then waits until both share a page, up to
+`policy.TRANSCRIPT_WAIT` past its deadline. One pass reads at most 32 documents for every held cluster across all
+its load attempts (`SiblingReads`, shared by the bounded-load ladder and its batch-cap retry); each query and each
+document it streams is charged before use, a failed one included. A failed read ends the lookup for the pass, is
+logged and counted as a degraded fallback, and the pass goes on. `omi_conversations_v3_settle_older_total` counts passes that
 hold an older stretch, and `backend-sync`'s managed Prometheus keeps it. Contract:
 [Recording-derived conversations v3](../../listen_pusher_pipeline.mdx#recording-derived-conversations-v3).
 
@@ -60,13 +64,13 @@ case this change waits for.
   transcribed audio covering the next 5 minutes; 213 of those were device-sync files from one device, and 186 had
   newer speech from that device before the card was built. So about 3,150 cards a day (about 2.7%, two thirds of
   them hidden from Home) wait.
-- **A pending sibling the loader could not load or read:** only when the pending page is full; the stretch waits up
-  to 15 minutes past its deadline, re-checked once a minute.
+- **A pending sibling off the page:** only when the pending page is full; the stretch waits until both share a page,
+  up to 15 minutes past its deadline, re-checked once a minute.
 - **Everything else:** unchanged. Live, batch and rotation captures, synced speech behind only another device's
   speech, the newest stretch, older stretches followed by transcribed audio, placed stretches, backfill, re-derive
   and on-open passes keep their plan.
-- **Reads and writes:** the sibling read runs only on a full pending page with settling on landing on, for held
-  device-sync files, at most 32 documents per load. `has_pending` reads a second page (in pending order) only when
+- **Reads and writes:** the sibling lookup runs only on a full pending page with settling on landing on, for held
+  device-sync files, at most 32 metadata documents per pass, and reads no transcript. `has_pending` reads a second page (in pending order) only when
   every other pending source it found is held until a future deadline. Each wait writes the deadline once (again when
   a new landing moves it) and gets no outline call until the stretch is planned.
 - **Rollback:** `CONVERSATIONS_V3_SETTLE_ON_LANDING=off` on the builder runners turns this off together with landing
