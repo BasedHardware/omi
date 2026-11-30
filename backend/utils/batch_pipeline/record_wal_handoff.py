@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 
 import logging
+import time
 
 from config.batch_pipeline_record_wal_handoff import handoff_enabled
 from database import record_wal_handoff as receipts
@@ -18,7 +19,7 @@ from utils.batch_pipeline import record_wal_metrics as metrics
 from utils.batch_pipeline import record_wal_settle
 
 logger = logging.getLogger(__name__)
-SETTLEMENT_METHOD = 'record_envelope_v1'
+SETTLEMENT_METHOD = 'record_envelope_v2'
 
 MAX_FILES = 20
 MAX_FILE_BYTES = 16 * 1024 * 1024
@@ -159,11 +160,23 @@ def _envelope_outcome(paths, jobs, store):
     from utils.batch_pipeline.artifact_policy import artifacts_for
     from utils.batch_pipeline.capture_decode import decode_units
 
-    return record_wal_settle.envelope_coverage(decode_units(paths), jobs, artifacts_for(store))
+    verdict = record_wal_settle.envelope_coverage(decode_units(paths), jobs, artifacts_for(store), _read_budget())
+    return verdict.outcome, verdict.speech_seconds
+
+
+def _read_budget():
+    from utils.batch_pipeline.artifact_reads import ArtifactReadBudget
+    from utils.batch_pipeline.record_wal_settle_shadow import DEADLINE_SECONDS, MAX_BYTES, MAX_OBJECTS
+
+    return ArtifactReadBudget(time.monotonic() + DEADLINE_SECONDS, MAX_BYTES, MAX_OBJECTS)
 
 
 async def coverage(paths, jobs, store) -> tuple[str, float]:
-    """Phase 2 check, before any custody write. Never raises."""
+    """Phase 2 check, after phase 1 committed the exact originals (contract B29). Never raises.
+
+    Record reads share one per-upload byte, object and time budget; running out
+    is ``check_failed``, which holds the files.
+    """
     if not jobs:
         return record_wal_settle.NO_RECORD, 0.0
     try:
