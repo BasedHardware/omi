@@ -1,16 +1,25 @@
 {
   "name": "sync_files_after_newer_speech",
-  "description": "Production shape 2026-11-29 (device sync), synthetic. The phone uploads an older four-minute talk, recorded offline, as two files a minute apart, after newer speech has landed: a ten-minute capture whose batch transcript landed at 1215 s. Only the newest stretch may stay open, so main finished the first file's conversation on arrival at 1260 s and the second file, at 1320 s, became a second conversation. The older talk must wait its own lock delay after its last file lands, then be one conversation with notes; the newer talk stays its own.",
-  "origins": [{"id": "O", "source": "omi"}],
+  "description": "Device sync, synthetic. F1 lands at 5270 s while the newer conversation L is still unlocked. L locks at 5315 s and leaves the page. An empty sync wakes the builder at 5370 s, then a new capture lands before F2 at 5461 s. F1 must stay unplaced across those passes. F2 extends the deadline from 5570 s to 5761 s, when both files must appear in one conversation with notes.",
+  "origins": [{"id": "O", "source": "omi"}, {"id": "Other", "source": "phone"}],
   "recordings": [
     {
       "id": "L",
       "origin": "O",
       "session": "S1",
-      "audio": [600, 1200],
-      "sealed_at": 1200,
-      "transcript_at": 1215,
-      "speech": [{"fill": [601, 1199], "every": 4, "words": 10, "speakers": ["SPEAKER_00", "SPEAKER_01"]}]
+      "audio": [4400, 5000],
+      "sealed_at": 5000,
+      "transcript_at": 5015,
+      "speech": [{"fill": [4401, 4999], "every": 4, "words": 10, "speakers": ["SPEAKER_00", "SPEAKER_01"]}]
+    },
+    {
+      "id": "N",
+      "origin": "Other",
+      "session": "S2",
+      "audio": [5380, 5419],
+      "sealed_at": 5419,
+      "transcript_at": 5420,
+      "speech": [{"fill": [5381, 5418], "every": 4, "words": 10, "speakers": ["SPEAKER_00", "SPEAKER_01"]}]
     }
   ],
   "sync": [
@@ -18,24 +27,37 @@
       "id": "F1",
       "origin": "O",
       "audio": [0, 120],
-      "arrives_at": 1260,
+      "arrives_at": 5270,
       "speech": [{"fill": [1, 119], "every": 4, "words": 10, "speakers": ["SPEAKER_00", "SPEAKER_01"]}]
     },
     {
       "id": "F2",
       "origin": "O",
       "audio": [121, 240],
-      "arrives_at": 1320,
+      "arrives_at": 5461,
       "speech": [{"fill": [122, 239], "every": 4, "words": 10, "speakers": ["SPEAKER_00", "SPEAKER_01"]}]
+    },
+    {
+      "id": "Wake",
+      "origin": "Other",
+      "audio": [2000, 2010],
+      "arrives_at": 5370,
+      "speech": []
     }
   ],
   "expect": [
+    {"at": 5371, "label": "no_partial_after_newer_locks", "conversation_of": "F1", "holders": 0},
+    {"at": 5460, "label": "no_partial_after_next_capture", "conversation_of": "F1", "holders": 0},
+    {"at": 5571, "label": "first_deadline_extended", "conversation_of": "F1", "holders": 0},
+    {"at": 5760, "label": "no_first_file_before_deadline", "conversation_of": "F1", "holders": 0},
+    {"at": 5760, "label": "no_second_file_before_deadline", "conversation_of": "F2", "holders": 0},
+    {"at": 5761.001, "label": "combined_card_at_deadline", "conversation_of": "F1", "recordings": ["F1", "F2"], "visible": true, "on_home": true, "has_notes": true, "holders": 1},
     {"label": "older_talk_one_conversation", "conversation_of": "F1", "recordings": ["F1", "F2"], "visible": true, "has_notes": true, "holders": 1},
     {"label": "newer_talk_apart", "conversation_of": "L", "recordings": ["L"], "visible": true, "holders": 1},
     {"no_hidden_with": "F2"}
   ],
   "budget": {
-    "reads": 470, "writes": 116, "deletes": 2, "noop_writes": 13, "vendor_calls": {"stt": 0, "llm": 15},
-    "note": "Measured 2026-11-30 on the fix (428 reads, 105 writes, 2 deletes, 13 no-op, 0 STT, 13 LLM; caps about +10%). origin/main on this file: 470 reads, 118 writes, 3 deletes, 17 LLM, and two conversations for the older talk. noop_writes=13 is the current count, not a target: every one is database/conversations_v3_leases.py renew (service.reconcile run_blocking renew) rewriting the lease until at the instant it was claimed, a lab-clock repeat as in the other scenarios."
+    "reads": 740, "writes": 168, "deletes": 3, "noop_writes": 21, "vendor_calls": {"stt": 0, "llm": 20},
+    "note": "Measured with the unrelated wake, subsequent capture and deadline Home checkpoints (672 reads, 152 writes, 3 deletes, 21 no-op, 0 STT, 18 LLM). All 21 no-op writes are renewals of the v3 lease at the same frozen lab-clock instant."
   }
 }

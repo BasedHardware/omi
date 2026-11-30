@@ -15,6 +15,7 @@ LIVE_SUMMARY_FIELD = 'v3_live_summary'
 LIVE_TITLE_STATE = 'v3_live_title_state'
 # Stamped on a recording that rotation sealed: the listen hard cap in force, in seconds.
 ROTATION_CAP_FIELD = 'v3_rotation_cap_seconds'
+SETTLE_UNTIL_FIELD = 'v3_settle_until'
 NATIVE_MANUAL_STOP = 'v3_native_manual_stop'
 NATIVE_MANUAL_INPUT_REVISION = 'v3_native_manual_input_revision'
 NATIVE_MANUAL_READY = 'v3_native_manual_ready_revision'

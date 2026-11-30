@@ -1,8 +1,8 @@
 {
  "schema": 1,
  "measured_at": "2026-11-30",
- "ref": "d269ecacd59de6d7c6ec5d6a4462ad3bbf0f7dde",
- "dirty": false,
+ "ref": "93bdec1510bd259623105160b1c29df40b708bd9",
+ "dirty": true,
  "how": "scenario run --trace-calls, then scenario reach (scenario/reach.py)",
  "common": [
   "backend/config/app_channel.py",
@@ -4707,6 +4707,7 @@
    "backend/utils/conversations/capture_group_meeting_context.py",
    "backend/utils/conversations/capture_group_notes_refresh.py",
    "backend/utils/conversations/demand_processing.py",
+   "backend/utils/conversations/deterministic_minimum.py",
    "backend/utils/conversations/duplicate_capture.py",
    "backend/utils/conversations/duration.py",
    "backend/utils/conversations/empty_capture.py",

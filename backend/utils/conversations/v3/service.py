@@ -724,7 +724,7 @@ async def _after_projection(
     if settling and not derive:
         # An older stretch left out while its speech settles is planned when its wait ends.
         metrics.safe_metric(lambda: metrics.SETTLE_OLDER.inc())
-        await run_blocking(db_executor, enqueue, uid, at=max(min(settling), now + timedelta(minutes=1)))
+        await run_blocking(db_executor, enqueue, uid, at=min(settling), settlement=True)
     for row in rows:
         prior = existing.get(row['id']) or {}
         if (

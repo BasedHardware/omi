@@ -8,12 +8,22 @@ strict Firestore rows. Synthetic rows only.
 """
 
 from datetime import timedelta
+from pathlib import Path
+import re
 
 import pytest
+import yaml
 
-from utils.conversations.v3 import outline, preview_wakes, service
+from database import conversations_v3 as store
+from utils.conversations.v3 import outline, policy, preview_wakes, service
 from tests.unit.test_conversations_v3_claim_growth import strict, owners_import, path, UID  # noqa: F401
-from tests.unit.test_conversations_v3_live_passes import T0, derived, planner_open, reconcile_at
+from tests.unit.test_conversations_v3_live_passes import (
+    T0,
+    derived,
+    disable_live_title_unless_test_opts_in,  # noqa: F401
+    planner_open,
+    reconcile_at,
+)
 
 LOCK = timedelta(seconds=300)
 ARRIVAL = T0 + timedelta(hours=2)  # the phone uploads the older talk two hours after it was said
@@ -140,6 +150,40 @@ def test_the_newest_stretch_is_never_left_out():
     assert outline.SETTLE_UNTIL not in first
 
 
+@pytest.mark.parametrize(
+    'overrides, covered',
+    [
+        ({'status': 'processing'}, False),
+        ({'record_projection_revision': None}, False),
+        ({'record_audio_partial': {'generation': 1, 'applied_generation': 0}}, False),
+        ({'finalization_status': 'dead_letter'}, False),
+        ({'status': 'failed'}, False),
+        ({'record_lane_owner': None, 'record_projection_revision': None}, False),
+        ({'recorded_end': T0 + timedelta(seconds=200)}, False),
+        ({'finished_at': None, 'recorded_end': T0 + timedelta(seconds=440)}, True),
+        ({}, True),
+    ],
+)
+def test_only_resolved_transcription_can_prove_recorded_silence(overrides, covered):
+    first = talk('f1', T0, 120, ARRIVAL)
+    newer = talk('live', ARRIVAL - timedelta(minutes=10), 590, ARRIVAL, status='in_progress')
+    silence = talk(
+        'silence',
+        T0 + timedelta(seconds=120),
+        320,
+        ARRIVAL,
+        **{
+            'record_lane_owner': 'batch_live_v1',
+            'record_projection_revision': 1,
+            'transcript_segments': [],
+            **overrides,
+        },
+    )
+    groups = stretches([first, silence, newer], ARRIVAL, settle_older=True)
+    assert (outline.SETTLE_UNTIL not in first) == covered
+    assert [outline.group_rids(group) for group in groups] == ([{'f1'}, {'live'}] if covered else [{'live'}])
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('derive', [False, True])
 async def test_the_owner_is_woken_when_the_wait_ends(monkeypatch, derive):
@@ -147,11 +191,11 @@ async def test_the_owner_is_woken_when_the_wait_ends(monkeypatch, derive):
 
     async def blocking(pool, fn, *args, **kwargs):
         if fn is service.enqueue:
-            woken.append(kwargs['at'])
+            woken.append(kwargs)
 
     monkeypatch.setattr(service, 'run_blocking', blocking)
     monkeypatch.setattr(service, 'live_title_enabled', lambda: False)
-    now = ARRIVAL + timedelta(seconds=5)
+    now = ARRIVAL + LOCK - timedelta(seconds=5)
     recordings = {'f1': talk('f1', T0, 120, ARRIVAL, **{outline.SETTLE_UNTIL: ARRIVAL + LOCK})}
     await service._after_projection(
         UID,
@@ -169,7 +213,7 @@ async def test_the_owner_is_woken_when_the_wait_ends(monkeypatch, derive):
         lock_delay=LOCK,
         now=now,
     )
-    assert woken == ([] if derive else [ARRIVAL + LOCK])
+    assert woken == ([] if derive else [{'at': ARRIVAL + LOCK, 'settlement': True}])
 
 
 def put(strict, row):
@@ -184,6 +228,106 @@ def live_until(strict, now):
 
 def cards(strict, rid):
     return [row for row in derived(strict) if rid in row.get('v3_recording_ids', [])]
+
+
+def load_pending_page(strict, uid, **kwargs):
+    # The page carries pending sources and unlocked cards. The recordings here are far enough apart
+    # that the older recording's time-neighbour query would not load a locked newer card.
+    coll = store.user_conversations(strict, uid)
+    existing = {
+        row['id']: dict(row, _v3_revision=1) for row in derived(strict) if planner_open(row) or row.get('v3_unlocked')
+    }
+    open_sources = {rid for row in existing.values() for rid in row['v3_recording_ids']}
+    recordings = {}
+    for key, row in strict.rows.items():
+        if len(key) != 4 or not row.get('recording'):
+            continue
+        rid = key[3]
+        if row.get('v3_pending') or rid in open_sources:
+            snapshot = coll.document(rid).get()
+            snapshot.id = rid
+            recordings[rid] = store.recording_input(uid, snapshot)
+    return recordings, existing, []
+
+
+@pytest.mark.asyncio
+async def test_transient_decode_failure_preserves_held_source_until_recovery(strict, monkeypatch):
+    live_until(strict, ARRIVAL)
+    put(strict, talk('f1', T0, 120, ARRIVAL))
+
+    async def run(now):
+        return await reconcile_at(strict, monkeypatch, now, loader=lambda *a, **kw: load_pending_page(strict, *a, **kw))
+
+    assert await run(ARRIVAL) == 'committed'
+    deadline = ARRIVAL + LOCK
+    assert strict.rows[path('f1')][policy.SETTLE_UNTIL_FIELD] == deadline
+    assert not cards(strict, 'f1')
+    decode = store.conversations.decode_transcript_segments_verified
+
+    def fail_for_f1(uid, segments, compressed):
+        if segments and segments[0].get('id') == 'f1-0':
+            raise ValueError('synthetic transient decode failure')
+        return decode(uid, segments, compressed)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(store.conversations, 'decode_transcript_segments_verified', fail_for_f1)
+        assert await run(deadline) == 'committed'
+    row = strict.rows[path('f1')]
+    assert (row['v3_pending'], row['v3_pending_since'], row[policy.SETTLE_UNTIL_FIELD]) == (True, deadline, deadline)
+    assert row['claims'] == [] and not cards(strict, 'f1')
+
+    assert await run(deadline + timedelta(seconds=1)) == 'committed'
+    (card,) = cards(strict, 'f1')
+    assert not planner_open(card)
+    assert not strict.rows[path('f1')]['v3_pending']
+    assert strict.rows[path('f1')]['v3_pending_since'] is None
+    assert strict.rows[path('f1')][policy.SETTLE_UNTIL_FIELD] is None
+
+
+@pytest.mark.asyncio
+async def test_older_hold_survives_newer_card_leaving_the_page(strict, monkeypatch):
+    def at(seconds):
+        return T0 + timedelta(seconds=seconds)
+
+    async def run(seconds):
+        outcome = await reconcile_at(
+            strict, monkeypatch, at(seconds), loader=lambda *a, **kw: load_pending_page(strict, *a, **kw)
+        )
+        assert outcome == 'committed'
+
+    put(strict, talk('live', at(4415), 600, at(5015)))
+    await run(5015)
+    put(strict, talk('f1', T0, 120, at(5270)))
+    await run(5270)
+    assert strict.rows[path('f1')][policy.SETTLE_UNTIL_FIELD] == at(5570)
+    await run(5315)
+    assert not strict.rows[path('live')]['v3_pending']
+    assert 'live' not in load_pending_page(strict, UID)[0]
+
+    # An unrelated empty sync forces a pass after the newer card has left the loaded page.
+    put(strict, talk('empty', at(2000), 10, at(5370)))
+    await run(5370)
+    assert not cards(strict, 'f1')
+
+    put(strict, talk('next', at(5320), 90, at(5420)))
+    await run(5420)
+    put(strict, talk('f2', at(121), 120, at(5461)))
+    await run(5461)
+    await run(5570)
+    await run(5760)
+    assert not cards(strict, 'f1') and not cards(strict, 'f2')
+    assert all(strict.rows[path(rid)]['v3_pending_since'] == at(5761) for rid in ('f1', 'f2'))
+
+    await run(5761)
+    (card,) = cards(strict, 'f1')
+    assert cards(strict, 'f2') == [card]
+    assert card['v3_recording_ids'] == ['f1', 'f2'] and not planner_open(card)
+
+
+def test_settlement_counter_is_exported_by_sync():
+    config = yaml.safe_load((Path(__file__).resolve().parents[2] / 'deploy/cloud_run_gmp_sync.yaml').read_text())
+    keep = next(rule for rule in config['spec']['endpoints'][0]['metricRelabeling'] if rule['action'] == 'keep')
+    assert re.fullmatch(keep['regex'], 'omi_conversations_v3_settle_older_total')
 
 
 @pytest.mark.asyncio

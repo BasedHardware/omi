@@ -84,26 +84,49 @@ def test_native_ready_name_survives_live_tombstone_and_retains_same_revision(mon
 
 
 @pytest.mark.asyncio
-async def test_busy_native_ready_leaves_cloud_task_retryable(monkeypatch):
+@pytest.mark.parametrize('trigger, background', [('native_manual_ready', False), ('settlement_deadline', True)])
+async def test_busy_priority_wake_leaves_cloud_task_retryable(monkeypatch, trigger, background):
     from starlette.requests import Request
 
     from routers import conversations_v3_tasks
 
     lanes = []
 
-    async def busy(uid, *, background=False):
+    async def reconcile(uid, *, background=False):
         lanes.append(background)
-        return 'busy'
+        return 'busy' if len(lanes) < 3 else 'committed'
 
-    monkeypatch.setattr(service, 'reconcile', busy)
+    monkeypatch.setattr(service, 'reconcile', reconcile)
     http_request = Request({'type': 'http', 'headers': []})
     request = conversations_v3_tasks.ReconcileRequest(uid='owner')
     assert await conversations_v3_tasks.reconcile(request, http_request) == {'outcome': 'busy'}
-    request = conversations_v3_tasks.ReconcileRequest(uid='owner', trigger='native_manual_ready')
+    request = conversations_v3_tasks.ReconcileRequest(uid='owner', trigger=trigger)
     with pytest.raises(HTTPException) as error:
         await conversations_v3_tasks.reconcile(request, http_request)
     assert error.value.status_code == 503
-    assert lanes == [True, False]
+    assert await conversations_v3_tasks.reconcile(request, http_request) == {'outcome': 'committed'}
+    assert lanes == [True, background, background]
+
+
+def test_settlement_deadline_and_arrival_wakes_do_not_share_same_minute_name(monkeypatch):
+    tasks = {}
+    monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://test.invalid')
+
+    def enqueue(queue, url, name, payload, *, schedule_at):
+        tasks.setdefault(name, (payload, schedule_at))
+
+    monkeypatch.setattr(triggers, 'enqueue_named_task', enqueue)
+    start = datetime(2026, 11, 16, 12, 0, tzinfo=timezone.utc)
+    for seconds in (15.1, 15.1, 29):
+        triggers.enqueue('owner', at=start + timedelta(seconds=seconds), settlement=True)
+    triggers.enqueue('owner', at=start + timedelta(seconds=10))
+
+    epoch = int(start.timestamp())
+    assert list(tasks.values()) == [
+        ({'uid': 'owner', 'trigger': 'settlement_deadline'}, epoch + 16),
+        ({'uid': 'owner', 'trigger': 'settlement_deadline'}, epoch + 29),
+        ({'uid': 'owner'}, epoch + 10),
+    ]
 
 
 def test_scheduled_wake_rounds_up_and_coalesces_in_delivery_minute(monkeypatch):

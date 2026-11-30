@@ -70,7 +70,7 @@ from config.conversations_v3 import (
 )
 from utils.batch_pipeline import empty_transcription
 from utils.sync import capture_end
-from utils.conversations.v3.outline import SUCCESSOR_HOLD
+from utils.conversations.v3.outline import SETTLE_UNTIL, SUCCESSOR_HOLD
 from utils.conversations import terminal_settled
 from utils.conversations.v3 import Conflict, UnlockedPage, metrics, policy, preview_wakes, request_log_trace_id
 from utils.observability.fallback import record_fallback
@@ -1692,6 +1692,16 @@ def commit_projection(
                 continue
             if recording.get('discarded'):
                 continue  # Existing custody is retained even when terminal cleanup is disabled.
+            hold_patch = {}
+            unreadable = (
+                recording.get('_v3_unreadable')
+                and recording.get('v3_pending')
+                and policy.builder_eligible({**recording, '_v3_unreadable': False})
+            )
+            if key == 'builder' and final and clear_pending and not unreadable:
+                deadline = recording.get(SETTLE_UNTIL)
+                if deadline != observed[rid].get(policy.SETTLE_UNTIL_FIELD):
+                    hold_patch[policy.SETTLE_UNTIL_FIELD] = deadline
             if rid in batch_moved or rid in moved:
                 # Merge onto the re-read document; never write the stale snapshot's view of a live source.
                 claims = [c for c in observed[rid].get('claims') or [] if c['conversation_id'] not in replaced]
@@ -1704,6 +1714,7 @@ def commit_projection(
                     claims.extend({'conversation_id': row['id'], **span} for span in spans)
                 # The new speech is still owed to the next pass; leave purge decisions to that pass.
                 update = {
+                    **(hold_patch if hold_patch.get(policy.SETTLE_UNTIL_FIELD) is not None else {}),
                     'claims': unique_claims(claims),
                     'v3_pending': True,
                     'v3_pending_since': observed[rid].get('v3_pending_since')
@@ -1728,6 +1739,7 @@ def commit_projection(
             if not clear_pending and wake_at is not None and recording.get('v3_pending'):
                 wake_at = min(wake_at, existing_pending_at or wake_at)
             update = {
+                **hold_patch,
                 'claims': claims,
                 # A backfill conversion hides its donor as a recording in the first batch; until the
                 # final batch commits, it keeps a durable obligation so an interrupted run is rebuilt
@@ -1753,6 +1765,10 @@ def commit_projection(
                 and recording.get('status') == 'completed',
                 **(backfill_conversion(recording) if recording.get('_v3_derive') else {}),
             }
+            if unreadable:
+                # A failed read cannot discharge the source's pending work or its existing hold.
+                for field in ('v3_pending', 'v3_pending_since', 'v3_audio_purge_pending'):
+                    update.pop(field)
             if recording.get('_v3_rederive_live'):
                 # A live re-derive loads only settled sources (never pending) and changes nothing but their
                 # claims: it never arms or cancels an audio purge, so undo can restore every row it touched.

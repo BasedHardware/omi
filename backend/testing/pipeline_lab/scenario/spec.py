@@ -49,7 +49,8 @@ must still pass: a scenario whose unnamed check fails is ``failed``, not ``xfail
   ``visible``, ``on_home``, ``manual_end``, ``hidden_reason``, ``min_words``, ``kind``; ``titled`` and
   ``has_notes`` (the stored row has a non-empty title, overview); ``home_titled`` and ``home_has_notes``
   (the same, in the Home route's row; false when it is not on Home); ``holders`` (how many live
-  conversations hold the label: ``1`` means nothing was duplicated). Every field must hold for one holder.
+  conversations hold the label: ``0`` means no conversation holds it, ``1`` means nothing was duplicated).
+  Every other field must hold for one holder.
 - ``no_hidden_with`` (a label): no hidden conversation holds its speech.
 - ``recording`` (a label): ``fast_finish``, the outcome ``fast_finish.run`` returned for it (``written``,
   ``privacy_blocked``, ...), or ``"none"`` when no pass ran.
@@ -435,8 +436,8 @@ def fill_lines(
 
 
 def _lines(raw: Any, where: str, audio: tuple[float, float], seed: int) -> tuple[Line, ...]:
-    if not isinstance(raw, list) or not raw:
-        raise ScenarioError(f'{where}: speech must be a non-empty list')
+    if not isinstance(raw, list):
+        raise ScenarioError(f'{where}: speech must be a list')
     lines: list[Line] = []
     for i, item in enumerate(raw):
         here = f'{where}[{i}]'

@@ -564,9 +564,33 @@ def stretches(
 
 
 def _audio_covers(members, left, right):
-    """Whether the loaded recordings' audio covers ``[left, right]`` (joins within policy.CAPTURE_SKEW)."""
+    """Whether successfully transcribed audio covers the gap, allowing capture clock skew at joins."""
+    spans = []
+    for row in members:
+        projected = row.get('record_projection_revision')
+        if (
+            row.get('status') != 'completed'
+            or policy.transcription_pending(row)
+            or policy.transcription_failed(row)
+            or (row.get('record_lane_owner') in policy.BATCH_RECORD_OWNERS and not projected)
+            or not (projected or row.get('transcript_segments'))
+        ):
+            continue
+        start = (
+            policy.capture_clock(row.get('server_batch_audio_start'))
+            or utc(row.get('recorded_start'))
+            or utc(row.get('started_at'))
+        )
+        end = (
+            policy.capture_clock(row.get('server_batch_audio_end'))
+            or utc(row.get('sync_recorded_end_at'))
+            or utc(row.get('recorded_end'))
+            or utc(row.get('finished_at'))
+        )
+        if start is not None and end is not None and end > start:
+            spans.append((start, end))
     cursor = left
-    for start, end in sorted(bounds for bounds in map(_bounds, members) if None not in bounds):
+    for start, end in sorted(spans):
         if start > cursor + policy.CAPTURE_SKEW:
             break
         cursor = max(cursor, end)
@@ -581,8 +605,9 @@ def _settle_older(groups, members, now, silence_gap, lock_delay):
     arrival, and the next file of the same talk, landing a minute later, became a card of its own. A stretch that
     is old by its speech clock but not yet by its landing clock, and whose next silence gap of audio has not landed,
     is left out until its own lock delay has passed after its last landing, as the newest stretch waits, with its
-    sources pending until then (SETTLE_UNTIL); a file landing meanwhile joins it. A stretch with a placed source
-    (claims), a source it shares with another stretch, or a manual-end or window-cap bound is planned as before.
+    sources pending until then (SETTLE_UNTIL); a file landing meanwhile joins it. The stored hold remembers this
+    decision when the newer speech leaves the loaded page. A placed, shared, manually ended or capped stretch
+    is planned as before.
     """
     by_id = {row['id']: row for row in members}
     stretch_of = {}
@@ -592,12 +617,13 @@ def _settle_older(groups, members, now, silence_gap, lock_delay):
     kept = []
     for index, group in enumerate(groups):
         rids = group_rids(group)
+        held = [by_id[rid][policy.SETTLE_UNTIL_FIELD] for rid in rids if by_id[rid].get(policy.SETTLE_UNTIL_FIELD)]
+        deadline = max([group['settle_from'] + lock_delay, *held])
         if (
-            index + 1 < len(groups)
-            # Settled by its speech clock, not yet by its landing clock (an older stretch is only locked once that
-            # delay has passed or a manual end cut it): old speech that has just landed.
+            (index + 1 < len(groups) or held)
             and now - group['end'] >= lock_delay
-            and not group['locked']
+            and now < deadline
+            and not group['manual_end']
             # Recorded silence after it proves it ended; audio not yet landed may still carry its speech.
             and not _audio_covers(members, group['end'], group['end'] + silence_gap)
             and not group.get('after_manual_end')
@@ -606,7 +632,7 @@ def _settle_older(groups, members, now, silence_gap, lock_delay):
             and all(not by_id[rid].get('claims') and stretch_of[rid] == {index} for rid in rids)
         ):
             for rid in rids:
-                by_id[rid][SETTLE_UNTIL] = group['settle_from'] + lock_delay
+                by_id[rid][SETTLE_UNTIL] = deadline
             continue
         kept.append(group)
     return kept
