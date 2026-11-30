@@ -572,8 +572,12 @@ class VendorHealthService:
         clock: Callable[[], float] = time.time,
         rng: Callable[[], float] = random.random,
         background: bool = True,
+        fleet_slots: bool = False,
     ) -> None:
         self.shared, self.local = shared, local or MemoryStore()
+        # Serving: in-flight slots are a fleet-wide bound, so without the shared store no slot is
+        # granted (one pod's local set cannot enforce it). Tests and tools may use local slots.
+        self.fleet_slots = fleet_slots
         self.routes, self.settings, self.enabled = routes, settings, enabled
         self.clock, self.rng, self.background = clock, rng, background
         self._lock = threading.Lock()
@@ -729,6 +733,8 @@ class VendorHealthService:
             limit = config.in_flight_limit(service, self.settings().for_vendor(service))
             if limit <= 0:
                 return True
+            if self.shared is None and self.fleet_slots:
+                return False
             now = self.clock()
             store = self.shared if self.shared is not None else self.local
             return store.take_slot(service, member, now, limit)
@@ -751,6 +757,8 @@ class VendorHealthService:
         try:
             if service not in contracts.VENDOR_SERVICES or not self.enabled():
                 return 0
+            if self.shared is None and self.fleet_slots:
+                return 0
             limit = config.in_flight_limit(service, self.settings().for_vendor(service))
             store = self.shared if self.shared is not None else self.local
             return max(0, limit - store.slots_in_use(service, self.clock()))
@@ -763,6 +771,8 @@ class VendorHealthService:
         Pacing only (each pump move is its own fenced transaction): local-only state paces per pod.
         """
         try:
+            if self.shared is None and self.fleet_slots:
+                return False  # no fleet-wide token: no pass (one per pod would multiply the pacing)
             store = self.shared if self.shared is not None else self.local
             # The probe token's SET NX PX, under its own key (vh:v1:overflow_pump:probe).
             return bool(store.try_probe('overflow_pump', self.clock(), interval_seconds))
@@ -924,7 +934,8 @@ _service_lock = threading.Lock()
 
 
 def get_vendor_health(routes: Callable[[], Mapping[str, contracts.RouteConfig]] | None = None) -> VendorHealthService:
-    """The process's service. Redis client creation failure leaves it process-local only."""
+    """The process's service. Redis client creation failure leaves it process-local only (and then
+    it grants no vendor in-flight slot, so vendor calls wait rather than exceed the fleet bound)."""
     global _service
     with _service_lock:
         if _service is None:
@@ -936,7 +947,7 @@ def get_vendor_health(routes: Callable[[], Mapping[str, contracts.RouteConfig]] 
             except Exception as error:
                 logger.warning('event=batch_vendor_health outcome=local_only exception_type=%s', type(error).__name__)
                 shared = None
-            _service = VendorHealthService(shared=shared)
+            _service = VendorHealthService(shared=shared, fleet_slots=True)
         if routes is not None:
             _service.routes = routes
         return _service

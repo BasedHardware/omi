@@ -130,6 +130,16 @@ def test_no_stamp_outside_the_cohort_with_legacy_on_or_the_kill_switch(monkeypat
     assert decision.reason is Reason.KILL_SWITCH and rs.overflow_language(decision, SUPPORTED) is None
 
 
+def test_the_builtin_table_never_stamps_or_names_an_overflow_vendor(monkeypatch):
+    # An unset or unusable table serves today's routing: Modulate only where Parakeet cannot serve.
+    _cohort(monkeypatch)
+    monkeypatch.setattr(rs, 'current_table', lambda: (c.BUILTIN_TABLE, c.VendorRouteTableOutcome.BUILTIN))
+    decision = _select(SUPPORTED)
+    assert decision.selected == 'gpu' and decision.table_version == c.BUILTIN_TABLE.table_version
+    assert rs.overflow_language(decision, SUPPORTED) is None
+    assert rs.overflow_vendors(SUPPORTED) == ()
+
+
 def test_cohort_is_rechecked_at_the_current_percent(monkeypatch):
     _cohort(monkeypatch)
     job = {'owner_id': UID, 'policy': {'batch_percent': 100.0}}

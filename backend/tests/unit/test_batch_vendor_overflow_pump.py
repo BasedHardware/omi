@@ -221,8 +221,43 @@ def test_units_outside_the_rule_never_move(store, case):
     outbox = Outbox()
     result = run(store, outbox, h, in_cohort=(lambda job: False) if case == 'out_of_cohort' else (lambda job: True))
     assert result.moved == 0 and outbox.enqueued == []
-    assert store.get('jobs', 'u')['state'] in {'ready', 'leased'}
+    job = store.get('jobs', 'u')
+    assert job['state'] in {'ready', 'leased'}
     assert h.free_slots('modulate') == health_config.DEFAULT_MAX_IN_FLIGHT['modulate']  # no slot leaked
+    # A row the pump read but could not move leaves the scan: re-dated to its wait's end, or unstamped.
+    if case == 'deferred':
+        assert job['overflow_due_at'] == NOW - 30 + ENTER and job['overflow_language'] == 'en'
+    if case == 'out_of_cohort':
+        assert 'overflow_due_at' not in job and 'overflow_language' not in job
+
+
+def test_rows_that_cannot_move_never_hold_the_scan_prefix(store):
+    # After a ramp-down, a prefix of stamped rows now outside the cohort must not starve the
+    # included row behind it: each pass takes the rows it could not move out of the scan.
+    for index in range(AGED_READY_SCAN_LIMIT + 20):
+        gpu_unit(store, f'excluded-{index}', OWNERS[1], enqueued_at=NOW - ENTER - 5000, capture_at=float(index))
+    gpu_unit(store, 'included', OWNERS[0], enqueued_at=NOW - ENTER - 10)
+    in_cohort = lambda job: job['owner_id'] == OWNERS[0]  # noqa: E731
+    h = health()
+    first = run(store, Outbox(), h, in_cohort=in_cohort)
+    assert (first.scanned, first.settled, first.moved) == (AGED_READY_SCAN_LIMIT, AGED_READY_SCAN_LIMIT, 0)
+    second = run(store, Outbox(), h, in_cohort=in_cohort)
+    assert (second.settled, second.moved) == (20, 1)
+    assert store.get('jobs', 'included')['state'] == PENDING
+    assert run(store, Outbox(), h, in_cohort=in_cohort).scanned == 0  # nothing left to re-read
+    assert store.get('jobs', 'excluded-0')['state'] == 'ready'  # still the GPU's
+
+
+def test_the_move_rechecks_the_cohort_on_its_own_read(store):
+    # The scan saw the owner inside the cohort; the transaction's fresh read no longer does.
+    gpu_unit(store, 'u', OWNERS[0], enqueued_at=NOW - ENTER - 100)
+    answers = iter([True, False])
+    h = health(limits={'modulate': 1})
+    result = run(store, Outbox(), h, vendors=('modulate',), in_cohort=lambda job: next(answers, False))
+    assert (result.moved, result.settled) == (0, 1)
+    job = store.get('jobs', 'u')
+    assert job['state'] == 'ready' and 'overflow_due_at' not in job  # stays the GPU's, out of the scan
+    assert h.free_slots('modulate') == 1
 
 
 def test_kill_switch_no_slots_or_no_vendor_reads_nothing(store, monkeypatch):
@@ -389,6 +424,63 @@ def test_a_full_vendor_passes_to_the_next_one_with_a_slot(store):
     h = SlotHealth(full={'modulate'})
     assert _stage(store, h)._healthy('u', store.get('jobs', 'u'), ['modulate', 'soniox']) == 'soniox'
     assert h.reserved == ['soniox']
+
+
+class NoAudio:
+    def fetch_audio(self, item):
+        raise AssertionError('a unit waiting for a slot must not read its audio')
+
+
+@pytest.mark.parametrize('armed', [True, False], ids=['armed', 'unarmed'])
+def test_a_unit_with_no_free_slot_waits_before_reading_its_audio(store, armed):
+    # Every delivery that would call a vendor needs its slot, armed routing or not, and a slot wait
+    # costs no download, decode or inspection.
+    gpu_unit(store, 'u', OWNERS[0], enqueued_at=NOW - ENTER - 100)
+    h = health(limits={'modulate': 1, 'soniox': 1})
+    assert run(store, Outbox(), h, vendors=('modulate',)).moved == 1
+    h.release_slot('modulate', 'u')
+    assert h.take_slot('modulate', 'other') and h.take_slot('soniox', 'other')
+    stage = ProviderSttStage(
+        store, NoAudio(), allowed=lambda *_: True, health=h, clock=Clock(NOW + 5), armed=lambda: armed
+    )
+    outcome = stage.run('u')
+    assert (outcome.outcome, outcome.reason) == ('deferred', 'not_due')
+    assert NOW + 5 + SLOT_RETRY_SECONDS <= outcome.available_at <= NOW + 5 + 2 * SLOT_RETRY_SECONDS
+    assert store.get('jobs', 'u')['state'] == PENDING and 'provider_intent' not in store.get('jobs', 'u')
+
+
+def test_a_unit_that_left_the_stage_gives_its_slot_back(store):
+    gpu_unit(store, 'u', OWNERS[0], enqueued_at=NOW - ENTER - 100)
+    h = health(limits={'modulate': 1})
+    assert run(store, Outbox(), h, vendors=('modulate',)).moved == 1 and h.free_slots('modulate') == 0
+    store.run(lambda tx: tx.put('jobs', 'u', {**tx.get('jobs', 'u'), 'state': 'committed'}))  # purged or settled
+    outcome = ProviderSttStage(store, NoAudio(), health=h, clock=Clock(NOW + 5)).run('u')
+    assert (outcome.outcome, outcome.reason) == ('done', 'superseded')
+    assert h.free_slots('modulate') == 1
+
+
+def test_serving_slots_fail_closed_without_a_shared_store():
+    serving = vh.VendorHealthService(shared=None, fleet_slots=True, background=False)
+    assert serving.take_slot('modulate', 'u') is False and serving.free_slots('modulate') == 0
+    assert vh.VendorHealthService(shared=None, background=False).take_slot('modulate', 'u') is True
+
+
+def test_a_serving_service_without_redis_grants_no_slot_or_pump_token(monkeypatch):
+    # Redis client creation fails on two pods: neither may grant slots or pace the pump locally.
+    from database import redis_connection
+
+    def unavailable(*args, **kwargs):
+        raise ConnectionError('synthetic redis configuration failure')
+
+    monkeypatch.setattr(redis_connection, 'create_bounded_redis_client', unavailable)
+    pods = []
+    for _ in range(2):
+        monkeypatch.setattr(vh, '_service', None)
+        pods.append(vh.get_vendor_health())
+    assert pods[0] is not pods[1] and all(pod.shared is None for pod in pods)
+    for pod in pods:
+        assert pod.take_slot('modulate', 'u') is False and pod.free_slots('modulate') == 0
+        assert pod.try_overflow_pump(pump.PUMP_INTERVAL_SECONDS) is False
 
 
 def test_a_cap_refusal_gives_the_slot_back(store):

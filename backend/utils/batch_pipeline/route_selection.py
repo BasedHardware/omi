@@ -285,6 +285,8 @@ def overflow_vendors(language: str | None) -> tuple[str, ...]:
     """
     try:
         table, _outcome = current_table()
+        if table is contracts.BUILTIN_TABLE:
+            return ()  # today's routing: only a configured table sends GPU work to a vendor
         return tuple(
             option.route
             for option in contracts.capable_options(table, language)
@@ -312,6 +314,8 @@ def overflow_language(decision: RouteDecision, language: str | None) -> str | No
         ):
             return None
         table, _outcome = current_table()
+        if table is contracts.BUILTIN_TABLE:
+            return None  # today's routing (unset or unusable table): never stamped
         normalized = contracts.normalized_language(language)
         vendors = [
             option.route
