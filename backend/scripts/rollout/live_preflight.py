@@ -484,18 +484,7 @@ class Prover:
             raise Unread('prometheus', 'invalid_sample')
         return values
 
-    def metric_latest(self, query: str) -> list[dict]:
-        """Latest (value, age_seconds) per series.
-
-        The write-boundary gate asks whether a target is up now; a single zero
-        sample inside the window is revision churn under R-20261129-01, and the
-        coverage alerts already own sustained outages with a 30m `for`. Returning
-        every sample would make the gate unpassable while a deployer holds 90/10.
-        A target that disappears keeps its last value for a staleness window, so
-        the sample's age is part of the answer: anything older than
-        SCRAPE_STALE_SECONDS refuses even when that stale value is 1.
-        """
-        end = time.time()
+    def matrix(self, query: str, end: float) -> list[dict]:
         params = urllib.parse.urlencode({'query': query, 'start': end - 1800, 'end': end, 'step': 60})
         data = self.request(
             f'https://monitoring.googleapis.com/v1/projects/{self.project}/location/global/'
@@ -503,19 +492,54 @@ class Prover:
         )
         if data.get('status') != 'success' or data.get('data', {}).get('resultType') != 'matrix':
             raise Unread('prometheus', 'invalid_matrix')
+        return data['data']['result']
+
+    @staticmethod
+    def series_key(metric: dict) -> tuple[tuple[str, Any], ...]:
+        """Pair one series across queries; function results drop the metric name."""
+        return tuple(sorted((name, value) for name, value in metric.items() if name != '__name__'))
+
+    def metric_latest(self, query: str) -> list[dict]:
+        """Latest (value, raw sample age_seconds) per series.
+
+        The write-boundary gate asks whether a target is up now; a single zero
+        sample inside the window is revision churn under R-20261129-01, and the
+        coverage alerts already own sustained outages with a 30m `for`. Returning
+        every sample would make the gate unpassable while a deployer holds 90/10.
+
+        A target that disappears keeps its last value for a staleness window, so
+        the sample's age is part of the answer: anything older than
+        SCRAPE_STALE_SECONDS refuses even when that stale value is 1. The range
+        reply cannot supply that age by itself: every point is stamped with the
+        *evaluation* step and the engine reuses the last raw sample at each step,
+        so a scrape that stopped an hour ago still looks fresh at the current one.
+        `timestamp()` carries the raw sample time for the same series; that is the
+        only stamp this gate trusts, and a series whose raw stamp cannot be paired
+        has an unproved age and is reported stale.
+        """
+        end = time.time()
+        results = self.matrix(query, end)
+        stamps = {
+            self.series_key(series.get('metric') or {}): float(series['values'][-1][1])
+            for series in self.matrix(f'timestamp({query})', end)
+            if series.get('values')
+        }
         latest = []
-        for series in data['data']['result']:
+        for series in results:
             points = series.get('values') or []
+            metric = series.get('metric') or {}
             if not points:
-                latest.append({'value': float('nan'), 'age': float('inf'), 'metric': series.get('metric') or {}})
+                latest.append({'value': float('nan'), 'age': float('inf'), 'metric': metric})
                 continue
-            value, stamp = float(points[-1][1]), float(points[-1][0])
+            value = float(points[-1][1])
             if not math.isfinite(value):
                 raise Unread('prometheus', 'invalid_sample')
-            latest.append({'value': value, 'age': end - stamp, 'metric': series.get('metric') or {}})
+            stamp = stamps.get(self.series_key(metric))
+            age = end - stamp if stamp is not None and math.isfinite(stamp) else float('inf')
+            latest.append({'value': value, 'age': age, 'metric': metric})
         return latest
 
-    def expected_targets(self, runtime: dict) -> int:
+    def expected_targets(self, runtime: dict) -> list[str]:
         """Scrape targets the runtime currently advertises.
 
         GKE roles are scraped per pod, so every live pod that is not terminating
