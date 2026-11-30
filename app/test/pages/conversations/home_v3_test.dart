@@ -2048,6 +2048,89 @@ void main() {
       });
     });
 
+    // Nik, 2026-11-30 (TestFlight 1.0.603 build 1658): End must keep him on the conversation, which shows its
+    // title and then its summary. Reliability experiment fast_end_feedback.
+    testWidgets('fast_end_feedback: End keeps the conversation page and turns it to Summary', (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        ReliabilityExperiments.overrideForTesting({'fast_end_feedback'});
+        addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+        final palette = OmiColors.active;
+        addTearDown(() => OmiColors.active = palette);
+        OmiColors.active = OmiColors.forBrightness(Brightness.dark);
+        final home = await _pumpHome(tester, v3: true, boundary: boundary, theme: theme(), size: const Size(393, 852));
+        home.capture.segments = [];
+        home.detailSegments = [];
+        home.liveRecordingIds = [home.capture.activeRecordingId!];
+        home.publishManualEnds();
+        Future<bool> openRoute(String route, {bool Function()? canOpen}) async => false;
+        HomeNavigation.register(openRoute);
+        addTearDown(() => HomeNavigation.unregister(openRoute));
+        await home.conversationsV3.refresh();
+        await tester.pump();
+        await tester.tap(find.text('Launch checklist'));
+        await settleDetailTab(tester);
+        await tester.pump(const Duration(milliseconds: 500));
+
+        await tester.tap(endButton);
+        await settleDetailTab(tester);
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(home.capture.endCalls, 1);
+        expect(find.byType(ConversationDetailPage), findsOneWidget, reason: 'End does not return to Home');
+        expect(find.byKey(const Key('live_summary_writing')), findsOneWidget,
+            reason: 'the Summary tab is in front and says the summary is being written');
+        expect(find.byKey(const Key('home_processing_row')), findsNothing);
+        expect(find.byKey(const Key('conversation_when_live')), findsNothing, reason: 'the header stops saying Live');
+        expect(endButton, findsNothing, reason: 'an accepted End leaves nothing to end on this page');
+        await shoot(tester, '006-mobile-ios-end-keeps-conversation-page');
+        await _dispose(tester, home);
+        debugDefaultTargetPlatformOverride = null;
+      });
+    });
+
+    testWidgets('experimental design with fast_end_feedback: End reveals Summary on the conversation page',
+        (tester) async {
+      await withClock(Clock.fixed(_now), () async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        addTearDown(() => debugDefaultTargetPlatformOverride = null);
+        ReliabilityExperiments.overrideForTesting({'fast_end_feedback'});
+        ExperimentalDesign.debugOverride = true;
+        addTearDown(() => ExperimentalDesign.debugOverride = null);
+        addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
+        final palette = OmiColors.active;
+        addTearDown(() => OmiColors.active = palette);
+        OmiColors.active = OmiColors.forBrightness(Brightness.dark);
+        final home = await _pumpHome(tester, v3: true, boundary: boundary, theme: theme(), size: const Size(393, 852));
+        home.capture.segments = [];
+        home.detailSegments = [];
+        home.liveRecordingIds = [home.capture.activeRecordingId!];
+        home.publishManualEnds();
+        Future<bool> openRoute(String route, {bool Function()? canOpen}) async => false;
+        HomeNavigation.register(openRoute);
+        addTearDown(() => HomeNavigation.unregister(openRoute));
+        await home.conversationsV3.refresh();
+        await tester.pump();
+        await tester.tap(find.text('Launch checklist'));
+        await settleDetailTab(tester);
+        await tester.pump(const Duration(milliseconds: 500));
+
+        await tester.tap(endButton);
+        await settleDetailTab(tester);
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(home.capture.endCalls, 1);
+        expect(find.byType(ConversationDetailPage), findsOneWidget, reason: 'End does not return to Home');
+        expect(find.byKey(const Key('live_summary_writing')), findsOneWidget,
+            reason: 'the Summary tab is in front and says the summary is being written');
+        expect(find.byKey(const Key('home_processing_row')), findsNothing);
+        expect(find.byKey(const Key('conversation_when_live')), findsNothing, reason: 'the header stops saying Live');
+        expect(endButton, findsNothing, reason: 'an accepted End leaves nothing to end on this page');
+        await shoot(tester, '007-mobile-ios-end-keeps-conversation-page-experimental');
+        await _dispose(tester, home);
+        debugDefaultTargetPlatformOverride = null;
+      });
+    });
+
     testWidgets('End on a live detail with no local segments returns to Processing', (tester) async {
       await withClock(Clock.fixed(_now), () async {
         debugDefaultTargetPlatformOverride = TargetPlatform.iOS;

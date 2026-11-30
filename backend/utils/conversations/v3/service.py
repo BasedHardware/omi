@@ -795,15 +795,20 @@ async def _plan_projection(
             reserved = {merged['id'], *merged['_v3_absorbed']}
             candidates = proposed[:index] + proposed[index + 1 :]
         hold = cuts[2] if cuts else ()
-        windows = planner.preserve_finished_windows(
-            candidates, immutable, recordings, protect_provisional=custom_timing, ownership=ownership, held=hold
+        absorb = not derive and not budgets  # late speech joins a published card only on an uncut plan
+        preserve = partial(
+            planner.preserve_finished_windows,
+            protect_provisional=custom_timing,
+            ownership=ownership,
+            held=hold,
+            absorb_late=absorb,
+            now=now,
         )
+        windows = preserve(candidates, immutable, recordings)
         if reserved.intersection(window.get('existing_id') for window in windows):
             merge = None
             reserved.clear()
-            windows = planner.preserve_finished_windows(
-                proposed, immutable, recordings, protect_provisional=custom_timing, ownership=ownership, held=hold
-            )
+            windows = preserve(proposed, immutable, recordings)
         return windows, merge, reserved
 
     async def build(windows, merge, reserved, effects=None):

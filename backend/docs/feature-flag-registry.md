@@ -19,6 +19,9 @@ no terminal ruling is recorded yet.
 
 ## Contributing registry rows
 
+- Deadline and decided-reader failures gate new or edited rows and keys with added readers, including aliases, against the merge-base with `origin/main`. The registry's consistency checks still scan the entire tree.
+- [The committed debt baseline](../../config/feature-flag-registry-baseline.json) records the initial overdue keys and their required actions. It may only shrink as rows are resolved. The daily deadline tracker lists overdue rows even when the diff leaves them untouched.
+- A reviewed [ruling record](../../config/feature-flag-registry-rulings.json) lists approved `keys`, a `decision_ref`, and a `done_by` date. For those keys, it defers earlier review and ramp deadlines through the completion date and seven-day grace. Keep the original dates and extension. After the grace period, the original deadlines apply again.
 - One due date: the later of `review_by` and `extension.until`; pending rollout ramps also enforce `done_by` with the same extension and seven-day grace.
 - One `extension: {until, reason, by, granted}` per row, at most 14 days; grants cannot be future-dated. Explain the delay and name the owning lane. Do not move original dates later or remove an applicable ramp deadline.
 - The owner cap of five counts pending/undecided rollout rows without a live dated ramp, including ramps past grace and all additions in the same diff; shared rows count once per distinct lane token, and new rows cannot name account tokens.
