@@ -1479,6 +1479,9 @@ public class ProactiveAssistantsPlugin: NSObject {
     screenCaptureFailureTracker.reset()
     lastCaptureSucceeded = true
 
+    // A setting turned off during sleep (e.g. by settings sync) wins over resuming.
+    stopMonitoringIfSettingOffAfterInterruption(reason: "wake")
+
     // If we were monitoring before sleep, reinitialize capture service and restart timer
     if wasMonitoringBeforeSleep && isMonitoring && !isScreenLocked {
       log("ProactiveAssistantsPlugin: Restarting screen capture after wake")
@@ -1492,7 +1495,9 @@ public class ProactiveAssistantsPlugin: NSObject {
       // Restart capture timer after a brief delay to let the system settle
       pauseCaptureForSystemInterruption()
       DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-        guard let self = self, self.isMonitoring, !self.isScreenLocked else { return }
+        guard let self = self, self.isMonitoring, !self.isScreenLocked,
+          AssistantSettings.shared.screenAnalysisEnabled
+        else { return }
         self.resumeCaptureAfterSystemInterruption(reason: "system wake")
         log("ProactiveAssistantsPlugin: Capture scheduling resumed after wake")
       }
@@ -1511,6 +1516,24 @@ public class ProactiveAssistantsPlugin: NSObject {
     pauseCaptureForSystemInterruption()
     monitoringSessionTracker.pause(at: Date(), source: .screenLock)
     persistMonitoringSessionIfActive()
+  }
+
+  /// Lock and sleep only pause timers, so monitoring can still be "on" at unlock or
+  /// wake after the setting was turned off. That case stops instead of resuming.
+  nonisolated static func shouldStopMonitoringAfterInterruption(
+    isMonitoring: Bool, screenAnalysisEnabled: Bool
+  ) -> Bool {
+    isMonitoring && !screenAnalysisEnabled
+  }
+
+  private func stopMonitoringIfSettingOffAfterInterruption(reason: String) {
+    guard
+      Self.shouldStopMonitoringAfterInterruption(
+        isMonitoring: isMonitoring,
+        screenAnalysisEnabled: AssistantSettings.shared.screenAnalysisEnabled)
+    else { return }
+    log("ProactiveAssistantsPlugin: Screen analysis is off - stopping instead of resuming after \(reason)")
+    stopMonitoring(reason: .settingsSync)
   }
 
   /// A setting turned off during the lock (e.g. by settings sync) must not be overridden.
@@ -1542,6 +1565,8 @@ public class ProactiveAssistantsPlugin: NSObject {
     // Reset failure counter
     screenCaptureFailureTracker.reset()
     lastCaptureSucceeded = true
+
+    stopMonitoringIfSettingOffAfterInterruption(reason: "unlock")
 
     if wasMonitoringBeforeLock && isMonitoring {
       log("ProactiveAssistantsPlugin: Restarting capture timer after unlock")

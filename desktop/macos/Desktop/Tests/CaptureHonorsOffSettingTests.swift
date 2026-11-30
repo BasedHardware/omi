@@ -17,6 +17,21 @@ final class CaptureHonorsOffSettingTests: XCTestCase {
         wasMonitoringBeforeLock: true, isMonitoring: false, screenAnalysisEnabled: true))
   }
 
+  func testWakeOrUnlockStopsCaptureStillRunningWhenSettingIsOff() {
+    XCTAssertTrue(
+      ProactiveAssistantsPlugin.shouldStopMonitoringAfterInterruption(
+        isMonitoring: true, screenAnalysisEnabled: false))
+  }
+
+  func testWakeOrUnlockKeepsCaptureWhenSettingStillOn() {
+    XCTAssertFalse(
+      ProactiveAssistantsPlugin.shouldStopMonitoringAfterInterruption(
+        isMonitoring: true, screenAnalysisEnabled: true))
+    XCTAssertFalse(
+      ProactiveAssistantsPlugin.shouldStopMonitoringAfterInterruption(
+        isMonitoring: false, screenAnalysisEnabled: false))
+  }
+
   @MainActor
   func testNotificationResumeSetsIntentOnBeforeStarting() {
     var events: [String] = []
