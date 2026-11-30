@@ -15683,4 +15683,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get onTheWayCheckingFootnote => '您已有对话的副本。这些副本会保留在此手机上，直到服务器确认没有任何缺失，然后自动清除。';
+
+  @override
+  String get cancelCheckMyOmi => '检查我的 Omi';
 }

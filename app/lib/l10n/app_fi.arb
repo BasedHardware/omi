@@ -4793,5 +4793,6 @@
     "deviceCheckingCopiesCaption": "tallennettuja keskusteluja",
     "deviceCatchUpAlsoChecking": "+ {duration} tarkistetaan",
     "onTheWayCheckingTitle": "Tarkistetaan",
-    "onTheWayCheckingFootnote": "Kopioita keskusteluista, jotka sinulla jo on. Ne säilyvät tällä puhelimella, kunnes palvelin vahvistaa, ettei mitään puutu, ja sitten poistuvat itsestään."
+    "onTheWayCheckingFootnote": "Kopioita keskusteluista, jotka sinulla jo on. Ne säilyvät tällä puhelimella, kunnes palvelin vahvistaa, ettei mitään puutu, ja sitten poistuvat itsestään.",
+    "cancelCheckMyOmi": "Tarkista Omini"
 }

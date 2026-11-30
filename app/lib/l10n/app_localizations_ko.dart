@@ -15713,4 +15713,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get onTheWayCheckingFootnote => '이미 있는 대화의 복사본입니다. 서버가 누락된 항목이 없는지 확인할 때까지 이 휴대폰에 남아 있다가 자동으로 지워집니다.';
+
+  @override
+  String get cancelCheckMyOmi => '내 Omi 확인';
 }

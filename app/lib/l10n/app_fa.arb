@@ -12314,5 +12314,6 @@
     "deviceCheckingCopiesCaption": "گفتگوهای ضبط‌شده",
     "deviceCatchUpAlsoChecking": "+ {duration} در حال بررسی",
     "onTheWayCheckingTitle": "در حال بررسی",
-    "onTheWayCheckingFootnote": "نسخه‌هایی از گفتگوهایی که از قبل دارید. این نسخه‌ها روی این گوشی می‌مانند تا سرور تأیید کند هیچ چیزی کم نیست، سپس خودبه‌خود پاک می‌شوند."
+    "onTheWayCheckingFootnote": "نسخه‌هایی از گفتگوهایی که از قبل دارید. این نسخه‌ها روی این گوشی می‌مانند تا سرور تأیید کند هیچ چیزی کم نیست، سپس خودبه‌خود پاک می‌شوند.",
+    "cancelCheckMyOmi": "بررسی Omi من"
 }

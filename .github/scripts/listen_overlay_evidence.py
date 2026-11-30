@@ -120,6 +120,14 @@ def helm_args(chart, values, image, project, runtime_project, overrides, environ
             '--set', f'runtimeGcpProjectId={runtime_project}', '--set-string', pin, *overrides]
 
 
+def image_pin(reference, project):
+    """The tag or digest of one full Listen reference in the deploy's own repository."""
+    match = re.fullmatch(r'gcr\.io/([a-z][a-z0-9-]+)/backend(?::([0-9a-f]{7,40})|@(sha256:[0-9a-f]{64}))',
+                         reference or '')
+    require(match is not None and match.group(1) == project, 'image_invalid')
+    return match.group(2) or match.group(3)
+
+
 class Reader:
     def __init__(self, clock=time.monotonic):
         self.clock = clock
@@ -960,9 +968,12 @@ def produce(request, reader, environ, root, private_file, overrides, now):
             and inputs.get('image_tag') == request['image_tag']
             and not inputs.get('listen_edge_image_digest') and not inputs.get('helm_revision'), 'dispatch_binding')
     require(inputs.get('control_sha', '') == ''
-            and {k: v for k, v in inputs.items() if not k.startswith('evidence_') and k != 'control_sha'}
+            and {k: v for k, v in inputs.items()
+                 if not k.startswith('evidence_') and k not in ('control_sha', 'image_reference')}
             == request['dispatch_inputs'],
             'dispatch_binding')
+    # The digest input rides beside the bound inputs: blank, or exactly the image this request names.
+    require(inputs.get('image_reference', '') in ('', request['image']), 'dispatch_binding')
     if chart_baseline(request):
         require(json_read(inputs['evidence_request'].encode()) == request, 'dispatch_request_binding')
     raw = private_file.read_bytes()
@@ -1100,6 +1111,7 @@ def main():
     p.add_argument('--request', type=Path)
     p.add_argument('--private-file', type=Path)
     p.add_argument('--image-tag')
+    p.add_argument('--image-reference')
     p.add_argument('--project', default='based-hardware')
     p.add_argument('--runtime-project', default='based-hardware')
     p.add_argument('--environment', default='prod')
@@ -1119,6 +1131,10 @@ def main():
             print(canonical(verify_image_only(Reader(), os.environ)).decode())
             return 0
         require(a.output is not None, 'output_required')
+        if a.image_reference is not None:
+            # The deploy passes one full reference; helm_args sets the repository and takes the pin.
+            require(a.mode == 'argv' and a.image_tag is None, 'image_invalid')
+            a.image_tag = image_pin(a.image_reference, a.project)
         overrides = a.overrides_file.read_text().splitlines() if a.overrides_file else []
         if a.mode == 'job':
             from listen_helm_env_overrides import (check_private_env_against_chart, check_translation_endpoint,

@@ -16071,4 +16071,7 @@ class AppLocalizationsTl extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'Mga kopya ng mga pag-uusap na mayroon ka na. Mananatili ang mga ito sa teleponong ito hanggang kumpirmahin ng server na walang kulang, pagkatapos ay magbubura mag-isa.';
+
+  @override
+  String get cancelCheckMyOmi => 'Tingnan ang Aking Omi';
 }

@@ -15934,4 +15934,7 @@ class AppLocalizationsEt extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'Koopiad vestlustest, mis teil juba on. Need jäävad sellesse telefoni, kuni server kinnitab, et midagi ei puudu, ja seejärel kaovad iseenesest.';
+
+  @override
+  String get cancelCheckMyOmi => 'Kontrolli minu Omit';
 }
