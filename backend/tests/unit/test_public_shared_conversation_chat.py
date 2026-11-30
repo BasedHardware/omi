@@ -1414,3 +1414,39 @@ def test_shared_chat_keeps_corrections_on_returned_segments_when_another_targets
     assert conversation is not None
     texts = [segment['text'] for segment in conversation['transcript_segments']]
     assert 0 < len(texts) < 3_000 and texts[0] == 'corrected lead' and 'tail' not in texts
+
+
+@pytest.mark.parametrize(
+    ('at_cut', 'after_cut', 'valid'),
+    [
+        (b'-', b'1}]', True),  # a cut after a minus
+        (b'1e+', b'1}]', True),  # a cut inside an exponent
+        (b'-.', b'1}]', False),  # a fraction with no integer part
+        (b'1.e', b'1}]', False),  # an exponent after a decimal point with no fraction digits
+        (b'1\xc3', b'\xa9}]', False),  # a split UTF-8 character outside a string
+        (b'"caf\xc3', b'\xa9"}]', True),  # a split UTF-8 character inside a string
+    ],
+)
+def test_truncating_read_at_the_decoded_cutoff_refuses_malformed_json_as_main(at_cut, after_cut, valid):
+    """Review round 8: the element cut at exactly 512 KiB decoded must be a valid JSON prefix; main refuses the card
+    (404) when it is not."""
+    head = b'[{"text": "first"}, {"text": "later", "start":'
+    limit = 512 * 1024
+    prefix = head + b' ' * (limit - len(head) - len(at_cut)) + at_cut
+    blob = zlib.compress(prefix + after_cut)
+    conversation = _shared(blob)
+    if valid:
+        assert conversation is not None and [s['text'] for s in conversation['transcript_segments']] == ['first']
+    else:
+        assert conversation is None
+        with pytest.raises(ValueError, match='bounded public transcript'):
+            _truncated(blob)
+
+
+def test_every_cut_of_a_valid_element_is_a_valid_prefix():
+    element = '{"id": "s1", "text": "caf\\u00e9 é \\" ok", "start": -1.5e+3, "end": 0, "x": [true, null, {"a": false}]}'
+    data = element.encode()
+    for cut in range(1, len(data)):
+        text = data[:cut].decode('utf-8', 'ignore')
+        pending = len(text.encode()) != cut
+        assert conversations_db._json_value_cut(text, 0, pending), data[:cut]

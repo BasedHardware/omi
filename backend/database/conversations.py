@@ -731,12 +731,14 @@ class TranscriptExcerpt(list):
 
 
 _JSON_NUMBER = re.compile(r'-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?')
-_JSON_NUMBER_PREFIX = re.compile(r'-?(?:0|[1-9][0-9]*)?(?:\.[0-9]*)?(?:[eE][+-]?[0-9]*)?')
+# A prefix of a JSON number: a fraction needs an integer part, an exponent an integer part and any fraction digits.
+_JSON_NUMBER_PREFIX = re.compile(r'-?(?:(?:0|[1-9][0-9]*)(?:(?:\.[0-9]+)?[eE][+-]?[0-9]*|\.[0-9]*)?)?')
 _JSON_SPACE = ' \t\r\n'
 
 
 def _json_string_end(text: str, index: int) -> int:
-    """End of the JSON string opening at ``index``; -1 if the text ends inside it, -2 if it is malformed."""
+    """End of the JSON string opening at ``index``; -1 if the text ends in its content, -3 if it ends inside an escape,
+    -2 if it is malformed."""
     index += 1
     while index < len(text):
         char = text[index]
@@ -747,13 +749,13 @@ def _json_string_end(text: str, index: int) -> int:
         if char == '\\':
             escape = text[index + 1 : index + 2]
             if not escape:
-                return -1
+                return -3
             if escape == 'u':
                 digits = text[index + 2 : index + 6]
                 if any(c not in '0123456789abcdefABCDEF' for c in digits):
                     return -2
                 if len(digits) < 4:
-                    return -1
+                    return -3
                 index += 6
                 continue
             if escape not in '"\\/bfnrt':
@@ -764,8 +766,9 @@ def _json_string_end(text: str, index: int) -> int:
     return -1
 
 
-def _json_value_cut(text: str, index: int) -> bool:
-    """Whether ``text[index:]`` is one JSON value cut short by the end of the text (not malformed). Iterative."""
+def _json_value_cut(text: str, index: int, pending: bool = False) -> bool:
+    """Whether ``text[index:]`` is one JSON value cut short by the end of the text (not malformed). Iterative.
+    ``pending``: the cut split a UTF-8 character, which is only valid inside string content."""
     stack: List[str] = []
     expect = 'value'
     while index < len(text):
@@ -796,7 +799,7 @@ def _json_value_cut(text: str, index: int) -> bool:
                 return False
             end = _json_string_end(text, index)
             if end < 0:
-                return end == -1
+                return end == -1 or (end == -3 and not pending)
             expect, index = 'colon', end
             continue
         if char in '{[':
@@ -806,30 +809,32 @@ def _json_value_cut(text: str, index: int) -> bool:
         if char == '"':
             end = _json_string_end(text, index)
             if end < 0:
-                return end == -1
+                return end == -1 or (end == -3 and not pending)
             index = end
-        elif char == '-' or char.isdigit():
+        elif char == '-' or char in '0123456789':
             end = _JSON_NUMBER_PREFIX.match(text, index).end()  # type: ignore[union-attr]
             if end == len(text):
-                return True
+                return not pending
             if not _JSON_NUMBER.fullmatch(text, index, end):
                 return False
             index = end
         else:
             literal = next((word for word in ('true', 'false', 'null') if text.startswith(word, index)), None)
             if literal is None:
-                return any(word.startswith(text[index:]) for word in ('true', 'false', 'null'))
+                return not pending and any(word.startswith(text[index:]) for word in ('true', 'false', 'null'))
             index += len(literal)
         if not stack:
             return False
         expect = 'next'
-    return True
+    return not pending
 
 
 def _leading_json_segments(prefix: bytes, max_segments: int) -> List[Any]:
     """The complete leading elements (at most ``max_segments``) of a JSON array cut at ``prefix``'s end: strict UTF-8
     up to the cut, every complete element well formed, and the element at the cut a valid prefix of one."""
-    text = codecs.getincrementaldecoder('utf-8')().decode(prefix, final=False)
+    utf8 = codecs.getincrementaldecoder('utf-8')()
+    text = utf8.decode(prefix, final=False)
+    pending = bool(utf8.getstate()[0])  # the cut split a UTF-8 character
     decoder = json.JSONDecoder()
 
     def skip(index: int) -> int:
@@ -842,18 +847,22 @@ def _leading_json_segments(prefix: bytes, max_segments: int) -> List[Any]:
         raise ValueError('not a JSON array')
     index = skip(index + 1)
     segments: List[Any] = []
-    while index < len(text):
+    while True:
+        if index == len(text):
+            if pending:
+                raise ValueError('a split UTF-8 character outside a string')
+            break
         try:
             value, end = decoder.raw_decode(text, index)
         except json.JSONDecodeError:
-            if _json_value_cut(text, index):
+            if _json_value_cut(text, index, pending):
                 break  # the element the limit cut
             raise
         if len(segments) < max_segments:
             segments.append(value)
         index = skip(end)
         if index == len(text):
-            break
+            continue
         if text[index] != ',':
             raise ValueError('malformed transcript array')  # an array that ends before a limit is not cut
         index = skip(index + 1)
