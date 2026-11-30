@@ -7701,7 +7701,8 @@ class AppLocalizationsLt extends AppLocalizations {
   String get pairingTitleOmi => 'Įjunkite Omi';
 
   @override
-  String get pairingDescOmi => 'Press the button until Omi vibrates. A red light means it\'s on and ready to pair.';
+  String get pairingDescOmi =>
+      'Spauskite mygtuką, kol Omi suvibruos. Raudona lemputė reiškia, kad įrenginys įjungtas ir paruoštas susieti.';
 
   @override
   String get pairingTitleOmiDevkit => 'Įjunkite Omi DevKit susiejimo režimą';
@@ -15912,7 +15913,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get pairingConnectFailed =>
-      'Couldn\'t connect. Check that its light is red and it\'s next to your phone, or choose a different device.';
+      'Nepavyko prisijungti. Patikrinkite, ar lemputė raudona ir įrenginys yra šalia telefono, arba pasirinkite kitą įrenginį.';
 
   @override
   String get pairingPickerUnavailable => 'Nepavyko atidaryti susiejimo lango. Po akimirkos bandykite dar kartą.';
@@ -16126,64 +16127,65 @@ class AppLocalizationsLt extends AppLocalizations {
   String get deviceOnboardingDoubleTapMute => 'Nutildyti / Įjungti garsą';
 
   @override
-  String get pairingWakeStepPress => 'Press the button until Omi vibrates.';
+  String get pairingWakeStepPress => 'Spauskite mygtuką, kol Omi suvibruos.';
 
   @override
   String get pairingWakeStepLight =>
-      'Look for a red light, steady or blinking. Red means it\'s on and ready to pair. Already red? You\'re set.';
+      'Ieškokite nuolat šviečiančios arba mirksinčios raudonos lemputės. Raudona reiškia, kad įrenginys įjungtas ir paruoštas susieti. Lemputė jau raudona? Viskas paruošta.';
 
   @override
-  String get pairingWakeStepClose => 'Keep it next to your phone, then tap Continue.';
+  String get pairingWakeStepClose => 'Laikykite jį šalia telefono, tada bakstelėkite Tęsti.';
 
   @override
-  String get pairingChooseDifferentDevice => 'Choose a different device';
+  String get pairingChooseDifferentDevice => 'Pasirinkti kitą įrenginį';
 
   @override
   String get pairingStillConnecting =>
-      'Still connecting… Check that its light is red and it\'s right next to your phone.';
+      'Vis dar jungiama… Patikrinkite, ar lemputė raudona ir įrenginys yra visai šalia telefono.';
 
   @override
-  String get pairingSwitchingDevice => 'Stopping this device…';
+  String get pairingSwitchingDevice => 'Atjungiama nuo šio įrenginio…';
 
   @override
-  String get pairingHelpTitle => 'Pairing help';
+  String get pairingHelpTitle => 'Susiejimo pagalba';
 
   @override
-  String get pairingHelpLightTitle => 'What the light means';
+  String get pairingHelpLightTitle => 'Ką reiškia lemputė';
 
   @override
-  String get pairingHelpLightRed => 'Red: on and ready to pair';
+  String get pairingHelpLightRed => 'Raudona: įjungta ir paruošta susieti';
 
   @override
-  String get pairingHelpLightBlinking => 'Blinking red: on, and waiting for your phone to set its clock';
+  String get pairingHelpLightBlinking => 'Mirksinti raudona: įjungta ir laukia, kol telefonas nustatys laikrodį';
 
   @override
-  String get pairingHelpLightBlue => 'Blue: connected to your phone';
+  String get pairingHelpLightBlue => 'Mėlyna: prijungta prie telefono';
 
   @override
-  String get pairingHelpLightOff => 'No light: off, or the battery is empty. Charge it for a few minutes.';
+  String get pairingHelpLightOff =>
+      'Lemputė nešviečia: įrenginys išjungtas arba išsikrovęs akumuliatorius. Įkraukite kelias minutes.';
 
   @override
-  String get pairingHelpPowerTitle => 'Turning it on and off';
+  String get pairingHelpPowerTitle => 'Įjungimas ir išjungimas';
 
   @override
-  String get pairingHelpTurnOn => 'Turn on: press the button until Omi vibrates.';
+  String get pairingHelpTurnOn => 'Įjungimas: spauskite mygtuką, kol Omi suvibruos.';
 
   @override
-  String get pairingHelpTurnOff => 'Turn off: hold the button for 3 seconds.';
+  String get pairingHelpTurnOff => 'Išjungimas: palaikykite mygtuką 3 sekundes.';
 
   @override
-  String get pairingHelpWaitAfterOff => 'Just turned it off? Wait a few seconds before turning it on again.';
+  String get pairingHelpWaitAfterOff => 'Ką tik išjungėte? Prieš vėl įjungdami palaukite kelias sekundes.';
 
   @override
-  String get pairingHelpStillTitle => 'Still not connecting?';
+  String get pairingHelpStillTitle => 'Vis dar nepavyksta prijungti?';
 
   @override
-  String get pairingHelpKeepClose => 'Keep Omi right next to your phone, with Bluetooth on.';
+  String get pairingHelpKeepClose => 'Įjunkite Bluetooth ir laikykite Omi visai šalia telefono.';
 
   @override
-  String get pairingHelpRestart => 'Turn Omi off and on again, then try again.';
+  String get pairingHelpRestart => 'Išjunkite ir vėl įjunkite Omi, tada bandykite dar kartą.';
 
   @override
-  String get pairingHelpOtherDevices => 'Using another device? See all supported devices';
+  String get pairingHelpOtherDevices => 'Naudojate kitą įrenginį? Peržiūrėkite visus palaikomus įrenginius';
 }

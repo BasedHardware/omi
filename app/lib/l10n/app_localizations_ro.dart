@@ -7733,7 +7733,8 @@ class AppLocalizationsRo extends AppLocalizations {
   String get pairingTitleOmi => 'Porniți Omi';
 
   @override
-  String get pairingDescOmi => 'Press the button until Omi vibrates. A red light means it\'s on and ready to pair.';
+  String get pairingDescOmi =>
+      'Apasă butonul până când Omi vibrează. O lumină roșie înseamnă că este pornit și gata de asociere.';
 
   @override
   String get pairingTitleOmiDevkit => 'Puneți Omi DevKit în modul de asociere';
@@ -15955,7 +15956,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get pairingConnectFailed =>
-      'Couldn\'t connect. Check that its light is red and it\'s next to your phone, or choose a different device.';
+      'Conectarea nu a reușit. Verifică dacă lumina este roșie și dacă dispozitivul este lângă telefon sau alege alt dispozitiv.';
 
   @override
   String get pairingPickerUnavailable =>
@@ -16170,64 +16171,64 @@ class AppLocalizationsRo extends AppLocalizations {
   String get deviceOnboardingDoubleTapMute => 'Dezactivează / Activează sunetul';
 
   @override
-  String get pairingWakeStepPress => 'Press the button until Omi vibrates.';
+  String get pairingWakeStepPress => 'Apasă butonul până când Omi vibrează.';
 
   @override
   String get pairingWakeStepLight =>
-      'Look for a red light, steady or blinking. Red means it\'s on and ready to pair. Already red? You\'re set.';
+      'Caută o lumină roșie, continuă sau intermitentă. Roșu înseamnă că este pornit și gata de asociere. Lumina este deja roșie? Ești gata.';
 
   @override
-  String get pairingWakeStepClose => 'Keep it next to your phone, then tap Continue.';
+  String get pairingWakeStepClose => 'Ține-l lângă telefon, apoi atinge Continuă.';
 
   @override
-  String get pairingChooseDifferentDevice => 'Choose a different device';
+  String get pairingChooseDifferentDevice => 'Alege alt dispozitiv';
 
   @override
   String get pairingStillConnecting =>
-      'Still connecting… Check that its light is red and it\'s right next to your phone.';
+      'Se conectează în continuare… Verifică dacă lumina este roșie și dacă dispozitivul este chiar lângă telefon.';
 
   @override
-  String get pairingSwitchingDevice => 'Stopping this device…';
+  String get pairingSwitchingDevice => 'Se oprește conectarea la acest dispozitiv…';
 
   @override
-  String get pairingHelpTitle => 'Pairing help';
+  String get pairingHelpTitle => 'Ajutor pentru asociere';
 
   @override
-  String get pairingHelpLightTitle => 'What the light means';
+  String get pairingHelpLightTitle => 'Ce înseamnă lumina';
 
   @override
-  String get pairingHelpLightRed => 'Red: on and ready to pair';
+  String get pairingHelpLightRed => 'Roșu: pornit și gata de asociere';
 
   @override
-  String get pairingHelpLightBlinking => 'Blinking red: on, and waiting for your phone to set its clock';
+  String get pairingHelpLightBlinking => 'Roșu intermitent: pornit și așteaptă ca telefonul să-i seteze ceasul';
 
   @override
-  String get pairingHelpLightBlue => 'Blue: connected to your phone';
+  String get pairingHelpLightBlue => 'Albastru: conectat la telefon';
 
   @override
-  String get pairingHelpLightOff => 'No light: off, or the battery is empty. Charge it for a few minutes.';
+  String get pairingHelpLightOff => 'Fără lumină: este oprit sau bateria este descărcată. Încarcă-l câteva minute.';
 
   @override
-  String get pairingHelpPowerTitle => 'Turning it on and off';
+  String get pairingHelpPowerTitle => 'Pornirea și oprirea';
 
   @override
-  String get pairingHelpTurnOn => 'Turn on: press the button until Omi vibrates.';
+  String get pairingHelpTurnOn => 'Pornire: apasă butonul până când Omi vibrează.';
 
   @override
-  String get pairingHelpTurnOff => 'Turn off: hold the button for 3 seconds.';
+  String get pairingHelpTurnOff => 'Oprire: ține apăsat butonul timp de 3 secunde.';
 
   @override
-  String get pairingHelpWaitAfterOff => 'Just turned it off? Wait a few seconds before turning it on again.';
+  String get pairingHelpWaitAfterOff => 'Tocmai l-ai oprit? Așteaptă câteva secunde înainte să-l pornești din nou.';
 
   @override
-  String get pairingHelpStillTitle => 'Still not connecting?';
+  String get pairingHelpStillTitle => 'Tot nu se conectează?';
 
   @override
-  String get pairingHelpKeepClose => 'Keep Omi right next to your phone, with Bluetooth on.';
+  String get pairingHelpKeepClose => 'Ține Omi chiar lângă telefon, cu Bluetooth pornit.';
 
   @override
-  String get pairingHelpRestart => 'Turn Omi off and on again, then try again.';
+  String get pairingHelpRestart => 'Oprește și repornește Omi, apoi încearcă din nou.';
 
   @override
-  String get pairingHelpOtherDevices => 'Using another device? See all supported devices';
+  String get pairingHelpOtherDevices => 'Folosești alt dispozitiv? Vezi toate dispozitivele compatibile';
 }

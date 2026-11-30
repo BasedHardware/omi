@@ -7758,7 +7758,8 @@ class AppLocalizationsDe extends AppLocalizations {
   String get pairingTitleOmi => 'Omi einschalten';
 
   @override
-  String get pairingDescOmi => 'Press the button until Omi vibrates. A red light means it\'s on and ready to pair.';
+  String get pairingDescOmi =>
+      'Drücke die Taste, bis Omi vibriert. Ein rotes Licht bedeutet, dass das Gerät eingeschaltet und bereit zum Koppeln ist.';
 
   @override
   String get pairingTitleOmiDevkit => 'Omi DevKit in den Kopplungsmodus versetzen';
@@ -16008,7 +16009,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get pairingConnectFailed =>
-      'Couldn\'t connect. Check that its light is red and it\'s next to your phone, or choose a different device.';
+      'Verbindung fehlgeschlagen. Prüfe, ob das Licht rot leuchtet und das Gerät neben deinem Smartphone liegt, oder wähle ein anderes Gerät aus.';
 
   @override
   String get pairingPickerUnavailable =>
@@ -16222,64 +16223,66 @@ class AppLocalizationsDe extends AppLocalizations {
   String get deviceOnboardingDoubleTapMute => 'Stummschalten / Aktivieren';
 
   @override
-  String get pairingWakeStepPress => 'Press the button until Omi vibrates.';
+  String get pairingWakeStepPress => 'Drücke die Taste, bis Omi vibriert.';
 
   @override
   String get pairingWakeStepLight =>
-      'Look for a red light, steady or blinking. Red means it\'s on and ready to pair. Already red? You\'re set.';
+      'Achte auf ein rotes Licht. Es kann durchgehend leuchten oder blinken. Rot bedeutet: Das Gerät ist eingeschaltet und bereit zum Koppeln. Leuchtet es schon rot? Dann bist du startklar.';
 
   @override
-  String get pairingWakeStepClose => 'Keep it next to your phone, then tap Continue.';
+  String get pairingWakeStepClose => 'Halte es neben dein Smartphone und tippe dann auf „Weiter“.';
 
   @override
-  String get pairingChooseDifferentDevice => 'Choose a different device';
+  String get pairingChooseDifferentDevice => 'Anderes Gerät auswählen';
 
   @override
   String get pairingStillConnecting =>
-      'Still connecting… Check that its light is red and it\'s right next to your phone.';
+      'Verbindung wird noch hergestellt… Prüfe, ob das Licht rot leuchtet und das Gerät direkt neben deinem Smartphone liegt.';
 
   @override
-  String get pairingSwitchingDevice => 'Stopping this device…';
+  String get pairingSwitchingDevice => 'Dieses Gerät wird getrennt…';
 
   @override
-  String get pairingHelpTitle => 'Pairing help';
+  String get pairingHelpTitle => 'Hilfe beim Koppeln';
 
   @override
-  String get pairingHelpLightTitle => 'What the light means';
+  String get pairingHelpLightTitle => 'Was das Licht bedeutet';
 
   @override
-  String get pairingHelpLightRed => 'Red: on and ready to pair';
+  String get pairingHelpLightRed => 'Rot: eingeschaltet und bereit zum Koppeln';
 
   @override
-  String get pairingHelpLightBlinking => 'Blinking red: on, and waiting for your phone to set its clock';
+  String get pairingHelpLightBlinking =>
+      'Blinkt rot: eingeschaltet und wartet darauf, dass dein Smartphone die Uhrzeit einstellt';
 
   @override
-  String get pairingHelpLightBlue => 'Blue: connected to your phone';
+  String get pairingHelpLightBlue => 'Blau: mit deinem Smartphone verbunden';
 
   @override
-  String get pairingHelpLightOff => 'No light: off, or the battery is empty. Charge it for a few minutes.';
+  String get pairingHelpLightOff => 'Kein Licht: ausgeschaltet oder Akku leer. Lade es ein paar Minuten auf.';
 
   @override
-  String get pairingHelpPowerTitle => 'Turning it on and off';
+  String get pairingHelpPowerTitle => 'Ein- und ausschalten';
 
   @override
-  String get pairingHelpTurnOn => 'Turn on: press the button until Omi vibrates.';
+  String get pairingHelpTurnOn => 'Einschalten: Drücke die Taste, bis Omi vibriert.';
 
   @override
-  String get pairingHelpTurnOff => 'Turn off: hold the button for 3 seconds.';
+  String get pairingHelpTurnOff => 'Ausschalten: Halte die Taste 3 Sekunden lang gedrückt.';
 
   @override
-  String get pairingHelpWaitAfterOff => 'Just turned it off? Wait a few seconds before turning it on again.';
+  String get pairingHelpWaitAfterOff =>
+      'Gerade ausgeschaltet? Warte ein paar Sekunden, bevor du es wieder einschaltest.';
 
   @override
-  String get pairingHelpStillTitle => 'Still not connecting?';
+  String get pairingHelpStillTitle => 'Immer noch keine Verbindung?';
 
   @override
-  String get pairingHelpKeepClose => 'Keep Omi right next to your phone, with Bluetooth on.';
+  String get pairingHelpKeepClose => 'Halte Omi direkt neben dein Smartphone und schalte Bluetooth ein.';
 
   @override
-  String get pairingHelpRestart => 'Turn Omi off and on again, then try again.';
+  String get pairingHelpRestart => 'Schalte Omi aus und wieder ein. Versuche es dann erneut.';
 
   @override
-  String get pairingHelpOtherDevices => 'Using another device? See all supported devices';
+  String get pairingHelpOtherDevices => 'Verwendest du ein anderes Gerät? Alle unterstützten Geräte ansehen';
 }

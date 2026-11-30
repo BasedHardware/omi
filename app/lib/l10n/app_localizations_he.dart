@@ -7638,7 +7638,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get pairingTitleOmi => 'הפעל את Omi';
 
   @override
-  String get pairingDescOmi => 'Press the button until Omi vibrates. A red light means it\'s on and ready to pair.';
+  String get pairingDescOmi => 'לחץ על הכפתור עד ש-Omi ירטוט. נורה אדומה פירושה שהמכשיר מופעל ומוכן לצימוד.';
 
   @override
   String get pairingTitleOmiDevkit => 'הכנס את Omi DevKit למצב זיווג';
@@ -15770,8 +15770,7 @@ class AppLocalizationsHe extends AppLocalizations {
   String get pairingLookingForDevice => 'מחפש את המכשיר…';
 
   @override
-  String get pairingConnectFailed =>
-      'Couldn\'t connect. Check that its light is red and it\'s next to your phone, or choose a different device.';
+  String get pairingConnectFailed => 'החיבור נכשל. בדוק שהנורה אדומה ושהמכשיר ליד הטלפון שלך, או בחר מכשיר אחר.';
 
   @override
   String get pairingPickerUnavailable => 'לא ניתן לפתוח את חלון הצימוד. נסו שוב בעוד רגע.';
@@ -15982,64 +15981,63 @@ class AppLocalizationsHe extends AppLocalizations {
   String get deviceOnboardingDoubleTapMute => 'השתקה / ביטול השתקה';
 
   @override
-  String get pairingWakeStepPress => 'Press the button until Omi vibrates.';
+  String get pairingWakeStepPress => 'לחץ על הכפתור עד ש-Omi ירטוט.';
 
   @override
   String get pairingWakeStepLight =>
-      'Look for a red light, steady or blinking. Red means it\'s on and ready to pair. Already red? You\'re set.';
+      'חפש נורה אדומה, קבועה או מהבהבת. אדום פירושו שהמכשיר מופעל ומוכן לצימוד. הנורה כבר אדומה? אפשר להמשיך.';
 
   @override
-  String get pairingWakeStepClose => 'Keep it next to your phone, then tap Continue.';
+  String get pairingWakeStepClose => 'החזק אותו ליד הטלפון שלך ואז הקש על המשך.';
 
   @override
-  String get pairingChooseDifferentDevice => 'Choose a different device';
+  String get pairingChooseDifferentDevice => 'בחירת מכשיר אחר';
 
   @override
-  String get pairingStillConnecting =>
-      'Still connecting… Check that its light is red and it\'s right next to your phone.';
+  String get pairingStillConnecting => 'החיבור עדיין מתבצע… בדוק שהנורה אדומה ושהמכשיר ממש ליד הטלפון שלך.';
 
   @override
-  String get pairingSwitchingDevice => 'Stopping this device…';
+  String get pairingSwitchingDevice => 'עוצר את המכשיר הזה…';
 
   @override
-  String get pairingHelpTitle => 'Pairing help';
+  String get pairingHelpTitle => 'עזרה בצימוד';
 
   @override
-  String get pairingHelpLightTitle => 'What the light means';
+  String get pairingHelpLightTitle => 'מה משמעות הנורה';
 
   @override
-  String get pairingHelpLightRed => 'Red: on and ready to pair';
+  String get pairingHelpLightRed => 'אדום: מופעל ומוכן לצימוד';
 
   @override
-  String get pairingHelpLightBlinking => 'Blinking red: on, and waiting for your phone to set its clock';
+  String get pairingHelpLightBlinking => 'אדום מהבהב: מופעל וממתין שהטלפון שלך יכוון את השעון שלו';
 
   @override
-  String get pairingHelpLightBlue => 'Blue: connected to your phone';
+  String get pairingHelpLightBlue => 'כחול: מחובר לטלפון שלך';
 
   @override
-  String get pairingHelpLightOff => 'No light: off, or the battery is empty. Charge it for a few minutes.';
+  String get pairingHelpLightOff => 'אין אור: המכשיר כבוי או שהסוללה התרוקנה. טען אותו במשך כמה דקות.';
 
   @override
-  String get pairingHelpPowerTitle => 'Turning it on and off';
+  String get pairingHelpPowerTitle => 'הפעלה וכיבוי';
 
   @override
-  String get pairingHelpTurnOn => 'Turn on: press the button until Omi vibrates.';
+  String get pairingHelpTurnOn => 'הפעלה: לחץ על הכפתור עד ש-Omi ירטוט.';
 
   @override
-  String get pairingHelpTurnOff => 'Turn off: hold the button for 3 seconds.';
+  String get pairingHelpTurnOff => 'כיבוי: לחץ לחיצה ממושכת על הכפתור במשך 3 שניות.';
 
   @override
-  String get pairingHelpWaitAfterOff => 'Just turned it off? Wait a few seconds before turning it on again.';
+  String get pairingHelpWaitAfterOff => 'כיבית אותו עכשיו? המתן כמה שניות לפני שתפעיל אותו שוב.';
 
   @override
-  String get pairingHelpStillTitle => 'Still not connecting?';
+  String get pairingHelpStillTitle => 'עדיין לא מתחבר?';
 
   @override
-  String get pairingHelpKeepClose => 'Keep Omi right next to your phone, with Bluetooth on.';
+  String get pairingHelpKeepClose => 'החזק את Omi ממש ליד הטלפון שלך, כשה-Bluetooth מופעל.';
 
   @override
-  String get pairingHelpRestart => 'Turn Omi off and on again, then try again.';
+  String get pairingHelpRestart => 'כבה את Omi והפעל אותו שוב, ואז נסה שוב.';
 
   @override
-  String get pairingHelpOtherDevices => 'Using another device? See all supported devices';
+  String get pairingHelpOtherDevices => 'משתמש במכשיר אחר? הצג את כל המכשירים הנתמכים';
 }

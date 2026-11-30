@@ -7709,7 +7709,7 @@ class AppLocalizationsMr extends AppLocalizations {
   String get pairingTitleOmi => 'Omi चालू करा';
 
   @override
-  String get pairingDescOmi => 'Press the button until Omi vibrates. A red light means it\'s on and ready to pair.';
+  String get pairingDescOmi => 'Omi ला कंपन जाणवेपर्यंत बटण दाबा. लाल दिवा म्हणजे ते सुरू असून जोडण्यासाठी तयार आहे.';
 
   @override
   String get pairingTitleOmiDevkit => 'Omi DevKit पेयरिंग मोडमध्ये ठेवा';
@@ -15896,7 +15896,7 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get pairingConnectFailed =>
-      'Couldn\'t connect. Check that its light is red and it\'s next to your phone, or choose a different device.';
+      'कनेक्ट होऊ शकले नाही. दिवा लाल आहे आणि डिव्हाइस फोनच्या जवळ आहे याची खात्री करा, किंवा दुसरे डिव्हाइस निवडा.';
 
   @override
   String get pairingPickerUnavailable => 'पेअरिंग विंडो उघडता आली नाही. थोड्या वेळाने पुन्हा प्रयत्न करा.';
@@ -16108,64 +16108,64 @@ class AppLocalizationsMr extends AppLocalizations {
   String get deviceOnboardingDoubleTapMute => 'म्यूट / अनम्यूट';
 
   @override
-  String get pairingWakeStepPress => 'Press the button until Omi vibrates.';
+  String get pairingWakeStepPress => 'Omi ला कंपन जाणवेपर्यंत बटण दाबा.';
 
   @override
   String get pairingWakeStepLight =>
-      'Look for a red light, steady or blinking. Red means it\'s on and ready to pair. Already red? You\'re set.';
+      'लाल दिवा सतत लागलेला किंवा लुकलुकणारा आहे का ते पाहा. लाल दिवा म्हणजे डिव्हाइस सुरू असून जोडण्यासाठी तयार आहे. आधीच लाल आहे? मग तयार आहात.';
 
   @override
-  String get pairingWakeStepClose => 'Keep it next to your phone, then tap Continue.';
+  String get pairingWakeStepClose => 'ते फोनच्या अगदी जवळ ठेवा आणि पुढे जा वर टॅप करा.';
 
   @override
-  String get pairingChooseDifferentDevice => 'Choose a different device';
+  String get pairingChooseDifferentDevice => 'दुसरे डिव्हाइस निवडा';
 
   @override
   String get pairingStillConnecting =>
-      'Still connecting… Check that its light is red and it\'s right next to your phone.';
+      'अजूनही कनेक्ट होत आहे… दिवा लाल आहे आणि डिव्हाइस फोनच्या अगदी जवळ आहे याची खात्री करा.';
 
   @override
-  String get pairingSwitchingDevice => 'Stopping this device…';
+  String get pairingSwitchingDevice => 'या डिव्हाइसचे कनेक्शन थांबवत आहे…';
 
   @override
-  String get pairingHelpTitle => 'Pairing help';
+  String get pairingHelpTitle => 'जोडणीसाठी मदत';
 
   @override
-  String get pairingHelpLightTitle => 'What the light means';
+  String get pairingHelpLightTitle => 'दिव्याचा अर्थ';
 
   @override
-  String get pairingHelpLightRed => 'Red: on and ready to pair';
+  String get pairingHelpLightRed => 'लाल: सुरू असून जोडण्यासाठी तयार';
 
   @override
-  String get pairingHelpLightBlinking => 'Blinking red: on, and waiting for your phone to set its clock';
+  String get pairingHelpLightBlinking => 'लाल लुकलुकत आहे: सुरू असून फोन घड्याळ सेट करेपर्यंत प्रतीक्षा करत आहे';
 
   @override
-  String get pairingHelpLightBlue => 'Blue: connected to your phone';
+  String get pairingHelpLightBlue => 'निळा: फोनशी कनेक्ट केलेले';
 
   @override
-  String get pairingHelpLightOff => 'No light: off, or the battery is empty. Charge it for a few minutes.';
+  String get pairingHelpLightOff => 'दिवा नाही: बंद आहे किंवा बॅटरी संपली आहे. काही मिनिटे चार्ज करा.';
 
   @override
-  String get pairingHelpPowerTitle => 'Turning it on and off';
+  String get pairingHelpPowerTitle => 'सुरू आणि बंद करणे';
 
   @override
-  String get pairingHelpTurnOn => 'Turn on: press the button until Omi vibrates.';
+  String get pairingHelpTurnOn => 'सुरू करण्यासाठी: Omi ला कंपन जाणवेपर्यंत बटण दाबा.';
 
   @override
-  String get pairingHelpTurnOff => 'Turn off: hold the button for 3 seconds.';
+  String get pairingHelpTurnOff => 'बंद करण्यासाठी: बटण 3 सेकंद दाबून ठेवा.';
 
   @override
-  String get pairingHelpWaitAfterOff => 'Just turned it off? Wait a few seconds before turning it on again.';
+  String get pairingHelpWaitAfterOff => 'आत्ताच बंद केले? पुन्हा सुरू करण्यापूर्वी काही सेकंद थांबा.';
 
   @override
-  String get pairingHelpStillTitle => 'Still not connecting?';
+  String get pairingHelpStillTitle => 'अजूनही कनेक्ट होत नाही?';
 
   @override
-  String get pairingHelpKeepClose => 'Keep Omi right next to your phone, with Bluetooth on.';
+  String get pairingHelpKeepClose => 'Bluetooth सुरू ठेवा आणि Omi फोनच्या अगदी जवळ ठेवा.';
 
   @override
-  String get pairingHelpRestart => 'Turn Omi off and on again, then try again.';
+  String get pairingHelpRestart => 'Omi बंद करून पुन्हा सुरू करा, मग पुन्हा प्रयत्न करा.';
 
   @override
-  String get pairingHelpOtherDevices => 'Using another device? See all supported devices';
+  String get pairingHelpOtherDevices => 'दुसरे डिव्हाइस वापरत आहात? सर्व समर्थित डिव्हाइस पहा';
 }

@@ -7764,7 +7764,8 @@ class AppLocalizationsTl extends AppLocalizations {
   String get pairingTitleOmi => 'I-on ang Omi';
 
   @override
-  String get pairingDescOmi => 'Press the button until Omi vibrates. A red light means it\'s on and ready to pair.';
+  String get pairingDescOmi =>
+      'Pindutin ang button hanggang mag-vibrate ang Omi. Ibig sabihin ng pulang ilaw ay naka-on ito at handa nang ipares.';
 
   @override
   String get pairingTitleOmiDevkit => 'Ilagay ang Omi DevKit sa Pairing Mode';
@@ -16021,7 +16022,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get pairingConnectFailed =>
-      'Couldn\'t connect. Check that its light is red and it\'s next to your phone, or choose a different device.';
+      'Hindi makakonekta. Tiyaking pula ang ilaw nito at nasa tabi ito ng iyong telepono, o pumili ng ibang device.';
 
   @override
   String get pairingPickerUnavailable =>
@@ -16234,64 +16235,66 @@ class AppLocalizationsTl extends AppLocalizations {
   String get deviceOnboardingDoubleTapMute => 'I-mute / I-unmute';
 
   @override
-  String get pairingWakeStepPress => 'Press the button until Omi vibrates.';
+  String get pairingWakeStepPress => 'Pindutin ang button hanggang mag-vibrate ang Omi.';
 
   @override
   String get pairingWakeStepLight =>
-      'Look for a red light, steady or blinking. Red means it\'s on and ready to pair. Already red? You\'re set.';
+      'Hanapin ang pulang ilaw, tuloy-tuloy man o kumikislap. Ibig sabihin ng pula ay naka-on ito at handa nang ipares. Pula na ba? Handa ka na.';
 
   @override
-  String get pairingWakeStepClose => 'Keep it next to your phone, then tap Continue.';
+  String get pairingWakeStepClose => 'Ilagay ito sa tabi ng iyong telepono, pagkatapos ay i-tap ang Magpatuloy.';
 
   @override
-  String get pairingChooseDifferentDevice => 'Choose a different device';
+  String get pairingChooseDifferentDevice => 'Pumili ng ibang device';
 
   @override
   String get pairingStillConnecting =>
-      'Still connecting… Check that its light is red and it\'s right next to your phone.';
+      'Kumokonekta pa rin… Tiyaking pula ang ilaw nito at nasa tabi mismo ito ng iyong telepono.';
 
   @override
-  String get pairingSwitchingDevice => 'Stopping this device…';
+  String get pairingSwitchingDevice => 'Ihihinto ang device na ito…';
 
   @override
-  String get pairingHelpTitle => 'Pairing help';
+  String get pairingHelpTitle => 'Tulong sa pagpapares';
 
   @override
-  String get pairingHelpLightTitle => 'What the light means';
+  String get pairingHelpLightTitle => 'Kahulugan ng ilaw';
 
   @override
-  String get pairingHelpLightRed => 'Red: on and ready to pair';
+  String get pairingHelpLightRed => 'Pula: naka-on at handa nang ipares';
 
   @override
-  String get pairingHelpLightBlinking => 'Blinking red: on, and waiting for your phone to set its clock';
+  String get pairingHelpLightBlinking =>
+      'Kumikislap na pula: naka-on at naghihintay na itakda ng iyong telepono ang orasan nito';
 
   @override
-  String get pairingHelpLightBlue => 'Blue: connected to your phone';
+  String get pairingHelpLightBlue => 'Asul: nakakonekta sa iyong telepono';
 
   @override
-  String get pairingHelpLightOff => 'No light: off, or the battery is empty. Charge it for a few minutes.';
+  String get pairingHelpLightOff => 'Walang ilaw: naka-off o ubos na ang baterya. I-charge ito nang ilang minuto.';
 
   @override
-  String get pairingHelpPowerTitle => 'Turning it on and off';
+  String get pairingHelpPowerTitle => 'Pag-on at pag-off';
 
   @override
-  String get pairingHelpTurnOn => 'Turn on: press the button until Omi vibrates.';
+  String get pairingHelpTurnOn => 'Para i-on: pindutin ang button hanggang mag-vibrate ang Omi.';
 
   @override
-  String get pairingHelpTurnOff => 'Turn off: hold the button for 3 seconds.';
+  String get pairingHelpTurnOff => 'Para i-off: pindutin nang matagal ang button nang 3 segundo.';
 
   @override
-  String get pairingHelpWaitAfterOff => 'Just turned it off? Wait a few seconds before turning it on again.';
+  String get pairingHelpWaitAfterOff => 'Kaka-off lang ba nito? Maghintay ng ilang segundo bago ito i-on ulit.';
 
   @override
-  String get pairingHelpStillTitle => 'Still not connecting?';
+  String get pairingHelpStillTitle => 'Hindi pa rin makakonekta?';
 
   @override
-  String get pairingHelpKeepClose => 'Keep Omi right next to your phone, with Bluetooth on.';
+  String get pairingHelpKeepClose =>
+      'Ilagay ang Omi sa tabi mismo ng iyong telepono at tiyaking naka-on ang Bluetooth.';
 
   @override
-  String get pairingHelpRestart => 'Turn Omi off and on again, then try again.';
+  String get pairingHelpRestart => 'I-off at i-on ulit ang Omi, pagkatapos ay subukan ulit.';
 
   @override
-  String get pairingHelpOtherDevices => 'Using another device? See all supported devices';
+  String get pairingHelpOtherDevices => 'Ibang device ang gamit mo? Tingnan ang lahat ng suportadong device';
 }

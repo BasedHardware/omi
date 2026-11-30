@@ -7586,7 +7586,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pairingTitleOmi => 'Omiの電源を入れる';
 
   @override
-  String get pairingDescOmi => 'Press the button until Omi vibrates. A red light means it\'s on and ready to pair.';
+  String get pairingDescOmi => 'Omiが振動するまでボタンを押してください。赤いランプは電源が入り、ペアリングできる状態を示します。';
 
   @override
   String get pairingTitleOmiDevkit => 'Omi DevKitをペアリングモードにする';
@@ -15653,8 +15653,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get pairingLookingForDevice => 'デバイスを探しています…';
 
   @override
-  String get pairingConnectFailed =>
-      'Couldn\'t connect. Check that its light is red and it\'s next to your phone, or choose a different device.';
+  String get pairingConnectFailed => '接続できませんでした。ランプが赤色で、デバイスがスマートフォンのすぐそばにあることを確認するか、別のデバイスを選択してください。';
 
   @override
   String get pairingPickerUnavailable => 'ペアリング画面を開けませんでした。少し待ってからもう一度お試しください。';
@@ -15863,64 +15862,62 @@ class AppLocalizationsJa extends AppLocalizations {
   String get deviceOnboardingDoubleTapMute => 'ミュート / 解除';
 
   @override
-  String get pairingWakeStepPress => 'Press the button until Omi vibrates.';
+  String get pairingWakeStepPress => 'Omiが振動するまでボタンを押してください。';
 
   @override
-  String get pairingWakeStepLight =>
-      'Look for a red light, steady or blinking. Red means it\'s on and ready to pair. Already red? You\'re set.';
+  String get pairingWakeStepLight => '赤いランプが点灯または点滅しているか確認してください。赤色は電源が入り、ペアリングできる状態です。すでに赤色なら準備完了です。';
 
   @override
-  String get pairingWakeStepClose => 'Keep it next to your phone, then tap Continue.';
+  String get pairingWakeStepClose => 'スマートフォンのすぐそばに置いて、続けるをタップしてください。';
 
   @override
-  String get pairingChooseDifferentDevice => 'Choose a different device';
+  String get pairingChooseDifferentDevice => '別のデバイスを選択';
 
   @override
-  String get pairingStillConnecting =>
-      'Still connecting… Check that its light is red and it\'s right next to your phone.';
+  String get pairingStillConnecting => '接続中です… ランプが赤色で、スマートフォンのすぐそばにあることを確認してください。';
 
   @override
-  String get pairingSwitchingDevice => 'Stopping this device…';
+  String get pairingSwitchingDevice => 'このデバイスの接続を解除しています…';
 
   @override
-  String get pairingHelpTitle => 'Pairing help';
+  String get pairingHelpTitle => 'ペアリングのヘルプ';
 
   @override
-  String get pairingHelpLightTitle => 'What the light means';
+  String get pairingHelpLightTitle => 'ランプの意味';
 
   @override
-  String get pairingHelpLightRed => 'Red: on and ready to pair';
+  String get pairingHelpLightRed => '赤色：電源オン、ペアリング可能';
 
   @override
-  String get pairingHelpLightBlinking => 'Blinking red: on, and waiting for your phone to set its clock';
+  String get pairingHelpLightBlinking => '赤色の点滅：電源オン。スマートフォンが時計を設定するのを待っています';
 
   @override
-  String get pairingHelpLightBlue => 'Blue: connected to your phone';
+  String get pairingHelpLightBlue => '青色：スマートフォンに接続済み';
 
   @override
-  String get pairingHelpLightOff => 'No light: off, or the battery is empty. Charge it for a few minutes.';
+  String get pairingHelpLightOff => 'ランプが点灯しない：電源オフ、またはバッテリー切れです。数分間充電してください。';
 
   @override
-  String get pairingHelpPowerTitle => 'Turning it on and off';
+  String get pairingHelpPowerTitle => '電源のオン・オフ';
 
   @override
-  String get pairingHelpTurnOn => 'Turn on: press the button until Omi vibrates.';
+  String get pairingHelpTurnOn => '電源オン：Omiが振動するまでボタンを押してください。';
 
   @override
-  String get pairingHelpTurnOff => 'Turn off: hold the button for 3 seconds.';
+  String get pairingHelpTurnOff => '電源オフ：ボタンを3秒間長押ししてください。';
 
   @override
-  String get pairingHelpWaitAfterOff => 'Just turned it off? Wait a few seconds before turning it on again.';
+  String get pairingHelpWaitAfterOff => '電源を切った直後ですか？再び電源を入れる前に数秒お待ちください。';
 
   @override
-  String get pairingHelpStillTitle => 'Still not connecting?';
+  String get pairingHelpStillTitle => 'まだ接続できませんか？';
 
   @override
-  String get pairingHelpKeepClose => 'Keep Omi right next to your phone, with Bluetooth on.';
+  String get pairingHelpKeepClose => 'Bluetoothをオンにして、Omiをスマートフォンのすぐそばに置いてください。';
 
   @override
-  String get pairingHelpRestart => 'Turn Omi off and on again, then try again.';
+  String get pairingHelpRestart => 'Omiの電源を切って入れ直し、もう一度お試しください。';
 
   @override
-  String get pairingHelpOtherDevices => 'Using another device? See all supported devices';
+  String get pairingHelpOtherDevices => '別のデバイスをお使いですか？対応デバイスをすべて見る';
 }

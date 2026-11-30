@@ -7579,7 +7579,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairingTitleOmi => '开启Omi';
 
   @override
-  String get pairingDescOmi => 'Press the button until Omi vibrates. A red light means it\'s on and ready to pair.';
+  String get pairingDescOmi => '按住按钮，直到 Omi 振动。红灯表示设备已开启并准备好配对。';
 
   @override
   String get pairingTitleOmiDevkit => '将Omi DevKit设置为配对模式';
@@ -15628,8 +15628,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get pairingLookingForDevice => '正在查找您的设备…';
 
   @override
-  String get pairingConnectFailed =>
-      'Couldn\'t connect. Check that its light is red and it\'s next to your phone, or choose a different device.';
+  String get pairingConnectFailed => '无法连接。检查指示灯是否为红色、设备是否在手机旁边，或选择其他设备。';
 
   @override
   String get pairingPickerUnavailable => '无法打开配对窗口。请稍后重试。';
@@ -15838,64 +15837,62 @@ class AppLocalizationsZh extends AppLocalizations {
   String get deviceOnboardingDoubleTapMute => '静音 / 取消静音';
 
   @override
-  String get pairingWakeStepPress => 'Press the button until Omi vibrates.';
+  String get pairingWakeStepPress => '按住按钮，直到 Omi 振动。';
 
   @override
-  String get pairingWakeStepLight =>
-      'Look for a red light, steady or blinking. Red means it\'s on and ready to pair. Already red? You\'re set.';
+  String get pairingWakeStepLight => '查看红灯是否常亮或闪烁。红灯表示设备已开启并准备好配对。已经亮红灯了？那就可以了。';
 
   @override
-  String get pairingWakeStepClose => 'Keep it next to your phone, then tap Continue.';
+  String get pairingWakeStepClose => '将设备放在手机旁边，然后点按“继续”。';
 
   @override
-  String get pairingChooseDifferentDevice => 'Choose a different device';
+  String get pairingChooseDifferentDevice => '选择其他设备';
 
   @override
-  String get pairingStillConnecting =>
-      'Still connecting… Check that its light is red and it\'s right next to your phone.';
+  String get pairingStillConnecting => '仍在连接…检查指示灯是否为红色，并确认设备就在手机旁边。';
 
   @override
-  String get pairingSwitchingDevice => 'Stopping this device…';
+  String get pairingSwitchingDevice => '正在停止此设备…';
 
   @override
-  String get pairingHelpTitle => 'Pairing help';
+  String get pairingHelpTitle => '配对帮助';
 
   @override
-  String get pairingHelpLightTitle => 'What the light means';
+  String get pairingHelpLightTitle => '指示灯含义';
 
   @override
-  String get pairingHelpLightRed => 'Red: on and ready to pair';
+  String get pairingHelpLightRed => '红色：已开启，准备配对';
 
   @override
-  String get pairingHelpLightBlinking => 'Blinking red: on, and waiting for your phone to set its clock';
+  String get pairingHelpLightBlinking => '红灯闪烁：已开启，正在等待手机设置时钟';
 
   @override
-  String get pairingHelpLightBlue => 'Blue: connected to your phone';
+  String get pairingHelpLightBlue => '蓝色：已连接到手机';
 
   @override
-  String get pairingHelpLightOff => 'No light: off, or the battery is empty. Charge it for a few minutes.';
+  String get pairingHelpLightOff => '没有灯光：设备已关闭或电量耗尽。请充电几分钟。';
 
   @override
-  String get pairingHelpPowerTitle => 'Turning it on and off';
+  String get pairingHelpPowerTitle => '开启和关闭设备';
 
   @override
-  String get pairingHelpTurnOn => 'Turn on: press the button until Omi vibrates.';
+  String get pairingHelpTurnOn => '开启：按住按钮，直到 Omi 振动。';
 
   @override
-  String get pairingHelpTurnOff => 'Turn off: hold the button for 3 seconds.';
+  String get pairingHelpTurnOff => '关闭：按住按钮 3 秒。';
 
   @override
-  String get pairingHelpWaitAfterOff => 'Just turned it off? Wait a few seconds before turning it on again.';
+  String get pairingHelpWaitAfterOff => '刚关闭设备？请等待几秒后再重新开启。';
 
   @override
-  String get pairingHelpStillTitle => 'Still not connecting?';
+  String get pairingHelpStillTitle => '还是无法连接？';
 
   @override
-  String get pairingHelpKeepClose => 'Keep Omi right next to your phone, with Bluetooth on.';
+  String get pairingHelpKeepClose => '将 Omi 放在手机旁边，并开启蓝牙。';
 
   @override
-  String get pairingHelpRestart => 'Turn Omi off and on again, then try again.';
+  String get pairingHelpRestart => '关闭 Omi 后再重新开启，然后重试。';
 
   @override
-  String get pairingHelpOtherDevices => 'Using another device? See all supported devices';
+  String get pairingHelpOtherDevices => '正在使用其他设备？查看所有支持的设备';
 }

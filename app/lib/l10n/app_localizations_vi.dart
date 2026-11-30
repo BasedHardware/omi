@@ -7699,7 +7699,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get pairingTitleOmi => 'Bật Omi';
 
   @override
-  String get pairingDescOmi => 'Press the button until Omi vibrates. A red light means it\'s on and ready to pair.';
+  String get pairingDescOmi => 'Nhấn nút cho đến khi Omi rung. Đèn đỏ nghĩa là thiết bị đang bật và sẵn sàng ghép nối.';
 
   @override
   String get pairingTitleOmiDevkit => 'Đặt Omi DevKit vào chế độ ghép nối';
@@ -15892,7 +15892,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get pairingConnectFailed =>
-      'Couldn\'t connect. Check that its light is red and it\'s next to your phone, or choose a different device.';
+      'Không thể kết nối. Kiểm tra xem đèn có màu đỏ và thiết bị có ở cạnh điện thoại không, hoặc chọn thiết bị khác.';
 
   @override
   String get pairingPickerUnavailable => 'Không thể mở cửa sổ ghép nối. Hãy thử lại sau một lát.';
@@ -16104,64 +16104,64 @@ class AppLocalizationsVi extends AppLocalizations {
   String get deviceOnboardingDoubleTapMute => 'Tắt / Bật tiếng';
 
   @override
-  String get pairingWakeStepPress => 'Press the button until Omi vibrates.';
+  String get pairingWakeStepPress => 'Nhấn nút cho đến khi Omi rung.';
 
   @override
   String get pairingWakeStepLight =>
-      'Look for a red light, steady or blinking. Red means it\'s on and ready to pair. Already red? You\'re set.';
+      'Tìm đèn đỏ, sáng liên tục hoặc nhấp nháy. Đèn đỏ nghĩa là thiết bị đang bật và sẵn sàng ghép nối. Đèn đã đỏ rồi? Vậy là xong.';
 
   @override
-  String get pairingWakeStepClose => 'Keep it next to your phone, then tap Continue.';
+  String get pairingWakeStepClose => 'Đặt thiết bị ngay cạnh điện thoại, rồi nhấn Tiếp tục.';
 
   @override
-  String get pairingChooseDifferentDevice => 'Choose a different device';
+  String get pairingChooseDifferentDevice => 'Chọn thiết bị khác';
 
   @override
   String get pairingStillConnecting =>
-      'Still connecting… Check that its light is red and it\'s right next to your phone.';
+      'Vẫn đang kết nối… Kiểm tra xem đèn có màu đỏ và thiết bị có ở ngay cạnh điện thoại không.';
 
   @override
-  String get pairingSwitchingDevice => 'Stopping this device…';
+  String get pairingSwitchingDevice => 'Đang dừng thiết bị này…';
 
   @override
-  String get pairingHelpTitle => 'Pairing help';
+  String get pairingHelpTitle => 'Trợ giúp ghép nối';
 
   @override
-  String get pairingHelpLightTitle => 'What the light means';
+  String get pairingHelpLightTitle => 'Ý nghĩa của đèn';
 
   @override
-  String get pairingHelpLightRed => 'Red: on and ready to pair';
+  String get pairingHelpLightRed => 'Đỏ: đang bật và sẵn sàng ghép nối';
 
   @override
-  String get pairingHelpLightBlinking => 'Blinking red: on, and waiting for your phone to set its clock';
+  String get pairingHelpLightBlinking => 'Đỏ nhấp nháy: đang bật và chờ điện thoại cài đặt đồng hồ';
 
   @override
-  String get pairingHelpLightBlue => 'Blue: connected to your phone';
+  String get pairingHelpLightBlue => 'Xanh dương: đã kết nối với điện thoại';
 
   @override
-  String get pairingHelpLightOff => 'No light: off, or the battery is empty. Charge it for a few minutes.';
+  String get pairingHelpLightOff => 'Không có đèn: thiết bị đang tắt hoặc hết pin. Hãy sạc trong vài phút.';
 
   @override
-  String get pairingHelpPowerTitle => 'Turning it on and off';
+  String get pairingHelpPowerTitle => 'Bật và tắt thiết bị';
 
   @override
-  String get pairingHelpTurnOn => 'Turn on: press the button until Omi vibrates.';
+  String get pairingHelpTurnOn => 'Để bật: nhấn nút cho đến khi Omi rung.';
 
   @override
-  String get pairingHelpTurnOff => 'Turn off: hold the button for 3 seconds.';
+  String get pairingHelpTurnOff => 'Để tắt: nhấn giữ nút trong 3 giây.';
 
   @override
-  String get pairingHelpWaitAfterOff => 'Just turned it off? Wait a few seconds before turning it on again.';
+  String get pairingHelpWaitAfterOff => 'Vừa tắt thiết bị? Hãy đợi vài giây rồi bật lại.';
 
   @override
-  String get pairingHelpStillTitle => 'Still not connecting?';
+  String get pairingHelpStillTitle => 'Vẫn không kết nối được?';
 
   @override
-  String get pairingHelpKeepClose => 'Keep Omi right next to your phone, with Bluetooth on.';
+  String get pairingHelpKeepClose => 'Đặt Omi ngay cạnh điện thoại và bật Bluetooth.';
 
   @override
-  String get pairingHelpRestart => 'Turn Omi off and on again, then try again.';
+  String get pairingHelpRestart => 'Tắt rồi bật lại Omi, sau đó thử lại.';
 
   @override
-  String get pairingHelpOtherDevices => 'Using another device? See all supported devices';
+  String get pairingHelpOtherDevices => 'Bạn đang dùng thiết bị khác? Xem tất cả thiết bị được hỗ trợ';
 }
