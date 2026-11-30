@@ -1,4 +1,5 @@
-/* Host stub: the settings types src/settings_fallback.c and safe_mode.h use. */
+/* Host stub: the settings surface src/settings_fallback.c, src/bond_store.c and
+ * safe_mode.h use. */
 #ifndef BLE_POLICY_STUB_SETTINGS_H
 #define BLE_POLICY_STUB_SETTINGS_H
 
@@ -11,8 +12,13 @@ typedef struct {
     void *next;
 } sys_snode_t;
 
+typedef int (
+    *settings_load_direct_cb)(const char *key, size_t len, settings_read_cb read_cb, void *cb_arg, void *param);
+
 struct settings_load_arg {
     const char *subtree;
+    settings_load_direct_cb cb;
+    void *param;
 };
 
 struct settings_store;
@@ -32,6 +38,17 @@ struct settings_store {
 
 void settings_src_register(struct settings_store *cs);
 void settings_dst_register(struct settings_store *cs);
+
+int settings_load_subtree(const char *subtree);
+int settings_load_subtree_direct(const char *subtree, settings_load_direct_cb cb, void *param);
+int settings_call_set_handler(const char *name,
+                              size_t len,
+                              settings_read_cb read_cb,
+                              void *read_cb_arg,
+                              const struct settings_load_arg *load_arg);
+int settings_commit_subtree(const char *subtree);
+int settings_name_steq(const char *name, const char *key, const char **next);
+int settings_save_one(const char *name, const void *value, size_t val_len);
 
 #define SETTINGS_MAX_DIR_DEPTH 8
 #define SETTINGS_MAX_NAME_LEN (8 * SETTINGS_MAX_DIR_DEPTH)

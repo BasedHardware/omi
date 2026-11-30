@@ -550,6 +550,10 @@ class AppLocalizationsKn extends AppLocalizations {
       'ಜೋಡಣೆ ಪೂರ್ಣಗೊಳ್ಳಲಿಲ್ಲ. ಮತ್ತೆ ಸಂಪರ್ಕಿಸಿ ಮತ್ತು ನಿಮ್ಮ ಫೋನ್ ಕೇಳಿದಾಗ Pair ಟ್ಯಾಪ್ ಮಾಡಿ.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'ಮರುಸಂಪರ್ಕವನ್ನು ಪೂರ್ಣಗೊಳಿಸಲು, Omi ನಲ್ಲಿರುವ ಬಟನ್ ಅನ್ನು ಒಮ್ಮೆ ಒತ್ತಿ ಅದು ನೀಲಿ ಬಣ್ಣದಲ್ಲಿ ಮಿನುಗುವಂತೆ ಮಾಡಿ, ನಂತರ ನಿಮ್ಮ ಫೋನ್ ಕೇಳಿದಾಗ Pair ಟ್ಯಾಪ್ ಮಾಡಿ.';
+
+  @override
   String get unpairDialogTitle => 'ಜೋಡಿ ಜೋಡಿ ರದ್ದುಗೊಳಿಸಿ';
 
   @override

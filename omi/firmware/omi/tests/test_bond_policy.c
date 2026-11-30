@@ -1,14 +1,19 @@
 /* Host test for the pairing policy in src/lib/core/transport.c: admission of
  * protected traffic, bond migration, durable clear, the physical pairing
  * windows and SAFE recovery. run_ble_policy_tests.sh extracts the "Pairing
- * policy" block verbatim into pairing_policy.inc and links the real
- * src/bond_store.c. Settings writes and bond_store reads share one fake NVS
- * laid out like Zephyr's settings_nvs, with failure injection for unreadable
- * records, lost writes and reboots; the fake host keeps a RAM bond table that
- * a reboot reloads from that store. */
+ * policy" block verbatim into pairing_policy.inc, and the production boot
+ * loads (app_settings_init() from src/settings.c, ensure_local_ble_identity()
+ * from transport.c) into boot_loads.inc, and links the real src/bond_store.c.
+ * Settings writes and bond_store reads share one fake NVS laid out like
+ * Zephyr's settings_nvs, with failure injection for unreadable records, lost
+ * writes and reboots; the stock NVS loader is modelled as Zephyr runs it. The
+ * fake host keeps a RAM key table, in the pinned host's key layout, that a
+ * reboot reloads from that store. */
 #include <errno.h>
+#include <settings/settings_nvs.h>
 #include <stdarg.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -92,16 +97,18 @@ static void run_work(struct k_work *work)
 struct entry {
     bool used;
     uint16_t id;
-    uint8_t data[80];
+    uint8_t data[200];
     size_t len;
     int fail;
 };
 static struct entry nvs[SLOTS];
-static struct nvs_fs fs;
-static bool ram_settings; /* SAFE on the RAM store: no NVS behind settings */
-static int save_error;    /* a write is refused */
-static bool lose_saves;   /* a write reports success but never lands */
-static int delete_errors; /* settings_delete() fails this many times */
+static struct settings_nvs backend; /* last_name_id: the count the backend read at mount */
+static struct settings_store *settings_dst;
+static bool ram_settings;   /* SAFE on the RAM store: no NVS behind settings */
+static int save_error;      /* a write is refused */
+static bool lose_saves;     /* a write reports success but never lands */
+static int corrupt_at = -1; /* a write lands with this byte changed */
+static int delete_errors;   /* settings_delete() fails this many times */
 
 static struct entry *slot(uint16_t id, bool create)
 {
@@ -127,6 +134,7 @@ static void put(uint16_t id, const void *data, size_t len)
     struct entry *e = slot(id, true);
     memcpy(e->data, data, len);
     e->len = len;
+    e->fail = 0;
 }
 
 static void erase(uint16_t id)
@@ -156,8 +164,13 @@ int settings_storage_get(void **storage)
     if (ram_settings) {
         return 0; /* the RAM store has no storage object */
     }
-    *storage = &fs;
+    *storage = settings_dst != NULL ? settings_dst->cs_itf->csi_storage_get(settings_dst) : &backend.cf_nvs;
     return 0;
+}
+
+void settings_dst_register(struct settings_store *cs)
+{
+    settings_dst = cs;
 }
 
 static uint16_t last_id(void)
@@ -168,6 +181,92 @@ static uint16_t last_id(void)
         memcpy(&last, e->data, sizeof(last));
     }
     return last;
+}
+
+static void set_count(uint16_t last)
+{
+    put(NAMECNT, &last, sizeof(last));
+    backend.last_name_id = last;
+}
+
+/* Zephyr 3.7 settings_nvs_load(), as the stock settings_load_subtree() runs
+ * it: every record, whatever the subtree. An entry that does not read (an
+ * error counts as missing) is taken for half of an interrupted save and both
+ * entries are deleted; an empty top id lowers the stored count. */
+static int stock_loads;
+static void stock_nvs_load(void)
+{
+    stock_loads++;
+    if (ram_settings) {
+        return;
+    }
+    uint16_t last = last_id();
+    for (uint16_t id = last; id > NAMECNT; id--) {
+        char name[96];
+        uint8_t probe;
+        ssize_t rc1 = nvs_read(&backend.cf_nvs, id, name, sizeof(name));
+        ssize_t rc2 = nvs_read(&backend.cf_nvs, id + OFFSET, &probe, sizeof(probe));
+        if (rc1 > 0 && rc2 > 0) {
+            continue; /* the handler would run here */
+        }
+        if (rc1 > 0 || rc2 > 0) {
+            erase(id);
+            erase(id + OFFSET);
+        }
+        if (id == last) {
+            set_count(--last);
+        }
+    }
+}
+
+int settings_load_subtree(const char *subtree)
+{
+    (void) subtree;
+    stock_nvs_load();
+    return 0; /* the commit's result; load errors are dropped */
+}
+
+int settings_load_subtree_direct(const char *subtree, settings_load_direct_cb cb, void *param)
+{
+    (void) subtree;
+    (void) cb;
+    (void) param;
+    stock_nvs_load();
+    return 0;
+}
+
+/* Settings core doubles behind bond_store_load_subtree(). */
+static int handler_calls, commits;
+int settings_name_steq(const char *name, const char *key, const char **next)
+{
+    (void) next;
+    size_t n = strlen(key);
+    return strncmp(name, key, n) == 0 && (name[n] == '\0' || name[n] == '/');
+}
+
+int settings_call_set_handler(const char *name,
+                              size_t len,
+                              settings_read_cb read_cb,
+                              void *read_cb_arg,
+                              const struct settings_load_arg *load_arg)
+{
+    if (load_arg != NULL && load_arg->subtree != NULL && !settings_name_steq(name, load_arg->subtree, NULL)) {
+        return 0;
+    }
+    uint8_t value[200];
+    (void) read_cb(read_cb_arg, value, len < sizeof(value) ? len : sizeof(value));
+    handler_calls++;
+    if (load_arg != NULL && load_arg->cb != NULL) {
+        return load_arg->cb(name, len, read_cb, read_cb_arg, load_arg->param);
+    }
+    return 0;
+}
+
+int settings_commit_subtree(const char *subtree)
+{
+    (void) subtree;
+    commits++;
+    return 0;
 }
 
 /* Name id of a record, 0 when absent (reads bypass failure injection). */
@@ -182,10 +281,13 @@ static uint16_t find(const char *name)
     return 0;
 }
 
-static int settings_save_one(const char *name, const void *value, size_t len)
+int settings_save_one(const char *name, const void *value, size_t len)
 {
     if (ram_settings) {
         return strncmp(name, "bt/", 3) == 0 ? 0 : -EIO;
+    }
+    if (settings_dst != NULL) {
+        return settings_dst->cs_itf->csi_save(settings_dst, name, value, len);
     }
     if (save_error) {
         return save_error;
@@ -195,11 +297,14 @@ static int settings_save_one(const char *name, const void *value, size_t len)
     }
     uint16_t id = find(name);
     if (id == 0) {
-        id = (uint16_t) (last_id() + 1);
-        put(NAMECNT, &id, sizeof(id));
+        id = (uint16_t) (backend.last_name_id + 1);
+        set_count(id);
         put(id, name, strlen(name));
     }
     put(id + OFFSET, value, len);
+    if (corrupt_at >= 0 && (size_t) corrupt_at < len) {
+        slot(id + OFFSET, false)->data[corrupt_at] ^= 0x5a;
+    }
     return 0;
 }
 
@@ -223,7 +328,16 @@ static void fail_record(const char *name, int err)
     if (id == 0) {
         abort();
     }
-    slot(id + OFFSET, false)->fail = err;
+    slot(id + OFFSET, false)->fail = err; /* the value stops reading */
+}
+
+static void fail_name(const char *name, int err)
+{
+    uint16_t id = find(name);
+    if (id == 0) {
+        abort();
+    }
+    slot(id, false)->fail = err; /* the name stops reading: any record */
 }
 
 static int stored_keys_count(void)
@@ -268,10 +382,59 @@ struct bt_bond_info {
     bt_addr_le_t addr;
 };
 
+/* The pinned host's key entry (subsys/bluetooth/host/keys.h with
+ * CONFIG_BT_SMP_SC_PAIR_ONLY and no signing): a record holds the bytes from
+ * storage_start, as bt_keys_store() writes them. */
+struct bt_ltk {
+    uint8_t rand[8];
+    uint8_t ediv[2];
+    uint8_t val[16];
+};
+struct bt_irk {
+    uint8_t val[16];
+    bt_addr_t rpa; /* a RAM cache of the peer's last resolved address */
+};
+struct bt_keys {
+    uint8_t id;
+    bt_addr_le_t addr;
+    uint8_t state;
+    uint8_t storage_start[0] __attribute__((aligned(sizeof(void *))));
+    uint8_t enc_size;
+    uint8_t flags;
+    uint16_t keys;
+    struct bt_ltk ltk;
+    struct bt_irk irk;
+};
+#define BT_KEYS_STORAGE_LEN (sizeof(struct bt_keys) - offsetof(struct bt_keys, storage_start))
+#define CONFIG_BT_SMP_SC_PAIR_ONLY 1
+
 #define MAX_BONDS 4
 static bt_addr_le_t ram_bonds[MAX_BONDS];
+static struct bt_keys ram_keys[MAX_BONDS];
 static int ram_bond_count;
 static bool unpair_loses_delete;
+
+/* The host holds a key for peer: a record's bytes, or none (a record that
+ * was not loaded). */
+static void add_ram_bond(const bt_addr_le_t *peer, const void *storage, size_t len)
+{
+    int i = ram_bond_count++;
+    ram_bonds[i] = *peer;
+    ram_keys[i] = (struct bt_keys){.addr = *peer};
+    uint8_t *dst = (uint8_t *) &ram_keys[i] + offsetof(struct bt_keys, storage_start);
+    memcpy(dst, storage, len < BT_KEYS_STORAGE_LEN ? len : BT_KEYS_STORAGE_LEN);
+}
+
+static struct bt_keys *bt_keys_find_addr(uint8_t id, const bt_addr_le_t *addr)
+{
+    (void) id;
+    for (int i = 0; i < ram_bond_count; i++) {
+        if (bt_addr_le_eq(&ram_bonds[i], addr)) {
+            return &ram_keys[i];
+        }
+    }
+    return NULL;
+}
 
 static void bt_foreach_bond(uint8_t id, void (*func)(const struct bt_bond_info *info, void *user_data), void *data)
 {
@@ -291,7 +454,9 @@ static void forget_ram_bond(const bt_addr_le_t *peer)
 {
     for (int i = 0; i < ram_bond_count; i++) {
         if (bt_addr_le_eq(&ram_bonds[i], peer)) {
-            ram_bonds[i] = ram_bonds[--ram_bond_count];
+            ram_bond_count--;
+            ram_bonds[i] = ram_bonds[ram_bond_count];
+            ram_keys[i] = ram_keys[ram_bond_count];
             return;
         }
     }
@@ -513,6 +678,36 @@ static bool safe_mode_manual_entry(void)
 
 #include "pairing_policy.inc"
 
+/* What the production boot loads use besides the settings core. */
+#define CONFIG_BT_SETTINGS 1
+#define CONFIG_BT_ID_MAX 1
+static int identities;
+static void bt_id_get(bt_addr_le_t *addrs, size_t *count)
+{
+    (void) addrs;
+    *count = (size_t) identities;
+}
+static int bt_id_create(bt_addr_le_t *addr, uint8_t *irk)
+{
+    (void) addr;
+    (void) irk;
+    return identities++;
+}
+static int settings_subsys_init(void)
+{
+    return 0;
+}
+struct lsm6dsl_time_base {
+    uint64_t epoch_s;
+    uint32_t ts;
+};
+static uint8_t dim_light_ratio, mic_gain, muted;
+static bool muted_loaded;
+static uint64_t rtc_epoch;
+static struct lsm6dsl_time_base lsm6dsl_time_base;
+
+#include "boot_loads.inc"
+
 static bool protected_open(struct bt_conn *conn)
 {
     return gatt_auth->read_authorize(conn, &audio_ccc) && gatt_auth->write_authorize(conn, &audio_ccc) &&
@@ -550,9 +745,13 @@ static void reboot(void)
     for (int i = 0; i < SLOTS; i++) {
         nvs[i].fail = 0;
     }
+    settings_dst = NULL;
+    backend.last_name_id = last_id(); /* the mount reads the stored count */
+    stock_loads = handler_calls = commits = identities = 0;
     for (uint16_t id = last_id(); id > NAMECNT; id--) {
         struct entry *e = slot(id, false);
-        if (e == NULL || !slot(id + OFFSET, false) || e->len != 21 || memcmp(e->data, "bt/keys/", 8) != 0) {
+        struct entry *v = slot(id + OFFSET, false);
+        if (e == NULL || v == NULL || e->len != 21 || memcmp(e->data, "bt/keys/", 8) != 0) {
             continue;
         }
         bt_addr_le_t peer = {0};
@@ -561,7 +760,7 @@ static void reboot(void)
             peer.a.val[5 - i] = (uint8_t) strtoul(hex, NULL, 16);
         }
         peer.type = (uint8_t) (e->data[20] - '0');
-        ram_bonds[ram_bond_count++] = peer;
+        add_ram_bond(&peer, v->data, v->len);
     }
     phone_a.sec = BT_SECURITY_L1;
     phone_b.sec = BT_SECURITY_L1;
@@ -573,6 +772,7 @@ static void reboot(void)
     retire_polls = 0;
     save_error = 0;
     lose_saves = false;
+    corrupt_at = -1;
     delete_errors = 0;
     unpair_loses_delete = false;
     manual_entry = false;
@@ -612,10 +812,17 @@ static void pair(struct bt_conn *conn, bool run_admission)
     conn_cb->security_changed(conn, BT_SECURITY_L2, BT_SECURITY_ERR_SUCCESS);
     run_work(&admission_work); /* encrypted mid-pairing: nothing to admit yet */
     CHECK(protected_closed(conn) && !disconnect_requested);
-    ram_bonds[ram_bond_count++] = conn->dst;
+    /* A fresh LTK and IRK for every pairing, so a re-pair changes the key. */
+    static uint8_t pairings;
+    struct bt_keys made = {.enc_size = 16, .flags = 0x10 /* SC */, .keys = 0x22 /* LTK_P256 | IRK */};
+    memset(made.ltk.val, 0xa0 + ++pairings, sizeof(made.ltk.val));
+    memset(made.irk.val, 0x50 + pairings, sizeof(made.irk.val));
+    made.irk.rpa = conn->dst.a;
+    const uint8_t *storage = (const uint8_t *) &made + offsetof(struct bt_keys, storage_start);
+    add_ram_bond(&conn->dst, storage, BT_KEYS_STORAGE_LEN);
     char name[BOND_STORE_KEY_NAME_LEN + 1];
     key_name(&conn->dst, name, sizeof(name));
-    (void) settings_save_one(name, "ltk-and-irk", 11);
+    (void) settings_save_one(name, storage, BT_KEYS_STORAGE_LEN);
     info_cb->pairing_complete(conn, true);
     CHECK(protected_closed(conn)); /* until the stored bond is proven */
     if (run_admission) {
@@ -821,17 +1028,28 @@ static void test_migration(void)
 
 static void test_unreadable_store_is_not_absence(void)
 {
-    /* Mount succeeded, then reads fail. An unreadable legacy bond record
-     * means the marker cannot be proven absent: nothing starts or clears. */
+    /* Mount succeeded, then reads fail. A record name that does not read could
+     * be the marker: it cannot be proven absent, so nothing starts or clears. */
     factory();
     put_legacy_bond();
     reboot();
     CHECK(register_pairing_policy() == 0);
     char name[BOND_STORE_KEY_NAME_LEN + 1];
     key_name(&phone_b_addr, name, sizeof(name));
-    fail_record(name, EIO);
+    fail_name(name, EIO);
     set_enrollment_ready(complete_bond_migration());
     CHECK(!enrollment_ready() && marker() == -1 && stored_keys_count() == 1 && !transport_tap_opens_pairing());
+
+    /* A legacy bond whose key stopped reading is still deleted by name, and
+     * DONE is written only once the recount proves no bond is left. */
+    factory();
+    put_legacy_bond();
+    reboot();
+    CHECK(register_pairing_policy() == 0);
+    unpair_loses_delete = true;
+    fail_record(name, EIO);
+    set_enrollment_ready(complete_bond_migration());
+    CHECK(enrollment_ready() && marker() == BOND_POLICY_DONE && stored_keys_count() == 0);
 
     /* With PENDING already written, the same failure stops the deletion
      * proof: PENDING stays and DONE is never written. */
@@ -869,12 +1087,21 @@ static void test_unreadable_store_is_not_absence(void)
     CHECK(settings_save_one("omibond/policy", "\x02", 1) == 0);
     CHECK(boot_normal() && stored_keys_count() == 1 && ram_bond_count == 1);
 
-    /* A clear whose recount cannot be read is not acknowledged. */
+    /* A clear that cannot read a record name is not acknowledged: that
+     * record could be a bond. */
     current = NULL;
     unpair_loses_delete = true;
     key_name(&phone_a_addr, name, sizeof(name));
-    fail_record(name, EIO);
+    fail_name(name, EIO);
     CHECK(transport_clear_bonds() == -EIO && !transport_pairing_window_open());
+
+    /* A bond whose key stopped reading is deleted by name, and the clear is
+     * acknowledged once the recount proves none is left. */
+    reboot();
+    register_pairing_policy();
+    unpair_loses_delete = true;
+    fail_record(name, EIO);
+    CHECK(transport_clear_bonds() == 0 && stored_keys_count() == 0 && transport_pairing_window_open());
 }
 
 static void test_manual_clear(void)
@@ -900,8 +1127,8 @@ static void test_manual_clear(void)
     /* The exact reset: link retired, deletion durable, then the window. */
     unpair_loses_delete = false;
     delete_errors = 0;
-    ram_bonds[0] = phone_a_addr;
-    ram_bond_count = 1;
+    ram_bond_count = 0;
+    add_ram_bond(&phone_a_addr, &(uint8_t){0}, 0);
     current = &phone_a;
     disconnect_requested = false;
     retire_after = 3;
@@ -1005,6 +1232,123 @@ static void test_registration(void)
     CHECK(pair_request(&phone_a, PAIRING_AUTH_REQ_BONDING) == BT_SECURITY_ERR_PAIR_NOT_ALLOWED);
 }
 
+/* The production boot loads, app_settings_init() (the "omi" subtree) and
+ * ensure_local_ble_identity() (the "bt" subtree, in normal mode and in
+ * automatic SAFE on a mounted partition), meet a bond record that stopped
+ * reading. Neither prunes it; the Bluetooth load reports it, so transport
+ * start leaves enrollment closed, and migration never completes over it. */
+static void test_boot_loads_keep_unreadable_bonds(void)
+{
+    char owner[BOND_STORE_KEY_NAME_LEN + 1];
+    key_name(&phone_a_addr, owner, sizeof(owner));
+    factory();
+    CHECK(boot_normal());
+    CHECK(transport_tap_opens_pairing());
+    pair(&phone_a, true);
+    drop_link(&phone_a);
+
+    reboot();
+    fail_record(owner, EIO);
+    CHECK(app_settings_init() == 0 && muted == 0); /* the app subtree never reads it */
+    CHECK(stored_keys_count() == 1);
+    int app_commits = commits;
+    CHECK(ensure_local_ble_identity() == -EIO && commits == app_commits && identities == 0);
+    CHECK(stored_keys_count() == 1 && stock_loads == 0);
+    CHECK(boot_normal() && ram_bond_count == 1); /* reads again: the owner's bond */
+    reconnect(&phone_a, true);
+    CHECK(protected_open(&phone_a));
+    drop_link(&phone_a);
+
+    /* A name that stops reading could be any record: both loads fail, and the
+     * stored mute state is unknown, so capture stays muted. */
+    reboot();
+    fail_name(owner, EIO);
+    CHECK(app_settings_init() == -EIO && muted == 1);
+    CHECK(ensure_local_ble_identity() == -EIO && stored_keys_count() == 1);
+
+    /* A legacy bond that stopped reading on the first hardened boot: the boot
+     * loads keep it and report it, so transport start leaves migration and
+     * enrollment alone. A later boot that reads it migrates it. */
+    factory();
+    put_legacy_bond();
+    reboot();
+    char legacy[BOND_STORE_KEY_NAME_LEN + 1];
+    key_name(&phone_b_addr, legacy, sizeof(legacy));
+    fail_record(legacy, EIO);
+    CHECK(app_settings_init() == 0 && ensure_local_ble_identity() == -EIO && stored_keys_count() == 1);
+    CHECK(marker() == -1);
+    CHECK(boot_normal() && marker() == BOND_POLICY_DONE && stored_keys_count() == 0);
+
+    /* Clean store: the Bluetooth subtree loads and commits; nothing pruned. */
+    reboot();
+    CHECK(ensure_local_ble_identity() == 0 && commits == 1 && identities == 1 && stock_loads == 0);
+}
+
+/* Admission needs the stored record to hold the key the link uses, field by
+ * field, not just a record of the right name. */
+static void test_admission_compares_the_stored_key(void)
+{
+    char owner[BOND_STORE_KEY_NAME_LEN + 1];
+    key_name(&phone_a_addr, owner, sizeof(owner));
+    factory();
+    CHECK(boot_normal());
+    CHECK(transport_tap_opens_pairing());
+    pair(&phone_a, true);
+    CHECK(protected_open(&phone_a));
+    drop_link(&phone_a);
+
+    /* The host refreshes the IRK's RPA cache in RAM only: still the same key. */
+    CHECK(boot_normal());
+    ram_keys[0].irk.rpa.val[0] ^= 0xff;
+    reconnect(&phone_a, true);
+    CHECK(protected_open(&phone_a));
+    drop_link(&phone_a);
+
+    /* A record of the right size that holds another LTK: closed, record kept. */
+    struct bt_keys other = ram_keys[0];
+    other.ltk.val[7] ^= 0x01;
+    const uint8_t *other_storage = (const uint8_t *) &other + offsetof(struct bt_keys, storage_start);
+    CHECK(settings_save_one(owner, other_storage, BT_KEYS_STORAGE_LEN) == 0);
+    reconnect(&phone_a, true);
+    CHECK(protected_closed(&phone_a) && disconnect_requested && disconnect_reason == BT_HCI_ERR_AUTH_FAIL);
+    CHECK(stored_keys_count() == 1 && ram_bond_count == 1);
+    drop_link(&phone_a);
+
+    /* Another IRK, or other key properties: closed. */
+    other = ram_keys[0];
+    other.irk.val[0] ^= 0x01;
+    CHECK(settings_save_one(owner, other_storage, BT_KEYS_STORAGE_LEN) == 0);
+    reconnect(&phone_a, true);
+    CHECK(protected_closed(&phone_a) && disconnect_requested);
+    drop_link(&phone_a);
+    other = ram_keys[0];
+    other.flags = 0;
+    CHECK(settings_save_one(owner, other_storage, BT_KEYS_STORAGE_LEN) == 0);
+    reconnect(&phone_a, true);
+    CHECK(protected_closed(&phone_a) && disconnect_requested);
+    drop_link(&phone_a);
+
+    /* A truncated record, and one whose value stopped reading: closed, kept. */
+    CHECK(settings_save_one(owner, other_storage, BT_KEYS_STORAGE_LEN - 1) == 0);
+    reconnect(&phone_a, true);
+    CHECK(protected_closed(&phone_a) && disconnect_requested && stored_keys_count() == 1);
+    drop_link(&phone_a);
+    CHECK(boot_normal());
+    fail_record(owner, EIO);
+    reconnect(&phone_a, true);
+    CHECK(protected_closed(&phone_a) && disconnect_requested && stored_keys_count() == 1 && ram_bond_count == 1);
+    drop_link(&phone_a);
+
+    /* A new bond whose stored copy is not the key it made is dropped from the
+     * host and the link, so the phone pairs again. */
+    factory();
+    CHECK(boot_normal());
+    CHECK(transport_tap_opens_pairing());
+    corrupt_at = (int) (offsetof(struct bt_keys, ltk.val) - offsetof(struct bt_keys, storage_start));
+    pair(&phone_a, true);
+    CHECK(protected_closed(&phone_a) && disconnect_requested && ram_bond_count == 0);
+}
+
 int main(void)
 {
     test_fresh_device_first_bond_after_reboot();
@@ -1017,6 +1361,8 @@ int main(void)
     test_manual_clear();
     test_safe_recovery();
     test_registration();
+    test_boot_loads_keep_unreadable_bonds();
+    test_admission_compares_the_stored_key();
     if (failures) {
         printf("%d bond policy checks failed\n", failures);
         return 1;

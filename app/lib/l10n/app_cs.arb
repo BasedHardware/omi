@@ -174,6 +174,7 @@
     "omiPairingResetMessage": "Omi se s tímto telefonem nespárovalo. Jednou klepněte na tlačítko Omi, aby začalo blikat modře, a znovu se připojte. Pokud je Omi spárované s jiným telefonem, dvakrát klepněte na tlačítko, pak ho podržte 3 sekundy, dokud nezavibruje a nezabliká modře, a znovu se připojte.",
     "omiPairingStaleMessage": "Spárování tohoto telefonu s Omi je zastaralé. Zapomeňte Omi v nastavení Bluetooth, jednou klepněte na tlačítko Omi, aby začalo blikat modře, a znovu se připojte. Pokud je Omi spárované s jiným telefonem, dvakrát klepněte na tlačítko a pak ho podržte 3 sekundy, dokud nezavibruje a nezabliká modře.",
     "omiPairingCancelledMessage": "Párování nebylo dokončeno. Znovu se připojte a klepněte na Spárovat, až se telefon zeptá.",
+    "firmwarePostUpgradePairingGuidance": "Chcete-li dokončit opětovné připojení, jednou stiskněte tlačítko na Omi, aby blikalo modře, a pak klepněte na Spárovat, až se telefon zeptá.",
     "unpairDialogTitle": "Zrušit párování zařízení",
     "unpairDialogMessage": "Tím se zruší párování zařízení, aby mohlo být připojeno k jinému telefonu. Budete muset přejít do Nastavení > Bluetooth a zapomenout zařízení pro dokončení procesu.",
     "deviceNotConnected": "Zařízení není připojeno",

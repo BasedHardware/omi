@@ -109,4 +109,64 @@ class SecureLinkPolicyTest {
         assertNull(SecureLinkPolicy.featuresFrom(byteArrayOf(0x00, 0x10)))
         assertEquals(0, SecureLinkPolicy.featuresFrom(ByteArray(4)))
     }
+
+    @Test
+    fun `ambiguous probe auth and encryption errors stay in bounded retry instead of key loss`() {
+        // ATT status 5, 8, 15 and GATT 137 are retried while attempts remain.
+        for (status in listOf(5, 8, 15, 137)) {
+            for (attempt in 0 until SecureLinkPolicy.PROBE_MAX_ATTEMPTS - 1) {
+                assertEquals(
+                    "status $status attempt $attempt",
+                    ProbeDecision.RETRY,
+                    SecureLinkPolicy.decideProbeOutcome(
+                        error = "Read failed with status $status",
+                        attempt = attempt,
+                        liveBondState = SecureLinkPolicy.BOND_STATE_BONDED,
+                    ),
+                )
+            }
+        }
+        val last = SecureLinkPolicy.PROBE_MAX_ATTEMPTS - 1
+        // Ambiguous ATT 5, 8, 15 never convert to pairing_lost even when exhausted.
+        for (status in listOf(5, 8, 15)) {
+            assertEquals(
+                ProbeDecision.FAIL_ORDINARY,
+                SecureLinkPolicy.decideProbeOutcome(
+                    error = "Read failed with status $status",
+                    attempt = last,
+                    liveBondState = SecureLinkPolicy.BOND_STATE_BONDED,
+                ),
+            )
+        }
+        // Persistent GATT_AUTH_FAIL (137) is pairing_lost only when OS still holds BOND_BONDED.
+        assertEquals(
+            ProbeDecision.FAIL_PAIRING_LOST,
+            SecureLinkPolicy.decideProbeOutcome(
+                error = "Read failed with status 137",
+                attempt = last,
+                liveBondState = SecureLinkPolicy.BOND_STATE_BONDED,
+            ),
+        )
+        assertEquals(
+            ProbeDecision.FAIL_ORDINARY,
+            SecureLinkPolicy.decideProbeOutcome(
+                error = "Read failed with status 137",
+                attempt = last,
+                liveBondState = SecureLinkPolicy.BOND_STATE_NONE,
+            ),
+        )
+        // A clean read admits only when live OS bondState is BOND_BONDED.
+        assertEquals(
+            ProbeDecision.ADMIT,
+            SecureLinkPolicy.decideProbeOutcome(null, 0, SecureLinkPolicy.BOND_STATE_BONDED),
+        )
+        assertEquals(
+            ProbeDecision.RETRY,
+            SecureLinkPolicy.decideProbeOutcome(null, 0, SecureLinkPolicy.BOND_STATE_BONDING),
+        )
+        assertEquals(
+            ProbeDecision.FAIL_ORDINARY,
+            SecureLinkPolicy.decideProbeOutcome(null, 0, SecureLinkPolicy.BOND_STATE_NONE),
+        )
+    }
 }

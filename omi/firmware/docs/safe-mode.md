@@ -29,13 +29,16 @@ cases:
   single bond), and the bonded phone updates over its existing key once its
   record is proven in flash. No pairing window opens. The mount and load run
   once per SAFE session: a retained guard (`GUARD_BT_SETTINGS`,
-  `safe_mode_bt_settings_begin()`) is armed before them and released when they
-  return, so a boot after one that hung (watchdog) or failed runs on RAM keys
-  instead of hanging again.
+  `safe_mode_bt_settings_begin()`) is armed before them and released only when
+  the partition mounted and the Bluetooth subtree loaded cleanly, so a boot
+  after one that hung (watchdog), failed to mount, or failed to load runs on RAM
+  keys instead of trying again.
 - **Lost phone, stale key, or a broken settings partition (charger hold).** The
   charger hold is the physical authorization, and it never touches the
-  settings partition: `src/settings_fallback.c` starts Bluetooth on an in-RAM
-  store whether the partition would mount, fail or hang. SAFE opens a 300 s
+  settings partition: main samples the hold before any settings access (a held
+  boot leaves an outstanding pending-DFU boot-state read, with its retry
+  budget, to a later boot), and `src/settings_fallback.c` starts Bluetooth on
+  an in-RAM store whether the partition would mount, fail or hang. SAFE opens a 300 s
   pairing window for one new phone, which gets a session-only key and can
   stage a signed update over encrypted SMP. The image goes to the secondary
   slot on external NOR, independent of settings, and MCUboot validates it. The
@@ -47,7 +50,10 @@ cases:
 Normal mode keeps the real settings backend and its error, so application
 settings fail closed. To recover: hold the button 3 s to leave SAFE (system
 off), then on the charger hold it 10 s at power-on, and pair within 5 minutes
-while the LED blinks blue.
+while the LED blinks blue. The recovery key lasts for that session only: after
+the update, forget the pendant in the phone's Bluetooth settings, then pair it
+again in normal mode with the tap (or the reset gesture), so the phone does not
+keep a key the pendant no longer holds.
 
 The scenario suite in `omi/sim` (README "Scenario suite") encodes each of
 these, with the 3.0.23 behavior recorded as `baseline_bug` and reproduced on

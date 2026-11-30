@@ -2097,6 +2097,7 @@
     "omiPairingResetMessage": "Omi nebuvo susietas su šiuo telefonu. Vieną kartą bakstelėkite Omi mygtuką, kad jis mirksėtų mėlynai, ir prisijunkite iš naujo. Jei Omi susietas su kitu telefonu, du kartus bakstelėkite mygtuką, tada palaikykite jį 3 sekundes, kol jis suvibruos ir sumirksės mėlynai, ir prisijunkite iš naujo.",
     "omiPairingStaleMessage": "Šio telefono susiejimas su Omi pasenęs. Pamirškite Omi „Bluetooth“ nustatymuose, vieną kartą bakstelėkite Omi mygtuką, kad jis mirksėtų mėlynai, ir prisijunkite iš naujo. Jei Omi susietas su kitu telefonu, du kartus bakstelėkite mygtuką, tada palaikykite jį 3 sekundes, kol jis suvibruos ir sumirksės mėlynai.",
     "omiPairingCancelledMessage": "Susiejimas nebaigtas. Prisijunkite iš naujo ir bakstelėkite „Susieti“, kai telefonas paklaus.",
+    "firmwarePostUpgradePairingGuidance": "Norėdami užbaigti pakartotinį prisijungimą, vieną kartą paspauskite Omi mygtuką, kad jis mirksėtų mėlynai, tada telefone palieskite Susieti.",
     "unpairDialogTitle": "Atjungti įrenginį",
     "unresolvedQuestions": "Neišspręsti klausimai",
     "untitledConversation": "Pokalbis be pavadinimo",

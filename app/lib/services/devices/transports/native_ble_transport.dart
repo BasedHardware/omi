@@ -531,7 +531,9 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
       return;
     }
     await Future<void>.delayed(secureLinkRetryDelays[retry]);
-    if (generation != _linkGeneration || _nativeReleased || !await isConnected()) return;
+    if (generation != _linkGeneration || _nativeReleased) return;
+    final connected = await isConnected();
+    if (!connected || generation != _linkGeneration || _nativeReleased) return;
     _services = services;
     unawaited(_runSecureLinkGate(gate, services, ++_linkGeneration, retry + 1));
   }

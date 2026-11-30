@@ -60,8 +60,16 @@ final class OmiBleManager: NSObject {
     /// (`gattOperationTimeout`). A second request no longer overwrites the first.
     private struct PendingGattOperation<T> {
         let id: UInt64
+        let link: Int?
         let issue: () -> Void
         let completion: (Result<T, Error>) -> Void
+
+        init(id: UInt64, link: Int? = nil, issue: @escaping () -> Void, completion: @escaping (Result<T, Error>) -> Void) {
+            self.id = id
+            self.link = link
+            self.issue = issue
+            self.completion = completion
+        }
     }
     private var readCompletions: [String: [PendingGattOperation<FlutterStandardTypedData>]] = [:]
     private var writeCompletions: [String: [PendingGattOperation<Void>]] = [:]
@@ -680,6 +688,13 @@ final class OmiBleManager: NSObject {
         if source == "restored_cache" { logBle(uuid: uuid, event: "ready_from_restored_cache", detail: "") }
     }
 
+    private func hasFeaturesCharacteristic(_ services: [BleService]) -> Bool {
+        let target = OmiBleSecureLinkGate.featuresCharUuid.lowercased()
+        return services.contains { service in
+            service.characteristicUuids.contains { $0.lowercased() == target }
+        }
+    }
+
     private func notifyFlutterDeviceReady(uuid: String, services: [BleService], source: String) {
         reportSavedReconnect(uuid, result: "connected")
         savedRetryTasks.removeValue(forKey: uuid)?.cancel()
@@ -695,15 +710,17 @@ final class OmiBleManager: NSObject {
                 captureReconnects.removeValue(forKey: uuid)
             }
         }
-        // Restored or replayed capture of a pendant that needs an encrypted link
-        // starts only on a link proven by a protected read (OmiBleSecureLink.swift).
+        // Restored or replayed capture of a CV1 pendant classifies firmware
+        // natively before capture starts, and a pendant that needs an encrypted
+        // link starts capture only after a protected read succeeds on this link.
         let link = secureLink.ensureLink(uuid)
+        secureLink.observeServices(uuid, hasFeaturesCharacteristic: hasFeaturesCharacteristic(services), link: link)
         let captureNow = secureLink.admitNow(uuid) { [weak self] in
             admitSession()
             if self?.captureReconnects[uuid]?.stage == .finished { self?.captureSessions[uuid]?.emit() }
         }
         if captureNow { admitSession() }
-        startSecureLinkProbe(uuid, link: link, attempt: 0)
+        startSecureLinkClassificationOrProbe(uuid, link: link, attempt: 0)
         guard let flutterApi else {
             logBle(uuid: uuid, event: "ready_delivery_unavailable", detail: source)
             return
@@ -715,6 +732,28 @@ final class OmiBleManager: NSObject {
         }
         if captureNow, captureReconnects[uuid]?.stage == .finished { captureSessions[uuid]?.emit() }
         if source == "replay" { logBle(uuid: uuid, event: "ready_replayed", detail: "") }
+    }
+
+    /// Classifies an unclassified CV1 link natively via the public features
+    /// characteristic before starting capture or probing, or probes directly
+    /// when the pendant is already known to require an encrypted link.
+    private func startSecureLinkClassificationOrProbe(_ uuid: String, link: Int, attempt: Int) {
+        guard secureLink.currentLink(uuid) == link, peripherals[uuid]?.state == .connected else { return }
+        if secureLink.requiresProof(uuid) {
+            startSecureLinkProbe(uuid, link: link, attempt: 0)
+            return
+        }
+        guard secureLink.needsClassification(uuid) else { return }
+        readCharacteristic(
+            peripheralUuid: uuid,
+            serviceUuid: OmiBleSecureLinkGate.featuresServiceUuid,
+            characteristicUuid: OmiBleSecureLinkGate.featuresCharUuid
+        ) { [weak self] result in
+            guard let self, case .failure = result, attempt < 4 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(1 << attempt)) { [weak self] in
+                self?.startSecureLinkClassificationOrProbe(uuid, link: link, attempt: attempt + 1)
+            }
+        }
     }
 
     /// Proves the current link of a pendant that needs an encrypted link, even
@@ -828,6 +867,7 @@ final class OmiBleManager: NSObject {
         let wasIdle = readCompletions[key, default: []].isEmpty && !lateReadReply.contains(key)
         readCompletions[key, default: []].append(PendingGattOperation(
             id: nextGattOperationId,
+            link: secureLink.currentLink(peripheralUuid),
             issue: { [weak self] in self?.peripherals[peripheralUuid]?.readValue(for: characteristic) },
             completion: completion
         ))
@@ -992,11 +1032,15 @@ final class OmiBleManager: NSObject {
                 self?.captureStorageProgress.isActive(uuid, now: ProcessInfo.processInfo.systemUptime) != true
             },
             repair: { [weak self] done in
-                guard let self else { done(false); return }
+                guard let self, self.secureLink.isAudioAdmitted(uuid) else { done(false); return }
+                let link = self.secureLink.currentLink(uuid)
                 let service = "19B10000-E8F2-537E-4F6C-D104768A1214"
                 let audio = Self.audioCharUuid.uuidString
                 self.setNotification(uuid, service, audio, enabled: false) { result in
-                    guard case .success = result, self.captureSessions[uuid]?.isAuthorized == true else { done(false); return }
+                    guard case .success = result,
+                          self.captureSessions[uuid]?.isAuthorized == true,
+                          self.secureLink.isAudioAdmitted(uuid),
+                          self.secureLink.currentLink(uuid) == link else { done(false); return }
                     self.setNotification(uuid, service, audio, enabled: true) { done((try? $0.get()) != nil) }
                 }
             },
@@ -2149,13 +2193,6 @@ extension OmiBleManager: CBPeripheralDelegate {
         {
             beginPairingRecovery(for: peripheral, uuid: uuid)
         }
-        if error == nil, peripherals[uuid] === peripheral, peripheral.state == .connected, let value = characteristic.value {
-            if characteristic.uuid == Self.featuresCharUuid {
-                secureLink.learnFeatures(uuid, value: value)
-            } else if characteristic.uuid == Self.secureLinkProbeCharUuid, let link = secureLink.currentLink(uuid) {
-                for admitted in secureLink.proven(uuid, link: link) { admitted() }
-            }
-        }
 
         let serviceUuid = fullUuidString(service.uuid)
         let charUuid = fullUuidString(characteristic.uuid)
@@ -2169,19 +2206,33 @@ extension OmiBleManager: CBPeripheralDelegate {
             if !characteristic.isNotifying { return }
         }
 
-        // Handle pending read completion
+        // Handle pending read completion — bind features/proof to the link
+        // generation that issued this matched operation, never to a later link
+        // or a timed-out late reply.
         if !lateReply, var queue = readCompletions[key], !queue.isEmpty {
-            let completion = queue.removeFirst().completion
+            let pending = queue.removeFirst()
             readCompletions[key] = queue.isEmpty ? nil : queue
             defer { issueNextRead(key) }
             if let error = error {
-                completion(.failure(error))
+                pending.completion(.failure(error))
             } else {
                 let data = characteristic.value ?? Data()
+                if peripherals[uuid] === peripheral, peripheral.state == .connected,
+                   let opLink = pending.link, opLink == secureLink.currentLink(uuid)
+                {
+                    if characteristic.uuid == Self.featuresCharUuid {
+                        for admitted in secureLink.learnFeatures(uuid, value: data, link: opLink) { admitted() }
+                        if secureLink.requiresProof(uuid), !secureLink.isVerified(uuid) {
+                            startSecureLinkProbe(uuid, link: opLink, attempt: 0)
+                        }
+                    } else if characteristic.uuid == Self.secureLinkProbeCharUuid {
+                        for admitted in secureLink.proven(uuid, link: opLink) { admitted() }
+                    }
+                }
                 if charUuid == "00002a26-0000-1000-8000-00805f9b34fb", let firmware = String(data: data, encoding: .utf8) {
                     try? SafeDefaults.store(.string(firmware), forKey: "ble_observed_firmware_\(uuid)")
                 }
-                completion(.success(FlutterStandardTypedData(bytes: data)))
+                pending.completion(.success(FlutterStandardTypedData(bytes: data)))
             }
             return
         }
@@ -2205,6 +2256,7 @@ extension OmiBleManager: CBPeripheralDelegate {
         }
 
         if characteristic.uuid == Self.audioCharUuid {
+            guard secureLink.isAudioAdmitted(uuid) else { return }
             guard let service = characteristic.service,
                   findCharacteristic(peripheralUuid: uuid, serviceUuid: service.uuid.uuidString,
                                      characteristicUuid: characteristic.uuid.uuidString) === characteristic else { return }

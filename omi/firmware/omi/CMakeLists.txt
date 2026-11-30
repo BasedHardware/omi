@@ -37,9 +37,12 @@ endif()
 if(CONFIG_BT_SETTINGS)
     # SAFE keeps Bluetooth (and encrypted recovery) when the settings backend
     # cannot mount: settings_fallback.c wraps the backend init. bond_store.c
-    # reads bond records with error reporting.
+    # reads bond records with error reporting and loads settings without the
+    # stock NVS loader's pruning. transport.c compares a peer's stored key with
+    # the host's through the pinned host's key layout (host/keys.h).
     list(APPEND app_sources src/settings_fallback.c src/bond_store.c)
     zephyr_ld_options(-Wl,--wrap=settings_backend_init)
+    target_include_directories(app PRIVATE ${ZEPHYR_BASE}/subsys/bluetooth)
 endif()
 
 if(CONFIG_OMI_SDHC_SPI_CMD12_FIX)

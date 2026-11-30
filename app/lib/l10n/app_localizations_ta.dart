@@ -553,6 +553,10 @@ class AppLocalizationsTa extends AppLocalizations {
       'இணைத்தல் முடிவடையவில்லை. மீண்டும் இணைத்து, உங்கள் ஃபோன் கேட்கும்போது Pair என்பதைத் தட்டவும்.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'மீண்டும் இணைப்பை முடிக்க, Omi பொத்தானை ஒருமுறை அழுத்தி நீல நிறத்தில் ஒளிரச் செய்யவும், பின்னர் உங்கள் தொலைபேசி கேட்கும்போது Pair என்பதைத் தட்டவும்.';
+
+  @override
   String get unpairDialogTitle => 'சாதனத்தை பொருத்தம் நீக்கவும்';
 
   @override

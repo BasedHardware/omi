@@ -41,6 +41,11 @@ bool safe_mode_bt_settings_begin(void)
     return true;
 }
 
+void safe_mode_bt_settings_end(void)
+{
+    guard_armed = false;
+}
+
 void settings_src_register(struct settings_store *cs)
 {
     src = cs;
@@ -67,6 +72,15 @@ static int boot(bool safe_mode, bool hold, int backend)
     return __wrap_settings_backend_init();
 }
 
+/* Mirrors transport_start_safe(): clears the guard only after a clean mount
+ * AND a clean Bluetooth settings load. */
+static void finish_safe_transport_boot(int bt_load_err)
+{
+    if (bt_load_err == 0 && !settings_fallback_active()) {
+        safe_mode_bt_settings_end();
+    }
+}
+
 int main(void)
 {
     /* Normal mode: application settings must fail closed, never read an empty
@@ -91,15 +105,23 @@ int main(void)
     /* Automatic SAFE: one mount attempt per SAFE session for the stored bond. */
     guard_armed = false;
     assert(boot(true, false, 0) == 0 && real_calls == 1 && !settings_fallback_active() && guard_armed);
-    /* A mount that hung (the guard is still armed after the watchdog reset):
-     * this boot recovers on RAM keys without touching the partition. */
+    /* Clean mount + clean BT load clears the guard so a later SAFE boot can mount again. */
+    finish_safe_transport_boot(0);
+    assert(!guard_armed);
+    assert(boot(true, false, 0) == 0 && real_calls == 1 && !settings_fallback_active() && guard_armed);
+    /* Clean mount + failed BT load keeps the guard armed on warm reboot. */
+    finish_safe_transport_boot(-EIO);
+    assert(guard_armed);
     assert(boot(true, false, 0) == 0 && real_calls == 0 && settings_fallback_active());
-    /* A mount that fails: RAM keys now, and later boots skip the mount. */
+    /* A mount that fails: RAM keys now, transport_start_safe() must keep the
+     * guard armed, and a warm reboot skips the broken partition too. */
     guard_armed = false;
     assert(boot(true, false, -5) == 0 && real_calls == 1 && settings_fallback_active() && guard_armed);
+    finish_safe_transport_boot(0);
+    assert(guard_armed);
     assert(boot(true, false, 0) == 0 && real_calls == 0 && settings_fallback_active());
 
-    puts("SAFE: charger hold never mounts settings, automatic SAFE mounts once per session; normal mode keeps the "
-         "error");
+    puts("SAFE: charger hold never mounts settings, automatic SAFE keeps guard after mount/load error; normal mode "
+         "keeps the error");
     return 0;
 }

@@ -551,6 +551,10 @@ class AppLocalizationsUk extends AppLocalizations {
       'Сполучення не завершено. Підключіться знову й натисніть «Створити пару», коли телефон запитає.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Щоб завершити повторне підключення, натисніть кнопку на Omi один раз, щоб він заблимав синім, а потім торкніться «Створити пару», коли телефон запитає.';
+
+  @override
   String get unpairDialogTitle => 'Роз\'єднати пристрій';
 
   @override

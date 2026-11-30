@@ -122,6 +122,7 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
             hardwareRevision: device.hardwareRevision,
             manufacturerName: device.manufacturerName,
             serialNumber: device.serialNumber,
+            deviceId: device.id,
             bootloaderSha256: bootloaderSha256,
           ));
       if (!answered) return _failCheck();
@@ -252,6 +253,29 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
     );
   }
 
+  /// Shown while confirming the first upgrade to encrypted-link firmware, before
+  /// the app waits for the pendant to reconnect and pair.
+  Widget _guidanceCard(String text, {Key? key}) {
+    return Container(
+      key: key,
+      padding: const EdgeInsets.all(OmiSpacing.md),
+      decoration: BoxDecoration(
+        color: OmiColors.accent.withValues(alpha: 0.12),
+        borderRadius: OmiRadius.mdAll,
+        border: Border.all(color: OmiColors.accent.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        children: [
+          ExcludeSemantics(
+            child: FaIcon(FontAwesomeIcons.circleInfo, color: OmiColors.accent, size: 18),
+          ),
+          const SizedBox(width: 14),
+          Expanded(child: Text(text, style: OmiType.subhead.copyWith(height: 1.4))),
+        ],
+      ),
+    );
+  }
+
   Widget _buildProgressSection() {
     final progress = isInstalling ? installProgress : downloadProgress;
     final statusText = isVerifying
@@ -297,6 +321,16 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
             ),
           ),
         ),
+        if (isVerifying && awaitingPostUpgradePairing) ...[
+          const SizedBox(height: OmiSpacing.md),
+          Semantics(
+            liveRegion: true,
+            child: _guidanceCard(
+              context.l10n.firmwarePostUpgradePairingGuidance,
+              key: const Key('firmware_post_upgrade_pairing_guidance'),
+            ),
+          ),
+        ],
         const SizedBox(height: OmiSpacing.md),
         _warningCard(context.l10n.firmwareUpdateWarning),
       ],

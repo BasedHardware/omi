@@ -552,6 +552,10 @@ class AppLocalizationsCa extends AppLocalizations {
       'La vinculació no s’ha completat. Torna a connectar-te i toca Vincula quan el telèfon t’ho demani.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Per acabar de reconnectar, prem el botó d’Omi una vegada fins que parpellegi en blau i després toca Enllaça quan t’ho demani el telèfon.';
+
+  @override
   String get unpairDialogTitle => 'Desvincular dispositiu';
 
   @override

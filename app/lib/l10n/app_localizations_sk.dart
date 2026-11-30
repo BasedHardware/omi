@@ -551,6 +551,10 @@ class AppLocalizationsSk extends AppLocalizations {
       'Párovanie sa nedokončilo. Znova sa pripojte a ťuknite na Spárovať, keď sa telefón opýta.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Na dokončenie opätovného pripojenia raz stlačte tlačidlo na Omi, aby blikalo namodro, a potom klepnite na Spárovať, keď sa telefón opýta.';
+
+  @override
   String get unpairDialogTitle => 'Zrušiť párovanie zariadenia';
 
   @override

@@ -176,6 +176,7 @@
     "omiPairingResetMessage": "Omi no se vinculó con este teléfono. Toca el botón de Omi una vez para que parpadee en azul y vuelve a conectarte. Si Omi está vinculado con otro teléfono, toca dos veces el botón y luego mantenlo pulsado 3 segundos hasta que vibre y parpadee en azul, y vuelve a conectarte.",
     "omiPairingStaleMessage": "La vinculación de este teléfono con Omi está desactualizada. Olvida Omi en los ajustes de Bluetooth, toca el botón de Omi una vez para que parpadee en azul y vuelve a conectarte. Si Omi está vinculado con otro teléfono, toca dos veces el botón y luego mantenlo pulsado 3 segundos hasta que vibre y parpadee en azul.",
     "omiPairingCancelledMessage": "La vinculación no se completó. Vuelve a conectarte y toca Vincular cuando tu teléfono lo pida.",
+    "firmwarePostUpgradePairingGuidance": "Para terminar de reconectar, pulsa una vez el botón de Omi hasta que parpadee en azul y luego toca Enlazar cuando te lo pida tu teléfono.",
     "unpairDialogTitle": "Desvincular dispositivo",
     "unpairDialogMessage": "Esto desvinculará el dispositivo para que pueda usarse en otro teléfono. Debes ir a Ajustes > Bluetooth y olvidar el dispositivo para completar el proceso.",
     "deviceNotConnected": "Dispositivo no conectado",

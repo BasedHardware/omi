@@ -1233,6 +1233,12 @@ abstract class AppLocalizations {
   /// **'Pairing didn’t finish. Connect again and tap Pair when your phone asks.'**
   String get omiPairingCancelledMessage;
 
+  /// Shown while confirming a firmware update that enables encrypted BLE pairing on Omi; instructs the user to tap the pendant button once to open pairing and accept the system Pair prompt
+  ///
+  /// In en, this message translates to:
+  /// **'To finish reconnecting, tap the button on Omi once so it blinks blue, then tap Pair when your phone asks.'**
+  String get firmwarePostUpgradePairingGuidance;
+
   /// Unpair dialog title
   ///
   /// In en, this message translates to:

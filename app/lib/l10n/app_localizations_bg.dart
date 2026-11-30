@@ -552,6 +552,10 @@ class AppLocalizationsBg extends AppLocalizations {
       'Сдвояването не завърши. Свържете се отново и докоснете „Сдвояване“, когато телефонът ви попита.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'За да завършите повторното свързване, натиснете бутона на Omi веднъж, докато замига в синьо, след което докоснете „Сдвояване“, когато телефонът ви попита.';
+
+  @override
   String get unpairDialogTitle => 'Разедини устройство';
 
   @override

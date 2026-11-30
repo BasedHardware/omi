@@ -552,6 +552,10 @@ class AppLocalizationsHu extends AppLocalizations {
       'A párosítás nem fejeződött be. Csatlakozzon újra, és koppintson a Párosítás gombra, amikor a telefon kéri.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Az újracsatlakozás befejezéséhez nyomd meg egyszer az Omi gombját, amíg kéken villog, majd koppints a Párosítás gombra, amikor a telefon kéri.';
+
+  @override
   String get unpairDialogTitle => 'Eszköz párosításának megszüntetése';
 
   @override

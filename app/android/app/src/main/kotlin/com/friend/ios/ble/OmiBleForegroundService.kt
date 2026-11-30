@@ -371,20 +371,36 @@ class OmiBleForegroundService : Service() {
     }
 
     /** A bond on the phone is not proof: read an encrypted characteristic on this link. */
-    private fun verifySecureLink(addr: String, services: List<BleService>, gattHash: Int?, afterReady: () -> Unit) {
+    private fun verifySecureLink(
+        addr: String,
+        services: List<BleService>,
+        gattHash: Int?,
+        afterReady: () -> Unit,
+        attempt: Int = 0,
+    ) {
         bleManager.readCharacteristicWithin(
             addr, SecureLinkPolicy.PROBE_SERVICE, SecureLinkPolicy.PROBE_CHAR, SECURE_READ_TIMEOUT_MS,
         ) { probe ->
             if (!isCurrentLink(addr, gattHash)) return@readCharacteristicWithin
+            val liveBondState = bleManager.connectedGatts[addr]?.device?.bondState ?: BluetoothDevice.BOND_NONE
             val error = probe.exceptionOrNull()?.message
-            when {
-                error == null -> {
+            when (SecureLinkPolicy.decideProbeOutcome(error, attempt, liveBondState)) {
+                ProbeDecision.ADMIT -> {
                     managedDevices[addr]?.let { it.classifiedGattHash = gattHash; it.securingGattHash = null; it.retryCount = 0 }
                     requestMtuThenNotifyReady(addr, services, afterReady)
                 }
-                // An ATT rejection on a bonded link: the pendant no longer knows this phone's key.
-                Regex("status (5|15|137)\\b").containsMatchIn(error) -> failSecureLink(addr, "pairing_lost", "probe_rejected")
-                else -> failSecureLink(addr, null, "probe_failed")
+                ProbeDecision.RETRY -> {
+                    val delayMs = SecureLinkPolicy.PROBE_RETRY_DELAYS_MS.getOrElse(attempt) {
+                        SecureLinkPolicy.PROBE_RETRY_DELAYS_MS.last()
+                    }
+                    Log.w(TAG, "Secure link probe retry ${attempt + 1}/${SecureLinkPolicy.PROBE_MAX_ATTEMPTS} for $addr (bond=$liveBondState, err=$error)")
+                    handler.postDelayed({
+                        if (!isCurrentLink(addr, gattHash)) return@postDelayed
+                        verifySecureLink(addr, services, gattHash, afterReady, attempt + 1)
+                    }, delayMs)
+                }
+                ProbeDecision.FAIL_PAIRING_LOST -> failSecureLink(addr, "pairing_lost", "probe_rejected")
+                ProbeDecision.FAIL_ORDINARY -> failSecureLink(addr, null, "probe_failed")
             }
         }
     }
@@ -438,41 +454,18 @@ class OmiBleForegroundService : Service() {
     private fun requestMtuThenNotifyReady(address: String, services: List<BleService>, afterReady: () -> Unit = {}) {
         val addr = address.uppercase()
         val gatt = bleManager.connectedGatts[addr] ?: return
-        // Ready belongs to this GATT generation; a late MTU callback must never
-        // report it for a replacement link.
+        // Ready belongs to this GATT generation; MTU ownership lives in
+        // OmiBleManager keyed by (gatt, operation) with no shared listener swap.
         val gattHash = gatt.hashCode()
 
-        val originalListener = bleManager.connectionListener
-        bleManager.connectionListener = object : OmiBleManager.BleConnectionListener by connectionListener {
-            override fun onMtuChanged(address: String, mtu: Int, status: Int) {
-                if (address.uppercase() != addr) {
-                    originalListener?.onMtuChanged(address, mtu, status)
-                    return
-                }
-                bleManager.connectionListener = originalListener
-                Log.i(TAG, "MTU done for $addr (mtu=$mtu, status=$status)")
+        handler.postDelayed({
+            if (!isCurrentLink(addr, gattHash)) return@postDelayed
+            bleManager.requestMtu(addr, gatt, MTU_SIZE) { result ->
+                if (!isCurrentLink(addr, gattHash)) return@requestMtu
+                result.onSuccess { mtu -> Log.i(TAG, "MTU done for $addr (mtu=$mtu)") }
+                    .onFailure { e -> Log.w(TAG, "MTU request ended for $addr: ${e.message}") }
                 fireDeviceReady(addr, services, gattHash)
                 afterReady()
-            }
-        }
-
-        handler.postDelayed({
-            bleManager.enqueueCommand {
-                try {
-                    if (!gatt.requestMtu(MTU_SIZE)) {
-                        Log.e(TAG, "requestMtu failed for $addr")
-                        bleManager.completeCommand()
-                        bleManager.connectionListener = originalListener
-                        fireDeviceReady(addr, services, gattHash)
-                        afterReady()
-                    }
-                } catch (e: Exception) {
-                    Log.e(TAG, "requestMtu exception for $addr: ${e.message}")
-                    bleManager.completeCommand()
-                    bleManager.connectionListener = originalListener
-                    fireDeviceReady(addr, services, gattHash)
-                    afterReady()
-                }
             }
         }, MTU_REQUEST_DELAY_MS)
     }
@@ -910,12 +903,15 @@ class OmiBleForegroundService : Service() {
 
             val managed = managedDevices[address] ?: return
 
+            val liveState = bleManager.connectedGatts[address]?.device?.bondState ?: device.bondState
             when (bondState) {
                 BluetoothDevice.BOND_BONDED -> {
+                    if (liveState != BluetoothDevice.BOND_BONDED) return
                     Log.i(TAG, "Bond completed for $address")
                     managed.retryCount = 0
                 }
                 BluetoothDevice.BOND_NONE -> {
+                    if (liveState != BluetoothDevice.BOND_NONE) return
                     Log.w(TAG, "Bond removed/failed for $address")
                 }
             }

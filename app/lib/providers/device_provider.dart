@@ -1385,6 +1385,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
           hardwareRevision: device.hardwareRevision,
           manufacturerName: device.manufacturerName,
           serialNumber: device.serialNumber,
+          deviceId: device.id,
           bootloaderSha256: await readConnectedBootloaderSha256(device.id),
         ) ??
         {};

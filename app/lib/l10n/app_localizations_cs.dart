@@ -550,6 +550,10 @@ class AppLocalizationsCs extends AppLocalizations {
       'Párování nebylo dokončeno. Znovu se připojte a klepněte na Spárovat, až se telefon zeptá.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Chcete-li dokončit opětovné připojení, jednou stiskněte tlačítko na Omi, aby blikalo modře, a pak klepněte na Spárovat, až se telefon zeptá.';
+
+  @override
   String get unpairDialogTitle => 'Zrušit párování zařízení';
 
   @override

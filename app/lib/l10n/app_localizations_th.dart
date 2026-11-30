@@ -546,6 +546,10 @@ class AppLocalizationsTh extends AppLocalizations {
   String get omiPairingCancelledMessage => 'การจับคู่ไม่เสร็จสมบูรณ์ เชื่อมต่ออีกครั้งแล้วแตะจับคู่เมื่อโทรศัพท์ถาม';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'หากต้องการเชื่อมต่อใหม่ให้เสร็จสิ้น ให้กดปุ่มบน Omi หนึ่งครั้งจนไฟกะพริบสีน้ำเงิน จากนั้นแตะจับคู่เมื่อโทรศัพท์ถาม';
+
+  @override
   String get unpairDialogTitle => 'ยกเลิกการจับคู่อุปกรณ์';
 
   @override

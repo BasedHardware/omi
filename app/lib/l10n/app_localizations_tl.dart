@@ -552,6 +552,10 @@ class AppLocalizationsTl extends AppLocalizations {
       'Hindi natapos ang pairing. Kumonekta muli at i-tap ang Pair kapag nagtanong ang phone mo.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Upang tapusin ang muling pagkonekta, pindutin nang isang beses ang button sa Omi hanggang kumislap ito ng asul, pagkatapos ay i-tap ang Pair kapag nagtanong ang iyong telepono.';
+
+  @override
   String get unpairDialogTitle => 'I-unpair ang Device';
 
   @override

@@ -555,6 +555,10 @@ class AppLocalizationsDe extends AppLocalizations {
       'Die Kopplung wurde nicht abgeschlossen. Verbinden Sie sich erneut und tippen Sie auf „Koppeln“, wenn Ihr Telefon danach fragt.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Um die Verbindung wiederherzustellen, drücken Sie einmal auf die Taste am Omi, bis es blau blinkt, und tippen Sie dann auf „Koppeln“, wenn Ihr Telefon danach fragt.';
+
+  @override
   String get unpairDialogTitle => 'Gerät entkoppeln';
 
   @override

@@ -483,9 +483,12 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse(release.is_secure_link_version('garbage'))
         with self.assertRaises(ValueError):
             release.validate_policy('1', 'false', secure_link=True)
+        for percent in ('1', '10', '100'):
+            with self.subTest(percent=percent), self.assertRaises(ValueError):
+                release.validate_policy(percent, 'false', emergency=True, secure_link=True)
         release.validate_policy('0', 'false', secure_link=True)
+        release.validate_policy('0', 'false', emergency=True, secure_link=True)
         release.validate_policy('1', 'false', secure_link=False)
-        release.validate_policy('100', 'false', emergency=True, secure_link=True)
     def test_version_reservation_and_bounds(self):
         conf = self.root / 'omi.conf'
         conf.write_text('CONFIG_BT_DIS_FW_REV_STR="3.0.21"\n')
@@ -682,6 +685,8 @@ class ReleaseTests(unittest.TestCase):
                 'notes\r\n\tblocked : false',
                 'notes\nrelease_firmware_version:3.0.99',
                 'notes\n minimum_app_version :0',
+                'notes\nrollout_stage:ramp',
+                'notes\nallow_peripheral_sha256:' + 'a' * 64,
                 '<!-- KEY_VALUE_START\nblocked:false\nKEY_VALUE_END -->',
             ):
                 with self.subTest(name=name, injected=injected):

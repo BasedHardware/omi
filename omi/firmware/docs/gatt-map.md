@@ -73,11 +73,13 @@ Encryption alone does not admit a link. Protected reads, writes, CCC writes,
 MCUmgr SMP and notifications also need the link admitted
 (`CONFIG_BT_GATT_AUTHORIZATION_CUSTOM`, transport.c pairing policy): the peer
 holds the bond and its record `bt/keys/<addr>` reads back from flash through an
-error-reporting read (`src/bond_store.c`). Until then the pendant answers ATT
-Insufficient Authorization. A new bond is admitted once its record is proven
-and dropped if it is not; a reconnect with a record that is missing or
-unreadable is disconnected and keeps its bond. In charger-hold SAFE on RAM
-settings a bond made in that session is admitted.
+error-reporting read (`src/bond_store.c`) and holds the same key the host uses
+for the link: LTK, IRK, key types and security flags compared field by field
+(the IRK's cached RPA is RAM-only and ignored). Until then the pendant answers
+ATT Insufficient Authorization. A new bond is admitted once its record is
+proven and dropped if it is not; a reconnect with a record that is missing,
+unreadable or holds another key is disconnected and keeps its record. In
+charger-hold SAFE on RAM settings a bond made in that session is admitted.
 
 Pairing is LE Secure Connections, Just Works (Security Level 2; the pendant has
 no display or keypad), bonding required (`CONFIG_BT_BONDING_REQUIRED`). One bond
@@ -99,10 +101,18 @@ pendant never keeps a key it would forget at the next boot. The first boot of
 3.0.25 clears any bond an earlier firmware left in NVS. `omibond/policy` records
 it as PENDING before the deletion and DONE only once the deletion is verified in
 flash; the migration reruns until DONE, an unreadable or corrupt marker clears
-nothing, and no window opens before DONE. The settings loader drops read errors
-and skips (and deletes) records it cannot read, so the marker and the bond
-records are read through `src/bond_store.c`, which reports an unreadable record
-as an error, never as an absence. With no bond the pendant advertises
+nothing, and no window opens before DONE. Zephyr's NVS settings loader drops
+read errors and deletes any record it cannot read, whatever subtree it loads,
+so the marker and the bond records are read through `src/bond_store.c`, which
+reports an unreadable record as an error, never as an absence, and every boot
+load (`app_settings_init()`, the Bluetooth subtree, boot state and telemetry)
+goes through `bond_store_load_subtree()`, which never writes: the subtree must
+read in full before any handler runs, a record name that does not read fails
+every load, and a record count that does not match the backend's refuses
+writes until reboot. A failed Bluetooth load leaves the host without bonds,
+migration and enrollment closed for that boot. A clear deletes stored bonds by
+name, also one whose key stopped reading, and is acknowledged only when the
+recount proves none is left. With no bond the pendant advertises
 its identity address, so phones that knew it before bonding existed can
 reconnect; once bonded it advertises a resolvable private address.
 

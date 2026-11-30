@@ -541,6 +541,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get omiPairingCancelledMessage => '配对未完成。请重新连接，并在手机询问时点按“配对”。';
 
   @override
+  String get firmwarePostUpgradePairingGuidance => '要完成重新连接，请按一下 Omi 上的按钮使其闪烁蓝灯，然后在手机提示时轻点“配对”。';
+
+  @override
   String get unpairDialogTitle => '取消配对设备';
 
   @override

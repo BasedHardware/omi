@@ -5,6 +5,7 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/settings/settings.h>
 
+#include "bond_store.h"
 #include "safe_mode.h"
 
 LOG_MODULE_REGISTER(app_settings, CONFIG_LOG_DEFAULT_LEVEL);
@@ -266,7 +267,7 @@ int app_settings_init(void)
      * BT-side settings_load() is done later in transport_start() after
      * bt_enable(), which is the correct ordering.
      */
-    err = settings_load_subtree("omi");
+    err = bond_store_load_subtree("omi");
     if (err && err != -ENOENT) {
         LOG_ERR("Failed to load app settings (err %d)", err);
         if (!muted_loaded) {

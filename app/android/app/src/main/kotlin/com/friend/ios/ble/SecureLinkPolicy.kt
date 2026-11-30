@@ -3,6 +3,23 @@ package com.friend.ios.ble
 /** How one attempt to bond a link ended. */
 internal enum class BondOutcome { BONDED, CANCELLED, REFUSED, TIMEOUT, DISCONNECTED, FAILED }
 
+/** How a protected probe read error classifies on Android. */
+internal enum class ProbeErrorKind {
+    NONE,
+    NOT_ADMITTED,    // ATT status 8: firmware is still admitting the encrypted link
+    AMBIGUOUS_AUTH,  // ATT status 5/15: auth/encryption not yet elevated on the link
+    AUTH_FAIL,       // GATT status 137: key mismatch or transient auth failure
+    TRANSIENT,       // Timeout, status 133, or other ordinary read error
+}
+
+/** Next step after one protected probe read attempt on a bonded link. */
+internal enum class ProbeDecision {
+    ADMIT,
+    RETRY,
+    FAIL_PAIRING_LOST,
+    FAIL_ORDINARY,
+}
+
 /**
  * CV1 firmware with [ENCRYPTED_LINK_FEATURE] rejects audio, storage, settings
  * and controls until the phone has bonded and the link is encrypted. Native
@@ -16,8 +33,21 @@ internal object SecureLinkPolicy {
     const val PROBE_SERVICE = "19b10030-e8f2-537e-4f6c-d104768a1214"
     const val PROBE_CHAR = "19b10032-e8f2-537e-4f6c-d104768a1214"
 
+    /** BluetoothDevice.BOND_* constants duplicated for pure JVM unit tests. */
+    const val BOND_STATE_NONE = 10
+    const val BOND_STATE_BONDING = 11
+    const val BOND_STATE_BONDED = 12
+
+    /** Bounded retries for ambiguous probe failures on one GATT link. */
+    const val PROBE_MAX_ATTEMPTS = 4
+    val PROBE_RETRY_DELAYS_MS = longArrayOf(400L, 800L, 1200L)
+
     /** BluetoothDevice.EXTRA_REASON, a hidden extra on BOND_NONE broadcasts. */
     const val EXTRA_UNBOND_REASON = "android.bluetooth.device.extra.REASON"
+
+    private val STATUS_8 = Regex("status 8\\b")
+    private val STATUS_5_OR_15 = Regex("status (5|15)\\b")
+    private val STATUS_137 = Regex("status 137\\b")
 
     /** Hidden BluetoothDevice.UNBOND_REASON_* values. */
     fun fromUnbondReason(reason: Int): BondOutcome = when (reason) {
@@ -33,6 +63,50 @@ internal object SecureLinkPolicy {
         BondOutcome.REFUSED -> "pairing_refused"
         BondOutcome.CANCELLED -> "pairing_cancelled"
         else -> null
+    }
+
+    fun classifyProbeError(error: String?): ProbeErrorKind = when {
+        error == null -> ProbeErrorKind.NONE
+        STATUS_8.containsMatchIn(error) -> ProbeErrorKind.NOT_ADMITTED
+        STATUS_5_OR_15.containsMatchIn(error) -> ProbeErrorKind.AMBIGUOUS_AUTH
+        STATUS_137.containsMatchIn(error) -> ProbeErrorKind.AUTH_FAIL
+        else -> ProbeErrorKind.TRANSIENT
+    }
+
+    /**
+     * Decides how [verifySecureLink] reacts to a probe outcome while validating
+     * the device's live OS bond state. Ambiguous ATT/auth errors (5, 8, 15, 137)
+     * stay in a bounded retry instead of immediately claiming key loss.
+     */
+    fun decideProbeOutcome(
+        error: String?,
+        attempt: Int,
+        liveBondState: Int,
+        maxAttempts: Int = PROBE_MAX_ATTEMPTS,
+    ): ProbeDecision {
+        val canRetry = attempt + 1 < maxAttempts
+        if (error == null) {
+            return when (liveBondState) {
+                BOND_STATE_BONDED -> ProbeDecision.ADMIT
+                BOND_STATE_BONDING -> if (canRetry) ProbeDecision.RETRY else ProbeDecision.FAIL_ORDINARY
+                else -> ProbeDecision.FAIL_ORDINARY
+            }
+        }
+        val kind = classifyProbeError(error)
+        return when (kind) {
+            ProbeErrorKind.NONE -> ProbeDecision.ADMIT
+            ProbeErrorKind.NOT_ADMITTED, ProbeErrorKind.AMBIGUOUS_AUTH ->
+                if (canRetry) ProbeDecision.RETRY else ProbeDecision.FAIL_ORDINARY
+            ProbeErrorKind.AUTH_FAIL -> when {
+                canRetry -> ProbeDecision.RETRY
+                liveBondState == BOND_STATE_BONDED -> ProbeDecision.FAIL_PAIRING_LOST
+                else -> ProbeDecision.FAIL_ORDINARY
+            }
+            ProbeErrorKind.TRANSIENT -> {
+                val timedOut = error.contains("timed out", ignoreCase = true)
+                if (!timedOut && canRetry) ProbeDecision.RETRY else ProbeDecision.FAIL_ORDINARY
+            }
+        }
     }
 
     /**
@@ -90,8 +164,15 @@ internal class BondWaiters {
 
     fun isWaiting(address: String): Boolean = synchronized(this) { waiting.containsKey(address) }
 
+    fun currentGeneration(address: String): Int? = synchronized(this) { waiting[address]?.generation }
+
     /** The device entered BOND_BONDING: a later failure belongs to this attempt. */
-    fun bondingStarted(address: String) = synchronized(this) { waiting[address]?.sawBonding = true }
+    fun bondingStarted(address: String, generation: Int? = null) = synchronized(this) {
+        val current = waiting[address] ?: return@synchronized
+        if (generation == null || current.generation == generation) {
+            current.sawBonding = true
+        }
+    }
 
     /**
      * Completes [address]'s waiters, only for [generation] when it is given. A

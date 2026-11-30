@@ -550,6 +550,10 @@ class AppLocalizationsMs extends AppLocalizations {
       'Pemasangan tidak selesai. Sambung semula dan ketik Pasangkan apabila telefon anda meminta.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Untuk melengkapkan sambungan semula, tekan butang pada Omi sekali supaya ia berkelip biru, kemudian ketik Gandingkan apabila telefon anda meminta.';
+
+  @override
   String get unpairDialogTitle => 'Nyahpasang Peranti';
 
   @override

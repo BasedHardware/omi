@@ -692,6 +692,7 @@
     "omiPairingResetMessage": "Omi se nije upario s ovim telefonom. Dodirnite gumb na Omiju jednom da zatreperi plavo, a zatim se ponovno povežite. Ako je Omi uparen s drugim telefonom, dvaput dodirnite gumb, a zatim ga držite 3 sekunde dok ne zavibrira i zatreperi plavo, pa se ponovno povežite.",
     "omiPairingStaleMessage": "Uparivanje ovog telefona s Omijem je zastarjelo. Zaboravite Omi u postavkama Bluetootha, dodirnite gumb na Omiju jednom da zatreperi plavo, a zatim se ponovno povežite. Ako je Omi uparen s drugim telefonom, dvaput dodirnite gumb, a zatim ga držite 3 sekunde dok ne zavibrira i zatreperi plavo.",
     "omiPairingCancelledMessage": "Uparivanje nije dovršeno. Ponovno se povežite i dodirnite Upari kada telefon to zatraži.",
+    "firmwarePostUpgradePairingGuidance": "Za dovršetak ponovnog povezivanja jednom pritisnite gumb na Omi uređaju da zatreperi plavo, a zatim dodirnite Upari kada telefon zatraži.",
     "unpairDialogTitle": "Ukloni uređaj",
     "@unpairDialogTitle": {
         "description": "Unpair dialog title"

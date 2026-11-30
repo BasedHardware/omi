@@ -548,6 +548,10 @@ class AppLocalizationsFi extends AppLocalizations {
       'Pariliitos jäi kesken. Yhdistä uudelleen ja napauta Muodosta pari, kun puhelin kysyy.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Viimeistele uudelleenyhdistäminen napauttamalla Omin painiketta kerran, jotta se vilkkuu sinisenä, ja napauta sitten Yhdistä pariksi, kun puhelin kysyy.';
+
+  @override
   String get unpairDialogTitle => 'Pura laitepari';
 
   @override

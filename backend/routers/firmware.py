@@ -135,22 +135,34 @@ AUDIENCE_CHANNELS_KEY = 'channels'
 # An account can own several pendants, so this narrows an allowlist to units:
 # with allow_uid_sha256 or channels, both must match.
 AUDIENCE_DEVICES_KEY = 'allow_device_sha256'
+# Comma-separated peripheral_id values: the hex SHA-256 of the Bluetooth
+# identifier the app connects to (Android: the identity address; iOS: the
+# CoreBluetooth identifier for that phone), which firmware without a DIS serial
+# (3.0.21) still exposes. A unit matches on either list.
+AUDIENCE_PERIPHERALS_KEY = 'allow_peripheral_sha256'
 _UID_SHA256_PATTERN = re.compile(r'^[0-9a-f]{64}$')
 
 # CV1 firmware from 3.0.25 accepts only an encrypted, bonded link. It is safe to
 # offer only to an app build that can pair, on a qualified loader, inside the
 # release audience. Such a release must declare both app floors and a bootloader
 # guard, and every offer path enforces them, a named-version request included.
-# Below 100% it reaches its pilot only as owner AND unit (both allowlists must
-# be declared and both must match), and the ramp starts only once that pilot
-# metadata is in place.
+# Its rollout_percent must be explicit. Until the body says rollout_stage:ramp
+# it reaches only its pilot, owner AND unit (the owner allowlist and a unit
+# allowlist must be declared and both must match), at rollout_percent 0.
 SECURE_LINK_FIRMWARE_FROM = {'Omi_CV1': (3, 0, 25)}
 
 # Bench-measured installed loaders for units whose firmware cannot report one
 # (3.0.21 has no loader identity characteristic): comma-separated
-# <device_id>=<loader sha256> pairs, measured on the jig and bound to the unit.
-# A reported digest that disagrees fails closed; an unmeasured unit stays out.
+# <unit>=<loader sha256> pairs, where <unit> is a device_id or a peripheral_id,
+# measured on the jig and bound to the unit. A unit listed twice, two
+# identities of one request with different loaders, or a reported digest that
+# disagrees all fail closed; an unmeasured unit stays out.
 MEASURED_LOADER_KEY = 'measured_bootloader_sha256'
+# The explicit transition out of the owner+unit pilot: only rollout_stage:ramp
+# opens percentage cohorts or a 100% rollout of a secure-link release.
+ROLLOUT_STAGE_KEY = 'rollout_stage'
+ROLLOUT_STAGE_PILOT = 'pilot'
+ROLLOUT_STAGE_RAMP = 'ramp'
 APP_VERSION_FLOOR_KEY = 'minimum_app_version'
 APP_BUILD_FLOOR_KEY = 'minimum_app_version_code'
 APP_PLATFORMS = ('ios', 'android')
@@ -224,7 +236,36 @@ def _parse_list(raw) -> Optional[List[str]]:
     return values
 
 
-def _audience_match(kv: Dict, audience: Optional[ReleaseAudience], device_id: Optional[str] = None) -> Optional[bool]:
+def _unit_hash(value: Optional[str]) -> Optional[str]:
+    """A unit identity hash from a request: 64 lowercase hex, or None."""
+    unit = (value or '').strip().lower()
+    return unit if _UID_SHA256_PATTERN.match(unit) else None
+
+
+def _unit_lists(kv: Dict) -> Optional[List[Tuple[str, List[str]]]]:
+    """The declared unit allowlists as (key, hashes); None when one is malformed."""
+    lists = []
+    for key in (AUDIENCE_DEVICES_KEY, AUDIENCE_PERIPHERALS_KEY):
+        if key in kv:
+            units = _parse_list(kv[key])
+            if units is None or not all(_UID_SHA256_PATTERN.match(u) for u in units):
+                return None
+            lists.append((key, units))
+    return lists
+
+
+def _on_unit(kv: Dict, device_id: Optional[str], peripheral_id: Optional[str]) -> bool:
+    """The request names a listed unit: its device_id or its peripheral_id."""
+    presented = {AUDIENCE_DEVICES_KEY: _unit_hash(device_id), AUDIENCE_PERIPHERALS_KEY: _unit_hash(peripheral_id)}
+    return any(presented[key] in units for key, units in _unit_lists(kv) or [])
+
+
+def _audience_match(
+    kv: Dict,
+    audience: Optional[ReleaseAudience],
+    device_id: Optional[str] = None,
+    peripheral_id: Optional[str] = None,
+) -> Optional[bool]:
     """True/False for a valid audience policy, None when it is malformed."""
     matched = False
     if AUDIENCE_UIDS_KEY in kv:
@@ -237,11 +278,10 @@ def _audience_match(kv: Dict, audience: Optional[ReleaseAudience], device_id: Op
         if channels is None or not set(channels) <= APP_CHANNELS:
             return None
         matched = matched or bool(audience and audience.channel in channels)
-    if AUDIENCE_DEVICES_KEY in kv:
-        devices = _parse_list(kv[AUDIENCE_DEVICES_KEY])
-        if devices is None or not all(_UID_SHA256_PATTERN.match(d) for d in devices):
+    if AUDIENCE_DEVICES_KEY in kv or AUDIENCE_PERIPHERALS_KEY in kv:
+        if _unit_lists(kv) is None:
             return None
-        on_unit = bool(device_id) and device_id.strip().lower() in devices
+        on_unit = _on_unit(kv, device_id, peripheral_id)
         narrows = AUDIENCE_UIDS_KEY in kv or AUDIENCE_CHANNELS_KEY in kv
         matched = (matched and on_unit) if narrows else on_unit
     return matched
@@ -282,22 +322,30 @@ def _bootloader_declaration_is_valid(body: Optional[str]) -> bool:
 _NO_LOADER = ''  # matches no qualified digest
 
 
-def _effective_loader(kv: Dict, reported: Optional[str], device_id: Optional[str]) -> Optional[str]:
+def _effective_loader(
+    kv: Dict, reported: Optional[str], device_id: Optional[str], peripheral_id: Optional[str] = None
+) -> Optional[str]:
     """The installed loader for this request: reported by the unit, else bench-measured for it."""
     raw = kv.get(MEASURED_LOADER_KEY)
     if raw is None:
         return reported
-    measured = None
+    measurements: Dict[str, str] = {}
     for pair in str(raw).split(','):
         unit, separator, loader = pair.strip().partition('=')
-        unit, loader = unit.strip(), loader.strip()
+        unit, loader = unit.strip().lower(), loader.strip()
         if not separator or not _UID_SHA256_PATTERN.match(unit) or not _BOOTLOADER_SHA256_PATTERN.fullmatch(loader):
             return _NO_LOADER  # a malformed measurement list qualifies nobody
-        if device_id and unit == device_id.strip().lower():
-            measured = loader
-    if reported and measured and reported != measured:
+        if unit in measurements:
+            return _NO_LOADER  # a unit measured twice is ambiguous in either order
+        measurements[unit] = loader
+    units = {_unit_hash(device_id), _unit_hash(peripheral_id)} - {None}
+    measured = {measurements[unit] for unit in units if unit in measurements}
+    if len(measured) > 1:
+        return _NO_LOADER  # the request's two identities were measured differently
+    loader = measured.pop() if measured else None
+    if reported and loader and reported != loader:
         return _NO_LOADER
-    return reported or measured
+    return reported or loader
 
 
 def _bootloader_is_eligible(kv: Dict, bootloader_sha256: Optional[str]) -> bool:
@@ -321,7 +369,9 @@ def _bootloader_is_eligible(kv: Dict, bootloader_sha256: Optional[str]) -> bool:
     )
 
 
-def _rollout_percent(kv: Dict) -> Optional[int]:
+def _rollout_percent(kv: Dict, *, require_explicit: bool = False) -> Optional[int]:
+    if require_explicit and 'rollout_percent' not in kv:
+        return None
     raw_percent = str(kv.get('rollout_percent', '100')).strip()
     if not re.fullmatch(r'[0-9]+', raw_percent):
         return None
@@ -340,22 +390,34 @@ def _in_cohort(device_id: Optional[str], percent: int) -> bool:
     return bucket < percent
 
 
-def _secure_link_audience(kv: Dict, audience: Optional[ReleaseAudience], device_id: Optional[str]) -> bool:
-    """Owner AND unit for the pilot; below 100% nothing at all until both are declared."""
-    if _audience_match(kv, audience, device_id) is None:
+def _secure_link_audience(
+    kv: Dict, audience: Optional[ReleaseAudience], device_id: Optional[str], peripheral_id: Optional[str] = None
+) -> bool:
+    """Owner AND unit for the pilot; percentage cohorts require explicit rollout_stage:ramp."""
+    if _audience_match(kv, audience, device_id, peripheral_id) is None:
         return False  # malformed audience
     if AUDIENCE_CHANNELS_KEY in kv and not (audience and audience.channel in _parse_list(kv[AUDIENCE_CHANNELS_KEY])):
         return False  # channels restrict; alone they never grant
-    percent = _rollout_percent(kv)
+    percent = _rollout_percent(kv, require_explicit=True)
     if percent is None:
         return False
+    raw_stage = kv.get(ROLLOUT_STAGE_KEY)
+    stage = ROLLOUT_STAGE_PILOT if raw_stage is None else str(raw_stage).strip().lower()
+    if stage not in (ROLLOUT_STAGE_PILOT, ROLLOUT_STAGE_RAMP):
+        return False
+    declares_pilot = AUDIENCE_UIDS_KEY in kv and (AUDIENCE_DEVICES_KEY in kv or AUDIENCE_PERIPHERALS_KEY in kv)
+    pilot = declares_pilot and bool(
+        audience
+        and audience.uid_sha256 in _parse_list(kv[AUDIENCE_UIDS_KEY])
+        and _on_unit(kv, device_id, peripheral_id)
+    )
+    if stage == ROLLOUT_STAGE_PILOT:
+        return percent == 0 and pilot
     if percent == 100:
         return True
-    if AUDIENCE_UIDS_KEY not in kv or AUDIENCE_DEVICES_KEY not in kv:
+    if not declares_pilot:
         return False
-    owner = bool(audience and audience.uid_sha256 in _parse_list(kv[AUDIENCE_UIDS_KEY]))
-    unit = bool(device_id) and device_id.strip().lower() in _parse_list(kv[AUDIENCE_DEVICES_KEY])
-    return (owner and unit) or _in_cohort(device_id, percent)
+    return pilot or _in_cohort(device_id, percent)
 
 
 def _release_is_eligible(
@@ -366,6 +428,7 @@ def _release_is_eligible(
     audience: Optional[ReleaseAudience] = None,
     bootloader_sha256: Optional[str] = None,
     secure_link: bool = False,
+    peripheral_id: Optional[str] = None,
 ) -> bool:
     """Stable nested cohorts. Missing policy preserves published-release behavior.
 
@@ -379,11 +442,13 @@ def _release_is_eligible(
     if not _bootloader_is_eligible(kv, bootloader_sha256):
         return False
     if secure_link:
-        return _secure_link_audience(kv, audience, device_id)
+        return _secure_link_audience(kv, audience, device_id, peripheral_id)
     if ignore_rollout_percent:
         return True
-    if AUDIENCE_UIDS_KEY in kv or AUDIENCE_CHANNELS_KEY in kv or AUDIENCE_DEVICES_KEY in kv:
-        matched = _audience_match(kv, audience, device_id)
+    if any(
+        key in kv for key in (AUDIENCE_UIDS_KEY, AUDIENCE_CHANNELS_KEY, AUDIENCE_DEVICES_KEY, AUDIENCE_PERIPHERALS_KEY)
+    ):
+        matched = _audience_match(kv, audience, device_id, peripheral_id)
         if matched is None:
             return False
         if matched:
@@ -404,6 +469,7 @@ def _find_candidate_releases(
     audience: Optional[ReleaseAudience] = None,
     bootloader_sha256: Optional[str] = None,
     client: Optional[AppClient] = None,
+    peripheral_id: Optional[str] = None,
 ) -> List[Dict]:
     """Filter releases matching the device prefix.
 
@@ -450,8 +516,9 @@ def _find_candidate_releases(
             device_id,
             ignore_rollout_percent=ignore_rollout_percent,
             audience=audience,
-            bootloader_sha256=_effective_loader(kv, bootloader_sha256, device_id),
+            bootloader_sha256=_effective_loader(kv, bootloader_sha256, device_id, peripheral_id),
             secure_link=secure_link,
+            peripheral_id=peripheral_id,
         ):
             continue
 
@@ -482,6 +549,7 @@ def _find_release_by_version(
     device_id: Optional[str] = None,
     audience: Optional[ReleaseAudience] = None,
     client: Optional[AppClient] = None,
+    peripheral_id: Optional[str] = None,
 ) -> Optional[Dict]:
     """Return the release whose release_firmware_version equals the target, or None.
 
@@ -500,6 +568,7 @@ def _find_release_by_version(
         audience=audience,
         bootloader_sha256=bootloader_sha256,
         client=client,
+        peripheral_id=peripheral_id,
     )
     candidates.sort(key=lambda r: r.get("published_at", ""), reverse=True)
     for release in candidates:
@@ -590,13 +659,17 @@ async def get_latest_version(
     device_id: Optional[str] = None,
     request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
     bootloader_sha256: Optional[str] = None,
+    peripheral_id: Optional[str] = None,
 ):
     """Return the newest eligible update using stable device rollout cohorts.
 
     device_id is the hex SHA-256 of the device's normalized DIS serial, never the
     raw serial. Omit it when no serial is available; unidentified clients cannot
-    receive partial rollouts. Blocked releases are never offered. Releases with an
-    audience (allow_uid_sha256, channels) also read the caller's token and app channel.
+    receive partial rollouts. peripheral_id is the hex SHA-256 of the Bluetooth
+    identifier the app connects to; it only matches unit allowlists and bench
+    loader measurements, never a rollout cohort. Blocked releases are never offered.
+    Releases with an audience (allow_uid_sha256, channels) also read the caller's
+    token and app channel.
     """
     device = _get_device_by_model_number(device_model)
     if not device:
@@ -627,6 +700,7 @@ async def get_latest_version(
         audience=audience,
         bootloader_sha256=bootloader_sha256,
         client=_request_app_client(request),
+        peripheral_id=peripheral_id,
     )
 
     if not candidates:
@@ -673,6 +747,7 @@ async def get_firmware_version(
     bootloader_sha256: Optional[str] = None,
     device_id: Optional[str] = None,
     request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
+    peripheral_id: Optional[str] = None,
 ):
     """Return the OTA metadata for a specific published firmware version of a device.
 
@@ -701,6 +776,7 @@ async def get_firmware_version(
         device_id=device_id,
         audience=await _request_audience(request, releases),
         client=_request_app_client(request),
+        peripheral_id=peripheral_id,
     )
     if not match:
         raise HTTPException(status_code=404, detail="Requested firmware version not found for your device.")

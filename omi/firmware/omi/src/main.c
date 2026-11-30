@@ -156,10 +156,13 @@ int main(void)
         LOG_WRN("Watchdog init failed (err %d), continuing without watchdog", ret);
     }
 
-    /* Decide from validated RAM first. Only cold/invalid RAM (or an interrupted
-     * DFU commit) needs the isolated bootstate read. Never load app settings in SAFE.
+    /* Detect charger-hold manual SAFE before any settings restore I/O. Only
+     * cold/invalid RAM (or an interrupted DFU commit) needs the isolated
+     * bootstate read. Never load app settings in SAFE.
      */
-    safe_mode_restore();
+    if (!safe_mode_check_manual_entry()) {
+        safe_mode_restore();
+    }
     if (safe_mode_boot()) {
         safe_mode_run();
         return 0;

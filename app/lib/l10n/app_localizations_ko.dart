@@ -541,6 +541,10 @@ class AppLocalizationsKo extends AppLocalizations {
   String get omiPairingCancelledMessage => '페어링이 완료되지 않았습니다. 다시 연결하고 휴대폰에서 요청하면 페어링을 탭하세요.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      '다시 연결을 완료하려면 Omi의 버튼을 한 번 눌러 파란색으로 깜박이게 한 다음, 휴대전화에 표시되면 쌍으로 연결을 탭하세요.';
+
+  @override
   String get unpairDialogTitle => '기기 페어링 해제';
 
   @override

@@ -553,6 +553,10 @@ class AppLocalizationsIt extends AppLocalizations {
       'L’associazione non è stata completata. Connettiti di nuovo e tocca Associa quando il telefono lo chiede.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Per completare la riconnessione, premi una volta il pulsante su Omi finché lampeggia in blu, poi tocca Abbina quando il telefono lo richiede.';
+
+  @override
   String get unpairDialogTitle => 'Disaccoppia Dispositivo';
 
   @override

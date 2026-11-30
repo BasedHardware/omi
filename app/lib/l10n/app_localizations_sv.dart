@@ -550,6 +550,10 @@ class AppLocalizationsSv extends AppLocalizations {
       'Parkopplingen slutfördes inte. Anslut igen och tryck på Parkoppla när telefonen frågar.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Slutför återanslutningen genom att trycka en gång på knappen på Omi så att den blinkar blått, och tryck sedan på Parkoppla när telefonen frågar.';
+
+  @override
   String get unpairDialogTitle => 'Koppla bort enhet';
 
   @override

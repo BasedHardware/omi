@@ -550,6 +550,10 @@ class AppLocalizationsEt extends AppLocalizations {
       'Sidumine jäi lõpetamata. Looge uuesti ühendus ja puudutage nuppu Seo, kui telefon seda küsib.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Taasühendamise lõpetamiseks vajuta üks kord Omi nuppu, kuni see vilgub siniselt, ja seejärel puuduta telefonis valikut Seo.';
+
+  @override
   String get unpairDialogTitle => 'Tühista seadme sidumine';
 
   @override

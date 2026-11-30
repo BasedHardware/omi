@@ -547,6 +547,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get omiPairingCancelledMessage => 'Pairing didn’t finish. Connect again and tap Pair when your phone asks.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'To finish reconnecting, tap the button on Omi once so it blinks blue, then tap Pair when your phone asks.';
+
+  @override
   String get unpairDialogTitle => 'Unpair Device';
 
   @override

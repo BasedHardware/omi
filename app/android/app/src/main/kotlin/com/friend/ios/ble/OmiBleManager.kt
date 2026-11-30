@@ -33,7 +33,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
  * Queue callbacks and CCCD operations run on mainHandler; audio callbacks stay on binder threads.
  */
 @SuppressLint("MissingPermission")
-class OmiBleManager private constructor(private val application: Application) {
+class OmiBleManager internal constructor(private val application: Application) {
 
     internal val savedReconnect = BleSavedReconnect()
     internal val ringReadDiagnostics = RingReadDiagnostics()
@@ -42,6 +42,7 @@ class OmiBleManager private constructor(private val application: Application) {
         private const val TAG = "OmiBle"
         private const val RSSI_HISTORY_LIMIT = 120
         private const val BOND_TIMEOUT_MS = 30000L // 30s: time to answer the system pairing prompt
+        private const val MTU_TIMEOUT_MS = 10000L // bounds an accepted requestMtu that never delivers onMtuChanged
         private const val PREFS_BATTERY = "battery_history"
         private val BATTERY_LEVEL_CHAR_UUID = UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb")
         private const val DIAGNOSTICS_SERVICE = "19b10040-e8f2-537e-4f6c-d104768a1214"
@@ -113,8 +114,40 @@ class OmiBleManager private constructor(private val application: Application) {
     private val bluetoothAdapter: BluetoothAdapter? = bluetoothManager.adapter
     val mainHandler = Handler(Looper.getMainLooper())
 
+    private class ActiveGattRead(
+        val id: Long,
+        val gatt: BluetoothGatt,
+        val address: String,
+        val serviceUuid: String,
+        val characteristicUuid: String,
+        val command: Runnable,
+        val completion: (Result<ByteArray>) -> Unit,
+        val isDiagnostics: Boolean = false,
+    ) {
+        var settled: Boolean = false
+        var timeoutRunnable: Runnable? = null
+    }
+
+    private class ActiveMtuRequest(
+        val id: Long,
+        val gatt: BluetoothGatt,
+        val address: String,
+        val command: Runnable,
+        val completion: (Result<Int>) -> Unit,
+    ) {
+        var settled: Boolean = false
+        var timeoutRunnable: Runnable? = null
+    }
+
     val connectedGatts = ConcurrentHashMap<String, BluetoothGatt>()
-    private val readCompletions = ConcurrentHashMap<String, (Result<ByteArray>) -> Unit>()
+    private val opLock = Any()
+    private var nextOpId = 0L
+    private var activeRead: ActiveGattRead? = null
+    private val pendingReads = mutableListOf<ActiveGattRead>()
+    private var activeMtuRequest: ActiveMtuRequest? = null
+    private val pendingMtuRequests = mutableListOf<ActiveMtuRequest>()
+    internal var gattReadInvoker: (BluetoothGatt, BluetoothGattCharacteristic) -> Boolean = { gatt, c -> gatt.readCharacteristic(c) }
+    internal var gattMtuInvoker: (BluetoothGatt, Int) -> Boolean = { gatt, mtu -> gatt.requestMtu(mtu) }
     private val writeCompletions = ConcurrentHashMap<String, (Result<Unit>) -> Unit>()
 
     private val servicesDiscoveredFor = ConcurrentHashMap.newKeySet<String>()
@@ -156,35 +189,80 @@ class OmiBleManager private constructor(private val application: Application) {
 
     /** Bond waiters per address and GATT generation (SecureLinkPolicy.kt). */
     private val bondWaiters = BondWaiters()
-    private val bondTimeouts = HashMap<String, Runnable>()
+    private val bondTimeouts = HashMap<Pair<String, Int>, Runnable>()
 
     private val bondStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action != BluetoothDevice.ACTION_BOND_STATE_CHANGED) return
-            val device = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE) ?: return
-            val bondState = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.BOND_NONE)
-            val address = device.address.uppercase()
+            handleBondStateIntent(intent)
+        }
+    }
 
-            Log.i(TAG, "Bond state changed: $address → $bondState")
-            when (bondState) {
-                BluetoothDevice.BOND_BONDING -> bondWaiters.bondingStarted(address)
-                BluetoothDevice.BOND_BONDED -> {
-                    Log.i(TAG, "Bonding complete for $address")
-                    finishBond(address, BondOutcome.BONDED)
+    internal fun handleBondStateIntent(intent: Intent) {
+        if (intent.action != BluetoothDevice.ACTION_BOND_STATE_CHANGED) return
+        @Suppress("deprecation")
+        val device = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE) ?: return
+        val bondState = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.BOND_NONE)
+        val address = device.address.uppercase()
+        val liveGatt = connectedGatts[address] ?: return
+        val liveState = liveGatt.device.bondState
+        val generation = liveGatt.hashCode()
+
+        Log.i(TAG, "Bond state changed: $address → $bondState (live=$liveState)")
+        when (bondState) {
+            BluetoothDevice.BOND_BONDING -> {
+                if (liveState == BluetoothDevice.BOND_BONDING) {
+                    bondWaiters.bondingStarted(address, generation)
                 }
-                BluetoothDevice.BOND_NONE -> {
-                    val reason = intent.getIntExtra(SecureLinkPolicy.EXTRA_UNBOND_REASON, -1)
-                    Log.w(TAG, "Bonding failed/removed for $address (reason=$reason)")
-                    finishBond(address, SecureLinkPolicy.fromUnbondReason(reason), requireBonding = true)
+            }
+            BluetoothDevice.BOND_BONDED -> {
+                if (liveState != BluetoothDevice.BOND_BONDED) {
+                    Log.i(TAG, "Ignoring stale BOND_BONDED for $address (live=$liveState)")
+                    return
+                }
+                Log.i(TAG, "Bonding complete for $address")
+                finishBond(address, BondOutcome.BONDED, generation)
+            }
+            BluetoothDevice.BOND_NONE -> {
+                if (liveState != BluetoothDevice.BOND_NONE) {
+                    Log.i(TAG, "Ignoring stale BOND_NONE for $address (live=$liveState)")
+                    return
+                }
+                val reason = intent.getIntExtra(SecureLinkPolicy.EXTRA_UNBOND_REASON, -1)
+                Log.w(TAG, "Bonding failed/removed for $address (reason=$reason)")
+                finishBond(address, SecureLinkPolicy.fromUnbondReason(reason), generation, requireBonding = true)
+            }
+        }
+    }
+
+    private fun cancelBondTimeoutsFor(address: String, exceptGeneration: Int? = null) {
+        synchronized(bondTimeouts) {
+            val iterator = bondTimeouts.entries.iterator()
+            while (iterator.hasNext()) {
+                val (key, runnable) = iterator.next()
+                if (key.first == address && (exceptGeneration == null || key.second != exceptGeneration)) {
+                    mainHandler.removeCallbacks(runnable)
+                    iterator.remove()
                 }
             }
         }
     }
 
     private fun finishBond(address: String, outcome: BondOutcome, generation: Int? = null, requireBonding: Boolean = false) {
+        val targetGen = generation ?: bondWaiters.currentGeneration(address)
         if (bondWaiters.complete(address, outcome, generation, requireBonding)) {
-            bondTimeouts.remove(address)?.let { mainHandler.removeCallbacks(it) }
+            if (targetGen != null) {
+                synchronized(bondTimeouts) {
+                    bondTimeouts.remove(address to targetGen)?.let { mainHandler.removeCallbacks(it) }
+                }
+            } else {
+                cancelBondTimeoutsFor(address)
+            }
         }
+    }
+
+    internal fun unregisterReceivers() {
+        try { application.unregisterReceiver(bondStateReceiver) } catch (_: Exception) {}
+        try { application.unregisterReceiver(adapterStateReceiver) } catch (_: Exception) {}
     }
 
     private val adapterStateReceiver = object : BroadcastReceiver() {
@@ -390,17 +468,31 @@ class OmiBleManager private constructor(private val application: Application) {
             return
         }
         val timeout = Runnable {
-            Log.w(TAG, "secureBond: $addr bond timeout")
-            if (bondWaiters.complete(addr, BondOutcome.TIMEOUT, generation)) bondTimeouts.remove(addr)
+            Log.w(TAG, "secureBond: $addr bond timeout (gen=$generation)")
+            synchronized(bondTimeouts) { bondTimeouts.remove(addr to generation) }
+            bondWaiters.complete(addr, BondOutcome.TIMEOUT, generation)
         }
-        bondTimeouts.put(addr, timeout)?.let { mainHandler.removeCallbacks(it) }
+        cancelBondTimeoutsFor(addr, exceptGeneration = generation)
+        synchronized(bondTimeouts) {
+            bondTimeouts.put(addr to generation, timeout)?.let { mainHandler.removeCallbacks(it) }
+        }
         mainHandler.postDelayed(timeout, BOND_TIMEOUT_MS)
         if (bonding) {
             Log.i(TAG, "secureBond: $addr already bonding, awaiting completion")
             return
         }
         Log.i(TAG, "secureBond: $addr initiating bond")
-        if (!device.createBond() && device.bondState != BluetoothDevice.BOND_BONDING) {
+        val started = device.createBond()
+        val liveState = device.bondState
+        if (liveState == BluetoothDevice.BOND_BONDED) {
+            finishBond(addr, BondOutcome.BONDED, generation)
+            return
+        }
+        if (liveState == BluetoothDevice.BOND_BONDING) {
+            bondWaiters.bondingStarted(addr, generation)
+            return
+        }
+        if (!started) {
             // The stack would not start pairing (adapter busy, or a bond in
             // progress elsewhere): an ordinary failure, retried on reconnect.
             Log.w(TAG, "secureBond: createBond() refused for $addr")
@@ -408,7 +500,89 @@ class OmiBleManager private constructor(private val application: Application) {
         }
     }
 
-    // ── Characteristic operations ──
+    // ── Characteristic & MTU operations (owned by GATT + operation) ──
+
+    private fun settleRead(op: ActiveGattRead, result: Result<ByteArray>, releaseCommand: Boolean) {
+        val shouldInvoke = synchronized(opLock) {
+            if (op.settled) return@synchronized false
+            op.settled = true
+            pendingReads.remove(op)
+            if (activeRead === op) activeRead = null
+            true
+        }
+        if (!shouldInvoke) return
+        op.timeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        if (releaseCommand) completeCommand(op.command)
+        op.completion(result)
+    }
+
+    private fun enqueueGattRead(
+        addr: String,
+        gatt: BluetoothGatt,
+        characteristic: BluetoothGattCharacteristic,
+        serviceUuid: String,
+        characteristicUuid: String,
+        timeoutMs: Long? = null,
+        startTimeoutOnIssue: Boolean = false,
+        timeoutMessage: String = "Read timed out",
+        isDiagnostics: Boolean = false,
+        onTimeout: (() -> Unit)? = null,
+        completion: (Result<ByteArray>) -> Unit,
+    ) {
+        val svcLower = serviceUuid.lowercase()
+        val charLower = characteristicUuid.lowercase()
+        lateinit var op: ActiveGattRead
+        val command = Runnable {
+            val shouldStart = synchronized(opLock) {
+                if (op.settled) return@synchronized false
+                if (connectedGatts[addr] !== gatt) return@synchronized false
+                activeRead = op
+                true
+            }
+            if (!shouldStart) {
+                settleRead(op, Result.failure(Exception("Peripheral disconnected")), releaseCommand = true)
+                return@Runnable
+            }
+            if (timeoutMs != null && startTimeoutOnIssue) {
+                op.timeoutRunnable?.let { mainHandler.postDelayed(it, timeoutMs) }
+            }
+            val issued = try {
+                gattReadInvoker(gatt, characteristic)
+            } catch (e: Exception) {
+                Log.e(TAG, "readCharacteristic threw for $addr:$charLower: ${e.message}")
+                settleRead(op, Result.failure(e), releaseCommand = true)
+                return@Runnable
+            }
+            if (!issued) {
+                Log.e(TAG, "readCharacteristic returned false for $addr:$svcLower:$charLower")
+                val err = if (isDiagnostics) "Diagnostics read rejected" else "Read request rejected"
+                settleRead(op, Result.failure(Exception(err)), releaseCommand = true)
+            }
+        }
+        val opId = synchronized(opLock) { ++nextOpId }
+        op = ActiveGattRead(
+            id = opId,
+            gatt = gatt,
+            address = addr,
+            serviceUuid = svcLower,
+            characteristicUuid = charLower,
+            command = command,
+            completion = completion,
+            isDiagnostics = isDiagnostics,
+        )
+        if (timeoutMs != null) {
+            op.timeoutRunnable = Runnable {
+                val release = synchronized(opLock) { activeRead === op }
+                if (!op.settled) onTimeout?.invoke()
+                settleRead(op, Result.failure(Exception(timeoutMessage)), releaseCommand = release)
+            }
+        }
+        synchronized(opLock) { pendingReads.add(op) }
+        if (timeoutMs != null && !startTimeoutOnIssue) {
+            op.timeoutRunnable?.let { mainHandler.postDelayed(it, timeoutMs) }
+        }
+        enqueueCommand(command)
+    }
 
     internal fun readFirmwareDiagnosticsIfDue(address: String, outcome: (FirmwareReadOutcome, String?) -> Unit, completion: (Result<ByteArray>) -> Unit) {
         mainHandler.post {
@@ -419,42 +593,28 @@ class OmiBleManager private constructor(private val application: Application) {
             val now = SystemClock.elapsedRealtime()
             val last = lastDiagnosticsReadUptime[addr]
             if (last != null && now - last < 15 * 60_000L) { outcome(FirmwareReadOutcome.SKIPPED, "throttled"); return@post }
-            val key = "$addr:$DIAGNOSTICS_SERVICE:$DIAGNOSTICS_CHAR".lowercase()
-            if (readCompletions.containsKey(key)) { outcome(FirmwareReadOutcome.SKIPPED, "in_flight"); return@post }
+            val inFlight = synchronized(opLock) {
+                pendingReads.any { it.address == addr && it.isDiagnostics && !it.settled }
+            }
+            if (inFlight) { outcome(FirmwareReadOutcome.SKIPPED, "in_flight"); return@post }
             lastDiagnosticsReadUptime[addr] = now
             outcome(FirmwareReadOutcome.ATTEMPTED, null)
-            lateinit var command: Runnable
-            lateinit var timeout: Runnable
             var failureOutcome = FirmwareReadOutcome.REJECTED
-            val callback: (Result<ByteArray>) -> Unit = { result ->
-                mainHandler.removeCallbacks(timeout)
+            enqueueGattRead(
+                addr = addr,
+                gatt = gatt,
+                characteristic = characteristic,
+                serviceUuid = DIAGNOSTICS_SERVICE,
+                characteristicUuid = DIAGNOSTICS_CHAR,
+                timeoutMs = 10_000L,
+                startTimeoutOnIssue = true,
+                timeoutMessage = "Diagnostics read timed out",
+                isDiagnostics = true,
+                onTimeout = { failureOutcome = FirmwareReadOutcome.TIMEOUT },
+            ) { result ->
                 outcome(if (result.isSuccess) FirmwareReadOutcome.SUCCEEDED else failureOutcome, null)
                 completion(result)
             }
-            timeout = Runnable {
-                if (readCompletions.remove(key, callback)) {
-                    failureOutcome = FirmwareReadOutcome.TIMEOUT
-                    callback(Result.failure(Exception("Diagnostics read timed out")))
-                    completeCommand(command)
-                }
-            }
-            command = Runnable {
-                readCompletions[key] = callback
-                try {
-                    if (connectedGatts[addr] !== gatt || !gatt.readCharacteristic(characteristic)) {
-                        readCompletions.remove(key, callback)
-                        callback(Result.failure(Exception("Diagnostics read rejected")))
-                        completeCommand(command)
-                    } else {
-                        mainHandler.postDelayed(timeout, 10_000L)
-                    }
-                } catch (e: Exception) {
-                    readCompletions.remove(key, callback)
-                    callback(Result.failure(e))
-                    completeCommand(command)
-                }
-            }
-            enqueueCommand(command)
         }
     }
 
@@ -471,17 +631,14 @@ class OmiBleManager private constructor(private val application: Application) {
             completion(Result.failure(Exception("Characteristic not found")))
             return
         }
-
-        val key = "$addr:$serviceUuid:$characteristicUuid".lowercase()
-        readCompletions[key] = completion
-
-        enqueueCommand {
-            if (!gatt.readCharacteristic(characteristic)) {
-                Log.e(TAG, "readCharacteristic returned false for $key")
-                readCompletions.remove(key)?.invoke(Result.failure(Exception("Read request rejected")))
-                completeCommand()
-            }
-        }
+        enqueueGattRead(
+            addr = addr,
+            gatt = gatt,
+            characteristic = characteristic,
+            serviceUuid = serviceUuid,
+            characteristicUuid = characteristicUuid,
+            completion = completion,
+        )
     }
 
     /** [readCharacteristic] bounded by [timeoutMs]; the completion runs once, on the main thread. */
@@ -492,27 +649,93 @@ class OmiBleManager private constructor(private val application: Application) {
         timeoutMs: Long,
         completion: (Result<ByteArray>) -> Unit
     ) {
-        var done = false
-        val key = "${address.uppercase()}:$serviceUuid:$characteristicUuid".lowercase()
-        lateinit var timeout: Runnable
-        val own: (Result<ByteArray>) -> Unit = { result ->
-            mainHandler.post {
-                if (!done) {
-                    done = true
-                    mainHandler.removeCallbacks(timeout)
-                    completion(result)
-                }
+        val addr = address.uppercase()
+        val gatt = connectedGatts[addr]
+        val characteristic = findCharacteristic(gatt, serviceUuid, characteristicUuid)
+        if (gatt == null || characteristic == null) {
+            mainHandler.post { completion(Result.failure(Exception("Characteristic not found"))) }
+            return
+        }
+        enqueueGattRead(
+            addr = addr,
+            gatt = gatt,
+            characteristic = characteristic,
+            serviceUuid = serviceUuid,
+            characteristicUuid = characteristicUuid,
+            timeoutMs = timeoutMs,
+            startTimeoutOnIssue = false,
+            timeoutMessage = "Read timed out",
+        ) { result ->
+            mainHandler.post { completion(result) }
+        }
+    }
+
+    private fun settleMtu(op: ActiveMtuRequest, result: Result<Int>, releaseCommand: Boolean) {
+        val shouldInvoke = synchronized(opLock) {
+            if (op.settled) return@synchronized false
+            op.settled = true
+            pendingMtuRequests.remove(op)
+            if (activeMtuRequest === op) activeMtuRequest = null
+            true
+        }
+        if (!shouldInvoke) return
+        op.timeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        if (releaseCommand) completeCommand(op.command)
+        op.completion(result)
+    }
+
+    /**
+     * Requests an MTU update owned by `(gatt, operation)`. Multiple overlapping
+     * requests (across devices or delayed reconnects) serialize on the command
+     * queue and settle only from a matching `onMtuChanged` for their own `gatt`.
+     */
+    internal fun requestMtu(
+        address: String,
+        gatt: BluetoothGatt,
+        mtu: Int,
+        timeoutMs: Long = MTU_TIMEOUT_MS,
+        completion: (Result<Int>) -> Unit,
+    ) {
+        val addr = address.uppercase()
+        lateinit var op: ActiveMtuRequest
+        val command = Runnable {
+            val shouldStart = synchronized(opLock) {
+                if (op.settled) return@synchronized false
+                if (connectedGatts[addr] !== gatt) return@synchronized false
+                activeMtuRequest = op
+                true
+            }
+            if (!shouldStart) {
+                settleMtu(op, Result.failure(Exception("Peripheral disconnected")), releaseCommand = true)
+                return@Runnable
+            }
+            op.timeoutRunnable?.let { mainHandler.postDelayed(it, timeoutMs) }
+            val issued = try {
+                gattMtuInvoker(gatt, mtu)
+            } catch (e: Exception) {
+                Log.e(TAG, "requestMtu exception for $addr: ${e.message}")
+                settleMtu(op, Result.failure(e), releaseCommand = true)
+                return@Runnable
+            }
+            if (!issued) {
+                Log.e(TAG, "requestMtu returned false for $addr")
+                settleMtu(op, Result.failure(Exception("MTU request rejected")), releaseCommand = true)
             }
         }
-        timeout = Runnable {
-            if (done) return@Runnable
-            done = true
-            // Only this attempt's waiter: a later read of the same characteristic keeps its own.
-            readCompletions.remove(key, own)
-            completion(Result.failure(Exception("Read timed out")))
+        val opId = synchronized(opLock) { ++nextOpId }
+        op = ActiveMtuRequest(
+            id = opId,
+            gatt = gatt,
+            address = addr,
+            command = command,
+            completion = completion,
+        )
+        op.timeoutRunnable = Runnable {
+            val release = synchronized(opLock) { activeMtuRequest === op }
+            settleMtu(op, Result.failure(Exception("MTU request timed out")), releaseCommand = release)
         }
-        mainHandler.postDelayed(timeout, timeoutMs)
-        readCharacteristic(address, serviceUuid, characteristicUuid, own)
+        synchronized(opLock) { pendingMtuRequests.add(op) }
+        enqueueCommand(command)
     }
 
     fun writeCharacteristic(
@@ -754,8 +977,12 @@ class OmiBleManager private constructor(private val application: Application) {
 
     @Synchronized
     fun completeCommand() {
-        // An unrelated characteristic/MTU callback cannot release a CCCD owner.
-        if (!cccdWrites.tracksCommand(gattQueue.peek())) advanceCommand()
+        val head = gattQueue.peek() ?: return
+        // An unrelated callback cannot release a CCCD, read, or MTU owner.
+        val owned = synchronized(opLock) {
+            activeRead?.command === head || activeMtuRequest?.command === head
+        }
+        if (!owned && !cccdWrites.tracksCommand(head)) advanceCommand()
     }
 
     private fun advanceCommand() {
@@ -790,12 +1017,19 @@ class OmiBleManager private constructor(private val application: Application) {
         val addr = address.uppercase()
         servicesDiscoveredFor.remove(addr)
         stopRssiKeepAlive()
-        // Only this peripheral's bond wait ends; another device's continues.
+        // Only this peripheral's bond wait and timeout end; another device's continues.
         finishBond(addr, BondOutcome.DISCONNECTED)
+        cancelBondTimeoutsFor(addr)
 
-        for (key in readCompletions.keys().toList().filter { it.startsWith(addr.lowercase()) }) {
-            readCompletions.remove(key)?.invoke(Result.failure(Exception("Peripheral disconnected")))
+        val readsToFail: List<ActiveGattRead>
+        val mtusToFail: List<ActiveMtuRequest>
+        synchronized(opLock) {
+            readsToFail = pendingReads.filter { it.address == addr }
+            mtusToFail = pendingMtuRequests.filter { it.address == addr }
         }
+        readsToFail.forEach { settleRead(it, Result.failure(Exception("Peripheral disconnected")), releaseCommand = false) }
+        mtusToFail.forEach { settleMtu(it, Result.failure(Exception("Peripheral disconnected")), releaseCommand = false) }
+
         for (key in writeCompletions.keys().toList().filter { it.startsWith(addr.lowercase()) }) {
             writeCompletions.remove(key)?.invoke(Result.failure(Exception("Peripheral disconnected")))
         }
@@ -872,7 +1106,7 @@ class OmiBleManager private constructor(private val application: Application) {
         }
     }
 
-    private fun createGattCallback() = object : BluetoothGattCallback() {
+    internal fun createGattCallback() = object : BluetoothGattCallback() {
 
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) = dispatchGattCallback(gatt) {
             val address = gatt.device.address.uppercase()
@@ -908,14 +1142,25 @@ class OmiBleManager private constructor(private val application: Application) {
 
         override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) = dispatchGattCallback(gatt) {
             val address = gatt.device.address.uppercase()
+            val op = synchronized(opLock) {
+                val current = activeMtuRequest
+                if (current != null && current.gatt === gatt && !current.settled && ownsCommand(current.command)) {
+                    current
+                } else {
+                    null
+                }
+            }
+            if (op == null) {
+                Log.w(TAG, "Ignoring unmatched onMtuChanged for $address (mtu=$mtu, status=$status)")
+                return@dispatchGattCallback
+            }
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 Log.e(TAG, "MTU request failed for $address (status=$status)")
+                settleMtu(op, Result.failure(Exception("MTU request failed with status $status")), releaseCommand = true)
             } else {
                 Log.i(TAG, "MTU changed to $mtu for $address")
+                settleMtu(op, Result.success(mtu), releaseCommand = true)
             }
-            completeCommand()
-
-            // Notify connection owner so it can fire onDeviceReady
             connectionListener?.onMtuChanged(address, mtu, status)
         }
 
@@ -998,22 +1243,34 @@ class OmiBleManager private constructor(private val application: Application) {
             val address = gatt.device.address.uppercase()
             val serviceUuid = characteristic.service.uuid.toString().lowercase()
             val charUuid = characteristic.uuid.toString().lowercase()
-            val key = "$address:$serviceUuid:$charUuid".lowercase()
 
-            val completion = readCompletions.remove(key)
-            // A diagnostics callback arriving after its timeout no longer owns the queue.
-            if (charUuid == DIAGNOSTICS_CHAR && completion == null) return@dispatchGattCallback
+            val op = synchronized(opLock) {
+                val current = activeRead
+                if (current != null &&
+                    current.gatt === gatt &&
+                    current.serviceUuid == serviceUuid &&
+                    current.characteristicUuid == charUuid &&
+                    !current.settled &&
+                    ownsCommand(current.command)
+                ) {
+                    current
+                } else {
+                    null
+                }
+            }
+            if (op == null) {
+                Log.w(TAG, "Ignoring unmatched onCharacteristicRead for $address:$charUuid (status=$status)")
+                return@dispatchGattCallback
+            }
             if (status == BluetoothGatt.GATT_SUCCESS) {
                 if (charUuid == "00002a26-0000-1000-8000-00805f9b34fb") {
                     application.getSharedPreferences("ble_diagnostics", Context.MODE_PRIVATE).edit()
                         .putString("observed_firmware_$address", value.toString(Charsets.UTF_8)).apply()
                 }
-                completion?.invoke(Result.success(value))
+                settleRead(op, Result.success(value), releaseCommand = true)
             } else {
-                completion?.invoke(Result.failure(Exception("Read failed with status $status")))
+                settleRead(op, Result.failure(Exception("Read failed with status $status")), releaseCommand = true)
             }
-
-            completeCommand()
         }
 
         // Deprecated overload called on Android < 13 (API < 33)

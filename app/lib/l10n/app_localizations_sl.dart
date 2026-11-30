@@ -549,6 +549,10 @@ class AppLocalizationsSl extends AppLocalizations {
       'Seznanjanje ni bilo dokončano. Znova se povežite in tapnite Seznani, ko vas telefon vpraša.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Za dokončanje ponovne povezave enkrat pritisnite gumb na Omi, da utripa modro, nato pa na telefonu tapnite Seznani.';
+
+  @override
   String get unpairDialogTitle => 'Prekinji povezavo naprave';
 
   @override

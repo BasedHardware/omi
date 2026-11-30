@@ -551,6 +551,10 @@ class AppLocalizationsLv extends AppLocalizations {
       'Savienošana pārī netika pabeigta. Izveidojiet savienojumu vēlreiz un pieskarieties “Savienot pārī”, kad tālrunis to jautā.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Lai pabeigtu atkārtotu savienošanu, vienreiz nospiediet Omi pogu, lai tā mirgotu zilā krāsā, un pēc tam tālrunī pieskarieties Savienot pārī.';
+
+  @override
   String get unpairDialogTitle => 'Atpārošana ierīci';
 
   @override

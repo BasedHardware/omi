@@ -19,6 +19,10 @@
 #include <zephyr/settings/settings.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/ring_buffer.h>
+#if defined(CONFIG_BT_SETTINGS)
+/* The pinned host's key record layout (bt_keys_store()), for peer_bond_state(). */
+#include "host/keys.h"
+#endif
 
 #include "accel.h"
 #include "battery_guard.h"
@@ -1566,7 +1570,7 @@ static int ensure_local_ble_identity(void)
      * same identity and bond as normal mode, because SMP requires an encrypted
      * link. Application settings stay out: normal mode loaded them in
      * app_settings_init(), and SAFE must not load them. */
-    int err = settings_load_subtree("bt");
+    int err = bond_store_load_subtree("bt");
     if (err && err != -ENOENT) {
         LOG_ERR("Failed to load BT settings (err %d)", err);
         return err;
@@ -2126,10 +2130,8 @@ struct stored_keys {
 
 static int stored_keys_visit(const char *name, size_t value_len, void *arg)
 {
+    ARG_UNUSED(value_len);
     struct stored_keys *found = arg;
-    if (value_len == 0 || strncmp(name, STORED_KEY_PREFIX, sizeof(STORED_KEY_PREFIX) - 1) != 0) {
-        return 0;
-    }
     if (found->count < STORED_KEY_NAMES && strlen(name) < sizeof(found->names[0])) {
         strcpy(found->names[found->count], name);
     }
@@ -2143,7 +2145,7 @@ static int stored_bond_count(struct stored_keys *found)
 {
     struct stored_keys local = {0};
     struct stored_keys *keys = found != NULL ? found : &local;
-    int err = bond_store_walk(stored_keys_visit, keys);
+    int err = bond_store_walk(STORED_KEY_PREFIX, stored_keys_visit, keys);
     return err < 0 ? err : keys->count;
 }
 
@@ -2157,19 +2159,21 @@ static int clear_bonds_durably(void)
     if (settings_fallback_active()) {
         return 0; /* SAFE on RAM settings: nothing was ever stored. */
     }
+    /* bt_unpair() drops delete errors and skips a key it never loaded (one
+     * whose record stopped reading): delete stored bonds by name, without
+     * reading their values, then prove that none is left. */
     struct stored_keys found = {0};
-    int count = stored_bond_count(&found);
-    if (count <= 0) {
-        return count;
+    int err = bond_store_names(STORED_KEY_PREFIX, stored_keys_visit, &found);
+    if (err < 0) {
+        return err;
     }
-    /* bt_unpair() could not delete these; delete them by name and recount. */
-    for (int i = 0; i < count && i < STORED_KEY_NAMES; i++) {
-        int err = settings_delete(found.names[i]);
+    for (int i = 0; i < found.count && i < STORED_KEY_NAMES; i++) {
+        err = settings_delete(found.names[i]);
         if (err) {
             LOG_WRN("Deleting stored bond %s failed (err %d)", found.names[i], err);
         }
     }
-    count = stored_bond_count(NULL);
+    int count = stored_bond_count(NULL);
     if (count != 0) {
         LOG_ERR("A stored bond survived the clear, or the store is unreadable (%d)", count);
         return count < 0 ? count : -EIO;
@@ -2190,15 +2194,40 @@ static void match_bond(const struct bt_bond_info *info, void *user_data)
     }
 }
 
-/* 1 when this peer's bond is held by the host and its record is in flash, 0
- * when either is absent, a negative errno when the store could not be read.
- * On RAM settings (SAFE recovery) the host table is the only store. */
+/* The record bt_keys_store() wrote holds the key from its storage offset.
+ * Compare what secures the link and resolves the peer: the IRK's RPA field is
+ * a cache the host rewrites in RAM only. */
+static bool stored_key_matches(const struct bt_keys *ram, const uint8_t *stored, ssize_t len)
+{
+    if (len != (ssize_t) BT_KEYS_STORAGE_LEN) {
+        return false;
+    }
+    struct bt_keys copy;
+    memcpy((uint8_t *) &copy + offsetof(struct bt_keys, storage_start), stored, BT_KEYS_STORAGE_LEN);
+    bool same = copy.enc_size == ram->enc_size && copy.flags == ram->flags && copy.keys == ram->keys &&
+                memcmp(&copy.ltk, &ram->ltk, sizeof(copy.ltk)) == 0 &&
+                memcmp(copy.irk.val, ram->irk.val, sizeof(copy.irk.val)) == 0;
+#if !defined(CONFIG_BT_SMP_SC_PAIR_ONLY)
+    same = same && memcmp(&copy.periph_ltk, &ram->periph_ltk, sizeof(copy.periph_ltk)) == 0;
+#endif
+    volatile uint8_t *wipe = (volatile uint8_t *) &copy;
+    for (size_t i = 0; i < sizeof(copy); i++) {
+        wipe[i] = 0U;
+    }
+    return same;
+}
+
+/* 1 when this peer's bond is held by the host and its flash record holds the
+ * same key (what the next boot loads), 0 when either is absent, a negative
+ * errno when the record cannot be read or holds another key. On RAM settings
+ * (SAFE recovery) the host table is the only store. */
 static int peer_bond_state(struct bt_conn *conn)
 {
     const bt_addr_le_t *peer = bt_conn_get_dst(conn);
     struct peer_match match = {.peer = peer};
     bt_foreach_bond(BT_ID_DEFAULT, match_bond, &match);
-    if (!match.found) {
+    struct bt_keys *keys = match.found ? bt_keys_find_addr(BT_ID_DEFAULT, peer) : NULL;
+    if (keys == NULL) {
         return 0;
     }
     if (settings_fallback_active()) {
@@ -2206,14 +2235,21 @@ static int peer_bond_state(struct bt_conn *conn)
     }
     char name[BOND_STORE_KEY_NAME_LEN + 1];
     bond_store_key_name(peer->a.val, peer->type, name, sizeof(name));
-    ssize_t len = bond_store_read(name, NULL, 0);
+    uint8_t stored[BT_KEYS_STORAGE_LEN + 1];
+    ssize_t len = bond_store_read(name, stored, sizeof(stored));
+    int state;
     if (len == -ENOENT) {
-        return 0;
+        state = 0;
+    } else if (len < 0) {
+        state = (int) len;
+    } else {
+        state = stored_key_matches(keys, stored, len) ? 1 : -EBADMSG;
     }
-    if (len < 0) {
-        return (int) len;
+    volatile uint8_t *wipe = stored;
+    for (size_t i = 0; i < sizeof(stored); i++) {
+        wipe[i] = 0U;
     }
-    return len > 0 ? 1 : 0;
+    return state;
 }
 
 static struct bt_conn *admission_conn;
@@ -2567,9 +2603,12 @@ int transport_start_safe(void)
     if (err) {
         return err;
     }
-    /* Mount and Bluetooth load returned: a later SAFE boot may try them again
-     * (settings_fallback.c skips them after one that never returned). */
-    safe_mode_bt_settings_end();
+    /* Mount and Bluetooth load returned cleanly: a later SAFE boot may try them
+     * again. If automatic SAFE fell back to RAM keys after a mount error, keep
+     * the retained guard armed so warm reboots skip the broken partition too. */
+    if (!settings_fallback_active()) {
+        safe_mode_bt_settings_end();
+    }
     err = register_pairing_policy();
     if (err) {
         return err;
@@ -2673,16 +2712,20 @@ int transport_start()
 
     LOG_INF("Transport bluetooth initialized");
 
-    err = ensure_local_ble_identity();
-    if (err) {
-        LOG_WRN("Continuing without confirmed BLE identity (err %d)", err);
+    int bt_load_err = ensure_local_ble_identity();
+    if (bt_load_err) {
+        LOG_WRN("Continuing without confirmed BLE identity (err %d)", bt_load_err);
     }
     err = register_pairing_policy();
     if (err) {
         LOG_ERR("Pairing policy registration failed (err %d)", err);
         return err;
     }
-    set_enrollment_ready(complete_bond_migration());
+    if (bt_load_err) {
+        set_enrollment_ready(false);
+    } else {
+        set_enrollment_ready(complete_bond_migration());
+    }
 
     // Production-line helper: emit local BLE addresses on UART for fixture parsing.
     log_local_ble_addresses();

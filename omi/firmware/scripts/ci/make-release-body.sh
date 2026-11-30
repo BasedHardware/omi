@@ -43,8 +43,8 @@ import re
 keys = {
     'release_firmware_version', 'minimum_firmware_required', 'minimum_app_version',
     'minimum_app_version_code', 'ota_update_steps', 'is_legacy_secure_dfu',
-    'rollout_percent', 'blocked', 'changelog', 'required_bootloader_sha256',
-    'allow_uid_sha256', 'allow_device_sha256', 'channels', 'measured_bootloader_sha256',
+    'rollout_percent', 'rollout_stage', 'blocked', 'changelog', 'required_bootloader_sha256',
+    'allow_uid_sha256', 'allow_device_sha256', 'allow_peripheral_sha256', 'channels', 'measured_bootloader_sha256',
     'minimum_app_version_ios', 'minimum_app_version_android',
     'minimum_app_version_code_ios', 'minimum_app_version_code_android',
 }

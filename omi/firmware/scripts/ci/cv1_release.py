@@ -230,10 +230,10 @@ def is_secure_link_version(ver):
 def validate_policy(rollout, blocked, emergency=False, secure_link=False):
     require(re.fullmatch(r'[0-9]+', rollout) and 0 <= int(rollout) <= 100, 'rollout_percent must be 0-100')
     require(emergency or int(rollout) <= 1, 'Normal publish rollout_percent must be 0 or 1')
-    # The backend offers such a release below 100% only once its owner AND unit
-    # pilot is in the body; publish it dark so the ramp cannot start first.
+    # Hardened 3.0.25+ builds always publish at 0% (even on an emergency path)
+    # so the release stays dark until the owner+unit pilot and explicit ramp are set.
     require(
-        emergency or not secure_link or int(rollout) == 0,
+        not secure_link or int(rollout) == 0,
         'CV1 3.0.25+ publishes at rollout_percent 0; add the owner and unit pilot to the body before any ramp',
     )
     require(blocked in ('true', 'false'), 'blocked must be true or false')
@@ -293,7 +293,12 @@ def main():
                     text += f'\n{key}="{ver}"\n'
             conf.write_text(text)
         rollout = env.get('ROLLOUT_PERCENT', '1')
-        validate_policy(rollout, env.get('BLOCKED', 'false'), env.get('EMERGENCY_REVERT') == 'true')
+        validate_policy(
+            rollout,
+            env.get('BLOCKED', 'false'),
+            env.get('EMERGENCY_REVERT') == 'true',
+            secure_link=publishing and is_secure_link_version(ver),
+        )
         with open(env['GITHUB_OUTPUT'], 'a') as output:
             output.write(f'ver={ver}\ntag=Omi_CV1_v{ver}\n')
     elif args.command == 'stage':

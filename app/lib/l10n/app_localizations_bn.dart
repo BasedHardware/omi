@@ -549,6 +549,10 @@ class AppLocalizationsBn extends AppLocalizations {
       'পেয়ারিং সম্পূর্ণ হয়নি। আবার সংযোগ করুন এবং আপনার ফোন জিজ্ঞাসা করলে Pair-এ ট্যাপ করুন।';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'পুনরায় সংযোগ সম্পন্ন করতে Omi-এর বোতামে একবার ট্যাপ করুন যাতে এটি নীল আলোতে ঝলকায়, তারপর আপনার ফোন জিজ্ঞাসা করলে Pair-এ ট্যাপ করুন।';
+
+  @override
   String get unpairDialogTitle => 'ডিভাইস আনপেয়ার করুন';
 
   @override

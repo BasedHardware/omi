@@ -107,7 +107,8 @@ below `rollout_percent`. The hash excludes the release version, so cohorts are
 stable and nested. Selection retains publication order, firmware minimums and
 newer-version checks; an excluded device receives its newest eligible release,
 or the existing 404/no-update response. Missing `rollout_percent` means 100%,
-preserving existing releases. Invalid explicit policies exclude the release.
+preserving existing releases (an encrypted-link release needs it explicitly, see
+below). Invalid explicit policies exclude the release.
 
 New releases start at 1% of devices on an app build that sends `device_id`.
 Older app builds and devices without a usable DIS serial receive a new release
@@ -142,6 +143,37 @@ minutes; during GitHub failures the shared helper may serve last-known-good
 metadata for up to a day. Verify fresh responses after any body edit; this is
 an offer kill switch, not immediate device revocation. Restoring `blocked:false`
 resumes only the configured cohort.
+
+### Encrypted-link releases (3.0.25 and later)
+
+CV1 3.0.25 serves protected traffic and SMP only on an encrypted link with a
+verified bond, so the backend offers it only to an app build that can pair
+(`minimum_app_version`, plus `minimum_app_version_code` or the per-platform
+build floors) and to a unit on a qualified loader (`required_bootloader_sha256`).
+Every offer path enforces both, a named version included.
+
+- Publish dark: the workflow publishes 3.0.25 and later at `rollout_percent:0`,
+  on the emergency path too, and the release body generator never writes
+  `rollout_stage` or the unit allowlists.
+- Pilot, edited into the body by hand: `allow_uid_sha256` (the owner) and a unit
+  allowlist, `allow_device_sha256` (hashed DIS serial) or
+  `allow_peripheral_sha256`. Both must match. 3.0.21 has no DIS serial, so the
+  app also sends `peripheral_id`: the SHA-256 of the Bluetooth identifier it
+  connects to, lowercased (Android: the identity address; iOS: the CoreBluetooth
+  identifier, which differs per phone, so list each owner phone).
+  `peripheral_id` never places a unit in a percentage cohort.
+- Loader receipt: 3.0.21 cannot report its loader, so the jig measurement goes in
+  `measured_bootloader_sha256:<unit>=<loader sha256>`, keyed by the same unit
+  hashes. A unit listed twice, or a request whose serial and peripheral
+  identities carry different measurements, gets nothing.
+- Ramp: only after the pilot checklist passes, add `rollout_stage:ramp` and raise
+  `rollout_percent`. Without it the release reaches only the pilot, whatever the
+  percentage; a percentage other than 0 or an unknown stage reaches nobody.
+
+The jig receipt for each pilot unit records the signed artifact's SHA-256, the
+unit's Bluetooth identity address, the CoreBluetooth identifier each owner
+iPhone shows for it, and the installed loader digest. Hash identifiers as the
+app does: `printf '%s' "$ID" | tr '[:upper:]' '[:lower:]' | shasum -a 256`.
 
 ## Reserved emergency revert versions
 

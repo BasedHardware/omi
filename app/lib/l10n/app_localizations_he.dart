@@ -545,6 +545,10 @@ class AppLocalizationsHe extends AppLocalizations {
   String get omiPairingCancelledMessage => 'ההתאמה לא הושלמה. התחברו שוב והקישו על “התאם” כשהטלפון יבקש.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'כדי לסיים את החיבור מחדש, לחצו פעם אחת על הכפתור ב-Omi עד שיהבהב בכחול, ואז הקישו על קשר כשהטלפון שואל.';
+
+  @override
   String get unpairDialogTitle => 'בטל זיווג מכשיר';
 
   @override

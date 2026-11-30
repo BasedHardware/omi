@@ -549,6 +549,10 @@ class AppLocalizationsPl extends AppLocalizations {
       'Parowanie nie zostało ukończone. Połącz się ponownie i dotknij Paruj, gdy telefon o to poprosi.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Aby dokończyć ponowne łączenie, naciśnij raz przycisk na Omi, aż zamiga na niebiesko, a następnie dotknij Połącz w parę, gdy telefon o to zapyta.';
+
+  @override
   String get unpairDialogTitle => 'Rozparuj urządzenie';
 
   @override

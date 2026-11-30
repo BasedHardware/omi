@@ -174,6 +174,7 @@
     "omiPairingResetMessage": "Omi nie sparował się z tym telefonem. Dotknij raz przycisku Omi, aby zaczął migać na niebiesko, a następnie połącz się ponownie. Jeśli Omi jest sparowany z innym telefonem, dotknij dwukrotnie przycisku, a potem przytrzymaj go przez 3 sekundy, aż zawibruje i mignie na niebiesko, i połącz się ponownie.",
     "omiPairingStaleMessage": "Parowanie tego telefonu z Omi jest nieaktualne. Zapomnij Omi w ustawieniach Bluetooth, dotknij raz przycisku Omi, aby zaczął migać na niebiesko, a następnie połącz się ponownie. Jeśli Omi jest sparowany z innym telefonem, dotknij dwukrotnie przycisku, a potem przytrzymaj go przez 3 sekundy, aż zawibruje i mignie na niebiesko.",
     "omiPairingCancelledMessage": "Parowanie nie zostało ukończone. Połącz się ponownie i dotknij Paruj, gdy telefon o to poprosi.",
+    "firmwarePostUpgradePairingGuidance": "Aby dokończyć ponowne łączenie, naciśnij raz przycisk na Omi, aż zamiga na niebiesko, a następnie dotknij Połącz w parę, gdy telefon o to zapyta.",
     "unpairDialogTitle": "Rozparuj urządzenie",
     "unpairDialogMessage": "Spowoduje to rozparowanie urządzenia, aby można je było podłączyć do innego telefonu. Musisz przejść do Ustawienia > Bluetooth i zapomnieć urządzenie, aby zakończyć proces.",
     "deviceNotConnected": "Urządzenie nie jest podłączone",

@@ -551,6 +551,10 @@ class AppLocalizationsTr extends AppLocalizations {
       'Eşleştirme tamamlanmadı. Yeniden bağlanın ve telefonunuz sorduğunda Eşleştir’e dokunun.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Yeniden bağlanmayı tamamlamak için Omi üzerindeki düğmeye mavi yanıp sönene kadar bir kez basın, ardından telefonunuz sorduğunda Eşle’ye dokunun.';
+
+  @override
   String get unpairDialogTitle => 'Cihazı Eşleştirmeyi Kaldır';
 
   @override

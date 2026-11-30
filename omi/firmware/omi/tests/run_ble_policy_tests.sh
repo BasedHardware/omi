@@ -29,7 +29,7 @@ trap 'rm -rf "$out"' EXIT
 "$cc_bin" -std=c11 -Wall -Wextra -Werror -I"$here/ble_policy_stubs" -o "$out/test_settings_fallback" \
     "$here/test_settings_fallback.c"
 "$out/test_settings_fallback"
-"$cc_bin" -std=c11 -Wall -Wextra -Werror -I"$here/ble_policy_stubs" -o "$out/test_bond_store" \
+"$cc_bin" -std=c11 -Wall -Wextra -Werror -DBOND_STORE_HOST_TEST -I"$here/ble_policy_stubs" -o "$out/test_bond_store" \
     "$here/test_bond_store.c" "$here/../src/bond_store.c"
 "$out/test_bond_store"
 # The pairing policy block from transport.c, verbatim.
@@ -38,6 +38,18 @@ if ! grep -q "static void safe_recovery_enrollment" "$out/pairing_policy.inc"; t
     echo "run_ble_policy_tests: pairing policy block not found in transport.c" >&2
     exit 1
 fi
-"$cc_bin" -std=gnu11 -Wall -Wextra -Werror -I"$out" -I"$here/ble_policy_stubs" -o "$out/test_bond_policy" \
+# The production boot loads, verbatim: the normal "omi" load and the
+# Bluetooth subtree load that normal mode and automatic SAFE run.
+{
+    awk '/^int app_settings_init\(void\)$/{f=1} f{print} f&&/^}$/{f=0}' "$here/../src/settings.c"
+    awk '/^static int ensure_local_ble_identity\(void\)$/{f=1} f{print} f&&/^}$/{f=0}' \
+        "$here/../src/lib/core/transport.c"
+} >"$out/boot_loads.inc"
+if ! grep -q "^int app_settings_init" "$out/boot_loads.inc" ||
+    ! grep -q "^static int ensure_local_ble_identity" "$out/boot_loads.inc"; then
+    echo "run_ble_policy_tests: boot loads not found in settings.c or transport.c" >&2
+    exit 1
+fi
+"$cc_bin" -std=gnu11 -Wall -Wextra -Werror -DBOND_STORE_HOST_TEST -I"$out" -I"$here/ble_policy_stubs" -o "$out/test_bond_policy" \
     "$here/test_bond_policy.c" "$here/../src/bond_store.c"
 "$out/test_bond_policy"

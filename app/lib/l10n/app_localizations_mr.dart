@@ -550,6 +550,10 @@ class AppLocalizationsMr extends AppLocalizations {
       'पेअरिंग पूर्ण झाले नाही. पुन्हा कनेक्ट करा आणि तुमचा फोन विचारेल तेव्हा Pair वर टॅप करा.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'पुन्हा कनेक्ट करणे पूर्ण करण्यासाठी, Omi वरील बटण एकदा दाबा जेणेकरून ते निळे चमकेल, नंतर फोन विचारेल तेव्हा Pair वर टॅप करा.';
+
+  @override
   String get unpairDialogTitle => 'डिव्हाइस अनपेअर करा';
 
   @override

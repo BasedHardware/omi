@@ -719,6 +719,10 @@
     "@omiPairingCancelledMessage": {
         "description": "Shown when pairing with an Omi pendant was cancelled or not answered on this phone; Pair is the button on the phone's system pairing prompt"
     },
+    "firmwarePostUpgradePairingGuidance": "To finish reconnecting, tap the button on Omi once so it blinks blue, then tap Pair when your phone asks.",
+    "@firmwarePostUpgradePairingGuidance": {
+        "description": "Shown while confirming a firmware update that enables encrypted BLE pairing on Omi; instructs the user to tap the pendant button once to open pairing and accept the system Pair prompt"
+    },
     "unpairDialogTitle": "Unpair Device",
     "@unpairDialogTitle": {
         "description": "Unpair dialog title"

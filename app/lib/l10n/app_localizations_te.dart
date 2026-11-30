@@ -551,6 +551,10 @@ class AppLocalizationsTe extends AppLocalizations {
       'జత చేయడం పూర్తి కాలేదు. మళ్లీ కనెక్ట్ చేసి, మీ ఫోన్ అడిగినప్పుడు Pair నొక్కండి.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'తిరిగి కనెక్ట్ చేయడం పూర్తి చేయడానికి, Omi బటన్‌ను ఒకసారి నొక్కి నీలం రంగులో మెరిసేలా చేయండి, ఆపై మీ ఫోన్ అడిగినప్పుడు Pair పై నొక్కండి.';
+
+  @override
   String get unpairDialogTitle => 'డివైస్‌ను అన్‌పెయిర్ చేయండి';
 
   @override

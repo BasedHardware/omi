@@ -541,6 +541,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get omiPairingCancelledMessage => 'ペアリングが完了しませんでした。もう一度接続し、スマートフォンに表示されたら「ペアリング」をタップしてください。';
 
   @override
+  String get firmwarePostUpgradePairingGuidance => '再接続を完了するには、Omiのボタンを1回押して青く点滅させてから、スマートフォンの確認画面で「ペアリング」をタップしてください。';
+
+  @override
   String get unpairDialogTitle => 'デバイスのペアリング解除';
 
   @override

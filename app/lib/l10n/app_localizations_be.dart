@@ -549,6 +549,10 @@ class AppLocalizationsBe extends AppLocalizations {
       'Спалучэнне не завершана. Падключыцеся зноў і націсніце «Спалучыць», калі тэлефон папросіць.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Каб завяршыць паўторнае падключэнне, націсніце кнопку на Omi адзін раз, каб ён заміргаў сінім, а затым націсніце «Спалучыць» на тэлефоне.';
+
+  @override
   String get unpairDialogTitle => 'Адключыць прыладу ад пары';
 
   @override

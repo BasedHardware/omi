@@ -550,6 +550,10 @@ class AppLocalizationsNo extends AppLocalizations {
       'Paringen ble ikke fullført. Koble til på nytt, og trykk på Par når telefonen spør.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'For å fullføre tilkoblingen trykker du én gang på knappen på Omi til den blinker blått, og trykker deretter på Par når telefonen spør.';
+
+  @override
   String get unpairDialogTitle => 'Fjern paring av enhet';
 
   @override

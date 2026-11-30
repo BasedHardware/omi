@@ -544,6 +544,10 @@ class AppLocalizationsAr extends AppLocalizations {
   String get omiPairingCancelledMessage => 'لم يكتمل الاقتران. اتصل مرة أخرى واضغط على «اقتران» عندما يطلب هاتفك ذلك.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'لإكمال إعادة الاتصال، انقر على زر Omi مرة واحدة حتى يومض باللون الأزرق، ثم اضغط على «اقتران» عندما يطلب هاتفك ذلك.';
+
+  @override
   String get unpairDialogTitle => 'إلغاء إقران الجهاز';
 
   @override

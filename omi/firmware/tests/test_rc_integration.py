@@ -221,13 +221,15 @@ struct bt_gatt_service { struct bt_gatt_attr *attrs; size_t count; };
 #define BT_GATT_PRIMARY_SERVICE(u) { &(u)->uuid, NULL }
 #define BT_GATT_CHARACTERISTIC(u, properties, permissions, callback, w, data) {u, NULL}, {u, callback}
 #define BT_GATT_SERVICE(a) {a, ARRAY_SIZE(a)}
-static bool safe_active = true, advertising_started;
+static bool safe_active = true, advertising_started, fallback_active;
 static unsigned settings_reads, identities, registrations;
-static int enable_error, register_error;
+static int enable_error, register_error, load_error;
 static struct bt_gatt_service *registered;
 bool safe_mode_active(void) { return safe_active; }
+bool settings_fallback_active(void) { return fallback_active; }
 /* SAFE and normal mode load the Bluetooth subtree only: never app settings. */
-int settings_load_subtree(const char *subtree) { assert(strcmp(subtree, "bt") == 0); ++settings_reads; return 0; }
+int bond_store_load_subtree(const char *subtree) { assert(strcmp(subtree, "bt") == 0); ++settings_reads; return load_error; }
+int settings_load_subtree(const char *subtree) { return bond_store_load_subtree(subtree); }
 typedef int bt_addr_le_t;
 static void bt_id_get(bt_addr_le_t *a, size_t *n) { (void)a; *n = 0; }
 static int bt_id_create(void *a, void *b) { (void)a; (void)b; ++identities; return 0; }
@@ -339,8 +341,13 @@ int main(void) {
     enable_error = -5;
     assert(transport_start_safe() == -5 && registrations == 1 && recovery_enrollments == 1);
     assert(bt_settings_ends == 1); /* a failed enable keeps the guard armed */
-    enable_error = 0; register_error = -12;
-    assert(transport_start_safe() == -12 && registrations == 2 && recovery_enrollments == 1);
+    enable_error = 0; load_error = -5;
+    assert(transport_start_safe() == -5 && bt_settings_ends == 1); /* failed BT load keeps guard armed */
+    load_error = 0; fallback_active = true;
+    assert(transport_start_safe() == 0 && bt_settings_ends == 1); /* mount fallback keeps guard armed */
+    fallback_active = false;
+    register_error = -12;
+    assert(transport_start_safe() == -12 && registrations == 3 && recovery_enrollments == 2);
     return 0;
 }
 '''

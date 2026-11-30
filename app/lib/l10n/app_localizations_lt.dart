@@ -551,6 +551,10 @@ class AppLocalizationsLt extends AppLocalizations {
       'Susiejimas nebaigtas. Prisijunkite iš naujo ir bakstelėkite „Susieti“, kai telefonas paklaus.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Norėdami užbaigti pakartotinį prisijungimą, vieną kartą paspauskite Omi mygtuką, kad jis mirksėtų mėlynai, tada telefone palieskite Susieti.';
+
+  @override
   String get unpairDialogTitle => 'Atjungti įrenginį';
 
   @override

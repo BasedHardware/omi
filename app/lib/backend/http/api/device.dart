@@ -9,14 +9,25 @@ import 'package:omi/env/env.dart';
 import 'package:omi/utils/bootloader_fingerprint.dart';
 import 'package:omi/utils/device.dart';
 
+/// `peripheral_id` for a CV1 offer: the SHA-256 of the Bluetooth identifier the app connects to
+/// (Android: the identity address; iOS: the CoreBluetooth identifier), lowercased. Firmware without a
+/// DIS serial (3.0.21) can be named in a release's unit allowlist this way; never the raw identifier.
+String? firmwarePeripheralId(String? bleId) {
+  final id = bleId?.trim().toLowerCase();
+  if (id == null || id.isEmpty) return null;
+  return sha256.convert(utf8.encode(id)).toString();
+}
+
 Uri latestFirmwareVersionUri({
   required String deviceModelNumber,
   required String firmwareRevision,
   required String hardwareRevision,
   required String manufacturerName,
   String? serialNumber,
+  String? deviceId,
   String? bootloaderSha256,
 }) {
+  final peripheralId = isCv1FirmwareModel(deviceModelNumber) ? firmwarePeripheralId(deviceId) : null;
   return Uri.parse('${Env.apiBaseUrl}v2/firmware/latest').replace(queryParameters: {
     'device_model': deviceModelNumber,
     // Measured installed-loader digest from the pendant itself; omitted when unknown.
@@ -27,6 +38,7 @@ Uri latestFirmwareVersionUri({
     // DIS provides the normalized serial. Never put the raw value in request logs.
     if (serialNumber != null && serialNumber.trim().isNotEmpty)
       'device_id': sha256.convert(utf8.encode(serialNumber)).toString(),
+    if (peripheralId != null) 'peripheral_id': peripheralId,
   });
 }
 
@@ -39,6 +51,7 @@ Future<Map?> getLatestFirmwareVersion({
   required String hardwareRevision,
   required String manufacturerName,
   String? serialNumber,
+  String? deviceId,
   String? bootloaderSha256,
   bool noNewerAsUpToDate = false,
 }) async {
@@ -49,6 +62,7 @@ Future<Map?> getLatestFirmwareVersion({
       hardwareRevision: hardwareRevision,
       manufacturerName: manufacturerName,
       serialNumber: serialNumber,
+      deviceId: deviceId,
       bootloaderSha256: bootloaderSha256,
     ).toString(),
     headers: {},

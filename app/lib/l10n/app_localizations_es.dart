@@ -551,6 +551,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'La vinculación no se completó. Vuelve a conectarte y toca Vincular cuando tu teléfono lo pida.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Para terminar de reconectar, pulsa una vez el botón de Omi hasta que parpadee en azul y luego toca Enlazar cuando te lo pida tu teléfono.';
+
+  @override
   String get unpairDialogTitle => 'Desvincular dispositivo';
 
   @override

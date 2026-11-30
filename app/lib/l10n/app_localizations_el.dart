@@ -553,6 +553,10 @@ class AppLocalizationsEl extends AppLocalizations {
       'Η σύζευξη δεν ολοκληρώθηκε. Συνδεθείτε ξανά και πατήστε «Σύζευξη» όταν σας το ζητήσει το τηλέφωνο.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Για να ολοκληρωθεί η επανασύνδεση, πατήστε μία φορά το κουμπί του Omi μέχρι να αναβοσβήσει μπλε και έπειτα πατήστε Ζευγοποίηση όταν σας το ζητήσει το τηλέφωνο.';
+
+  @override
   String get unpairDialogTitle => 'Κατάργηση Σύζευξης Συσκευής';
 
   @override

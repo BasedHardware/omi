@@ -550,6 +550,10 @@ class AppLocalizationsDa extends AppLocalizations {
       'Parringen blev ikke fuldført. Opret forbindelse igen, og tryk på Par, når telefonen spørger.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'For at fuldføre genoprettelsen af forbindelsen skal du trykke én gang på knappen på Omi, så den blinker blåt, og derefter trykke på Dan par, når din telefon spørger.';
+
+  @override
   String get unpairDialogTitle => 'Afpar enhed';
 
   @override

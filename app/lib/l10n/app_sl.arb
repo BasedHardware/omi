@@ -692,6 +692,7 @@
     "omiPairingResetMessage": "Omi se ni seznanil s tem telefonom. Enkrat se dotaknite gumba na Omiju, da utripa modro, nato se znova povežite. Če je Omi seznanjen z drugim telefonom, se dvakrat dotaknite gumba, nato ga držite 3 sekunde, dokler ne zavibrira in utripne modro, in se znova povežite.",
     "omiPairingStaleMessage": "Seznanitev tega telefona z Omijem je zastarela. Pozabite Omi v nastavitvah Bluetooth, enkrat se dotaknite gumba na Omiju, da utripa modro, nato se znova povežite. Če je Omi seznanjen z drugim telefonom, se dvakrat dotaknite gumba, nato ga držite 3 sekunde, dokler ne zavibrira in utripne modro.",
     "omiPairingCancelledMessage": "Seznanjanje ni bilo dokončano. Znova se povežite in tapnite Seznani, ko vas telefon vpraša.",
+    "firmwarePostUpgradePairingGuidance": "Za dokončanje ponovne povezave enkrat pritisnite gumb na Omi, da utripa modro, nato pa na telefonu tapnite Seznani.",
     "unpairDialogTitle": "Prekinji povezavo naprave",
     "@unpairDialogTitle": {
         "description": "Unpair dialog title"

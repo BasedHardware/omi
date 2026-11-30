@@ -549,6 +549,10 @@ class AppLocalizationsPt extends AppLocalizations {
       'O emparelhamento não foi concluído. Conecte novamente e toque em Emparelhar quando o telefone pedir.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Para concluir a reconexão, toque uma vez no botão do Omi até ele piscar em azul e depois toque em Emparelhar quando o telefone pedir.';
+
+  @override
   String get unpairDialogTitle => 'Desparear dispositivo';
 
   @override

@@ -551,6 +551,10 @@ class AppLocalizationsVi extends AppLocalizations {
   String get omiPairingCancelledMessage => 'Chưa ghép nối xong. Hãy kết nối lại và nhấn Ghép nối khi điện thoại hỏi.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Để hoàn tất kết nối lại, hãy nhấn nút trên Omi một lần cho đến khi đèn nhấp nháy màu xanh dương, rồi chạm Ghép đôi khi điện thoại hỏi.';
+
+  @override
   String get unpairDialogTitle => 'Hủy ghép nối thiết bị';
 
   @override

@@ -552,6 +552,10 @@ class AppLocalizationsRo extends AppLocalizations {
       'Asocierea nu s-a finalizat. Conectează-te din nou și atinge Asociază când telefonul îți cere.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Pentru a finaliza reconectarea, apasă o dată butonul de pe Omi până clipește albastru, apoi atinge Asociază când îți cere telefonul.';
+
+  @override
   String get unpairDialogTitle => 'Deperechează dispozitivul';
 
   @override

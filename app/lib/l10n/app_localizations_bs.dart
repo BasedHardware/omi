@@ -550,6 +550,10 @@ class AppLocalizationsBs extends AppLocalizations {
       'Uparivanje nije završeno. Ponovo se povežite i dodirnite „Upari“ kada telefon to zatraži.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Da dovršite ponovno povezivanje, jednom dodirnite dugme na Omi uređaju da zatreperi plavo, a zatim dodirnite Upari kada vas telefon pita.';
+
+  @override
   String get unpairDialogTitle => 'Rozpari uređaj';
 
   @override

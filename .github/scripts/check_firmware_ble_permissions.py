@@ -175,6 +175,12 @@ def pairing_violations(transport: Path):
     secure_body = text[secure : text.find("\n}\n", secure)] if secure >= 0 else ""
     if "link_admitted(conn)" not in secure_body:
         found.append(f"{transport}: transport_link_secure() must require an admitted link, not just encryption")
+    state = text.find("static int peer_bond_state(struct bt_conn *conn)")
+    state_body = text[state : text.find("\n}\n", state)] if state >= 0 else ""
+    if "stored_key_matches(keys, stored, len)" not in state_body:
+        found.append(f"{transport}: admission must compare the stored key with the host's, not only find a record")
+    if 'bond_store_load_subtree("bt")' not in text or 'settings_load_subtree("bt")' in text:
+        found.append(f"{transport}: load the Bluetooth subtree with bond_store_load_subtree(), never the pruning loader")
     return found
 
 

@@ -43,6 +43,7 @@ BtDevice _savedDevice() => BtDevice(id: _id, name: 'Omi', type: DeviceType.omi, 
 /// [BleBridge], exactly as on a device.
 class _Native {
   int? features = OmiFeatures.encryptedLink | OmiFeatures.captureMute;
+  FutureOr<bool> Function()? isConnectedHook;
   bool connected = true;
   final calls = <String>[];
 
@@ -64,7 +65,10 @@ class _Native {
       calls.add('unmanage');
       return <Object?>[];
     });
-    _handle('isPeripheralConnected', (_) async => [connected]);
+    _handle('isPeripheralConnected', (_) async {
+      final result = isConnectedHook != null ? await isConnectedHook!() : connected;
+      return [result];
+    });
     _handle('readCharacteristic', (message) async {
       final args = (message! as List<Object?>).cast<String>();
       final characteristic = args[2];
@@ -246,6 +250,45 @@ void main() {
 
     expect(omi.status, DeviceConnectionState.connected);
     expect(native.calls.where((c) => c == 'unmanage'), isEmpty);
+    expect(losses, isEmpty);
+  });
+
+  test('a replacement link during the retry connectivity check stops the old retry', () async {
+    native.features = OmiFeatures.captureMute;
+    final omi = connection();
+    await omi.connect();
+    await BleBridge.instance.onPeripheralDisconnected(_id, 'gatt_status_8');
+
+    // The saved link's features read keeps failing: the gate refuses it, and its
+    // retry waits on the connectivity check.
+    final parked = Completer<void>();
+    final stillConnected = Completer<bool>();
+    native.features = null;
+    native.isConnectedHook = () {
+      if (!parked.isCompleted) parked.complete();
+      return stillConnected.future;
+    };
+    BleBridge.instance.onDeviceReady(_id, _services);
+    await parked.future.timeout(const Duration(seconds: 20));
+
+    // A replacement link arrives and is admitted meanwhile.
+    native.isConnectedHook = null;
+    native.features = OmiFeatures.encryptedLink;
+    BleBridge.instance.onDeviceReady(_id, _services);
+    await pumpEventQueue();
+    expect(omi.status, DeviceConnectionState.connected);
+    int featureReads() =>
+        native.calls.where((c) => c == 'read:${OmiDeviceConnection.featuresCharacteristicUuid}').length;
+    final reads = featureReads();
+    final probes = native.probes;
+
+    // The old link's check answers late. Its retry must stop: rerunning the gate
+    // would read and probe again and supersede the admitted replacement.
+    stillConnected.complete(true);
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(featureReads(), reads);
+    expect(native.probes, probes);
+    expect(omi.status, DeviceConnectionState.connected);
     expect(losses, isEmpty);
   });
 

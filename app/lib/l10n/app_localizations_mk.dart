@@ -551,6 +551,10 @@ class AppLocalizationsMk extends AppLocalizations {
       'Спарувањето не заврши. Повторно поврзете се и допрете „Спари“ кога телефонот ќе праша.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'За да заврши повторното поврзување, притиснете го копчето на Omi еднаш за да трепка сино, а потоа допрете Спари кога ќе побара телефонот.';
+
+  @override
   String get unpairDialogTitle => 'Раскачи уред';
 
   @override

@@ -551,6 +551,10 @@ class AppLocalizationsNl extends AppLocalizations {
       'Het koppelen is niet voltooid. Maak opnieuw verbinding en tik op Koppel wanneer je telefoon erom vraagt.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Om opnieuw verbinding te maken, druk je één keer op de knop op Omi zodat hij blauw knippert, en tik je op Koppel wanneer je telefoon daarom vraagt.';
+
+  @override
   String get unpairDialogTitle => 'Apparaat ontkoppelen';
 
   @override

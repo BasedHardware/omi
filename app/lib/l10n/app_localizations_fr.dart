@@ -554,6 +554,10 @@ class AppLocalizationsFr extends AppLocalizations {
       'L’association n’a pas abouti. Reconnectez-vous et touchez Associer lorsque votre téléphone le demande.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'Pour terminer la reconnexion, appuyez une fois sur le bouton d’Omi jusqu’à ce qu’il clignote en bleu, puis touchez Jumeler lorsque votre téléphone vous le demande.';
+
+  @override
   String get unpairDialogTitle => 'Dissocier l\'appareil';
 
   @override

@@ -550,6 +550,10 @@ class AppLocalizationsFa extends AppLocalizations {
       'جفت‌شدن کامل نشد. دوباره وصل شوید و وقتی گوشی درخواست کرد، «جفت کردن» را لمس کنید.';
 
   @override
+  String get firmwarePostUpgradePairingGuidance =>
+      'برای تکمیل اتصال مجدد، یک بار دکمه Omi را فشار دهید تا آبی چشمک بزند، سپس وقتی گوشی پرسید روی جفت‌سازی بزنید.';
+
+  @override
   String get unpairDialogTitle => 'جدا کردن دستگاه';
 
   @override
