@@ -602,6 +602,7 @@ async def _reconcile_outlines(
     unlocked_page,
     retry_failed_outlines,
     flex_owner_deadline,
+    keep_stored=False,
 ):
     # Keep a bounded cache; every fingerprint is checked even for finished stretches.
     if retry_failed_outlines:
@@ -640,6 +641,7 @@ async def _reconcile_outlines(
         if hit:
             entries = hit['entries']
             report['outline_cache_hits'] = report.get('outline_cache_hits', 0) + 1
+            metrics.outline_reused(outline.reuse_source(hit, group, on_open))
         elif preview is not None:
             entries = outline.reuse_preview(group, preview)
             report['outline_cache_hits'] = report.get('outline_cache_hits', 0) + 1
@@ -681,14 +683,9 @@ async def _reconcile_outlines(
                 preview_fields = {'preview_key': preview_key, 'anchors': outline.preview_anchors(group, entries)}
             cache.append({'fingerprint': fingerprint, 'entries': entries, **preview_fields})
 
-    if _keeps_unselected_outlines(custom_timing, on_open, unlocked_page):
-        replaced = {row['fingerprint'] for row in cache}
-        replaced_previews = scoped_preview_keys | consumed_previews
-        cache = [
-            row
-            for row in cached
-            if row.get('preview_key') not in replaced_previews and row['fingerprint'] not in replaced
-        ] + cache
+    partial = _keeps_unselected_outlines(custom_timing, on_open, unlocked_page)
+    if partial or keep_stored:
+        cache = outline.with_unvisited(cached, cache, scoped_preview_keys | consumed_previews, every=partial)
     return outlines, cache
 
 
@@ -1394,6 +1391,7 @@ async def reconcile(
             unlocked_page=unlocked_page,
             retry_failed_outlines=retry_failed_outlines,
             flex_owner_deadline=flex_owner_deadline,
+            keep_stored=not derive and reliability_experiments.enabled('outline_keep_stored', uid),
         )
 
         refine_locked = (

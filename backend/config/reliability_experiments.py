@@ -40,6 +40,7 @@ COMMIT_WAKE_FLAG_KEY = 'commit_wake'
 VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY = 'vendor_recognizer_on_opened_app'
 TITLE_AT_END_FLAG_KEY = 'title_at_end'
 LIVE_WORDS_CASCADE_FLAG_KEY = 'live_words_cascade'
+OUTLINE_KEEP_STORED_FLAG_KEY = 'outline_keep_stored'
 
 # name -> what turning it on changes. Register here before using a name.
 EXPERIMENTS = {
@@ -144,6 +145,16 @@ EXPERIMENTS = {
         'exception to "client-authored text is display only": phone-authored words reach the summary prompt, '
         'and only there, so the notes (title, summary, proposed action items) can reflect them. Off, the message is ignored, live_tail is dropped unread, nothing is stored and the '
         'summary and the rewrite rule are the baseline.'
+    ),
+    OUTLINE_KEEP_STORED_FLAG_KEY: (
+        'A live builder or on-open pass keeps the stored outlines of stretches it did not visit, instead of '
+        'replacing the stored list with only the stretches it loaded. A later pass that loads such a stretch '
+        'again with the same lines and the same prompt reuses the stored outline instead of paying for the same '
+        'model call (and, on a third visit, instead of taking the fallback outline, since a cache key gets two '
+        'model attempts). Kept: successful model outlines only (no failed outline, no '
+        'timing preview), newest first, within 128 rows and 256 KiB. The cache key is unchanged, so a stretch '
+        'whose lines, prompt or context changed is outlined again as before. Off, a pass that is not partial '
+        'writes only the outlines of the stretches it visited, as on main.'
     ),
 }
 
