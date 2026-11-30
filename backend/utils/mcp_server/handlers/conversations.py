@@ -88,11 +88,7 @@ def conversation_cards_page_core(
     """
     start_dt, end_dt = _utc_search_window(start_dt, end_dt)
     valid_categories = list(categories or [])
-    filters = {
-        "categories": sorted(valid_categories),
-        "start": start_dt.isoformat() if start_dt else None,
-        "end": end_dt.isoformat() if end_dt else None,
-    }
+    filters = _card_page_filters(start_dt, end_dt, valid_categories)
     after = None
     if cursor_token is not None:
         if offset != 0:
@@ -146,6 +142,49 @@ def conversation_cards_page_core(
             filters=filters,
         )
     return [transcribing_hold.project(row) for row in page], next_cursor
+
+
+def _card_page_filters(start_dt: Any, end_dt: Any, categories: List[str]) -> Dict[str, Any]:
+    """The filter fingerprint a conversation list cursor is bound to (UTC window)."""
+    return {
+        "categories": sorted(categories),
+        "start": start_dt.isoformat() if start_dt else None,
+        "end": end_dt.isoformat() if end_dt else None,
+    }
+
+
+def conversation_list_cursor_after(
+    uid: str,
+    row: Dict[str, Any],
+    *,
+    cursor_kind: str,
+    start_dt: Optional[Any] = None,
+    end_dt: Optional[Any] = None,
+    categories: Optional[List[str]] = None,
+) -> Optional[str]:
+    """A list cursor that resumes right after ``row`` with the same filters.
+
+    Used when a transcript page stops before the end of its card page because of the
+    response budget: the next call starts at the first card that was not returned.
+    """
+    if row.get("created_at") is None or row.get("id") is None:
+        return None
+    start_dt, end_dt = _utc_search_window(start_dt, end_dt)
+    return encode_cursor(
+        kind=cursor_kind,
+        uid=uid,
+        position={"ts": serialize_timestamp(row["created_at"]), "id": row["id"]},
+        filters=_card_page_filters(start_dt, end_dt, list(categories or [])),
+    )
+
+
+def fetch_transcripts_for_cards(uid: str, cards: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    """One batch document read with transcripts for a page of list cards, keyed by id."""
+    ids = [str(card["id"]) for card in cards if card.get("id")]
+    if not ids:
+        return {}
+    rows = conversations_db.get_mcp_conversations_by_id(uid, ids, include_transcript=True, include_discarded=False)
+    return {str(row.get("id")): transcribing_hold.project(row) for row in rows}
 
 
 def is_safe_conversation_id(raw_id: Any) -> bool:
@@ -210,6 +249,12 @@ def get_conversations(
         except ValueError:
             pass
 
+    try:
+        include_transcript = parse_mcp_bool(arguments.get("include_transcript"), "include_transcript", default=False)
+    except ValueError as exc:
+        raise ToolExecutionError(str(exc), code=-32602) from exc
+    transcript_filters = _list_transcript_filters(arguments) if include_transcript else None
+
     page, next_cursor = conversation_cards_page_core(
         uid,
         limit=limit,
@@ -221,10 +266,21 @@ def get_conversations(
         cursor_kind="get_conversations",
     )
 
+    cards = [select_card_fields(conversation_card(conversation), arguments.get("fields")) for conversation in page]
+    if transcript_filters is not None:
+        cards, stopped_after = _attach_list_transcripts(uid, cards, transcript_filters, zone)
+        if stopped_after is not None:
+            next_cursor = conversation_list_cursor_after(
+                uid,
+                page[stopped_after],
+                cursor_kind="get_conversations",
+                start_dt=start_dt,
+                end_dt=end_dt,
+                categories=valid_categories,
+            )
+
     result: Dict[str, Any] = {
-        "conversations": [
-            select_card_fields(conversation_card(conversation), arguments.get("fields")) for conversation in page
-        ],
+        "conversations": cards,
         "has_more": next_cursor is not None,
         "effective_limit": limit,
     }
@@ -232,6 +288,87 @@ def get_conversations(
         result["next_cursor"] = next_cursor
     result["timezone"] = str(zone)
     return localize_timestamps(result, zone)
+
+
+# Room for the list envelope (has_more, effective_limit, next_cursor, timezone) around the cards.
+_LIST_ENVELOPE_RESERVE = 2048
+
+
+def _list_transcript_filters(arguments: Dict[str, Any]) -> Dict[str, Any]:
+    """Detail-cursor filters for list transcripts: exactly what get_conversation_by_id derives
+    from the same format/max_segments/max_chars, so ``transcript_next_cursor`` resumes there."""
+    detail_arguments = {key: arguments[key] for key in ("format", "max_segments", "max_chars") if key in arguments}
+    max_segments, max_chars = _conversation_fetch_bounds(detail_arguments)
+    return _detail_filters(detail_arguments, "", max_segments, max_chars)
+
+
+def _attach_list_transcripts(
+    uid: str, cards: List[Dict[str, Any]], filters: Dict[str, Any], zone: Any
+) -> tuple[List[Dict[str, Any]], Optional[int]]:
+    """Add each card's bounded transcript page, admitting cards in order under the response budget.
+
+    Returns the admitted cards and, when the budget stopped the page early, the index of the
+    last admitted card (the caller re-cursors after it); otherwise ``None``. A first card too
+    large for the budget on its own gets a smaller transcript page, as get_conversation_by_id
+    does, and its transcript_next_cursor still carries the requested bounds.
+    """
+    by_id = fetch_transcripts_for_cards(uid, cards)
+    fmt = filters.get("format", "segments")
+    budget = MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS - _LIST_ENVELOPE_RESERVE
+
+    def build(card: Dict[str, Any], page_segments: Optional[int] = None, page_chars: Optional[int] = None):
+        cid = str(card.get("id"))
+        conversation = by_id.get(cid)
+        if conversation is None:
+            error = {"code": "not_found", "message": "Conversation is no longer available."}
+            return {**card, "transcript_error": error}, None
+        if conversation.get("is_locked", False):
+            error = {"code": "paid_plan_required", "message": "A paid plan is required to access this conversation."}
+            return {**card, "transcript_error": error}, None
+        detail = _conversation_detail_page(
+            uid,
+            detail_views.rendered_segments(conversation, fmt),
+            {**filters, "conversation_id": cid},
+            page_segments=page_segments,
+            page_chars=page_chars,
+            card=card,
+        )
+        item = {
+            **detail["conversation"],
+            "total_segments": detail["total_segments"],
+            "transcript_truncated": detail["truncated"],
+            "transcript_next_cursor": detail["next_cursor"],
+        }
+        return item, detail["truncated"]
+
+    def fits(items: List[Dict[str, Any]]) -> bool:
+        return tool_response_serialized_chars(localize_timestamps({"conversations": items}, zone)) <= budget
+
+    admitted: List[Dict[str, Any]] = []
+    counted: List[bool] = []
+    stopped_after: Optional[int] = None
+    for index, card in enumerate(cards):
+        item, truncated = build(card)
+        if not fits(admitted + [item]):
+            if admitted:
+                stopped_after = index - 1
+                break
+            page_segments, page_chars = filters["max_segments"], filters["max_chars"]
+            while not fits([item]) and truncated is not None and (page_segments > 1 or page_chars > 1):
+                page_segments, page_chars = max(1, page_segments // 2), max(1, page_chars // 2)
+                item, truncated = build(card, page_segments, page_chars)
+            if not fits([item]):
+                raise ToolExecutionError(
+                    "Conversation card exceeds the 120000-character serialized response budget. "
+                    "Retry with fewer fields.",
+                    code=-32602,
+                )
+        admitted.append(item)
+        if truncated is not None:
+            counted.append(truncated)
+    for was_truncated in counted:
+        detail_views.count_page("get_conversations", "transcript", fmt, True, was_truncated)
+    return admitted, stopped_after
 
 
 def get_conversation_by_id(

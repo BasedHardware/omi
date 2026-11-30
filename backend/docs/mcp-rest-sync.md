@@ -115,6 +115,30 @@ characters. When output is clipped, the additive `truncated` field is
 preserved. List/search responses stay lean: no transcript, no photos, and
 `apps_results` projected from the card field paths.
 
+## Verbatim transcripts in the list (`include_transcript`)
+
+`GET /v1/mcp/conversations?include_transcript=true` returns the same card page,
+newest first, with each card's transcript attached: `transcript_segments`
+(`speaker_name` populated) under the detail route's per-conversation bounds,
+and `truncated` when that transcript was clipped. One batch document read
+covers the page. With transcripts the page holds at most 100 cards and stops
+early once its transcripts reach 1,000,000 characters; `X-Next-Cursor` then
+resumes at the first card not returned, so paging to the end covers every
+conversation. A locked card carries `transcript_error: "paid_plan_required"`
+and no transcript; a card deleted between the two reads carries
+`transcript_error: "not_found"`. Without the parameter the response is
+unchanged.
+
+The MCP tool `get_conversations` takes the same `include_transcript`, plus
+`format`, `max_segments` and `max_chars` per card; it pages within the tool's
+120000-character response budget and gives each clipped card a
+`transcript_next_cursor` for `get_conversation_by_id`.
+
+Sync recipe for clients that keep a verbatim copy: page the list with
+`include_transcript=true` from the newest card back to the last card you
+already hold, re-read cards whose `status` was `in_progress` or `processing`,
+and apply the deletion feed below.
+
 ## Read correctness and coverage (wave 2)
 
 Date-filtered MCP tools and REST conversation list/search, screen activity and

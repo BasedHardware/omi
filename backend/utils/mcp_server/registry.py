@@ -133,6 +133,24 @@ _DETAIL_CARD_FIELDS: Dict[str, Any] = {
     'transcript_range': detail_views.RANGE_OUTPUT,
 }
 
+_LIST_CARD_FIELDS: Dict[str, Any] = {
+    **_DETAIL_CARD_FIELDS,
+    'total_segments': {'type': 'integer', 'minimum': 0, 'description': 'With include_transcript: readable segments'},
+    'transcript_truncated': {
+        'type': 'boolean',
+        'description': 'With include_transcript: more transcript remains; continue with transcript_next_cursor',
+    },
+    'transcript_next_cursor': {
+        'type': ['string', 'null'],
+        'description': 'Pass as cursor to get_conversation_by_id with this id and the same format/max_segments/max_chars',
+    },
+    'transcript_error': {
+        'type': 'object',
+        'properties': {'code': {'type': 'string'}, 'message': {'type': 'string'}},
+        'description': 'With include_transcript: why this card has no transcript (paid_plan_required, not_found)',
+    },
+}
+
 _ACTION_ITEM_TIMESTAMPS: Dict[str, Any] = {
     "created_at": _DATETIME_OR_NULL,
     "due_at": _DATETIME_OR_NULL,
@@ -548,8 +566,14 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         title="Get conversations",
         description=(
             "First choice for recency questions such as today, yesterday, or last week: pass start_date and "
-            "end_date. Returns small conversation cards only. Deep-read only a few relevant ids with "
-            "get_conversation_by_id."
+            "end_date. Returns conversation cards, newest first. A card's title and overview are summaries Omi "
+            "wrote, not what was said. To answer a question, deep-read a few relevant ids with "
+            "get_conversations_by_ids. To copy or sync the user's conversations verbatim (into notes, a repo, "
+            "another system), pass include_transcript=true (format=lines is about a third of the size): each card "
+            "then carries its transcript; page with next_cursor until has_more is false, continue a card whose "
+            "transcript_truncated is true with get_conversation_by_id(cursor=transcript_next_cursor), re-read cards "
+            "whose status is in_progress or processing on the next pass, and remove deletions listed by "
+            "get_deleted_conversations. Pages with transcripts may hold fewer cards than limit."
         ),
         annotations=_read_annotations("Get conversations"),
         input_schema={
@@ -586,12 +610,32 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
                     "maximum": 100000,
                 },
                 "cursor": _CURSOR_INPUT,
+                "include_transcript": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Attach each card's verbatim transcript (bounded by max_segments/max_chars)",
+                },
+                "format": detail_views.FORMAT_INPUT,
+                "max_segments": {
+                    "type": "integer",
+                    "description": "With include_transcript: maximum transcript segments per card",
+                    "default": MCP_CONVERSATION_FETCH_DEFAULT_MAX_SEGMENTS,
+                    "minimum": 1,
+                    "maximum": MCP_CONVERSATION_FETCH_MAX_SEGMENTS,
+                },
+                "max_chars": {
+                    "type": "integer",
+                    "description": "With include_transcript: maximum transcript text characters per card",
+                    "default": MCP_CONVERSATION_FETCH_DEFAULT_MAX_CHARS,
+                    "minimum": 1,
+                    "maximum": MCP_CONVERSATION_FETCH_MAX_CHARS,
+                },
             },
         },
         output_schema=_output_schema(
             _object_schema(
                 ["conversations"],
-                conversations=_object_array_with(**_CONVERSATION_CARD_FIELDS),
+                conversations=_object_array_with(**_LIST_CARD_FIELDS),
                 has_more={"type": "boolean"},
                 effective_limit={"type": "integer"},
                 next_cursor=_NEXT_CURSOR_OUTPUT,
@@ -824,7 +868,8 @@ TOOL_SPECS: Tuple[ToolSpec, ...] = (
         description=(
             "Search for a topic inside the user's conversations, preferably with start_date and end_date. "
             "Searches summaries by meaning and titles/overviews by keyword; match_basis says which matched, and "
-            "only match_snippets quote the transcript. Returns small cards; deep-read a few ids with "
+            "only match_snippets quote the transcript. Returns small cards whose title and overview are Omi-written "
+            "summaries, not transcript; deep-read a few ids with "
             "get_conversation_by_id, from a snippet's segment_index as offset. For a detail said in passing, use "
             "search_transcripts. Empty results do not establish absence: use date-window listing for unindexed content."
         ),
