@@ -228,10 +228,27 @@ struct bt_conn *get_current_connection(void)
 {
     return omi_sim_connected() ? (struct bt_conn *) &fake_conn : NULL;
 }
+struct bt_conn *get_current_connection_ref(void)
+{
+    return get_current_connection();
+}
+void bt_conn_unref(struct bt_conn *conn)
+{
+    ARG_UNUSED(conn);
+}
 /* The simulated link counts as encrypted so button notifications still flow. */
 bool transport_link_secure(struct bt_conn *conn)
 {
     return conn != NULL;
+}
+/* No radio in the simulator, so no pairing window. */
+bool transport_pairing_window_open(void)
+{
+    return false;
+}
+bool transport_tap_opens_pairing(void)
+{
+    return false;
 }
 int transport_clear_bonds(void)
 {

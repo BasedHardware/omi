@@ -531,7 +531,14 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get omiPairingResetMessage =>
-      'Omi가 다른 휴대폰과 페어링되어 있거나 이 휴대폰의 페어링 정보가 사라졌습니다. 재설정하려면 Omi의 버튼을 두 번 탭한 다음, Omi가 진동하고 파란색으로 깜박일 때까지 3초간 길게 누르세요. 그런 다음 블루투스 설정에서 Omi를 삭제하고 다시 연결하세요.';
+      'Omi가 이 휴대폰과 페어링되지 않았습니다. Omi의 버튼을 한 번 탭해 파란색으로 깜박이게 한 다음 다시 연결하세요. Omi가 다른 휴대폰과 페어링되어 있다면 버튼을 두 번 탭한 다음 진동하며 파란색으로 깜박일 때까지 3초간 길게 누르고 다시 연결하세요.';
+
+  @override
+  String get omiPairingStaleMessage =>
+      '이 휴대폰과 Omi의 페어링 정보가 오래되었습니다. 블루투스 설정에서 Omi를 삭제하고, Omi의 버튼을 한 번 탭해 파란색으로 깜박이게 한 다음 다시 연결하세요. Omi가 다른 휴대폰과 페어링되어 있다면 버튼을 두 번 탭한 다음 진동하며 파란색으로 깜박일 때까지 3초간 길게 누르세요.';
+
+  @override
+  String get omiPairingCancelledMessage => '페어링이 완료되지 않았습니다. 다시 연결하고 휴대폰에서 요청하면 페어링을 탭하세요.';
 
   @override
   String get unpairDialogTitle => '기기 페어링 해제';

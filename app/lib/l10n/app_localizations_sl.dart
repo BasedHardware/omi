@@ -538,7 +538,15 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get omiPairingResetMessage =>
-      'Omi je seznanjen z drugim telefonom ali pa je ta telefon izgubil seznanitev. Za ponastavitev dvakrat tapnite gumb na Omiju, nato ga pritisnite in držite 3 sekunde, dokler Omi ne zavibrira in utripa modro. Nato pozabite Omi v nastavitvah Bluetooth in se znova povežite.';
+      'Omi se ni seznanil s tem telefonom. Enkrat se dotaknite gumba na Omiju, da utripa modro, nato se znova povežite. Če je Omi seznanjen z drugim telefonom, se dvakrat dotaknite gumba, nato ga držite 3 sekunde, dokler ne zavibrira in utripne modro, in se znova povežite.';
+
+  @override
+  String get omiPairingStaleMessage =>
+      'Seznanitev tega telefona z Omijem je zastarela. Pozabite Omi v nastavitvah Bluetooth, enkrat se dotaknite gumba na Omiju, da utripa modro, nato se znova povežite. Če je Omi seznanjen z drugim telefonom, se dvakrat dotaknite gumba, nato ga držite 3 sekunde, dokler ne zavibrira in utripne modro.';
+
+  @override
+  String get omiPairingCancelledMessage =>
+      'Seznanjanje ni bilo dokončano. Znova se povežite in tapnite Seznani, ko vas telefon vpraša.';
 
   @override
   String get unpairDialogTitle => 'Prekinji povezavo naprave';

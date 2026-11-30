@@ -23622,7 +23622,7 @@ export async function get_stable_version_v2_firmware_stable_get(query: { device_
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function get_firmware_version_v2_firmware_version_get(query: { device_model: string, version: string, bootloader_sha256?: string | null }, init?: OmiApiClientInit): Promise<FirmwareVersionResponse> {
+export async function get_firmware_version_v2_firmware_version_get(query: { device_model: string, version: string, bootloader_sha256?: string | null, device_id?: string | null }, init?: OmiApiClientInit): Promise<FirmwareVersionResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v2/firmware/version`;
   const _params = query ? Object.entries(query)

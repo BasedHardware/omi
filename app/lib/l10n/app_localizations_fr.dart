@@ -543,7 +543,15 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get omiPairingResetMessage =>
-      'Omi est associé à un autre téléphone, ou ce téléphone a perdu l\'association. Pour le réinitialiser, appuyez deux fois sur le bouton d\'Omi, puis maintenez-le enfoncé pendant 3 secondes jusqu\'à ce qu\'Omi vibre et clignote en bleu. Ensuite, oubliez Omi dans les réglages Bluetooth et reconnectez-vous.';
+      'Omi ne s’est pas associé à ce téléphone. Appuyez une fois sur le bouton d’Omi pour qu’il clignote en bleu, puis reconnectez-vous. Si Omi est associé à un autre téléphone, appuyez deux fois sur le bouton, puis maintenez-le enfoncé 3 secondes jusqu’à ce qu’il vibre et clignote en bleu, puis reconnectez-vous.';
+
+  @override
+  String get omiPairingStaleMessage =>
+      'L’association de ce téléphone avec Omi n’est plus valide. Oubliez Omi dans les réglages Bluetooth, appuyez une fois sur le bouton d’Omi pour qu’il clignote en bleu, puis reconnectez-vous. Si Omi est associé à un autre téléphone, appuyez deux fois sur le bouton, puis maintenez-le enfoncé 3 secondes jusqu’à ce qu’il vibre et clignote en bleu.';
+
+  @override
+  String get omiPairingCancelledMessage =>
+      'L’association n’a pas abouti. Reconnectez-vous et touchez Associer lorsque votre téléphone le demande.';
 
   @override
   String get unpairDialogTitle => 'Dissocier l\'appareil';

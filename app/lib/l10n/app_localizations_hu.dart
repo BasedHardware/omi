@@ -541,7 +541,15 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get omiPairingResetMessage =>
-      'Az Omi egy másik telefonnal van párosítva, vagy ez a telefon elvesztette a párosítást. A visszaállításhoz koppintson kétszer az Omi gombjára, majd tartsa lenyomva 3 másodpercig, amíg az Omi rezeg és kéken villog. Ezután felejtse el az Omit a Bluetooth-beállításokban, és csatlakozzon újra.';
+      'Az Omi nem párosodott ezzel a telefonnal. Koppintson egyszer az Omi gombjára, hogy kéken villogjon, majd csatlakozzon újra. Ha az Omi egy másik telefonnal van párosítva, koppintson duplán a gombra, majd tartsa lenyomva 3 másodpercig, amíg rezeg és kéken villog, és csatlakozzon újra.';
+
+  @override
+  String get omiPairingStaleMessage =>
+      'A telefon párosítása az Omival elavult. Felejtse el az Omit a Bluetooth-beállításokban, koppintson egyszer az Omi gombjára, hogy kéken villogjon, majd csatlakozzon újra. Ha az Omi egy másik telefonnal van párosítva, koppintson duplán a gombra, majd tartsa lenyomva 3 másodpercig, amíg rezeg és kéken villog.';
+
+  @override
+  String get omiPairingCancelledMessage =>
+      'A párosítás nem fejeződött be. Csatlakozzon újra, és koppintson a Párosítás gombra, amikor a telefon kéri.';
 
   @override
   String get unpairDialogTitle => 'Eszköz párosításának megszüntetése';

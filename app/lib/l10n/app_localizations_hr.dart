@@ -539,7 +539,15 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get omiPairingResetMessage =>
-      'Omi je uparen s drugim telefonom ili je ovaj telefon izgubio uparivanje. Za resetiranje dvaput dodirnite gumb na Omiju, a zatim ga pritisnite i držite 3 sekunde dok Omi ne zavibrira i ne zatreperi plavo. Zatim zaboravite Omi u postavkama Bluetootha i ponovno se povežite.';
+      'Omi se nije upario s ovim telefonom. Dodirnite gumb na Omiju jednom da zatreperi plavo, a zatim se ponovno povežite. Ako je Omi uparen s drugim telefonom, dvaput dodirnite gumb, a zatim ga držite 3 sekunde dok ne zavibrira i zatreperi plavo, pa se ponovno povežite.';
+
+  @override
+  String get omiPairingStaleMessage =>
+      'Uparivanje ovog telefona s Omijem je zastarjelo. Zaboravite Omi u postavkama Bluetootha, dodirnite gumb na Omiju jednom da zatreperi plavo, a zatim se ponovno povežite. Ako je Omi uparen s drugim telefonom, dvaput dodirnite gumb, a zatim ga držite 3 sekunde dok ne zavibrira i zatreperi plavo.';
+
+  @override
+  String get omiPairingCancelledMessage =>
+      'Uparivanje nije dovršeno. Ponovno se povežite i dodirnite Upari kada telefon to zatraži.';
 
   @override
   String get unpairDialogTitle => 'Ukloni uređaj';

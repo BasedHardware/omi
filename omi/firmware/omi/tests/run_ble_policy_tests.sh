@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Host tests for the CV1 BLE policy: button gesture, pairing window, the
+# pairing policy block of transport.c and the SAFE settings fallback.
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cc_bin="${CC:-cc}"
+
+if ! command -v "$cc_bin" >/dev/null 2>&1; then
+    echo "run_ble_policy_tests: no C compiler ($cc_bin) available" >&2
+    exit 1
+fi
+
+# Run the gesture state machine at the firmware's real poll interval.
+interval="$(sed -n 's/^#define BUTTON_CHECK_INTERVAL \([0-9][0-9]*\).*/\1/p' "$here/../src/lib/core/button.c")"
+if [ -z "$interval" ]; then
+    echo "run_ble_policy_tests: BUTTON_CHECK_INTERVAL not found in button.c" >&2
+    exit 1
+fi
+
+out="$(mktemp -d)"
+trap 'rm -rf "$out"' EXIT
+
+"$cc_bin" -std=c11 -Wall -Wextra -Werror -DTICK_MS="$interval" -o "$out/test_button_gesture" "$here/test_button_gesture.c"
+"$out/test_button_gesture"
+"$cc_bin" -std=c11 -Wall -Wextra -Werror -o "$out/test_pairing_window" "$here/test_pairing_window.c"
+"$out/test_pairing_window"
+"$cc_bin" -std=c11 -Wall -Wextra -Werror -I"$here/ble_policy_stubs" -o "$out/test_settings_fallback" \
+    "$here/test_settings_fallback.c"
+"$out/test_settings_fallback"
+# The pairing policy block from transport.c, verbatim.
+awk '/^\/\/ Pairing policy$/{f=1} /^int transport_off\(\)/{f=0} f' "$here/../src/lib/core/transport.c" >"$out/pairing_policy.inc"
+if ! grep -q "static void safe_recovery_enrollment" "$out/pairing_policy.inc"; then
+    echo "run_ble_policy_tests: pairing policy block not found in transport.c" >&2
+    exit 1
+fi
+"$cc_bin" -std=gnu11 -Wall -Wextra -Werror -I"$out" -o "$out/test_bond_policy" "$here/test_bond_policy.c"
+"$out/test_bond_policy"

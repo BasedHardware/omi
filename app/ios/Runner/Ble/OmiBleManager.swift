@@ -334,6 +334,10 @@ final class OmiBleManager: NSObject {
     private var lastDiagnosticsReadUptime: [String: TimeInterval] = [:]
     private static let diagnosticsServiceUuid = CBUUID(string: "19B10040-E8F2-537E-4F6C-D104768A1214")
     private static let diagnosticsCharUuid = CBUUID(string: "19B10041-E8F2-537E-4F6C-D104768A1214")
+    /// Encrypted time read that Dart's secure-link gate uses to prove a CV1 link.
+    /// Its first read starts system pairing, so a failure there is a declined or
+    /// refused pairing for Dart to classify, not a key the pendant forgot.
+    private static let secureLinkProbeCharUuid = CBUUID(string: "19B10032-E8F2-537E-4F6C-D104768A1214")
     private static let audioCharUuid = CBUUID(string: "19B10001-E8F2-537E-4F6C-D104768A1214")
 
     /// Retains the event that started recovery while connection attempts retry.
@@ -2098,7 +2102,9 @@ extension OmiBleManager: CBPeripheralDelegate {
         let uuid = peripheralUuidString(peripheral)
         guard let service = characteristic.service else { return }
 
-        if characteristic.uuid != Self.diagnosticsCharUuid && OmiBleConnectionPolicy.requiresPairingRecovery(error) {
+        if characteristic.uuid != Self.diagnosticsCharUuid && characteristic.uuid != Self.secureLinkProbeCharUuid
+            && OmiBleConnectionPolicy.requiresPairingRecovery(error)
+        {
             beginPairingRecovery(for: peripheral, uuid: uuid)
         }
 

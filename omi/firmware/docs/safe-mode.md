@@ -18,13 +18,36 @@ gesture deliberate:
   release before arming the wake interrupt, so a still-held button cannot
   immediately wake the pendant.
 
-**3.0.25 changes.** SMP requires an encrypted link in every mode
-(`CONFIG_MCUMGR_TRANSPORT_BT_PERM_RW_ENCRYPT`), so SAFE loads the Bluetooth
-settings subtree (identity, IRK and the single bond) after `bt_enable()` and
-advertises the identity address; application settings stay unloaded. The bonded
-phone recovers over its existing key. A phone without the bond can pair only
-while no bond exists. This replaces the unencrypted-SMP recovery decision below
-and needs maintainer sign-off.
+**3.0.25 changes (needs David's sign-off).** SMP requires an encrypted link in
+every mode (`CONFIG_MCUMGR_TRANSPORT_BT_PERM_RW_ENCRYPT`); SAFE never accepts an
+unencrypted update. SAFE loads the Bluetooth settings subtree (identity, IRK and
+the single bond) after `bt_enable()` and advertises the identity address;
+application settings stay unloaded. Recovery stays possible in three cases:
+
+- **Original phone.** Every SAFE entry keeps the bond, and the bonded phone
+  re-encrypts and updates over its existing key. A crash-loop entry, or a latch
+  kept across a watchdog or software reset, opens no pairing window.
+- **Lost phone or stale key.** The charger-hold entry is the physical
+  authorization. On the boot where the hold ran
+  (`safe_mode_manual_entry()`), SAFE clears the bond durably and opens a 300 s
+  pairing window for one new phone, which pairs and updates over encrypted SMP.
+  A later reset in the same session does not clear again, so it cannot erase
+  the phone that just enrolled.
+- **Settings failure.** `bt_enable()` initializes the settings backend and fails
+  when NVS cannot mount, which would leave SAFE without a radio.
+  `src/settings_fallback.c` wraps `settings_backend_init()`: in SAFE only, a
+  failed backend is replaced by an in-RAM store, so Bluetooth starts with an
+  empty bond table. The charger hold then admits one phone for that session;
+  its key lives in RAM only, and boot-state and telemetry writes report the
+  failure. The update image goes to the secondary slot on external NOR,
+  independent of settings, so a signed image can still be staged and MCUboot
+  validates it. Normal mode keeps the real error, so application settings fail
+  closed.
+
+Without the charger hold, a pendant with no usable bond stays closed: protected
+GATT and SMP refuse every central until a physical action opens a window. To
+recover: hold the button 3 s to leave SAFE (system off), then on the charger
+hold it 10 s at power-on, and pair within 5 minutes while the LED blinks blue.
 
 The scenario suite in `omi/sim` (README "Scenario suite") encodes each of
 these, with the 3.0.23 behavior recorded as `baseline_bug` and reproduced on

@@ -20660,7 +20660,7 @@ public enum OmiAPI {
     return try JSONDecoder().decode(OmiAnyCodable.self, from: data)
   }
 
-  public static func getFirmwareVersionV2FirmwareVersionGet(client: OmiApiClient, deviceModel: String, version: String, bootloaderSha256: String? = nil) async throws -> OmiAnyCodable {
+  public static func getFirmwareVersionV2FirmwareVersionGet(client: OmiApiClient, deviceModel: String, version: String, bootloaderSha256: String? = nil, deviceId: String? = nil) async throws -> OmiAnyCodable {
     let _path = "/v2/firmware/version"
     guard var components = URLComponents(string: client.baseURL + _path) else {
       throw OmiApiError.invalidURL
@@ -20670,6 +20670,9 @@ public enum OmiAPI {
     queryItems.append(URLQueryItem(name: "version", value: String(version)))
     if let bootloaderSha256 {
       queryItems.append(URLQueryItem(name: "bootloader_sha256", value: String(bootloaderSha256)))
+    }
+    if let deviceId {
+      queryItems.append(URLQueryItem(name: "device_id", value: String(deviceId)))
     }
     if !queryItems.isEmpty { components.queryItems = queryItems }
     guard let url = components.url else { throw OmiApiError.invalidURL }

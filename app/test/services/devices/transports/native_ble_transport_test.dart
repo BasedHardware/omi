@@ -39,7 +39,7 @@ void main() {
   for (final error in ['gatt_status_22', 'pairing_lost']) {
     test('disconnect before readiness propagates $error without changing its cause', () async {
       var pairingLostNotifications = 0;
-      BleBridge.instance.pairingLostCallback = () => pairingLostNotifications++;
+      BleBridge.instance.pairingLostCallback = (_, __) => pairingLostNotifications++;
       addTearDown(() => BleBridge.instance.pairingLostCallback = null);
       setHostApiHandler('getBluetoothState', (message) async => ['on']);
       setHostApiHandler('manageDevice', (message) async {

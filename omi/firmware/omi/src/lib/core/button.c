@@ -90,14 +90,20 @@ static FSM_STATE_T current_button_state = IDLE;
 static int final_button_state[2] = {0, 0};
 
 /* Button events reach the phone only over an encrypted link: a bonded phone's
- * subscription survives reconnects, so it can be live before re-encryption. */
+ * subscription survives reconnects, so it can be live before re-encryption.
+ * Hold a reference across the check and the send, and notify through the
+ * value attribute so the host's own permission check applies too. */
 static void notify_button_state(int state)
 {
     final_button_state[0] = state;
-    struct bt_conn *conn = get_current_connection();
-    if (conn != NULL && transport_link_secure(conn)) {
-        bt_gatt_notify(conn, &button_service.attrs[1], &final_button_state, sizeof(final_button_state));
+    struct bt_conn *conn = get_current_connection_ref();
+    if (conn == NULL) {
+        return;
     }
+    if (transport_link_secure(conn)) {
+        bt_gatt_notify(conn, &button_service.attrs[2], &final_button_state, sizeof(final_button_state));
+    }
+    bt_conn_unref(conn);
 }
 
 static inline void notify_press()
@@ -216,6 +222,9 @@ void check_button_level(struct k_work *work_item)
     switch (gesture.event) {
     case BUTTON_GESTURE_SINGLE_TAP:
         LOG_INF("single tap detected\n");
+        if (transport_tap_opens_pairing()) {
+            LOG_INF("No bond: tap opened the pairing window");
+        }
         notify_tap();
         break;
 

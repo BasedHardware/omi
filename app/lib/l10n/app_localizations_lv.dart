@@ -540,7 +540,15 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get omiPairingResetMessage =>
-      'Omi ir savienots pārī ar citu tālruni, vai arī šis tālrunis ir zaudējis savienojumu pārī. Lai to atiestatītu, divreiz pieskarieties Omi pogai, pēc tam turiet to nospiestu 3 sekundes, līdz Omi novibrē un mirgo zilā krāsā. Pēc tam aizmirstiet Omi Bluetooth iestatījumos un izveidojiet savienojumu vēlreiz.';
+      'Omi netika savienots pārī ar šo tālruni. Vienreiz pieskarieties Omi pogai, lai tas mirgotu zilā krāsā, un izveidojiet savienojumu vēlreiz. Ja Omi ir savienots pārī ar citu tālruni, divreiz pieskarieties pogai, pēc tam turiet to 3 sekundes, līdz tas novibrē un mirgo zilā krāsā, un izveidojiet savienojumu vēlreiz.';
+
+  @override
+  String get omiPairingStaleMessage =>
+      'Šī tālruņa savienojums pārī ar Omi ir novecojis. Aizmirstiet Omi Bluetooth iestatījumos, vienreiz pieskarieties Omi pogai, lai tas mirgotu zilā krāsā, un izveidojiet savienojumu vēlreiz. Ja Omi ir savienots pārī ar citu tālruni, divreiz pieskarieties pogai, pēc tam turiet to 3 sekundes, līdz tas novibrē un mirgo zilā krāsā.';
+
+  @override
+  String get omiPairingCancelledMessage =>
+      'Savienošana pārī netika pabeigta. Izveidojiet savienojumu vēlreiz un pieskarieties “Savienot pārī”, kad tālrunis to jautā.';
 
   @override
   String get unpairDialogTitle => 'Atpārošana ierīci';

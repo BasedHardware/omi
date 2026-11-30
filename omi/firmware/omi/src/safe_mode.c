@@ -95,6 +95,8 @@ struct bootstate {
 };
 static struct bootstate saved;
 static bool active;
+/* The charger hold ran on this boot (not a latch kept across a reset). */
+static bool manual_entry;
 static bool previous_fatal;
 static uint32_t boot_reset_reason;
 static bool settings_ready;
@@ -428,6 +430,7 @@ bool safe_mode_boot(void)
         while (gpio_pin_get_dt(&button) > 0 && gpio_pin_get_dt(&charger) == 0) {
             if (held >= SAFE_ENTRY_HOLD_MS) {
                 retained.latch_reason = 2;
+                manual_entry = true;
                 break;
             }
             k_msleep(SAFE_ENTRY_POLL_MS);
@@ -453,6 +456,11 @@ bool safe_mode_boot(void)
 bool safe_mode_active(void)
 {
     return active;
+}
+
+bool safe_mode_manual_entry(void)
+{
+    return manual_entry;
 }
 
 void safe_mode_main_loop_ready(bool advertising)
@@ -603,7 +611,12 @@ void safe_mode_run(void)
     bool released = false;
     for (;;) {
         watchdog_feed();
-        set_led_red(true);
+        /* Blue while a recovery pairing window is open, red otherwise. */
+        if (transport_pairing_window_open()) {
+            set_led_blue(true);
+        } else {
+            set_led_red(true);
+        }
         k_msleep(50);
         led_off();
         k_msleep(950);

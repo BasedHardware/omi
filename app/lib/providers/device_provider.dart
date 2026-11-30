@@ -36,6 +36,7 @@ import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/devices/firmware_device_session.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
+import 'package:omi/services/devices/secure_link.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/services/services.dart';
@@ -369,19 +370,20 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     notifyListeners();
   }
 
-  void _handlePairingLost() {
+  void _handlePairingLost(String deviceId, PairingLoss loss) {
     final generation = _sessionGeneration;
-    ServiceManager.instance().device.requireStaleBondRecovery();
+    ServiceManager.instance().device.requireStaleBondRecovery(deviceId, loss);
+    // Recovery belongs to the device that failed. A device still being set up
+    // reports through its own connect attempt.
+    final pairedDeviceId = SharedPreferencesUtil().btDevice.id;
+    if (pairedDeviceId.isEmpty || pairedDeviceId.toUpperCase() != deviceId.toUpperCase()) return;
     _discoveryTimer?.cancel();
     updateConnectingStatus(false);
-    final pairedDeviceId = SharedPreferencesUtil().btDevice.id;
-    if (pairedDeviceId.isNotEmpty) {
-      unawaited(ServiceManager.instance().device.disconnectDevice(pairedDeviceId));
-    }
-    _showPairingLostDialog(generation, pendantReset: BleBridge.instance.lastPairingLostNeedsPendantReset);
+    unawaited(ServiceManager.instance().device.disconnectDevice(pairedDeviceId));
+    _showPairingLostDialog(generation, pendantLoss: BleBridge.instance.isBondedLinkPendant(deviceId) ? loss : null);
   }
 
-  void _showPairingLostDialog(int generation, {required bool pendantReset}) {
+  void _showPairingLostDialog(int generation, {required PairingLoss? pendantLoss}) {
     if (_pairingLostDialogShowing) return;
 
     void present() {
@@ -399,9 +401,11 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
         // One answer only (acknowledge), so an alert, not a confirmation.
         builder: (dialogContext) => OmiAlertDialog(
           title: dialogContext.l10n.bluetooth,
-          // A pendant that refused this phone only pairs again once its own
-          // bond is cleared with the on-device gesture.
-          message: pendantReset ? dialogContext.l10n.omiPairingResetMessage : dialogContext.l10n.deviceUnpairedMessage,
+          // A pendant that needs an encrypted link pairs again only through
+          // its own pairing window or reset; other devices keep the old copy.
+          message: pendantLoss == null
+              ? dialogContext.l10n.deviceUnpairedMessage
+              : pendantPairingMessage(dialogContext.l10n, pendantLoss),
           actions: [
             OmiDialogAction(
               label: dialogContext.l10n.gotIt,
@@ -1183,9 +1187,9 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       return;
     }
 
-    ServiceManager.instance().device.clearStaleBondRecoveryRequirement();
-
     final pairedDeviceId = SharedPreferencesUtil().btDevice.id;
+    ServiceManager.instance().device.clearStaleBondRecoveryRequirement(pairedDeviceId);
+
     if (pairedDeviceId.isEmpty) {
       if (!_isCurrent(generation)) return;
       updateConnectingStatus(false);

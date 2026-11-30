@@ -541,7 +541,14 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get omiPairingResetMessage =>
-      'Omi đang được ghép nối với điện thoại khác, hoặc điện thoại này đã mất thông tin ghép nối. Để đặt lại, hãy chạm hai lần vào nút trên Omi, sau đó nhấn giữ trong 3 giây cho đến khi Omi rung và nhấp nháy màu xanh lam. Sau đó, hãy quên Omi trong cài đặt Bluetooth và kết nối lại.';
+      'Omi chưa ghép nối với điện thoại này. Nhấn nút trên Omi một lần để đèn nhấp nháy xanh lam, rồi kết nối lại. Nếu Omi đang ghép nối với điện thoại khác, hãy nhấn đúp nút, rồi giữ nút trong 3 giây cho đến khi Omi rung và nhấp nháy xanh lam, sau đó kết nối lại.';
+
+  @override
+  String get omiPairingStaleMessage =>
+      'Thông tin ghép nối của điện thoại này với Omi đã cũ. Hãy quên Omi trong cài đặt Bluetooth, nhấn nút trên Omi một lần để đèn nhấp nháy xanh lam, rồi kết nối lại. Nếu Omi đang ghép nối với điện thoại khác, hãy nhấn đúp nút, rồi giữ nút trong 3 giây cho đến khi Omi rung và nhấp nháy xanh lam.';
+
+  @override
+  String get omiPairingCancelledMessage => 'Chưa ghép nối xong. Hãy kết nối lại và nhấn Ghép nối khi điện thoại hỏi.';
 
   @override
   String get unpairDialogTitle => 'Hủy ghép nối thiết bị';

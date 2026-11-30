@@ -48,9 +48,11 @@ connection callback invalidates only the recovery read cache. This avoids normal
 telemetry claiming initialized capture/battery/storage state. SAFE uses the default
 `CONFIG_BT_DEVICE_NAME`, without loading application settings; from 3.0.25 it loads
 the Bluetooth settings subtree (identity, IRK and bond) because SMP requires an
-encrypted link, and advertises the identity address. Normal mode retains the
-persisted name in the scan response. Both advertise the existing audio-service
-UUID, which alone does not establish capture availability.
+encrypted link, and advertises the identity address. From 3.0.25 both modes
+advertise and serve the generic product name (`CONFIG_BT_DEVICE_NAME`, fixed:
+`CONFIG_BT_DEVICE_NAME_DYNAMIC=n`); the user-set name stays on the encrypted
+characteristic `14`. Both advertise the existing audio-service UUID, which alone
+does not establish capture availability.
 
 ## Link security (3.0.25)
 
@@ -68,14 +70,28 @@ reconnects; audio streams only after the client writes its CCC on the current
 connection.
 
 Pairing is LE Secure Connections, Just Works (Security Level 2; the pendant has
-no display or keypad). One bond slot, no overwrite: the first phone to pair owns
-the pendant until the bond is cleared on the device by a double tap followed,
-within 5 s, by a 3 s hold (it vibrates and blinks blue three times; red means the
-clear failed). The pendant asks for security as soon as a phone connects. The
-first boot of 3.0.25 clears any bond an earlier firmware left in NVS
-(`omibond/policy` records that this ran). With no bond the pendant advertises its
-identity address, so phones that knew it before bonding existed can reconnect
-and pair; once bonded it advertises a resolvable private address.
+no display or keypad), bonding required (`CONFIG_BT_BONDING_REQUIRED`). One bond
+slot, no overwrite. A new pairing is accepted only inside a pairing window that
+a physical action opened (`pairing_accept`, `src/lib/core/pairing_window.h`); a
+phone that already holds the bond re-encrypts at any time. The window blinks the
+LED blue and closes once the new bond is verified in flash:
+
+- First setup, and after the upgrade migration: with no bond stored, a single
+  tap opens a 120 s window, and a connected phone is asked to pair at once.
+- Moving to another phone: a double tap followed, within 5 s, by a 3 s hold
+  clears the bond (it vibrates and blinks blue three times; red means the clear
+  failed) and opens a 120 s window. The hold must start inside those 5 s.
+- SAFE recovery: entering SAFE by the charger hold opens a 300 s window (see
+  `safe-mode.md`).
+
+A bond that does not reach flash is dropped and the phone disconnected, so the
+pendant never keeps a key it would forget at the next boot. The first boot of
+3.0.25 clears any bond an earlier firmware left in NVS. `omibond/policy` records
+it as PENDING before the deletion and DONE only once the deletion is verified in
+flash; the migration reruns until DONE, an unreadable or corrupt marker clears
+nothing, and no window opens before DONE. With no bond the pendant advertises
+its identity address, so phones that knew it before bonding existed can
+reconnect; once bonded it advertises a resolvable private address.
 
 ## Device telemetry (`19B10041`)
 

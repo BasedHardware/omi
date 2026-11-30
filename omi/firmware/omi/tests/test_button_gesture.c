@@ -3,7 +3,7 @@
 
 #include "../src/lib/core/button_gesture.h"
 
-/* run_button_gesture_test.sh passes BUTTON_CHECK_INTERVAL from button.c. */
+/* run_ble_policy_tests.sh passes BUTTON_CHECK_INTERVAL from button.c. */
 #ifndef TICK_MS
 #define TICK_MS 40
 #endif
@@ -151,6 +151,46 @@ static void test_single_tap_disarms(void)
     check(h.saw_power_off, "disarmed hold powers off");
 }
 
+/* Boundary: a press first observed just past the arm window must not clear,
+ * even when it is then held for a full long press. */
+static void test_press_just_past_window_powers_off(void)
+{
+    harness_t h;
+    harness_init(&h);
+
+    tap(&h);
+    tap(&h);
+    check(h.state.unpair_armed, "arm set by double tap");
+    const int64_t armed_at = h.state.unpair_arm_uptime_ms;
+    while (h.uptime_ms - armed_at < BUTTON_GESTURE_UNPAIR_ARM_WINDOW_MS + 40) {
+        run_ticks(&h, false, 1);
+    }
+    run_ms(&h, true, 3600);
+    run_ms(&h, false, 200);
+
+    check(!h.saw_clear_bonds, "press first seen past the window does not clear bonds");
+    check(h.saw_power_off, "press first seen past the window powers off");
+}
+
+/* Only the press immediately after the double tap may clear: releasing it
+ * early uses up the arm, so a later hold inside the window powers off. */
+static void test_interrupted_hold_consumes_arm(void)
+{
+    harness_t h;
+    harness_init(&h);
+
+    tap(&h);
+    tap(&h);
+    run_ms(&h, true, 1500);
+    run_ms(&h, false, 400);
+    check(!h.state.unpair_armed, "an interrupted hold consumes the arm");
+
+    run_ms(&h, true, 3600);
+    run_ms(&h, false, 200);
+    check(!h.saw_clear_bonds, "a hold after an interrupted hold does not clear bonds");
+    check(h.saw_power_off, "a hold after an interrupted hold powers off");
+}
+
 static void test_long_press_fires_once(void)
 {
     harness_t h;
@@ -175,6 +215,8 @@ int main(void)
     test_plain_hold_powers_off();
     test_arm_expires_after_window();
     test_single_tap_disarms();
+    test_press_just_past_window_powers_off();
+    test_interrupted_hold_consumes_arm();
     test_long_press_fires_once();
 
     if (failures) {

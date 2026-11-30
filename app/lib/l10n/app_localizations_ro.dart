@@ -541,7 +541,15 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get omiPairingResetMessage =>
-      'Omi este asociat cu alt telefon sau acest telefon a pierdut asocierea. Pentru a-l reseta, atinge de două ori butonul de pe Omi, apoi ține-l apăsat timp de 3 secunde până când Omi vibrează și clipește albastru. Apoi elimină Omi din setările Bluetooth și conectează-te din nou.';
+      'Omi nu s-a asociat cu acest telefon. Atinge o dată butonul Omi ca să clipească albastru, apoi conectează-te din nou. Dacă Omi este asociat cu alt telefon, atinge de două ori butonul, apoi ține-l apăsat 3 secunde până vibrează și clipește albastru, și conectează-te din nou.';
+
+  @override
+  String get omiPairingStaleMessage =>
+      'Asocierea acestui telefon cu Omi este învechită. Uită Omi în setările Bluetooth, atinge o dată butonul Omi ca să clipească albastru, apoi conectează-te din nou. Dacă Omi este asociat cu alt telefon, atinge de două ori butonul, apoi ține-l apăsat 3 secunde până vibrează și clipește albastru.';
+
+  @override
+  String get omiPairingCancelledMessage =>
+      'Asocierea nu s-a finalizat. Conectează-te din nou și atinge Asociază când telefonul îți cere.';
 
   @override
   String get unpairDialogTitle => 'Deperechează dispozitivul';

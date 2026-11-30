@@ -658,6 +658,7 @@ class ReleaseTests(unittest.TestCase):
             'MIN_FW',
             'MIN_APP',
             'MIN_APP_CODE',
+            'REQUIRED_BOOTLOADER',
             'OTA_STEPS',
             'IS_LEGACY_SECURE_DFU',
             'ROLLOUT_PERCENT',
@@ -678,6 +679,20 @@ class ReleaseTests(unittest.TestCase):
                     )
                     self.assertNotEqual(result.returncode, 0)
                     self.assertFalse(body.exists())
+
+    def test_body_emits_only_well_formed_loader_guards(self):
+        body = self.root / 'guard.md'
+        script = Path(__file__).with_name('make-release-body.sh')
+        env = dict(os.environ, TITLE='CV1', VER='3.0.25', OUT=str(body))
+        loaders = 'a' * 64 + ',' + 'b' * 64
+        subprocess.run(['bash', str(script)], env=dict(env, REQUIRED_BOOTLOADER=loaders), check=True, capture_output=True)
+        self.assertIn(f'required_bootloader_sha256:{loaders}\n', body.read_text())
+        body.unlink()
+        for bad in ('A' * 64, 'a' * 63, 'a' * 64 + ',', 'a' * 64 + ', ' + 'b' * 64, 'stock'):
+            with self.subTest(bad=bad):
+                result = subprocess.run(['bash', str(script)], env=dict(env, REQUIRED_BOOTLOADER=bad), capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(body.exists())
 
     def test_body_allows_multiline_prose_and_values_containing_colons(self):
         body = self.root / 'multiline.md'

@@ -1153,6 +1153,7 @@ def check_firmware_release_metadata() -> list[str]:
             "MIN_FW": "3.0.6",
             "MIN_APP": "1.0.74",
             "MIN_APP_CODE": "438",
+            "REQUIRED_BOOTLOADER": "a" * 64,
             "OTA_STEPS": "battery,internet",
             "IS_LEGACY_SECURE_DFU": "False",
             "OUT": bash_path(output, bash),
@@ -1182,6 +1183,8 @@ def check_firmware_release_metadata() -> list[str]:
         errors.append("firmware release body must include minimum_app_version")
     if kv.get("minimum_app_version_code") != "438":
         errors.append("firmware release body must include minimum_app_version_code")
+    if kv.get("required_bootloader_sha256") != "a" * 64:
+        errors.append("firmware release body must include required_bootloader_sha256 when provided")
     if kv.get("is_legacy_secure_dfu") != "False":
         errors.append("CV1 firmware release body must emit is_legacy_secure_dfu:False")
     if "ota_update_steps" not in kv:

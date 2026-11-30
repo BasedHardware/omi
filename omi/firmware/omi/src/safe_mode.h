@@ -15,6 +15,9 @@ void safe_mode_sd_bus_init(void);
 int safe_mode_settings_set(const char *name, size_t len, settings_read_cb read_cb, void *arg);
 void safe_mode_settings_ready(int status);
 bool safe_mode_active(void);
+/* SAFE was entered by the charger hold on this boot: the physical recovery
+ * authorization. False when a SAFE latch was only kept across a reset. */
+bool safe_mode_manual_entry(void);
 void safe_mode_main_loop_ready(bool advertising);
 void safe_mode_poll(void);
 void safe_mode_run(void);

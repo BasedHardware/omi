@@ -12,7 +12,9 @@ QUALIFIED = 'a' * 64
 OTHER = 'b' * 64
 
 
-def release(version='3.0.25', policy=None, published='2026-11-18'):
+# Below the CV1 secure-link floor (3.0.25), whose additional app-floor and
+# audience gates test_firmware_secure_link_gate.py covers.
+def release(version='3.0.24', policy=None, published='2026-11-18'):
     policy = f'required_bootloader_sha256:{QUALIFIED}' if policy is None else policy
     return {
         'tag_name': f'Omi_CV1_v{version}',
@@ -44,7 +46,7 @@ def test_all_routes_require_exact_evidence(route, digest, eligible):
         firmware_revision='3.0.21',
         hardware_revision='1',
         manufacturer_name='Omi',
-        version='3.0.25',
+        version='3.0.24',
     )
     if digest is not None:
         params['bootloader_sha256'] = digest
@@ -53,7 +55,7 @@ def test_all_routes_require_exact_evidence(route, digest, eligible):
             response = client.get(f'/v2/firmware/{route}', params=params)
     assert response.status_code == (200 if eligible else 404)
     if eligible:
-        assert response.json()['version'] == '3.0.25'
+        assert response.json()['version'] == '3.0.24'
 
 
 @pytest.mark.parametrize(
@@ -124,7 +126,7 @@ def test_malformed_guard_declaration_cannot_disappear_in_real_parser(route, poli
         firmware_revision='3.0.21',
         hardware_revision='1',
         manufacturer_name='Omi',
-        version='3.0.25',
+        version='3.0.24',
     )
     if digest is not None:
         params['bootloader_sha256'] = digest
@@ -151,7 +153,7 @@ def test_unguarded_legacy_metadata_with_free_text_is_unchanged():
 @pytest.mark.parametrize('declaration', ['required_bootloader_sha256', 'required_bootloader_sha256='])
 def test_inline_malformed_declaration_is_not_ignored(declaration):
     candidate = release(policy='')
-    candidate['body'] = f'<!-- KEY_VALUE_START {declaration}\nrelease_firmware_version:3.0.25\nKEY_VALUE_END -->'
+    candidate['body'] = f'<!-- KEY_VALUE_START {declaration}\nrelease_firmware_version:3.0.24\nKEY_VALUE_END -->'
     assert not fw._find_candidate_releases([candidate], 'Omi_CV1')
 
 

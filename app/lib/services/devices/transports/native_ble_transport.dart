@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
+import 'package:omi/services/devices/secure_link.dart';
 import 'package:omi/services/devices/bluetooth_readiness.dart';
 import 'package:omi/services/devices/models.dart';
 import 'package:omi/utils/debug_log_manager.dart';
@@ -40,6 +41,16 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
   List<BleService> _services = [];
 
   Completer<List<BleService>>? _deviceReadyCompleter;
+
+  /// Installed by the device connection. Runs on every native ready (first
+  /// connect, native reconnect, replayed ready) before this transport reports
+  /// the link connected, so nothing above it touches a characteristic on a
+  /// link it has not admitted. Completes to admit the link; throws to refuse it.
+  Future<void> Function()? secureLinkGate;
+
+  /// Bumped by every ready and every loss, so a gate that finishes after its
+  /// link is gone (or replaced) admits nothing.
+  int _linkGeneration = 0;
 
   DeviceTransportState _state = DeviceTransportState.disconnected;
   late final VoidCallback _releaseBridge;
@@ -145,6 +156,7 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
       completer.completeError('unmanaged');
     }
     _subscriptionGeneration++;
+    _linkGeneration++;
     if (_nativeReleased && _state == DeviceTransportState.disconnected && _streamControllers.isEmpty) return;
 
     // A liveness watch pending from a prior connection must not fire into a
@@ -218,6 +230,23 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
     } catch (e) {
       Logger.debug('[NativeBleTransport] requestBond failed: $e');
       return false;
+    }
+  }
+
+  /// Reads an encrypted characteristic to prove this link is secured. On iOS
+  /// the read itself starts system pairing when the phone holds no key, so a
+  /// slow answer may be a pairing prompt still on screen.
+  Future<ProtectedReadOutcome> probeProtectedRead(
+      String serviceUuid, String characteristicUuid, Duration timeout) async {
+    if (!_hasCharacteristic(serviceUuid, characteristicUuid)) return ProtectedReadOutcome.failed;
+    try {
+      await _hostApi.readCharacteristic(_peripheralUuid, serviceUuid, characteristicUuid).timeout(timeout);
+      return ProtectedReadOutcome.ok;
+    } on TimeoutException {
+      return ProtectedReadOutcome.timeout;
+    } catch (e) {
+      Logger.debug('[NativeBleTransport] protected read failed: $e');
+      return classifyProtectedReadError(e);
     }
   }
 
@@ -402,8 +431,9 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
 
   void _handleConnectionState(bool connected, String? error) {
     if (!connected) {
-      hasRetryableConnectFailure = error != 'pairing_lost' && error != 'unmanaged';
+      hasRetryableConnectFailure = pairingLossFromDisconnectReason(error) == null && error != 'unmanaged';
       _subscriptionGeneration++;
+      _linkGeneration++;
       // Guard against double-fire (didDisconnect + didFailToConnect both invoke this).
       // On the 2nd call _streamControllers is already empty; overwriting _activeSubscriptionKeys
       // with {} would prevent re-subscription on the next reconnect.
@@ -436,6 +466,36 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
       if (_readyWhileReleasing == null && _releasePending) _readyWhileReleasing = services;
       return;
     }
+    final gate = secureLinkGate;
+    if (gate == null) {
+      _admitReady(services);
+      return;
+    }
+    final generation = ++_linkGeneration;
+    // The gate reads over this link, so it needs the discovered table.
+    _services = services;
+    unawaited(_runSecureLinkGate(gate, services, generation));
+  }
+
+  Future<void> _runSecureLinkGate(Future<void> Function() gate, List<BleService> services, int generation) async {
+    Object? refusal;
+    try {
+      await gate();
+    } catch (e) {
+      refusal = e;
+    }
+    if (generation != _linkGeneration || _nativeReleased) return;
+    if (refusal == null) {
+      _admitReady(services);
+      return;
+    }
+    Logger.debug('[NativeBleTransport] link not admitted: $refusal');
+    _services = [];
+    final completer = _deviceReadyCompleter;
+    if (completer != null && !completer.isCompleted) completer.completeError(refusal);
+  }
+
+  void _admitReady(List<BleService> services) {
     hasRetryableConnectFailure = false;
     _subscriptionGeneration++;
     _subscribedSubscriptionKeys.clear();

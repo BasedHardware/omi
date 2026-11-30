@@ -34,6 +34,13 @@ if(CONFIG_OMI_ENABLE_T5838_AAD)
     list(APPEND app_sources src/t5838_aad.c)
 endif()
 
+if(CONFIG_BT_SETTINGS)
+    # SAFE keeps Bluetooth (and encrypted recovery) when the settings backend
+    # cannot mount: settings_fallback.c wraps the backend init.
+    list(APPEND app_sources src/settings_fallback.c)
+    zephyr_ld_options(-Wl,--wrap=settings_backend_init)
+endif()
+
 if(CONFIG_OMI_SDHC_SPI_CMD12_FIX)
     # Zephyr's SPI SD host driver with the CMD12 reply fix, built instead of the stock one.
     list(APPEND app_sources src/sdfix/sdhc_spi_cmd12_fix.c)

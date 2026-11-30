@@ -689,7 +689,9 @@
     "@deviceUnpairedMessage": {
         "description": "Message shown after device is unpaired"
     },
-    "omiPairingResetMessage": "Omi מותאם לטלפון אחר, או שהטלפון הזה איבד את ההתאמה. כדי לאפס אותו, הקישו פעמיים על הכפתור של Omi ואז לחצו והחזיקו אותו 3 שניות עד ש-Omi ירטוט ויהבהב בכחול. לאחר מכן, שכחו את Omi בהגדרות ה-Bluetooth והתחברו מחדש.",
+    "omiPairingResetMessage": "Omi לא הותאם לטלפון הזה. הקישו פעם אחת על הכפתור של Omi כדי שיהבהב בכחול, ואז התחברו שוב. אם Omi מותאם לטלפון אחר, הקישו פעמיים על הכפתור ואז החזיקו אותו 3 שניות עד שירטוט ויהבהב בכחול, והתחברו שוב.",
+    "omiPairingStaleMessage": "ההתאמה של הטלפון הזה עם Omi אינה עדכנית. שכחו את Omi בהגדרות ה-Bluetooth, הקישו פעם אחת על הכפתור של Omi כדי שיהבהב בכחול, ואז התחברו שוב. אם Omi מותאם לטלפון אחר, הקישו פעמיים על הכפתור ואז החזיקו אותו 3 שניות עד שירטוט ויהבהב בכחול.",
+    "omiPairingCancelledMessage": "ההתאמה לא הושלמה. התחברו שוב והקישו על “התאם” כשהטלפון יבקש.",
     "unpairDialogTitle": "בטל זיווג מכשיר",
     "@unpairDialogTitle": {
         "description": "Unpair dialog title"

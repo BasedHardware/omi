@@ -541,7 +541,15 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get omiPairingResetMessage =>
-      'L\'Omi està vinculat a un altre telèfon o aquest telèfon ha perdut la vinculació. Per restablir-lo, toca dues vegades el botó de l\'Omi i després mantén-lo premut 3 segons fins que l\'Omi vibri i parpellegi en blau. Després, oblida l\'Omi a la configuració de Bluetooth i torna a connectar-te.';
+      'L’Omi no s’ha vinculat amb aquest telèfon. Toca el botó de l’Omi una vegada perquè parpellegi en blau i torna a connectar-te. Si l’Omi està vinculat amb un altre telèfon, toca el botó dues vegades i després mantén-lo premut 3 segons fins que vibri i parpellegi en blau, i torna a connectar-te.';
+
+  @override
+  String get omiPairingStaleMessage =>
+      'La vinculació d’aquest telèfon amb l’Omi està obsoleta. Oblida l’Omi a la configuració de Bluetooth, toca el botó de l’Omi una vegada perquè parpellegi en blau i torna a connectar-te. Si l’Omi està vinculat amb un altre telèfon, toca el botó dues vegades i després mantén-lo premut 3 segons fins que vibri i parpellegi en blau.';
+
+  @override
+  String get omiPairingCancelledMessage =>
+      'La vinculació no s’ha completat. Torna a connectar-te i toca Vincula quan el telèfon t’ho demani.';
 
   @override
   String get unpairDialogTitle => 'Desvincular dispositiu';

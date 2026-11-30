@@ -233,6 +233,10 @@ static void bt_id_get(bt_addr_le_t *a, size_t *n) { (void)a; *n = 0; }
 static int bt_id_create(void *a, void *b) { (void)a; (void)b; ++identities; return 0; }
 static int bt_enable(void *cb) { (void)cb; return enable_error; }
 static void log_local_ble_addresses(void) {}
+/* Pairing policy and recovery enrollment live outside the extracted SAFE seam. */
+static unsigned policy_registrations, recovery_enrollments;
+static int register_pairing_policy(void) { ++policy_registrations; return 0; }
+static void safe_recovery_enrollment(void) { ++recovery_enrollments; }
 static int bt_gatt_service_register(struct bt_gatt_service *service) {
     ++registrations; registered = service; return register_error;
 }
@@ -318,6 +322,9 @@ int main(void) {
     assert(recovery_diagnostics_read(&conn, NULL, packet, 16, 96) == 0);
     assert(recovery_diagnostics_read(&conn, NULL, packet, 16, 97) == -7);
     assert(transport_start_safe() == 0 && advertising_started && boot_identity_prepares == 1);
+    /* The pairing policy is in place before advertising; recovery enrollment
+     * runs only once the pendant advertises. */
+    assert(policy_registrations == 1 && recovery_enrollments == 1);
     assert(connection_callbacks == &recovery_callbacks);
     connection_callbacks->disconnected(&conn, 0);
     connection_callbacks->connected(&conn, 0);
@@ -327,9 +334,9 @@ int main(void) {
     safe_active = false;
     assert(ensure_local_ble_identity() == 0 && settings_reads == 2);
     enable_error = -5;
-    assert(transport_start_safe() == -5 && registrations == 1);
+    assert(transport_start_safe() == -5 && registrations == 1 && recovery_enrollments == 1);
     enable_error = 0; register_error = -12;
-    assert(transport_start_safe() == -12 && registrations == 2);
+    assert(transport_start_safe() == -12 && registrations == 2 && recovery_enrollments == 1);
     return 0;
 }
 '''

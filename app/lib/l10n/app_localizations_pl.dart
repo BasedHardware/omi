@@ -538,7 +538,15 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get omiPairingResetMessage =>
-      'Omi jest sparowane z innym telefonem lub ten telefon utracił parowanie. Aby je zresetować, dwukrotnie dotknij przycisku na Omi, a następnie przytrzymaj go przez 3 sekundy, aż Omi zawibruje i zamiga na niebiesko. Następnie zapomnij Omi w ustawieniach Bluetooth i połącz się ponownie.';
+      'Omi nie sparował się z tym telefonem. Dotknij raz przycisku Omi, aby zaczął migać na niebiesko, a następnie połącz się ponownie. Jeśli Omi jest sparowany z innym telefonem, dotknij dwukrotnie przycisku, a potem przytrzymaj go przez 3 sekundy, aż zawibruje i mignie na niebiesko, i połącz się ponownie.';
+
+  @override
+  String get omiPairingStaleMessage =>
+      'Parowanie tego telefonu z Omi jest nieaktualne. Zapomnij Omi w ustawieniach Bluetooth, dotknij raz przycisku Omi, aby zaczął migać na niebiesko, a następnie połącz się ponownie. Jeśli Omi jest sparowany z innym telefonem, dotknij dwukrotnie przycisku, a potem przytrzymaj go przez 3 sekundy, aż zawibruje i mignie na niebiesko.';
+
+  @override
+  String get omiPairingCancelledMessage =>
+      'Parowanie nie zostało ukończone. Połącz się ponownie i dotknij Paruj, gdy telefon o to poprosi.';
 
   @override
   String get unpairDialogTitle => 'Rozparuj urządzenie';

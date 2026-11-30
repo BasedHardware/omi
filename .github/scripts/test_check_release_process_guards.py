@@ -1036,6 +1036,7 @@ def test_firmware_release_metadata_uses_resolved_bash_and_converted_output(tmp_p
             "minimum_firmware_required:3.0.6\n"
             "minimum_app_version:1.0.74\n"
             "minimum_app_version_code:438\n"
+            f"required_bootloader_sha256:{'a' * 64}\n"
             "is_legacy_secure_dfu:False\n"
             "ota_update_steps:battery,internet\n"
             "KEY_VALUE_END -->\n",

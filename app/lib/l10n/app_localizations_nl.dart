@@ -540,7 +540,15 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get omiPairingResetMessage =>
-      'Omi is gekoppeld aan een andere telefoon, of deze telefoon is de koppeling kwijt. Tik om te resetten twee keer op de knop van Omi en houd hem daarna 3 seconden ingedrukt tot Omi trilt en blauw knippert. Vergeet Omi daarna in de Bluetooth-instellingen en maak opnieuw verbinding.';
+      'Omi is niet gekoppeld met deze telefoon. Tik één keer op de knop van Omi zodat hij blauw knippert en maak opnieuw verbinding. Als Omi met een andere telefoon is gekoppeld, tik je twee keer op de knop en houd je hem daarna 3 seconden ingedrukt tot hij trilt en blauw knippert, en maak je opnieuw verbinding.';
+
+  @override
+  String get omiPairingStaleMessage =>
+      'De koppeling van deze telefoon met Omi is verouderd. Vergeet Omi in de Bluetooth-instellingen, tik één keer op de knop van Omi zodat hij blauw knippert en maak opnieuw verbinding. Als Omi met een andere telefoon is gekoppeld, tik je twee keer op de knop en houd je hem daarna 3 seconden ingedrukt tot hij trilt en blauw knippert.';
+
+  @override
+  String get omiPairingCancelledMessage =>
+      'Het koppelen is niet voltooid. Maak opnieuw verbinding en tik op Koppel wanneer je telefoon erom vraagt.';
 
   @override
   String get unpairDialogTitle => 'Apparaat ontkoppelen';

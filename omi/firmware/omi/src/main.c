@@ -84,6 +84,15 @@ void set_led_state()
         return;
     }
 
+    // Blue blink: a pairing window is open and a phone can pair now.
+    if (transport_pairing_window_open()) {
+        set_led_green(is_charging);
+        set_led_blue(blink_toggle);
+        set_led_red(false);
+        blink_toggle = !blink_toggle;
+        return;
+    }
+
 #ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
     // If RTC not synced, blink red to warn user to connect phone app
     if (!rtc_is_valid()) {

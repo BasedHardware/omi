@@ -28,8 +28,11 @@ typedef struct {
     uint32_t release_time;
     uint32_t last_tap_time;
     bool is_pressed;
+    /* A completed double-tap armed the bond clear and no press has started since. */
     bool unpair_armed;
     int64_t unpair_arm_uptime_ms;
+    /* The current press started inside the arm window: a long press clears. */
+    bool unpair_press;
     button_gesture_event_t last_event;
 } button_gesture_state_t;
 
@@ -53,9 +56,11 @@ static inline void button_gesture_init(button_gesture_state_t *s, uint32_t tick_
 /*
  * Advances the gesture state machine by one poll tick.
  *
- * Only a completed double-tap arms the bond clear. A long press that starts
- * within BUTTON_GESTURE_UNPAIR_ARM_WINDOW_MS of it consumes the arm and clears
- * the bond instead of powering off; a single tap disarms it. `uptime_ms` is
+ * Only a completed double-tap arms the bond clear, and only the press that
+ * follows it can use the arm. That press consumes the arm when it starts: if
+ * it started within BUTTON_GESTURE_UNPAIR_ARM_WINDOW_MS of the double tap and
+ * is held into a long press, it clears the bond instead of powering off; if it
+ * started later, or is released early, the arm is gone. `uptime_ms` is
  * wall-clock milliseconds and is used only for that window, because the tick
  * counter resets on every release and cannot measure a span across releases.
  */
@@ -72,6 +77,11 @@ static inline button_gesture_result_t button_gesture_step(button_gesture_state_t
     if (pressed && !s->is_pressed) {
         s->is_pressed = true;
         s->press_start_time = s->current_time;
+        /* Expire the arm against uptime before this press can use it, then
+         * consume it: no later press may clear the bond. */
+        s->unpair_press =
+            s->unpair_armed && (uptime_ms - s->unpair_arm_uptime_ms) <= BUTTON_GESTURE_UNPAIR_ARM_WINDOW_MS;
+        s->unpair_armed = false;
     } else if (!pressed && s->is_pressed) {
         s->is_pressed = false;
         s->release_time = s->current_time;
@@ -89,8 +99,7 @@ static inline button_gesture_result_t button_gesture_step(button_gesture_state_t
         }
     }
 
-    if (s->unpair_armed && !s->is_pressed &&
-        (uptime_ms - s->unpair_arm_uptime_ms) > BUTTON_GESTURE_UNPAIR_ARM_WINDOW_MS) {
+    if (s->unpair_armed && (uptime_ms - s->unpair_arm_uptime_ms) > BUTTON_GESTURE_UNPAIR_ARM_WINDOW_MS) {
         s->unpair_armed = false;
     }
 
@@ -123,6 +132,7 @@ static inline button_gesture_result_t button_gesture_step(button_gesture_state_t
         s->last_event = event;
         s->unpair_armed = true;
         s->unpair_arm_uptime_ms = uptime_ms;
+        s->unpair_press = false;
         result.one_shot = true;
     }
 
@@ -130,12 +140,17 @@ static inline button_gesture_result_t button_gesture_step(button_gesture_state_t
     if (event == BUTTON_GESTURE_LONG_PRESS && s->last_event != BUTTON_GESTURE_LONG_PRESS) {
         s->last_event = event;
         result.one_shot = true;
-        if (s->unpair_armed) {
-            s->unpair_armed = false;
+        if (s->unpair_press) {
             result.clear_bonds = true;
         } else {
             result.power_off = true;
         }
+        s->unpair_press = false;
+    }
+
+    // A press released before the long press threshold used up its arm.
+    if (!s->is_pressed) {
+        s->unpair_press = false;
     }
 
     // Releases, one time event

@@ -531,7 +531,14 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get omiPairingResetMessage =>
-      'Omi 已与另一部手机配对，或此手机已丢失配对信息。要重置，请双击 Omi 上的按钮，然后按住 3 秒，直到 Omi 振动并闪烁蓝光。然后在蓝牙设置中忽略 Omi 并重新连接。';
+      'Omi 未与此手机配对。请按一下 Omi 的按钮，使其闪烁蓝光，然后重新连接。如果 Omi 已与其他手机配对，请双击按钮，然后按住 3 秒，直到它振动并闪烁蓝光，再重新连接。';
+
+  @override
+  String get omiPairingStaleMessage =>
+      '此手机与 Omi 的配对信息已过期。请在蓝牙设置中忽略 Omi，按一下 Omi 的按钮使其闪烁蓝光，然后重新连接。如果 Omi 已与其他手机配对，请双击按钮，然后按住 3 秒，直到它振动并闪烁蓝光。';
+
+  @override
+  String get omiPairingCancelledMessage => '配对未完成。请重新连接，并在手机询问时点按“配对”。';
 
   @override
   String get unpairDialogTitle => '取消配对设备';

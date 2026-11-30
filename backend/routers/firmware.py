@@ -131,7 +131,20 @@ _BOOTLOADER_SHA256_PATTERN = re.compile(r'[0-9a-f]{64}')
 
 AUDIENCE_UIDS_KEY = 'allow_uid_sha256'
 AUDIENCE_CHANNELS_KEY = 'channels'
+# Comma-separated device_id values (already the hex SHA-256 of the DIS serial).
+# An account can own several pendants, so this narrows an allowlist to units:
+# with allow_uid_sha256 or channels, both must match.
+AUDIENCE_DEVICES_KEY = 'allow_device_sha256'
 _UID_SHA256_PATTERN = re.compile(r'^[0-9a-f]{64}$')
+
+# CV1 firmware from 3.0.25 accepts only an encrypted, bonded link. It is safe to
+# offer only to an app build that can pair, on a qualified loader, inside the
+# release audience. Such a release must declare both app floors and a bootloader
+# guard, and every offer path enforces them, a named-version request included.
+SECURE_LINK_FIRMWARE_FROM = {'Omi_CV1': (3, 0, 25)}
+APP_VERSION_FLOOR_KEY = 'minimum_app_version'
+APP_BUILD_FLOOR_KEY = 'minimum_app_version_code'
+APP_PLATFORMS = ('ios', 'android')
 
 
 @dataclass(frozen=True)
@@ -142,6 +155,59 @@ class ReleaseAudience:
     channel: str = 'unknown'
 
 
+@dataclass(frozen=True)
+class AppClient:
+    """The calling app build, from X-App-Platform, X-App-Version and X-App-Build."""
+
+    platform: Optional[str] = None
+    version: Optional[Tuple[int, ...]] = None
+    build: Optional[int] = None
+
+
+def _request_app_client(request: Optional[Request]) -> AppClient:
+    if request is None:
+        return AppClient()
+    platform = (request.headers.get('x-app-platform') or '').strip().lower()
+    version = _parse_firmware_version((request.headers.get('x-app-version') or '').split('+', 1)[0])
+    raw_build = (request.headers.get('x-app-build') or '').strip()
+    build = int(raw_build) if re.fullmatch(r'[0-9]{1,9}', raw_build) else None
+    return AppClient(platform=platform if platform in APP_PLATFORMS else None, version=version, build=build)
+
+
+def _app_floor(kv: Dict, key: str, platform: Optional[str]):
+    """A platform override (key_ios, key_android) wins over the shared floor."""
+    if platform and f'{key}_{platform}' in kv:
+        return kv[f'{key}_{platform}']
+    return kv.get(key)
+
+
+def _is_secure_link_release(release_prefix: str, release_tuple: Tuple[int, ...]) -> bool:
+    floor = SECURE_LINK_FIRMWARE_FROM.get(release_prefix)
+    return floor is not None and release_tuple >= floor
+
+
+def _secure_link_offer_allowed(kv: Dict, client: Optional[AppClient]) -> bool:
+    """A secure-link release needs a declared loader guard and app floors the caller meets.
+
+    The guard's value is checked against the installed loader by _bootloader_is_eligible.
+    A missing floor, a missing or unparseable app header, or an unknown platform fails closed.
+    """
+    if REQUIRED_BOOTLOADER_KEY not in kv or client is None or client.platform is None:
+        return False
+    version_floor = _app_floor(kv, APP_VERSION_FLOOR_KEY, client.platform)
+    build_floor = _app_floor(kv, APP_BUILD_FLOOR_KEY, client.platform)
+    version_tuple = _parse_firmware_version(version_floor) if isinstance(version_floor, str) else None
+    if (
+        version_tuple is None
+        or not isinstance(build_floor, str)
+        or not re.fullmatch(r'[0-9]{1,9}', build_floor.strip())
+    ):
+        return False
+    if client.version is None or client.build is None:
+        return False
+    return client.version >= version_tuple and client.build >= int(build_floor.strip())
+
+
 def _parse_list(raw) -> Optional[List[str]]:
     values = [v.strip().lower() for v in str(raw).split(',')]
     if not values or any(not v for v in values):
@@ -149,7 +215,7 @@ def _parse_list(raw) -> Optional[List[str]]:
     return values
 
 
-def _audience_match(kv: Dict, audience: Optional[ReleaseAudience]) -> Optional[bool]:
+def _audience_match(kv: Dict, audience: Optional[ReleaseAudience], device_id: Optional[str] = None) -> Optional[bool]:
     """True/False for a valid audience policy, None when it is malformed."""
     matched = False
     if AUDIENCE_UIDS_KEY in kv:
@@ -162,6 +228,13 @@ def _audience_match(kv: Dict, audience: Optional[ReleaseAudience]) -> Optional[b
         if channels is None or not set(channels) <= APP_CHANNELS:
             return None
         matched = matched or bool(audience and audience.channel in channels)
+    if AUDIENCE_DEVICES_KEY in kv:
+        devices = _parse_list(kv[AUDIENCE_DEVICES_KEY])
+        if devices is None or not all(_UID_SHA256_PATTERN.match(d) for d in devices):
+            return None
+        on_unit = bool(device_id) and device_id.strip().lower() in devices
+        narrows = AUDIENCE_UIDS_KEY in kv or AUDIENCE_CHANNELS_KEY in kv
+        matched = (matched and on_unit) if narrows else on_unit
     return matched
 
 
@@ -239,8 +312,8 @@ def _release_is_eligible(
         return False
     if ignore_rollout_percent:
         return True
-    if AUDIENCE_UIDS_KEY in kv or AUDIENCE_CHANNELS_KEY in kv:
-        matched = _audience_match(kv, audience)
+    if AUDIENCE_UIDS_KEY in kv or AUDIENCE_CHANNELS_KEY in kv or AUDIENCE_DEVICES_KEY in kv:
+        matched = _audience_match(kv, audience, device_id)
         if matched is None:
             return False
         if matched:
@@ -272,12 +345,15 @@ def _find_candidate_releases(
     ignore_rollout_percent: bool = False,
     audience: Optional[ReleaseAudience] = None,
     bootloader_sha256: Optional[str] = None,
+    client: Optional[AppClient] = None,
 ) -> List[Dict]:
     """Filter releases matching the device prefix.
 
     When current_firmware_tuple is provided, only returns releases newer than
     the current version that meet minimum firmware requirements (update flow).
-    When None, returns all valid releases (stable/rollback flow).
+    When None, returns all valid releases (stable/rollback flow). A secure-link
+    release also needs its gates (_secure_link_offer_allowed) and keeps its
+    audience and rollout even when ignore_rollout_percent is set.
     """
     candidates = []
     for release in releases:
@@ -298,14 +374,6 @@ def _find_candidate_releases(
         if not _bootloader_declaration_is_valid(release.get("body")):
             continue
         kv = extract_key_value_pairs(release.get("body"))
-        if not _release_is_eligible(
-            kv,
-            device_id,
-            ignore_rollout_percent=ignore_rollout_percent,
-            audience=audience,
-            bootloader_sha256=bootloader_sha256,
-        ):
-            continue
 
         release_firmware_version_str = kv.get("release_firmware_version")
         if not release_firmware_version_str:
@@ -314,6 +382,18 @@ def _find_candidate_releases(
         release_firmware_tuple = _parse_firmware_version(release_firmware_version_str)
         # Skip releases with unparseable release_firmware_version metadata.
         if release_firmware_tuple is None:
+            continue
+
+        secure_link = _is_secure_link_release(release_prefix, release_firmware_tuple)
+        if secure_link and not _secure_link_offer_allowed(kv, client):
+            continue
+        if not _release_is_eligible(
+            kv,
+            device_id,
+            ignore_rollout_percent=ignore_rollout_percent and not secure_link,
+            audience=audience,
+            bootloader_sha256=bootloader_sha256,
+        ):
             continue
 
         if current_firmware_tuple is not None:
@@ -340,6 +420,9 @@ def _find_release_by_version(
     target_firmware_tuple: Tuple[int, ...],
     *,
     bootloader_sha256: Optional[str] = None,
+    device_id: Optional[str] = None,
+    audience: Optional[ReleaseAudience] = None,
+    client: Optional[AppClient] = None,
 ) -> Optional[Dict]:
     """Return the release whose release_firmware_version equals the target, or None.
 
@@ -347,10 +430,17 @@ def _find_release_by_version(
     filtering, sorts newest-published first (matching get_stable/get_latest) so the result is
     deterministic if two releases ever advertise the same version, then matches the exact target. An
     unparseable stored version simply won't equal the (already-validated) target, so it is skipped.
-    Ignores rollout_percent for support/reverts; blocked releases remain unavailable.
+    Ignores rollout_percent for support/reverts, except on a secure-link release;
+    blocked releases remain unavailable.
     """
     candidates = _find_candidate_releases(
-        releases, release_prefix, ignore_rollout_percent=True, bootloader_sha256=bootloader_sha256
+        releases,
+        release_prefix,
+        device_id=device_id,
+        ignore_rollout_percent=True,
+        audience=audience,
+        bootloader_sha256=bootloader_sha256,
+        client=client,
     )
     candidates.sort(key=lambda r: r.get("published_at", ""), reverse=True)
     for release in candidates:
@@ -477,6 +567,7 @@ async def get_latest_version(
         device_id,
         audience=audience,
         bootloader_sha256=bootloader_sha256,
+        client=_request_app_client(request),
     )
 
     if not candidates:
@@ -487,7 +578,11 @@ async def get_latest_version(
 
 
 @router.get("/v2/firmware/stable", response_model=FirmwareVersionResponse)
-async def get_stable_version(device_model: str, bootloader_sha256: Optional[str] = None):
+async def get_stable_version(
+    device_model: str,
+    bootloader_sha256: Optional[str] = None,
+    request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
+):
     """Return the latest stable firmware for a device, regardless of current version.
 
     Used for rolling back to the official stable firmware after flashing custom firmware.
@@ -501,7 +596,9 @@ async def get_stable_version(device_model: str, bootloader_sha256: Optional[str]
         raise HTTPException(status_code=404, detail="No releases found for the repository")
 
     release_prefix = _get_release_prefix(device)
-    candidates = _find_candidate_releases(releases, release_prefix, bootloader_sha256=bootloader_sha256)
+    candidates = _find_candidate_releases(
+        releases, release_prefix, bootloader_sha256=bootloader_sha256, client=_request_app_client(request)
+    )
 
     if not candidates:
         raise HTTPException(status_code=404, detail="No stable firmware found for your device.")
@@ -511,12 +608,19 @@ async def get_stable_version(device_model: str, bootloader_sha256: Optional[str]
 
 
 @router.get("/v2/firmware/version", response_model=FirmwareVersionResponse)
-async def get_firmware_version(device_model: str, version: str, bootloader_sha256: Optional[str] = None):
+async def get_firmware_version(
+    device_model: str,
+    version: str,
+    bootloader_sha256: Optional[str] = None,
+    device_id: Optional[str] = None,
+    request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
+):
     """Return the OTA metadata for a specific published firmware version of a device.
 
     Complements /v2/firmware/stable by making any individual published build addressable, e.g. to pin
     or roll a device back to a known-good earlier version, or for QA/support to flash a named build.
-    Explicit requests ignore rollout_percent for support/reverts, but blocked releases return 404.
+    Explicit requests ignore rollout_percent for support/reverts, but blocked releases return 404, and
+    a secure-link release keeps its app floors, loader guard, audience and rollout.
     """
     device = _get_device_by_model_number(device_model)
     if not device:
@@ -530,7 +634,15 @@ async def get_firmware_version(device_model: str, version: str, bootloader_sha25
     if not releases:
         raise HTTPException(status_code=404, detail="No releases found for the repository")
 
-    match = _find_release_by_version(releases, _get_release_prefix(device), target, bootloader_sha256=bootloader_sha256)
+    match = _find_release_by_version(
+        releases,
+        _get_release_prefix(device),
+        target,
+        bootloader_sha256=bootloader_sha256,
+        device_id=device_id,
+        audience=await _request_audience(request, releases),
+        client=_request_app_client(request),
+    )
     if not match:
         raise HTTPException(status_code=404, detail="Requested firmware version not found for your device.")
 
