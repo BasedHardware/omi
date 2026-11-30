@@ -23,6 +23,10 @@ Constraints it upholds:
   (a Redis counter; when Redis cannot answer, long passes are refused). A long pass reserves its
   first sends and probe at admission and each chunk retry just before it sends; a retry that does
   not fit is skipped (``retry_cap``). No audio leaves that was not reserved.
+- Provider: ``CONVERSATIONS_V3_FAST_FINISH_SONIOX_PERCENT`` of owners (default 0, a salted uid
+  bucket) send their chunks to Soniox's file API first, which answers a five-minute chunk in about
+  9 s where the default provider takes 17 s or more. After the first Soniox failure the pass uses
+  the default provider for everything that follows, the failed chunk's one retry included.
 """
 
 import functools
@@ -133,6 +137,24 @@ PROVIDER_CHUNK_SECONDS = Histogram(
     'One chunk provider request, successful or not',
     buckets=(0.5, 1, 2, 3, 5, 8, 13, 21, 34, 60, 120),
 )
+# Chunk requests of a pass that sends to Soniox first; fixed labels only.
+SONIOX_OUTCOMES = (
+    'ok',
+    'refused',
+    'rate_limited',
+    'credit_refusal',
+    'error_5xx',
+    'timeout',
+    'invalid_response',
+    'error',
+)
+PROVIDER_REQUESTS = Counter(
+    'omi_conversations_v3_fast_finish_provider_requests_total',
+    'Chunk requests sent to the Soniox file API by fast first transcripts, by outcome',
+    ['provider', 'outcome'],
+)
+for _outcome in SONIOX_OUTCOMES:
+    PROVIDER_REQUESTS.labels('soniox', _outcome)
 CHUNK_QUEUE_SECONDS = Histogram(
     'omi_conversations_v3_fast_finish_chunk_queue_seconds',
     'From a chunk submission to its start on the fast-finish chunk pool',
@@ -232,6 +254,10 @@ LONG_DAILY_SECONDS_ENV = 'CONVERSATIONS_V3_FAST_FINISH_LONG_DAILY_SECONDS'
 LONG_PERCENT_DEFAULT = 25.0
 LONG_DAILY_SECONDS_DEFAULT = 7200.0
 LONG_SALT = 'v3-fast-finish-long'
+SONIOX_PERCENT_ENV = 'CONVERSATIONS_V3_FAST_FINISH_SONIOX_PERCENT'
+SONIOX_SALT = 'v3-fast-finish-soniox'
+# Soniox's file API is asynchronous: the pass reads the transcription's status this often.
+SONIOX_POLL_SECONDS = 0.5
 
 
 def _number(name: str, default: float) -> float:
@@ -250,6 +276,12 @@ def long_admitted(uid: str) -> bool:
     """The long-recording canary: a salted uid bucket below CONVERSATIONS_V3_FAST_FINISH_LONG_PERCENT."""
     percent = min(_number(LONG_PERCENT_ENV, LONG_PERCENT_DEFAULT), 100.0)
     return bool(uid) and percent > 0 and cohort_bucket(uid, LONG_SALT) < percent
+
+
+def soniox_first(uid: str) -> bool:
+    """Whether this owner's chunks go to Soniox first: a salted uid bucket below the percent."""
+    percent = min(_number(SONIOX_PERCENT_ENV, 0.0), 100.0)
+    return bool(uid) and percent > 0 and cohort_bucket(uid, SONIOX_SALT) < percent
 
 
 # One shared counter per UTC day: every process reserves from it, so the cap is a fleet bound that
@@ -674,13 +706,69 @@ def join(previous: list[dict], entries: list[dict]) -> list[dict]:
     return seam(previous, candidates) + rest
 
 
-def _transcribe_words(pcm: bytes, language: str | None, *, route=None, deadline: float | None = None) -> list[dict]:
+def _soniox_words(pcm: bytes, language: str | None, route, deadline: float, failed: threading.Event):
+    """One chunk through Soniox's file API, or None when this chunk must use the default provider.
+
+    Only where the default route is Modulate and Soniox accepts the row's language as a hint (or
+    there is none). A local refusal sends nothing and answers None. Any other failure marks the
+    pass (``failed``) and raises: the chunk's one retry, and every later chunk, use the default provider.
+    """
+    from config.stt_provider_policy import normalized_stt_language, soniox_accepts_language_hint
+    from utils.stt import soniox_batch
+    from utils.stt.vendor_guard import ENDPOINT_STT, record_vendor_burn
+
+    if route is None or route[0][0] != pre_recorded.PrerecordedSTTService.MODULATE:
+        return None
+    hint = normalized_stt_language(language)
+    if hint not in {'', 'multi'} and not soniox_accepts_language_hint(hint):
+        return None
+    duration = len(pcm) / 2 / SAMPLE_RATE
+    try:
+        words, _ = soniox_batch.transcribe(
+            pre_recorded._wrap_pcm_as_wav(pcm, SAMPLE_RATE, 1, 16),
+            duration,
+            language=language,
+            failover=True,
+            retry_rate_limits=False,
+            until=deadline,
+            poll_seconds=SONIOX_POLL_SECONDS,
+        )
+    except soniox_batch.SonioxBatchError as error:
+        failed.set()
+        PROVIDER_REQUESTS.labels('soniox', error.kind if error.kind in SONIOX_OUTCOMES else 'error').inc()
+        if error.kind == 'refused':
+            return None  # Not authorized here: nothing was posted.
+        record_vendor_burn(ENDPOINT_STT, 'error', duration, provider='soniox')
+        raise
+    except Exception:
+        # Raised before any request (the provider's environment check): nothing was posted.
+        failed.set()
+        PROVIDER_REQUESTS.labels('soniox', 'error').inc()
+        return None
+    record_vendor_burn(ENDPOINT_STT, 'ok', duration, provider='soniox')
+    PROVIDER_REQUESTS.labels('soniox', 'ok').inc()
+    return words
+
+
+def _transcribe_words(
+    pcm: bytes,
+    language: str | None,
+    *,
+    route=None,
+    deadline: float | None = None,
+    soniox_failed: threading.Event | None = None,
+) -> list[dict]:
     """One provider request. ``route`` reuses a pass's language decision; ``deadline`` caps its timeouts.
 
     Under ``verification_stt_deadline`` every HTTP timeout is the time left, an expired deadline
     raises before sending, and the provider's own retry and Soniox credit failover stay off: the
-    pass owns its one retry and yields to batch, which keeps both.
+    pass owns its one retry and yields to batch, which keeps both. ``soniox_failed`` is set on a pass
+    that sends to Soniox first (``soniox_first``) and tells whether one of its requests failed there.
     """
+    if soniox_failed is not None and deadline is not None and not soniox_failed.is_set():
+        words = _soniox_words(pcm, language, route, deadline, soniox_failed)
+        if words is not None:
+            return words
     with verification_stt_deadline(deadline) if deadline is not None else nullcontext():
         return (
             pre_recorded.prerecorded_from_bytes(
@@ -698,7 +786,9 @@ def _transcribe_words(pcm: bytes, language: str | None, *, route=None, deadline:
         )
 
 
-def _routed_transcriber(pcm: bytes, language: str | None, deadline: float, privacy, sent: '_Sent', path: str):
+def _routed_transcriber(
+    pcm: bytes, language: str | None, deadline: float, privacy, sent: '_Sent', path: str, soniox: bool = False
+):
     """The pass's provider call, with the language resolved once, on its first chunk's audio.
 
     Resolving may post up to 30 s of that audio to the vendor (or self-hosted) language probe. The
@@ -747,7 +837,10 @@ def _routed_transcriber(pcm: bytes, language: str | None, deadline: float, priva
         raise _Stopped('deadline') from error
     if stopped:
         raise _Stopped(stopped[0])
-    return functools.partial(_transcribe_words, route=route, deadline=deadline)
+    # One event per pass: its first Soniox failure moves the rest of the pass to the default provider.
+    return functools.partial(
+        _transcribe_words, route=route, deadline=deadline, soniox_failed=threading.Event() if soniox else None
+    )
 
 
 def _transcribe(pcm: bytes, language: str | None) -> list[dict]:
@@ -1114,7 +1207,7 @@ def _chunk_job(
 
 
 def _chunked_segments(
-    jobs, units, read, language, origin, privacy, transcribe_words, deadline, path, sent: _Sent
+    jobs, units, read, language, origin, privacy, transcribe_words, deadline, path, sent: _Sent, soniox: bool = False
 ) -> list[dict]:
     """Every chunk sent concurrently within the deadline, then stitched in order.
 
@@ -1167,7 +1260,7 @@ def _chunked_segments(
             reading += time.monotonic() - read_started
             if batch and call is None:
                 try:
-                    call = _routed_transcriber(batch[0], language, deadline, privacy, sent, path)
+                    call = _routed_transcriber(batch[0], language, deadline, privacy, sent, path, soniox)
                 except _Stopped:
                     raise
                 except Exception as error:
@@ -1376,7 +1469,17 @@ def _run(
         if chunked:
             path = 'long' if long_audio else 'short'
             segments = _chunked_segments(
-                jobs, units, read, row.get('language'), origin, privacy, transcribe_words, deadline, path, sent
+                jobs,
+                units,
+                read,
+                row.get('language'),
+                origin,
+                privacy,
+                transcribe_words,
+                deadline,
+                path,
+                sent,
+                soniox_first(uid),
             )
         else:
             segments = _serial_segments(units, read, row.get('language'), origin, privacy, transcribe)

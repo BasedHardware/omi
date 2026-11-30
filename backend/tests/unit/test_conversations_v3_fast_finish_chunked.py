@@ -556,6 +556,123 @@ def test_two_long_passes_share_the_process_chunk_pool(monkeypatch):
     assert provider.peak == workers
 
 
+# --- Soniox first ---------------------------------------------------------------------------------
+
+
+MODULATE_ROUTE = (('modulate', 'en', 'velma-2'), 'en')
+
+
+def _soniox_setup(monkeypatch, soniox, *, route=MODULATE_ROUTE, percent='100'):
+    """A pass whose chunks may go to Soniox first; returns the default provider's calls."""
+    from utils.stt import soniox_batch
+
+    default = []
+
+    def modulate(pcm, **kwargs):
+        default.append(len(pcm))
+        return [{'text': 'default', 'timestamp': [0.0, 1.0], 'speaker': 'SPEAKER_00'}]
+
+    if percent is None:
+        monkeypatch.delenv(fast_finish.SONIOX_PERCENT_ENV, raising=False)
+    else:
+        monkeypatch.setenv(fast_finish.SONIOX_PERCENT_ENV, percent)
+    monkeypatch.setattr(pre_recorded, 'prerecorded_bytes_route', lambda pcm, language, **kwargs: route)
+    monkeypatch.setattr(pre_recorded, 'prerecorded_from_bytes', modulate)
+    monkeypatch.setattr(soniox_batch, 'transcribe', soniox)
+    return default
+
+
+def _soniox_run(unit, read, **changes):
+    written = {}
+    outcome = fast_finish.run(
+        UID,
+        'cid',
+        row(**changes),
+        [unit],
+        read,
+        write=lambda uid, cid, segments: written.update(segments=segments) or True,
+        privacy=lambda: True,
+    )
+    return outcome, written.get('segments')
+
+
+def test_an_admitted_owner_sends_every_chunk_to_soniox_inside_the_pass_deadline(monkeypatch):
+    unit, read = recording(1100)  # four chunks
+    calls = []
+
+    def soniox(wav, duration, **kwargs):
+        calls.append((wav[:4], duration, kwargs))
+        return [{'text': 'soniox', 'timestamp': [0.0, 1.0], 'speaker': 'SPEAKER_00'}], 'en'
+
+    default = _soniox_setup(monkeypatch, soniox)
+    before = time.monotonic()
+    outcome, segments = _soniox_run(unit, read)
+    assert outcome == 'written' and default == [] and len(calls) == 4
+    assert segments and all('soniox' in segment['text'].lower() for segment in segments)
+    for header, duration, kwargs in calls:
+        assert header == b'RIFF' and 0 < duration <= fast_finish.CHUNK_SECONDS
+        assert kwargs['failover'] is True and kwargs['retry_rate_limits'] is False and kwargs['language'] == 'en'
+        assert kwargs['poll_seconds'] == fast_finish.SONIOX_POLL_SECONDS
+        assert before < kwargs['until'] <= time.monotonic() + fast_finish.PASS_DEADLINE_SECONDS
+
+
+def test_the_soniox_switch_is_off_by_default_and_by_uid_bucket(monkeypatch):
+    unit, read = recording(600)
+    never = lambda *args, **kwargs: pytest.fail('must not send to Soniox')
+    for percent in (None, '0', 'many'):
+        default = _soniox_setup(monkeypatch, never, percent=percent)
+        assert _soniox_run(unit, read)[0] == 'written' and len(default) == 3
+        assert fast_finish.soniox_first(UID) is False
+    monkeypatch.setenv(fast_finish.SONIOX_PERCENT_ENV, '100')
+    assert fast_finish.soniox_first(UID) is True and fast_finish.soniox_first('') is False
+
+
+def test_a_soniox_failure_moves_the_rest_of_the_pass_to_the_default_provider(monkeypatch):
+    from utils.stt import soniox_batch
+
+    unit, read = recording(250)  # one chunk
+    calls = []
+
+    def soniox(wav, duration, **kwargs):
+        calls.append(duration)
+        raise soniox_batch.SonioxBatchError('rate_limited', status_code=429)
+
+    default = _soniox_setup(monkeypatch, soniox)
+    failed = fast_finish.PROVIDER_REQUESTS.labels('soniox', 'rate_limited')._value.get()
+    outcome, segments = _soniox_run(unit, read)
+    # The chunk's one retry went to the default provider; Soniox was asked once.
+    assert outcome == 'written' and len(calls) == 1 and len(default) == 1
+    assert fast_finish.PROVIDER_REQUESTS.labels('soniox', 'rate_limited')._value.get() == failed + 1
+
+
+def test_a_soniox_refusal_sends_nothing_and_the_same_request_uses_the_default_provider(monkeypatch):
+    from utils.stt import soniox_batch
+
+    unit, read = recording(250)
+    calls = []
+
+    def soniox(wav, duration, **kwargs):
+        calls.append(duration)
+        raise soniox_batch.SonioxBatchError('refused')
+
+    default = _soniox_setup(monkeypatch, soniox)
+    retries = []
+    monkeypatch.setattr(fast_finish._Sent, 'retry', lambda self, seconds: retries.append(seconds) or True)
+    assert _soniox_run(unit, read)[0] == 'written'
+    assert len(calls) == 1 and len(default) == 1 and retries == []
+
+
+@pytest.mark.parametrize(
+    'route,language',
+    [((('parakeet', 'en', 'parakeet'), 'en'), 'en'), (MODULATE_ROUTE, 'xx')],
+)
+def test_soniox_is_not_asked_for_another_route_or_a_language_it_takes_no_hint_for(monkeypatch, route, language):
+    unit, read = recording(250)
+    never = lambda *args, **kwargs: pytest.fail('must not send to Soniox')
+    default = _soniox_setup(monkeypatch, never, route=route)
+    assert _soniox_run(unit, read, language=language)[0] == 'written' and len(default) == 1
+
+
 # --- pass slots at admission ----------------------------------------------------------------------
 
 
