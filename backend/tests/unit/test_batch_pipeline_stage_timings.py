@@ -3,6 +3,7 @@
 from tests.unit.fixtures.cap_rollout import full_cap_dispatch_rollout  # noqa: F401
 
 import asyncio
+from contextlib import contextmanager
 import threading
 
 from prometheus_client import CollectorRegistry
@@ -209,3 +210,57 @@ def test_phase_clock_is_inert_when_disabled_or_the_clock_fails(monkeypatch):
     phase = StageTimings(registry).phases()
     phase.mark('chain_vad_phase')  # A failed clock drops the sample, never the chain.
     assert not registry.get_sample_value('omi_batch_pipeline_stage_seconds_count', {'stage': 'chain_vad_phase'})
+
+
+def test_chain_phases_are_ordered_contiguous_and_contain_their_leaves(monkeypatch):
+    registry = CollectorRegistry()
+    timings = StageTimings(registry)
+    ticks = iter(range(100_000))
+    monkeypatch.setattr(module.time, 'perf_counter', lambda: float(next(ticks)))
+    marks, leaves = [], []
+    clock = timings.phases
+
+    def recording_phases():
+        phase = clock()
+        start = phase._last
+        mark = phase.mark
+
+        def recorded(stage):
+            mark(stage)
+            marks.append((stage, phase._last))
+
+        phase.mark = recorded
+        marks.append(('start', start))
+        return phase
+
+    measure = timings.measure
+
+    @contextmanager
+    def recording_measure(stage):
+        begin = float(next(ticks))
+        with measure(stage):
+            yield
+        leaves.append((stage, begin, float(next(ticks))))
+
+    monkeypatch.setattr(timings, 'phases', recording_phases)
+    monkeypatch.setattr(timings, 'measure', recording_measure)
+    worker, _, saved, _, _, failures = setup_worker(timings=timings)
+    assert worker.process_batch([item(), item('b')]) and len(saved) == 2 and not failures
+    assert [stage for stage, _ in marks] == ['start', *CHAIN_PHASES]
+    bounds = {stage: (marks[i][1], marks[i + 1][1]) for i, stage in enumerate(CHAIN_PHASES)}
+    # Back-to-back marks: the observed phase sums cover the whole chain span exactly.
+    total = sum(registry.get_sample_value('omi_batch_pipeline_stage_seconds_sum', {'stage': s}) for s in CHAIN_PHASES)
+    assert total == marks[-1][1] - marks[0][1]
+    owner = {
+        'vad': 'chain_vad_phase',
+        'windows': 'chain_vad_phase',
+        'asr': 'chain_asr_phase',
+        'diarize': 'chain_diarize_phase',
+    }
+    seen = set()
+    for stage, begin, end in leaves:
+        if stage in owner:
+            low, high = bounds[owner[stage]]
+            assert low <= begin and end <= high, (stage, begin, end, bounds[owner[stage]])
+            seen.add(stage)
+    assert seen == set(owner)

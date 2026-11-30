@@ -276,9 +276,12 @@ packing and policy callbacks. Four contiguous phases split each GPU chain group:
 `chain_vad_phase` (decode wait, VAD, windows), `chain_asr_phase` (left context,
 admission, ASR, word clocks), `chain_assemble_phase` (word assembly, padded retry,
 silence disposition, single-speaker triage) and `chain_diarize_phase` (diarization
-and persist hand-off). A phase minus its leaves is host work that still holds the
-GPU lock. `prefetch_wait` is the chain's wait on an IO-pool decode, separate from
-the `fetch_decode` time measured on the IO thread. No owner, segment, URI, or exception labels exist.
+and persist hand-off). Leaves that run on the chain thread inside a phase are
+`prefetch_wait`, `vad`, `windows` (VAD phase), `asr` (ASR phase), `asr_recovery`
+(assemble phase) and `diarize`/`flight_diarize` (diarize phase); a phase minus
+only those is host work that still holds the GPU lock. `fetch_decode` and
+IO-pool `persist` run off the chain thread and may outlast the phase, so never
+subtract them from a phase. `prefetch_wait` is the chain's wait on an IO-pool decode. No owner, segment, URI, or exception labels exist.
 Divide a stage's rate of `_sum` by the worker-scoped leased-event rate for an
 amortized seconds-per-leased-job view; use its `_count` for per-call means.
 
