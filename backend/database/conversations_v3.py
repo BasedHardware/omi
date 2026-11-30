@@ -808,6 +808,9 @@ def _load_held_pending_siblings(
         right = c_end + silence_gap
         query_limit = len(recordings) + len(unreadable) + len(quarantined) + 33
         candidates = []
+        fetched = 0
+        reached_right = False
+        last_started_at = None
         for doc in (
             coll.where(filter=FieldFilter('v3_pending', '==', True))
             .where(filter=FieldFilter('started_at', '>=', left))
@@ -815,9 +818,16 @@ def _load_held_pending_siblings(
             .limit(query_limit)
             .stream()
         ):
+            fetched += 1
+            raw = doc.to_dict() or {}
+            raw_start = utc(raw.get('started_at'))
+            if raw_start is not None:
+                last_started_at = raw_start
+                if raw_start > right + policy.CAPTURE_SKEW:
+                    reached_right = True
+                    break
             if doc.id in recordings or doc.id in unreadable or doc.id in quarantined:
                 continue
-            raw = doc.to_dict() or {}
             if skip_terminal and terminal_recording(raw):
                 continue
             if not policy.builder_eligible({**raw, '_v3_unreadable': False}):
@@ -826,44 +836,57 @@ def _load_held_pending_siblings(
             if doc_start is None:
                 continue
             if doc_start > right:
-                break
+                if raw_start is None or raw_start > right:
+                    reached_right = True
+                    break
+                continue
             right = max(right, doc_end + silence_gap)
             candidates.append((doc, doc_start, doc_end))
-        if not candidates:
-            continue
-        spans = [(utc(r['started_at']), max(utc(r['started_at']), utc(speech_end(r))), r) for r in members]
-        remaining = candidates
-        while remaining:
-            next_remaining = []
-            progressed = False
-            for doc, doc_start, doc_end in remaining:
-                matched = [
-                    r
-                    for s_start, s_end, r in spans
-                    if doc_start <= s_end + silence_gap and doc_end + silence_gap >= s_start
-                ]
-                if not matched:
-                    next_remaining.append((doc, doc_start, doc_end))
-                    continue
-                progressed = True
-                if len(recordings) + len(unreadable) < SOURCE_LIMIT:
-                    row = recording_input(uid, doc, skip_terminal=skip_terminal)
-                    if row and row.get('_v3_unreadable'):
-                        unreadable[doc.id] = row
-                    elif row:
-                        recordings[doc.id] = row
-                        r_start = utc(row.get('started_at'))
-                        r_end = utc(speech_end(row))
-                        if isinstance(r_start, datetime):
-                            spans.append(
-                                (r_start, r_end if isinstance(r_end, datetime) and r_end > r_start else r_start, row)
-                            )
-                else:
-                    for r in matched:
-                        r[UNLOADED_PENDING_SIBLING] = True
-            if not progressed:
-                break
-            remaining = next_remaining
+        truncated = fetched >= query_limit and not reached_right
+        if candidates:
+            spans = [(utc(r['started_at']), max(utc(r['started_at']), utc(speech_end(r))), r) for r in members]
+            remaining = candidates
+            while remaining:
+                next_remaining = []
+                progressed = False
+                for doc, doc_start, doc_end in remaining:
+                    matched = [
+                        r
+                        for s_start, s_end, r in spans
+                        if doc_start <= s_end + silence_gap and doc_end + silence_gap >= s_start
+                    ]
+                    if not matched:
+                        next_remaining.append((doc, doc_start, doc_end))
+                        continue
+                    progressed = True
+                    if len(recordings) + len(unreadable) < SOURCE_LIMIT:
+                        row = recording_input(uid, doc, skip_terminal=skip_terminal)
+                        if row and row.get('_v3_unreadable'):
+                            unreadable[doc.id] = row
+                        elif row:
+                            recordings[doc.id] = row
+                            r_start = utc(row.get('started_at'))
+                            r_end = utc(speech_end(row))
+                            if isinstance(r_start, datetime):
+                                spans.append(
+                                    (
+                                        r_start,
+                                        r_end if isinstance(r_end, datetime) and r_end > r_start else r_start,
+                                        row,
+                                    )
+                                )
+                    else:
+                        for r in matched:
+                            r[UNLOADED_PENDING_SIBLING] = True
+                if not progressed:
+                    break
+                remaining = next_remaining
+        if truncated:
+            for r in members:
+                r_start = utc(r['started_at'])
+                r_end = max(r_start, utc(speech_end(r)))
+                if last_started_at is None or last_started_at <= r_end + silence_gap:
+                    r[UNLOADED_PENDING_SIBLING] = True
 
 
 def load(
@@ -1865,6 +1888,11 @@ def commit_projection(
             claims = unique_claims(claims)
             wake_at = deferred_wakes.get(rid) if final or not clear_pending else None
             existing_pending_at = recording.get('v3_pending_since')
+            wake_utc = utc(wake_at)
+            if key == 'builder' and final and clear_pending and wake_utc is not None and wake_utc <= now:
+                # A readable source held past its settlement deadline keeps its stored SETTLE_UNTIL_FIELD
+                # intact while rotating behind fresh pending work (<= now) and ahead of unreadable peers (+60s).
+                wake_at = now + timedelta(seconds=30)
             if not clear_pending and wake_at is not None and recording.get('v3_pending'):
                 wake_at = min(wake_at, existing_pending_at or wake_at)
             update = {
@@ -1895,9 +1923,17 @@ def commit_projection(
                 **(backfill_conversion(recording) if recording.get('_v3_derive') else {}),
             }
             if unreadable:
-                # A failed read cannot discharge the source's pending work or its existing hold.
-                for field in ('v3_pending', 'v3_pending_since', 'v3_audio_purge_pending'):
-                    update.pop(field)
+                # A failed read cannot discharge the source's pending work, hold, or audio purge;
+                # rotate its queue timestamp past healthy peers so retryable faults cannot starve the page.
+                update.pop('v3_audio_purge_pending')
+                if key == 'builder' and final and clear_pending:
+                    retry_at = now + timedelta(minutes=1)
+                    existing_utc = utc(existing_pending_at)
+                    update['v3_pending'] = True
+                    update['v3_pending_since'] = existing_utc if existing_utc and existing_utc >= retry_at else retry_at
+                else:
+                    update.pop('v3_pending')
+                    update.pop('v3_pending_since')
             if recording.get('_v3_rederive_live'):
                 # A live re-derive loads only settled sources (never pending) and changes nothing but their
                 # claims: it never arms or cancels an audio purge, so undo can restore every row it touched.

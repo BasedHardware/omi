@@ -721,13 +721,35 @@ async def _after_projection(
         metrics.safe_metric(lambda: metrics.FINISH_HELD.inc())
         await run_blocking(db_executor, enqueue, uid, at=max(min(holds), now + timedelta(minutes=1)))
     settling = [r[outline.SETTLE_UNTIL] for r in recordings.values() if r.get(outline.SETTLE_UNTIL) is not None]
+    past_due_settle = False
     if settling and not derive:
         # An older stretch left out while its speech settles is planned when its wait ends.
         metrics.safe_metric(lambda: metrics.SETTLE_OLDER.inc())
         future = [due for due in settling if due > now]
         if future:
             await run_blocking(db_executor, enqueue, uid, at=min(future), settlement=True)
-        if any(due <= now for due in settling):
+        past_due_settle = any(due <= now for due in settling)
+        if past_due_settle:
+            await run_blocking(db_executor, enqueue, uid, at=now + RACE_RETRY)
+    unreadable_retryable = [
+        r
+        for r in recordings.values()
+        if r.get('_v3_unreadable_retryable')
+        and r.get('v3_pending')
+        and policy.builder_eligible({**r, '_v3_unreadable': False})
+    ]
+    if unreadable_retryable and not derive and not past_due_settle:
+        if any(
+            now
+            < (
+                outline.utc(r.get('v3_speech_landed_at'))
+                or outline.utc(r.get('created_at'))
+                or outline.utc(r.get('started_at'))
+                or now
+            )
+            + policy.TRANSCRIPT_WAIT
+            for r in unreadable_retryable
+        ):
             await run_blocking(db_executor, enqueue, uid, at=now + RACE_RETRY)
     for row in rows:
         prior = existing.get(row['id']) or {}
@@ -1233,6 +1255,8 @@ async def reconcile(
     parked = None
     moved = set()
     deferred: dict[str, datetime] = {}
+    retryable_unreadable: set[str] = set()
+    stalled_unreadable = False
     if not on_open and not derive:
         backoff, parked = await run_blocking(db_executor, store.backoff_state, uid)
         # A batch-cap retry (_seed_ceiling) belongs to a pass that already got past this gate. Its own early attempt
@@ -1557,6 +1581,18 @@ async def reconcile(
         )
         metrics.safe_metric(lambda: metrics.RECONCILES.labels('committed').inc())
         deferred = preview_wakes(rows, recordings)
+        retryable_unreadable = {
+            rid
+            for rid, r in recordings.items()
+            if r.get('_v3_unreadable_retryable')
+            and r.get('v3_pending')
+            and policy.builder_eligible({**r, '_v3_unreadable': False})
+        }
+        stalled_unreadable = (
+            bool(retryable_unreadable)
+            and retryable_unreadable == set(recordings)
+            and all((outline.utc(recordings[rid].get('v3_pending_since')) or now) > now for rid in retryable_unreadable)
+        )
     except Conflict as error:
         primary_failed = True
         reason = str(error)
@@ -1651,12 +1687,17 @@ async def reconcile(
         await drain_processing(uid)
     if moved:
         return 'committed'
-    # Size-quarantined recordings stay pending for repair; they must not keep the owner's pass chain hot.
-    skip = {*deferred, *(unlocked_page.quarantined if unlocked_page is not None else ())}
+    # Size-quarantined and retryable unreadable recordings stay pending for repair/retry;
+    # they must not keep the owner's pass chain hot when no other work is waiting.
+    skip = {*deferred, *retryable_unreadable, *(unlocked_page.quarantined if unlocked_page is not None else ())}
     pending = (
-        await run_blocking(db_executor, has_pending, uid, skip)
-        if skip
-        else await run_blocking(db_executor, has_pending, uid)
+        False
+        if stalled_unreadable
+        else (
+            await run_blocking(db_executor, has_pending, uid, skip)
+            if skip
+            else await run_blocking(db_executor, has_pending, uid)
+        )
     )
     if pending and _pass < 2:
         return await reconcile(uid, background=background, _pass=_pass + 1)

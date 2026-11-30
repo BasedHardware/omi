@@ -316,7 +316,11 @@ async def test_transient_decode_failure_preserves_held_source_until_recovery(str
         fault.setattr(store.conversations, 'decode_transcript_segments_verified', fail_for_f1)
         assert await run(deadline) == 'committed'
     row = strict.rows[path('f1')]
-    assert (row['v3_pending'], row['v3_pending_since'], row[policy.SETTLE_UNTIL_FIELD]) == (True, deadline, deadline)
+    assert (row['v3_pending'], row['v3_pending_since'], row[policy.SETTLE_UNTIL_FIELD]) == (
+        True,
+        deadline + timedelta(minutes=1),
+        deadline,
+    )
     assert row['claims'] == [] and not cards(strict, 'f1')
 
     assert await run(deadline + timedelta(seconds=1)) == 'committed'
@@ -398,13 +402,16 @@ async def test_transient_decode_failure_on_one_held_source_defers_stretch_withou
 
     assert not cards(strict, 'f1') and not cards(strict, 'f2')
     assert len(cards(strict, 'other')) == 1
-    for rid in ('f1', 'f2'):
-        row = strict.rows[path(rid)]
-        assert (row['v3_pending'], row['v3_pending_since'], row[policy.SETTLE_UNTIL_FIELD]) == (
-            True,
-            at(5761),
-            at(5761),
-        )
+    assert (
+        strict.rows[path('f1')]['v3_pending'],
+        strict.rows[path('f1')]['v3_pending_since'],
+        strict.rows[path('f1')][policy.SETTLE_UNTIL_FIELD],
+    ) == (True, at(5761) + timedelta(minutes=1), at(5761))
+    assert (
+        strict.rows[path('f2')]['v3_pending'],
+        strict.rows[path('f2')]['v3_pending_since'],
+        strict.rows[path('f2')][policy.SETTLE_UNTIL_FIELD],
+    ) == (True, at(5761) + timedelta(seconds=30), at(5761))
 
     assert await run(5762) == 'committed'
     (card,) = cards(strict, 'f1')
@@ -792,3 +799,179 @@ def test_page_boundary_at_source_limit_marks_f2_deferred(monkeypatch):
     assert recordings['f2'].get(outline.UNLOADED_PENDING_SIBLING) is True
     assert stretches(list(recordings.values()), at(5761), settle_older=True) == []
     assert recordings['f2'][outline.SETTLE_UNTIL] == at(5761)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('pending_limit', [1, 32])
+async def test_retryable_unreadable_rotates_behind_healthy_queue(strict, monkeypatch, pending_limit):
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    def at(seconds):
+        return T0 + timedelta(seconds=seconds)
+
+    # Seed retryable unreadable recording(s) filling the entire page ahead of F2 and an unrelated talk.
+    for index in range(pending_limit):
+        rid = 'f1' if index == 0 else f'bad-{index:02d}'
+        start = T0 if index == 0 else at(-7200 - index * 600)
+        put(
+            strict,
+            talk(
+                rid,
+                start,
+                120,
+                at(5270 + index),
+                v3_pending_since=at(5270 + index),
+                last_speech_at=start + timedelta(seconds=118),
+                **({policy.SETTLE_UNTIL_FIELD: at(5761)} if index == 0 else {}),
+            ),
+        )
+    put(
+        strict,
+        talk('other', at(2000), 120, at(5350), v3_pending_since=at(5350), **{policy.SETTLE_UNTIL_FIELD: at(5600)}),
+    )
+    put(
+        strict,
+        talk('f2', at(121), 120, at(5461), v3_pending_since=at(5461), **{policy.SETTLE_UNTIL_FIELD: at(5761)}),
+    )
+
+    def memory_view():
+        return MemoryQuery({'/' + '/'.join(k): v for k, v in strict.rows.items()})
+
+    def real_loader(uid, **kw):
+        kw['pending_limit'] = pending_limit
+        kw['firestore_client'] = memory_view()
+        recordings, existing, cache = store.load(uid, **kw)
+        for row in recordings.values():
+            row['_v3_revision'] = 1
+        for row in existing.values():
+            row['_v3_revision'] = 1
+        return recordings, existing, cache
+
+    def real_has_pending(uid, deferred=()):
+        skip = set(deferred)
+        return any(
+            k[3] not in skip and row.get('v3_pending')
+            for k, row in strict.rows.items()
+            if len(k) == 4 and k[2] == 'conversations'
+        )
+
+    decode = store.conversations.decode_transcript_segments_verified
+
+    def fail_unreadable(uid, segments, compressed):
+        if segments and (segments[0].get('id', '').startswith('f1-') or segments[0].get('id', '').startswith('bad-')):
+            raise ValueError('synthetic transient decode failure')
+        return decode(uid, segments, compressed)
+
+    monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *a: False)
+
+    async def run(seconds):
+        with monkeypatch.context() as ctx:
+            # Intercept reconcile_at's stubbing of has_pending by wrapping service.reconcile once.
+            real_reconcile = service.reconcile
+
+            async def wrapped_reconcile(*args, **kwargs):
+                ctx.setattr(service, 'has_pending', real_has_pending)
+                return await real_reconcile(*args, **kwargs)
+
+            ctx.setattr(service, 'reconcile', wrapped_reconcile)
+            return await reconcile_at(strict, ctx, at(seconds), loader=real_loader)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(store.conversations, 'decode_transcript_segments_verified', fail_unreadable)
+        assert await run(5761) == 'committed'
+        # Even with a full page of retryable failures, the unrelated talk publishes immediately and F2 stays held.
+        assert len(cards(strict, 'other')) == 1
+        assert not cards(strict, 'f2')
+        assert strict.rows[path('f1')]['v3_pending_since'] == at(5761) + timedelta(minutes=1)
+
+        # Past deadline + TRANSCRIPT_WAIT, F2 must publish instead of being starved by persistent unreadable F1.
+        assert await run(6661) == 'committed'
+        (f2_card,) = cards(strict, 'f2')
+        assert f2_card['v3_recording_ids'] == ['f2'] and not planner_open(f2_card)
+        assert strict.rows[path('f1')]['v3_pending'] is True
+
+
+@pytest.mark.parametrize('pending_limit,earlier_count', [(1, 34), (32, 65)])
+def test_capture_order_query_truncation_marks_f2_unloaded_sibling(monkeypatch, pending_limit, earlier_count):
+    from tests.unit.test_conversations_v3_review import MemoryQuery
+
+    def at(seconds):
+        return T0 + timedelta(seconds=seconds)
+
+    prefix = f'/users/{UID}/conversations/'
+    rows = {}
+    # Place `earlier_count` pending captures in [T0 - 6000s, T0 - 10s] so the ascending capture-order
+    # query exhausts its limit before reaching healthy F1 at T0.
+    for index in range(earlier_count):
+        rid = f'early-{index:03d}'
+        start = at(-6000 + index * 60)
+        rows[prefix + rid] = talk(rid, start, 30, at(5800 + index), v3_pending_since=at(5800 + index))
+    for index in range(pending_limit - 1):
+        rid = f'fill-{index:02d}'
+        start = at(10000 + index * 600)
+        rows[prefix + rid] = talk(rid, start, 60, at(5000 + index), v3_pending_since=at(5000 + index))
+    rows[prefix + 'f2'] = talk(
+        'f2', at(121), 120, at(5461), v3_pending_since=at(5761), **{policy.SETTLE_UNTIL_FIELD: at(5761)}
+    )
+    rows[prefix + 'z-f1'] = talk(
+        'z-f1', T0, 120, at(5270), v3_pending_since=at(5900), **{policy.SETTLE_UNTIL_FIELD: at(5761)}
+    )
+    monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *a: False)
+    monkeypatch.setattr(
+        store, 'decode_row', lambda uid, snap: dict(snap.to_dict(), _v3_revision=1) if snap.exists else None
+    )
+
+    recordings, _, _ = store.load(UID, pending_limit=pending_limit, firestore_client=MemoryQuery(rows))
+    assert 'f2' in recordings and 'z-f1' not in recordings
+    assert recordings['f2'].get(outline.UNLOADED_PENDING_SIBLING) is True
+    f2_groups = [
+        g for g in stretches(list(recordings.values()), at(5761), settle_older=True) if 'f2' in outline.group_rids(g)
+    ]
+    assert f2_groups == []
+    assert recordings['f2'][outline.SETTLE_UNTIL] == at(5761)
+
+
+@pytest.mark.asyncio
+async def test_arrival_stamped_unreadable_f1_uses_last_speech_at_for_overlap(strict, monkeypatch):
+    def at(seconds):
+        return T0 + timedelta(seconds=seconds)
+
+    async def run(seconds):
+        return await reconcile_at(
+            strict, monkeypatch, at(seconds), loader=lambda *a, **kw: load_pending_page(strict, *a, **kw)
+        )
+
+    # Arrival-stamped F1 has finished_at == arrival (+5400s), no recorded_end/audio_files,
+    # and last_speech_at == +598s, while F2 starts at +601s and unrelated talk starts at +2000s.
+    f1 = talk('f1', T0, 600, at(5270), finished_at=at(5400), last_speech_at=at(598))
+    assert outline.capture_span_without_transcript(f1, LOCK) == (T0, at(598))
+    put(strict, talk('live', at(4415), 600, at(5015)))
+    assert await run(5015) == 'committed'
+    put(strict, f1)
+    assert await run(5270) == 'committed'
+    put(strict, talk('other', at(2000), 120, at(5300)))
+    assert await run(5300) == 'committed'
+    assert await run(5315) == 'committed'
+    put(strict, talk('f2', at(601), 120, at(5461)))
+    assert await run(5461) == 'committed'
+
+    decode = store.conversations.decode_transcript_segments_verified
+
+    def fail_for_f1(uid, segments, compressed):
+        if segments and segments[0].get('id') == 'f1-0':
+            raise ValueError('synthetic transient decode failure')
+        return decode(uid, segments, compressed)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(store.conversations, 'decode_transcript_segments_verified', fail_for_f1)
+        assert await run(5761) == 'committed'
+
+    # F2 must stay held (not published alone) while unrelated talk publishes immediately.
+    assert not cards(strict, 'f1') and not cards(strict, 'f2')
+    assert len(cards(strict, 'other')) == 1
+
+    # Recovery combines F1 and F2 cleanly into one card.
+    assert await run(5762) == 'committed'
+    (card,) = cards(strict, 'f1')
+    assert cards(strict, 'f2') == [card]
+    assert card['v3_recording_ids'] == ['f1', 'f2'] and not planner_open(card)

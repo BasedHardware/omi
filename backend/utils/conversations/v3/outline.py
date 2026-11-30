@@ -613,29 +613,34 @@ def capture_span_without_transcript(row, lock_delay):
     )
     if start is None:
         return None, None
-    end = (
-        policy.capture_clock(row.get('server_batch_audio_end'))
-        or utc(row.get('sync_recorded_end_at'))
-        or utc(row.get('recorded_end'))
-    )
-    if end is None:
-        audio_ends = []
-        total_duration = 0.0
-        for af in row.get('audio_files') or ():
-            if not isinstance(af, dict):
-                continue
-            dur = af.get('duration')
-            if not (isinstance(dur, (int, float)) and not isinstance(dur, bool) and dur > 0 and math.isfinite(dur)):
-                continue
-            af_start = utc(af.get('started_at'))
-            if af_start is not None:
-                audio_ends.append(af_start + timedelta(seconds=float(dur)))
-            else:
-                total_duration += float(dur)
-        if audio_ends:
-            end = max(audio_ends)
-        elif total_duration > 0:
-            end = start + timedelta(seconds=total_duration)
+    capture_ends = [
+        stamp
+        for stamp in (
+            policy.capture_clock(row.get('server_batch_audio_end')),
+            utc(row.get('sync_recorded_end_at')),
+            utc(row.get('recorded_end')),
+            utc(row.get('last_speech_at')),
+        )
+        if stamp is not None
+    ]
+    audio_ends = []
+    total_duration = 0.0
+    for af in row.get('audio_files') or ():
+        if not isinstance(af, dict):
+            continue
+        dur = af.get('duration')
+        if not (isinstance(dur, (int, float)) and not isinstance(dur, bool) and dur > 0 and math.isfinite(dur)):
+            continue
+        af_start = utc(af.get('started_at'))
+        if af_start is not None:
+            audio_ends.append(af_start + timedelta(seconds=float(dur)))
+        else:
+            total_duration += float(dur)
+    if audio_ends:
+        capture_ends.append(max(audio_ends))
+    elif total_duration > 0:
+        capture_ends.append(start + timedelta(seconds=total_duration))
+    end = max(capture_ends) if capture_ends else None
     if end is None:
         finished = utc(row.get('finished_at'))
         created = utc(row.get('created_at'))
