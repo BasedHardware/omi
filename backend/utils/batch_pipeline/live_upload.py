@@ -517,16 +517,16 @@ async def _answer_registered_upload(
     # their own custody/status handle, never that old job's completed status.
     hold = not prior and (record_wal_handoff.handoff_enabled() or row.get('record_wal_handoff_present'))
     outcome, speech = None, 0.0
-    if hold and record_wal_settle_enabled() and not row.get('record_audio_closed'):
-        # Phase 2 never settles against an open record: its units can trail or
-        # still fail. Keep today's retry answer (or the existing hold) until it closes.
+    settling = hold and record_wal_settle_enabled()
+    if settling and (not row.get('record_audio_closed') or any(job.get('state') != 'committed' for job in jobs)):
+        # Phase 2 never settles until the record is closed and every unit has
+        # committed: until then a unit can trail or still fail. A held receipt is
+        # only polled, never re-checked, so keep today's retry answer instead
+        # (an existing hold stays as it is); the phone's retry settles it later.
         if not row.get('record_wal_handoff_present'):
-            record_wal_metrics.settlements.labels('deferred_open_record').inc()
+            reason = 'deferred_open_record' if not row.get('record_audio_closed') else 'record_jobs_pending'
+            record_wal_metrics.settlements.labels(reason).inc()
             hold = False
-    elif hold and record_wal_settle_enabled() and any(job.get('state') != 'committed' for job in jobs):
-        # A closed record whose units have not all committed can still fail one:
-        # hold the original without settling; a later upload re-checks.
-        outcome = 'record_jobs_pending'
     elif hold and record_wal_settle_enabled():
         # Phase 2 decides before any custody write, on a closed record whose
         # units have all committed. Same inputs as the strict-coverage memo key (bytes, sizes and the

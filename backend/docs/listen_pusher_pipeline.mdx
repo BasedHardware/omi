@@ -10321,10 +10321,10 @@ memoized under the coverage-wait key with an `envelope_v1:` prefix).
   retained (no routine TTL; privacy erasure still deletes them and releases
   nothing twice). A wrong covered answer can cost transcript, never audio.
 - **Uncovered, record closed:** held as phase 1 (202, `processing`).
-- **Record closed but a unit not yet committed:** held without settling
-  (`record_jobs_pending`); a later upload re-checks.
-- **Record open:** never settled. Without a prior handoff the existing strict
-  503 keeps phone custody until the record closes; with one, the file is held.
+- **Record open, or closed with a unit not yet committed:** never settled.
+  Without a prior handoff the existing strict 503 keeps phone custody, and the
+  phone's retry settles once the record is closed and committed
+  (`deferred_open_record`, `record_jobs_pending`). With one, the file stays held.
 - A privacy or authority change between handoff and settlement leaves the
   files held.
 

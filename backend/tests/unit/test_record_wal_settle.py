@@ -224,14 +224,25 @@ async def test_covered_upload_for_an_open_record_never_settles(covered, monkeypa
     assert not covered.rows('wal_handoffs') and not covered.bucket.rows
 
 
-async def test_closed_record_with_an_uncommitted_unit_holds_without_settling(covered):
-    # Review F1 follow-up: a closed record's unit can still fail until it commits.
+async def test_closed_record_with_an_uncommitted_unit_keeps_phone_custody_then_settles(covered, monkeypatch):
+    # Review F1/F5: a closed record's unit can still fail until it commits, and a
+    # held receipt is only polled. Keep the retry answer; the retry settles.
+    from utils.batch_pipeline import live_upload, record_lease_append
+
     covered.client.rows[(f'{NS}_jobs', 'segment')]['state'] = 'queued'
-    response = await covered.upload()
-    assert response.status_code == 202
+    real_handoff = handoff.handoff
+    monkeypatch.setattr(handoff, 'handoff', AsyncMock(side_effect=AssertionError('held before commit')))
+    monkeypatch.setattr(live_upload, '_covered', lambda *args: False)
+    monkeypatch.setattr(live_upload, 'artifacts_for', lambda _: object())
+    monkeypatch.setattr(record_lease_append, 'retain_upload', AsyncMock())
+    monkeypatch.setattr(record_lease_append, 'rearm_partial', AsyncMock())
+    assert (await covered.upload()).status_code == 503
     covered.check.assert_not_awaited()
-    assert all(row['state'] == 'pending' for row in covered.rows('wal_obligations').values())
-    assert capacity.sample(covered.client)['files'] == 2
+    assert not covered.rows('wal_handoffs') and not covered.bucket.rows
+    covered.client.rows[(f'{NS}_jobs', 'segment')]['state'] = 'committed'
+    monkeypatch.setattr(handoff, 'handoff', real_handoff)
+    assert (await covered.upload()).status_code == 200
+    assert capacity.sample(covered.client) == {'bytes': 0, 'files': 0}
 
 
 async def test_settlement_kill_switch_restores_phase_1(covered, monkeypatch):
