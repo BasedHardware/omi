@@ -413,6 +413,17 @@ def find_app_subscription_ids(app_id: str, uid: str) -> list[str]:
     ]
 
 
+def app_subscription_is_cancelable(subscription_id: str) -> bool:
+    """Read Stripe's current status for a subscription recorded at checkout."""
+    try:
+        subscription = stripe.Subscription.retrieve(subscription_id)
+    except stripe.error.InvalidRequestError as error:
+        if error.code == 'resource_missing' or error.http_status == 404:
+            return False
+        raise
+    return subscription.get('status') in CANCELABLE_APP_SUBSCRIPTION_STATUSES
+
+
 def _search_escape(value: str) -> str:
     return value.replace('\\', '\\\\').replace("'", "\\'")
 

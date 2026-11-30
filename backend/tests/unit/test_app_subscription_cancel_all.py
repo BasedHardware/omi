@@ -35,9 +35,11 @@ class _Updated:
 
 @pytest.fixture
 def stripe_mock(monkeypatch):
-    state = SimpleNamespace(search=[], modified=[], fail_on=set(), queries=[])
+    state = SimpleNamespace(search=[], search_unavailable=False, recorded=[], modified=[], fail_on=set(), queries=[])
 
     def search(query, limit=None):
+        if state.search_unavailable:
+            raise stripe.error.APIError('Search is unavailable', http_status=503)
         state.queries.append(query)
         return SimpleNamespace(auto_paging_iter=lambda: iter(state.search))
 
@@ -50,8 +52,15 @@ def stripe_mock(monkeypatch):
     monkeypatch.setattr(stripe_utils.stripe, 'api_key', 'sk_test_x')
     monkeypatch.setattr(stripe_utils.stripe.Subscription, 'search', staticmethod(search))
     monkeypatch.setattr(stripe_utils.stripe.Subscription, 'modify', staticmethod(modify))
+    monkeypatch.setattr(
+        stripe_utils.stripe.Subscription,
+        'retrieve',
+        staticmethod(lambda sub_id: {'status': state.recorded_status[sub_id]}),
+    )
     monkeypatch.setattr(payment, 'find_app_subscription', lambda *a, **k: state.primary)
+    monkeypatch.setattr(payment.apps_db, 'get_paid_app_subscription_ids', lambda *a: state.recorded)
     state.primary = None
+    state.recorded_status = {}
     return state
 
 
@@ -80,6 +89,29 @@ def test_duplicate_found_only_by_search_is_cancelled_when_primary_lookup_misses_
     payment.cancel_app_subscription('app-1', uid='user-1')
 
     assert [sid for sid, _ in stripe_mock.modified] == ['sub_dup']
+
+
+def test_cancel_finds_recent_duplicate_before_search_indexes_it(stripe_mock):
+    stripe_mock.primary = {'id': 'sub_1', 'status': 'active'}
+    stripe_mock.search = [_Sub(id='sub_1', status='active')]
+    stripe_mock.recorded = ['sub_new', 'sub_old']
+    stripe_mock.recorded_status = {'sub_new': 'trialing', 'sub_old': 'canceled'}
+
+    assert payment.cancel_app_subscription('app-1', uid='user-1')['status'] == 'success'
+    assert [sid for sid, _ in stripe_mock.modified] == ['sub_1', 'sub_new']
+
+
+def test_search_error_still_cancels_known_ids_and_reports_unverified_legacy_purchases(stripe_mock):
+    stripe_mock.primary = {'id': 'sub_1', 'status': 'active'}
+    stripe_mock.recorded = ['sub_new']
+    stripe_mock.recorded_status = {'sub_new': 'active'}
+    stripe_mock.search_unavailable = True
+
+    with pytest.raises(HTTPException) as exc:
+        payment.cancel_app_subscription('app-1', uid='user-1')
+
+    assert exc.value.status_code == 503
+    assert [sid for sid, _ in stripe_mock.modified] == ['sub_1', 'sub_new']
 
 
 def test_single_subscription_user_behaves_as_before(stripe_mock):
@@ -181,6 +213,7 @@ def test_purchase_still_grants_the_app_when_tagging_the_subscription_fails(monke
         'subscription': 'sub_1',
         'customer': 'cus_1',
     }
+    receipts = []
     granted = []
 
     def _modify(sub_id, **kwargs):
@@ -192,6 +225,7 @@ def test_purchase_still_grants_the_app_when_tagging_the_subscription_fails(monke
         lambda payload, sig: {'type': 'checkout.session.completed', 'data': {'object': session}},
     )
     monkeypatch.setattr(payment.stripe_utils, 'modify_subscription', _modify)
+    monkeypatch.setattr(payment.apps_db, 'record_paid_app_subscription_id', lambda *receipt: receipts.append(receipt))
     monkeypatch.setattr(payment, 'set_user_app_sub_customer_id', lambda app_id, uid, customer_id: None)
     monkeypatch.setattr(
         payment,
@@ -200,4 +234,14 @@ def test_purchase_still_grants_the_app_when_tagging_the_subscription_fails(monke
     )
 
     assert asyncio.run(payment.stripe_webhook(_Request(), 'sig')) == {"status": "success"}
+    assert receipts == [('user-1', 'app-1', 'sub_1')]
+    assert granted == [('app-1', 'user-1', None)]
+
+    def receipt_unavailable(*args):
+        raise ValueError('synthetic Firestore error')
+
+    monkeypatch.setattr(payment.apps_db, 'record_paid_app_subscription_id', receipt_unavailable)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(payment.stripe_webhook(_Request(), 'sig'))
+    assert exc.value.status_code == 503
     assert granted == [('app-1', 'user-1', None)]
