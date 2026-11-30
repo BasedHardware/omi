@@ -36,6 +36,8 @@ type Store struct {
 	Archive         ClosedArchive
 	MergeRetraction MergeRetraction
 	SyncOnly        bool
+	// ObserveFoldedAttempts receives attempt counts per transaction phase.
+	ObserveFoldedAttempts func(phase string, attempts int)
 }
 
 // ErrUnsupported identifies admission paths needing recovery or backfill evidence
@@ -53,7 +55,8 @@ const (
 func classify(err error) error {
 	var fault *docstore.CallError
 	switch {
-	case err == nil, errors.Is(err, queue.ErrLease), errors.Is(err, context.Canceled), errors.Is(err, finalization.ErrStale):
+	case err == nil, errors.Is(err, queue.ErrLease), errors.Is(err, context.Canceled),
+		errors.Is(err, finalization.ErrStale), errors.Is(err, finalization.ErrFoldedUnbound):
 		return err
 	case errors.Is(err, docstore.ErrOwnerDeleting):
 		return queue.Classify(err, queue.Hold(CauseDeleting, time.Minute))

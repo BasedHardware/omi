@@ -60,6 +60,28 @@ func (s *Service) Admit(ctx context.Context, req AdmissionRequest) (Intent, erro
 // Dispatch enqueues an already accepted intent. It is safe to repeat after
 // either a failed enqueue or a lost dispatch response.
 func (s *Service) Dispatch(ctx context.Context, in Intent) (queue.Job, error) {
+	if in.FoldedSync() {
+		return queue.Job{}, ErrInvalid
+	}
+	return s.enqueue(ctx, in)
+}
+
+// StageFoldedSync persists the SQL half of admission without binding the
+// conversation. Only a queue with the folded generation declared can stage
+// it. Its worker must acquire the matching durable conversation binding
+// before running effects.
+func (s *Service) StageFoldedSync(ctx context.Context, in Intent) (queue.Job, error) {
+	if !in.FoldedSync() {
+		return queue.Job{}, ErrInvalid
+	}
+	job, err := s.enqueue(ctx, in)
+	if err == nil && job.Outcome != nil {
+		return queue.Job{}, queue.ErrState
+	}
+	return job, err
+}
+
+func (s *Service) enqueue(ctx context.Context, in Intent) (queue.Job, error) {
 	var job queue.Job
 	err := s.Queue.Tenant(ctx, in.Ref.Owner, func(scope *queue.Scope) error {
 		var err error
@@ -210,6 +232,9 @@ func (s *Service) completion(ctx context.Context, run guardedRun, claim Claim) (
 }
 
 func (s *Service) workError(ctx context.Context, run *queue.Run, claim Claim, err error) queue.Outcome {
+	if errors.Is(err, ErrFoldedUnbound) && run.Job().Initializing {
+		return queue.Retry(CauseStore, 0)
+	}
 	if !errors.Is(err, ErrStale) {
 		return queue.FromError(err, CauseStore)
 	}
@@ -242,6 +267,9 @@ func (s *Service) Exhausted(ctx context.Context, run *queue.Reconcile) queue.Res
 	}
 	claim := Claim{Intent: in, Epoch: run.Job().Token, BudgetRequeues: run.Job().BudgetRequeues, LiveBYOK: run.Secret() != "", Reconcile: true}
 	state, err := s.begin(ctx, run, claim)
+	if errors.Is(err, ErrFoldedUnbound) && run.Job().Initializing {
+		return queue.Fenced(CauseStale)
+	}
 	if errors.Is(err, ErrStale) {
 		state, err = s.completion(ctx, run, claim)
 	}

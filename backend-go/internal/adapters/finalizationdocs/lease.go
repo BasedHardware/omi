@@ -43,7 +43,7 @@ func (s Store) BeginSync(ctx context.Context, g queue.Guarded, claim finalizatio
 func (s Store) beginJob(ctx context.Context, g queue.Guarded, claim finalization.Claim) (bool, map[string]any, error) {
 	var reconcile bool
 	var source document
-	err := s.withJob(ctx, g, claim, func(tx *docstore.Tx, ref docstore.Ref, job document, now time.Time, bound boundReader) error {
+	err := s.withJob(ctx, g, claim, "lease", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
 		source = nil
 		reconcile = !s.SyncOnly || field[string](job, "fanout_status") == completed
 		if terminal(job) != finalization.TerminalPending {
@@ -62,7 +62,7 @@ func (s Store) beginJob(ctx context.Context, g queue.Guarded, claim finalization
 	return reconcile, source, err
 }
 
-func begin(tx *docstore.Tx, ref docstore.Ref, job document, claim finalization.Claim, now time.Time) error {
+func begin(tx *docstore.Tx, ref jobTarget, job document, claim finalization.Claim, now time.Time) error {
 	previous := field[int64](job, queueEpochField)
 	epoch := field[int64](job, "lease_epoch")
 	status := field[string](job, "status")
@@ -96,7 +96,7 @@ func begin(tx *docstore.Tx, ref docstore.Ref, job document, claim finalization.C
 	if !claim.Reconcile {
 		claims++
 	}
-	return tx.Update(ref, document{
+	return ref.update(tx, document{
 		"status": leased, queueEpochField: claim.Epoch, "lease_epoch": epoch + 1, wireEpochField: epoch + 1,
 		"worker_claim_count": claims, "attempt_count": attempts, "task_retry_count": taskRetries,
 		"budget_requeue_count": grants, "sync_revision_waiting": false,
@@ -113,9 +113,12 @@ type boundSnapshot struct {
 
 type boundReader func() boundSnapshot
 
-func (s Store) withJob(ctx context.Context, g queue.Guarded, claim finalization.Claim,
-	fn func(*docstore.Tx, docstore.Ref, document, time.Time, boundReader) error,
+func (s Store) withJob(ctx context.Context, g queue.Guarded, claim finalization.Claim, phase string,
+	fn func(*docstore.Tx, jobTarget, document, time.Time, boundReader) error,
 ) error {
+	if claim.Intent.FoldedSync() {
+		return s.withFoldedJob(ctx, g, claim, phase, fn)
+	}
 	ref, err := docstore.Doc(jobs, claim.Intent.JobID)
 	if err != nil || claim.Epoch <= 0 {
 		return classify(finalization.ErrInvalid)
@@ -148,7 +151,7 @@ func (s Store) withJob(ctx context.Context, g queue.Guarded, claim finalization.
 		if gen := dispatchGeneration(job); gen > 1 && field[int64](job, goGeneration) != gen {
 			return queue.Classify(errForeignGeneration, queue.Fence(CauseForeignLease))
 		}
-		return fn(tx, ref, job, now, bound)
+		return fn(tx, jobTarget{ref: ref}, job, now, bound)
 	})
 	if _, ok := errors.AsType[queue.Classified](err); ok {
 		return err
@@ -167,7 +170,7 @@ func requireSyncOwner(bound boundReader, job document, claim finalization.Claim)
 	row := snapshot.row
 	epoch := field[int64](job, "finalization_owner_epoch")
 	if epoch <= 0 || field[string](row, "finalization_engine") != "go" ||
-		field[int64](row, "finalization_owner_epoch") != epoch {
+		field[int64](row, "finalization_owner_epoch") != epoch || row[foldedCustodyField] != nil {
 		return queue.Classify(finalization.ErrStale, queue.Fence(finalization.CauseStale))
 	}
 	return nil

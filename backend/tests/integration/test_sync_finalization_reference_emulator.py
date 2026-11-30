@@ -80,6 +80,33 @@ def test_handback_denies_previous_worker_even_if_its_job_tag_is_unchanged(claim)
     assert reference.RECEIPTS not in job.get().to_dict()
 
 
+def test_folded_receipt_stays_on_conversation_and_obeys_epoch_and_deletion(claim):
+    client, row, job, req = claim
+    custody = job.get().to_dict() | {'generation': 'conversation_v1', 'job_id': req.job}
+    row.update({reference.CUSTODY: custody})
+    assert reference._read_or_reserve(client, req, reserve=True) == ('ownership_changed', None)
+    folded = req.model_copy(update={'owner_epoch': 2})
+    assert reference._read_or_reserve(client, folded, reserve=True)[0] == 'owned'
+    assert row.get().to_dict()[reference.CUSTODY][reference.RECEIPTS] == {req.operation: 'reserved'}
+    assert reference._read_or_reserve(client, folded, reserve=True) == ('operation_unsettled', None)
+    assert reference._settle(client, folded)
+    assert reference._read_or_reserve(client, folded, reserve=True) == ('settled', None)
+    assert reference.RECEIPTS not in job.get().to_dict()
+
+    user = client.collection('users').document(req.owner)
+    tombstone = user.collection('deleted_conversations').document(req.conversation)
+    tombstone.set({'deleted': True})
+    assert reference._read_or_reserve(client, folded, reserve=True) == ('ownership_changed', None)
+    tombstone.delete()
+    marker = client.collection('account_deletions').document(req.owner)
+    marker.set({'wipe_status': 'running'})
+    assert reference._read_or_reserve(client, folded, reserve=True) == ('ownership_changed', None)
+    marker.delete()
+    row.update({'finalization_engine': 'python', 'finalization_owner_epoch': 3})
+    assert reference._read_or_reserve(client, folded, reserve=True) == ('ownership_changed', None)
+    assert not reference._settle(client, folded)
+
+
 def test_effects_refuse_before_the_fanout_claim(claim):
     client, _, job, req = claim
     job.update({'fanout_status': 'pending'})

@@ -18,6 +18,8 @@ const (
 	Kind = "finalization"
 	// Format distinguishes durable intents from the conformance-only job format.
 	Format = 2
+	// FoldedSyncFormat pins the queue intent to conversation-owned custody.
+	FoldedSyncFormat = 3
 	// StepLoad reads the bound snapshot.
 	StepLoad = "load"
 	// StepNotes requests and persists structure.
@@ -56,6 +58,9 @@ var (
 	ErrCompletionAbsent = errors.New("finalization: no committed completion")
 	// ErrStale fences work for a missing or superseded conversation.
 	ErrStale = errors.New("finalization: conversation is missing or no longer bound")
+	// ErrFoldedUnbound keeps an inert SQL sync intent from doing work before
+	// admission has installed its conversation binding.
+	ErrFoldedUnbound = errors.New("finalization: folded sync awaiting binding")
 )
 
 // Ref locates a conversation under its owner.
@@ -70,6 +75,8 @@ type Intent struct {
 	Revision     int64
 	Trigger      rules.Trigger
 	RequiresBYOK bool
+	// OwnerEpoch is present only for conversation-owned sync custody.
+	OwnerEpoch int64
 }
 
 // AdmissionRequest supplies the entry point's dispatch policy and recovery evidence.
@@ -97,38 +104,49 @@ func JobID(ref Ref, revision int64) string {
 }
 
 type stored struct {
-	Revision int64         `json:"revision"`
-	Trigger  rules.Trigger `json:"trigger"`
+	Revision   int64         `json:"revision"`
+	Trigger    rules.Trigger `json:"trigger"`
+	OwnerEpoch int64         `json:"owner_epoch,omitempty"`
 }
+
+// FoldedSync identifies the conversation-owned storage generation.
+func (in Intent) FoldedSync() bool { return in.OwnerEpoch > 0 }
 
 func (in Intent) valid() bool {
 	_, known := rules.ProcessingMode(in.Trigger)
-	return known && in.Ref.Owner != "" && in.Ref.ID != "" && in.Revision > 0 && in.JobID == JobID(in.Ref, in.Revision)
+	return known && in.Ref.Owner != "" && in.Ref.ID != "" && in.Revision > 0 && in.JobID == JobID(in.Ref, in.Revision) &&
+		(in.OwnerEpoch == 0 || in.OwnerEpoch > 0 && in.Trigger == rules.SyncUpdate && !in.RequiresBYOK)
 }
 
 func (in Intent) newJob() (queue.NewJob, error) {
 	if !in.valid() {
 		return queue.NewJob{}, ErrInvalid
 	}
-	meta, err := json.Marshal(stored{Revision: in.Revision, Trigger: in.Trigger})
+	meta, err := json.Marshal(stored{Revision: in.Revision, Trigger: in.Trigger, OwnerEpoch: in.OwnerEpoch})
 	if err != nil {
 		return queue.NewJob{}, err
 	}
+	format := Format
+	if in.FoldedSync() {
+		format = FoldedSyncFormat
+	}
 	return queue.NewJob{
-		Key: in.JobID, Tenant: in.Ref.Owner, Kind: Kind, Format: Format, Subject: in.Ref.ID,
-		Step: StepLoad, Meta: meta, Gated: in.RequiresBYOK,
+		Key: in.JobID, Tenant: in.Ref.Owner, Kind: Kind, Format: format, Subject: in.Ref.ID,
+		Step: StepLoad, Meta: meta, Gated: in.RequiresBYOK, Initializing: in.FoldedSync(),
 		BudgetAllowed: !in.RequiresBYOK && in.Trigger != rules.SilentBackfill,
 	}, nil
 }
 
 func readIntent(job queue.Job) (Intent, error) {
 	var meta stored
-	if job.Format != Format || json.Unmarshal(job.Meta, &meta) != nil {
+	if json.Unmarshal(job.Meta, &meta) != nil ||
+		(job.Format != Format && job.Format != FoldedSyncFormat) ||
+		(job.Format == FoldedSyncFormat) != (meta.OwnerEpoch > 0) {
 		return Intent{}, ErrInvalid
 	}
 	in := Intent{
 		Ref: Ref{Owner: job.Tenant, ID: job.Subject}, JobID: job.Key, Revision: meta.Revision,
-		Trigger: meta.Trigger, RequiresBYOK: job.Gated,
+		Trigger: meta.Trigger, RequiresBYOK: job.Gated, OwnerEpoch: meta.OwnerEpoch,
 	}
 	if !in.valid() {
 		return Intent{}, ErrInvalid

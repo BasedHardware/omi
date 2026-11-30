@@ -16,7 +16,7 @@ import (
 // same transaction as the fanout claim. A committed fanout is replayable.
 func (s Store) ClaimFanout(ctx context.Context, g queue.Guarded, claim finalization.Claim) (finalization.Fanout, error) {
 	var fanout finalization.Fanout
-	err := s.withJob(ctx, g, claim, func(tx *docstore.Tx, ref docstore.Ref, job document, now time.Time, bound boundReader) error {
+	err := s.withJob(ctx, g, claim, "fanout_claim", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
 		var readErr error
 		fanout, readErr = claimFanout(tx, ref, job, claim, now, bound)
 		return readErr
@@ -27,7 +27,7 @@ func (s Store) ClaimFanout(ctx context.Context, g queue.Guarded, claim finalizat
 	return fanout, nil
 }
 
-func claimFanout(tx *docstore.Tx, ref docstore.Ref, job document, claim finalization.Claim, now time.Time, bound boundReader) (finalization.Fanout, error) {
+func claimFanout(tx *docstore.Tx, ref jobTarget, job document, claim finalization.Claim, now time.Time, bound boundReader) (finalization.Fanout, error) {
 	if field[string](job, "fanout_status") == completed {
 		return finalization.Fanout{State: finalization.FanoutCommitted}, nil
 	}
@@ -54,7 +54,7 @@ func (s Store) ApplyAndClaimFanout(ctx context.Context, g queue.Guarded, claim f
 		return finalization.Fanout{}, finalization.ErrInvalid
 	}
 	var fanout finalization.Fanout
-	err := s.withJob(ctx, g, claim, func(tx *docstore.Tx, ref docstore.Ref, job document, now time.Time, bound boundReader) error {
+	err := s.withJob(ctx, g, claim, "fanout_apply", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
 		if !owns(job, claim) || field[string](job, "fanout_status") == completed {
 			return queue.ErrLease
 		}
@@ -77,9 +77,9 @@ func (s Store) ApplyAndClaimFanout(ctx context.Context, g queue.Guarded, claim f
 	return fanout, err
 }
 
-func stageFanout(tx *docstore.Tx, ref docstore.Ref, job document, claim finalization.Claim, now time.Time, snapshot finalization.Conversation) (finalization.Fanout, error) {
+func stageFanout(tx *docstore.Tx, ref jobTarget, job document, claim finalization.Claim, now time.Time, snapshot finalization.Conversation) (finalization.Fanout, error) {
 	key := fanoutKey(job, claim)
-	if err := tx.Update(ref, document{
+	if err := ref.update(tx, document{
 		"fanout_status": leased, "fanout_key": key, "fanout_started_at": now,
 		"fanout_lease_epoch": field[int64](job, "lease_epoch"), "go_fanout_sync_revision": snapshot.SyncRevision,
 		"updated_at": now,
@@ -127,7 +127,7 @@ func fanoutSnapshot(row document) finalization.Conversation {
 // the conversation remains bound, completed and undiscarded.
 func (s Store) CompleteFanout(ctx context.Context, g queue.Guarded, claim finalization.Claim, dropped bool) (finalization.TerminalState, error) {
 	state := finalization.TerminalPending
-	err := s.withJob(ctx, g, claim, func(tx *docstore.Tx, ref docstore.Ref, job document, now time.Time, bound boundReader) error {
+	err := s.withJob(ctx, g, claim, "fanout_complete", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
 		state = finalization.TerminalPending
 		if !owns(job, claim) {
 			return queue.ErrLease
@@ -151,7 +151,7 @@ func (s Store) CompleteFanout(ctx context.Context, g queue.Guarded, claim finali
 			"go_delivery_dropped": dropped,
 		}
 		if !s.SyncOnly {
-			return tx.Update(ref, patch)
+			return ref.update(tx, patch)
 		}
 		// Sync has already settled its reference effects receipt.
 		// Commit fanout and job closure together under this same live binding.

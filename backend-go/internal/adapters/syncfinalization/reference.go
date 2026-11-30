@@ -29,6 +29,7 @@ type request struct {
 	Revision     int64             `json:"revision"`
 	SyncRevision int64             `json:"sync_revision"`
 	QueueEpoch   int64             `json:"queue_epoch"`
+	OwnerEpoch   int64             `json:"owner_epoch,omitempty"`
 	Step         string            `json:"step"`
 	Operation    string            `json:"operation"`
 	ActionItems  []json.RawMessage `json:"action_items,omitempty"`
@@ -137,7 +138,7 @@ func (a Reference) send(ctx context.Context, g queue.Guarded, claim finalization
 	}
 	req := request{
 		Owner: in.Ref.Owner, Conversation: in.Ref.ID, Job: in.JobID, Revision: in.Revision,
-		SyncRevision: row.SyncRevision, QueueEpoch: claim.Epoch, Step: step,
+		SyncRevision: row.SyncRevision, QueueEpoch: claim.Epoch, OwnerEpoch: in.OwnerEpoch, Step: step,
 		Operation:   g.Operation(fmt.Sprintf("sync-reference:%s:%d", step, row.SyncRevision)),
 		ActionItems: actions,
 	}
