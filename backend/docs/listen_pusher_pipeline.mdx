@@ -7473,9 +7473,11 @@ to `batch_sync_v1`, which skips admission (`pin_untrusted`, same switch). Explic
 False trusts the pin again (2026-11-26, changes note `2026-11-26-multilingual-profile-routing.md`).
 
 Per-conversation LID decision reuse (`BATCH_LANGUAGE_DECISION_REUSE_ENABLED`, default on): once a fresh
-intake probe for an upload with a conversation id routes multilingual (not Parakeet-safe, with `audio_lid`
-or `self_lid` evidence), intake records that decision for the owner and conversation in
-`batch_pipeline_{stage}_language_decisions` for seven days (`expires_at`). Both probe sites, the sampled
+intake probe for an upload with a conversation id is a confident vendor answer (`audio_lid` evidence only,
+at or above the audio-LID confidence floor) naming a language Parakeet does not serve, intake records that
+decision for the owner and conversation in `batch_pipeline_{stage}_language_decisions` for seven days
+(`expires_at`). The row carries `owner_key` and `conversation_id`, so account and conversation erasure
+delete it like the other batch rows. Both probe sites, the sampled
 pre-pass and the per-unit loop, read it at most once per upload and reuse a live record as the same
 `LanguageDecision` instead of probing, so the frozen `stt_language*` proof is identical to a fresh
 multilingual answer. A Parakeet-safe answer is never recorded or reused, and a stored decision the current

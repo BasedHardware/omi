@@ -35,7 +35,6 @@ def _sticky(decision) -> bool:
         and not isinstance(decision.confidence, bool)
         and math.isfinite(decision.confidence)
         and decision.confidence >= audio_lid_confidence_floor(decision.probe_seconds)
-        and not decision.parakeet_safe
     )
 
 

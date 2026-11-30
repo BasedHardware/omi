@@ -2,9 +2,12 @@
 
 Sync intake reads it once per upload before probing and reuses it instead of paying the vendor
 again. Only a decision that routes multilingual is ever stored; a Parakeet-safe answer is never
-reused (every such unit keeps its own probe). The document id is a one-way hash of the owner and
-conversation, and the body holds no ids or content: language code, confidence, evidence, probe
-length and two timestamps. ``expires_at`` is the TTL field the batch retention manifest declares.
+reused (every such unit keeps its own probe). The document id is derived from the owner and
+conversation. The body holds the language code, confidence, evidence, probe length and two
+timestamps, plus the same erasure keys the other batch rows carry: ``owner_key`` (the hashed
+privacy owner key that account erasure scans) and ``conversation_id`` (what conversation erasure
+matches). ``expires_at`` is the TTL field ``deploy/batch-pipeline/language-decision-retention.json``
+declares.
 """
 
 from dataclasses import dataclass
@@ -14,12 +17,13 @@ from typing import Any
 
 from google.api_core.exceptions import AlreadyExists
 
+from database.batch_pipeline_privacy import privacy_owner_key
 from database.document_ids import document_id_from_seed
 
 TABLE = 'language_decisions'
 TTL = timedelta(days=7)
 TIMEOUT_SECONDS = 5.0
-EVIDENCE = frozenset({'audio_lid', 'self_lid'})
+EVIDENCE = frozenset({'audio_lid'})  # only a confident vendor answer is ever recorded
 
 
 @dataclass(frozen=True)
@@ -102,6 +106,9 @@ def record(
     """
     stamp = now or datetime.now(timezone.utc)
     body = {
+        # Erasure keys, the same fields the other batch rows carry for the owner and conversation scans.
+        'owner_key': privacy_owner_key(uid),
+        'conversation_id': conversation_id,
         'language': decision.language,
         'confidence': decision.confidence,
         'evidence': decision.evidence,

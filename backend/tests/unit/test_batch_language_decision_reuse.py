@@ -12,6 +12,7 @@ from prometheus_client import REGISTRY
 import pytest
 
 from database import batch_pipeline_language_decisions as decisions_store
+from database.batch_pipeline_privacy import privacy_owner_key
 from scripts.batch_pipeline_ttl import ttl_resources
 from tests.unit.test_batch_admission_language import SPEECH, speaking
 from tests.unit.test_batch_language_eligibility import upload
@@ -170,8 +171,11 @@ async def test_first_multilingual_probe_is_recorded_and_the_next_upload_reuses_i
         'probe_seconds': 30.0,
     }
     assert row['expires_at'] - row['recorded_at'] == timedelta(days=7)
-    # No owner or conversation id is stored, in the body or the document id.
-    assert 'synthetic' not in repr(row) and 'synthetic' not in DOC_ID
+    # Erasure keys: the hashed owner key account erasure scans and the conversation id conversation erasure
+    # matches (the same fields the other batch rows carry). The document id itself carries neither raw id.
+    assert row['owner_key'] == privacy_owner_key('synthetic-owner')
+    assert row['conversation_id'] == 'synthetic-conversation'
+    assert 'synthetic' not in DOC_ID
     assert reuse_count('recorded') == recorded + 1
 
     reused, counted = reuse_count('reused'), detections('ja', 'multilingual')
@@ -370,8 +374,10 @@ def test_store_reads_one_point_document_and_rejects_unavailable_answers():
     assert decisions_store.storable('und', 0.0, 'unavailable', None) is None
     assert decisions_store.storable('ja', 0.9, 'declared', None) is None
     assert decisions_store.storable('ja', float('nan'), 'audio_lid', 6.0) is None
-    assert decisions_store.storable('ja', 0.9, 'self_lid', None) == decisions_store.StoredDecision(
-        'ja', 0.9, 'self_lid', None
+    # Only a vendor answer is ever recorded; a self-gate verdict never sticks.
+    assert decisions_store.storable('ja', 0.9, 'self_lid', None) is None
+    assert decisions_store.storable('ja', 0.9, 'audio_lid', None) == decisions_store.StoredDecision(
+        'ja', 0.9, 'audio_lid', None
     )
 
 

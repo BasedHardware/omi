@@ -14,7 +14,8 @@ multilingual.
 (`database/batch_pipeline_language_decisions.py`):
 - A fresh vendor answer (`audio_lid`) that **names a language Parakeet does not serve at or above the
   audio-LID confidence floor** (0.8, or 0.9 under 10 s) is recorded once. Noisy or low-confidence answers,
-  supported languages such as an unsure English, `self_lid`, `und` and `unavailable` are never recorded,
+  supported languages such as an unsure English, self-gate (`self_lid`) verdicts, `und` and `unavailable`
+  are never recorded (`audio_lid` is the only stored evidence),
   so one noisy unit cannot move a conversation off Parakeet. Each record holds language, confidence, evidence, probe seconds, `recorded_at`
   and `expires_at` seven days later. Create-only when no document exists; an expired or malformed one is
   replaced. A concurrent upload's create is never overwritten.
@@ -33,8 +34,14 @@ multilingual.
 
 **Firestore cost.** One point read per conversation upload that reaches the probe step (no query, no retry,
 5 s timeout) and at most one write per conversation per seven days. Budget: `.github/firestore-collection-budgets.json`.
-The doc id is `document_id_from_seed('user:{uid}:batch_language_decision:{conversation_id}')`; the body holds
-no ids or content. `deploy/batch-pipeline/language-decision-retention.json` declares the `expires_at` TTL for both stages;
+The doc id is `document_id_from_seed('user:{uid}:batch_language_decision:{conversation_id}')`. The body holds
+no content; besides the decision it carries the erasure keys the other batch rows carry, `owner_key` (hashed)
+and `conversation_id`.
+
+**Erasure.** `language_decisions` is in the account purge's table list (`database/batch_pipeline_purge.py`,
+matched on `owner_key`) and appended last to the resumable conversation purge's `DEPENDENT_TABLES`
+(`database/batch_pipeline_conversation_purge.py`, matched on `conversation_id`; appending keeps every older
+checkpoint's table index valid). Each owner scan is one more bounded `owner_key` query per namespace per purge. `deploy/batch-pipeline/language-decision-retention.json` declares the `expires_at` TTL for both stages;
 readers ignore expired rows, so the TTL policy only reclaims storage.
 
 **Failure.** Any read or write error logs one bounded line, `event=batch_language_decision_reuse
