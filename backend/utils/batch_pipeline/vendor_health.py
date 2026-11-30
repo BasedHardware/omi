@@ -12,7 +12,9 @@ State lives in Redis so every pod sees the same breaker and the same daily usage
 * one breaker record per vendor (closed or open, reason, opened_at, consecutive probe successes),
   updated with optimistic transactions;
 * one fleet-wide half-open probe token per vendor (``SET NX PX``);
-* day, month, hour and lifetime audio-second counters, reserved atomically in Lua at intent mint.
+* day, month, hour and lifetime audio-second counters, reserved atomically in Lua at intent mint;
+* one in-flight set per vendor (``vh:v1:<service>:inflight``): a sorted set of unit ids scored by a
+  lease expiry, taken atomically in Lua under the vendor's fleet-wide limit and released at settle.
 
 ``allows`` never touches the network: it answers from a snapshot refreshed in the background every
 ``refresh_seconds``. A missing or stale snapshot falls back to this pod's process-local copy of
@@ -70,6 +72,9 @@ DAY_TTL_SECONDS = 3 * 86400
 MONTH_TTL_SECONDS = 40 * 86400
 HOUR_TTL_SECONDS = 26 * 3600
 REDIS_TIMEOUT_SECONDS = 0.5
+# A held slot outlives the longest vendor call (Modulate reads for up to 300 s) and is renewed at
+# the mint; a holder that died releases nothing and its slot lapses at this lease.
+SLOT_LEASE_SECONDS = 600.0
 
 # Proposed to slice A for vendor_route_metrics (bus 0861bb); same prefix, so already kept by GMP.
 SPEND_RATE = Gauge(
@@ -80,6 +85,16 @@ SPEND_RATE = Gauge(
 RUNWAY_HOURS = Gauge(
     'omi_batch_pipeline_vendor_runway_hours',
     'Operator-entered vendor balance minus our metered spend since, over the spend rate',
+    ['provider'],
+)
+IN_FLIGHT = Gauge(
+    'omi_batch_pipeline_vendor_in_flight',
+    'Fleet-wide batch vendor slots held (units minted or overflowing to the vendor, not yet settled)',
+    ['provider'],
+)
+IN_FLIGHT_LIMIT = Gauge(
+    'omi_batch_pipeline_vendor_in_flight_limit',
+    'Configured fleet-wide batch vendor in-flight bound',
     ['provider'],
 )
 
@@ -109,18 +124,26 @@ Buckets = Mapping[int, Mapping[str, int]]
 
 
 def increments(
-    outcome: VendorAttemptOutcome, latency_seconds: float | None, t: config.Thresholds
+    outcome: VendorAttemptOutcome,
+    latency_seconds: float | None,
+    t: config.Thresholds,
+    audio_seconds: float | None = None,
 ) -> dict[str, int] | None:
-    """Bucket fields one settled attempt adds, or None when the outcome is not a health signal."""
+    """Bucket fields one settled attempt adds, or None when the outcome is not a health signal.
+
+    A call is slow against a bound that grows with its audio (``latency_*_per_audio_min_s``), so a
+    long recording is not read as a slow vendor; an unknown length gets the flat bound only.
+    """
     name = _FIELD_BY_OUTCOME.get(outcome)
     if name is None:
         return None
     fields = {'n': 1, name: 1}
     if latency_seconds is not None and latency_seconds >= 0:
+        minutes = audio_seconds / 60 if audio_seconds is not None and audio_seconds > 0 else 0.0
         fields['timed'] = 1
-        if latency_seconds > t.latency_degraded_s:
+        if latency_seconds > t.latency_degraded_s + t.latency_degraded_per_audio_min_s * minutes:
             fields['slow_degraded'] = 1
-        if latency_seconds > t.latency_open_s:
+        if latency_seconds > t.latency_open_s + t.latency_open_per_audio_min_s * minutes:
             fields['slow_open'] = 1
     return fields
 
@@ -251,6 +274,9 @@ class HealthStore(Protocol):
     ) -> int: ...
     def usage(self, service: str, now: float) -> Usage: ...
     def anchor(self, service: str, as_of: float) -> float: ...
+    def take_slot(self, service: str, member: str, now: float, limit: int) -> bool: ...
+    def release_slot(self, service: str, member: str) -> None: ...
+    def slots_in_use(self, service: str, now: float) -> int: ...
 
 
 def _day(now: float) -> int:
@@ -284,6 +310,7 @@ class MemoryStore:
         self._probes: dict[str, float] = {}
         self._usage: dict[tuple[str, str], float] = {}
         self._anchors: dict[tuple[str, float], float] = {}
+        self._slots: dict[str, dict[str, float]] = {}
 
     def record(self, service: str, fields: Mapping[str, int], now: float) -> None:
         with self._lock:
@@ -339,6 +366,24 @@ class MemoryStore:
         with self._lock:
             return self._anchors.setdefault((service, as_of), self._usage.get((service, 'total'), 0.0))
 
+    def take_slot(self, service: str, member: str, now: float, limit: int) -> bool:
+        with self._lock:
+            slots = self._slots.setdefault(service, {})
+            for held in [held for held, expires in slots.items() if expires <= now]:
+                del slots[held]
+            if member not in slots and len(slots) >= limit:
+                return False
+            slots[member] = now + SLOT_LEASE_SECONDS
+            return True
+
+    def release_slot(self, service: str, member: str) -> None:
+        with self._lock:
+            self._slots.get(service, {}).pop(member, None)
+
+    def slots_in_use(self, service: str, now: float) -> int:
+        with self._lock:
+            return sum(1 for expires in self._slots.get(service, {}).values() if expires > now)
+
 
 # Atomic across pods: refuse at either cap, else count the reservation on every usage key.
 _RESERVE_LUA = """
@@ -355,6 +400,19 @@ redis.call('EXPIRE', KEYS[2], tonumber(ARGV[5]))
 redis.call('INCRBYFLOAT', KEYS[3], cost)
 redis.call('EXPIRE', KEYS[3], tonumber(ARGV[6]))
 redis.call('INCRBYFLOAT', KEYS[4], cost)
+return 1
+"""
+
+
+# Atomic across pods: drop lapsed leases; renew a slot the member already holds (the overflow pump
+# takes it before the provider stage mints); otherwise take one only while the set is under the limit.
+_TAKE_SLOT_LUA = """
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[1])
+if not redis.call('ZSCORE', KEYS[1], ARGV[4]) and redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[3]) then
+  return 0
+end
+redis.call('ZADD', KEYS[1], ARGV[2], ARGV[4])
+redis.call('EXPIRE', KEYS[1], ARGV[5])
 return 1
 """
 
@@ -447,6 +505,20 @@ class RedisStore:
         self.client.set(key, _text(total) if total is not None else '0', nx=True, ex=MONTH_TTL_SECONDS)
         value = self.client.get(key)
         return float(_text(value)) if value is not None else 0.0
+
+    def take_slot(self, service: str, member: str, now: float, limit: int) -> bool:
+        key = self._key(service, 'inflight')
+        args = [now, now + SLOT_LEASE_SECONDS, limit, member, int(2 * SLOT_LEASE_SECONDS)]
+        result = int(self.client.eval(_TAKE_SLOT_LUA, 1, key, *args))
+        if result not in (0, 1):
+            raise ValueError('invalid slot response')
+        return result == 1
+
+    def release_slot(self, service: str, member: str) -> None:
+        self.client.zrem(self._key(service, 'inflight'), member)
+
+    def slots_in_use(self, service: str, now: float) -> int:
+        return int(self.client.zcount(self._key(service, 'inflight'), f'({now}', '+inf'))
 
 
 # --- service --------------------------------------------------------------------------------------
@@ -613,13 +685,14 @@ class VendorHealthService:
         outcome: VendorAttemptOutcome,
         *,
         latency_seconds: float | None = None,
+        audio_seconds: float | None = None,
     ) -> None:
         """Feed one settled attempt's outcome into the breaker windows. Never raises."""
         try:
             if service not in contracts.VENDOR_SERVICES or not self.enabled():
                 return
             t = self.settings().for_vendor(service)
-            fields = increments(VendorAttemptOutcome(outcome), latency_seconds, t)
+            fields = increments(VendorAttemptOutcome(outcome), latency_seconds, t, audio_seconds)
             if fields is None:
                 return
             event = next(name for name in fields if name not in ('n', 'timed', 'slow_degraded', 'slow_open'))
@@ -637,6 +710,64 @@ class VendorHealthService:
                 logger.warning('event=batch_vendor_record outcome=store_failed exception_type=%s', type(error).__name__)
         if self.shared is not None:
             self._refresh_one(service, t, now)
+
+    # -- in-flight slots -------------------------------------------------------------------------
+
+    def take_slot(self, service: str, member: str) -> bool:
+        """Hold one of the vendor's fleet-wide in-flight slots for unit ``member`` (renewed if held).
+
+        False when the vendor is full, or when the shared set cannot be read: one pod cannot enforce
+        a fleet bound, so the unit waits for a slot rather than risk overloading the vendor (as the
+        caps do). With the kill switch off, or a service without a bound, every take succeeds.
+        Never raises.
+        """
+        if service == contracts.GPU:
+            return True
+        try:
+            if not self.enabled():
+                return True
+            limit = config.in_flight_limit(service, self.settings().for_vendor(service))
+            if limit <= 0:
+                return True
+            now = self.clock()
+            store = self.shared if self.shared is not None else self.local
+            return store.take_slot(service, member, now, limit)
+        except Exception as error:
+            logger.warning('event=batch_vendor_slot outcome=unavailable exception_type=%s', type(error).__name__)
+            return False
+
+    def release_slot(self, service: str, member: str) -> None:
+        """Give the slot back; a lost release only lapses at the lease. Never raises."""
+        if service not in contracts.VENDOR_SERVICES:
+            return
+        try:
+            store = self.shared if self.shared is not None else self.local
+            store.release_slot(service, member)
+        except Exception as error:
+            logger.warning('event=batch_vendor_slot outcome=release_failed exception_type=%s', type(error).__name__)
+
+    def free_slots(self, service: str) -> int:
+        """Slots the vendor has free now; 0 on any failure or with the kill switch off. Never raises."""
+        try:
+            if service not in contracts.VENDOR_SERVICES or not self.enabled():
+                return 0
+            limit = config.in_flight_limit(service, self.settings().for_vendor(service))
+            store = self.shared if self.shared is not None else self.local
+            return max(0, limit - store.slots_in_use(service, self.clock()))
+        except Exception:
+            return 0
+
+    def try_overflow_pump(self, interval_seconds: float) -> bool:
+        """One fleet-wide overflow pump pass per interval: the winner of a Redis token runs it.
+
+        Pacing only (each pump move is its own fenced transaction): local-only state paces per pod.
+        """
+        try:
+            store = self.shared if self.shared is not None else self.local
+            # The probe token's SET NX PX, under its own key (vh:v1:overflow_pump:probe).
+            return bool(store.try_probe('overflow_pump', self.clock(), interval_seconds))
+        except Exception:
+            return False
 
     # -- snapshots -------------------------------------------------------------------------------
 
@@ -765,6 +896,10 @@ class VendorHealthService:
         if view is None:
             view = self._evaluate(self.local, service, settings.for_vendor(service), now)
         metrics.breaker_state(service, HALF_OPEN if view.state == OPEN and view.probe_eligible else view.state)
+        IN_FLIGHT.labels(provider=_provider(service)).set(store.slots_in_use(service, now))
+        IN_FLIGHT_LIMIT.labels(provider=_provider(service)).set(
+            config.in_flight_limit(service, settings.for_vendor(service))
+        )
         route = self.routes().get(service)
         cap = None if route is None else route.daily_audio_hours_cap
         metrics.audio_hours(service, view.usage.day_seconds / 3600, cap)

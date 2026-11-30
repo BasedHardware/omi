@@ -42,6 +42,7 @@ DUE_FIELDS = frozenset(
         'projection_finish_due_at',
         'projection_followup_due_at',
         'record_dead_letter_deadline_at',
+        'overflow_due_at',
     }
 )
 

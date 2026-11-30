@@ -317,6 +317,17 @@ BATCH_PIPELINE_INDEX_REQUIREMENTS = (
         'COLLECTION',
         (_asc('recovery_state'), _asc('enqueued_at'), _asc('__name__')),
     ),
+    # GPU-capacity overflow pump (SCA-5986): stamped, never-offered ready units, oldest first.
+    # Only stamped units carry ``overflow_due_at``, so the index holds nothing else.
+    *(
+        FirestoreIndexRequirement(
+            f'{stage}_batch_overflow_aged_ready',
+            f'batch_pipeline_{stage}_jobs',
+            'COLLECTION',
+            (_asc('state'), _asc('compute_decision.outcome'), _asc('overflow_due_at'), _asc('__name__')),
+        )
+        for stage in ('prod', 'dev')
+    ),
     # Ready split: runnable (unattempted/allowed) ordered by acceptance, and
     # parked holds ordered by the refusal clock. Two stocks, two composites,
     # because Firestore requires an inequality field to lead the ordering and a

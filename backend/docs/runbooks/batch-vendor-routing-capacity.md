@@ -290,63 +290,85 @@ stamped route, and held units keep their audio.
 
 Selection treats GPU as always healthy, so without overflow a saturated ring
 only queues (audio kept, transcripts late) while the HPA buys on-demand nodes.
-Overflow adds one capacity input (`utils/batch_pipeline/gpu_overflow.py`). The
-ring reads **saturated** per priority when its oldest *admissible* unit (same predicate
-as `ready_for_capacity`, so allowance holds and deferred retries never count)
-is at least `BATCH_VENDOR_OVERFLOW_ENTER_SECONDS` (default 1200) old **and** at
-least `BATCH_VENDOR_OVERFLOW_MIN_READY_UNITS` (default 300) admissible units of that
-priority wait. It stops below half the age (default 600 s) or below half the unit
-gate. The count gate exists because stuck heads look old in
-an idle ring: at 2026-11-01 18:01Z, 111 admissible fresh units from 4 parked
-owners were 42 h old with the fleet idle. Each process samples each priority every 30 s
-off the event loop; any read failure answers "not saturated" (today's routing).
-Before arming, check both gauges against the live
-`max by (priority)(omi_batch_pipeline_admissible_ready_units)` and raise the
-unit gate above any stuck population.
 
-`BATCH_VENDOR_OVERFLOW_PRIORITIES` selects the priorities eligible for vendor overflow.
-The default is `fresh`; unset, empty, or malformed lists keep FRESH only, and FRESH is always
-included. `fresh,recent` additionally permits RECENT overflow using RECENT's own saturation
-sample. Expansion requires a separate spend decision; the production overlay is unchanged.
-The saturation gauges use the bounded `priority=fresh|recent|deep` label.
+**One rule for every recording (SCA-5986, David 2026-11-30).** A GPU unit that
+has waited for the GPU longer than `BATCH_VENDOR_OVERFLOW_ENTER_SECONDS`
+(default 1200, measured from `max(enqueued_at, available_at)`) moves to a
+vendor, oldest first, whatever its priority, but only into a free vendor
+in-flight slot. The GPU keeps serving in priority order; the vendors take
+whatever has waited longest. A unit that does not fit stays in the GPU ring
+and waits for the GPU or the next free slot; it is never held or failed for
+lack of a slot. This replaced admission-time overflow
+(`BATCH_VENDOR_OVERFLOW_PRIORITIES`, retired), which started the newest
+units of saturated priorities on a vendor with no bound on volume and tripped
+the 2026-11-30 ramp (Modulate slowed under about 4x our usual concurrency,
+then Soniox answered 429s).
 
-While saturated:
+- **Who may move.** Admission stamps `overflow_language` on a unit it starts
+  on GPU by row order or price inside the vendor-routing cohort, with legacy
+  `draining` or `dark`, when the table lists a primary vendor for its
+  language. The GPU floor share, GPU-only languages and units admitted before
+  the stamp never move. The cohort is re-checked at the current percent, so a
+  ramp rollback stops new moves.
+- **The move** (`utils/batch_pipeline/overflow_pump.py`): one transaction
+  re-reads the unit and moves it only if it is still `ready`, admissible,
+  `compute_decision: unattempted` (no GPU allowance reserved), past the
+  threshold and its owner queue's head. It pops the head as a lease does,
+  writes the provider route admission-time vendor starts wrote
+  (`provider_reason` none or byok), bumps the owner revision and arms the
+  provider-stt outbox row.
+- **Pacing.** At most one pass every 5 s fleet-wide (Redis token), triggered by
+  every provider-stt delivery and by the `enrichment-maintenance` sweep (every
+  2 min, the bootstrap). A pass reads 3 indexed queries of at most 40 rows when
+  something has aged, 3 reads when nothing has, and nothing when no vendor has
+  a free slot. It logs `event=batch_vendor_overflow_pump rows_scanned=N moved=M`.
+- **Vendor slots.** Each vendor has a fleet-wide in-flight bound, a Redis
+  sorted set `vh:v1:<service>:inflight` (600 s lease per unit). The pump takes
+  the slot before its move; the provider stage takes or renews it at the mint
+  for all vendor traffic (overflow and unsupported languages) and gives it
+  back at settle, hold or terminal. Defaults: Modulate 16, Soniox 6 (11-30
+  measurement: Modulate's breaker opened near 35-45 in flight, Soniox 429s
+  near 7). Tune per vendor with `max_in_flight` in
+  `BATCH_VENDOR_HEALTH_THRESHOLDS`. Without shared state a slot fails closed
+  (the unit waits), as the caps do. Gauges `omi_batch_pipeline_vendor_in_flight`
+  and `_in_flight_limit`; counters
+  `omi_batch_pipeline_vendor_overflow_diverted_total{provider,priority}` and
+  `omi_batch_pipeline_vendor_slot_waits_total{provider}`.
+- **Latency breaker.** A call is slow against `latency_degraded_s` (30) plus
+  `latency_degraded_per_audio_min_s` (15) per audio minute, and open against
+  120 plus 60 per audio minute, so a long recording is not read as a slow
+  vendor.
 
-- **Vendor overflow** (owners in the vendor-routing cohort, legacy `draining`
-  or `dark`): new units of a configured priority that would start on GPU start on the
-  table's next healthy primary vendor instead (reason `gpu_overflow`).
-- **Legacy capacity fallback** (owners whose legacy sync is still `on`; lead
-  ruling ec4a93): a new fresh upload stays on legacy sync, through the same
-  intake exit heavy-owner exclusion uses, before any custody write. Counted as
-  `omi_fallback_total{component="sync_dispatch",reason="capacity_full"}` and in
-  `omi_legacy_sync_admissions_total{reason="intake_fallback"}`. Kill switch
-  `BATCH_LEGACY_CAPACITY_FALLBACK_ENABLED=false`. It is on by default and needs
-  no table; it ends for each owner when that owner's legacy starts draining.
-
-What never overflows: the GPU floor share (`gpu_floor_percent` owners),
-priorities outside `BATCH_VENDOR_OVERFLOW_PRIORITIES` (RECENT/DEEP by default),
-a language the row has no primary vendor for, and anything when the only other healthy route is failover-only. Overflow is part of vendor routing: owners must be in the
-vendor-routing cohort with legacy `draining` or `dark`, and every interlock
-above applies.
+**Legacy capacity fallback** (owners whose legacy sync is still `on`; lead
+ruling ec4a93) keeps its own FRESH saturation sampler
+(`utils/batch_pipeline/gpu_overflow.py`): while the oldest admissible FRESH unit
+is at least `BATCH_VENDOR_OVERFLOW_ENTER_SECONDS` old with at least
+`BATCH_VENDOR_OVERFLOW_MIN_READY_UNITS` (300) waiting (it stops below half of
+each), a new fresh upload stays on legacy sync, through the same intake exit
+heavy-owner exclusion uses, before any custody write. Counted as
+`omi_fallback_total{component="sync_dispatch",reason="capacity_full"}`. Kill
+switch `BATCH_LEGACY_CAPACITY_FALLBACK_ENABLED=false`.
 
 Modulate overflow is a supported failover path for GPU stockouts and outages
-(David 065da8, 2026-11-04), not an emergency step.
+(David 065da8, 2026-11-04), not an emergency step. Kill switch:
+`BATCH_VENDOR_OVERFLOW_ENABLED=false` keeps every capable unit on GPU.
 
 Standing table: `backend/deploy/batch-pipeline/vendor_route_table.prod.json`,
 `soniox-unsupported-1127` (David 2026-11-27: languages Parakeet cannot serve start on Soniox, Modulate as
 failover; no Soniox daily cap, the `omi-batch-soniox-daily-hours` page instead). It succeeds
 `en-overflow-1116` (lead2 863cd6/fb423f; David 49b7e4: English-only overflow; David 2026-11-16:
 Modulate cap 3,000 -> 5,000 audio-h/day, and prod sets `BATCH_VENDOR_OVERFLOW_PRIORITIES=fresh,recent`
-so RECENT English overflows too while its own backlog is saturated).
+so RECENT English overflows too while its own backlog is saturated; retired 2026-11-30 by SCA-5986's
+one oldest-first rule).
 - `selection: ordered`, rows `en: [gpu, modulate, soniox]`, `gpu_supported: [gpu]`,
-  `gpu_unsupported: [soniox, modulate]`, `*: [gpu]`. Fresh English overflows to
-  Modulate once the ring is saturated. Other GPU-capable languages stay on
+  `gpu_unsupported: [soniox, modulate]`, `*: [gpu]`. English that has waited past
+  the threshold moves to Modulate, then Soniox, into free slots. Other GPU-capable languages stay on
   GPU. Languages Parakeet cannot serve start on Soniox ($0.12/h list), with Modulate as failover: on a
   public eval (FLEURS, 12 languages, and ASCEND code-switch), Soniox beat Velma on every language except
   English, where they tie.
 - Soniox is a primary (`failover_only: false`), with no daily cap or monthly budget. The
   `omi-batch-soniox-daily-hours` page fires above 1,500 audio-h in 24 h. Because Soniox is a primary in the
-  English row too, a saturated ring with Modulate down overflows fresh English to Soniox instead of waiting.
+  English row too, waiting English moves to Soniox's slots when Modulate is down instead of waiting.
   A Soniox outage starts unsupported languages on Modulate.
 - Modulate carries a `daily_audio_hours_cap` of 5,000 (3,000 from lead2, Luna
   P1 on #24637; raised by David 2026-11-16 with RECENT overflow). Non-English
@@ -356,8 +378,7 @@ so RECENT English overflows too while its own backlog is saturated).
   `price_usd_per_audio_hour` 0.06 (list) makes $ table-driven.
 - Alert: overflow spend above $50/day (David 49b7e4 episode bound) pages. The
   kill is manual: cohort percent 0 or `BATCH_VENDOR_OVERFLOW_ENABLED=false`.
-- `gpu_floor_percent` 0. Overflow throughput is capped by `provider-stt`'s
-  10 dispatches/s.
+- `gpu_floor_percent` 0. Overflow throughput is capped by the vendors' in-flight slots.
 - Triggers (defaults): saturated when the oldest admissible fresh unit is
   `BATCH_VENDOR_OVERFLOW_ENTER_SECONDS` (1200 s) old with at least
   `BATCH_VENDOR_OVERFLOW_MIN_READY_UNITS` (300) waiting; released below half of
