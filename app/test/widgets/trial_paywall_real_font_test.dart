@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -11,6 +13,7 @@ import 'package:omi/pages/paywall/paywall_checkout.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
 import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/ui/ui.dart';
 
 import '../helpers/sfpro_font_fixtures.dart';
 import 'guided_voice_render_test.dart' show loadFonts;
@@ -67,7 +70,11 @@ FakeViewPadding _insets(Size size, {bool homeButton = false}) =>
     homeButton ? const FakeViewPadding(top: 20 * 3) : const FakeViewPadding(top: 47 * 3, bottom: 34 * 3);
 
 Future<_Auth> _pump(WidgetTester tester,
-    {required Size size, Locale? locale, double textScale = 1, bool homeButton = false}) async {
+    {required Size size,
+    Locale? locale,
+    double textScale = 1,
+    bool homeButton = false,
+    Future<PaywallCheckoutOutcome> Function()? checkout}) async {
   debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
   tester.view.physicalSize = size * 3;
   tester.view.devicePixelRatio = 3;
@@ -92,6 +99,7 @@ Future<_Auth> _pump(WidgetTester tester,
           now: DateTime(2026, 11, 22),
           checkout: (_, __, ___) async {
             auth.checkouts++;
+            if (checkout != null) return checkout();
             return PaywallCheckoutOutcome.failed;
           },
         ),
@@ -242,6 +250,72 @@ void main() {
           debugDefaultTargetPlatformOverride = null;
         });
       }
+    }
+  }
+
+  // A checkout that is pending and then fails leaves the button and the page where the reader tapped: the
+  // inline button at the largest size on the smallest phone, and the pinned button at the default size.
+  for (final (size, scale, homeButton) in const [
+    (Size(320, 568), _largestText, true),
+    (Size(375, 667), _largestText, false),
+    (Size(375, 667), 1.0, false),
+  ]) {
+    for (final locale in const [Locale('en'), Locale('de'), Locale('ja')]) {
+      final name = '${locale.languageCode} ${size.width.toInt()}x${size.height.toInt()} at ${(scale * 100).round()}%';
+      testWidgets('$name: a pending then failed checkout keeps the button and the page in place, and retry works',
+          (tester) async {
+        var pending = Completer<PaywallCheckoutOutcome>();
+        final auth = await _pump(tester,
+            size: size, locale: locale, textScale: scale, homeButton: homeButton, checkout: () => pending.future);
+        final viewport = tester.getRect(_list);
+        final position = tester.state<ScrollableState>(_list).position;
+        for (var previous = -1.0; previous != position.maxScrollExtent;) {
+          previous = position.maxScrollExtent;
+          position.jumpTo(previous);
+          await tester.pump();
+        }
+        final cta = find.byKey(const Key('trial_paywall_cta'));
+        // Inline at accessibility sizes the button is the part of it inside the list; pinned it is all of it.
+        final inline = find.ancestor(of: cta, matching: find.byType(ListView)).evaluate().isNotEmpty;
+        Rect shown() => inline ? tester.getRect(cta).intersect(viewport) : tester.getRect(cta);
+        // The spinner never settles: pump past any scroll animation instead.
+        Future<void> settle() async {
+          for (var i = 0; i < 10; i++) {
+            await tester.pump(const Duration(milliseconds: 100));
+          }
+        }
+
+        // A first tap may only reveal a cut price line; tap until one checkout is pending.
+        for (var i = 0; i < 2 && auth.checkouts == 0; i++) {
+          await tester.tapAt(shown().center);
+          await settle();
+        }
+        expect(auth.checkouts, 1);
+        final offset = position.pixels;
+        final rect = tester.getRect(cta);
+        // Pending: spinner in the button, same size, same place, page not scrolled.
+        expect(find.descendant(of: cta, matching: find.byType(OmiSpinner)), findsOneWidget);
+        expect(tester.getRect(cta), rect);
+        expect(position.pixels, offset);
+        // Failed: the label is back, still the same size and place.
+        pending.complete(PaywallCheckoutOutcome.failed);
+        await settle();
+        expect(find.descendant(of: cta, matching: find.byType(OmiSpinner)), findsNothing);
+        expect(tester.getRect(cta), rect, reason: 'the button keeps its size and place after a failed checkout');
+        expect(position.pixels, offset, reason: 'the page does not move');
+        // Retry: one more tap on the same spot starts a second checkout.
+        pending = Completer<PaywallCheckoutOutcome>();
+        await tester.tapAt(shown().center);
+        await settle();
+        expect(auth.checkouts, 2);
+        expect(tester.getRect(cta), rect);
+        expect(position.pixels, offset);
+        pending.complete(PaywallCheckoutOutcome.failed);
+        await tester.pumpAndSettle();
+        expect(position.pixels, offset);
+        tester.takeException(); // the failed-checkout snackbar is not under test here
+        debugDefaultTargetPlatformOverride = null;
+      });
     }
   }
 

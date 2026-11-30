@@ -1254,14 +1254,23 @@ class _Button extends StatelessWidget {
             constraints: const BoxConstraints(minHeight: 56),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: OmiSpacing.xs),
+              // While busy the label stays laid out, hidden under the spinner, so the button keeps its size and
+              // the page around it does not move when a checkout starts or fails.
               child: Center(
-                child: busy
-                    ? const OmiSpinner(size: OmiSpinnerSize.small, color: _Paper.onAccent)
-                    : Text(
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Opacity(
+                      opacity: busy ? 0 : 1,
+                      child: Text(
                         label,
                         textAlign: TextAlign.center,
                         style: _Paper.label(size: 17, color: _Paper.onAccent, weight: FontWeight.w600),
                       ),
+                    ),
+                    if (busy) const OmiSpinner(size: OmiSpinnerSize.small, color: _Paper.onAccent),
+                  ],
+                ),
               ),
             ),
           ),
