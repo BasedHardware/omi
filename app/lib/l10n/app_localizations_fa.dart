@@ -15935,4 +15935,7 @@ class AppLocalizationsFa extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'نسخه‌هایی از گفتگوهایی که از قبل دارید. این نسخه‌ها روی این گوشی می‌مانند تا سرور تأیید کند هیچ چیزی کم نیست، سپس خودبه‌خود پاک می‌شوند.';
+
+  @override
+  String get cancelCheckMyOmi => 'بررسی Omi من';
 }

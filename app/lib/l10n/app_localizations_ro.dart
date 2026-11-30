@@ -16008,4 +16008,7 @@ class AppLocalizationsRo extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'Copii ale conversațiilor pe care le ai deja. Rămân pe acest telefon până când serverul confirmă că nu lipsește nimic, apoi se șterg singure.';
+
+  @override
+  String get cancelCheckMyOmi => 'Verifică Omi-ul meu';
 }

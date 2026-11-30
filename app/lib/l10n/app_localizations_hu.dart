@@ -16000,4 +16000,7 @@ class AppLocalizationsHu extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'Olyan beszélgetések másolatai, amik már megvannak. Addig maradnak ezen a telefonon, amíg a szerver meg nem erősíti, hogy semmi nem hiányzik, aztán maguktól törlődnek.';
+
+  @override
+  String get cancelCheckMyOmi => 'Omim ellenőrzése';
 }

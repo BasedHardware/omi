@@ -15954,4 +15954,7 @@ class AppLocalizationsUr extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'بات چیتوں کی کاپیاں جو آپ کے پاس پہلے سے موجود ہیں۔ یہ اس فون پر اس وقت تک رہیں گی جب تک سرور تصدیق نہ کر لے کہ کچھ بھی غائب نہیں، پھر خود بخود صاف ہو جائیں گی۔';
+
+  @override
+  String get cancelCheckMyOmi => 'میرا Omi چیک کریں';
 }

@@ -4835,5 +4835,6 @@
     "deviceCheckingCopiesCaption": "optagede samtaler",
     "deviceCatchUpAlsoChecking": "+ {duration} tjekkes",
     "onTheWayCheckingTitle": "Tjekkes",
-    "onTheWayCheckingFootnote": "Kopier af samtaler, du allerede har. De bliver på denne telefon, indtil serveren bekræfter, at intet mangler, og derefter ryddes de af sig selv."
+    "onTheWayCheckingFootnote": "Kopier af samtaler, du allerede har. De bliver på denne telefon, indtil serveren bekræfter, at intet mangler, og derefter ryddes de af sig selv.",
+    "cancelCheckMyOmi": "Tjek min Omi"
 }
