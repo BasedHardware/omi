@@ -14,6 +14,7 @@ type Service struct {
 	Queue        *queue.Store
 	Outbox       Outbox
 	Folded       FoldedAdmission
+	Handback     FoldedHandback
 	Documents    Documents
 	Lifecycle    Lifecycle
 	Replay       ReplayStore

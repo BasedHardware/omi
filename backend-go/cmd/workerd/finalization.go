@@ -21,6 +21,7 @@ func wireFinalizationDocuments(service *finalization.Service, store finalization
 	if store.SyncOnly {
 		store.StageSyncBind = conversations.StageSyncBind
 		service.Folded = store
+		service.Handback = store
 	}
 	service.Outbox = store
 	service.Lifecycle = store

@@ -25,6 +25,12 @@ type FoldedAdmission interface {
 	ExpireFoldedSync(context.Context, queue.Guarded, Intent) (bool, error)
 }
 
+// FoldedHandback changes epoch and adopts settled progress in one Firestore
+// transaction. The caller must first establish terminal SQL custody.
+type FoldedHandback interface {
+	HandbackFoldedSync(context.Context, queue.Admitting, Intent) error
+}
+
 // Claim identifies this invocation's immutable intent and queue fencing token.
 // A lifecycle write must check the token and its authoritative document state
 // in the same transaction as the write.

@@ -17,6 +17,7 @@ import (
 )
 
 const syncAdmissionPath = "/internal/finalization/sync-admission"
+const syncHandbackPath = "/internal/finalization/sync-handback"
 
 type syncAdmissionRequest struct {
 	Owner        string `json:"owner"`
@@ -33,6 +34,39 @@ type syncAdmissionEndpoint struct {
 	audience, caller string
 	validate         func(context.Context, string, string) (*idtoken.Payload, error)
 	family           *finalization.Service
+}
+
+// handback is registered only while this runtime has Go admission closed.
+func (h syncAdmissionEndpoint) handback(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
+	defer cancel()
+	if !authorizedWorkerCaller(ctx, r.Header.Get("Authorization"), h.audience, h.caller, h.validate) {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	var req struct {
+		syncAdmissionRequest
+		Revision int64 `json:"revision"`
+		Epoch    int64 `json:"epoch"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&req); err != nil || !errors.Is(decoder.Decode(new(any)), io.EOF) ||
+		!validIntakeID(req.Owner) || !validIntakeID(req.Conversation) || req.Revision <= 0 || req.Epoch <= 0 {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	err := h.family.HandbackCompletedSync(ctx, finalization.Ref{Owner: req.Owner, ID: req.Conversation}, req.Revision, req.Epoch)
+	switch {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, finalization.ErrInvalid):
+		w.WriteHeader(http.StatusBadRequest)
+	case errors.Is(err, finalization.ErrStale), errors.Is(err, queue.ErrState), errors.Is(err, queue.ErrErased):
+		w.WriteHeader(http.StatusConflict)
+	default:
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}
 }
 
 func (h syncAdmissionEndpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
