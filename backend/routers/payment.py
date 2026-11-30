@@ -2486,11 +2486,13 @@ def cancel_app_subscription(app_id: str, uid: str = Depends(auth.get_current_use
             raise HTTPException(status_code=404, detail="Active subscription not found for this app")
 
         # Cancel at period end; attempt all before surfacing the first failure.
+        # The response describes the first one cancelled (the primary lookup's when it found one).
         updated_sub = None
         failure_detail = None
         for sub_id in subscription_ids:
             try:
-                updated_sub = stripe_utils.modify_subscription(sub_id, cancel_at_period_end=True)
+                updated = stripe_utils.modify_subscription(sub_id, cancel_at_period_end=True)
+                updated_sub = updated_sub or updated
             except stripe.error.StripeError as e:
                 logger.error(f"Stripe error canceling app subscription: {sanitize(str(e))}")
                 if failure_detail is None:

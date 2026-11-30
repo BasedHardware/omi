@@ -3,6 +3,7 @@
 Payment links create a new Stripe customer and subscription per purchase, so one user can hold several.
 """
 
+import asyncio
 import os
 from types import SimpleNamespace
 
@@ -26,7 +27,10 @@ class _Updated:
         self.sub_id = sub_id
 
     def to_dict(self):
-        return {'cancel_at_period_end': True, 'current_period_end': 1800000000}
+        return {
+            'cancel_at_period_end': True,
+            'current_period_end': 1800000000 if self.sub_id == 'sub_1' else 1900000000,
+        }
 
 
 @pytest.fixture
@@ -116,3 +120,72 @@ def test_modify_subscription_raises_instead_of_returning_none(stripe_mock):
     stripe_mock.fail_on = {'sub_1'}
     with pytest.raises(stripe.error.StripeError):
         stripe_utils.modify_subscription('sub_1', cancel_at_period_end=True)
+
+
+def test_response_describes_the_primary_subscription_when_several_are_cancelled(stripe_mock):
+    stripe_mock.primary = {'id': 'sub_1', 'status': 'active'}
+    stripe_mock.search = [_Sub(id='sub_2', status='active'), _Sub(id='sub_1', status='active')]
+
+    result = payment.cancel_app_subscription('app-1', uid='user-1')
+
+    assert [sid for sid, _ in stripe_mock.modified] == ['sub_1', 'sub_2']
+    assert result['current_period_end'] == 1800000000
+
+
+def test_subscriptions_that_never_billed_are_not_cancel_targets(stripe_mock):
+    stripe_mock.search = [
+        _Sub(id='sub_incomplete', status='incomplete'),
+        _Sub(id='sub_paused', status='paused'),
+        _Sub(id='sub_unpaid', status='unpaid'),
+    ]
+
+    payment.cancel_app_subscription('app-1', uid='user-1')
+
+    assert [sid for sid, _ in stripe_mock.modified] == ['sub_unpaid']
+
+
+def test_search_escape_keeps_quotes_and_backslashes_inside_the_value(stripe_mock):
+    assert stripe_utils._search_escape("a'b") == "a\\'b"
+    assert stripe_utils._search_escape('a\\b') == 'a\\\\b'
+
+    stripe_utils.find_app_subscription_ids("x' OR metadata['uid']:'other", 'user-1')
+
+    assert stripe_mock.queries[-1] == (
+        "metadata['uid']:'user-1' AND metadata['app_id']:'x\\' OR metadata[\\'uid\\']:\\'other'"
+    )
+
+
+class _Request:
+    @staticmethod
+    async def body():
+        return b'{}'
+
+
+def test_purchase_still_grants_the_app_when_tagging_the_subscription_fails(monkeypatch):
+    session = {
+        'id': 'cs_1',
+        'client_reference_id': 'uid_user-1',
+        'metadata': {'app_id': 'app-1'},
+        'subscription': 'sub_1',
+        'customer': 'cus_1',
+    }
+    granted = []
+
+    def _modify(sub_id, **kwargs):
+        raise stripe.error.APIError('Stripe is unavailable', http_status=500)
+
+    monkeypatch.setattr(
+        payment.stripe_utils,
+        'parse_event',
+        lambda payload, sig: {'type': 'checkout.session.completed', 'data': {'object': session}},
+    )
+    monkeypatch.setattr(payment.stripe_utils, 'modify_subscription', _modify)
+    monkeypatch.setattr(payment, 'set_user_app_sub_customer_id', lambda app_id, uid, customer_id: None)
+    monkeypatch.setattr(
+        payment,
+        'paid_app',
+        lambda app_id, uid, current_period_end=None: granted.append((app_id, uid, current_period_end)),
+    )
+
+    assert asyncio.run(payment.stripe_webhook(_Request(), 'sig')) == {"status": "success"}
+    assert granted == [('app-1', 'user-1', None)]

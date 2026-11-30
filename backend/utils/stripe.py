@@ -397,15 +397,19 @@ def find_billable_app_subscription_ids(uid: str) -> list[str]:
     ]
 
 
+# incomplete/paused never billed and may reject cancel_at_period_end, so they are not cancel targets.
+CANCELABLE_APP_SUBSCRIPTION_STATUSES = frozenset({'active', 'trialing', 'past_due', 'unpaid'})
+
+
 def find_app_subscription_ids(app_id: str, uid: str) -> list[str]:
-    """Every non-terminal subscription for this uid+app_id (payment links create one customer per purchase)."""
+    """Every billing subscription for this uid+app_id (payment links create one customer per purchase)."""
     if not stripe.api_key:
         return []
     query = f"metadata['uid']:'{_search_escape(uid)}' AND metadata['app_id']:'{_search_escape(app_id)}'"
     return [
         subscription.id
         for subscription in stripe.Subscription.search(query=query, limit=100).auto_paging_iter()
-        if subscription.get('status') not in TERMINAL_SUBSCRIPTION_STATUSES
+        if subscription.get('status') in CANCELABLE_APP_SUBSCRIPTION_STATUSES
     ]
 
 
