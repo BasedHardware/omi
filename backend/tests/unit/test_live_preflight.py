@@ -519,6 +519,79 @@ class LivePreflightTest(unittest.TestCase):
         self.assertTrue(result[0], result[1])
         self.assertEqual(result[2]['series'], 1)
 
+    def pending_pod(self, name, node=None):
+        """A pod the deployment created; no node means the scheduler skipped it."""
+        spec = {'containers': [{'name': 'batch-pipeline-worker', 'image': 'batch-pipeline-worker'}]}
+        if node:
+            spec['nodeName'] = node
+        return {'metadata': {'name': name}, 'spec': spec, 'status': {'phase': 'Pending'}}
+
+    def test_unscheduled_pods_report_capacity_instead_of_missing_targets(self):
+        # The deployment's replica count includes pods the scheduler cannot place;
+        # they have no address and can never appear in a scrape, so counting them
+        # as expected refuses the job while every running pod is covered (SCA-5183).
+        pods = self.evidence['pods']['items']
+        pods.extend(self.pending_pod(f'batch-pipeline-worker-pending-{index}') for index in range(5))
+        self.gke_with_up_series([])
+        now = time.time()
+        self.up['data']['result'] = [
+            {'metric': {'pod': 'batch-pipeline-worker-0'}, 'values': [[now, '1']]},
+        ]
+        output = io.StringIO()
+        with redirect_stdout(output):
+            result = self.check()
+        self.assertTrue(result[0], result[1])
+        self.assertIn(
+            'RAMP_PREFLIGHT NOTE scrape_capacity job=batch-pipeline-worker-metrics running=1'
+            ' unscheduled=5 starting=0',
+            output.getvalue(),
+        )
+
+    def test_scheduled_starting_pod_reports_capacity_without_refusing(self):
+        # A bound pod is not a target until it runs, but it is also not evidence
+        # that a covered target vanished.
+        pods = self.evidence['pods']['items']
+        pods.append(self.pending_pod('batch-pipeline-worker-starting-0', node='gke-prod-node-1'))
+        self.gke_with_up_series([])
+        now = time.time()
+        self.up['data']['result'] = [
+            {'metric': {'pod': 'batch-pipeline-worker-0'}, 'values': [[now, '1']]},
+        ]
+        output = io.StringIO()
+        with redirect_stdout(output):
+            result = self.check()
+        self.assertTrue(result[0], result[1])
+        self.assertIn('running=1 unscheduled=0 starting=1', output.getvalue())
+
+    def test_no_running_target_refuses_even_with_a_fresh_series(self):
+        # A job keeps answering from the last series of a pod that is gone. With
+        # every pod still waiting there is no running target, so no per-pod
+        # coverage exists to grant and a fresh sibling series cannot stand in.
+        self.evidence['pods']['items'] = [
+            self.pending_pod(f'batch-pipeline-worker-pending-{index}') for index in range(3)
+        ]
+        self.gke_with_up_series([])
+        now = time.time()
+        self.up['data']['result'] = [
+            {'metric': {'pod': 'batch-pipeline-worker-gone'}, 'values': [[now, '1']]},
+        ]
+        result = self.check()
+        self.assertEqual(result[1], 'scrape_no_running_target')
+        self.assertEqual((result[2]['unscheduled'], result[2]['starting'], result[2]['series']), (3, 0, 1))
+
+    def test_target_with_unreadable_phase_still_requires_coverage(self):
+        # Only an explicit Pending/Unknown phase is capacity; a malformed pod
+        # cannot excuse a vanished target.
+        self.evidence['pods']['items'][0]['status'] = {}
+        self.gke_with_up_series([])
+        now = time.time()
+        self.up['data']['result'] = [
+            {'metric': {'pod': 'batch-pipeline-worker-other'}, 'values': [[now, '1']]},
+        ]
+        result = self.check()
+        self.assertEqual(result[1], 'scrape_targets_missing')
+        self.assertEqual((result[2]['expected'], result[2]['missing']), (1, 1))
+
     def test_metric_empty_zero_and_non_matrix(self):
         for result in ([], [{'values': [[1, '0']]}]):
             self.clean = {'status': 'success', 'data': {'resultType': 'matrix', 'result': result}}

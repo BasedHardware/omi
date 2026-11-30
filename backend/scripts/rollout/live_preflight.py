@@ -539,17 +539,29 @@ class Prover:
             latest.append({'value': value, 'age': age, 'metric': metric})
         return latest
 
-    def expected_targets(self, runtime: dict) -> list[str]:
-        """Scrape targets the runtime currently advertises.
+    def expected_targets(self, runtime: dict) -> tuple[list[str], dict]:
+        """Scrape targets the runtime currently advertises, plus its waiting pods.
 
-        GKE roles are scraped per pod, so every live pod that is not terminating
-        is an expected target and a missing one has to be visible by name. The
-        Cloud Run job is a single synthetic exporter whose per-instance series
-        describe ephemeral instances rather than targets, so it reports no names
-        and its presence check is that the exporter answers now.
+        GKE roles are scraped per pod, so every running pod that is not
+        terminating is an expected target and a missing one has to be visible by
+        name. A pod that has not started is not a scrape target: the scrape
+        configuration discovers targets from running pods, so an unscheduled
+        (or still starting) pod has no address to scrape and its absence proves
+        no coverage gap. Counting it as expected refuses a healthy job while the
+        deployment waits for capacity (SCA-5183), which says nothing about the
+        evidence the ramp depends on. Those pods are returned separately as
+        capacity so the shortfall stays visible in the output.
+
+        Only an explicit Pending/Unknown phase is excused; a pod whose phase
+        cannot be read still demands coverage, so a malformed reply cannot
+        launder a missing target.
+
+        The Cloud Run job is a single synthetic exporter whose per-instance
+        series describe ephemeral instances rather than targets, so it reports
+        no names and its presence check is that the exporter answers now.
         """
         if runtime['platform'] != 'gke':
-            return []
+            return [], {'pods': 0, 'unscheduled': 0, 'starting': 0}
         name = runtime.get('deployed_as', runtime['name'])
         pods = self.json_command(
             [
@@ -566,13 +578,26 @@ class Prover:
                 'json',
             ]
         )['items']
-        return [
-            pod['metadata']['name']
-            for pod in pods
-            if pod.get('status', {}).get('phase') not in ('Succeeded', 'Failed')
-            and not pod.get('metadata', {}).get('deletionTimestamp')
-            and pod.get('metadata', {}).get('name')
-        ]
+        targets = []
+        unscheduled = starting = 0
+        for pod in pods:
+            metadata = pod.get('metadata') or {}
+            if not metadata.get('name') or metadata.get('deletionTimestamp'):
+                continue
+            phase = (pod.get('status') or {}).get('phase')
+            if phase in ('Succeeded', 'Failed'):
+                continue
+            if phase in ('Pending', 'Unknown'):
+                # A bound pod is starting (image pull, init containers); an
+                # unbound one is waiting for capacity. Neither can carry a
+                # scrape series, so neither is evidence that coverage is lost.
+                if (pod.get('spec') or {}).get('nodeName'):
+                    starting += 1
+                else:
+                    unscheduled += 1
+                continue
+            targets.append(metadata['name'])
+        return targets, {'pods': unscheduled + starting, 'unscheduled': unscheduled, 'starting': starting}
 
     def check(self, key: str) -> tuple[bool, str, dict]:
         if not re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_-]*', key):
@@ -708,7 +733,29 @@ class Prover:
                     {'key': key, 'job': entry['name'], 'matcher': matcher, 'up': 'absent'},
                 )
             fresh = [s for s in samples if s['value'] == 1 and s['age'] <= SCRAPE_STALE_SECONDS]
-            expected = self.expected_targets(runtime)
+            expected, capacity = self.expected_targets(runtime)
+            if capacity['pods']:
+                print(
+                    f"RAMP_PREFLIGHT NOTE scrape_capacity job={entry['name']} running={len(expected)}"
+                    f" unscheduled={capacity['unscheduled']} starting={capacity['starting']}"
+                )
+            if not expected and capacity['pods']:
+                # Every pod that exists is still waiting. A job can answer from
+                # the last series of a pod that is gone, so the fresh samples
+                # below say nothing about a runtime with no running target: there
+                # is no per-pod coverage to grant.
+                return (
+                    False,
+                    'scrape_no_running_target',
+                    {
+                        'key': key,
+                        'job': entry['name'],
+                        'matcher': matcher,
+                        'unscheduled': capacity['unscheduled'],
+                        'starting': capacity['starting'],
+                        'series': len(samples),
+                    },
+                )
             if expected:
                 # Presence per expected pod, matched on the scrape configuration's
                 # `pod` label: `instance` carries the target address (IP:port), not
