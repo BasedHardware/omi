@@ -15977,4 +15977,7 @@ class AppLocalizationsHr extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'Kopije razgovora koje već imaš. Ostaju na ovom telefonu dok poslužitelj ne potvrdi da ništa ne nedostaje, a zatim se same obrišu.';
+
+  @override
+  String get cancelCheckMyOmi => 'Provjeri moj Omi';
 }

@@ -267,3 +267,127 @@ def test_dispatch_validation_is_early_and_literal(tmp_path, updates, typed, ref,
     assert (result.returncode == 0) == accepted
     assert not (tmp_path / 'injected').exists()
     assert result.stdout == result.stderr == b''
+
+
+IMAGE_REFERENCE = 'gcr.io/based-hardware/backend@sha256:' + 'a' * 64
+OTHER_REFERENCE = 'gcr.io/based-hardware/backend@sha256:' + 'b' * 64
+
+
+@pytest.mark.parametrize(
+    'mode,updates,accepted',
+    [
+        ('deploy', {}, True),
+        ('deploy', {'image_reference': IMAGE_REFERENCE}, True),
+        ('deploy', {'image_reference': IMAGE_REFERENCE, 'image_tag': 'abc1234'}, False),
+        ('deploy', {'image_reference': 'gcr.io/based-hardware/backend:abc1234'}, False),
+        ('deploy', {'image_reference': 'sha256:' + 'a' * 64}, False),
+        ('deploy', {'image_reference': IMAGE_REFERENCE.replace('backend', 'pusher')}, False),
+        ('deploy', {'image_reference': IMAGE_REFERENCE[:-1]}, False),
+        ('deploy', {'image_reference': IMAGE_REFERENCE + '\n'}, False),
+        ('deploy', {'image_reference': IMAGE_REFERENCE + ' $(touch injected)'}, False),
+        ('rollback', {}, True),
+        ('rollback', {'image_reference': IMAGE_REFERENCE}, False),
+        ('private-env-migrate', {'image_reference': IMAGE_REFERENCE}, False),
+        (
+            'image-only',
+            {'image_reference': IMAGE_REFERENCE, 'evidence_request': json.dumps({'image': IMAGE_REFERENCE})},
+            True,
+        ),
+        (
+            'image-only',
+            {'image_reference': OTHER_REFERENCE, 'evidence_request': json.dumps({'image': IMAGE_REFERENCE})},
+            False,
+        ),
+        ('image-only', {'image_reference': IMAGE_REFERENCE}, False),
+    ],
+)
+def test_image_reference_is_validated_before_checkout(tmp_path, mode, updates, accepted):
+    _assert_image_reference_dispatch(tmp_path, mode, 'prod', updates, accepted)
+
+
+@pytest.mark.parametrize('mode', ['deploy', 'rollback'])
+def test_development_refuses_image_reference_and_keeps_its_other_dispatches(tmp_path, mode):
+    # Only prod keeps a serving digest on a later chart-only run.
+    _assert_image_reference_dispatch(tmp_path / 'plain', mode, 'development', {}, True)
+    _assert_image_reference_dispatch(tmp_path / 'tag', mode, 'development', {'image_tag': 'abc1234'}, True)
+    _assert_image_reference_dispatch(
+        tmp_path / 'digest', mode, 'development', {'image_reference': IMAGE_REFERENCE}, False
+    )
+
+
+def _assert_image_reference_dispatch(tmp_path, mode, environment, updates, accepted):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    workflow = yaml.safe_load((ROOT / '.github/workflows/gcp_backend_listen_helm.yml').read_text())
+    first = workflow['jobs']['helm-upgrade']['steps'][0]
+    assert first['env']['DISPATCH_IMAGE_REFERENCE'] == '${{ inputs.image_reference }}'
+    inputs = dict(mode=mode, environment=environment, image_tag='', image_reference='', evidence_request='')
+    inputs.update(updates)
+    event = tmp_path / 'event.json'
+    event.write_text(json.dumps({'inputs': inputs}))
+    result = subprocess.run(
+        ['bash', '-c', first['run']],
+        cwd=tmp_path,
+        capture_output=True,
+        env={
+            **os.environ,
+            'DISPATCH_MODE': mode,
+            'DISPATCH_ENVIRONMENT': environment,
+            'DISPATCH_IMAGE_REFERENCE': inputs['image_reference'],
+            'GITHUB_EVENT_PATH': str(event),
+            'GITHUB_REF': 'refs/heads/main',
+            'GITHUB_RUN_ATTEMPT': '1',
+        },
+        timeout=5,
+    )
+    assert (result.returncode == 0) == accepted
+    assert not (tmp_path / 'injected').exists()
+    assert result.stdout == result.stderr == b''
+
+
+def test_evidence_takes_only_the_image_its_request_names(tmp_path):
+    workflow = yaml.safe_load((ROOT / '.github/workflows/gcp_backend_listen_helm.yml').read_text())
+    first = workflow['jobs']['helm-upgrade']['steps'][0]
+    request = {'image_only': {}, 'overlay_state': 'references', 'image': IMAGE_REFERENCE}
+    for reference, accepted in (('', True), (IMAGE_REFERENCE, True), (OTHER_REFERENCE, False)):
+        inputs = dict(
+            mode='evidence',
+            environment='prod',
+            branch='main',
+            expected_sha='a' * 40,
+            evidence_request_id='a' * 32,
+            control_sha='',
+            helm_revision='',
+            listen_edge_image_digest='',
+            break_glass_lock='false',
+            image_tag='',
+            image_reference=reference,
+            evidence_request=json.dumps(request),
+        )
+        event = tmp_path / 'event.json'
+        event.write_text(json.dumps({'inputs': inputs}))
+        result = subprocess.run(
+            ['bash', '-c', first['run']],
+            cwd=tmp_path,
+            capture_output=True,
+            env={
+                **os.environ,
+                'DISPATCH_MODE': 'evidence',
+                'DISPATCH_ENVIRONMENT': 'prod',
+                'DISPATCH_IMAGE_REFERENCE': reference,
+                'GITHUB_EVENT_PATH': str(event),
+                'GITHUB_REF': 'refs/heads/main',
+                'GITHUB_RUN_ATTEMPT': '1',
+            },
+            timeout=5,
+        )
+        assert (result.returncode == 0) == accepted, reference
+
+
+def test_image_only_admission_binds_the_reference_to_its_proof():
+    workflow = yaml.safe_load((ROOT / '.github/workflows/gcp_backend_listen_helm.yml').read_text())
+    steps = {s['name']: s for s in workflow['jobs']['helm-upgrade']['steps']}
+    admission = steps['Validate image-only Listen admission']['run']
+    assert '.image_tag == ""' in admission
+    assert (
+        '(.image_reference // "") as $ref | $ref == "" or (.evidence_request | fromjson | .image == $ref)' in admission
+    )

@@ -15853,4 +15853,7 @@ class AppLocalizationsAr extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'نسخ من محادثات لديك بالفعل. تبقى على هذا الهاتف حتى يؤكد الخادم أن لا شيء مفقود، ثم تُمسح تلقائيًا.';
+
+  @override
+  String get cancelCheckMyOmi => 'تحقّق من Omi';
 }

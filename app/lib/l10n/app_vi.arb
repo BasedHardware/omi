@@ -4793,5 +4793,6 @@
     "deviceCheckingCopiesCaption": "cuộc trò chuyện đã ghi âm",
     "deviceCatchUpAlsoChecking": "+ {duration} đang được kiểm tra",
     "onTheWayCheckingTitle": "Đang được kiểm tra",
-    "onTheWayCheckingFootnote": "Bản sao của những cuộc trò chuyện bạn đã có. Chúng sẽ ở lại trên điện thoại này cho đến khi máy chủ xác nhận không thiếu gì, sau đó tự động xóa sạch."
+    "onTheWayCheckingFootnote": "Bản sao của những cuộc trò chuyện bạn đã có. Chúng sẽ ở lại trên điện thoại này cho đến khi máy chủ xác nhận không thiếu gì, sau đó tự động xóa sạch.",
+    "cancelCheckMyOmi": "Kiểm tra Omi của tôi"
 }

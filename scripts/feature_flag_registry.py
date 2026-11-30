@@ -49,6 +49,7 @@ SWIFT_FLAG = re.compile(
     r'\bstatic\s+let\s+\w*(?:flagName|FlagName|FlagKey|Flag|enabledFlag|killSwitchFlag|enableFlag)\s*=\s*"([^"\n]+)"'
 )
 SWIFT_LITERAL = re.compile(r'\bisFeatureEnabled\s*\(\s*"([^"\n]+)"')
+SWIFT_RUNTIME_ENV = re.compile(r'\bProcessInfo\.processInfo\.environment\s*\[\s*"([A-Z][A-Z0-9_]*)"\s*\]')
 SWIFT_STRING_CONSTANT = re.compile(r'\bstatic\s+let\s+([A-Za-z_]\w*)\s*=\s*"([^"\n]+)"')
 SWIFT_POSTHOG_CONSTANT_READ = re.compile(r'\bgetFeatureFlag\s*\(\s*(?:Self\.)?([A-Za-z_]\w*)\s*[,)]')
 SWIFT_HEADER = re.compile(
@@ -566,7 +567,7 @@ def extract_code_reads(root: Path, known: set[str]) -> list[Read]:
             matches = python_reads(path, text, known)
         else:
             patterns = (
-                (SWIFT_FLAG, SWIFT_LITERAL, SWIFT_HEADER)
+                (SWIFT_FLAG, SWIFT_LITERAL, SWIFT_HEADER, SWIFT_RUNTIME_ENV)
                 if path.endswith(".swift")
                 else (
                     (DART_DEFINITION, DART_MASTER)
@@ -584,7 +585,8 @@ def extract_code_reads(root: Path, known: set[str]) -> list[Read]:
                         if pattern is BUILD_DEFINE
                         else match[1]
                     )
-                    if pattern is NODE_RUNTIME_ENV and key not in known:
+                    # Only cataloged runtime environment reads are flag paths here.
+                    if pattern in (NODE_RUNTIME_ENV, SWIFT_RUNTIME_ENV) and key not in known:
                         continue
                     if not key.startswith("--"):
                         matches.append((key, text.count("\n", 0, match.start()) + 1))

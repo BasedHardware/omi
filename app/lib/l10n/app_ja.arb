@@ -4793,5 +4793,6 @@
     "deviceCheckingCopiesCaption": "記録済みの会話",
     "deviceCatchUpAlsoChecking": "+ {duration} 確認中",
     "onTheWayCheckingTitle": "確認中",
-    "onTheWayCheckingFootnote": "すでにお持ちの会話のコピーです。サーバーが欠落がないことを確認するまでこの端末に残り、その後は自動的に消去されます。"
+    "onTheWayCheckingFootnote": "すでにお持ちの会話のコピーです。サーバーが欠落がないことを確認するまでこの端末に残り、その後は自動的に消去されます。",
+    "cancelCheckMyOmi": "Omiを確認"
 }

@@ -16074,4 +16074,7 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'Copies de conversations que vous avez déjà. Elles restent sur ce téléphone jusqu\'à ce que le serveur confirme qu\'il ne manque rien, puis s\'effacent automatiquement.';
+
+  @override
+  String get cancelCheckMyOmi => 'Vérifier mon Omi';
 }

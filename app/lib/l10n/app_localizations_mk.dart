@@ -16007,4 +16007,7 @@ class AppLocalizationsMk extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'Копии од разговорите што веќе ги имате. Тие остануваат на овој телефон додека серверот не потврди дека ништо не недостасува, а потоа се бришаат сами.';
+
+  @override
+  String get cancelCheckMyOmi => 'Провери го мојот Omi';
 }

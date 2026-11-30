@@ -16007,4 +16007,7 @@ class AppLocalizationsTe extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'మీకు ఇప్పటికే ఉన్న సంభాషణల కాపీలు. ఏమీ లేకపోవడం లేదని సర్వర్ నిర్ధారించే వరకు అవి ఈ ఫోన్‌లో ఉంటాయి, తర్వాత స్వయంగా తొలగిపోతాయి.';
+
+  @override
+  String get cancelCheckMyOmi => 'నా Omiని తనిఖీ చేయండి';
 }

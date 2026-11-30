@@ -4793,5 +4793,6 @@
     "deviceCheckingCopiesCaption": "conversaciones grabadas",
     "deviceCatchUpAlsoChecking": "+ {duration} en comprobación",
     "onTheWayCheckingTitle": "En comprobación",
-    "onTheWayCheckingFootnote": "Copias de conversaciones que ya tienes. Permanecen en este teléfono hasta que el servidor confirme que no falta nada, y luego se borran solas."
+    "onTheWayCheckingFootnote": "Copias de conversaciones que ya tienes. Permanecen en este teléfono hasta que el servidor confirme que no falta nada, y luego se borran solas.",
+    "cancelCheckMyOmi": "Revisar mi Omi"
 }

@@ -15933,4 +15933,7 @@ class AppLocalizationsDa extends AppLocalizations {
   @override
   String get onTheWayCheckingFootnote =>
       'Kopier af samtaler, du allerede har. De bliver på denne telefon, indtil serveren bekræfter, at intet mangler, og derefter ryddes de af sig selv.';
+
+  @override
+  String get cancelCheckMyOmi => 'Tjek min Omi';
 }
