@@ -25,6 +25,13 @@ from utils.observability.fallback import record_fallback
 from utils.other.relay_recovery_metrics import SAMPLES
 
 
+def _receipt_frame(row):
+    source = row.get('source')
+    if source and ('ring_mark' in source or 'mic_sample' in source):
+        return {**row, 'source': {key: source[key] for key in ('capture_root', 'clock_epoch', 'source_frame')}}
+    return row
+
+
 class LiveAudioArchive:
     def __init__(self, host):
         self.host = host
@@ -392,7 +399,8 @@ class LiveAudioArchive:
                     receipt=receipt.to_dict(),
                     capture_root=self.capture_session_id,
                     channel=str(channel),
-                    frames=frames,
+                    # Released clients validate a closed schema for receipt source triples.
+                    frames=[_receipt_frame(row) for row in frames],
                 )
                 if (
                     channel == 0

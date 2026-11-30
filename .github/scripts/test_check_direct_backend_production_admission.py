@@ -48,6 +48,26 @@ class DirectBackendProductionAdmissionTests(unittest.TestCase):
                 CHECKER.validate(root),
             )
 
+    def test_listen_permission_checkout_cannot_use_mutable_source_or_run_as_deploy(self):
+        source = (ROOT / CHECKER.LISTEN_WORKFLOW).read_text()
+        self.assertTrue(CHECKER.listen_canary_checkout_is_bound(source))
+        for old, new in (
+            ("ref: ${{ github.sha }}", "ref: main"),
+            (
+                "github.event_name == 'workflow_dispatch' && inputs.mode == 'canary-permissions'",
+                "github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy'",
+            ),
+            (
+                "environment: ${{ github.event.inputs.environment == 'prod' && 'prod' || 'development' }}",
+                "environment: prod",
+            ),
+            ('"$DISPATCH_ENVIRONMENT" != prod', '"$DISPATCH_ENVIRONMENT" == prod'),
+            ("path: .github/listen-canary-control", "path: ."),
+            ("inputs.mode != 'canary-permissions'", "inputs.mode == 'canary-permissions'"),
+        ):
+            with self.subTest(new=new):
+                self.assertFalse(CHECKER.listen_canary_checkout_is_bound(source.replace(old, new, 1)))
+
     def test_evidence_source_cannot_use_mutable_or_candidate_controls(self):
         # Mutate the actual checked-in pin/comment spelling, not an obsolete alias fixture.
         source = (ROOT / CHECKER.LISTEN_WORKFLOW).read_text()

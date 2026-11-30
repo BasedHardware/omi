@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/services/experiments/wal_source_positions.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/wal_ring_position.dart';
 
 /// One batch is one server-side sync job, and a job must finish inside the
 /// backend's 600s stale guard (backend/database/sync_jobs.py). The job's cost
@@ -45,7 +47,7 @@ final _captureClaimNamePattern = RegExp(r'^[A-Za-z0-9_.\-]{1,255}$');
 String _walUploadFileName(Wal wal) =>
     (wal.filePath != null && wal.filePath!.isNotEmpty) ? wal.filePath!.split('/').last : wal.getFileName();
 
-Map<String, dynamic>? _captureEvidenceClaim(Wal wal, String name) {
+Map<String, dynamic>? _legacyCaptureClaim(Wal wal, String name) {
   final root = wal.captureRoot;
   final start = wal.sourceFrameStart;
   final epoch = wal.sourceClockEpoch;
@@ -74,7 +76,43 @@ Map<String, dynamic>? _captureEvidenceClaim(Wal wal, String name) {
   };
 }
 
-bool captureEvidenceWalClaimable(Wal wal) => _captureEvidenceClaim(wal, _walUploadFileName(wal)) != null;
+bool captureEvidenceWalClaimable(Wal wal) => _legacyCaptureClaim(wal, _walUploadFileName(wal)) != null;
+
+Map<String, dynamic>? _captureEvidenceClaim(Wal wal, String name) {
+  final legacy = _legacyCaptureClaim(wal, name);
+  if (!WalSourcePositions.enabled ||
+      wal.fileSha256 == null ||
+      wal.totalFrames <= 0 ||
+      wal.channel != 1 ||
+      !_captureClaimNamePattern.hasMatch(name)) {
+    return legacy;
+  }
+  final ring = wal.ringPosition;
+  final mic = wal.micSampleStart;
+  final Map<String, dynamic> position;
+  if (ring != null && wal.codec.isOpusSupported()) {
+    position = {
+      ...ring.toJson(),
+      'device': ringDeviceKey(wal.device),
+      'kind': wal.downloadRingId == null ? 'live' : 'drain'
+    };
+  } else if (mic != null && wal.micEpoch != null && legacy != null && wal.codec == BleAudioCodec.pcm16) {
+    position = {'kind': 'mic', 'sample': mic, 'epoch': wal.micEpoch};
+  } else {
+    return legacy;
+  }
+  final claim = {
+    ...?legacy,
+    'name': name,
+    'frame_count': wal.totalFrames,
+    'rate_hz': wal.sampleRate,
+    'channel': 'mono',
+    'codec': wal.codec == BleAudioCodec.pcm16 ? 'pcm16' : 'opus',
+    'position': {...position, 'sha256': wal.fileSha256, 'samples_per_frame': wal.frameSize},
+  };
+  // A single oversized record table must still be uploadable.
+  return _encodeCaptureEvidenceClaims([claim]) == null ? legacy : claim;
+}
 
 final _syncTimestampTokenPattern = RegExp(r'_([0-9]+(?:\.[0-9]+)?)\.bin$');
 
@@ -253,7 +291,8 @@ List<Wal> nextSyncUploadBatch(List<Wal> pending, int nowSeconds, {String Functio
             _walLocationBatchKey(wal) == locationKey,
       )
       .toList();
-  if (_captureEvidenceClaim(group.first, _walUploadFileName(group.first)) == null) {
+  final firstClaim = _captureEvidenceClaim(group.first, _walUploadFileName(group.first));
+  if (firstClaim == null) {
     return _takeWithinBudget(group.where((wal) => _captureEvidenceClaim(wal, _walUploadFileName(wal)) == null));
   }
   final batch = <Wal>[];
@@ -264,7 +303,7 @@ List<Wal> nextSyncUploadBatch(List<Wal> pending, int nowSeconds, {String Functio
     if (!_batchHasRoom(batch.length, batchSeconds, wal)) break;
     final name = _walUploadFileName(wal);
     final claim = _captureEvidenceClaim(wal, name);
-    if (claim == null) continue;
+    if (claim == null || claim.containsKey('position') != firstClaim.containsKey('position')) continue;
     if (names.contains(name)) break;
     if (_encodeCaptureEvidenceClaims([...claims, claim]) == null) break;
     claims.add(claim);
