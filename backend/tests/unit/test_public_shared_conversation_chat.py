@@ -1450,3 +1450,174 @@ def test_every_cut_of_a_valid_element_is_a_valid_prefix():
         text = data[:cut].decode('utf-8', 'ignore')
         pending = len(text.encode()) != cut
         assert conversations_db._json_value_cut(text, 0, pending), data[:cut]
+
+
+def _malformed_at(data: bytes, mutated_at: int):
+    """(kind, byte) of a strict reading of the whole un-cut card, or None when it is valid. ``utf8``: the exact first
+    byte at which no completion is valid UTF-8 (a buffered sequence must be able to complete to a scalar). ``constant``:
+    a NaN or Infinity at the mutation. ``json``: the decoder's error position (for a number, possibly before the byte
+    where it is first known to be malformed)."""
+    import codecs
+
+    decoder = codecs.getincrementaldecoder('utf-8')()
+    for index in range(len(data)):
+        try:
+            decoder.decode(data[index : index + 1], final=False)
+        except UnicodeDecodeError:
+            return 'utf8', index
+        buffered = decoder.getstate()[0]
+        if buffered and not conversations_db._utf8_completes(buffered):
+            return 'utf8', index
+    if decoder.getstate()[0]:
+        return 'utf8', len(data)
+    text = data.decode('utf-8')
+
+    def constant(name: str):
+        raise ValueError(name)
+
+    try:
+        value = json.loads(text, parse_constant=constant)
+    except json.JSONDecodeError as error:
+        if error.msg.startswith('Unterminated string'):
+            return 'json', len(data)  # known only at the end of the data
+        return 'json', len(text[: error.pos].encode())
+    except ValueError:
+        return 'constant', mutated_at + data[mutated_at : mutated_at + 1].count(b'-')  # its first non-JSON character
+    if not isinstance(value, list) or not all(isinstance(s, dict) and isinstance(s.get('text'), str) for s in value):
+        return 'json', len(data)
+    return None
+
+
+def _segment_end(data: bytes, count: int) -> int:
+    """The byte just past the ``count``-th element of the JSON array ``data`` begins with (each parsed in place)."""
+    text = data[:_DIFFERENTIAL_LIMIT].decode('utf-8', 'ignore')
+    decoder, index = json.JSONDecoder(), text.index('[') + 1
+    for _ in range(count):
+        while text[index] in ' ,':
+            index += 1
+        _, index = decoder.raw_decode(text, index)
+    return len(text[:index].encode())
+
+
+_DIFFERENTIAL_LIMIT = 2048
+_FINALS = [
+    {'id': 'a', 'text': 'café "quoted" \\ back ✓ \U0001d11e tab\t', 'start': -1.5e3, 'end': 12.25},
+    {'id': 'b', 'text': 'plain words here', 'is_user': True, 'speaker_id': 3, 'start': 0, 'end': 1e-7},
+    {'id': 'c', 'text': 'üñîçødé', 'is_user': False, 'start': 120, 'end': 121.5},
+]
+_MUTATIONS = [
+    b'\xed',
+    b'\xa0',
+    b'\xc3',
+    b'\xff',
+    b'\x80',
+    b'\x00',
+    b'"',
+    b'\\',
+    b',',
+    b'}',
+    b']',
+    b'.',
+    b'e',
+    b'-',
+    b'0',
+    b' ',
+    b'NaN',
+    b'Infinity',
+    b'-Infinity',
+]
+
+
+def _differential_cards():
+    """(card bytes, cut offset into the final segments, final segment ends) for every cut of the final segments."""
+    lead = [{'id': f'f{i}', 'text': 'filler words ' * 6, 'start': i} for i in range(12)]
+    base = json.dumps(lead, ensure_ascii=False).encode()[:-1] + b', '
+    finals = json.dumps(_FINALS, ensure_ascii=False).encode()[1:]
+    ends, depth, in_string, escaped = [], 0, False, False
+    for index, byte in enumerate(finals):  # the byte offset just past each final segment's closing brace
+        char = chr(byte)
+        if in_string:
+            escaped, in_string = (False, in_string) if escaped else (char == '\\', char != '"')
+        elif char == '"':
+            in_string = True
+        elif char == '{':
+            depth += 1
+        elif char == '}':
+            depth -= 1
+            if depth == 0:
+                ends.append(index + 1)
+    assert len(base) + len(finals) < _DIFFERENTIAL_LIMIT and len(ends) == 3
+    for offset in range(len(finals)):
+        pad = _DIFFERENTIAL_LIMIT - len(base) - offset
+        yield base + b' ' * pad + finals, len(base) + pad, ends, lead
+
+
+def _excerpt(data: bytes):
+    try:
+        return conversations_db._decode_public_transcript_segments_bounded(
+            'owner-1',
+            zlib.compress(data),
+            compressed=True,
+            max_stored_bytes=1 << 20,
+            max_decoded_bytes=_DIFFERENTIAL_LIMIT,
+            retain_anchors=True,
+            truncate=True,
+        )
+    except ValueError:
+        return None
+
+
+def test_differential_every_cut_and_mutated_tail_against_a_strict_reading():
+    """Review round 9: for valid cards cut at every byte of their last segments, the excerpt is exactly the complete
+    leading segments. For every single-symbol mutation of the last 8 bytes before the cut (surrogates, invalid UTF-8,
+    control bytes, structural characters, NaN/Infinity and number fragments): when a strict reading of the whole
+    un-cut card can tell it is malformed before the cut, the read refuses it (404, as main); an excerpt is only ever
+    the card's leading segments."""
+    checked = refused = 0
+    for data, start, ends, lead in _differential_cards():
+        cut = _DIFFERENTIAL_LIMIT - start  # bytes of the final segments inside the limit
+        ids = [s['id'] for s in lead] + [s['id'] for s in _FINALS]
+        complete = [s['id'] for s in lead] + [s['id'] for s, end in zip(_FINALS, ends) if end <= cut]
+        result = _excerpt(data)
+        assert result is not None and [s['id'] for s in result] == complete, cut
+        for position in range(_DIFFERENTIAL_LIMIT - 8, _DIFFERENTIAL_LIMIT):
+            for symbol in _MUTATIONS:
+                mutated = data[:position] + symbol + data[position + 1 :]
+                malformed = _malformed_at(mutated, position)
+                result = _excerpt(mutated)
+                checked += 1
+                refused += result is None
+                if malformed is None or result is None:
+                    continue
+                kind, at = malformed
+                where = (cut, position, symbol, kind, at)
+                # Exactly known before the cut: refused, as main refuses the card.
+                assert not (kind in ('utf8', 'constant') and at < _DIFFERENTIAL_LIMIT), where
+                # Otherwise the excerpt never contains the malformed part: every returned segment ends before it.
+                returned = [s['id'] for s in result]
+                assert returned == ids[: len(returned)], where
+                assert _segment_end(mutated, len(returned)) <= at, where
+    assert checked > 30_000 and refused > 1_000
+
+
+@pytest.mark.parametrize('surrogate', [b'\xed\xa0', b'\xed\xbf'])
+@pytest.mark.parametrize('where', [b'{"text": "abc', b'{"te'])
+def test_truncating_read_refuses_a_surrogate_prefix_at_the_cutoff(surrogate, where):
+    """Review round 9: a UTF-8 prefix no character completes (a surrogate), in a string value or an object key, at
+    the 512 KiB cutoff: refused (404), as main."""
+    head = b'[{"text": "first"}, ' + where
+    limit = 512 * 1024
+    prefix = head + b'x' * (limit - len(head) - len(surrogate)) + surrogate
+    assert len(prefix) == limit
+    blob = zlib.compress(prefix + b'\x80"}]')
+    assert _shared(blob) is None
+
+
+@pytest.mark.parametrize('constant', [b'NaN', b'Infinity', b'-Infinity'])
+def test_truncating_read_refuses_non_json_constants_in_complete_segments(constant):
+    """Review round 9: NaN and Infinity are not JSON; one inside a complete segment of an excerpt refuses the card."""
+    segments = json.dumps(_segments(3_000)).encode()
+    bad = b'{"text": "x", "start": ' + constant + b'}'
+    blob = zlib.compress(b'[' + json.dumps(_segments(5)).encode()[1:-1] + b', ' + bad + b', ' + segments[1:])
+    assert len(zlib.decompress(blob)) > 512 * 1024
+    assert _shared(blob) is None

@@ -829,13 +829,39 @@ def _json_value_cut(text: str, index: int, pending: bool = False) -> bool:
     return not pending
 
 
+def _utf8_completes(buffered: bytes) -> bool:
+    """Whether some continuation completes ``buffered`` (a cut-off UTF-8 sequence) to a valid Unicode scalar: never a
+    surrogate (ED A0..BF) or a form past U+10FFFF."""
+    lead = buffered[0]
+    size = 2 if 0xC2 <= lead <= 0xDF else 3 if 0xE0 <= lead <= 0xEF else 4 if 0xF0 <= lead <= 0xF4 else 0
+    missing = size - len(buffered)
+    if missing <= 0:
+        return False
+    seconds = range(0x80, 0xC0) if len(buffered) == 1 else (None,)
+    for second in seconds:
+        tail = (bytes([second]) + b'\x80' * (missing - 1)) if second is not None else b'\x80' * missing
+        try:
+            (buffered + tail).decode('utf-8')
+            return True
+        except UnicodeDecodeError:
+            continue
+    return False
+
+
 def _leading_json_segments(prefix: bytes, max_segments: int) -> List[Any]:
     """The complete leading elements (at most ``max_segments``) of a JSON array cut at ``prefix``'s end: strict UTF-8
     up to the cut, every complete element well formed, and the element at the cut a valid prefix of one."""
     utf8 = codecs.getincrementaldecoder('utf-8')()
     text = utf8.decode(prefix, final=False)
-    pending = bool(utf8.getstate()[0])  # the cut split a UTF-8 character
-    decoder = json.JSONDecoder()
+    buffered = utf8.getstate()[0]
+    pending = bool(buffered)  # the cut split a UTF-8 character
+    if pending and not _utf8_completes(buffered):
+        raise ValueError('a UTF-8 prefix no character completes')  # a surrogate (ED A0) or an over-long form
+
+    def constant(name: str) -> Any:
+        raise ValueError(f'{name} is not JSON')
+
+    decoder = json.JSONDecoder(parse_constant=constant)
 
     def skip(index: int) -> int:
         while index < len(text) and text[index] in _JSON_SPACE:
