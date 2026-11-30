@@ -1,3 +1,7 @@
+// The one-time Home page that invites someone to use Omi from ChatGPT, Claude or another agent,
+// shown after their first day (ConnectAiPrompt decides when). Each row opens the same connect sheet
+// Settings › Connect an Agent uses.
+
 import 'package:flutter/material.dart';
 
 import 'package:omi/pages/settings/connect_agent/agent_key_sheet.dart';
