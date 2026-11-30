@@ -85,16 +85,17 @@ measured for this change.
 - `RECORD_WAL_SOURCE_POSITIONS_ENABLED=false` restores the previous server
   comparison and stops new position measurement. Apply it on listen to
   suppress the new immutable frame fields and on backend-sync to stop new
-  position settlement. Missing or true enables both. Existing receipts remain
+  position settlement. Missing or true allows both. Existing receipts remain
   readable during rollback.
-- The new comparison is on by default for negotiated uploads. Writing a
-  receipt still requires backend-sync and Release's existing
+- A negotiated upload runs the new comparison when it qualifies for position
+  settlement. Writing a receipt requires backend-sync and Release's existing
   `RECORD_WAL_DUPLICATE_SOURCE_FENCE_VERIFIED=true` and an explicit
   `RECORD_WAL_DUPLICATE_PERCENT` cohort (1, 10, 50 or 100; unset is 0). The
-  fence alone only qualifies the source: positioned uploads are then measured,
-  not settled. Shadow windows still restrict writes. Handoff may be on. Historical claims retain the old dark
-  default and handoff exclusion. Release must still qualify retention, erasure
-  and merge writers before setting the fence.
+  fence alone qualifies the source. Outside the cohort, position proof reads
+  run only when envelope handoff settlement is enabled, to screen for conflicts.
+  Shadow windows still restrict writes. Handoff may be on. Historical claims
+  retain the old dark default and handoff exclusion. Release must still qualify
+  retention, erasure and merge writers before setting the fence.
 
 The source inventory keeps the existing bounded read budget and completed
 record prerequisites. Suppressed marks during catch-up, loss of the final mark

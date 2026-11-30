@@ -323,9 +323,9 @@ async def evaluate(
                 shadow_checks.labels('disagree' if disagree else 'agree').inc()
             if not complete or disagree or any(value is None for value in placements):
                 return None
-            await run_blocking(storage_executor, _recheck, data, budget)
             if positioned and current != 'settle':
                 return None
+            await run_blocking(storage_executor, _recheck, data, budget)
             if (position_mode(uid) if positioned else select(uid, content_id)[0]) != current:
                 return None
             settled = await run_blocking(
