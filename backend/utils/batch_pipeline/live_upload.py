@@ -24,6 +24,7 @@ from config.batch_pipeline import (
 )
 from config.policy import resolve_batch_policy
 from config.record_gap_fill import gap_fill_enabled
+from config.batch_pipeline_record_wal_handoff import settle_enabled as record_wal_settle_enabled
 from config.record_wal_duplicate import MERGE_TARGET_FIELD, RECEIPT_FIELD
 from config.batch_pipeline_coverage_wait import (
     coverage_wait_memo_enabled,
@@ -516,7 +517,7 @@ async def _answer_registered_upload(
     # their own custody/status handle, never that old job's completed status.
     hold = not prior and (record_wal_handoff.handoff_enabled() or row.get('record_wal_handoff_present'))
     outcome, speech = None, 0.0
-    if hold and record_wal_handoff.settle_enabled():
+    if hold and record_wal_settle_enabled():
         # Phase 2 decides before any custody write. While the record is still
         # open its units can trail the phone copy: keep today's retry answer
         # rather than hold an original that nothing would re-check.

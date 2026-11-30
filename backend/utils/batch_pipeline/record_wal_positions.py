@@ -1,6 +1,6 @@
 """Place uploaded original frames using independently archived source marks."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from itertools import islice
 
 from prometheus_client import Counter as Metric
@@ -19,7 +19,7 @@ for kind in ('drain', 'live', 'mic'):
 
 
 def claimed_seconds(claims):
-    totals = Counter()
+    totals: defaultdict[tuple[str, str], float] = defaultdict(float)
     for claim in claims.values():
         if pos := claim.get('position'):
             totals[pos['kind'], 'unknown'] += claim['frame_count'] * pos['samples_per_frame'] / claim['rate_hz']

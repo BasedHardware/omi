@@ -6,7 +6,7 @@ from pathlib import Path
 
 import logging
 
-from config.batch_pipeline_record_wal_handoff import handoff_enabled, settle_enabled
+from config.batch_pipeline_record_wal_handoff import handoff_enabled
 from database import record_wal_handoff as receipts
 from database.record_wal_capacity import CapacityExceeded
 from database.batch_pipeline_privacy import BatchPrivacyBlocked

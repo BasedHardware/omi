@@ -74,7 +74,7 @@ def envelope_db(samples: np.ndarray, hop: int = HOP_SAMPLES) -> np.ndarray:
 class _RecordEnvelope:
     """Record unit envelopes on one clock, fetched lazily and kept small (100 values/s)."""
 
-    def __init__(self, jobs, artifacts):
+    def __init__(self, jobs: list[dict], artifacts):
         self._items = [
             WorkItem(**{field.name: job[field.name] for field in fields(WorkItem) if field.name in job})
             for job in sorted(jobs, key=lambda job: (job['capture_at'], job['segment_id']))
@@ -109,7 +109,7 @@ class _RecordEnvelope:
         return best
 
 
-def envelope_coverage(units, jobs, artifacts) -> tuple[str, float]:
+def envelope_coverage(units, jobs: list[dict], artifacts) -> tuple[str, float]:
     """``(outcome, speech_seconds)`` for decoded phone ``units`` against record ``jobs``.
 
     ``units`` yields objects with ``wav``, ``capture_at`` and ``duration_seconds``

@@ -371,7 +371,7 @@ async def evaluate(
         return None
     except Exception:
         outcome = 'unavailable'
-        if current == 'settle' and (not positioned or not commit_fence.cancel()):
+        if current == 'settle' and (not positioned or commit_fence is None or not commit_fence.cancel()):
             raise
         return None
     finally:
