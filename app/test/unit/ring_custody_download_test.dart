@@ -260,6 +260,7 @@ void main() {
       Timer Function(Duration, void Function())? persistenceTimer,
       DateTime Function()? clock,
       bool productionValidation = false,
+      String? firmwareRevision,
       PendantRingCustody? custodyOverride}) {
     final custody = custodyOverride ??
         PendantRingCustody(
@@ -278,7 +279,8 @@ void main() {
           ..testConnection = card
           ..testCustody = custody;
     sync.setLocalSync(local);
-    sync.setDevice(BtDevice(id: 'devkit-1', name: 'Omi DevKit', type: DeviceType.omi, rssi: -40));
+    sync.setDevice(BtDevice(
+        id: 'devkit-1', name: 'Omi DevKit', type: DeviceType.omi, rssi: -40, firmwareRevision: firmwareRevision));
     sync.testWals = [wal];
     return sync;
   }
@@ -905,6 +907,146 @@ void main() {
     expect(() => decodeCustodyRingAudio([1, 17, 2, 18]), throwsFormatException);
     expect(() => decodeCustodyRingAudio([1]), throwsFormatException);
   });
+
+  test('fielded CV1 framing drains across a carried frame without treating stale bytes as audio', () async {
+    final card = _FakeRingDevice(ringInfo: _info(writeSeq: 7));
+    final local = _FakeLocalSync();
+    final wal = ringWal(records: 2);
+    final sync = syncWith(local, card, wal, firmwareRevision: '3.0.21');
+    addTearDown(() async {
+      await sync.stop();
+      await card.controller.close();
+    });
+
+    final pending = sync.syncWal(wal: wal);
+    await card.readReady;
+    final first = _record(frameSizes: [100, 100, 100, 100]);
+    // v3.0.21's write_to_storage emits the leading length of the carried
+    // frame, followed by untouched bytes from the reusable storage buffer.
+    const marker = 1 + 4 + 4 * 101;
+    first[marker] = 50;
+    first.fillRange(marker + 1, first.length, 0xA5);
+    final second = _record(frameSizes: [50]);
+    card.emit(_readBegin(5, 2));
+    card.emit([...first, ...second.sublist(1, 51)]);
+    card.emit([RingProtocol.notifyData, ...second.sublist(51)]);
+    card.emit(_done(0, 7));
+    await pending;
+
+    expect(card.advances.single.seq, 7);
+    expect(local.added.single.totalFrames, 5);
+    final path = (await Wal.getFilePath(local.added.single.filePath))!;
+    expect(await File(path).readAsBytes(), [
+      for (var i = 0; i < 4; i++) ...[100, 0, 0, 0, ...List<int>.filled(100, 0xAB)],
+      50,
+      0,
+      0,
+      0,
+      ...List<int>.filled(50, 0xAB),
+    ]);
+  }, skip: !ringDrainRecoveryEnabled);
+
+  test('fielded CV1 may finish with an overflow marker before the carried frame is committed', () async {
+    final card = _FakeRingDevice(ringInfo: _info());
+    final local = _FakeLocalSync();
+    final wal = ringWal();
+    final sync = syncWith(local, card, wal, firmwareRevision: '3.0.20');
+    addTearDown(() async {
+      await sync.stop();
+      await card.controller.close();
+    });
+
+    final pending = sync.syncWal(wal: wal);
+    await card.readReady;
+    final terminal = _record(frameSizes: [80, 80, 80, 80, 80]);
+    terminal[5 + 5 * 81] = 34; // The claimed frame ends at byte 440, but is not present.
+    card.emit(_readBegin(5, 1));
+    card.emit(terminal);
+    card.emit(_done(0, 6));
+    await pending;
+    expect(card.advances.single.seq, 6);
+    expect(local.added.single.totalFrames, 5);
+  }, skip: !ringDrainRecoveryEnabled);
+
+  test('strict CV1 framing accepts complete data up to the reserved final byte', () async {
+    final card = _FakeRingDevice(ringInfo: _info());
+    final local = _FakeLocalSync();
+    final wal = ringWal();
+    final sync = syncWith(local, card, wal, firmwareRevision: '3.0.24');
+    addTearDown(() async {
+      await sync.stop();
+      await card.controller.close();
+    });
+
+    final pending = sync.syncWal(wal: wal);
+    await card.readReady;
+    card.emit(_readBegin(5, 1));
+    card.emit(_record(frameSizes: [80, 80, 80, 80, 80, 33]));
+    card.emit(_done(0, 6));
+    await pending;
+    expect(card.advances.single.seq, 6);
+    expect(local.added.single.totalFrames, 6);
+  }, skip: !ringDrainRecoveryEnabled);
+
+  for (final markerLength in [34, 35]) {
+    test('migrated marker length $markerLength cannot create custody even with matching successor', () async {
+      final card = _FakeRingDevice(
+          ringInfo: _info(writeSeq: 7, caps: RingProtocol.capMaskV1, ringId: 42), caps: RingProtocol.capMaskV1);
+      final local = _FakeLocalSync();
+      final wal = ringWal(records: 2);
+      final sync = syncWith(local, card, wal, firmwareRevision: '3.0.24');
+      addTearDown(() async {
+        await sync.stop();
+        await card.controller.close();
+      });
+
+      final pending = expectLater(sync.syncWal(wal: wal), throwsException);
+      await card.readReady;
+      final ambiguous = _record(frameSizes: [80, 80, 80, 80, 80]);
+      ambiguous[5 + 5 * 81] = markerLength; // Stale tail ends in zero by coincidence.
+      card.emit(_readBegin(5, 2));
+      card.emit(ambiguous);
+      card.emit(_record(frameSizes: [markerLength]));
+      card.emit(_done(0, 7));
+      await pending;
+      expect(card.advances, isEmpty);
+      expect(local.added, isEmpty);
+    }, skip: !ringDrainRecoveryEnabled);
+  }
+
+  test('only automatic reads at the same position and connection are paced after malformed DATA', () async {
+    final card = _FakeRingDevice(ringInfo: _info());
+    final wal = ringWal();
+    var now = DateTime.utc(2026, 11, 30);
+    final sync = syncWith(_FakeLocalSync(), card, wal, firmwareRevision: '3.0.24', clock: () => now)
+      ..independentDiscovery = true;
+    addTearDown(() async {
+      await sync.stop();
+      await card.controller.close();
+    });
+
+    final firstRead = sync.syncAll();
+    await card.readReady;
+    final malformed = _record();
+    malformed[malformed.length - 1] = 1;
+    card.emit(_readBegin(5, 1));
+    card.emit(malformed);
+    await firstRead;
+    expect(card.reads, [5]);
+
+    card.readError = StateError('bench read ends immediately');
+    await sync.syncAll();
+    expect(card.reads, [5], reason: 'repeat at same position is paced');
+    await sync.syncAll(manual: true);
+    expect(card.reads, [5, 5], reason: 'explicit retry bypasses pacing');
+    card.custodyEpochValue++;
+    await sync.syncAll();
+    expect(card.reads, [5, 5, 5], reason: 'another connection is independently eligible');
+    card.custodyEpochValue--;
+    now = now.add(const Duration(minutes: 1));
+    await sync.syncAll();
+    expect(card.reads, [5, 5, 5, 5], reason: 'the cooldown expires');
+  }, skip: !ringDrainRecoveryEnabled);
 
   test('malformed ring tail retains the record and never creates reclaim proof', () async {
     final card =
