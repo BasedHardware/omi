@@ -13,6 +13,11 @@ OPERATIONS = frozenset({'create', 'set', 'update', 'delete'})
 # Count sites by enclosing function so adding a raw call to an existing writer
 # still needs review. See the reason on every admitted site.
 KNOWN_RAW = {
+    ('database/apps.py', 'record_paid_app_subscription_id', 'users', 'update'): (
+        1,
+        'Exists-only atomic append to paid-app billing receipts. The update cannot create an account '
+        'or write privacy, entitlement, or deletion authority fields.',
+    ),
     ('utils/support/transcription_credit.py', 'grant.write', 'users', 'update'): (
         1,
         'Operator-only support credit grant: one field (support_transcription_credit) in a transaction that '
