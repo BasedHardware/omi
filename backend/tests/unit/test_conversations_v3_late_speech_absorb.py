@@ -85,3 +85,22 @@ def test_nothing_joins_a_deleted_or_discarded_card(gone):
     assert not any(w.get('_absorbed_late') for w in retained)
     # The late turns before it stay valid speech of their own instead of vanishing with the tombstone.
     assert [s for w in fresh for s in starts(w) if s < 300] == [i * 30 for i in range(10)]
+
+
+def test_nothing_joins_a_card_that_is_still_open():
+    # Two open preview cards the outline now joins are both held provisionally (protect_provisional); their
+    # extent belongs to ordinary planning and the size check, never to absorption.
+    existing, recordings = published(v3_unlocked=True, status='in_progress')
+    later = {
+        **existing['p'],
+        'id': 'q',
+        'started_at': NOW + timedelta(seconds=600),
+        'finished_at': NOW + timedelta(seconds=890),
+    }
+    existing['q'] = later
+    recordings['r']['claims'].append(
+        {'conversation_id': 'q', 'start': later['started_at'], 'end': later['finished_at']}
+    )
+    kept = planner.preserve_finished_windows(plan(), existing, recordings, protect_provisional=True, absorb_late=True)
+    assert {w.get('existing_id') for w in kept} >= {'p', 'q'}
+    assert not any(w.get('_absorbed_late') for w in kept)
