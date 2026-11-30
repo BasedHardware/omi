@@ -1324,7 +1324,6 @@ async def reconcile(
                 uid,
                 **({'conversation_id': conversation_id} if on_open and conversation_id else {}),
                 lease_token=token,
-                sibling_reads=sibling_reads,
             )
         # The legacy backfill delete set must never depend on native Finish planning.
         if (
