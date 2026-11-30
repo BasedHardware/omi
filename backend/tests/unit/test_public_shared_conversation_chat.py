@@ -1682,3 +1682,49 @@ def test_differential_segment_cap_excerpt_against_a_strict_reading():
             assert read(mutated) is None, (match.start(), constant)
             checked += 1
     assert checked > 20_000 and refused > 10_000
+
+
+def _stream_of_exactly(size: int) -> bytes:
+    """A valid compressed transcript whose zlib stream is exactly ``size`` bytes (stored, uncompressed blocks)."""
+    import random
+
+    rng = random.Random(size)
+    segments, body = [], b''
+    for n in range(10_000):
+        segments.append({'id': f's{n}', 'text': ''.join(rng.choice('abcdefghij ') for _ in range(200))})
+        body = json.dumps(segments).encode()
+        if len(zlib.compress(body, 0)) >= size:
+            break
+    while len(zlib.compress(body, 0)) > size:  # trim the last segment's text to the exact size
+        segments[-1]['text'] = segments[-1]['text'][:-1]
+        body = json.dumps(segments).encode()
+    stream = zlib.compress(body, 0)
+    assert len(stream) == size, len(stream)
+    return stream
+
+
+@pytest.mark.parametrize('level', ['standard', 'enhanced'])
+def test_a_stream_ending_exactly_at_the_stored_cut_with_trailing_data_is_refused(level):
+    """Review round 11: the zlib stream ends exactly at the 256 KiB stored cut and bytes follow it. Main refuses the
+    card (404); data after a stream is malformed wherever the stream ends."""
+    from utils.encryption import encrypt
+
+    stream = _stream_of_exactly(256 * 1024)
+    junk = stream + b'trailing bytes after the stream'
+    field = junk if level == 'standard' else encrypt(junk.hex(), 'owner-1')
+    assert _shared(field) is None
+    with pytest.raises(ValueError, match='bounded public transcript'):
+        _truncated(field)
+    clean = stream if level == 'standard' else encrypt(stream.hex(), 'owner-1')
+    assert _shared(clean) is not None  # the control: the same stream alone is a whole card within the limits
+
+
+def test_a_stream_completing_past_the_decoded_limit_is_parsed_whole():
+    """A stream that completes (zlib EOF) just past the decoded limit is all read, so all of it is parsed strictly:
+    a constant past the excerpt still refuses the card."""
+    lead = json.dumps(_segments(200)).encode()[:-1]
+    bad = b', {"id": "z", "text": "x", "start": NaN}]'
+    with pytest.raises(ValueError, match='bounded public transcript'):  # one byte past the limit: the stream completes
+        _truncated(zlib.compress(lead + bad), max_decoded_bytes=len(lead) + len(bad) - 1)
+    assert len(_truncated(zlib.compress(lead + bad), max_decoded_bytes=len(lead) + 10)) == 200  # NaN past the cut
+    assert len(_truncated(zlib.compress(lead + b']'), max_decoded_bytes=len(lead))) == 200

@@ -674,9 +674,11 @@ def _decode_public_transcript_segments_bounded(
         decompressor = decompressor_factory()
         decoded = decompressor.decompress(compressed_bytes, max_decoded_bytes + 1)
         decoded_cut = len(decoded) > max_decoded_bytes
-        whole = not (decoded_cut or decompressor.unconsumed_tail or not decompressor.eof or decompressor.unused_data)
+        if decompressor.eof and (decompressor.unused_data or stored_cut):
+            raise invalid()  # data after the stream (also when the stream ends exactly at the stored cut)
+        whole = not (decoded_cut or decompressor.unconsumed_tail or not decompressor.eof)
         # An excerpt only where the read reached a limit; an incomplete or corrupt stream within both is refused.
-        excerpt = truncate and not whole and (stored_cut or decoded_cut) and not decompressor.unused_data
+        excerpt = truncate and not whole and (stored_cut or decoded_cut)
         if not whole and not excerpt:
             raise invalid()
 
@@ -690,6 +692,8 @@ def _decode_public_transcript_segments_bounded(
                 parsed = _excerpt_json_decoder().decode(text)  # the segment cap's excerpt, parsed as all are
             parsed = parsed[:max_segments]
         else:
+            if decompressor.eof:  # the stream completed past the decoded limit: all of it is read, so parse all of it
+                _excerpt_json_decoder().decode(decoded.decode('utf-8'))
             parsed = _leading_json_segments(decoded[:max_decoded_bytes], max_segments)
             if not parsed:
                 raise invalid()
