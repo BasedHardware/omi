@@ -579,6 +579,39 @@ class LivePreflightTest(unittest.TestCase):
         self.assertEqual(result[1], 'scrape_no_running_target')
         self.assertEqual((result[2]['unscheduled'], result[2]['starting'], result[2]['series']), (3, 0, 1))
 
+    def test_only_terminating_pods_refuse_even_with_a_fresh_series(self):
+        # F1: a pod on its way out contributes no target, so a runtime whose every
+        # pod is terminating must not fall through to the empty-expected sample
+        # check, where a departed pod's leftover series would pass the write.
+        pod = self.pending_pod('batch-pipeline-worker-terminating-0')
+        self.evidence['pods']['items'] = [pod]
+        self.gke_with_up_series([])
+        # Set after the helper, which rewrites metadata to name each fixture pod.
+        pod['metadata']['deletionTimestamp'] = '2026-11-30T17:00:00Z'
+        now = time.time()
+        self.up['data']['result'] = [
+            {'metric': {'pod': pod['metadata']['name']}, 'values': [[now, '1']]},
+        ]
+        result = self.check()
+        self.assertEqual(result[1], 'scrape_no_running_target')
+        self.assertEqual(result[2]['pods'], 1)
+
+    def test_unknown_phase_pod_must_prove_coverage(self):
+        # F2: Unknown is what Kubernetes reports when a node stops answering for a
+        # pod that was serving, so it must still carry a fresh series instead of
+        # being folded into capacity.
+        pod = self.pending_pod('batch-pipeline-worker-unknown-0')
+        pod['status']['phase'] = 'Unknown'
+        self.evidence['pods']['items'] = [pod]
+        self.gke_with_up_series([])
+        now = time.time()
+        self.up['data']['result'] = [
+            {'metric': {'pod': 'batch-pipeline-worker-other'}, 'values': [[now, '1']]},
+        ]
+        result = self.check()
+        self.assertEqual(result[1], 'scrape_targets_missing')
+        self.assertEqual((result[2]['expected'], result[2]['missing']), (1, 1))
+
     def test_target_with_unreadable_phase_still_requires_coverage(self):
         # Only an explicit Pending/Unknown phase is capacity; a malformed pod
         # cannot excuse a vanished target.
