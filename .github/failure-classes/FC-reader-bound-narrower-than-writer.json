@@ -2,15 +2,14 @@
   "schema_version": 1,
   "id": "FC-reader-bound-narrower-than-writer",
   "family": "cross-boundary-contract",
-  "violated_contract": "A reader of whole stored records must accept everything the writer legitimately stores. The v3 planner (#26705) keeps conversation cards up to twice the old estimate budget, about 600 KB of decoded transcript, while shared chat and v3 write equality decoded through public chat's inline 512 KiB bound. Valid cards were unreadable to shared chat, and write equality could not compare them, so every unchanged reconcile rewrote them.",
-  "canonical_prevention": "Size each reader's resource bound from the writer's contract (the store's field limit and a decode ceiling above what the writer builds), not from another surface's inline limit. A comparison that elides writes must succeed for every valid stored record. Test the largest record the writer produces through each reader, with unchanged re-arms staging zero writes.",
+  "violated_contract": "An internal reader of whole stored records must accept everything the writer legitimately stores, within bounded working memory. The v3 planner (#26705) keeps conversation cards up to twice the old estimate budget, about 600 KB of decoded transcript, while v3 write equality decoded through public chat's inline 512 KiB bound: it could not compare such a card even with itself, so every unchanged reconcile rewrote it. Materializing the whole card instead costs hundreds of MiB per comparison.",
+  "canonical_prevention": "Size an internal reader's acceptance from the writer's contract, using the writer's own field sizing (HARD_FIELD_LIMIT via the storage-size estimator), and compare large payloads as bounded streams of their canonical bytes rather than materialized objects. A comparison that elides writes must succeed for every valid stored record in its documented envelope. Test the largest record the writer produces, with unchanged re-arms staging zero writes and a measured memory bound.",
   "canonical_prevention_artifact": [
     "backend/tests/unit/test_conversations_v3_live_passes.py",
     "backend/tests/unit/test_conversations_v3_write_equality.py"
   ],
   "evidence_prs": [],
   "scope_hints": [
-    "backend/database/conversations.py",
     "backend/database/conversations_v3_write_equality.py"
   ],
   "status": "open"

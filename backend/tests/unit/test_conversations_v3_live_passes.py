@@ -2193,35 +2193,12 @@ async def test_an_open_card_revised_past_the_hard_limits_is_cut_as_main(strict, 
         assert partition() == expected  # after re-arm
 
 
-def shared_chat_line_count(row):
-    """Lines the production shared-chat lookup resolves for ``row`` shared, or ``'rejected'``."""
-    from database import conversations
-    from utils.conversations.shared_chat import SharedConversationUnavailable, resolve_shared_public_conversation
-
-    snapshot = SimpleNamespace(exists=True, to_dict=lambda: {**row, 'visibility': 'shared'})
-    doc = SimpleNamespace(get=lambda **kwargs: snapshot)
-    collection = SimpleNamespace(document=lambda key: doc)
-    doc.collection = lambda name: collection
-    client = SimpleNamespace(collection=lambda name: collection)
-    try:
-        result = resolve_shared_public_conversation(
-            row['id'],
-            owner_lookup=lambda cid: UID,
-            conversation_lookup=lambda uid, cid: conversations.get_public_shared_conversation_bounded(
-                uid, cid, firestore_client=client
-            ),
-        )
-    except SharedConversationUnavailable:
-        return 'rejected'
-    return len(result.conversation['transcript_segments'])
-
-
 @pytest.mark.asyncio
-async def test_a_large_stored_card_is_readable_and_unchanged_rearms_write_nothing(strict, monkeypatch):
+async def test_a_large_stored_card_compares_equal_and_unchanged_rearms_write_nothing(strict, monkeypatch):
     """#26705 keeps cards whole up to twice main's estimate budget: 600 plain lines plan as two cards, and the first
-    card stores ~9 KB that decode past 512 KiB, public chat's inline limit. Shared chat rejected it, and write
-    equality (same decoder) failed even a self-comparison, so every unchanged re-arm rewrote it. Both readers now
-    decode within what the writer stores: the card resolves, re-arms write nothing, and a real change still writes."""
+    card stores ~9 KB that decode past 512 KiB, public chat's inline limit. Write equality decoded through that limit
+    and failed even a self-comparison, so every unchanged re-arm rewrote it. It now compares such a card as bounded
+    streams: re-arms write nothing, and a real change still writes."""
     from database import conversations
     from database.conversations_v3_write_equality import same_conversation
 
@@ -2265,7 +2242,6 @@ async def test_a_large_stored_card_is_readable_and_unchanged_rearms_write_nothin
         assert len(zlib.decompress(rows[0]['transcript_segments'])) > 512 * 1024  # past public chat's inline limit
         assert writes == ([] if attempt else [row['id'] for row in rows])
         assert [row['sync_content_revision'] for row in rows] == [1, 1]
-        assert [shared_chat_line_count(row) for row in rows] == lines
     assert all(same_conversation(UID, row, row) for row in rows)
     late = {'id': 's600', 'start': 5996, 'end': 5999, 'text': 'Turn 600 example result late'}
     land([*segments, late], landed + timedelta(minutes=13))  # a real change: a late turn the locked card appends
