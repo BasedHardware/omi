@@ -2,17 +2,20 @@
 
 ## What changed
 
-- `RECORD_WAL_HANDOFF_ENABLED` moves from a default-off `config_switch` to a default-on `ops_kill`, pinned `true` on
-  the two backend services that carried it as `false`. Phase 1 has been receipt-capable on every serving revision
-  since 2026-11-15 but was never activated.
-- New `RECORD_WAL_HANDOFF_SETTLE_ENABLED` (default on, `ops_kill`). Before handoff on a closed record, the sync
+- `RECORD_WAL_HANDOFF_ENABLED` moves from a default-off `config_switch` to a default-on `ops_kill`. Production
+  runtime_env keeps it pinned `false` on both backend services until Release approves activation. Phase 1 has been
+  receipt-capable on every serving revision since 2026-11-15 but was never activated.
+- New `RECORD_WAL_HANDOFF_SETTLE_ENABLED` (default on in code, `ops_kill`; production pinned `false` with the above). Before handoff on a closed record, the sync
   route compares the upload's 10 ms RMS envelope with the record's committed units at one clock offset per unit,
   using the record's median level per 100 ms window (a click cannot cover speech). When every speech window of the
   phone copy was heard by the record, phase 1 commits the exact originals and one transaction settles them: obligations become
   `settled`, capacity is released, the route answers the covered 200, and the `bp_wh_` status answers `completed`
   (`source_alignment_settled`).
-- Uncovered uploads for a closed record are held as in phase 1. Uploads for an open record are never settled:
-  they keep today's strict 503 until the record closes.
+- Uncovered uploads for a closed record are held as in phase 1. Uploads for an open record, or a closed record with
+  an uncommitted job, are never settled: they keep today's strict 503 until the record closes and commits.
+- An envelope match never stands in for a source-position proof: when the upload carries positions and that proof
+  is in settle mode or found a conflict, settlement is skipped (`position_proof_required`) and the strict 503 keeps
+  phone custody. A bundle settles only when every file is covered.
 
 Contract: [Native record WAL custody handoff (phase 2: settlement)](../../listen_pusher_pipeline.mdx#native-record-wal-custody-handoff-phase-2-settlement).
 
@@ -43,9 +46,17 @@ Uncovered outcomes are memoized under the existing coverage-wait key, so a retry
   reached, new uploads get the original strict 503: the same behaviour as today, not a loss.
 - Records closed before this change are only reached when the phone retries, which it does today on every pass.
 
+## Uncovered audio
+
+An uncovered held original never releases the phone copy: its receipt stays `processing`, which the phone treats as
+non-terminal, so the phone keeps the WAL. Server-side transcription of uncovered spans (phase 2b) is the follow-up;
+until it exists the switches stay off in production, and activation is Release's decision.
+
 ## Rollout, metrics, rollback
 
-On by default. Release watches:
+Code default on; production pinned off. Ramp: Release flips `RECORD_WAL_HANDOFF_ENABLED` then
+`RECORD_WAL_HANDOFF_SETTLE_ENABLED` on backend-sync after the custody owner's ack and a physical-device check,
+target by 2026-12-07. Release watches:
 - `omi_record_wal_handoff_settlements_total{outcome}`
 - `omi_record_wal_handoff_pending_files` and `omi_record_wal_handoff_pending_bytes`
 - `omi_record_wal_handoff_capacity_refusals_total`

@@ -479,6 +479,7 @@ async def registered_record_response(
             return _pending(RecordUploadWait.ALIAS_WRITE_FAILED, content)
         if status is not None:
             return start_response(status)
+    envelope_allowed = _envelope_settlement_allowed(position_proof, duplicate_mode, claims)
     response = await _answer_registered_upload(
         store,
         uid,
@@ -492,6 +493,7 @@ async def registered_record_response(
         prior,
         jobs,
         before_coverage,
+        envelope_allowed=envelope_allowed,
     )
     if duplicate_mode == 'shadow' and response.status_code == 503 and not prior and client_device_id:
         await record_wal_duplicate.evaluate(*proof_args, paths, claims, 'shadow', shadow_slot)
@@ -510,15 +512,47 @@ async def registered_record_response(
     return response
 
 
+def _envelope_settlement_allowed(position_proof: bool, duplicate_mode: str, claims) -> bool:
+    """Envelope settlement never stands in for a source-position proof (SCA-5807 design review).
+
+    A positioned upload in an active position cohort settles only by its own
+    proof, and any measured position conflict rules the envelope out too.
+    """
+    if not position_proof:
+        return True
+    if duplicate_mode == 'settle':
+        return False
+    measured = getattr(claims, 'measured', None) or {}
+    return not any(outcome == 'conflict' and seconds > 0 for (_, outcome), seconds in measured.items())
+
+
 async def _answer_registered_upload(
-    store, uid, conversation_id, content_id, paths, source, client_device_id, row, content, prior, jobs, before_coverage
+    store,
+    uid,
+    conversation_id,
+    content_id,
+    paths,
+    source,
+    client_device_id,
+    row,
+    content,
+    prior,
+    jobs,
+    before_coverage,
+    envelope_allowed=True,
 ) -> JSONResponse:
     # A prior native alias already has a proven disposition. New originals need
     # their own custody/status handle, never that old job's completed status.
     hold = not prior and (record_wal_handoff.handoff_enabled() or row.get('record_wal_handoff_present'))
     outcome, speech = None, 0.0
     settling = hold and record_wal_settle_enabled()
-    if settling and (not row.get('record_audio_closed') or any(job.get('state') != 'committed' for job in jobs)):
+    if settling and not envelope_allowed:
+        # Only the source-position proof may release this copy; it did not.
+        record_wal_metrics.settlements.labels('position_proof_required').inc()
+        if row.get('record_wal_handoff_present'):
+            return _pending(RecordUploadWait.AUDIO_COVERAGE_UNPROVEN, content, path='settle')
+        hold = False
+    elif settling and (not row.get('record_audio_closed') or any(job.get('state') != 'committed' for job in jobs)):
         # Phase 2 never settles until the record is closed and every unit has
         # committed: until then a unit can trail or still fail. A held receipt is
         # only polled, never re-checked, so keep phone custody with a retry answer

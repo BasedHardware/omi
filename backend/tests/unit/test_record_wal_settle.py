@@ -261,6 +261,46 @@ async def test_record_with_a_prior_handoff_and_an_uncommitted_unit_answers_retry
     assert (await covered.upload()).status_code == 200
 
 
+def test_a_partially_covered_bundle_is_not_covered():
+    # Design review: one heard unit cannot release a bundle whose other unit the record missed.
+    artifacts = Artifacts({'r1': wav(tone(2.0))})
+    units = [unit(tone(2.0), 1000.0), unit(tone(2.0), 1010.0)]
+    outcome, _ = settle.envelope_coverage(units, [job('r1', 1000.0, 2.0)], artifacts)
+    assert outcome == settle.OUTSIDE
+
+
+def test_envelope_never_stands_in_for_a_source_position_proof():
+    from utils.batch_pipeline.live_upload import _envelope_settlement_allowed
+
+    class Measured(dict):
+        measured: dict = {}
+
+    unpositioned = Measured()
+    assert _envelope_settlement_allowed(False, 'settle', unpositioned)
+    # An active position cohort: only the position proof may release the copy.
+    assert not _envelope_settlement_allowed(True, 'settle', unpositioned)
+    measured = Measured()
+    measured.measured = {('drain', 'matched'): 3.0, ('drain', 'unknown'): 1.0}
+    assert _envelope_settlement_allowed(True, 'measure', measured)
+    measured.measured = {('drain', 'matched'): 3.0, ('drain', 'conflict'): 0.02}
+    assert not _envelope_settlement_allowed(True, 'measure', measured)
+
+
+async def test_failed_position_proof_keeps_phone_custody_without_an_envelope_check(covered, monkeypatch):
+    from utils.batch_pipeline import live_upload, record_lease_append
+
+    monkeypatch.setattr(live_upload, '_envelope_settlement_allowed', lambda *args: False)
+    monkeypatch.setattr(handoff, 'handoff', AsyncMock(side_effect=AssertionError('held a failed proof')))
+    monkeypatch.setattr(live_upload, '_covered', lambda *args: False)
+    monkeypatch.setattr(live_upload, 'artifacts_for', lambda _: object())
+    monkeypatch.setattr(record_lease_append, 'retain_upload', AsyncMock())
+    monkeypatch.setattr(record_lease_append, 'rearm_partial', AsyncMock())
+    response = await covered.upload()
+    assert response.status_code == 503
+    covered.check.assert_not_awaited()
+    assert not covered.rows('wal_handoffs') and not covered.bucket.rows
+
+
 async def test_settlement_kill_switch_restores_phase_1(covered, monkeypatch):
     monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'false')
     response = await covered.upload()

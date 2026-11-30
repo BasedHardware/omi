@@ -10300,8 +10300,10 @@ recovered speech.
 
 ### Native record WAL custody handoff (phase 2: settlement)
 
-`RECORD_WAL_HANDOFF_SETTLE_ENABLED` defaults **on** (`ops_kill`); false/0/off/no
-holds every admitted original exactly as phase 1. Before handoff, the sync route
+`RECORD_WAL_HANDOFF_SETTLE_ENABLED` defaults **on** in code (`ops_kill`); false/0/off/no
+holds every admitted original exactly as phase 1. Production pins both
+`RECORD_WAL_HANDOFF_ENABLED` and this switch to `false` until Release approves
+activation. Before handoff, the sync route
 decodes the upload and compares 10 ms RMS envelopes with the record's committed
 units (`utils/batch_pipeline/record_wal_settle.py`), on a closed record only.
 Each decoded unit gets one clock offset within 0.3 s; at that offset every
@@ -10327,11 +10329,25 @@ memoized under the coverage-wait key with an `envelope_v1:` prefix).
   aliases, anything else gets the 503 that keeps phone custody. With one, the
   route answers that 503 directly. Either way the phone's retry settles once
   the record is closed and committed.
+- **Source positions present:** when the upload carries source positions
+  (`RECORD_WAL_SOURCE_POSITIONS_ENABLED`) and that proof is in settle mode or
+  found a conflicting span, the envelope check never runs and never settles
+  (`position_proof_required`). The upload keeps the strict 503 (or, with a
+  prior handoff, the pending 503), so a failed position proof cannot fall
+  through to a covered answer.
+- **Partially covered bundle:** every file of the bundle must be covered; one
+  uncovered file keeps the whole bundle held and the phone copy unreleased.
 - A privacy or authority change between handoff and settlement leaves the
   files held.
 
+Uncovered held originals are recovered by the phone, not the server: the 202
+`processing` receipt is non-terminal, so the phone keeps its WAL until the
+receipt settles, and until then nothing is released. Server-side transcription
+of uncovered spans (phase 2b) is not built; until it is, the switches stay off
+in production.
+
 `omi_record_wal_handoff_settlements_total{outcome}` counts settlement outcomes
-(plus `memo_uncovered`, `deferred_open_record`, `record_jobs_pending` and `write_failed`), and
+(plus `memo_uncovered`, `deferred_open_record`, `record_jobs_pending`, `position_proof_required` and `write_failed`), and
 `omi_record_wal_handoff_settled_speech_seconds_total` the speech the record
 already heard. Transcribing uncovered gaps of held originals is not built yet;
 they hold capacity until erased. See the
