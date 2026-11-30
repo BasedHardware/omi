@@ -523,9 +523,13 @@ async def _answer_registered_upload(
         if not row.get('record_wal_handoff_present'):
             record_wal_metrics.settlements.labels('deferred_open_record').inc()
             hold = False
+    elif hold and record_wal_settle_enabled() and any(job.get('state') != 'committed' for job in jobs):
+        # A closed record whose units have not all committed can still fail one:
+        # hold the original without settling; a later upload re-checks.
+        outcome = 'record_jobs_pending'
     elif hold and record_wal_settle_enabled():
-        # Phase 2 decides before any custody write, on a closed record only.
-        # Same inputs as the strict-coverage memo key (bytes, sizes and the
+        # Phase 2 decides before any custody write, on a closed record whose
+        # units have all committed. Same inputs as the strict-coverage memo key (bytes, sizes and the
         # record's current units): a retry re-checks only after either changes.
         identity = _upload_identity(paths) if coverage_wait_memo_enabled() else None
         envelope_key = None

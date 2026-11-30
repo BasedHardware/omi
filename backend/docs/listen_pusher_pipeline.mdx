@@ -10321,13 +10321,15 @@ memoized under the coverage-wait key with an `envelope_v1:` prefix).
   retained (no routine TTL; privacy erasure still deletes them and releases
   nothing twice). A wrong covered answer can cost transcript, never audio.
 - **Uncovered, record closed:** held as phase 1 (202, `processing`).
+- **Record closed but a unit not yet committed:** held without settling
+  (`record_jobs_pending`); a later upload re-checks.
 - **Record open:** never settled. Without a prior handoff the existing strict
   503 keeps phone custody until the record closes; with one, the file is held.
 - A privacy or authority change between handoff and settlement leaves the
   files held.
 
 `omi_record_wal_handoff_settlements_total{outcome}` counts settlement outcomes
-(plus `memo_uncovered`, `deferred_open_record` and `write_failed`), and
+(plus `memo_uncovered`, `deferred_open_record`, `record_jobs_pending` and `write_failed`), and
 `omi_record_wal_handoff_settled_speech_seconds_total` the speech the record
 already heard. Transcribing uncovered gaps of held originals is not built yet;
 they hold capacity until erased. See the

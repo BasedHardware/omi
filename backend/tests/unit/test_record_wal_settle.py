@@ -224,6 +224,16 @@ async def test_covered_upload_for_an_open_record_never_settles(covered, monkeypa
     assert not covered.rows('wal_handoffs') and not covered.bucket.rows
 
 
+async def test_closed_record_with_an_uncommitted_unit_holds_without_settling(covered):
+    # Review F1 follow-up: a closed record's unit can still fail until it commits.
+    covered.client.rows[(f'{NS}_jobs', 'segment')]['state'] = 'queued'
+    response = await covered.upload()
+    assert response.status_code == 202
+    covered.check.assert_not_awaited()
+    assert all(row['state'] == 'pending' for row in covered.rows('wal_obligations').values())
+    assert capacity.sample(covered.client)['files'] == 2
+
+
 async def test_settlement_kill_switch_restores_phase_1(covered, monkeypatch):
     monkeypatch.setenv('RECORD_WAL_HANDOFF_SETTLE_ENABLED', 'false')
     response = await covered.upload()
