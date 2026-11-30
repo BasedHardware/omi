@@ -15,7 +15,7 @@ SETTLEMENT_SECONDS = 15.0
 WORK_READS = 4096
 SETTLEMENT_READS = 512
 MAX_UNITS = 40
-NO_STREAM_RETRY = Retry(predicate=lambda _: False)
+NO_RETRY = Retry(predicate=lambda _: False)
 
 
 class WorkLimit(Exception):
@@ -93,7 +93,7 @@ def start_unit(default_wait: float) -> float:
 
 
 def stream_options() -> dict[str, Any]:
-    return {'retry': NO_STREAM_RETRY} if current() is not None else {}
+    return {'retry': NO_RETRY} if current() is not None else {}
 
 
 def charge_rpc(name: str, request: Any) -> None:
@@ -104,10 +104,12 @@ def charge_rpc(name: str, request: Any) -> None:
         reads = int(name == 'get_document')
     elif name == 'batch_get_documents':
         docs = request.get('documents') if isinstance(request, dict) else request.documents
+        if docs is None:
+            raise RuntimeError('batch purge document lookup requires a document list')
         reads = len(docs)
     elif name == 'run_query':
         query = request.get('structured_query') if isinstance(request, dict) else request.structured_query
-        if not query.limit or query.offset:
+        if query is None or not query.limit or query.offset:
             raise RuntimeError('batch purge query requires an explicit limit and no offset')
         reads = query.limit
     elif name in ('list_documents', 'run_aggregation_query', 'partition_query', 'list_collection_ids'):

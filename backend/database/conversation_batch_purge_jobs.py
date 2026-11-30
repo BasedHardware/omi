@@ -445,13 +445,13 @@ class RunProgress:
         self._clock, self._sleep = clock, sleep
         self._started = clock() if started is None else started  # the run's entry, admission included
         self._budget = budget_seconds
-        self._checkpointed = False  # every run saves at least one step before honouring its budget
+        self.checkpointed = False  # every run saves at least one step before honouring its budget
         self._post_window = post_window
 
     def _ref(self) -> Any:
         return self.client.collection(COLLECTION).document(self.job)
 
-    def _owned(self, transaction: Any) -> None:
+    def check_ownership(self, transaction: Any) -> None:
         self._require_execution()
         snapshot = self._ref().get(transaction=transaction)
         row = (snapshot.to_dict() or {}) if snapshot.exists else {}
@@ -477,7 +477,7 @@ class RunProgress:
         segment_ids = list(dict.fromkeys(found))
 
         def body(transaction):
-            self._owned(transaction)
+            self.check_ownership(transaction)
             if fence is not None:
                 fence(transaction)
             for segment_id in segment_ids:
@@ -489,7 +489,7 @@ class RunProgress:
 
         _in_transaction(self.client, body)
         self.position = dict(position)
-        self._checkpointed = True
+        self.checkpointed = True
 
     def segments(self, namespace: str) -> set[str]:
         records = segment_records(self.job, namespace, firestore_client=self.client)
@@ -510,7 +510,7 @@ class RunProgress:
         done = list(segment_ids)
 
         def body(transaction):
-            self._owned(transaction)
+            self.check_ownership(transaction)
             for segment_id in done:
                 transaction.delete(segment_ref(self.client, self.job, namespace, segment_id))
             transaction.update(self._ref(), self._renewal())
@@ -526,7 +526,7 @@ class RunProgress:
         ) as authority:
 
             def renew(transaction):
-                self._owned(transaction)
+                self.check_ownership(transaction)
                 transaction.update(self._ref(), self._renewal())
 
             _in_transaction(self.client, renew)
@@ -549,7 +549,7 @@ class RunProgress:
         budget = purge_budget.current()
         if budget is not None:
             return budget.work_left <= 0
-        return self._checkpointed and self._clock() - self._started >= self._budget
+        return self.checkpointed and self._clock() - self._started >= self._budget
 
 
 def _owes_segments(client: Any, job: str) -> bool:
@@ -568,14 +568,14 @@ def _drop_segment_records(client: Any, job: str, progress: RunProgress, tombston
                 break
 
             def delete(transaction):
-                progress._owned(transaction)
+                progress.check_ownership(transaction)
                 if tombstone.get(transaction=transaction).exists:
                     raise RunSuperseded()
                 for record in records:
                     transaction.delete(segment_ref(client, job, namespace, str(record.get('segment_id'))))
 
             _in_transaction(client, delete)
-            progress._checkpointed = True
+            progress.checkpointed = True
 
 
 def run_job(
@@ -646,7 +646,7 @@ def run_job(
             finish('artifact_pending')
             return 'artifact_pending'
         except (PurgeCheckpointed, purge_budget.WorkLimit):
-            if purge_budget.current() is not None and not progress._checkpointed:
+            if purge_budget.current() is not None and not progress.checkpointed:
                 finish('failed')
                 raise
             finish('checkpointed')

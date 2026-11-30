@@ -37,7 +37,7 @@ def conversation_objects(uid: str, conversation_id: str, *, limit: int = 10) -> 
         versions=True,
         max_results=limit,
         timeout=5,
-        retry=None if budget is not None else Retry(deadline=5),
+        retry=purge_budget.NO_RETRY if budget is not None else Retry(deadline=5),
     ):
         generation = int(blob.generation or 0)
         if generation <= 0:

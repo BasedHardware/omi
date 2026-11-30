@@ -83,13 +83,19 @@ class MemberProgress(Protocol):
     position: dict[str, Any]
 
     def checkpoint(
-        self, position: dict[str, Any], *, add_segments: tuple[str, Iterable[str]] | None = None, fence=None
+        self, position: dict[str, Any], *, add_segments: tuple[str, Iterable[str]] | None = None
     ) -> None:
         """Persist position (and newly found segments) under run ownership."""
         ...
 
 
 class Progress(MemberProgress, Protocol):
+    def checkpoint(
+        self, position: dict[str, Any], *, add_segments: tuple[str, Iterable[str]] | None = None, fence=None
+    ) -> None:
+        """Persist progress with an optional destructive-unit fence."""
+        ...
+
     def segments(self, namespace: str) -> set[str]:
         """Every persisted segment id for ``namespace``."""
         ...

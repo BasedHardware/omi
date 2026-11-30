@@ -307,7 +307,7 @@ class ScanProgress(jobs.RunProgress):
         super().__init__(client, leader, member['generation'], scan['token'], scan['uid'], scan['position'], **kwargs)
         self.scan = scan
 
-    def _owned(self, transaction: Any) -> None:
+    def check_ownership(self, transaction: Any) -> None:
         if not enabled():
             raise jobs.RunSuperseded()
         rows = _read_members(self.client, transaction, self.scan)
@@ -332,7 +332,7 @@ class ScanProgress(jobs.RunProgress):
 
     def check_authority(self) -> None:
         # Revalidate before the traversal's data-plane tombstone/storage probes.
-        _in_transaction(self.client, self._owned)
+        _in_transaction(self.client, self.check_ownership)
 
     def _renew_all(self, transaction: Any) -> None:
         renewal = self._renewal()
@@ -346,7 +346,7 @@ class ScanProgress(jobs.RunProgress):
             raise ValueError('shared discoveries must be associated with individual members')
 
         def body(transaction):
-            self._owned(transaction)
+            self.check_ownership(transaction)
             if fence is not None:
                 fence(transaction)
             self._renew_all(transaction)
@@ -354,7 +354,7 @@ class ScanProgress(jobs.RunProgress):
 
         _in_transaction(self.client, body)
         self.position = dict(position)
-        self._checkpointed = True
+        self.checkpointed = True
 
     def add_segments(self, job: str, namespace: str, found: Iterable[str]) -> None:
         segment_ids = sorted(set(found))
@@ -362,7 +362,7 @@ class ScanProgress(jobs.RunProgress):
             chunk = segment_ids[offset : offset + ASSOCIATION_CHUNK]
 
             def body(transaction):
-                self._owned(transaction)
+                self.check_ownership(transaction)
                 for segment_id in chunk:
                     transaction.set(
                         jobs.segment_ref(self.client, job, namespace, segment_id),
@@ -407,7 +407,7 @@ class ScanProgress(jobs.RunProgress):
             chunk = refs[offset : offset + ASSOCIATION_CHUNK]
 
             def body(transaction):
-                self._owned(transaction)
+                self.check_ownership(transaction)
                 for ref in chunk:
                     transaction.delete(ref)
                 self._renew_all(transaction)
@@ -421,7 +421,7 @@ class ScanProgress(jobs.RunProgress):
         ) as authority:
 
             def renew(transaction):
-                self._owned(transaction)
+                self.check_ownership(transaction)
                 self._renew_all(transaction)
 
             _in_transaction(self.client, renew)
@@ -430,7 +430,7 @@ class ScanProgress(jobs.RunProgress):
 
     def finish(self, outcome: str) -> bool:
         def body(transaction):
-            self._owned(transaction)
+            self.check_ownership(transaction)
             if outcome == 'completed':
                 if int(self.position.get('ns') or 0) < len(NAMESPACES):
                     raise RuntimeError('owner scan phases are not complete')
@@ -539,7 +539,7 @@ def run_job(
         except ArtifactUploadPending:
             return hand_off('artifact_pending')
         except (PurgeCheckpointed, purge_budget.WorkLimit):
-            if purge_budget.current() is not None and not progress._checkpointed:
+            if purge_budget.current() is not None and not progress.checkpointed:
                 hand_off('failed')
                 raise
             return hand_off('checkpointed')

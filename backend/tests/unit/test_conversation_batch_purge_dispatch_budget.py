@@ -58,16 +58,14 @@ def test_interrupted_query_never_restarts_at_the_query_layer(monkeypatch):
     assert ledger.reads == budget.WORK_READS - 100
 
 
-def test_transaction_factory_uses_one_attempt_only_inside_batch_purge():
-    transaction = Mock()
-    client = SimpleNamespace(_firestore_api=SimpleNamespace(), transaction=transaction)
+def test_transaction_factory_uses_one_attempt_only_inside_batch_purge(monkeypatch):
+    client = firestore.Client(project='synthetic', credentials=AnonymousCredentials())
+    monkeypatch.setattr(client, '_firestore_api_internal', SimpleNamespace())
     rpc_deadline.bind_firestore_client(client)
 
-    client.transaction()
+    assert client.transaction(max_attempts=3)._max_attempts == 3
     with budget.activate(budget.Dispatch()):
-        client.transaction()
-    assert transaction.call_args_list[0].kwargs == {}
-    assert transaction.call_args_list[1].kwargs == {'max_attempts': 1}
+        assert client.transaction(max_attempts=3)._max_attempts == 1
 
 
 def test_executor_callback_expired_before_start_cannot_enter_worker(monkeypatch):

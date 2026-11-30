@@ -44,9 +44,9 @@ def configure(conn: Any) -> Any:
 
 
 def _purge_connection_timeout() -> int | None:
-    if purge_budget.current() is None:
-        return None
     left = purge_budget.timeout()
+    if left is None:
+        return None
     deadline = rpc_deadline.remaining()
     if deadline is not None:
         left = min(left, deadline)

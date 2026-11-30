@@ -19,6 +19,8 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Callable, Iterator
 
+from google.cloud import firestore
+
 from utils.conversations import deletion_batch_purge_budget as purge_budget
 
 _DEADLINE: ContextVar[float | None] = ContextVar('rpc_deadline', default=None)
@@ -122,8 +124,8 @@ def bind_firestore_client(client: Any) -> Any:
         call = getattr(api, name, None)
         if callable(call):
             setattr(api, name, _bounded_gapic(name, call))
-    transaction = getattr(client, 'transaction', None)
-    if callable(transaction):
+    if isinstance(client, firestore.Client):
+        transaction = client.transaction
 
         @functools.wraps(transaction)
         def transaction_with_deadline(*args, **kwargs):
