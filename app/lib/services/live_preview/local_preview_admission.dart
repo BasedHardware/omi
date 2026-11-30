@@ -291,15 +291,23 @@ class LocalPreviewAdmission {
   /// Frames still held from an unresolved earlier socket carry over and are
   /// resolved against this socket's verdict; a socket that did not ask is a
   /// refusal, so they are [send] to it now, before any newer frame.
-  void socketPublished({required bool declared, required void Function(HeldPendantFrame frame) send}) {
+  ///
+  /// [awaitMode] (reliability experiment one_capture_transport): a socket that did not ask is held the
+  /// same way until the server's first answer, because that answer also says whether the socket's audio
+  /// is recognised live. It stays refused for the preview and reports no verdict.
+  void socketPublished({
+    required bool declared,
+    required void Function(HeldPendantFrame frame) send,
+    bool awaitMode = false,
+  }) {
     if (admitted) _set(false);
     _report(LocalPreviewVerdictOutcome.socketClosed); // An unsettled predecessor.
     _cancelDeadline();
     _refusedForSocket = !declared;
     _socketSend = send;
-    if (declared) {
+    if (declared || awaitMode) {
       _verdictPendingSince = now();
-      _socketDeclaredAt = _verdictPendingSince;
+      if (declared) _socketDeclaredAt = _verdictPendingSince;
       _deadline = _schedule(verdictHold, () {
         _deadline = null;
         if (_verdictPendingSince != null) _latchTimeout(_socketSend);
