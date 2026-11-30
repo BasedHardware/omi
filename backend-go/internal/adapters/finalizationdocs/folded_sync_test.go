@@ -132,6 +132,36 @@ func TestFoldedSyncBindWinsExpiryAndRefusesOversize(t *testing.T) {
 	}
 }
 
+func TestFoldedSyncRefusesSourceThatEntersHoldBeforeBind(t *testing.T) {
+	store, bench, req := setup(t)
+	store.SyncOnly = true
+	store.StageSyncBind = func(tx *docstore.Tx, _ finalization.Ref, ref docstore.Ref, fields map[string]any) error {
+		return tx.Update(ref, fields)
+	}
+	source := document{"status": "completed", "data_protection_level": "standard", "sync_content_revision": int64(1),
+		"finalization_engine": "pending", "finalization_owner_epoch": int64(1)}
+	put(t, bench, conversationPath, source)
+	scope := queue.AdmittingForTest(t, req.Ref.Owner)
+	intent, bound, err := store.PlanFoldedSync(t.Context(), scope, req.Ref)
+	if err != nil || bound || !intent.FoldedSync() {
+		t.Fatalf("plan before hold = %+v, %v, %v", intent, bound, err)
+	}
+
+	source["sync_processing_hold"] = document{"held": true}
+	put(t, bench, conversationPath, source)
+	if err := store.BindFoldedSync(t.Context(), scope, intent); !errors.Is(err, finalization.ErrStale) {
+		t.Fatalf("bind after hold = %v", err)
+	}
+	if intent, bound, err := store.PlanFoldedSync(t.Context(), scope, req.Ref); err != nil || bound || intent != (finalization.Intent{}) {
+		t.Fatalf("plan after hold = %+v, %v, %v", intent, bound, err)
+	}
+	row := read(t, bench, conversationPath)
+	if row["finalization_engine"] != "pending" || row["finalization_owner_epoch"] != int64(1) ||
+		row[foldedCustodyField] != nil || !field[bool](field[map[string]any](row, "sync_processing_hold"), "held") {
+		t.Fatalf("hold changed custody: %+v", row)
+	}
+}
+
 type bindOnExpiry struct {
 	Store
 	admit queue.Admitting

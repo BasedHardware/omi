@@ -51,7 +51,11 @@ func plannedSyncIntent(ref finalization.Ref, row document) finalization.Intent {
 	existing := matchesFoldedJob(bound, row, job)
 	lane := field[string](row, "record_lane_owner")
 	protection := field[string](row, "data_protection_level")
+	// Python owns the processing-hold lifecycle. Recheck at bind time because
+	// a hold can arrive after the outbox callback reads the source.
+	_, hasProcessingHold := row["sync_processing_hold"]
 	pending := owner == "pending" && row[foldedCustodyField] == nil &&
+		!hasProcessingHold &&
 		!field[bool](row, "recording") && !field[bool](row, "v3_derived") &&
 		!field[bool](row, "sync_bridge_pending") && field[string](row, "sync_merged_into") == "" &&
 		field[string](row, "capture_group") == "" && lane != "batch_live_v1" && lane != "batch_sync_v1"
