@@ -27962,6 +27962,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'See your words live as you speak. Optional.'**
   String get onboardingLiveSpeechReason;
+
+  /// Optional action on the Omi transcription tutorial when no live words have appeared.
+  ///
+  /// In en, this message translates to:
+  /// **'Having trouble? Skip for now'**
+  String get deviceOnboardingTranscriptionSkipHint;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

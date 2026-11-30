@@ -4830,5 +4830,6 @@
     "onTheWayCheckingTitle": "Sedang diperiksa",
     "onTheWayCheckingFootnote": "Salinan percakapan yang sudah Anda miliki. Salinan ini tetap ada di ponsel ini sampai server memastikan tidak ada yang kurang, lalu terhapus dengan sendirinya.",
     "cancelCheckMyOmi": "Periksa Omi Saya",
-    "onboardingLiveSpeechReason": "See your words live as you speak. Optional."
+    "onboardingLiveSpeechReason": "See your words live as you speak. Optional.",
+    "deviceOnboardingTranscriptionSkipHint": "Having trouble? Skip for now"
 }

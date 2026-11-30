@@ -4795,5 +4795,6 @@
     "onTheWayCheckingTitle": "Проверяват се",
     "onTheWayCheckingFootnote": "Копия на разговори, които вече имате. Остават на този телефон, докато сървърът потвърди, че нищо не липсва, след което се изчистват сами.",
     "cancelCheckMyOmi": "Провери моя Omi",
-    "onboardingLiveSpeechReason": "See your words live as you speak. Optional."
+    "onboardingLiveSpeechReason": "See your words live as you speak. Optional.",
+    "deviceOnboardingTranscriptionSkipHint": "Having trouble? Skip for now"
 }

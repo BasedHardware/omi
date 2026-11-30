@@ -357,7 +357,18 @@ class CaptureController extends ChangeNotifier
   @override
   CaptureExternalActions externalActions;
   final Future<bool> Function(String, List<String>)? _excludeSpeaker;
-  DeviceOnboardingProvider? deviceOnboardingProvider;
+  DeviceOnboardingProvider? _deviceOnboardingProvider;
+  CaptureOwned? _deviceTutorialListener;
+  int? _deviceTutorialSocketGeneration;
+
+  DeviceOnboardingProvider? get deviceOnboardingProvider => _deviceOnboardingProvider;
+  set deviceOnboardingProvider(DeviceOnboardingProvider? tutorial) {
+    if (_captureControllerDisposed || identical(_deviceOnboardingProvider, tutorial)) return;
+    unawaited(_deviceTutorialListener?.release());
+    _deviceOnboardingProvider = tutorial;
+    _deviceTutorialListener = tutorial == null ? null : lifetime.listenTo(tutorial, _maybeSwitchDeviceTutorialSocket);
+    _maybeSwitchDeviceTutorialSocket();
+  }
 
   // Cache refresh for backend-created persons
   Future<void>? _peopleRefreshFuture;
@@ -1838,6 +1849,7 @@ class CaptureController extends ChangeNotifier
     bool? isPcm,
     bool force = false,
     String? source,
+    bool deviceTutorial = false,
   }) async {
     if (_fenceUplinkForSync() || (isPaused && _capture.stagedReadModel.pendantOwns)) return;
     // Resolve the defaults here so two callers that spell the same
@@ -1851,7 +1863,7 @@ class CaptureController extends ChangeNotifier
     if (owner != null) {
       // Configuration is the connect-attempt key within the capture generation.
       // Recording IDs stay correlation and must not split keepalive from connect.
-      final configuration = '$audioCodec|$effectiveSampleRate|$effectiveChannels|$isPcm|$source';
+      final configuration = '$audioCodec|$effectiveSampleRate|$effectiveChannels|$isPcm|$source|$deviceTutorial';
       final sessionToken = owner.token;
       try {
         final socket = await owner.connect<TranscriptSegmentSocketService>(
@@ -1865,6 +1877,7 @@ class CaptureController extends ChangeNotifier
               force: force,
               source: source,
               deviceRevision: deviceRevision,
+              deviceTutorial: deviceTutorial,
             );
             if (opened == null) throw const _TranscriptionSocketSkipped();
             return opened;
@@ -1920,6 +1933,7 @@ class CaptureController extends ChangeNotifier
         source: source,
         generation: generation,
         deviceRevision: deviceRevision,
+        deviceTutorial: deviceTutorial,
       );
     } finally {
       final running = (_websocketInitInFlight[attemptKey] ?? 1) - 1;
@@ -1977,6 +1991,7 @@ class CaptureController extends ChangeNotifier
     String? source,
     required int generation,
     int? deviceRevision,
+    bool deviceTutorial = false,
   }) async {
     final socket = await _openTranscriptionSocket(
       audioCodec: audioCodec,
@@ -1986,6 +2001,7 @@ class CaptureController extends ChangeNotifier
       force: force,
       source: source,
       deviceRevision: deviceRevision,
+      deviceTutorial: deviceTutorial,
     );
     if (socket == null) {
       _startKeepAliveServices();
@@ -2011,6 +2027,7 @@ class CaptureController extends ChangeNotifier
     bool force = false,
     String? source,
     int? deviceRevision,
+    bool deviceTutorial = false,
   }) async {
     Logger.debug('initiateWebsocket in capture_provider');
 
@@ -2086,7 +2103,7 @@ class CaptureController extends ChangeNotifier
     final allowed = await previewAllowed.catchError((Object _) => true);
     if (!_captureSessionIsCurrent(sessionToken) || _deviceIdentityStale(deviceRevision)) return null;
     final refusal = allowed
-        ? _localPreviewRefusal(codec, customStt: effectiveConfig != null)
+        ? _localPreviewRefusal(codec, customStt: effectiveConfig != null, deviceTutorial: deviceTutorial)
         : LocalPreviewClientRefusal.killSwitch;
     final localPreview = _localPreview.preview != null && refusal == null && !_localPreview.engineUnavailableForCapture;
     if (refusal != null) _localPreview.preview?.clientRefused(refusal.wireName, midSession: false);
@@ -2143,6 +2160,7 @@ class CaptureController extends ChangeNotifier
       _liveSocketIdentity = (uid: _preferences.uid, recordingId: activeRecordingId, token: sessionToken);
       _lastPublishedSocketCustomStt = socket.customSttMode;
       _localPreview.socketPublished(declared: socket.localPreview, send: _sendPendantToSocket);
+      _maybeSwitchDeviceTutorialSocket();
       _beginWedgeSession(socket);
       if (_sessionStartSeconds == 0) {
         liveHeldAudio.reset();
@@ -2602,6 +2620,7 @@ class CaptureController extends ChangeNotifier
 
         // Send WS. A local-preview socket may hold the frame until its verdict.
         if (_socket?.state == SocketServiceState.connected &&
+            !_switchingDeviceTutorialSocket &&
             !OnDeviceTranscriptionController.instance.shouldKeepAudioLocal) {
           _localPreview.routePendant(
             HeldPendantFrame(
@@ -2623,7 +2642,8 @@ class CaptureController extends ChangeNotifier
     return true;
   }
 
-  LocalPreviewClientRefusal? _localPreviewRefusal(BleAudioCodec codec, {required bool customStt}) =>
+  LocalPreviewClientRefusal? _localPreviewRefusal(BleAudioCodec codec,
+          {required bool customStt, bool deviceTutorial = false}) =>
       localPreviewClientRefusal(
         omiPendant: _recordingDevice?.type == DeviceType.omi,
         opusCodec: codec.isOpusSupported(),
@@ -2631,14 +2651,14 @@ class CaptureController extends ChangeNotifier
         batchModeEnabled: _preferences.batchModeEnabled,
         customStt: customStt,
         keptOnPhone: OnDeviceTranscriptionController.instance.shouldKeepAudioLocal,
-        onboarding: deviceOnboardingProvider?.isOnboardingActive == true,
+        onboarding: deviceTutorial || deviceOnboardingProvider?.isOnboardingActive == true,
         journalInstalled: _mobileStandardBatch != null,
       );
 
   /// A per-session gate flipped while admitted: this socket streams like any
   /// other from now on, so the preview hides and today's cloud view returns.
   void _checkLocalPreviewGate(BleAudioCodec codec) {
-    if (!_localPreview.admitted) return;
+    if (!_localPreview.admitted || _switchingDeviceTutorialSocket) return;
     final refusal = _localPreviewRefusal(codec, customStt: _socket?.customSttMode == true);
     if (refusal == null) return;
     _localPreview.preview?.clientRefused(refusal.wireName, midSession: true);
@@ -2654,7 +2674,7 @@ class CaptureController extends ChangeNotifier
 
   /// The pendant sender while a transcription socket is still connected.
   void Function(HeldPendantFrame frame)? get _openSocketSender =>
-      _socket?.state == SocketServiceState.connected ? _sendPendantToSocket : null;
+      _socket?.state == SocketServiceState.connected && !_switchingDeviceTutorialSocket ? _sendPendantToSocket : null;
 
   void _sendPendantToSocket(HeldPendantFrame frame) {
     final socketPayload = frame.payload;
@@ -4472,6 +4492,7 @@ class CaptureController extends ChangeNotifier
 
     if (event is MessageServiceStatusEvent) {
       if (event.status == 'ready' || event.status == 'mobile_batch_admission') {
+        if (_switchingDeviceTutorialSocket) return;
         // Local preview counts only on a socket that asked for it and with a
         // preview model installed; absent/false is today's cloud transcript.
         final localPreview = _localPreview.verdict(
@@ -4989,7 +5010,7 @@ class CaptureController extends ChangeNotifier
   @override
   void onSegmentReceived(List<TranscriptSegment> newSegments) {
     // Forward to interactive device onboarding if active on transcription step
-    if (deviceOnboardingProvider?.isOnboardingActive == true && deviceOnboardingProvider!.currentStep == 0) {
+    if (_deviceTranscriptionDemoActive && !_switchingDeviceTutorialSocket) {
       deviceOnboardingProvider!.onTranscriptSegments(newSegments);
     }
     if (newSegments.any((segment) => segment.text.trim().isNotEmpty)) _armUplinkSilence();
@@ -5255,6 +5276,7 @@ class CaptureController extends ChangeNotifier
           ProbeStallStage() => _probeStallBody(),
           BatchModeStage() => _setBatchModeBody(enabled: stage.enabled, rolledPhoneMode: stage.rolledPhoneMode),
           TranscriptionSettingsStage() => _transcriptionSettingsChangedBody(),
+          DeviceTutorialSocketSwitchStage() => _switchDeviceTutorialSocket(stage.generation),
           RecordProfileStage() => _resetState(),
           OnboardingBatchStage() =>
             stage.suspended ? _suspendBatchForOnboardingBody() : _restoreBatchAfterOnboardingBody(),

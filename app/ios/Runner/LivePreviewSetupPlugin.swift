@@ -68,13 +68,11 @@ final class LivePreviewSetupPlugin {
     private static func installAsset(language: String) async throws -> Bool {
         // Apple's Speech Recognition permission applies to SFSpeechRecognizer.
         // SpeechAnalyzer assets and inference are independent of that authorization.
-        let locale = Locale.current
-        let code = LivePreviewSelection.languageCode(language, deviceLanguage: locale.language.languageCode?.identifier)
+        let device = Locale.preferredLanguages.first ?? Locale.current.identifier(.bcp47)
         let installed = await SpeechTranscriber.installedLocales.map { $0.identifier(.bcp47) }
         let supported = await SpeechTranscriber.supportedLocales.map { $0.identifier(.bcp47) }
-        let device = locale.identifier(.bcp47)
-        let pick = LivePreviewSelection.pickLocale(code: code, installed: installed, supported: supported, device: device)
-        guard pick.reason == "locale_asset_missing" else { return true }
+        let pick = LivePreviewSelection.pickLocale(language: language, installed: installed, supported: supported, device: device)
+        guard let identifier = pick.assetLocale else { return true }
 
         // Use the app's default path. A Wi-Fi-filtered monitor could report Wi-Fi
         // available while the default route is cellular.
@@ -94,8 +92,6 @@ final class LivePreviewSetupPlugin {
               allowsDownload(monitor.currentPath) else { return false }
         timeout.cancel()
 
-        let supportedPick = LivePreviewSelection.pickLocale(code: code, installed: supported, supported: [], device: device)
-        guard let identifier = supportedPick.locale else { return true }
         let target = Locale(identifier: identifier)
         let transcriber = AnalyzerPreviewSession.transcriber(for: target)
         guard let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) else {

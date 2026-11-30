@@ -201,6 +201,42 @@ extension _CaptureUplinkPolicy on CaptureController {
     _publishCaptureChange();
   }
 
+  bool get _deviceTranscriptionDemoActive =>
+      deviceOnboardingProvider?.isOnboardingActive == true &&
+      deviceOnboardingProvider?.currentStep == DeviceOnboardingProvider.transcriptionStep;
+
+  bool get _switchingDeviceTutorialSocket => _deviceTutorialSocketGeneration == _socketEventGeneration;
+
+  void _maybeSwitchDeviceTutorialSocket() {
+    if (!_deviceTranscriptionDemoActive || _socket?.localPreview != true || _switchingDeviceTutorialSocket) return;
+    final generation = _socketEventGeneration;
+    _deviceTutorialSocketGeneration = generation;
+    if (_localPreview.admitted) {
+      _localPreview.preview?.clientRefused(LocalPreviewClientRefusal.onboarding.wireName, midSession: true);
+    }
+    // Cancel the old socket's verdict deadline. Its held WAL-backed frames stay
+    // queued for socketPublished to replay in order on the replacement.
+    _localPreview.revoke();
+    _mobileStandardBatch?.dropLocalPreview();
+    unawaited(_dispatchLogged(DeviceTutorialSocketSwitch(generation)));
+  }
+
+  Future<void> _switchDeviceTutorialSocket(int generation) async {
+    final previous = _socket;
+    if (generation != _socketEventGeneration || previous == null || !previous.localPreview) return;
+    final token = _sessionOwner?.token;
+    final deviceRevision = _deviceIdentityRevision;
+    await _abandonTranscriptionSocket(reason: 'device tutorial needs live transcription');
+    if (!_captureSessionIsCurrent(token) || _deviceIdentityStale(deviceRevision)) return;
+    await _initiateWebsocket(
+      audioCodec: previous.codec,
+      sampleRate: previous.sampleRate,
+      source: previous.source,
+      force: true,
+      deviceTutorial: true,
+    );
+  }
+
   Future<void> _abandonTranscriptionSocket({required String reason}) async {
     final previousSocket = _socket;
     _socket = null;

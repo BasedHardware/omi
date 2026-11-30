@@ -12316,5 +12316,6 @@
     "onTheWayCheckingTitle": "در حال بررسی",
     "onTheWayCheckingFootnote": "نسخه‌هایی از گفتگوهایی که از قبل دارید. این نسخه‌ها روی این گوشی می‌مانند تا سرور تأیید کند هیچ چیزی کم نیست، سپس خودبه‌خود پاک می‌شوند.",
     "cancelCheckMyOmi": "بررسی Omi من",
-    "onboardingLiveSpeechReason": "See your words live as you speak. Optional."
+    "onboardingLiveSpeechReason": "See your words live as you speak. Optional.",
+    "deviceOnboardingTranscriptionSkipHint": "Having trouble? Skip for now"
 }

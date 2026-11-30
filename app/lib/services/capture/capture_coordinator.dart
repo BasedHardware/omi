@@ -817,6 +817,12 @@ class TranscriptionSettingsChanged extends CaptureEvent {
   const TranscriptionSettingsChanged();
 }
 
+/// Replace a preview-declaring socket for the device tutorial's transcript demo.
+class DeviceTutorialSocketSwitch extends CaptureEvent {
+  const DeviceTutorialSocketSwitch(this.generation);
+  final int generation;
+}
+
 /// `onRecordProfileSettingChanged`.
 class RecordProfileChanged extends CaptureEvent {
   const RecordProfileChanged();
@@ -1154,6 +1160,11 @@ class BatchModeStage extends CaptureStage {
 
 class TranscriptionSettingsStage extends CaptureStage {
   const TranscriptionSettingsStage();
+}
+
+class DeviceTutorialSocketSwitchStage extends CaptureStage {
+  const DeviceTutorialSocketSwitchStage(this.generation);
+  final int generation;
 }
 
 /// `onRecordProfileSettingChanged` → `_resetState`.
@@ -1951,6 +1962,8 @@ CaptureTransition _transitionCapture(CaptureCoordinatorState state, CaptureEvent
       KeepAliveTick() => _reduceKeepAlive(state, event, env),
       BatchModeSetRequested() => _reduceBatchMode(state, event, env),
       TranscriptionSettingsChanged() => CaptureTransition(state, const [RunStage(TranscriptionSettingsStage())]),
+      DeviceTutorialSocketSwitch() =>
+        CaptureTransition(state, [RunStage(DeviceTutorialSocketSwitchStage(event.generation))]),
       RecordProfileChanged() => CaptureTransition(state, const [RunStage(RecordProfileStage())]),
       OnboardingBatchChanged() => _reduceOnboardingBatch(state, event, env),
       LaunchRecovery() => _reduceLaunchRecovery(state, event, env),

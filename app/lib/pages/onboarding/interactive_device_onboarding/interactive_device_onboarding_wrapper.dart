@@ -80,7 +80,10 @@ class _InteractiveDeviceOnboardingWrapperState extends State<InteractiveDeviceOn
 
   void _onStepComplete(String stepName) {
     AnalyticsManager().deviceOnboardingStepCompleted(stepName);
+    _advanceAfterStep();
+  }
 
+  void _advanceAfterStep() {
     if (_onboardingProvider.reviewingFromSummary) {
       _onboardingProvider.returnToSummary();
     } else if (_onboardingProvider.currentStep < DeviceOnboardingProvider.totalSteps - 1) {
@@ -98,6 +101,7 @@ class _InteractiveDeviceOnboardingWrapperState extends State<InteractiveDeviceOn
         return TranscriptionDemoStep(
           key: const ValueKey(DeviceOnboardingProvider.transcriptionStep),
           onComplete: () => _onStepComplete('transcription_demo'),
+          onSkip: _advanceAfterStep,
         );
       case DeviceOnboardingProvider.askQuestionStep:
         return SinglePressStep(

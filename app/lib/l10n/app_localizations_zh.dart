@@ -15689,4 +15689,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get onboardingLiveSpeechReason => 'See your words live as you speak. Optional.';
+
+  @override
+  String get deviceOnboardingTranscriptionSkipHint => 'Having trouble? Skip for now';
 }

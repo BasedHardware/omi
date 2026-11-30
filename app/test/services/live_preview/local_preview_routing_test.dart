@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/providers/device_onboarding_provider.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/live_preview/live_preview_engine.dart';
 import 'package:omi/services/live_preview/live_preview_telemetry.dart';
@@ -61,13 +62,14 @@ void main() {
   Completer<void>? vadGate;
 
   late List<RegisteredEvent> telemetry;
-  LivePreviewController preview({bool allowed = true}) => LivePreviewController(
+  LivePreviewController preview({bool allowed = true, bool cascade = false}) => LivePreviewController(
         engine: engine,
         telemetry: LivePreviewTelemetry(emit: telemetry.add),
         platform: LivePreviewPlatform.ios,
         osMajor: 26,
         decodeOpus: (opus) => Int16List(opus.length * 4),
         requestAllowed: () async => allowed,
+        cascade: () => cascade,
         feedChunkBytes: 640,
       );
 
@@ -118,6 +120,75 @@ void main() {
       .map((text) => jsonDecode(text) as Map<String, dynamic>)
       .where((event) => event['type'] == 'local_preview_engine_unavailable')
       .toList();
+
+  test('the tutorial reconnects an admitted auto preview once and receives live socket segments', () async {
+    await boot(livePreview: preview(cascade: true));
+    final first = world.socket!..reportCloseOnStop = true;
+    final recordingId = world.socketRecordingIds.single;
+    expect(recordingId, isNotNull);
+    first.emitServerMessage(_admitted);
+    await lane.pendingInitialization;
+    await world.settle();
+    expect(world.controller.localPreviewAdmitted, isTrue);
+    expect(engine.startedLanguages, ['multi'],
+        reason: 'the admitted iOS server grant bypasses the vendor-draft filter');
+    world.deviceConnection!.emitAudio(value: 7);
+    await world.settle();
+    await lane.pendingInference;
+    expect(first.sentBinary, isEmpty);
+
+    final tutorial = DeviceOnboardingProvider();
+    addTearDown(tutorial.dispose);
+    world.controller.deviceOnboardingProvider = tutorial;
+    expect(world.localPreviewRequests, [true]);
+    tutorial.startOnboarding();
+    await world.controller.pendingSourceSwitch;
+    await world.settle();
+    final replacement = world.socket!;
+    expect(world.localPreviewRequests, [true, false]);
+    expect(world.socketRecordingIds, [recordingId, recordingId]);
+    expect(replacement, isNot(same(first)));
+    expect(replacement.sentBinary, isEmpty, reason: 'previously journaled preview audio is still batch-owned');
+    expect(world.controller.localPreviewAdmitted, isFalse);
+
+    replacement.emitServerMessage('{"type":"service_status","status":"ready"}');
+    world.deviceConnection!.emitAudio(value: 8);
+    await world.settle();
+    expect(replacement.sentBinary.single.first, 8);
+    replacement.emitServerMessage(jsonEncode([
+      {'id': 'demo-segment', 'text': 'These are five clear words', 'start': 0, 'end': 1, 'is_user': true},
+    ]));
+    await world.settle();
+    expect(tutorial.demoSegments.single.id, 'demo-segment');
+    expect(tutorial.transcriptionComplete, isTrue);
+    expect(world.localPreviewRequests, [true, false], reason: 'updates from the demo do not reconnect again');
+    world.controller.deviceOnboardingProvider = null;
+  });
+
+  test('the tutorial takes the pre-verdict frames to the replacement in WAL order', () async {
+    await boot(livePreview: preview());
+    final first = world.socket!;
+    world.deviceConnection!.emitAudio(value: 6);
+    world.deviceConnection!.emitAudio(value: 7);
+    await world.settle();
+    expect(first.sentBinary, isEmpty);
+    expect(world.wal.syncs.phone.testFrames.map((frame) => frame.payload.first), [6, 7]);
+
+    final tutorial = DeviceOnboardingProvider();
+    addTearDown(tutorial.dispose);
+    world.controller.deviceOnboardingProvider = tutorial;
+    tutorial.startOnboarding();
+    first.emitServerMessage(_admitted); // Arrived while switching. It must not settle the old queue.
+    await world.controller.pendingSourceSwitch;
+    await world.settle();
+    expect(first.sentBinary, isEmpty);
+    expect(world.localPreviewRequests, [true, false]);
+    world.deviceConnection!.emitAudio(value: 8);
+    await world.settle();
+    expect(world.socket!.sentBinary.map((frame) => frame.first), [6, 7, 8]);
+    expect(world.wal.syncs.phone.testFrames.map((frame) => frame.payload.first), [6, 7, 8]);
+    world.controller.deviceOnboardingProvider = null;
+  });
 
   test('no engine rescinds once, drops journal preview, and reconnect never declares again', () async {
     engine.nextStart = const LivePreviewStart.none(LivePreviewReason.localeAssetMissing);

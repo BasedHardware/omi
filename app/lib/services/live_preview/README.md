@@ -16,6 +16,11 @@ The server grants it on `service_status` `ready` / `mobile_batch_admission` with
 socket-scoped: close, reconnect and account change clear it until re-granted,
 and it rides `MobileStandardBatch.authorize` (same two-minute expiry).
 
+Opening the pendant tutorial's transcription demo rotates a socket that
+declared preview. The replacement omits the declaration and replays
+pre-verdict, WAL-backed frames in order. Frames already journaled under a
+grant stay with the batch owner.
+
 A client asks only when its routing can journal pendant audio: an Omi pendant
 on an Opus codec, auto-sync on, no Transcribe Later, no custom STT, not kept on
 the phone, no onboarding, and a batch journal installed. Otherwise it does not
@@ -118,6 +123,11 @@ UI paths and foreground retries of a pending install call the setup bridge.
 Install starts on unconstrained, non-expensive Wi-Fi and is cancelled on loss of
 that route. A capture whose engine was refused completes that way. Later
 captures can use the newly available engine.
+
+For an iOS batch preview with an automatic language, the OS tries the
+device's preferred language and then an installed US English model. An
+explicit language keeps its requested region or script when supported.
+Setup can prepare the device language while preview uses the English model.
 
 ## On-device live notes
 

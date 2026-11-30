@@ -28,6 +28,13 @@
       "description": "Conversation detail live chip showing the same elapsed time at 2m 40s.",
       "captured_by": "agent",
       "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-pendant-demo-timeout.png",
+      "platform": "mobile-ios",
+      "description": "The Speak Into Your Omi step offers Skip after 15 seconds without words.",
+      "captured_by": "agent",
+      "source": "visual-audit"
     }
   ]
 }

@@ -4,6 +4,11 @@
       "key": "onboardingLiveSpeechReason",
       "en": "See your words live as you speak. Optional.",
       "description": "Reason for the optional Speech Recognition permission in first-run iOS onboarding."
+    },
+    {
+      "key": "deviceOnboardingTranscriptionSkipHint",
+      "en": "Having trouble? Skip for now",
+      "description": "Optional action on the Omi transcription tutorial when no live words have appeared."
     }
   ]
 }

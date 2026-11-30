@@ -1,6 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
-import 'package:omi/ui/omi_tokens.dart';
+import 'package:omi/ui/ui.dart';
 
 import 'package:provider/provider.dart';
 
@@ -11,8 +13,9 @@ import 'package:omi/utils/l10n_extensions.dart';
 
 class TranscriptionDemoStep extends StatefulWidget {
   final VoidCallback onComplete;
+  final VoidCallback onSkip;
 
-  const TranscriptionDemoStep({super.key, required this.onComplete});
+  const TranscriptionDemoStep({super.key, required this.onComplete, required this.onSkip});
 
   @override
   State<TranscriptionDemoStep> createState() => _TranscriptionDemoStepState();
@@ -21,16 +24,21 @@ class TranscriptionDemoStep extends StatefulWidget {
 class _TranscriptionDemoStepState extends State<TranscriptionDemoStep> with SingleTickerProviderStateMixin {
   late AnimationController _pulseController;
   bool _showContinue = false;
-  bool _continueScheduled = false;
+  Timer? _continueTimer;
+  late final Timer _timeoutTimer;
+  bool _timedOut = false;
 
   @override
   void initState() {
     super.initState();
     _pulseController = AnimationController(vsync: this, duration: const Duration(seconds: 4))..repeat();
+    _timeoutTimer = Timer(const Duration(seconds: 15), () => setState(() => _timedOut = true));
   }
 
   @override
   void dispose() {
+    _timeoutTimer.cancel();
+    _continueTimer?.cancel();
     _pulseController.dispose();
     super.dispose();
   }
@@ -39,12 +47,11 @@ class _TranscriptionDemoStepState extends State<TranscriptionDemoStep> with Sing
   Widget build(BuildContext context) {
     return Consumer<DeviceOnboardingProvider>(
       builder: (context, provider, _) {
-        if (provider.transcriptionComplete && !_continueScheduled) {
-          _continueScheduled = true;
-          Future.delayed(const Duration(seconds: 1), () {
-            if (mounted) setState(() => _showContinue = true);
-          });
+        if (provider.transcriptionComplete && _continueTimer == null) {
+          _timeoutTimer.cancel();
+          _continueTimer = Timer(const Duration(seconds: 1), () => setState(() => _showContinue = true));
         }
+        final showSkip = _timedOut && !provider.transcriptionComplete && provider.wordCount == 0;
 
         return OnboardingStepScaffold(
           title: context.l10n.deviceOnboardingTranscriptionTitle,
@@ -71,7 +78,16 @@ class _TranscriptionDemoStepState extends State<TranscriptionDemoStep> with Sing
               const Spacer(flex: 2),
             ],
           ),
-          bottomAction: _showContinue ? OnboardingContinueButton(onPressed: widget.onComplete) : null,
+          bottomAction: _showContinue
+              ? OnboardingContinueButton(onPressed: widget.onComplete)
+              : showSkip
+                  ? OmiButton.tertiary(
+                      key: const Key('device_onboarding_transcription_skip'),
+                      label: context.l10n.deviceOnboardingTranscriptionSkipHint,
+                      maxLines: null,
+                      onPressed: widget.onSkip,
+                    )
+                  : null,
         );
       },
     );

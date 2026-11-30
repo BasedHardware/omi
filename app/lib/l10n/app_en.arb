@@ -19536,5 +19536,9 @@
     "onboardingLiveSpeechReason": "See your words live as you speak. Optional.",
     "@onboardingLiveSpeechReason": {
         "description": "Reason for the optional Speech Recognition permission in first-run iOS onboarding."
+    },
+    "deviceOnboardingTranscriptionSkipHint": "Having trouble? Skip for now",
+    "@deviceOnboardingTranscriptionSkipHint": {
+        "description": "Optional action on the Omi transcription tutorial when no live words have appeared."
     }
 }
