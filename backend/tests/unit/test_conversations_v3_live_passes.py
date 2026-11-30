@@ -1149,6 +1149,193 @@ def size_guard(monkeypatch, factor=1):
     return written
 
 
+async def _run_mafia_night_replay(strict, monkeypatch, *, turns_per_unit, placed_per_even_unit, check_dense_cap):
+    from hashlib import sha256
+    from uuid import NAMESPACE_URL, uuid5
+
+    from models.transcript_segment import TranscriptSegment
+    from utils.conversations import speaker_grouping_storage
+    from utils.conversations.v3 import outline, planner, size_check
+    from utils.sync import capture_end
+
+    timing(monkeypatch, 300, 300)
+    monkeypatch.setattr(store.conversations, '_prepare_conversation_for_write', REAL_PREPARE)
+    monkeypatch.setenv('CONVERSATIONS_V3_SITDOWN_AT_DEFAULT', 'on')
+    monkeypatch.setenv('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP', 'on')
+
+    players = ['Ana', 'Ben', 'Cara', 'Dan', 'Eva', 'Finn', 'Gia', 'Hugo']
+    vocabulary = (
+        'accuse agree alibi alliance answer argue ask believe bluff challenge change choose claim confirm '
+        'confuse convince count defend doubt explain follow guess hide hint insist investigate lie listen '
+        'observe persuade question reveal suspect tell think trust vote village mafia detective doctor '
+        'player round role night morning chair table result evidence story reason order whisper theory'
+    ).split()
+    rng = random.Random(26771)
+    step = 3600 // turns_per_unit
+    units = []
+    for unit in range(6):
+        scope = f"final:batch:{sha256(f'mafia-unit-{unit}'.encode()).hexdigest()}:0000"
+        segments = []
+        for turn in range(turns_per_unit):
+            offset = unit * 3600 + turn * step
+            speaker = rng.randrange(len(players))
+            text = ' '.join(rng.choices(vocabulary, k=11 + turn % 2))
+            segment = TranscriptSegment(
+                id=str(uuid5(NAMESPACE_URL, f'mafia-turn-{offset}')),
+                text=f'{players[speaker]} {text}',
+                speaker=f'SPEAKER_{speaker:02}',
+                speaker_id=speaker,
+                speaker_id_scope=scope,
+                stt_provider='parakeet',
+                start=float(offset),
+                end=offset + 5.8,
+                is_user=speaker == 0,
+            ).model_dump()
+            if unit % 2 == 0 and turn < placed_per_even_unit:
+                segment['provider_speaker'] = {
+                    'provider': 'parakeet',
+                    'scope': scope,
+                    'id': speaker,
+                    'timing_store': 'batch',
+                }
+            segments.append(segment)
+        units.append(segments)
+
+    end = T0 + timedelta(hours=6)
+    sealed_at = end.timestamp()
+    first_landing = end + timedelta(minutes=20)
+    audio_files = [
+        {'id': f'part-{part}', 'playback_start': T0.timestamp() + part * 1440, 'duration': 1440} for part in range(15)
+    ]
+    entries = [
+        {
+            'first_line': first_line,
+            'kind': 'conversation',
+            'title': title,
+            'line': '',
+            'people': people,
+            'sections': [],
+            'resumes_previous': first_line > 1,
+        }
+        for first_line, title, people in (
+            (1, 'Mafia night votes', players[:4]),
+            (max(2, turns_per_unit // 6), 'Detective role reveal', players[2:6]),
+            (max(3, turns_per_unit // 2), 'Town round alibis', players[:2]),
+        )
+    ]
+
+    prepared = {}
+    prepare = size_check.prepare
+
+    def measure(uid, row, prior):
+        result = prepare(uid, row, prior)
+        prepared.setdefault(row['id'], []).append(result)
+        return result
+
+    monkeypatch.setattr(size_check, 'prepare', measure)
+    accumulated = []
+    partial_counts = []
+    partial_holds = []
+    arrivals = zip((5, 0, 1, 2, 3, 4), (0, 29, 65, 212, 212, 212))
+    for revision, (unit, delay) in enumerate(arrivals, 1):
+        landed = first_landing + timedelta(seconds=delay)
+        accumulated = sorted([*accumulated, *units[unit]], key=lambda segment: segment['start'])
+        put_source(strict, 'mafia', T0, accumulated, status='completed', landed=landed)
+        source = strict.rows[path('mafia')]
+        source.update(
+            finished_at=end,
+            audio_files=audio_files,
+            record_lane_owner='batch_live_v1',
+            record_audio_closed=True,
+            record_sealed_at=sealed_at,
+            record_projection_revision=revision,
+        )
+        if revision == len(units):
+            source[capture_end.UNITS_LANDED_FIELD] = sealed_at
+        strict.rows[path('mafia')] = REAL_PREPARE(
+            source, UID, 'enhanced', preserve_transcript_identity=True, allow_offload=False
+        )
+        assert await run(strict, monkeypatch, landed, outline_entries=entries) == 'committed'
+        if revision < len(units):
+            partial_counts.append(len(derived(strict)))
+            partial_holds.append(
+                (
+                    strict.rows[path('mafia')].get('v3_pending'),
+                    strict.rows[path('mafia')].get('v3_pending_since'),
+                    strict.rows[path('mafia')].get(policy.SETTLE_UNTIL_FIELD),
+                    landed + timedelta(minutes=5),
+                )
+            )
+
+    assert await run(strict, monkeypatch, landed + timedelta(minutes=5), outline_entries=entries) == 'committed'
+    rows = derived(strict)
+    spans = [(row['started_at'] - T0, row['finished_at'] - row['started_at']) for row in rows]
+    assert len(rows) == 3, (spans, partial_counts)
+    assert partial_counts == [0] * 5
+    assert all(
+        pending is True and wake == expected and stored_hold is None
+        for pending, wake, stored_hold, expected in partial_holds
+    )
+    assert strict.rows[path('mafia')].get(policy.SETTLE_UNTIL_FIELD) is None
+    min_span = timedelta(hours=1, minutes=59) if turns_per_unit >= 600 else timedelta(hours=1, minutes=55)
+    assert all(min_span <= duration <= planner.CAP for _, duration in spans)
+    assert [segment['id'] for row in rows for segment in decoded(row)] == [segment['id'] for segment in accumulated]
+    expected_placements = {
+        segment['id']: size_check.placement(segment) for segment in accumulated if size_check.placement(segment)
+    }
+    assert len(expected_placements) == 3 * placed_per_even_unit
+    actual_placements = {}
+    for row in rows:
+        matched = [
+            entry for entry in prepared[row['id']] if entry[0]['transcript_segments'] == row['transcript_segments']
+        ]
+        assert matched
+        _, field, document, evidence_kept, failed, _ = matched[-1]
+        assert size_check.fits(field, document) and evidence_kept and not failed
+        segments = decoded(row)
+        assert speaker_grouping_storage.reveal_segments(segments, UID, report_rejection=False)
+        actual_placements.update(
+            (segment['id'], size_check.placement(segment)) for segment in segments if size_check.placement(segment)
+        )
+        assert not planner_open(row)
+    assert actual_placements == expected_placements
+
+    if check_dense_cap:
+        (dense,) = outline.stretches(
+            [{'id': 'mafia', 'started_at': T0, 'transcript_segments': units[0] + units[1]}], end
+        )
+        lines = dense['lines']
+        old_size_cuts = set()
+        assert (
+            len(
+                planner._capped(
+                    lines, size_cap=True, budget=2 * planner.MAIN_TRANSCRIPT_BUDGET, size_cuts=old_size_cuts
+                )
+            )
+            == 2
+        )
+        assert len(old_size_cuts) == 1
+        assert planner._Evidence().admits_all(map(planner._evidence_cost, lines))
+        assert planner._capped(lines, size_cap=True) == [lines]
+
+
+@pytest.mark.asyncio
+async def test_mafia_night_batch_units_land_out_of_order_fast(strict, monkeypatch):
+    """Fast-unit 6-hour out-of-order sealed-batch replay through the live builder and real commit codec."""
+    await _run_mafia_night_replay(
+        strict, monkeypatch, turns_per_unit=20, placed_per_even_unit=10, check_dense_cap=False
+    )
+
+
+@pytest.mark.slow  # 6-hour 3,600-turn real-codec replay; exceeds the 1.0s fast-unit CPU limit on CI runners
+@pytest.mark.asyncio
+async def test_mafia_night_batch_units_land_out_of_order(strict, monkeypatch):
+    """Six hours of dense multi-speaker conversation, replayed through the live builder and commit codec."""
+    await _run_mafia_night_replay(
+        strict, monkeypatch, turns_per_unit=600, placed_per_even_unit=300, check_dense_cap=True
+    )
+
+
 @pytest.mark.asyncio
 async def test_checked_bytes_are_written_on_every_attempt(strict, monkeypatch):
     """Every row is sized with the commit codec before commit and written as exactly those bytes, across a retry."""

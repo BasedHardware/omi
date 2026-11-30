@@ -139,6 +139,8 @@ def test_entries_naming_different_people_stay_apart():
     entries = [[entry(1, people=['Ana']), entry(2, people=['Ana', 'Ben']), entry(3, people=['Chris'])]]
     joined = planner.windows(groups, entries, cohesion=True, silence_gap=GAP)
     assert [len(w['lines']) for w in joined] == [2, 1]  # Ana's talk joins; Chris arriving alone does not
+    entries[0][-1]['resumes_previous'] = True
+    assert len(planner.windows(groups, entries, cohesion=True, silence_gap=GAP)) == 1
     unnamed = [[entry(1, people=['Ana']), entry(2), entry(3, people=['Chris'])]]
     assert len(planner.windows(groups, unnamed, cohesion=True, silence_gap=GAP)) == 1  # no names: no evidence
 

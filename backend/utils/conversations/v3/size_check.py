@@ -132,12 +132,17 @@ def prepare(uid, row, prior):
     return result
 
 
+# Transient: marks a row planned by sealed-batch reunion so size_check treats it as an optional consolidation.
+REUNITED = '_v3_size_check_reunited'
+
+
 def check(uid, rows, existing):
-    """(stretch keys to plan again with main's budget, ids of rows past a hard limit). Every row whose exact bytes are
-    storable and keep every speaker placement carries them."""
+    """(stretch keys to plan again with main's budget, ids of rows past a hard limit or an oversized reunion).
+    Every row whose exact bytes are storable and keep every speaker placement carries them."""
     over, hard = set(), set()
     for row in rows:
         row.pop(CHECKED_ENCODING, None)
+        is_reunited = bool(row.pop(REUNITED, False))
         if row.get('deleted'):
             continue
         prior = existing.get(row['id'])
@@ -151,16 +156,21 @@ def check(uid, rows, existing):
                     if segment.get('id') in chosen:
                         strip_grouping_internal_fields(segment)
                 encoded, field, document, kept, failed, seen = prepare(uid, row, prior)
-        locked = prior is not None and not planner.is_unlocked(prior)
+        locked = prior is not None and not planner.is_unlocked(prior) and not is_reunited
         # A locked row appends as main, whose codec may drop evidence past capacity: its probed bytes are written.
+        # A reunited row is an optional consolidation: it is accepted only when its bytes fit and keep every placement.
         if encoded is not None and (kept or locked) and not failed and storable(field, document):
             row[CHECKED_ENCODING] = encoded
             row[SUPPRESSED] = seen.suppressed if seen else []
         elif encoded is not None and not storable(field, document):
             hard.add(row['id'])  # even with a readback fault: the commit's guard refuses these bytes
         # A codec that keeps failing is left to the normal writer (main's path); only a capacity loss or a size
-        # past the soft limits replans the stretch.
+        # past the soft limits replans the stretch (or declines an optional reunion).
         lost = encoded is not None and not kept and not failed
+        if is_reunited:
+            if failed or lost or (encoded is not None and not fits(field, document)):
+                hard.add(row['id'])
+            continue
         if not locked and (lost or (encoded is not None and not fits(field, document))):
             logger.info(
                 'event=v3_transcript_size_check outcome=fallback field_bytes=%d doc_bytes=%d evidence_kept=%s',

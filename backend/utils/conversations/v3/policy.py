@@ -11,6 +11,7 @@ from utils.conversations.processing_trigger import ProcessingTrigger
 
 # Listen seals a live v3 recording at a pause this long (config/conversations_v3.py rotation_seconds).
 ROTATION_PAUSE_SECONDS = 1.5
+CARD_CAP = timedelta(hours=2)
 LIVE_SUMMARY_FIELD = 'v3_live_summary'
 LIVE_TITLE_STATE = 'v3_live_title_state'
 # Stamped on a recording that rotation sealed: the listen hard cap in force, in seconds.

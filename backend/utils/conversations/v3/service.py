@@ -723,7 +723,7 @@ async def _after_projection(
     settling = [r[outline.SETTLE_UNTIL] for r in recordings.values() if r.get(outline.SETTLE_UNTIL) is not None]
     past_due_settle = False
     if settling and not derive:
-        # An older stretch left out while its speech settles is planned when its wait ends.
+        # A stretch left out while its speech settles is planned when its wait ends.
         metrics.safe_metric(lambda: metrics.SETTLE_OLDER.inc())
         future = [due for due in settling if due > now]
         if future:
@@ -803,7 +803,7 @@ async def _plan_projection(
     size_cap = transcript_size_cap_enabled()  # off: main's plan, append and writer (the rollback)
     # Locked rows whose evidence choice this attempt (``chose``) or an earlier one (``plain``) failed the hard limits:
     # their late turns outside the claims then go to visible continuations instead.
-    chose, plain = set(), set()
+    chose, plain, no_reunite = set(), set(), set()
 
     async def plan(budgets=None, cuts=None):
         proposed = planner.windows(
@@ -821,10 +821,22 @@ async def _plan_projection(
             merge = None
         reserved = set()
         candidates = proposed
+        reunite_by_index = {}
         if merge is not None:
             index, merged = merge
             reserved = {merged['id'], *merged['_v3_absorbed']}
             candidates = proposed[:index] + proposed[index + 1 :]
+        elif not derive:
+            for index, winner, absorbed_ids in refinement.batch_recovery_candidates(
+                proposed, immutable, recordings, ownership=ownership, exclude=no_reunite
+            ):
+                if absorbed_ids and await run_blocking(db_executor, store.merge_donors_have_tasks, uid, absorbed_ids):
+                    continue
+                reunite_by_index[index] = (winner, absorbed_ids)
+                reserved.add(winner['id'])
+                reserved.update(absorbed_ids)
+            if reunite_by_index:
+                candidates = [window for i, window in enumerate(proposed) if i not in reunite_by_index]
         hold = cuts[2] if cuts else ()
         absorb = not derive and not budgets  # late speech joins a published card only on an uncut plan
         preserve = partial(
@@ -838,8 +850,29 @@ async def _plan_projection(
         windows = preserve(candidates, immutable, recordings)
         if reserved.intersection(window.get('existing_id') for window in windows):
             merge = None
+            reunite_by_index.clear()
             reserved.clear()
             windows = preserve(proposed, immutable, recordings)
+        elif reunite_by_index:
+            for index in sorted(reunite_by_index):
+                winner, absorbed_ids = reunite_by_index[index]
+                base = proposed[index]
+                reunited = {
+                    **base,
+                    'existing_id': winner['id'],
+                    'finished': True,
+                    '_defer_lock': False,
+                    '_absorbed_late': True,
+                    '_v3_reunite': True,
+                    '_v3_absorbed': absorbed_ids,
+                    '_v3_absorbed_rows': [immutable[cid] for cid in absorbed_ids if cid in immutable],
+                }
+                if not base.get('title'):
+                    reunited['kind'] = winner.get('outline_kind') or winner.get('kind', base['kind'])
+                    reunited['title'] = (winner.get('structured') or {}).get('title', '')
+                    reunited['emoji'] = (winner.get('structured') or {}).get('emoji', base.get('emoji', '💬'))
+                windows.append(reunited)
+            windows.sort(key=lambda window: (window['lines'][0]['start'], window.get('existing_id') or ''))
         return windows, merge, reserved
 
     async def build(windows, merge, reserved, effects=None):
@@ -914,6 +947,9 @@ async def _plan_projection(
                 allocated=allocated,
                 manual_end_home_visible=manual_end_home_visible_enabled(),
             )
+            if window.get('_v3_reunite') and window.get('_v3_absorbed'):
+                row['_v3_absorbed'] = list(window['_v3_absorbed'])
+                row['v3_refined'] = True
             # A continuation the hard limits required shows on Home as its owner does (main appended there).
             locked_append.shown_as_owner(row, window, planned, existing)
             if (
@@ -922,6 +958,7 @@ async def _plan_projection(
                 and not planner.is_unlocked(prior)
                 and not prior.get('deleted')
                 and not revoked_native
+                and not window.get('_v3_reunite')
             ):
                 # A locked row that late speech would grow past Firestore's hard limits, or make lose speaker
                 # evidence, keeps what it published plus the new turns inside its own claimed audio (only it can
@@ -1091,13 +1128,18 @@ async def _plan_projection(
             rewrite = bool(
                 prior is not None
                 and was_ended
-                and not custom_timing
-                and planner.late_rewrite(
-                    previous_words=before,
-                    new_words=unseen_words,
-                    ended_at=prior['finished_at'],
-                    now=now,
-                    rewrites=prior.get('v3_rewrites', 0),
+                and (
+                    window.get('_v3_reunite')
+                    or (
+                        not custom_timing
+                        and planner.late_rewrite(
+                            previous_words=before,
+                            new_words=unseen_words,
+                            ended_at=prior['finished_at'],
+                            now=now,
+                            rewrites=prior.get('v3_rewrites', 0),
+                        )
+                    )
                 )
             )
             if rewrite:
@@ -1178,7 +1220,33 @@ async def _plan_projection(
         return rows
 
     if not size_cap:
-        return await build(*await plan())  # the rollback: main's plan and writer, behind the commit's hard guard
+        effects, rows = [], []
+        for attempt in range(size_check.ATTEMPTS):
+            last = attempt + 1 == size_check.ATTEMPTS
+            windows, merge, reserved = await plan()
+            reunited_winners = {w['existing_id'] for w in windows if w.get('_v3_reunite') and w.get('existing_id')}
+            effects = []
+            rows = await build(windows, merge, reserved, effects)
+            if not reunited_winners:
+                break
+            reunited_rows = [row for row in rows if row['id'] in reunited_winners]
+            for row in reunited_rows:
+                row[size_check.REUNITED] = True
+            _, hard = await run_blocking(db_executor, size_check.check, uid, reunited_rows, existing)
+            oversized_reunite = reunited_winners & hard
+            if oversized_reunite:
+                no_reunite |= oversized_reunite
+                if not last:
+                    continue
+                effects = []
+                rows = await build(*await plan(), effects)
+            for row in reunited_rows:
+                row.pop(size_check.CHECKED_ENCODING, None)
+                row.pop(size_check.SUPPRESSED, None)
+            break
+        for effect in effects:
+            await run_blocking(db_executor, effect)
+        return rows
     # Every row is sized with the commit codec before it is written (v3/size_check). A stretch with a row that
     # would not store is planned with main's estimate budget; a published row that fallback would cut is locked
     # at its stored extent first. An open row past a hard limit loses that and its outline protection: it is cut by
@@ -1188,6 +1256,7 @@ async def _plan_projection(
         last = attempt + 1 == size_check.ATTEMPTS
         cuts = set(), set(), set()
         windows, merge, reserved = await plan(budgets=fallback, cuts=cuts)
+        reunited_winners = {w['existing_id'] for w in windows if w.get('_v3_reunite') and w.get('existing_id')}
         pins = size_check.pinned(groups, size_check.protected_cuts(groups, cuts, fallback), ownership)
         pins -= ownership.released
         if pins and not last:
@@ -1196,6 +1265,9 @@ async def _plan_projection(
         effects = []
         chose.clear()
         rows = await build(windows, merge, reserved, effects)
+        for row in rows:
+            if row['id'] in reunited_winners:
+                row[size_check.REUNITED] = True
         over, hard = await run_blocking(db_executor, size_check.check, uid, rows, existing)
         if hard & chose and not last:
             # A reduced locked row (with any chosen evidence) passed a hard limit: route its late turns to visible
@@ -1204,17 +1276,23 @@ async def _plan_projection(
             logger.info('event=v3_locked_late_append outcome=choice_over_limit rows=%d', len(hard & chose))
             plain |= hard & chose
             continue
+        oversized_reunite = reunited_winners & hard
+        if oversized_reunite and not last:
+            no_reunite |= oversized_reunite
+            continue
+        if not last and over - fallback.keys():
+            # A large candidate may have crossed a hard limit by adding new speech to a storable card.
+            # Try the smaller plan, including any pinned prior extent, before recutting published speech.
+            logger.info('event=v3_transcript_size_check outcome=replan stretches=%d', len(over - fallback.keys()))
+            fallback.update(dict.fromkeys(over, planner.MAIN_TRANSCRIPT_BUDGET))
+            continue
         loose = {rid for rid in hard - ownership.released if planner.is_unlocked(existing.get(rid) or {})}
         if loose and not last:
             logger.info('event=v3_transcript_size_check outcome=recut rows=%d', len(loose))
             ownership.locked_ids -= loose
             ownership.released |= loose
-            fallback.update(dict.fromkeys(over, planner.MAIN_TRANSCRIPT_BUDGET))  # cut by main's budget, with topics
             continue
-        if last or over <= fallback.keys():
-            break
-        logger.info('event=v3_transcript_size_check outcome=replan stretches=%d', len(over - fallback.keys()))
-        fallback.update(dict.fromkeys(over, planner.MAIN_TRANSCRIPT_BUDGET))
+        break
     for effect in effects:
         await run_blocking(db_executor, effect)
     return rows

@@ -7,8 +7,9 @@ from typing import Any
 
 from utils.conversations.smart_merge_policy import user_managed
 from utils.conversations.summary_selection import render_sections_markdown
-from utils.conversations.v3 import planner
+from utils.conversations.v3 import planner, policy
 from utils.open_loops.extraction import OPEN_LOOP_EXTRACTIONS_FIELD
+from utils.sync import capture_end
 
 
 def _eligible(row):
@@ -237,3 +238,164 @@ def candidate(windows, existing, recordings):
         if len(json.dumps(merged, default=str).encode()) <= 384 * 1024:
             return index, merged
     return None
+
+
+def _recovery_eligible(row):
+    """Whether an already-published card can be reunited when a delayed sealed-batch unit lands."""
+    return (
+        row.get('v3_derived')
+        and row.get('status') in {'in_progress', 'processing', 'completed'}
+        and row.get('started_at')
+        and row.get('finished_at')
+        and row.get('kind') in {'conversation', 'voice_work'}
+        and row.get('visibility', 'private') == 'private'
+        and not user_managed(row)
+        and not (row.get('structured') or {}).get('note_claims')
+        and row.get('finalization_status') != 'dead_letter'
+        and (
+            not row.get('home_hidden')
+            or row.get('home_hidden_reason') in {'below_word_minimum', 'wearer_recognition_uncertain'}
+        )
+        and not any(
+            row.get(key)
+            for key in (
+                'deleted',
+                'recording',
+                'discarded',
+                'dream_duplicate_of',
+                'manual_end',
+                'backfilled',
+                'v3_backfill_run',
+                'sync_merged_into',
+                'v3_claims_transferred_to',
+                'external_data',
+                'user_corrections',
+                'apps_results',
+                'episode_id',
+                'client_processing',
+                'folder_id',
+                'photos',
+            )
+        )
+    )
+
+
+def batch_recovery_candidates(windows, existing, recordings, *, ownership, exclude=()):
+    """Return ``(window_index, winner, absorbed_ids)`` for sealed-batch cards bridged by recovered units.
+
+    When a sealed live batch's settlement wait expires before a delayed unit lands, the partial projection
+    publishes separate locked cards on either side of the missing unit (or omits a missing tail unit).
+    Once the delayed unit recovers and the outline plans one window across those cards, this helper
+    reunites them into the surviving card and absorbs the redundant splits — only when newly landed,
+    unowned lines from a closed live seal actually bridge every gap (or extend a locked tail).
+    """
+    if not existing or not recordings:
+        return []
+    excluded = set(exclude)
+    flags = ('data_protection_level', 'private_cloud_sync_enabled', 'uses_custom_stt')
+    results = []
+    total_donors = 0
+    for index, window in enumerate(windows):
+        lines = window.get('lines') or ()
+        if window.get('manual_end') or not lines:
+            continue
+        sealed_rids = {
+            rid
+            for rid in {line['conversation_id'] for line in lines}
+            if rid in recordings and capture_end.closed_live_seal(recordings[rid])
+        }
+        if not sealed_rids:
+            continue
+        left = lines[0]['start']
+        right = max(line['end'] for line in lines)
+        if right - left > policy.CARD_CAP:
+            continue
+        # Never bridge across a user-deleted tombstone.
+        if any(
+            row.get('deleted')
+            and not (row.get('v3_refined') and row.get('v3_claims_transferred_to'))
+            and row.get('started_at')
+            and row.get('finished_at')
+            and left < row['finished_at']
+            and row['started_at'] < right
+            for row in existing.values()
+        ):
+            continue
+        rows = sorted(
+            (
+                row
+                for row in existing.values()
+                if not row.get('deleted')
+                and not (row.get('v3_refined') and row.get('v3_claims_transferred_to'))
+                and row.get('started_at')
+                and row.get('finished_at')
+                and left < row['finished_at']
+                and row['started_at'] < right
+            ),
+            key=lambda row: (row['started_at'], row['id']),
+        )
+        if not 1 <= len(rows) <= 8:
+            continue
+        if any(
+            row['id'] in excluded
+            or not _recovery_eligible(row)
+            or row['started_at'] < left
+            or row['finished_at'] > right
+            or not (set(row.get('v3_recording_ids') or ()) & sealed_rids)
+            for row in rows
+        ):
+            continue
+        if window.get('title'):
+            if any(row['kind'] != window['kind'] for row in rows):
+                continue
+        elif len({row['kind'] for row in rows}) != 1:
+            continue
+        if any(row.get(flag) != rows[0].get(flag) for row in rows[1:] for flag in flags):
+            continue
+        claims = _owned_claims(rows, recordings)
+        if claims is None:
+            continue
+        if any(span['start'] < left or right < span['end'] for spans in claims.values() for span in spans):
+            continue
+        members = {row['id'] for row in rows}
+        owners = [ownership.owner_of(line) for line in lines]
+        if any(owner is not None and owner['id'] not in members for owner in owners):
+            continue
+        owned_ids = {owner['id'] for owner in owners if owner is not None}
+        if owned_ids != members:
+            continue
+        unowned_sealed = [
+            line for line, owner in zip(lines, owners) if owner is None and line['conversation_id'] in sealed_rids
+        ]
+        if not unowned_sealed:
+            continue
+        if len(rows) == 1:
+            winner = rows[0]
+            if planner.is_unlocked(winner):
+                continue
+            winner_sealed = sealed_rids & set(winner.get('v3_recording_ids') or ())
+            if not any(
+                line['conversation_id'] in winner_sealed and line['end'] > winner['finished_at']
+                for line in unowned_sealed
+            ):
+                continue
+            donors = []
+        else:
+            # Every consecutive split must be bridged by newly landed unowned sealed-batch speech.
+            if not all(
+                any(
+                    line['end'] > prev_row['finished_at'] and line['start'] < next_row['started_at']
+                    for line in unowned_sealed
+                )
+                for prev_row, next_row in zip(rows, rows[1:])
+            ):
+                continue
+            winner = next((row for row in rows if not row.get('home_hidden')), rows[0])
+            donors = [row for row in rows if row['id'] != winner['id']]
+            if any(row.get('v3_open_locked') or row.get(OPEN_LOOP_EXTRACTIONS_FIELD) for row in donors):
+                continue
+        if total_donors + len(donors) > 8:
+            break
+        total_donors += len(donors)
+        results.append((index, winner, [row['id'] for row in donors]))
+    return results
