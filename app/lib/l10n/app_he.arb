@@ -12317,5 +12317,5 @@
     "onTheWayCheckingFootnote": "עותקים של שיחות שכבר יש לך. הם נשארים בטלפון הזה עד שהשרת מאשר שלא חסר כלום, ואז נמחקים מעצמם.",
     "cancelCheckMyOmi": "בדיקת ה-Omi שלי",
     "onboardingLiveSpeechReason": "ראה את המילים שלך בזמן אמת תוך כדי דיבור. אופציונלי.",
-    "deviceOnboardingTranscriptionSkipHint": "נתקלת בבעיה? דלג לבינתיים"
+    "livePreviewLiveTextReason": "ראה את המילים שלך מופיעות תוך כדי דיבור."
 }

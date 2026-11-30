@@ -15959,5 +15959,5 @@ class AppLocalizationsTr extends AppLocalizations {
   String get onboardingLiveSpeechReason => 'Konuşurken kelimelerinizi canlı olarak görün. İsteğe bağlı.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Sorun mu yaşıyorsunuz? Şimdilik atlayın';
+  String get livePreviewLiveTextReason => 'Konuşurken kelimelerinizin görünmesini izleyin.';
 }

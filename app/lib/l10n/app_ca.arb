@@ -4796,5 +4796,5 @@
     "onTheWayCheckingFootnote": "Còpies de converses que ja teniu. Es queden en aquest telèfon fins que el servidor confirmi que no falta res, i llavors s'esborren soles.",
     "cancelCheckMyOmi": "Comprova el meu Omi",
     "onboardingLiveSpeechReason": "Vegeu les vostres paraules en directe mentre parleu. Opcional.",
-    "deviceOnboardingTranscriptionSkipHint": "Teniu problemes? Ometeu-ho per ara"
+    "livePreviewLiveTextReason": "Mira com apareixen les teves paraules mentre parles."
 }

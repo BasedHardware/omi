@@ -15991,5 +15991,5 @@ class AppLocalizationsNl extends AppLocalizations {
   String get onboardingLiveSpeechReason => 'Zie je woorden live terwijl je spreekt. Optioneel.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Lukt het niet? Voor nu overslaan';
+  String get livePreviewLiveTextReason => 'Zie je woorden verschijnen terwijl je praat.';
 }

@@ -4796,5 +4796,5 @@
     "onTheWayCheckingFootnote": "Bản sao của những cuộc trò chuyện bạn đã có. Chúng sẽ ở lại trên điện thoại này cho đến khi máy chủ xác nhận không thiếu gì, sau đó tự động xóa sạch.",
     "cancelCheckMyOmi": "Kiểm tra Omi của tôi",
     "onboardingLiveSpeechReason": "Xem lời nói của bạn trực tiếp khi bạn nói. Không bắt buộc.",
-    "deviceOnboardingTranscriptionSkipHint": "Gặp vấn đề? Bỏ qua lúc này"
+    "livePreviewLiveTextReason": "Xem các từ của bạn xuất hiện khi bạn nói."
 }

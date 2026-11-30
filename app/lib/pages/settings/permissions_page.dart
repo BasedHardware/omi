@@ -200,7 +200,7 @@ class _PermissionsPageState extends State<PermissionsPage> with WidgetsBindingOb
                     ),
                     if (Platform.isIOS)
                       _buildPermissionRow(
-                        icon: FontAwesomeIcons.waveSquare,
+                        icon: FontAwesomeIcons.solidClosedCaptioning,
                         title: context.l10n.speechRecognition,
                         isGranted: _speechPermission == LivePreviewPermission.authorized,
                         onTap: _handleSpeechTap,

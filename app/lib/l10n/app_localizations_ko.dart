@@ -15721,5 +15721,5 @@ class AppLocalizationsKo extends AppLocalizations {
   String get onboardingLiveSpeechReason => '말하는 동안 내 말을 실시간으로 확인할 수 있습니다. 선택 사항입니다.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => '문제가 있나요? 지금은 건너뛰기';
+  String get livePreviewLiveTextReason => '말하는 대로 내 말이 화면에 표시됩니다.';
 }

@@ -15691,5 +15691,5 @@ class AppLocalizationsZh extends AppLocalizations {
   String get onboardingLiveSpeechReason => '说话时实时查看您的文字。可选。';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => '遇到问题？暂时跳过';
+  String get livePreviewLiveTextReason => '说话时即可看到您的文字实时显示。';
 }

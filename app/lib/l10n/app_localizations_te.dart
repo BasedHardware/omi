@@ -16015,5 +16015,5 @@ class AppLocalizationsTe extends AppLocalizations {
   String get onboardingLiveSpeechReason => 'మీరు మాట్లాడేటప్పుడు మీ మాటలు ప్రత్యక్షంగా కనిపిస్తాయి. ఐచ్ఛికం.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'ఇబ్బంది ఎదురవుతోందా? ఇప్పుడు దాటవేయండి';
+  String get livePreviewLiveTextReason => 'మీరు మాట్లాడేటప్పుడు మీ మాటలు కనిపించడాన్ని చూడండి.';
 }

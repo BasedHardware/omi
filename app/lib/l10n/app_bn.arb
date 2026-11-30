@@ -12317,5 +12317,5 @@
     "onTheWayCheckingFootnote": "আপনার কাছে ইতিমধ্যে থাকা কথোপকথনের কপি। এগুলো এই ফোনে থাকবে যতক্ষণ না সার্ভার নিশ্চিত করে যে কিছুই বাদ পড়েনি, তারপর নিজে থেকেই সাফ হয়ে যাবে।",
     "cancelCheckMyOmi": "আমার Omi দেখুন",
     "onboardingLiveSpeechReason": "কথা বলার সময় আপনার শব্দগুলো লাইভ দেখুন। ঐচ্ছিক।",
-    "deviceOnboardingTranscriptionSkipHint": "সমস্যা হচ্ছে? আপাতত এড়িয়ে যান"
+    "livePreviewLiveTextReason": "কথা বলার সময় আপনার শব্দগুলো দেখা দিতে দেখুন।"
 }

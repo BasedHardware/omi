@@ -16008,5 +16008,5 @@ class AppLocalizationsHu extends AppLocalizations {
   String get onboardingLiveSpeechReason => 'Lásd a szavaidat élőben, miközben beszélsz. Opcionális.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Probléma van? Egyelőre hagyd ki';
+  String get livePreviewLiveTextReason => 'Nézd, ahogy a szavaid megjelennek beszéd közben.';
 }

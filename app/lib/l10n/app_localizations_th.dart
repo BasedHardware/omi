@@ -15875,5 +15875,5 @@ class AppLocalizationsTh extends AppLocalizations {
   String get onboardingLiveSpeechReason => 'ดูคำพูดของคุณแบบเรียลไทม์ขณะพูด (ไม่บังคับ)';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'มีปัญหาใช่ไหม ข้ามไปก่อน';
+  String get livePreviewLiveTextReason => 'เห็นคำพูดของคุณปรากฏขึ้นขณะที่คุณพูด';
 }

@@ -15948,5 +15948,5 @@ class AppLocalizationsCs extends AppLocalizations {
   String get onboardingLiveSpeechReason => 'Sledujte svá slova v reálném čase, jak mluvíte. Volitelné.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Máte potíže? Zatím přeskočit';
+  String get livePreviewLiveTextReason => 'Sledujte, jak se vaše slova objevují, když mluvíte.';
 }

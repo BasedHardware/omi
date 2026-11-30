@@ -15997,5 +15997,5 @@ class AppLocalizationsEs extends AppLocalizations {
   String get onboardingLiveSpeechReason => 'Ve tus palabras en vivo mientras hablas. Opcional.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => '¿Tienes problemas? Omitir por ahora';
+  String get livePreviewLiveTextReason => 'Mira cómo aparecen tus palabras mientras hablas.';
 }

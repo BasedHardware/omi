@@ -1,3 +1,4 @@
+import 'package:clock/clock.dart';
 import 'package:flutter/widgets.dart';
 
 import 'package:provider/provider.dart';
@@ -53,8 +54,10 @@ class LiveRunningLength extends StatelessWidget {
   final DateTime? startedAt;
   final Widget Function(BuildContext context, String length) builder;
 
-  /// Tests set the clock.
-  static DateTime Function() now = DateTime.now;
+  /// Reads `package:clock`, so `withClock` fixes it in tests; tests may also replace it.
+  static DateTime Function() now = _clockNow;
+
+  static DateTime _clockNow() => clock.now();
 
   static String label(DateTime? startedAt, DateTime now, AppLocalizations l10n) {
     if (startedAt == null) return '';

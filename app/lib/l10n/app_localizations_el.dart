@@ -16056,5 +16056,5 @@ class AppLocalizationsEl extends AppLocalizations {
   String get onboardingLiveSpeechReason => 'Δείτε τις λέξεις σας ζωντανά καθώς μιλάτε. Προαιρετικό.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Αντιμετωπίζετε πρόβλημα; Παράλειψη προς το παρόν';
+  String get livePreviewLiveTextReason => 'Δείτε τα λόγια σας να εμφανίζονται καθώς μιλάτε.';
 }

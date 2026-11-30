@@ -15945,5 +15945,5 @@ class AppLocalizationsSk extends AppLocalizations {
   String get onboardingLiveSpeechReason => 'Vaše slová sa zobrazujú v reálnom čase počas rozprávania. Voliteľné.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Máte problém? Zatiaľ preskočiť';
+  String get livePreviewLiveTextReason => 'Pozerajte, ako sa vaše slová objavujú počas rozprávania.';
 }

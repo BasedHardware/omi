@@ -15941,5 +15941,5 @@ class AppLocalizationsDa extends AppLocalizations {
   String get onboardingLiveSpeechReason => 'Se dine ord live, mens du taler. Valgfrit.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Har du problemer? Spring over for nu';
+  String get livePreviewLiveTextReason => 'Se dine ord dukke op, mens du taler.';
 }

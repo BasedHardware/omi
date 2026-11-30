@@ -12317,5 +12317,5 @@
     "onTheWayCheckingFootnote": "نسخه‌هایی از گفتگوهایی که از قبل دارید. این نسخه‌ها روی این گوشی می‌مانند تا سرور تأیید کند هیچ چیزی کم نیست، سپس خودبه‌خود پاک می‌شوند.",
     "cancelCheckMyOmi": "بررسی Omi من",
     "onboardingLiveSpeechReason": "کلمات خود را همزمان با صحبت کردن به‌صورت زنده ببینید. اختیاری.",
-    "deviceOnboardingTranscriptionSkipHint": "مشکلی دارید؟ فعلاً رد کنید"
+    "livePreviewLiveTextReason": "ببینید کلمات شما همزمان با صحبت کردن ظاهر می‌شوند."
 }

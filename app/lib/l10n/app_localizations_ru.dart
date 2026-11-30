@@ -16004,5 +16004,5 @@ class AppLocalizationsRu extends AppLocalizations {
       'Ваши слова отображаются в реальном времени, пока вы говорите. Необязательно.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Возникли проблемы? Пропустить пока';
+  String get livePreviewLiveTextReason => 'Смотрите, как ваши слова появляются во время разговора.';
 }

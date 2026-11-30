@@ -15955,5 +15955,5 @@ class AppLocalizationsNo extends AppLocalizations {
   String get onboardingLiveSpeechReason => 'Se ordene dine i sanntid mens du snakker. Valgfritt.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Får du ikke det til? Hopp over foreløpig';
+  String get livePreviewLiveTextReason => 'Se ordene dine dukke opp mens du snakker.';
 }

@@ -15943,5 +15943,5 @@ class AppLocalizationsFa extends AppLocalizations {
   String get onboardingLiveSpeechReason => 'کلمات خود را همزمان با صحبت کردن به‌صورت زنده ببینید. اختیاری.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'مشکلی دارید؟ فعلاً رد کنید';
+  String get livePreviewLiveTextReason => 'ببینید کلمات شما همزمان با صحبت کردن ظاهر می‌شوند.';
 }

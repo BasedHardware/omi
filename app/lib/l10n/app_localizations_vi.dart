@@ -15952,5 +15952,5 @@ class AppLocalizationsVi extends AppLocalizations {
   String get onboardingLiveSpeechReason => 'Xem lời nói của bạn trực tiếp khi bạn nói. Không bắt buộc.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Gặp vấn đề? Bỏ qua lúc này';
+  String get livePreviewLiveTextReason => 'Xem các từ của bạn xuất hiện khi bạn nói.';
 }

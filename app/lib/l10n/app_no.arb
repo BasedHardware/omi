@@ -4796,5 +4796,5 @@
     "onTheWayCheckingFootnote": "Kopier av samtaler du allerede har. De blir på denne telefonen til serveren bekrefter at ingenting mangler, og tømmes så automatisk.",
     "cancelCheckMyOmi": "Sjekk min Omi",
     "onboardingLiveSpeechReason": "Se ordene dine i sanntid mens du snakker. Valgfritt.",
-    "deviceOnboardingTranscriptionSkipHint": "Får du ikke det til? Hopp over foreløpig"
+    "livePreviewLiveTextReason": "Se ordene dine dukke opp mens du snakker."
 }

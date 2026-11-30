@@ -15942,5 +15942,5 @@ class AppLocalizationsEt extends AppLocalizations {
   String get onboardingLiveSpeechReason => 'Vaata oma sõnu reaalajas, kui räägid. Valikuline.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'On raskusi? Jäta praegu vahele';
+  String get livePreviewLiveTextReason => 'Vaadake, kuidas teie sõnad rääkimise ajal ilmuvad.';
 }

@@ -11,6 +11,9 @@ import 'package:omi/ui/ui.dart';
 
 import '../support/surface_render.dart';
 
+/// Review renders: `--dart-define=SURFACE_RENDER_THEME=light` draws the light palette.
+const _renderLight = String.fromEnvironment('SURFACE_RENDER_THEME') == 'light';
+
 const _skip = Key('device_onboarding_transcription_skip');
 
 void main() {
@@ -23,14 +26,14 @@ void main() {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(393, 852);
     addTearDown(tester.view.reset);
-    OmiColors.active = OmiPalette.dark;
+    OmiColors.active = _renderLight ? OmiPalette.light : OmiPalette.dark;
     addTearDown(() => OmiColors.active = OmiPalette.light);
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     try {
       await tester.pumpWidget(RepaintBoundary(
         child: MaterialApp(
           debugShowCheckedModeBanner: false,
-          theme: buildOmiTheme(brightness: Brightness.dark),
+          theme: buildOmiTheme(brightness: _renderLight ? Brightness.light : Brightness.dark),
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
@@ -55,7 +58,8 @@ void main() {
     await tester.pump(const Duration(seconds: 14));
     expect(find.byKey(_skip), findsNothing);
     await tester.pump(const Duration(seconds: 1));
-    expect(find.text('Having trouble? Skip for now'), findsOneWidget);
+    expect(find.text('Skip for Now'), findsOneWidget);
+    expect(find.text('Turn it on and hold it near your phone.'), findsOneWidget);
     expect(tester.takeException(), isNull);
     if (surfaceRenderOutput.isNotEmpty) {
       // Image.asset decoding runs in real time outside the widget test's clock.

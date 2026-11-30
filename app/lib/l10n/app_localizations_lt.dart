@@ -15975,5 +15975,5 @@ class AppLocalizationsLt extends AppLocalizations {
   String get onboardingLiveSpeechReason => 'Matykite savo žodžius realiuoju laiku kalbėdami. Neprivaloma.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Kyla problemų? Kol kas praleiskite';
+  String get livePreviewLiveTextReason => 'Stebėkite, kaip jūsų žodžiai pasirodo kalbant.';
 }

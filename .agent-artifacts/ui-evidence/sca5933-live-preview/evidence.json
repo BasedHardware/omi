@@ -4,35 +4,70 @@
     {
       "file": "001-mobile-ios-onboarding-speech.png",
       "platform": "mobile-ios",
-      "description": "Optional Speech Recognition in first-run onboarding with Continue available.",
+      "description": "Optional Speech Recognition in first-run onboarding (captions icon), Continue available. (light theme)",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
       "file": "002-mobile-ios-live-text-settings.png",
       "platform": "mobile-ios",
-      "description": "The inline Turn on live text action when iOS denies or restricts Speech Recognition.",
+      "description": "Live page: 'Turn on live text' permission card with Open Settings when iOS Speech Recognition is off. (light theme)",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
       "file": "003-mobile-ios-home-live-timer.png",
       "platform": "mobile-ios",
-      "description": "Home v3 live row showing elapsed time at 2m 40s.",
+      "description": "Home v3 live row: running length ticking from the shared start (2m 40s). (light theme)",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
       "file": "004-mobile-ios-detail-live-timer.png",
       "platform": "mobile-ios",
-      "description": "Conversation detail live chip showing the same elapsed time at 2m 40s.",
+      "description": "Conversation detail live chip: the same running length as Home (2m 40s). (light theme)",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
       "file": "005-mobile-ios-pendant-demo-timeout.png",
       "platform": "mobile-ios",
-      "description": "The Speak Into Your Omi step offers Skip after 15 seconds without words.",
+      "description": "Speak Into Your Omi after 15 s without words: a near-your-phone hint and a Skip for Now button. (light theme)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "101-mobile-ios-onboarding-speech-dark.png",
+      "platform": "mobile-ios",
+      "description": "Optional Speech Recognition in first-run onboarding (captions icon), Continue available. (dark theme)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "102-mobile-ios-live-text-settings-dark.png",
+      "platform": "mobile-ios",
+      "description": "Live page: 'Turn on live text' permission card with Open Settings when iOS Speech Recognition is off. (dark theme)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "103-mobile-ios-home-live-timer-dark.png",
+      "platform": "mobile-ios",
+      "description": "Home v3 live row: running length ticking from the shared start (2m 40s). (dark theme)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "104-mobile-ios-detail-live-timer-dark.png",
+      "platform": "mobile-ios",
+      "description": "Conversation detail live chip: the same running length as Home (2m 40s). (dark theme)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "105-mobile-ios-pendant-demo-timeout-dark.png",
+      "platform": "mobile-ios",
+      "description": "Speak Into Your Omi after 15 s without words: a near-your-phone hint and a Skip for Now button. (dark theme)",
       "captured_by": "agent",
       "source": "visual-audit"
     }

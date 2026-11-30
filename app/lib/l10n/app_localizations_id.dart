@@ -15966,5 +15966,5 @@ class AppLocalizationsId extends AppLocalizations {
   String get onboardingLiveSpeechReason => 'Lihat kata-kata Anda secara langsung saat berbicara. Opsional.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Mengalami masalah? Lewati dulu';
+  String get livePreviewLiveTextReason => 'Lihat kata-kata Anda muncul saat Anda berbicara.';
 }

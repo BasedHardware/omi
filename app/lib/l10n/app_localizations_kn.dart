@@ -16002,5 +16002,5 @@ class AppLocalizationsKn extends AppLocalizations {
   String get onboardingLiveSpeechReason => 'ಮಾತನಾಡುವಾಗ ನಿಮ್ಮ ಮಾತುಗಳನ್ನು ಲೈವ್ ಆಗಿ ನೋಡಿ. ಐಚ್ಛಿಕ.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'ತೊಂದರೆಯಾಗುತ್ತಿದೆಯೇ? ಈಗ ಸ್ಕಿಪ್ ಮಾಡಿ';
+  String get livePreviewLiveTextReason => 'ನೀವು ಮಾತನಾಡುವಾಗ ನಿಮ್ಮ ಪದಗಳು ಕಾಣಿಸಿಕೊಳ್ಳುವುದನ್ನು ನೋಡಿ.';
 }

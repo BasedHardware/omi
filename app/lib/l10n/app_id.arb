@@ -4831,5 +4831,5 @@
     "onTheWayCheckingFootnote": "Salinan percakapan yang sudah Anda miliki. Salinan ini tetap ada di ponsel ini sampai server memastikan tidak ada yang kurang, lalu terhapus dengan sendirinya.",
     "cancelCheckMyOmi": "Periksa Omi Saya",
     "onboardingLiveSpeechReason": "Lihat kata-kata Anda secara langsung saat berbicara. Opsional.",
-    "deviceOnboardingTranscriptionSkipHint": "Mengalami masalah? Lewati dulu"
+    "livePreviewLiveTextReason": "Lihat kata-kata Anda muncul saat Anda berbicara."
 }

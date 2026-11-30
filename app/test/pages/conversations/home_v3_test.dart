@@ -735,13 +735,10 @@ void main() {
 
       expect(home.episodeCalls, 0, reason: 'a v3 account makes no episode calls');
 
-      // The live tile shows the speech so far (11m), the length its detail shows, not start to now (20m).
+      // The live tile counts from the start to now (20m), ticking, and its detail shows the same clock (SCA-5933).
       final length = tester.widget<Text>(find.byKey(const Key('conversation_row_live_length')));
-      expect(length.data, contains('11'));
-      expect(length.data, isNot(contains('20')));
-      await tester.pump(const Duration(minutes: 3));
-      expect(tester.widget<Text>(find.byKey(const Key('conversation_row_live_length'))).data, length.data,
-          reason: 'silence after the last words does not grow it');
+      // Ticking every second is covered by live_conversation_timer_render_test.dart.
+      expect(length.data, contains('20m'));
 
       // Home stays uncluttered: End lives on the live conversation's detail page, not on its row.
       expect(find.byKey(const Key('live_conversation_end')), findsNothing);
@@ -1561,10 +1558,10 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      // The row reads like the placeholder: "Listening" over "Live · 11m", never a date or a snippet.
+      // The row reads like the placeholder: "Listening" over "Live · 20m 0s", never a date or a snippet.
       final live = find.byKey(const ValueKey('live-1'));
       expect(find.descendant(of: live, matching: find.text('Listening')), findsOneWidget);
-      expect(tester.widget<Text>(find.byKey(const Key('conversation_row_live_length'))).data, 'Live · 11m');
+      expect(tester.widget<Text>(find.byKey(const Key('conversation_row_live_length'))).data, 'Live · 20m 0s');
       expect(find.descendant(of: live, matching: find.textContaining('2026')), findsNothing);
       expect(find.descendant(of: live, matching: find.textContaining('Doors')), findsNothing);
 
@@ -1596,7 +1593,7 @@ void main() {
       final live = find.byKey(const ValueKey('live-1'));
       expect(find.descendant(of: live, matching: find.text('Listening')), findsOneWidget);
       expect(find.text('Launch checklist'), findsNothing);
-      expect(tester.widget<Text>(find.byKey(const Key('conversation_row_live_length'))).data, 'Live · 11m');
+      expect(tester.widget<Text>(find.byKey(const Key('conversation_row_live_length'))).data, 'Live · 20m 0s');
 
       await tester.tap(live);
       await tester.pump();
@@ -2928,7 +2925,7 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
 
-        // The server window opens untitled: same slot, "Listening" over "Live · 11m", no date.
+        // The server window opens untitled: same slot, "Listening" over "Live · 20m 0s", no date.
         home.liveTitle = '';
         home.liveOpen = true;
         await home.conversationsV3.refresh();
@@ -2975,13 +2972,13 @@ void main() {
   });
 }
 
-/// The live conversation's page as it opens: on its transcript, a live chip with the speech so far,
+/// The live conversation's page as it opens: on its transcript, a live chip with the running length,
 /// no Share, and End beside Ask Omi.
 void _expectLiveDetail(WidgetTester tester) {
   expect(find.textContaining('Deposit is due Friday', findRichText: true), findsWidgets,
       reason: 'it opens on the transcript');
   expect(find.byKey(const Key('conversation_when_live')), findsOneWidget);
-  expect(find.text('Live · 11m'), findsOneWidget, reason: "the speech so far, the length its Home row shows");
+  expect(find.text('Live · 20m 0s'), findsOneWidget, reason: 'the running length, the same clock its Home row shows');
   expect(find.byKey(const Key('conversation_share')), findsNothing, reason: 'nothing to share until it ends');
   expect(find.byKey(const Key('conversation_star')), findsOneWidget);
   expect(find.byKey(const Key('live_conversation_end')), findsOneWidget);

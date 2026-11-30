@@ -12317,5 +12317,5 @@
     "onTheWayCheckingFootnote": "तुमच्याकडे आधीच असलेल्या संभाषणांच्या प्रती. सर्व्हर काहीही कमी नाही याची खात्री देईपर्यंत त्या या फोनवर राहतात आणि नंतर आपोआप साफ होतात.",
     "cancelCheckMyOmi": "माझा Omi तपासा",
     "onboardingLiveSpeechReason": "तुम्ही बोलताना तुमचे शब्द लाइव्ह पहा. ऐच्छिक.",
-    "deviceOnboardingTranscriptionSkipHint": "अडचण येत आहे का? आत्तासाठी वगळा"
+    "livePreviewLiveTextReason": "तुम्ही बोलत असताना तुमचे शब्द कसे दिसतात ते पहा."
 }

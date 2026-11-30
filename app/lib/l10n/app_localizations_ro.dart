@@ -16016,5 +16016,5 @@ class AppLocalizationsRo extends AppLocalizations {
   String get onboardingLiveSpeechReason => 'Vezi-ți cuvintele în timp real pe măsură ce vorbești. Opțional.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Ai probleme? Sari peste pentru moment';
+  String get livePreviewLiveTextReason => 'Vezi cum apar cuvintele tale în timp ce vorbești.';
 }

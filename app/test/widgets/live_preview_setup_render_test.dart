@@ -16,6 +16,9 @@ import 'package:omi/ui/ui.dart';
 
 import '../support/surface_render.dart';
 
+/// Review renders: `--dart-define=SURFACE_RENDER_THEME=light` draws the light palette.
+const _renderLight = String.fromEnvironment('SURFACE_RENDER_THEME') == 'light';
+
 const _channel = MethodChannel('com.omi/live_preview_setup');
 const _speech = ValueKey('onboarding_permission_speech');
 const _continue = Key('onboarding_permissions_continue');
@@ -66,14 +69,14 @@ void main() {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(393, 852);
     addTearDown(tester.view.reset);
-    OmiColors.active = OmiPalette.dark;
+    OmiColors.active = _renderLight ? OmiPalette.light : OmiPalette.dark;
     addTearDown(() => OmiColors.active = OmiPalette.light);
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     try {
       await tester.pumpWidget(RepaintBoundary(
         child: MaterialApp(
           debugShowCheckedModeBanner: false,
-          theme: buildOmiTheme(brightness: Brightness.dark),
+          theme: buildOmiTheme(brightness: _renderLight ? Brightness.light : Brightness.dark),
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(body: body),
@@ -178,7 +181,8 @@ void main() {
     expect(find.byKey(_settings), findsOneWidget);
     expect(tester.takeException(), isNull);
     await writeSurfaceRender(tester, '002-mobile-ios-live-text-settings');
-    await tester.tap(find.byKey(_settings));
+    await tester.tap(
+        find.descendant(of: find.byKey(_settings), matching: find.byKey(const Key('omi_permission_open_settings'))));
     await tester.pump();
     expect(opened, 1);
     expect(calls, isNot(contains('requestPermission')));

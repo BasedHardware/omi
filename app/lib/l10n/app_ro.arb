@@ -4796,5 +4796,5 @@
     "onTheWayCheckingFootnote": "Copii ale conversațiilor pe care le ai deja. Rămân pe acest telefon până când serverul confirmă că nu lipsește nimic, apoi se șterg singure.",
     "cancelCheckMyOmi": "Verifică Omi-ul meu",
     "onboardingLiveSpeechReason": "Vezi-ți cuvintele în timp real pe măsură ce vorbești. Opțional.",
-    "deviceOnboardingTranscriptionSkipHint": "Ai probleme? Sari peste pentru moment"
+    "livePreviewLiveTextReason": "Vezi cum apar cuvintele tale în timp ce vorbești."
 }

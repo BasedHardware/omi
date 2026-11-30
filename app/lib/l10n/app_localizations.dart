@@ -27963,11 +27963,11 @@ abstract class AppLocalizations {
   /// **'See your words live as you speak. Optional.'**
   String get onboardingLiveSpeechReason;
 
-  /// Optional action on the Omi transcription tutorial when no live words have appeared.
+  /// Live conversation page: one sentence under 'Turn on live text' when iOS Speech Recognition is turned off for Omi.
   ///
   /// In en, this message translates to:
-  /// **'Having trouble? Skip for now'**
-  String get deviceOnboardingTranscriptionSkipHint;
+  /// **'See your words appear as you talk.'**
+  String get livePreviewLiveTextReason;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

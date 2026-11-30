@@ -4892,5 +4892,5 @@
     "onTheWayCheckingFootnote": "Olyan beszélgetések másolatai, amik már megvannak. Addig maradnak ezen a telefonon, amíg a szerver meg nem erősíti, hogy semmi nem hiányzik, aztán maguktól törlődnek.",
     "cancelCheckMyOmi": "Omim ellenőrzése",
     "onboardingLiveSpeechReason": "Lásd a szavaidat élőben, miközben beszélsz. Opcionális.",
-    "deviceOnboardingTranscriptionSkipHint": "Probléma van? Egyelőre hagyd ki"
+    "livePreviewLiveTextReason": "Nézd, ahogy a szavaid megjelennek beszéd közben."
 }

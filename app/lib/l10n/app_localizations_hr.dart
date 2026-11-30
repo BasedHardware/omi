@@ -15985,5 +15985,5 @@ class AppLocalizationsHr extends AppLocalizations {
   String get onboardingLiveSpeechReason => 'Pogledaj svoje riječi u stvarnom vremenu dok govoriš. Neobavezno.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Imaš poteškoća? Preskoči za sada';
+  String get livePreviewLiveTextReason => 'Gledaj kako se tvoje riječi pojavljuju dok govoriš.';
 }

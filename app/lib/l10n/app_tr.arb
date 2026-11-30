@@ -4831,5 +4831,5 @@
     "onTheWayCheckingFootnote": "Zaten sahip olduğunuz konuşmaların kopyaları. Sunucu hiçbir şeyin eksik olmadığını onaylayana kadar bu telefonda kalır, ardından kendiliğinden temizlenir.",
     "cancelCheckMyOmi": "Omi'mi Kontrol Et",
     "onboardingLiveSpeechReason": "Konuşurken kelimelerinizi canlı olarak görün. İsteğe bağlı.",
-    "deviceOnboardingTranscriptionSkipHint": "Sorun mu yaşıyorsunuz? Şimdilik atlayın"
+    "livePreviewLiveTextReason": "Konuşurken kelimelerinizin görünmesini izleyin."
 }

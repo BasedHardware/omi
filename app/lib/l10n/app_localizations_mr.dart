@@ -15958,5 +15958,5 @@ class AppLocalizationsMr extends AppLocalizations {
   String get onboardingLiveSpeechReason => 'तुम्ही बोलताना तुमचे शब्द लाइव्ह पहा. ऐच्छिक.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'अडचण येत आहे का? आत्तासाठी वगळा';
+  String get livePreviewLiveTextReason => 'तुम्ही बोलत असताना तुमचे शब्द कसे दिसतात ते पहा.';
 }

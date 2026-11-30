@@ -16082,5 +16082,5 @@ class AppLocalizationsFr extends AppLocalizations {
   String get onboardingLiveSpeechReason => 'Voyez vos mots en direct pendant que vous parlez. Facultatif.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Des difficultés ? Passer pour l\'instant';
+  String get livePreviewLiveTextReason => 'Voyez vos mots apparaître pendant que vous parlez.';
 }

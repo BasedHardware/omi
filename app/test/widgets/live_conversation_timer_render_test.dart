@@ -27,6 +27,9 @@ import 'package:omi/ui/ui.dart';
 import '../helpers/home_fixture_env.dart';
 import '../support/surface_render.dart';
 
+/// Review renders: `--dart-define=SURFACE_RENDER_THEME=light` draws the light palette.
+const _renderLight = String.fromEnvironment('SURFACE_RENDER_THEME') == 'light';
+
 const _row = Key('conversation_row_live_length');
 const _liveChip = Key('conversation_when_live');
 const _finishedChip = Key('conversation_when');
@@ -124,7 +127,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(393, 852);
     addTearDown(tester.view.reset);
-    OmiColors.active = OmiPalette.dark;
+    OmiColors.active = _renderLight ? OmiPalette.light : OmiPalette.dark;
     addTearDown(() => OmiColors.active = OmiPalette.light);
 
     final row = ConversationListItem(conversation: home, date: serverStart, conversationIdx: 0);
@@ -143,7 +146,7 @@ void main() {
             ],
             child: MaterialApp(
               debugShowCheckedModeBanner: false,
-              theme: buildOmiTheme(brightness: Brightness.dark),
+              theme: buildOmiTheme(brightness: _renderLight ? Brightness.light : Brightness.dark),
               localizationsDelegates: AppLocalizations.localizationsDelegates,
               supportedLocales: AppLocalizations.supportedLocales,
               home: Scaffold(

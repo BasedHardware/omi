@@ -15944,5 +15944,5 @@ class AppLocalizationsBn extends AppLocalizations {
   String get onboardingLiveSpeechReason => 'কথা বলার সময় আপনার শব্দগুলো লাইভ দেখুন। ঐচ্ছিক।';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'সমস্যা হচ্ছে? আপাতত এড়িয়ে যান';
+  String get livePreviewLiveTextReason => 'কথা বলার সময় আপনার শব্দগুলো দেখা দিতে দেখুন।';
 }

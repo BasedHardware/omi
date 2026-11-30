@@ -4831,5 +4831,5 @@
     "onTheWayCheckingFootnote": "Cópias de conversas que você já tem. Elas ficam neste telefone até o servidor confirmar que nada está faltando e, então, são limpas automaticamente.",
     "cancelCheckMyOmi": "Verificar meu Omi",
     "onboardingLiveSpeechReason": "Veja suas palavras em tempo real enquanto fala. Opcional.",
-    "deviceOnboardingTranscriptionSkipHint": "Está com problemas? Pular por enquanto"
+    "livePreviewLiveTextReason": "Veja suas palavras aparecerem enquanto você fala."
 }

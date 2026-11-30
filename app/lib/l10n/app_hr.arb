@@ -12317,5 +12317,5 @@
     "onTheWayCheckingFootnote": "Kopije razgovora koje već imaš. Ostaju na ovom telefonu dok poslužitelj ne potvrdi da ništa ne nedostaje, a zatim se same obrišu.",
     "cancelCheckMyOmi": "Provjeri moj Omi",
     "onboardingLiveSpeechReason": "Pogledaj svoje riječi u stvarnom vremenu dok govoriš. Neobavezno.",
-    "deviceOnboardingTranscriptionSkipHint": "Imaš poteškoća? Preskoči za sada"
+    "livePreviewLiveTextReason": "Gledaj kako se tvoje riječi pojavljuju dok govoriš."
 }

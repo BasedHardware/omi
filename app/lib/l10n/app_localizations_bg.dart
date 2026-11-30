@@ -16002,5 +16002,5 @@ class AppLocalizationsBg extends AppLocalizations {
   String get onboardingLiveSpeechReason => 'Вижте думите си на живо, докато говорите. Незадължително.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Имате проблем? Пропуснете засега';
+  String get livePreviewLiveTextReason => 'Вижте как думите ви се появяват, докато говорите.';
 }

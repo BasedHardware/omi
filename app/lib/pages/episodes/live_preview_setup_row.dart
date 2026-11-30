@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
+
 import 'package:omi/services/live_preview/live_preview_setup.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -90,15 +92,19 @@ class _LivePreviewSetupRowState extends State<LivePreviewSetupRow> with WidgetsB
   @override
   Widget build(BuildContext context) {
     if (!widget.active || _status != LivePreviewPermission.blocked) return const SizedBox.shrink();
-    return Align(
-      alignment: AlignmentDirectional.centerStart,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
-        child: OmiButton.tertiary(
-          key: const Key('live_preview_turn_on_live_text'),
-          label: context.l10n.livePreviewTurnOnLiveText,
-          size: OmiButtonSize.compact,
-          onPressed: () => openLivePreviewSettings(context, _setup),
+    // The design system's permission card (reason, status, Open Settings), so this reads like the
+    // same permission in onboarding and Settings rather than a stray link.
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.md, OmiSpacing.sm),
+      child: KeyedSubtree(
+        key: const Key('live_preview_turn_on_live_text'),
+        child: OmiPermissionRow(
+          leading: const FaIcon(FontAwesomeIcons.solidClosedCaptioning),
+          title: context.l10n.livePreviewTurnOnLiveText,
+          reason: context.l10n.livePreviewLiveTextReason,
+          status: OmiPermissionStatus.blocked,
+          onAllow: () => openLivePreviewSettings(context, _setup),
+          onOpenSettings: () => openLivePreviewSettings(context, _setup),
         ),
       ),
     );

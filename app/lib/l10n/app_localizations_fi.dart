@@ -15955,5 +15955,5 @@ class AppLocalizationsFi extends AppLocalizations {
   String get onboardingLiveSpeechReason => 'Näe sanasi reaaliajassa puhuessa. Valinnainen.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Onko ongelmia? Ohita toistaiseksi';
+  String get livePreviewLiveTextReason => 'Katso sanasi ilmestyvän puhuessasi.';
 }

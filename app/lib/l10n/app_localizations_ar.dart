@@ -15861,5 +15861,5 @@ class AppLocalizationsAr extends AppLocalizations {
   String get onboardingLiveSpeechReason => 'شاهد كلماتك مباشرةً أثناء الكلام. اختياري.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'هل تواجه مشكلة؟ تخطَّ في الوقت الحالي';
+  String get livePreviewLiveTextReason => 'شاهد كلماتك تظهر أثناء حديثك.';
 }

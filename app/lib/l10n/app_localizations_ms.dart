@@ -15989,5 +15989,5 @@ class AppLocalizationsMs extends AppLocalizations {
   String get onboardingLiveSpeechReason => 'Lihat perkataan anda secara langsung semasa bercakap. Pilihan.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Menghadapi masalah? Langkau buat masa ini';
+  String get livePreviewLiveTextReason => 'Lihat perkataan anda muncul semasa anda bercakap.';
 }

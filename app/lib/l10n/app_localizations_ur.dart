@@ -15962,5 +15962,5 @@ class AppLocalizationsUr extends AppLocalizations {
   String get onboardingLiveSpeechReason => 'بولتے ہوئے اپنے الفاظ لائیو دیکھیں۔ اختیاری۔';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'مسئلہ ہو رہا ہے؟ ابھی کے لیے چھوڑ دیں';
+  String get livePreviewLiveTextReason => 'جب آپ بولتے ہیں تو اپنے الفاظ کو ظاہر ہوتے دیکھیں۔';
 }

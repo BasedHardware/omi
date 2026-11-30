@@ -15984,5 +15984,5 @@ class AppLocalizationsLv extends AppLocalizations {
   String get onboardingLiveSpeechReason => 'Skatiet savus vārdus reāllaikā, kamēr runājat. Neobligāti.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'Radās problēmas? Pagaidām izlaist';
+  String get livePreviewLiveTextReason => 'Vērojiet, kā jūsu vārdi parādās, kamēr runājat.';
 }

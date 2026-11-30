@@ -99,7 +99,7 @@ class PlatformOnboardingPermissionsSource implements OnboardingPermissionsSource
 /// The same glyphs as the Settings permission list.
 FaIconData onboardingPermissionIcon(OnboardingPermission permission) => switch (permission) {
       OnboardingPermission.bluetooth => FontAwesomeIcons.bluetoothB,
-      OnboardingPermission.speech => FontAwesomeIcons.waveSquare,
+      OnboardingPermission.speech => FontAwesomeIcons.solidClosedCaptioning,
       OnboardingPermission.background => FontAwesomeIcons.batteryFull,
       OnboardingPermission.location => FontAwesomeIcons.locationArrow,
       OnboardingPermission.notifications => FontAwesomeIcons.solidBell,

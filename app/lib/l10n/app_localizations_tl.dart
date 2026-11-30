@@ -16079,5 +16079,5 @@ class AppLocalizationsTl extends AppLocalizations {
   String get onboardingLiveSpeechReason => 'Makita ang iyong mga salita nang live habang nagsasalita. Opsyonal.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'May problema? I-skip muna';
+  String get livePreviewLiveTextReason => 'Kitang-kita ang iyong mga salita habang nagsasalita ka.';
 }

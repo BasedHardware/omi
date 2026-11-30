@@ -15835,5 +15835,5 @@ class AppLocalizationsHe extends AppLocalizations {
   String get onboardingLiveSpeechReason => 'ראה את המילים שלך בזמן אמת תוך כדי דיבור. אופציונלי.';
 
   @override
-  String get deviceOnboardingTranscriptionSkipHint => 'נתקלת בבעיה? דלג לבינתיים';
+  String get livePreviewLiveTextReason => 'ראה את המילים שלך מופיעות תוך כדי דיבור.';
 }

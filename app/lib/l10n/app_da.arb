@@ -4838,5 +4838,5 @@
     "onTheWayCheckingFootnote": "Kopier af samtaler, du allerede har. De bliver på denne telefon, indtil serveren bekræfter, at intet mangler, og derefter ryddes de af sig selv.",
     "cancelCheckMyOmi": "Tjek min Omi",
     "onboardingLiveSpeechReason": "Se dine ord live, mens du taler. Valgfrit.",
-    "deviceOnboardingTranscriptionSkipHint": "Har du problemer? Spring over for nu"
+    "livePreviewLiveTextReason": "Se dine ord dukke op, mens du taler."
 }

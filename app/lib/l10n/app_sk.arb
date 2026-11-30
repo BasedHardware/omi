@@ -4796,5 +4796,5 @@
     "onTheWayCheckingFootnote": "Kópie konverzácií, ktoré už máte. Zostávajú v tomto telefóne, kým server nepotvrdí, že nič nechýba, a potom sa vymažú automaticky.",
     "cancelCheckMyOmi": "Skontrolovať môj Omi",
     "onboardingLiveSpeechReason": "Vaše slová sa zobrazujú v reálnom čase počas rozprávania. Voliteľné.",
-    "deviceOnboardingTranscriptionSkipHint": "Máte problém? Zatiaľ preskočiť"
+    "livePreviewLiveTextReason": "Pozerajte, ako sa vaše slová objavujú počas rozprávania."
 }

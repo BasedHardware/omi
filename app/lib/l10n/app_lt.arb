@@ -4796,5 +4796,5 @@
     "onTheWayCheckingFootnote": "Jau turimų pokalbių kopijos. Jos lieka šiame telefone, kol serveris patvirtins, kad nieko netrūksta, o tada pačios išsivalo.",
     "cancelCheckMyOmi": "Patikrinti mano Omi",
     "onboardingLiveSpeechReason": "Matykite savo žodžius realiuoju laiku kalbėdami. Neprivaloma.",
-    "deviceOnboardingTranscriptionSkipHint": "Kyla problemų? Kol kas praleiskite"
+    "livePreviewLiveTextReason": "Stebėkite, kaip jūsų žodžiai pasirodo kalbant."
 }

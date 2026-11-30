@@ -81,11 +81,23 @@ class _TranscriptionDemoStepState extends State<TranscriptionDemoStep> with Sing
           bottomAction: _showContinue
               ? OnboardingContinueButton(onPressed: widget.onComplete)
               : showSkip
-                  ? OmiButton.tertiary(
-                      key: const Key('device_onboarding_transcription_skip'),
-                      label: context.l10n.deviceOnboardingTranscriptionSkipHint,
-                      maxLines: null,
-                      onPressed: widget.onSkip,
+                  ? Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          context.l10n.findDeviceNoneMessage,
+                          textAlign: TextAlign.center,
+                          style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
+                        ),
+                        const SizedBox(height: OmiSpacing.sm),
+                        OmiButton.secondary(
+                          key: const Key('device_onboarding_transcription_skip'),
+                          label: context.l10n.skipForNow,
+                          onPressed: widget.onSkip,
+                          expand: true,
+                        ),
+                      ],
                     )
                   : null,
         );
