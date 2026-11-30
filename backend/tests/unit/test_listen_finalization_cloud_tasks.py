@@ -17,6 +17,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from database import conversation_finalization_jobs as jobs_db
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from models.conversation_enums import ConversationStatus
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -1300,6 +1301,65 @@ async def test_worker_closes_a_fenced_finalization_without_fanout(monkeypatch):
     retryable.assert_not_called()
     dead_letter.assert_not_called()
     terminal.assert_called_once_with('stale', 'accepted-at')
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('preview', [False, True], ids=['no_preview', 'with_preview'])
+async def test_worker_drops_batch_recording_privacy_refusal_at_registration(monkeypatch, caplog, preview):
+    row = {
+        'id': 'conversation-1',
+        'record_lane_owner': 'batch_live_v1',
+        'private_cloud_sync_enabled': True,
+        'server_batch_only': True,
+        'has_content': True,
+        'server_batch_audio_start': 1,
+        'server_batch_audio_end': 2,
+    }
+    conversation = SimpleNamespace(
+        transcript_segments=[object()] if preview else [],
+        status=ConversationStatus.completed,
+        geolocation=None,
+        discarded=False,
+        model_dump=lambda: {},
+    )
+    monkeypatch.setattr(finalization_router, 'run_blocking', _inline_run_blocking)
+    monkeypatch.setattr(finalization_router, 'try_acquire_job_run_lock', lambda key: 'lock-token')
+    monkeypatch.setattr(finalization_router, 'release_job_run_lock', lambda key, token: None)
+    monkeypatch.setattr(
+        jobs_db, 'claim_finalization_job', lambda *args, **kwargs: {'status': 'claimed', 'lease_epoch': 9}
+    )
+    monkeypatch.setattr(
+        jobs_db, 'get_finalization_job', lambda job_id: {'uid': 'uid-1', 'conversation_id': 'conversation-1'}
+    )
+    monkeypatch.setattr(finalization_router, 'get_listen_finalization_tasks_max_attempts_for_worker', lambda: 3)
+    monkeypatch.setattr(persisted_finalizer, 'run_blocking', _inline_run_blocking)
+    monkeypatch.setattr(
+        persisted_finalizer, '_load_admitted_conversation', AsyncMock(return_value=(None, row, conversation))
+    )
+    monkeypatch.setattr(persisted_finalizer, 'get_cached_user_geolocation', lambda uid: None)
+    register = MagicMock(side_effect=BatchPrivacyBlocked('recording_privacy_changed'))
+    monkeypatch.setattr(persisted_finalizer, 'register_recording', register)
+    fanout = MagicMock()
+    monkeypatch.setattr(persisted_finalizer.lifecycle_service, 'claim_finalization_fanout', fanout)
+    fenced_completion = MagicMock(return_value=True)
+    retryable = MagicMock()
+    dead_letter = MagicMock()
+    monkeypatch.setattr(jobs_db, 'mark_finalization_fenced', fenced_completion)
+    monkeypatch.setattr(jobs_db, 'mark_finalization_retryable', retryable)
+    monkeypatch.setattr(finalization_router, 'final_attempt_failed', dead_letter)
+
+    response = await finalization_router.run_listen_finalization_job(
+        _Request({'job_id': 'job-1', 'dispatch_generation': 1}), task_retry_count=2
+    )
+
+    assert response.status_code == 200
+    assert json.loads(response.body) == {'status': 'dropped', 'reason': 'batch_privacy_blocked'}
+    assert 'failure=batch_privacy_blocked reason=recording_privacy_changed' in caplog.text
+    register.assert_called_once()
+    fenced_completion.assert_called_once_with('job-1', 1, 9, privacy_blocked=True)
+    fanout.assert_not_called()
+    retryable.assert_not_called()
+    dead_letter.assert_not_called()
 
 
 @pytest.mark.anyio
