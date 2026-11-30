@@ -71,10 +71,11 @@ MIN_SILENCE_SECONDS = 1.0
 PASS_DEADLINE_SECONDS = 45.0
 # A short pass (at most this many chunks, about 19.8 minutes) is one round: every chunk in flight at once.
 PASS_CHUNK_WINDOW = 4
-# A long pass keeps fewer in flight, so the six-worker chunk pool always has three workers for short
-# Finishes, and must fit three rounds inside the deadline: at most 9 chunks, about 44.6 minutes.
-LONG_PASS_WINDOW = 3
-LONG_MAX_CHUNKS = 9
+# A long pass keeps twelve in flight, so the sixteen-worker chunk pool always has four workers (one whole
+# short round) for short Finishes, and must fit three rounds inside the deadline: at most 36 chunks,
+# about 2 h 58 min. Up to about 59 minutes is one round.
+LONG_PASS_WINDOW = 12
+LONG_MAX_CHUNKS = 36
 # A failed chunk is sent once more only if this much of the deadline is left.
 RETRY_MIN_SECONDS = 10.0
 # A chunk's first request is sent only if this much of the deadline is left: with less it would almost
