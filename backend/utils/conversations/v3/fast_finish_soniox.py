@@ -14,9 +14,11 @@ Constraints it upholds:
 - The request ends with the pass's deadline. The caller keeps privacy, budget and the retry.
 """
 
+import io
 import math
 import os
 import threading
+import wave
 
 from prometheus_client import Counter
 
@@ -49,6 +51,16 @@ def first(uid: str) -> bool:
     return bool(uid) and cohort_bucket(uid, SALT) < min(percent, 100.0)
 
 
+def _wav(pcm: bytes, sample_rate: int) -> bytes:
+    buffer = io.BytesIO()
+    with wave.open(buffer, 'wb') as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(sample_rate)
+        out.writeframes(pcm)
+    return buffer.getvalue()
+
+
 def words(pcm: bytes, language: str | None, route, deadline: float, failed: threading.Event, sample_rate: int):
     """One chunk through Soniox's file API, or None when this chunk must use the default provider.
 
@@ -67,7 +79,7 @@ def words(pcm: bytes, language: str | None, route, deadline: float, failed: thre
     duration = len(pcm) / 2 / sample_rate
     try:
         result, _ = soniox_batch.transcribe(
-            pre_recorded._wrap_pcm_as_wav(pcm, sample_rate, 1, 16),
+            _wav(pcm, sample_rate),
             duration,
             language=language,
             failover=True,

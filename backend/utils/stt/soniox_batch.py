@@ -257,7 +257,7 @@ def transcribe(
     retry_rate_limits=True,
     takeover_max_seconds=None,
     until=None,
-    poll_seconds=2,
+    poll_seconds=2.0,
     client_factory=httpx.Client,
     clock=time.monotonic,
     sleep=time.sleep,
