@@ -1090,6 +1090,19 @@ class RegistryFixture(unittest.TestCase):
         self.assertIn("\nEXAMPLE_ENABLED decided graduate but code still reads it", result.stderr)
         self.assertIn("WARNING: review overdue beyond the 7-day grace: UNRELATED_ENABLED", result.stderr)
 
+    def test_pr_swift_environment_reader_blocks_its_overdue_flag(self) -> None:
+        self.write_flags([flag(review_by="2026-11-01", decision="graduate")])
+        path = "desktop/macos/Desktop/Sources/Surface.swift"
+        self.write(
+            path,
+            'let enabled = ProcessInfo.processInfo.environment["EXAMPLE_ENABLED"] == "true"\n'
+            'let temp = ProcessInfo.processInfo.environment["TMPDIR"]\n',
+        )
+        result = self.run_checker(event="pull_request", changed=(path,))
+        self.assertEqual(1, result.returncode, result.stderr)
+        self.assertIn("\nEXAMPLE_ENABLED decided graduate but code still reads it", result.stderr)
+        self.assertNotIn("unregistered feature flag: TMPDIR", result.stderr)
+
     def test_pr_declaration_path_blocks_its_overdue_flag(self) -> None:
         self.write_flags([flag(review_by="2026-11-01")])
         path = "backend/deploy/runtime_env/_base.yaml"
