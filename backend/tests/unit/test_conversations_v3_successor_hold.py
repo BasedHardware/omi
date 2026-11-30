@@ -300,6 +300,49 @@ def test_a_finished_successor_fences_off_later_captures(monkeypatch):
     assert not held(mark(monkeypatch, scene(ended, extra=[later]), 529))  # over, and C cannot take it over
 
 
+@pytest.mark.parametrize('stamped', [False, True])
+def test_a_discarded_successor_keeps_the_fence_of_its_finish(monkeypatch, stamped):
+    # B's Finish at 228 s, C opens at 229 s, then B is discarded with its Finish kept (database/conversations.py).
+    later = {'id': 'c', 'recording': True, 'status': 'in_progress', 'record_lane_owner': 'batch_live_v1'}
+    later.update(client_device_id=PHONE, started_at=at(229), created_at=at(229))
+    discarded = {**SEALED, 'record_sealed_at': epoch(228), 'discarded': True}
+    if stamped:
+        discarded.update(finish(228))
+    for now_after in (529, 598):
+        recordings = mark(monkeypatch, scene(discarded, extra=[later]), now_after)
+        # With its Finish, B fences C off; an ordinary discard only releases B, and C may still continue A.
+        assert held(recordings) is not stamped
+
+
+def test_rotation_keeps_mains_wait_for_a_successor_still_finalizing(monkeypatch):
+    # A rotated at 300 s; B opened then, and its batch finalization is still queued past the cap: no close stamp,
+    # finished_at 610 s. main's rule waits 15 min from finished_at, whatever capture continuity says.
+    monkeypatch.setenv('CONVERSATIONS_V3_CAPTURE_CONTINUITY', 'off')
+    rotated = source(
+        'a',
+        started_at=AT,
+        finished_at=at(300),
+        v3_pending=False,
+        v3_rotation_cap_seconds=240.0,
+        client_device_id=PHONE,
+        record_lane_owner='batch_live_v1',
+        transcript_segments=[{'text': 'speech for a synthetic plan', 'start': 0, 'end': 298}],
+    )
+    finalizing = {'id': 'b', 'recording': True, 'status': 'processing', 'finalization_status': 'queued'}
+    finalizing.update(
+        client_device_id=PHONE,
+        record_lane_owner='batch_live_v1',
+        started_at=at(300),
+        created_at=at(300),
+        finished_at=at(610),
+    )
+    rows = {'/users/u/conversations/a': rotated, '/users/u/conversations/b': finalizing}
+    recordings = mark(monkeypatch, rows, 620)
+    assert recordings['a'].get('_v3_page_continues')
+    (group,) = outline.stretches(list(recordings.values()), at(1800))
+    assert not group['finished']
+
+
 def crowd(count, *, kind='recording'):
     """Other devices' captures and cards opening inside A's window before its successor."""
     rows = []
@@ -336,7 +379,7 @@ def test_rotation_keeps_its_own_lookup_beside_a_crowded_earlier_cut(monkeypatch)
     )
     after = {'id': 'r', 'recording': True, 'status': 'in_progress', 'started_at': at(900), 'created_at': at(900)}
     recordings = mark(monkeypatch, scene(None, extra=[rotated, after, *crowd(32)]), 950, loaded=('a', 'l'))
-    assert held(recordings, 'l') and not held(recordings)
+    assert recordings['l'].get('_v3_page_continues') and not held(recordings)  # main's rotation hold
 
 
 def test_the_newest_cut_is_looked_up_before_an_older_crowded_one(monkeypatch):
@@ -525,6 +568,26 @@ async def test_a_silent_first_unit_holds_until_the_rest_of_the_capture_lands(str
         strict.rows[ledger_path]['transitions'].append({'stage': 'transcribed', 'at': closed + timedelta(minutes=3)})
     await reconcile_at(strict, monkeypatch, closed + timedelta(minutes=3), loader=loader)
     await reconcile_at(strict, monkeypatch, closed + timedelta(minutes=9), loader=loader)
+    assert cards(strict) == [(['a', 'b'], False, True)]
+
+
+@pytest.mark.asyncio
+async def test_rotation_joins_a_successor_still_in_finalization_past_the_cap(strict, monkeypatch):
+    # Capture continuity off: only main's rotation hold applies. A rotated at 300 s and landed; B's batch
+    # finalization is still queued at 620 s with finished_at 610 s and no close stamp; B lands at 650 s.
+    monkeypatch.setenv('CONVERSATIONS_V3_CAPTURE_CONTINUITY', 'off')
+    a_end = T0 + timedelta(seconds=300)
+    strict.rows[path('a')] = recording_row('a', T0, finished_at=a_end, v3_rotation_cap_seconds=240.0)
+    land(strict, 'a', speech(10), a_end + timedelta(seconds=10))
+    strict.rows[path('b')] = recording_row('b', a_end, status='processing', finalization_status='queued')
+    strict.rows[path('b')].update(finished_at=T0 + timedelta(seconds=610), v3_pending=False, v3_speech_landed_at=a_end)
+    loader = real_loader(strict, monkeypatch)
+    for seconds in (310, 620):
+        await reconcile_at(strict, monkeypatch, T0 + timedelta(seconds=seconds), loader=loader)
+        assert open_card(strict)
+    land(strict, 'b', speech(10), T0 + timedelta(seconds=650))
+    await reconcile_at(strict, monkeypatch, T0 + timedelta(seconds=650), loader=loader)
+    await reconcile_at(strict, monkeypatch, T0 + timedelta(seconds=1010), loader=loader)
     assert cards(strict) == [(['a', 'b'], False, True)]
 
 

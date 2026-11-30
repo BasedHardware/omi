@@ -941,8 +941,8 @@ def _rotation_rows(successor, rotated=True):
     [
         ({'status': 'in_progress'}, 200, True),  # still capturing, before the rotation cap
         ({'status': 'in_progress'}, 150 + 255 + 1, False),  # live past the cap: it has heard no speech
-        ({'status': 'processing', 'record_sealed_at': (AT + timedelta(seconds=300)).timestamp()}, 600, True),  # sealed
-        ({'status': 'processing', 'record_sealed_at': (AT + timedelta(seconds=300)).timestamp()}, 1201, False),  # bound
+        ({'status': 'processing', 'finished_at': AT + timedelta(seconds=300)}, 600, True),  # sealed, untranscribed
+        ({'status': 'processing', 'finished_at': AT + timedelta(seconds=300)}, 300 + 901, False),  # bounded wait
         ({'status': 'completed'}, 600, False),  # transcribed with no lines: real silence
         ({'status': 'in_progress', 'started_at': AT + timedelta(minutes=8)}, 500, False),  # after a 5 min gap
         (None, 400, False),
@@ -971,7 +971,7 @@ def _assert_successor(monkeypatch, rows, now_after, continues):
     store._mark_successor_pending(
         MemoryQuery(rows).collection('users').document('u').collection('conversations'), recordings
     )
-    assert bool(recordings['a'].get(outline.SUCCESSOR_HOLD)) is continues
+    assert bool(recordings['a'].get('_v3_page_continues')) is continues
     groups = outline.stretches(list(recordings.values()), AT + timedelta(minutes=30))
     assert groups[0]['finished'] is not continues
 

@@ -1038,13 +1038,13 @@ def _mark_successor_pending(coll, recordings, *, uid=None, firestore_client=None
     """Keep the open stretch open while a recording after one of its sources is captured or transcribed.
 
     Batch recordings get no transcript until they seal. Two seals cut speech that can go on in the next recording:
-    listen rotation (the latest recording carries the cap stamp: main's lookup, its first awaited successor counts)
-    and, under capture continuity, a seal that cut live speech, such as a socket reconnect (``_live_cut``). Each such
-    seal gets its own lookup anchored at its last line, most recent first: only batch captures from its device that
-    open within policy.LIVE_SEAL_GAP of that line count, read in pages so other rows cannot hide them, and all the
-    lookups of a pass read at most SUCCESSOR_READS documents. In either lookup a successor the user ended fences off
-    later captures. A held source carries outline.SUCCESSOR_HOLD: the last stretch holding it stays open whichever
-    device spoke last. Waits: policy.successor_hold_until.
+    listen rotation (the latest recording carries the cap stamp: main's lookup and hold, ``_hold_on_rotation``) and,
+    under capture continuity, a seal that cut live speech, such as a socket reconnect (``_live_cut``). Each such seal
+    gets its own lookup anchored at its last line, most recent first: only batch captures from its device that open
+    within policy.LIVE_SEAL_GAP of that line count, read in pages so other rows cannot hide them, and all the lookups
+    of a pass read at most SUCCESSOR_READS documents; a successor the user ended fences off later captures
+    (``_hold_on_first``). A held source carries outline.SUCCESSOR_HOLD: the last stretch holding it stays open
+    whichever device spoke last. Waits: policy.successor_hold_until.
     """
     # Only decoded speech counts: a terminal row loaded undecoded may still hold an offloaded transcript pointer.
     spoken = [
@@ -1082,8 +1082,7 @@ def _mark_successor_pending(coll, recordings, *, uid=None, firestore_client=None
             start = (doc.to_dict() or {}).get('started_at')
             return bool(start) and start - end < silence_gap
 
-        docs = itertools.takewhile(inside_gap, query.limit(8).stream())
-        _hold_on_first(latest, docs, timedelta(seconds=cap + 15), None, now, landed)
+        _hold_on_rotation(latest, itertools.takewhile(inside_gap, query.limit(8).stream()), cap, now, landed)
     if not capture_continuity_enabled():
         return
     cuts = [(cut, row) for row in spoken if (cut := _live_cut(row, now)) is not None]
@@ -1102,18 +1101,44 @@ def _mark_successor_pending(coll, recordings, *, uid=None, firestore_client=None
             limit = min(SUCCESSOR_PAGE, SUCCESSOR_READS - reads)
             page = list((window if cursor is None else window.start_after(cursor)).limit(limit).stream())
             reads += max(1, len(page))  # an empty query still costs a read
-            if _hold_on_first(source, page, policy.TRANSCRIPT_WAIT, source['client_device_id'], now, landed):
+            if _hold_on_first(source, page, source['client_device_id'], now, landed):
                 break
             if len(page) < limit:
                 break
             cursor = page[-1]
 
 
-def _hold_on_first(source, docs, wait, device, now, landed):
+def _hold_on_rotation(latest, docs, cap, now, landed):
+    """main's rotation hold on the first successor that still awaits its transcript, unchanged: a capturing row within
+    the cap, a processing row within TRANSCRIPT_WAIT of ``finished_at``, marked as a page continuation. Where main
+    lets go, a capture that closed inside the cap window still waits for its transcript on trusted stamps."""
+    for doc in docs:
+        raw = doc.to_dict() or {}
+        if (
+            doc.id == latest['id']
+            or raw.get('recording') is not True
+            or raw.get('deleted')
+            or (bounded_pending_enabled() and raw.get('discarded'))
+            or raw.get('sync_merged_into')
+            or raw.get('data_protection_level') == 'private'
+        ):
+            continue
+        if policy.awaiting_transcript(raw, now, cap):
+            latest['_v3_page_continues'] = True
+            return
+        until = policy.successor_hold_until(
+            raw, now, timedelta(seconds=cap + 15), functools.partial(landed, doc.id, raw)
+        )
+        if until is not None:
+            latest[SUCCESSOR_HOLD] = until
+            return
+
+
+def _hold_on_first(source, docs, device, now, landed):
     """Hold ``source`` on its first successor in ``docs`` that still awaits; True once decided.
 
-    A successor the user ended (a requested or applied Finish) decides too, held or not: no later capture
-    continues the speech it ended. ``device`` limits successors to that device's live batch captures."""
+    Successors are ``device``'s live batch captures. One the user ended (a stored Finish) decides too, held or not,
+    even once discarded: no later capture continues the speech it ended. Any other discarded one never holds."""
     for doc in docs:
         raw = doc.to_dict() or {}
         if (
@@ -1121,20 +1146,17 @@ def _hold_on_first(source, docs, wait, device, now, landed):
             or raw.get('recording') is not True
             or not raw.get('started_at')
             or raw.get('deleted')
-            or (bounded_pending_enabled() and raw.get('discarded'))
             or raw.get('sync_merged_into')
             or raw.get('data_protection_level') == 'private'
-            or (
-                device is not None
-                and not (
-                    raw.get('client_device_id') == device
-                    and raw.get('record_lane_owner') == LIVE_BATCH_OWNER
-                    and not raw.get('discarded')
-                )
-            )
+            or raw.get('client_device_id') != device
+            or raw.get('record_lane_owner') != LIVE_BATCH_OWNER
         ):
             continue
-        until = policy.successor_hold_until(raw, now, wait, functools.partial(landed, doc.id, raw))
+        if raw.get('discarded'):
+            if policy.explicitly_ended(raw):
+                return True
+            continue
+        until = policy.successor_hold_until(raw, now, policy.TRANSCRIPT_WAIT, functools.partial(landed, doc.id, raw))
         if until is not None:
             source[SUCCESSOR_HOLD] = until
             return True

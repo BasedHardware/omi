@@ -20,8 +20,11 @@ and the hold applied only when that source spoke last. Contract:
   - Each such seal gets its own lookup of that window, most recent seal first, read in pages of 16.
   - All the lookups of one pass read at most 64 documents (an empty query counts as one), so cards and other
     devices' rows cannot hide a successor, and one crowded window cannot starve another.
-  - The rotation lookup is main's own query.
-  - The first successor the user ended (a requested or applied Finish) fences off every later capture.
+  - The first successor the user ended (a requested or applied Finish) fences off every later capture, even
+    once it is discarded with its Finish kept. Any other discarded successor never holds.
+- **Rotation keeps main's lookup and hold.** A successor still capturing within the cap, or processing within
+  15 min of `finished_at`, marks a page continuation, exactly as before. Only where main lets go does a successor
+  that closed inside the cap window still wait for its transcript, on the trusted stamps below.
 - **Which stretch.** The last stretch holding the source stays open whichever device spoke last
   (`outline.SUCCESSOR_HOLD`). Earlier stretches settle.
 - **How long** (`policy.successor_hold_until`, absolute deadlines on server stamps that do not move).

@@ -284,6 +284,22 @@ def awaiting_batch_transcript(row):
     )
 
 
+def awaiting_transcript(row, now, cap_seconds):
+    """A recording whose transcript has not landed yet: missing transcript is not silence.
+
+    Bounded, so a stuck row cannot hold the previous stretch open: a live row that is past the
+    rotation cap has heard no speech (it would have sealed), and a sealed row waits TRANSCRIPT_WAIT.
+    """
+    status = field(row, 'status')
+    if status == 'processing':
+        since = field(row, 'finished_at') or field(row, 'started_at')
+        return since is not None and now - since < TRANSCRIPT_WAIT
+    if status == 'in_progress':
+        created = field(row, 'created_at') or field(row, 'started_at')
+        return created is not None and now - created < timedelta(seconds=cap_seconds + 15)
+    return False
+
+
 def capture_clock(value):
     """A server capture stamp as an aware datetime: a datetime, or epoch seconds such as record_sealed_at."""
     if isinstance(value, datetime):
