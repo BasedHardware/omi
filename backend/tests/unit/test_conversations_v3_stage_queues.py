@@ -650,6 +650,47 @@ def test_a_marker_that_keeps_failing_is_dropped_after_its_attempts(strict):
     assert strict.rows[C]['v3_memory_pending'] is False
 
 
+class FakeRedis:
+    def __init__(self):
+        self.values = {}
+
+    def set(self, key, value, *, ex, nx):
+        assert ex == writers.MEMORY_LOCK_SECONDS and nx is True
+        if key in self.values:
+            return None
+        self.values[key] = value
+        return True
+
+    def eval(self, script, keys, key, token):
+        assert keys == 1 and "redis.call('del'" in script
+        if self.values.get(key) != token:
+            return 0
+        del self.values[key]
+        return 1
+
+
+def test_the_owner_lock_is_exclusive_released_only_by_its_holder_and_fails_open(monkeypatch):
+    fake = FakeRedis()
+    monkeypatch.setattr(writers.redis_db, 'r', fake)
+    assert writers.acquire_memory_lock(UID, 'a') is True
+    assert writers.acquire_memory_lock(UID, 'b') is False
+    assert writers.acquire_memory_lock('other owner', 'b') is True
+    writers.release_memory_lock(UID, 'b')  # not the holder: nothing happens
+    assert writers.acquire_memory_lock(UID, 'b') is False
+    writers.release_memory_lock(UID, 'a')
+    assert writers.acquire_memory_lock(UID, 'b') is True
+
+    class Down:
+        def set(self, *args, **kwargs):
+            raise ConnectionError('redis down')
+
+        eval = set
+
+    monkeypatch.setattr(writers.redis_db, 'r', Down())
+    assert writers.acquire_memory_lock(UID, 'c') is True  # contention costs retries, never data
+    writers.release_memory_lock(UID, 'c')  # and a failed release never raises
+
+
 # ---- the memory stage -----------------------------------------------------------------------------
 
 
@@ -663,15 +704,9 @@ def stage(strict, monkeypatch, inline, tasks):
         extracted.append((row['id'], row['sync_content_revision']))
 
     monkeypatch.setattr(memory, '_extract', extract)
+    monkeypatch.setattr(writers, 'acquire_memory_lock', lambda uid, token: locks.setdefault(uid, token) == token)
     monkeypatch.setattr(
-        memory.redis_db,
-        'try_acquire_v3_memory_extraction_lock',
-        lambda uid, token: locks.setdefault(uid, token) == token,
-    )
-    monkeypatch.setattr(
-        memory.redis_db,
-        'release_v3_memory_extraction_lock',
-        lambda uid, token: locks.pop(uid, None) if locks.get(uid) == token else None,
+        writers, 'release_memory_lock', lambda uid, token: locks.pop(uid, None) if locks.get(uid) == token else None
     )
     monkeypatch.setattr(
         writers,

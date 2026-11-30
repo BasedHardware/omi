@@ -12,12 +12,13 @@ from utils.conversations.v3 import metrics
 
 import hashlib
 import json
+import logging
 import math
 import time
 from datetime import datetime, timedelta, timezone
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
-from database import conversations, conversations_v3 as store
+from database import conversations, conversations_v3 as store, redis_db
 from database.conversations_v3_fence import PersistenceDecline
 from database.transcript_pointer import run_preloaded_transaction_with_contention_retry
 from database.account_deletion_marker import account_deletion_document
@@ -29,6 +30,8 @@ from utils.conversations import summary_delivery, terminal_settled
 from utils.conversations.summary_delivery import present
 from utils.conversations.fragment_visibility import is_relevance_discarded
 from utils.encryption import encrypt, decrypt
+
+logger = logging.getLogger(__name__)
 
 _LIVE_INPUT_SCOPE = (
     'id',
@@ -700,6 +703,42 @@ def memory_patch(content_hash):
 
 
 _MEMORY_CLEARED = {MEMORY_PENDING_FIELD: False, 'v3_memory_claim_until': None}
+
+
+MEMORY_LOCK_SECONDS = 300
+_RELEASE_MEMORY_LOCK = """
+if redis.call('get', KEYS[1]) == ARGV[1] then
+    return redis.call('del', KEYS[1])
+else
+    return 0
+end
+"""
+
+
+def _memory_lock_key(uid):
+    return f'users:{uid}:v3_memory_extraction_lock'
+
+
+def acquire_memory_lock(uid, token) -> bool:
+    """One memory extraction per owner at a time (utils/conversations/v3/memory.py), in Redis.
+
+    Extractions for one owner contend on the owner's memory state: run together they lose each other's
+    compare-and-set and repeat their model calls. That costs retries, never data, so this fails open: an
+    unreachable Redis lets the extraction run. The lock expires by itself after ``MEMORY_LOCK_SECONDS``.
+    """
+    try:
+        return redis_db.r.set(_memory_lock_key(uid), token, ex=MEMORY_LOCK_SECONDS, nx=True) is not None
+    except Exception as error:
+        logger.warning('event=v3_memory_lock outcome=unavailable exception_type=%s', type(error).__name__)
+        return True
+
+
+def release_memory_lock(uid, token) -> None:
+    """Release the owner's lock only while this token holds it."""
+    try:
+        redis_db.r.eval(_RELEASE_MEMORY_LOCK, 1, _memory_lock_key(uid), token)
+    except Exception as error:
+        logger.warning('event=v3_memory_lock outcome=release_failed exception_type=%s', type(error).__name__)
 
 
 def pending_memory(uid, *, firestore_client=None):

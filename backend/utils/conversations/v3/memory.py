@@ -18,7 +18,8 @@ for an extraction):
 So the last extraction always reads the text of the last settled summary; an earlier one may have read
 older text, and replacing a conversation's memories is idempotent. One extraction per owner at a time is
 a Redis lock, not a correctness fence: concurrent extractions for one owner lose each other's
-compare-and-set on the owner's memory state and repeat their model calls.
+compare-and-set on the owner's memory state and repeat their model calls
+(``writers.acquire_memory_lock``).
 """
 
 import logging
@@ -26,7 +27,7 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from uuid import uuid4
 
-from database import conversations_v3_processing as writers, redis_db
+from database import conversations_v3_processing as writers
 from models.conversation import Conversation
 from utils import funded_processing
 from utils.conversations.process_conversation import extract_memories
@@ -52,7 +53,7 @@ async def extract(uid, cid):
     claim and raises.
     """
     lock = uuid4().hex
-    if not await run_blocking(db_executor, redis_db.try_acquire_v3_memory_extraction_lock, uid, lock):
+    if not await run_blocking(db_executor, writers.acquire_memory_lock, uid, lock):
         return 'busy'
     try:
         claim = await run_blocking(db_executor, writers.claim_memory, uid, cid)
@@ -76,7 +77,7 @@ async def extract(uid, cid):
         metrics.safe_metric(lambda: metrics.MEMORY_EXTRACTIONS.labels('extracted' if cleared else 'superseded').inc())
         return 'done'
     finally:
-        await run_blocking(db_executor, redis_db.release_v3_memory_extraction_lock, uid, lock)
+        await run_blocking(db_executor, writers.release_memory_lock, uid, lock)
 
 
 async def deliver(uid, lane=handoff.BACKGROUND):
