@@ -393,8 +393,17 @@ def test_implementation_digest_is_the_explicit_prompt_version():
     assert dedupe.implementation_digest('l1').startswith(PROMPT_VERSIONS['l1'] + ':')
 
 
+@pytest.fixture
+def historical_routing(monkeypatch):
+    # These checkpoints were recorded on a specific route. Keep alias tests
+    # on that route even when the live routing source files change.
+    monkeypatch.setattr(dedupe, 'routing_digest', lambda: dedupe.LEGACY_ROUTING)
+
+
 @pytest.mark.parametrize('feature', ['notes', 'l1'])
-def test_predeploy_checkpoint_survives_deploy_and_repeated_kill_switch_flips(enabled, monkeypatch, feature):
+def test_predeploy_checkpoint_survives_deploy_and_repeated_kill_switch_flips(
+    enabled, monkeypatch, historical_routing, feature
+):
     monkeypatch.setattr(dedupe, 'NOTES_UNSCALED_PREVIOUS_VERSION', 'notes-3')
     from config.llm_input_legacy import LEGACY_IMPLEMENTATIONS
     from models.structured import Structured
@@ -426,7 +435,9 @@ def test_predeploy_checkpoint_survives_deploy_and_repeated_kill_switch_flips(ena
 
 
 @pytest.mark.parametrize('flag', ['true', 'off'])
-def test_dependency_qualified_notes_checkpoint_survives_prompt_version_bump(enabled, monkeypatch, flag):
+def test_dependency_qualified_notes_checkpoint_survives_prompt_version_bump(
+    enabled, monkeypatch, historical_routing, flag
+):
     monkeypatch.setattr(dedupe, 'NOTES_UNSCALED_PREVIOUS_VERSION', 'notes-3')
     from models.structured import Structured
 
@@ -453,16 +464,17 @@ def test_dependency_qualified_notes_checkpoint_survives_prompt_version_bump(enab
 
 
 @pytest.mark.parametrize('feature', ['notes', 'l1'])
-def test_historical_checkpoint_cannot_mask_changed_route(enabled, monkeypatch, feature):
+def test_historical_checkpoint_cannot_mask_changed_route(enabled, monkeypatch, historical_routing, feature):
     from config.llm_input_legacy import LEGACY_IMPLEMENTATIONS
 
     inputs = {'text': 'unchanged'}
     old = dedupe._fingerprint(feature, inputs, LEGACY_IMPLEMENTATIONS[feature][0])
+    assert dedupe._matches(old, feature, inputs, dedupe.fingerprint(feature, inputs))
     monkeypatch.setattr(dedupe, 'routing_digest', lambda: 'new-model-route')
     assert not dedupe._matches(old, feature, inputs, dedupe.fingerprint(feature, inputs))
 
 
-def test_additive_gist_does_not_rebuy_a_stable_l8a_checkpoint(enabled, monkeypatch):
+def test_additive_gist_does_not_rebuy_a_stable_l8a_checkpoint(enabled, monkeypatch, historical_routing):
     monkeypatch.setattr(dedupe, 'NOTES_UNSCALED_PREVIOUS_VERSION', 'notes-3')
     from models.structured import Structured
 
@@ -515,7 +527,7 @@ def test_dependency_upgrade_invalidates_checkpoint_in_both_modes(
 @pytest.mark.parametrize('dependency', [None, 'pydantic', 'langchain-core'])
 @pytest.mark.parametrize('flag', ['true', 'off'])
 def test_historical_aliases_require_the_recorded_dependency_versions(
-    enabled, monkeypatch, dependency_identity, feature, dependency, flag
+    enabled, monkeypatch, historical_routing, dependency_identity, feature, dependency, flag
 ):
     monkeypatch.setattr(dedupe, 'NOTES_UNSCALED_PREVIOUS_VERSION', 'notes-3')
     monkeypatch.setenv('EPISODE_COMPOSER_REUSE', flag)
