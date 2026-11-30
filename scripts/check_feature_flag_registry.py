@@ -335,6 +335,7 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
     # With no comparison available, enforce deadlines on all rows. The
     # committed baseline requires a merge-base for its shrink-only contract.
     touched = set(flags)
+    removed_baseline_rows: dict[str, Any] = {}
     try:
         base_sha = git(root, "merge-base", "HEAD", "origin/main").strip()
         base_content = base_file(root, base_sha, REGISTRY_PATH)
@@ -361,6 +362,13 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
             if entry != base_flags.get(key) or rulings.get(key) != old_rulings.get(key)
         }
         touched.update(alias_to_key.get(key, key) for key in added_read_keys(root, base_sha, reads, known))
+        # Retain the prior deadlines in the report when a still-read baseline row is removed.
+        for key in baseline.keys() & (base_flags.keys() - flags.keys()):
+            entry = base_flags[key]
+            if present.intersection([key, *entry.get("aliases", [])]):
+                errors.append(f"{BASELINE_PATH}: cannot remove the registry row for still-read baseline key {key}")
+                removed_baseline_rows[key] = entry
+                touched.add(key)
     for key in rulings.keys() - flags.keys():
         errors.append(f"{RULINGS_PATH}: unknown flag key {key}")
     for read in reads:
@@ -406,7 +414,7 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
     beyond_grace_rows: set[str] = set()
     dark_over_14d = 0
     baseline_overdue = set()
-    for key, entry in sorted(flags.items()):
+    for key, entry in sorted((flags | removed_baseline_rows).items()):
         owner = entry["owner"]
         if entry["lifecycle"] == "rollout" and entry["decision"] in {"keep", "with_legacy"}:
             warnings.append(f"{key}: rollout row decided keep; relabel config_switch or ops_kill")
