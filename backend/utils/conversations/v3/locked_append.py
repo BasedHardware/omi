@@ -44,8 +44,12 @@ def split(window, prior):
     return held, late
 
 
-def claimed(late, recordings, row_id):
-    """(new lines whose audio lies inside ``row_id``'s claims on their recording, the rest)."""
+def claimed(late, recordings, row_id, bounded=False):
+    """(new lines whose audio lies inside ``row_id``'s claims on their recording, the rest). ``bounded`` (a card kept
+    whole after losing evidence, at the bounded transcript reader's limits): none stay, so the card never outgrows that
+    reader; every late turn, in its claims too, goes to continuations shown as it (the card plays that audio)."""
+    if bounded:
+        return [], list(late)
     inside, rest = [], []
     for line in late:
         spans = [
