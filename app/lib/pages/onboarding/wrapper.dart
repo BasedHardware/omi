@@ -3,6 +3,7 @@ import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'dart:async';
 
+import 'package:omi/services/agent_connect/connect_ai_prompt.dart';
 import 'package:omi/services/onboarding_sync_runtime.dart';
 import 'onboarding_step_telemetry.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -267,6 +268,8 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with TickerProvid
     SharedPreferencesUtil().permissionsCompleted = true;
     SharedPreferencesUtil().remove(_resumeKey);
     SignupOffers.clear(SharedPreferencesUtil().uid);
+    // Home offers connecting ChatGPT, Claude or an agent once the first day has some data in it.
+    ConnectAiPrompt.instance.armAfterOnboarding();
     _stepTelemetry.exit();
     _completeOnboardingTelemetry();
     PlatformManager.instance.analytics.onboardingCompleted();

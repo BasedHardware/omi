@@ -28460,6 +28460,132 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Using another device? See all supported devices'**
   String get pairingHelpOtherDevices;
+
+  /// Settings › Connect an Agent: section header over the ChatGPT and Claude rows.
+  ///
+  /// In en, this message translates to:
+  /// **'Chat Apps'**
+  String get connectAgentChatApps;
+
+  /// Title of the sheet that walks the user through adding Omi to Claude (the AI assistant).
+  ///
+  /// In en, this message translates to:
+  /// **'Connect Claude'**
+  String get connectClaudeTitle;
+
+  /// Subtitle under 'Connect Claude' in the setup sheet.
+  ///
+  /// In en, this message translates to:
+  /// **'Takes about a minute. You add Omi once in Claude, and it works on your phone and computer.'**
+  String get connectClaudeSubtitle;
+
+  /// Claude setup sheet, step 1 title: the app copies Omi's MCP server URL to the clipboard.
+  ///
+  /// In en, this message translates to:
+  /// **'We copy Omi\'s server link'**
+  String get connectClaudeStepCopy;
+
+  /// Claude setup sheet, step 1 body.
+  ///
+  /// In en, this message translates to:
+  /// **'It\'s on your clipboard when Claude opens.'**
+  String get connectClaudeStepCopyBody;
+
+  /// Claude setup sheet, step 2 title: in Claude, the user adds a custom connector and pastes the link.
+  ///
+  /// In en, this message translates to:
+  /// **'Paste it into a custom connector'**
+  String get connectClaudeStepAdd;
+
+  /// Claude setup sheet, step 2 body. 'Add custom connector' is the name of Claude's own form.
+  ///
+  /// In en, this message translates to:
+  /// **'Claude opens to Add custom connector. Name it Omi and paste the link.'**
+  String get connectClaudeStepAddBody;
+
+  /// Claude setup sheet, step 3 title. 'Add' and 'Connect' are Claude's button labels.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap Add, then Connect, and sign in to Omi'**
+  String get connectClaudeStepApprove;
+
+  /// Claude setup sheet, step 3 body.
+  ///
+  /// In en, this message translates to:
+  /// **'Use the same account you use here, then come back. We check the connection automatically.'**
+  String get connectClaudeStepApproveBody;
+
+  /// Primary button in the Claude setup sheet: copies the server link and opens Claude.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy Link and Open Claude'**
+  String get connectClaudeOpen;
+
+  /// Destructive button in the Claude sheet when Claude is already connected.
+  ///
+  /// In en, this message translates to:
+  /// **'Disconnect Claude'**
+  String get disconnectClaude;
+
+  /// Title of the confirmation before disconnecting Claude.
+  ///
+  /// In en, this message translates to:
+  /// **'Disconnect Claude?'**
+  String get disconnectClaudeQuestion;
+
+  /// Body of the confirmation before disconnecting Claude.
+  ///
+  /// In en, this message translates to:
+  /// **'Claude will no longer be able to read your Omi memories, conversations, or tasks.'**
+  String get disconnectClaudeMessage;
+
+  /// Title of a one-time full-screen page shown on Home after the first day, inviting the user to connect Omi to ChatGPT, Claude or another AI agent.
+  ///
+  /// In en, this message translates to:
+  /// **'Bring Omi into the AI you already use'**
+  String get connectAiPromptTitle;
+
+  /// Subtitle under 'Bring Omi into the AI you already use'.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect once, then ask about your conversations, memories, and tasks.'**
+  String get connectAiPromptSubtitle;
+
+  /// Detail line under the ChatGPT row on the connect page: how long connecting takes.
+  ///
+  /// In en, this message translates to:
+  /// **'One tap'**
+  String get connectAiPromptChatGptDetail;
+
+  /// Detail line under the Claude row on the connect page: how long connecting takes.
+  ///
+  /// In en, this message translates to:
+  /// **'About a minute'**
+  String get connectAiPromptClaudeDetail;
+
+  /// Detail line under the 'Other Agent' row on the connect page: examples of coding agents (product names, keep as is).
+  ///
+  /// In en, this message translates to:
+  /// **'Claude Code, Codex, Cursor, and more'**
+  String get connectAiPromptAgentDetail;
+
+  /// Button at the bottom of the connect page for users who do not use AI tools; closes the page.
+  ///
+  /// In en, this message translates to:
+  /// **'I Don\'t Use AI Tools'**
+  String get connectAiPromptNoAiTools;
+
+  /// Small note in the Claude setup sheet. {clientId} is a technical identifier like 'omi-claude-prod'.
+  ///
+  /// In en, this message translates to:
+  /// **'If Claude asks for an OAuth Client ID, enter {clientId} and leave the client secret blank.'**
+  String connectClaudeClientIdHint(String clientId);
+
+  /// Toast after the user closes the connect page with the X. {destination} is the Settings row name 'Connect an Agent'.
+  ///
+  /// In en, this message translates to:
+  /// **'You can connect anytime in Settings › {destination}.'**
+  String connectAiPromptSettingsHint(String destination);
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

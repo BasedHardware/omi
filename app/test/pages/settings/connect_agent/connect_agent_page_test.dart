@@ -29,8 +29,9 @@ void main() {
     }
     // Muse's key was never used: the prompt has not been run yet.
     expect(find.text('Waiting for the agent to use its key'), findsOneWidget);
-    // ChatGPT and Muse are connected; Grok Bot, Instinct and Other Agent offer Connect.
-    expect(find.text('Connect'), findsNWidgets(3));
+    // ChatGPT and Muse are connected; Claude, Grok Bot, Instinct and Other Agent offer Connect.
+    expect(find.text('Claude'), findsOneWidget);
+    expect(find.text('Connect'), findsNWidgets(4));
   });
 
   testWidgets('a failed load says so and retries', (tester) async {
@@ -140,7 +141,7 @@ void main() {
     expect(backend.created, ['Instinct (Omi app)']);
     expect(backend.revokedKeys, ['key-new-1']);
     expect(find.text('Waiting for the agent to use its key'), findsNothing);
-    expect(find.text('Connect'), findsNWidgets(5));
+    expect(find.text('Connect'), findsNWidgets(6));
   });
 
   testWidgets('a revoke shows at once even when the refresh after it fails, and the failure is said', (tester) async {

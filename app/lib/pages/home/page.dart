@@ -42,6 +42,7 @@ import 'package:omi/pages/home/widgets/home_tab_switcher.dart';
 import 'package:omi/pages/home/home_widgets_publisher.dart';
 import 'package:omi/pages/home/plan_refresh_on_resume.dart';
 import 'package:omi/pages/phone_calls/active_call_banner.dart';
+import 'package:omi/pages/settings/connect_agent/connect_ai_prompt_page.dart';
 import 'package:omi/pages/settings/settings_drawer.dart';
 import 'package:omi/pages/search/global_search.dart';
 import 'package:omi/pages/settings/task_integrations_page.dart';
@@ -59,6 +60,7 @@ import 'package:omi/providers/message_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/task_integration_provider.dart';
 import 'package:omi/services/integrations/apple_reminders_sync_service.dart';
+import 'package:omi/services/agent_connect/connect_ai_prompt.dart';
 import 'package:omi/services/quick_actions_service.dart';
 import 'package:omi/utils/first_run_launch.dart';
 import 'package:omi/utils/device.dart';
@@ -132,6 +134,8 @@ class _HomePageProductState extends State<_HomePageProduct> {
   /// ineligible reader never sees it.
   Future<void> _showHomeTrialSheetOnce() async {
     if (!_homeTrialSheetArmed || _homeTrialSheetChecking) return;
+    // This open belongs to the trial sheet; the Connect AI page waits for a later one.
+    ConnectAiPrompt.instance.holdForThisOpen();
     final usage = context.read<UsageProvider>();
     if (usage.subscription == null) {
       // Eligibility is unknown until the subscription loads: wait for it rather than spend the offer.
@@ -406,6 +410,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       }
     } else if (state == AppLifecycleState.resumed) {
       event = 'App is resumed';
+      ConnectAiPrompt.instance.releaseHold();
+      unawaited(_maybeOfferConnectAi());
 
       // Reload convos
       if (mounted) {
@@ -608,6 +614,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       _announcementTimer = Timer(const Duration(seconds: 2), () {
         if (!mounted) return;
 
+        unawaited(_maybeOfferConnectAi());
+
         final announcementProvider = Provider.of<AnnouncementProvider>(context, listen: false);
         final deviceProvider = Provider.of<DeviceProvider>(context, listen: false);
         PromptQueue.instance.enqueue(
@@ -635,6 +643,27 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
         }
       });
     });
+  }
+
+  /// The one-time "Bring Omi into the AI you already use" page. [ConnectAiPrompt] decides when
+  /// (first open 12 h after onboarding, with a conversation, nothing connected yet); it waits in
+  /// [PromptQueue] until Home itself is the visible route, so it never covers something opened.
+  Future<void> _maybeOfferConnectAi() async {
+    final prompt = ConnectAiPrompt.instance;
+    if (!await prompt.shouldShow(onboardingLaunch: FirstRunLaunch.deferred)) return;
+    if (!mounted) return;
+    PromptQueue.instance.enqueue(
+      'connect-ai',
+      PromptPriority.low,
+      canShowNow: () => mounted && (ModalRoute.of(context)?.isCurrent ?? false),
+      show: (_) async {
+        if (!mounted || prompt.isDone) return;
+        prompt.markDone();
+        await ConnectAiPromptPage.present(context);
+      },
+    );
+    // Already queued from an earlier open that Home was covered for: try it again now.
+    PromptQueue.instance.pump();
   }
 
   bool _deviceOnboardingShown = false;
@@ -1144,7 +1173,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
     HomeNavigation.unregister(_openRoute);
     _promptGate.detach();
     // These prompts close over this Home; a later Home (after sign-out and sign-in) enqueues its own.
-    for (final id in const ['home-announcements', 'device-tutorial', 'firmware-announcements']) {
+    for (final id in const ['home-announcements', 'device-tutorial', 'firmware-announcements', 'connect-ai']) {
       PromptQueue.instance.remove(id);
     }
     _releaseFeedbackClearance();

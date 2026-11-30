@@ -19919,5 +19919,99 @@
     "pairingHelpOtherDevices": "Using another device? See all supported devices",
     "@pairingHelpOtherDevices": {
         "description": "Link at the bottom of the Omi pairing help sheet that opens the list of every supported wearable (other brands)."
+    },
+    "connectAgentChatApps": "Chat Apps",
+    "@connectAgentChatApps": {
+        "description": "Settings › Connect an Agent: section header over the ChatGPT and Claude rows."
+    },
+    "connectClaudeTitle": "Connect Claude",
+    "@connectClaudeTitle": {
+        "description": "Title of the sheet that walks the user through adding Omi to Claude (the AI assistant)."
+    },
+    "connectClaudeSubtitle": "Takes about a minute. You add Omi once in Claude, and it works on your phone and computer.",
+    "@connectClaudeSubtitle": {
+        "description": "Subtitle under 'Connect Claude' in the setup sheet."
+    },
+    "connectClaudeStepCopy": "We copy Omi's server link",
+    "@connectClaudeStepCopy": {
+        "description": "Claude setup sheet, step 1 title: the app copies Omi's MCP server URL to the clipboard."
+    },
+    "connectClaudeStepCopyBody": "It's on your clipboard when Claude opens.",
+    "@connectClaudeStepCopyBody": {
+        "description": "Claude setup sheet, step 1 body."
+    },
+    "connectClaudeStepAdd": "Paste it into a custom connector",
+    "@connectClaudeStepAdd": {
+        "description": "Claude setup sheet, step 2 title: in Claude, the user adds a custom connector and pastes the link."
+    },
+    "connectClaudeStepAddBody": "Claude opens to Add custom connector. Name it Omi and paste the link.",
+    "@connectClaudeStepAddBody": {
+        "description": "Claude setup sheet, step 2 body. 'Add custom connector' is the name of Claude's own form."
+    },
+    "connectClaudeStepApprove": "Tap Add, then Connect, and sign in to Omi",
+    "@connectClaudeStepApprove": {
+        "description": "Claude setup sheet, step 3 title. 'Add' and 'Connect' are Claude's button labels."
+    },
+    "connectClaudeStepApproveBody": "Use the same account you use here, then come back. We check the connection automatically.",
+    "@connectClaudeStepApproveBody": {
+        "description": "Claude setup sheet, step 3 body."
+    },
+    "connectClaudeOpen": "Copy Link and Open Claude",
+    "@connectClaudeOpen": {
+        "description": "Primary button in the Claude setup sheet: copies the server link and opens Claude."
+    },
+    "disconnectClaude": "Disconnect Claude",
+    "@disconnectClaude": {
+        "description": "Destructive button in the Claude sheet when Claude is already connected."
+    },
+    "disconnectClaudeQuestion": "Disconnect Claude?",
+    "@disconnectClaudeQuestion": {
+        "description": "Title of the confirmation before disconnecting Claude."
+    },
+    "disconnectClaudeMessage": "Claude will no longer be able to read your Omi memories, conversations, or tasks.",
+    "@disconnectClaudeMessage": {
+        "description": "Body of the confirmation before disconnecting Claude."
+    },
+    "connectAiPromptTitle": "Bring Omi into the AI you already use",
+    "@connectAiPromptTitle": {
+        "description": "Title of a one-time full-screen page shown on Home after the first day, inviting the user to connect Omi to ChatGPT, Claude or another AI agent."
+    },
+    "connectAiPromptSubtitle": "Connect once, then ask about your conversations, memories, and tasks.",
+    "@connectAiPromptSubtitle": {
+        "description": "Subtitle under 'Bring Omi into the AI you already use'."
+    },
+    "connectAiPromptChatGptDetail": "One tap",
+    "@connectAiPromptChatGptDetail": {
+        "description": "Detail line under the ChatGPT row on the connect page: how long connecting takes."
+    },
+    "connectAiPromptClaudeDetail": "About a minute",
+    "@connectAiPromptClaudeDetail": {
+        "description": "Detail line under the Claude row on the connect page: how long connecting takes."
+    },
+    "connectAiPromptAgentDetail": "Claude Code, Codex, Cursor, and more",
+    "@connectAiPromptAgentDetail": {
+        "description": "Detail line under the 'Other Agent' row on the connect page: examples of coding agents (product names, keep as is)."
+    },
+    "connectAiPromptNoAiTools": "I Don't Use AI Tools",
+    "@connectAiPromptNoAiTools": {
+        "description": "Button at the bottom of the connect page for users who do not use AI tools; closes the page."
+    },
+    "connectClaudeClientIdHint": "If Claude asks for an OAuth Client ID, enter {clientId} and leave the client secret blank.",
+    "@connectClaudeClientIdHint": {
+        "description": "Small note in the Claude setup sheet. {clientId} is a technical identifier like 'omi-claude-prod'.",
+        "placeholders": {
+            "clientId": {
+                "type": "String"
+            }
+        }
+    },
+    "connectAiPromptSettingsHint": "You can connect anytime in Settings › {destination}.",
+    "@connectAiPromptSettingsHint": {
+        "description": "Toast after the user closes the connect page with the X. {destination} is the Settings row name 'Connect an Agent'.",
+        "placeholders": {
+            "destination": {
+                "type": "String"
+            }
+        }
     }
 }

@@ -1,0 +1,111 @@
+// The one-time Connect AI page Home shows after the first day: one page for someone who does not
+// use AI tools, nothing created until a tap inside a sheet, and the X says where to find it again.
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:omi/pages/settings/connect_agent/connect_ai_prompt_page.dart';
+
+import 'connect_agent_fixture.dart';
+
+void main() {
+  late List<(String, Map<String, dynamic>)> events;
+  ConnectAiPromptOutcome? outcome;
+
+  setUp(() {
+    events = [];
+    outcome = null;
+  });
+
+  /// Home with a button that presents the page, as Home's prompt queue does.
+  Future<FakeAgentBackend> pumpHome(WidgetTester tester, FakeAgentBackend backend) async {
+    usePhoneViewport(tester);
+    await tester.pumpWidget(connectAgentHost(Builder(
+      builder: (context) => Scaffold(
+        body: Center(
+          child: TextButton(
+            onPressed: () async {
+              outcome = await ConnectAiPromptPage.present(
+                context,
+                service: backend.service(),
+                track: (event, properties) => events.add((event, properties)),
+              );
+            },
+            child: const Text('present'),
+          ),
+        ),
+      ),
+    )));
+    await tester.tap(find.text('present'));
+    await settle(tester);
+    return backend;
+  }
+
+  testWidgets('offers ChatGPT, Claude and another agent, and makes nothing on its own', (tester) async {
+    final backend = await pumpHome(tester, FakeAgentBackend());
+    expect(find.text('Bring Omi into the AI you already use'), findsOneWidget);
+    for (final text in ['ChatGPT', 'One tap', 'Claude', 'About a minute', 'Other Agent']) {
+      expect(find.text(text), findsOneWidget, reason: text);
+    }
+    expect(find.text("I Don't Use AI Tools"), findsOneWidget);
+    expect(backend.created, isEmpty);
+    expect(events.first.$1, 'Connect AI Prompt Shown');
+  });
+
+  testWidgets("I Don't Use AI Tools closes the single page without a Settings hint", (tester) async {
+    final backend = await pumpHome(tester, FakeAgentBackend());
+    await tester.tap(find.byKey(const ValueKey('connect_ai_prompt_no_ai_tools')));
+    await settle(tester);
+    expect(outcome, ConnectAiPromptOutcome.noAiTools);
+    expect(find.text('Bring Omi into the AI you already use'), findsNothing);
+    expect(find.textContaining('Settings'), findsNothing);
+    expect(backend.created, isEmpty);
+    expect(events.last.$1, 'Connect AI Prompt Closed');
+    expect(events.last.$2['outcome'], 'no_ai_tools');
+  });
+
+  testWidgets('the X closes it and says it lives in Settings', (tester) async {
+    await pumpHome(tester, FakeAgentBackend());
+    await tester.tap(find.byKey(const ValueKey('connect_ai_prompt_close')));
+    await settle(tester);
+    expect(outcome, ConnectAiPromptOutcome.dismissed);
+    expect(find.text('You can connect anytime in Settings › Connect an Agent.'), findsOneWidget);
+    expect(events.last.$2['outcome'], 'dismissed');
+  });
+
+  testWidgets('once something is connected the footer is Done', (tester) async {
+    await pumpHome(tester, FakeAgentBackend(claudeConnected: true));
+    expect(find.text('Connected'), findsOneWidget);
+    expect(find.text("I Don't Use AI Tools"), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('connect_ai_prompt_done')));
+    await settle(tester);
+    expect(outcome, ConnectAiPromptOutcome.connected);
+    expect(find.textContaining('Settings'), findsNothing);
+    expect(events.last.$2, containsPair('claude', true));
+  });
+
+  testWidgets('Claude copies the server URL; the agent key is made only on Copy Prompt', (tester) async {
+    final copied = captureClipboard(tester);
+    final backend = await pumpHome(tester, FakeAgentBackend());
+
+    await tester.tap(find.byKey(const ValueKey('connect_ai_prompt_claude')));
+    await settle(tester);
+    expect(find.text('Connect Claude'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('connect_claude_open')));
+    await settle(tester);
+    expect(copied, ['https://api.omi.me/v1/mcp']);
+    expect(backend.created, isEmpty);
+    // url_launcher has no platform in tests, so Claude "could not open" and the sheet stays.
+    await tester.tapAt(const Offset(195, 20)); // the scrim
+    await settle(tester);
+
+    await tester.tap(find.byKey(const ValueKey('connect_ai_prompt_agent')));
+    await settle(tester);
+    expect(backend.created, isEmpty);
+    await tester.tap(find.byKey(const ValueKey('agent_key_copy_prompt')));
+    await settle(tester);
+    expect(backend.created, ['Agent (Omi app)']);
+    expect(copied.last, contains(fakeAgentLink));
+    expect(events.map((e) => e.$2['option']).whereType<String>(), ['claude', 'agent']);
+  });
+}
