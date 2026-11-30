@@ -2095,6 +2095,8 @@ async def test_an_open_card_revised_past_the_hard_limits_is_cut_as_main(strict, 
     from tests.unit.test_conversations_v3_engine import main_capped
 
     monkeypatch.setenv('CONVERSATIONS_V3_STRETCH_COHESION', cohesion)
+    # Main's topic cuts: hard boundaries at the default gap (the sit-down join joins only inside a size part).
+    monkeypatch.setenv('CONVERSATIONS_V3_SITDOWN_AT_DEFAULT', 'off')
     size_check = scaled_budgets(monkeypatch, 20, guard=True)
     written = size_guard(monkeypatch, factor=20)
     loader = production_loader(strict, monkeypatch)
