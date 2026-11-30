@@ -321,8 +321,8 @@ FIELD_SITES = {
         ),
     ],
     'utils/conversations/v3/service.py': [
-        ('_plan_projection', 'status', "'in_progress'", ('status',)),
-        ('_plan_projection', 'status', "prior['status']", ('status',)),
+        ('_plan_projection.build', 'status', "'in_progress'", ('status',)),
+        ('_plan_projection.build', 'status', "prior['status']", ('status',)),
         # Unmatched native Finish tiles stay addressable with their stale work settled.
         (
             'reconcile',
@@ -3237,6 +3237,8 @@ FIELD_SITES = {
                 'policy',
                 'policy_source',
                 'protocol_version',
+                'provider_eligibility_source',
+                'provider_eligible_at',
                 'state',
                 'stt_route',
                 'token',

@@ -313,6 +313,10 @@ class CaptureController extends ChangeNotifier
   DateTime? _unansweredEndAt;
   static const _endResendWindow = Duration(minutes: 2);
 
+  /// Reliability experiment end_open_conversation: the longest an End's request waits for the file queue.
+  @visibleForTesting
+  static Duration endDiskWait = const Duration(seconds: 2);
+
   @override
   void showLiveWordsInFront(bool value) {
     if (_liveWordsInFront == value) return;
@@ -4572,7 +4576,10 @@ class CaptureController extends ChangeNotifier
       actions.addProcessingConversation(placeholder);
       _finalizeGate.markFinalized();
       externalActions.onLiveFinalized();
-      await close.snapshot;
+      // Reliability experiment end_open_conversation: the cut is already taken and the server keeps the End
+      // at its instant, so the request leaves after [endDiskWait] even while the file queue is held. A
+      // drain that fails later is reported by the close's own stamp.
+      await (endedAt == null ? close.snapshot : close.snapshot.timeout(endDiskWait, onTimeout: () => null));
       if (lifetime.isClosed ||
           !_closeStoreIsCurrent(close) ||
           recordingSessionId != activeRecordingId ||
