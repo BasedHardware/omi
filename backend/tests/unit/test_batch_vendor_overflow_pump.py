@@ -271,6 +271,24 @@ def test_kill_switch_no_slots_or_no_vendor_reads_nothing(store, monkeypatch):
     assert store.get('jobs', 'u')['state'] == 'ready'
 
 
+@pytest.mark.parametrize('make', [lambda: vh.MemoryStore(), lambda: vh.RedisStore(fakeredis.FakeRedis())])
+def test_an_overlapping_pass_never_frees_the_slot_a_running_call_holds(store, monkeypatch, make):
+    # Two pump passes overlap (one ran past the 5 s token) and both scanned unit u while it was ready.
+    gpu_unit(store, 'u', OWNERS[0], enqueued_at=NOW - ENTER - 100)
+    stale = [dict(store.get('jobs', 'u'))]  # the losing pass's scan, read before the winner's commit
+    gpu_unit(store, 'v', OWNERS[1], enqueued_at=NOW - ENTER - 50)
+    h = health(shared=make(), limits={'modulate': 1})
+    assert run(store, Outbox(), h, vendors=('modulate',)).moved == 1  # the winner moves u
+    assert store.get('jobs', 'u')['state'] == PENDING
+    assert h.take_slot('modulate', 'u')  # the provider delivery adopts u's slot and starts its call
+    monkeypatch.setattr(store, 'aged_ready', lambda now, limit: [dict(row) for row in stale])
+    loser = run(store, Outbox(), h, vendors=('modulate',))  # the losing pass rolls back after that
+    assert loser.moved == 0
+    assert h.free_slots('modulate') == 0  # u's running call still holds the only slot
+    assert not h.take_slot('modulate', 'v', fresh=True)  # so v still waits at a limit of one
+    assert store.get('jobs', 'v')['state'] == 'ready'
+
+
 def test_a_failed_move_gives_its_slot_back(store, monkeypatch):
     gpu_unit(store, 'u', OWNERS[0], enqueued_at=NOW - ENTER - 100)
     h = health(limits={'modulate': 1})
@@ -340,6 +358,7 @@ def test_slots_bound_renew_release_and_lapse(make):
     assert store.take_slot('modulate', 'a', 100.0, 2) and store.take_slot('modulate', 'b', 100.0, 2)
     assert not store.take_slot('modulate', 'c', 100.0, 2)
     assert store.take_slot('modulate', 'a', 101.0, 2)  # the holder renews; nothing is counted twice
+    assert not store.take_slot('modulate', 'a', 101.0, 2, fresh=True)  # but a fresh take never adopts it
     assert store.slots_in_use('modulate', 101.0) == 2 and store.slots_in_use('soniox', 101.0) == 0
     store.release_slot('modulate', 'b')
     assert store.take_slot('modulate', 'c', 102.0, 2)
@@ -359,7 +378,7 @@ def test_slots_are_fleet_wide_across_pods():
 
 def test_slots_fail_closed_without_shared_state_and_open_with_the_kill_switch():
     class Broken(vh.MemoryStore):
-        def take_slot(self, *args):
+        def take_slot(self, *args, **kwargs):
             raise ConnectionError('synthetic redis outage')
 
         def slots_in_use(self, *args):

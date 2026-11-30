@@ -225,7 +225,8 @@ def run_pass(
             if service is None:
                 continue
             segment_id = job['segment_id']
-            if not health.take_slot(service, segment_id):
+            # A fresh reservation only: if another pass already holds this unit's slot, it owns it.
+            if not health.take_slot(service, segment_id, fresh=True):
                 free[service] = 0
                 continue
             moved, failed = False, False

@@ -274,7 +274,7 @@ class HealthStore(Protocol):
     ) -> int: ...
     def usage(self, service: str, now: float) -> Usage: ...
     def anchor(self, service: str, as_of: float) -> float: ...
-    def take_slot(self, service: str, member: str, now: float, limit: int) -> bool: ...
+    def take_slot(self, service: str, member: str, now: float, limit: int, fresh: bool = False) -> bool: ...
     def release_slot(self, service: str, member: str) -> None: ...
     def slots_in_use(self, service: str, now: float) -> int: ...
 
@@ -366,11 +366,13 @@ class MemoryStore:
         with self._lock:
             return self._anchors.setdefault((service, as_of), self._usage.get((service, 'total'), 0.0))
 
-    def take_slot(self, service: str, member: str, now: float, limit: int) -> bool:
+    def take_slot(self, service: str, member: str, now: float, limit: int, fresh: bool = False) -> bool:
         with self._lock:
             slots = self._slots.setdefault(service, {})
             for held in [held for held, expires in slots.items() if expires <= now]:
                 del slots[held]
+            if member in slots and fresh:
+                return False
             if member not in slots and len(slots) >= limit:
                 return False
             slots[member] = now + SLOT_LEASE_SECONDS
@@ -408,7 +410,11 @@ return 1
 # takes it before the provider stage mints); otherwise take one only while the set is under the limit.
 _TAKE_SLOT_LUA = """
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[1])
-if not redis.call('ZSCORE', KEYS[1], ARGV[4]) and redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[3]) then
+local held = redis.call('ZSCORE', KEYS[1], ARGV[4])
+if held and ARGV[6] == '1' then
+  return 0
+end
+if not held and redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[3]) then
   return 0
 end
 redis.call('ZADD', KEYS[1], ARGV[2], ARGV[4])
@@ -506,9 +512,9 @@ class RedisStore:
         value = self.client.get(key)
         return float(_text(value)) if value is not None else 0.0
 
-    def take_slot(self, service: str, member: str, now: float, limit: int) -> bool:
+    def take_slot(self, service: str, member: str, now: float, limit: int, fresh: bool = False) -> bool:
         key = self._key(service, 'inflight')
-        args = [now, now + SLOT_LEASE_SECONDS, limit, member, int(2 * SLOT_LEASE_SECONDS)]
+        args = [now, now + SLOT_LEASE_SECONDS, limit, member, int(2 * SLOT_LEASE_SECONDS), '1' if fresh else '0']
         result = int(self.client.eval(_TAKE_SLOT_LUA, 1, key, *args))
         if result not in (0, 1):
             raise ValueError('invalid slot response')
@@ -717,8 +723,12 @@ class VendorHealthService:
 
     # -- in-flight slots -------------------------------------------------------------------------
 
-    def take_slot(self, service: str, member: str) -> bool:
+    def take_slot(self, service: str, member: str, *, fresh: bool = False) -> bool:
         """Hold one of the vendor's fleet-wide in-flight slots for unit ``member`` (renewed if held).
+
+        ``fresh`` (the overflow pump) succeeds only when ``member`` holds no slot yet, so a pass that
+        did not create a reservation never owns it and never releases it: an overlapping pass whose
+        move loses cannot free the slot a winning pass handed to a running provider call.
 
         False when the vendor is full, or when the shared set cannot be read: one pod cannot enforce
         a fleet bound, so the unit waits for a slot rather than risk overloading the vendor (as the
@@ -737,7 +747,7 @@ class VendorHealthService:
                 return False
             now = self.clock()
             store = self.shared if self.shared is not None else self.local
-            return store.take_slot(service, member, now, limit)
+            return store.take_slot(service, member, now, limit, fresh=fresh)
         except Exception as error:
             logger.warning('event=batch_vendor_slot outcome=unavailable exception_type=%s', type(error).__name__)
             return False
