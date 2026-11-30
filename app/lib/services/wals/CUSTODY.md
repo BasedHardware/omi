@@ -29,6 +29,11 @@ after `ensureStorageAdmission`. None of them uploads, polls or deletes on its ow
 | Pendant ring / multi-file / SD / flash drains | chunks written by `persistDeviceChunk` | auto | server binds by time and device |
 | Native recordings (`native_recording_intake.dart`) | `audio_omibatch*` files written by iOS/Android native code | see below | see below |
 
+An ordinary live pendant shutdown can retain a tail even when every frame was sent over the socket.
+When automatic cloud sync is allowed, that tail joins the pending WAL queue and stays off Home's manual list.
+The transfer coordinator wakes after the file and index commit. A socket send alone leaves the retention
+clock unset. Existing manual holds continue to require explicit action.
+
 Native recordings, by marker (the marker is parsed in exactly one place, `BatchRecordingInfo`):
 
 | Marker | Written when | Policy |
