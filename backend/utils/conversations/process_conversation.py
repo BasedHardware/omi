@@ -1128,6 +1128,8 @@ def trigger_conversation_apps(
             raise
         except Exception as future_error:
             error = future_error
+        if isinstance(error, RequestDeadlineExceeded):
+            raise error
         require_request_budget()
         if error is not None:
             failures[executed_app_id] = error
