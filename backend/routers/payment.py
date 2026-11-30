@@ -142,13 +142,13 @@ PREPAID_PLAN_DETAIL = (
 def _stripe_client_error_detail(e: stripe.error.StripeError, fallback: str) -> str:
     """User-safe detail for a Stripe error HTTP response.
 
-    Stripe's `user_message` is written to be shown to end users; anything else on
-    the exception (internal error text, account/customer/subscription IDs) is
-    diagnostic detail that belongs in server logs (via `sanitize()`), not the
-    response body.
+    Only a card error's message is written for end users. stripe-python's `user_message`
+    is the raw message for every error type, so for any other error it can carry
+    account/customer/subscription IDs; that detail belongs in server logs (via
+    `sanitize()`), not the response body.
     """
     user_message = getattr(e, 'user_message', None)
-    return user_message if user_message else fallback
+    return user_message if isinstance(e, stripe.error.CardError) and user_message else fallback
 
 
 class CreateCheckoutRequest(BaseModel):

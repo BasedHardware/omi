@@ -112,8 +112,20 @@ def test_stripe_error_returns_clear_4xx_not_500_and_still_cancels_the_rest(strip
         payment.cancel_app_subscription('app-1', uid='user-1')
 
     assert exc.value.status_code == 400
-    assert exc.value.detail == 'Stripe is unavailable'  # route's existing 400 mapping (_stripe_client_error_detail)
+    assert exc.value.detail == 'Could not cancel subscription. Please try again.'
     assert [sid for sid, _ in stripe_mock.modified] == ['sub_2']
+
+
+def test_stripe_error_text_with_ids_never_reaches_the_client():
+    # stripe-python's user_message is the raw message for every error type (seen live in sandbox).
+    missing = stripe.error.InvalidRequestError(
+        "No such subscription: 'sub_1Abc'", param='id', code='resource_missing', http_status=404
+    )
+    declined = stripe.error.CardError('Your card was declined.', param=None, code='card_declined', http_status=402)
+
+    assert missing.user_message == "No such subscription: 'sub_1Abc'"
+    assert payment._stripe_client_error_detail(missing, 'fallback') == 'fallback'
+    assert payment._stripe_client_error_detail(declined, 'fallback') == 'Your card was declined.'
 
 
 def test_modify_subscription_raises_instead_of_returning_none(stripe_mock):
