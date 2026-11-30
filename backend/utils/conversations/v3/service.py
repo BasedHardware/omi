@@ -1075,10 +1075,13 @@ async def _plan_projection(
                 and prior.get('v3_process_failure_reason') == 'outline'
                 and not window.get('_outline_failed')
             )
-            companion_recovered = bool(outline_recovered and row.get(planner.HOME_OWNER_FIELD))
+            # A continuation, linked or (once its owner is gone) marked by the End receipt it keeps, and without a
+            # distinct End of its own.
+            companion = row.get(planner.HOME_OWNER_FIELD) or planner.HOME_CUT_FIELD in row
+            companion_recovered = bool(outline_recovered and companion and not row.get('manual_end'))
             if companion_recovered:
-                # A continuation's speech ends with the End its owner holds: the recovered failure clears without
-                # adding a processing obligation for that End.
+                # Its speech ends with the End its owner holds or held: the recovered failure clears without adding a
+                # processing obligation for that End.
                 row.update(v3_process_failed=False, v3_process_failure_reason=None, summary_retryable=False)
                 outline_recovered = False
             needs_processing = (

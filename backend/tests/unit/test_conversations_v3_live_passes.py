@@ -1699,7 +1699,7 @@ async def test_a_reduced_locked_row_past_the_hard_limits_appends_as_main(strict,
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('case', ['on_open', 'owner_deleted'])
+@pytest.mark.parametrize('case', ['on_open', 'owner_deleted', 'deleted_then_open', 'unlinked_then_open'])
 async def test_a_continuation_resolves_its_owner_on_a_narrow_load(strict, monkeypatch, case):
     """Round-19 review, at a twentieth, through the production loader: the 450 -> 777 media End card and its settled
     ten-turn continuation.
@@ -1708,7 +1708,10 @@ async def test_a_continuation_resolves_its_owner_on_a_narrow_load(strict, monkey
       cut, the failure clears, and no processing is added for the End the owner holds, through re-arm.
     - owner_deleted: the owner's claims are released, the owner removed and the continuation's source re-armed twice;
       the continuation keeps no link to the removed owner, keeps the consumed End receipt, and takes no End and no
-      processing."""
+      processing.
+    - deleted_then_open / unlinked_then_open (round 21): written with a failed outline, the owner deleted, then the
+      continuation opened at once, or after a pass that already cleared its link. The consumed End receipt still marks
+      it a companion: the failure clears with no processing, no End, through two re-arms."""
     from tests.unit.test_conversations_v3_engine import dinner_segments
     from utils.conversations.v3 import manual_cuts
 
@@ -1735,7 +1738,8 @@ async def test_a_continuation_resolves_its_owner_on_a_narrow_load(strict, monkey
     assert await reconcile(30) == 'committed'
     at = strict.rows[path('late0')]['finished_at'] + timedelta(seconds=1)
     strict.rows[path('late1')] = late_recording('late1', at, 10, 14, seed=1)[1]
-    if case == 'on_open':  # the continuation is written with a failed outline (out of range: the fallback)
+    failed = case != 'owner_deleted'
+    if failed:  # the continuation is written with a failed outline (out of range: the fallback)
         broken = [{**outline[0], 'first_line': 999}]
         now = last + timedelta(minutes=40)
         assert await reconcile_at(strict, monkeypatch, now, outline_entries=broken, loader=loader) == 'committed'
@@ -1755,20 +1759,29 @@ async def test_a_continuation_resolves_its_owner_on_a_narrow_load(strict, monkey
             assert not after.get(service.planner.CUT_FIELD) and after['status'] == 'completed'
             assert not after.get('v3_process_pending') and not after.get('v3_process_failed')
         return
-    settled = {'status': 'completed', 'v3_process_pending': False, 'v3_notes_written': True}
-    strict.rows[path(continuation['id'])].update(settled)  # its processing ran
+    if not failed:
+        settled = {'status': 'completed', 'v3_process_pending': False, 'v3_notes_written': True}
+        strict.rows[path(continuation['id'])].update(settled)  # its processing ran
     for rid in ('r', 'late0'):  # the owner's deletion releases its claims; then it is gone
         source = strict.rows[path(rid)]
         source['claims'] = [c for c in source.get('claims') or [] if c['conversation_id'] != card['id']]
     strict.rows.pop(path(card['id']))
-    for minutes in (50, 60):
+    if case == 'unlinked_then_open':
         strict.rows[path('late1')]['v3_pending'] = True
-        assert await reconcile(minutes) == 'committed'
+        assert await reconcile(45) == 'committed'
+        assert service.planner.HOME_OWNER_FIELD not in strict.rows[path(continuation['id'])]
+    if failed:
+        assert await reconcile(48, on_open=True, conversation_id=continuation['id']) == 'committed'
+    for minutes in (50, 60):
+        if minutes == 60 or not failed:
+            strict.rows[path('late1')]['v3_pending'] = True
+            assert await reconcile(minutes) == 'committed'
         after = strict.rows[path(continuation['id'])]
         assert service.planner.HOME_OWNER_FIELD not in after
         assert after[service.planner.HOME_CUT_FIELD] == end  # the consumed End receipt stays
         assert not after['manual_end'] and not after.get(service.planner.CUT_FIELD)  # no inherited End
         assert after['status'] == 'completed' and not after.get('v3_process_pending')
+        assert not after.get('v3_process_failed')
 
 
 def entropy_lines(prefix, count, words, seed, step=10.0):
