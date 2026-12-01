@@ -222,7 +222,8 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('30-day offer pins the renewal terms, price, Claim and No Thanks at text scale $scale', (tester) async {
+    testWidgets('30-day offer pins the card note, renewal terms, price, Claim and No Thanks at text scale $scale',
+        (tester) async {
       final home = await _pumpHost(tester, scale, _Usage());
       PaywallPrice? checkoutPrice;
       bool? result;
@@ -234,11 +235,13 @@ void main() {
 
       final l10n = AppLocalizations.of(tester.element(find.byType(TrialUpsellContent)));
       _expectOfferOnFirstScreen(tester, l10n);
+      _expectHeadingFirstLineShown(tester);
       final title = find.text(l10n.trialUpsellTitle(TrialUpsellSheet.trialDays));
       // The title keeps the reader's full text size; only the pinned offer stops at the cap.
       expect(_drawnScale(tester, title), scale);
       final offerScale = _drawnScale(tester, find.byKey(const Key('trial_upsell_price_terms')));
       expect(_drawnScale(tester, find.byKey(const Key('trial_upsell_renewal_terms'))), offerScale);
+      expect(_drawnScale(tester, find.byKey(const Key('trial_upsell_card_note'))), offerScale);
       if (scale == 1.0) {
         // Default text fits as before: drawn at 1x, nothing to scroll.
         expect(offerScale, 1.0);
@@ -262,11 +265,12 @@ void main() {
   }
 
   // Nik, 2026-11-30: the price and the buy button stay on the first screen. At the largest text on
-  // the smallest phones, in a long, a right-to-left and a CJK locale, the renewal terms, the whole
-  // price line, the whole Claim label and No Thanks all show together before any scroll.
+  // the smallest phones, in a long, a right-to-left and a CJK locale, the card note, the renewal
+  // terms, the whole price line, the whole Claim label and No Thanks all show together before any
+  // scroll, under a whole first line of the heading.
   for (final size in const [_iphoneSE, _iphoneSE1]) {
     for (final locale in const [Locale('en'), Locale('de'), Locale('ar'), Locale('ja')]) {
-      testWidgets('30-day offer shows terms, price, Claim and No Thanks together at AX5 on $size in $locale',
+      testWidgets('30-day offer shows card note, terms, price, Claim and No Thanks at AX5 on $size in $locale',
           (tester) async {
         await _loadSfPro(tester);
         final home = await _pumpHost(tester, _textScales.last, _Usage(), size: size, locale: locale);
@@ -284,9 +288,13 @@ void main() {
         final priceLine = _offer.yearly!.trialLabel(sheet, TrialUpsellSheet.trialDays);
         expect(priceLine, contains(_offer.yearly!.formatted));
         expect(tester.widget<Text>(find.byKey(const Key('trial_upsell_price_terms'))).data, priceLine);
-        // The title still scrolls at the full size above the pinned offer, with room to show.
-        expect(_drawnScale(tester, find.text(l10n.trialUpsellTitle(TrialUpsellSheet.trialDays))), _textScales.last);
-        expect(tester.getRect(_sheetScroll).height, greaterThanOrEqualTo(48));
+        // The title scrolls above the pinned offer, its first line whole and never smaller than the
+        // offer, which never draws below iOS's smallest text size (14 pt body).
+        final offerScale = _drawnScale(tester, find.byKey(const Key('trial_upsell_price_terms')));
+        expect(offerScale, greaterThanOrEqualTo(14 / 17 - 0.001));
+        expect(_drawnScale(tester, find.byKey(const Key('trial_upsell_card_note'))), offerScale);
+        expect(_drawnScale(tester, find.byKey(const Key('trial_upsell_title'))), greaterThanOrEqualTo(offerScale));
+        _expectHeadingFirstLineShown(tester);
 
         await tester.tap(find.byKey(const Key('trial_upsell_claim')));
         await tester.pumpAndSettle();
@@ -357,26 +365,53 @@ Future<bool?> _showOffer(
 double _drawnScale(WidgetTester tester, Finder text) =>
     tester.renderObject<RenderParagraph>(text).textScaler.scale(17) / 17;
 
-/// Without scrolling, the renewal terms, the whole price line, and the whole Claim and No Thanks
-/// labels are drawn inside the sheet, on screen, in that order, and both buttons take a tap.
+/// Without scrolling, the card note, the renewal terms, the whole price line, and the whole Claim and
+/// No Thanks labels are drawn inside the sheet, on screen, in that order, and both buttons take a tap.
 void _expectOfferOnFirstScreen(WidgetTester tester, AppLocalizations l10n) {
   final screen = Offset.zero & tester.view.physicalSize / tester.view.devicePixelRatio;
   final sheetRect = tester.getRect(find.byType(TrialUpsellContent)).intersect(screen);
   final visible = Rect.fromLTRB(sheetRect.left, sheetRect.top, sheetRect.right,
       math.min(sheetRect.bottom, screen.bottom - tester.view.padding.bottom / tester.view.devicePixelRatio));
+  final cardNote = find.byKey(const Key('trial_upsell_card_note'));
   final terms = find.byKey(const Key('trial_upsell_renewal_terms'));
   final price = find.byKey(const Key('trial_upsell_price_terms'));
   final claimLabel = l10n.trialUpsellClaim(TrialUpsellSheet.trialDays);
   final claimText = find.descendant(of: find.byKey(const Key('trial_upsell_claim')), matching: find.text(claimLabel));
   final declineText =
       find.descendant(of: find.byKey(const Key('trial_upsell_decline')), matching: find.text(l10n.noThanks));
+  _expectFullyShown(tester, cardNote, visible, 'the card note');
   _expectFullyShown(tester, terms, visible, 'the renewal terms');
   _expectFullyShown(tester, price, visible, 'the price line');
   _expectFullyShown(tester, claimText, visible, 'the Claim label "$claimLabel"');
   _expectFullyShown(tester, declineText, visible, 'No Thanks');
   _expectFullLabel(tester, const Key('trial_upsell_claim'), claimLabel);
   _expectFullLabel(tester, const Key('trial_upsell_decline'), l10n.noThanks);
+  expect(tester.getRect(cardNote).bottom, lessThanOrEqualTo(tester.getRect(terms).top));
   expect(tester.getRect(terms).bottom, lessThanOrEqualTo(tester.getRect(price).top));
   expect(
       tester.getRect(price).bottom, lessThanOrEqualTo(tester.getRect(find.byKey(const Key('trial_upsell_claim'))).top));
+}
+
+/// Before any scroll, the heading's first line is drawn whole inside the title's scroll viewport, and
+/// no line is cut by the viewport's edge.
+void _expectHeadingFirstLineShown(WidgetTester tester) {
+  final scrollable = find.descendant(of: _sheetScroll, matching: find.byType(Scrollable));
+  expect(tester.state<ScrollableState>(scrollable).position.pixels, 0);
+  final viewport = tester.getRect(scrollable);
+  final title = find.byKey(const Key('trial_upsell_title'));
+  final paragraph = tester.renderObject<RenderParagraph>(title);
+  const start = TextPosition(offset: 0);
+  final lineTop = paragraph.getOffsetForCaret(start, Rect.zero).dy;
+  final lineHeight = paragraph.getFullHeightForCaret(start);
+  final top = paragraph.localToGlobal(Offset(0, lineTop)).dy;
+  final bottom = paragraph.localToGlobal(Offset(0, lineTop + lineHeight)).dy;
+  expect(viewport.top <= top && bottom <= viewport.bottom + 0.01, isTrue,
+      reason: 'the heading\'s first line spans $top..$bottom, outside its viewport $viewport');
+  final text = tester.widget<Text>(title).data!;
+  for (final box in paragraph.getBoxesForSelection(TextSelection(baseOffset: 0, extentOffset: text.length))) {
+    final lineTop = paragraph.localToGlobal(Offset(0, box.top)).dy;
+    final lineBottom = paragraph.localToGlobal(Offset(0, box.bottom)).dy;
+    expect(lineBottom <= viewport.bottom + 0.01 || lineTop >= viewport.bottom - 0.01, isTrue,
+        reason: 'a heading line ($lineTop..$lineBottom) is cut by the viewport edge at ${viewport.bottom}');
+  }
 }

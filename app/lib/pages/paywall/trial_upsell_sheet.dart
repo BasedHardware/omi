@@ -103,58 +103,60 @@ class TrialUpsellContentState extends State<TrialUpsellContent> {
     final claimLabel = l10n.trialUpsellClaim(TrialUpsellSheet.trialDays);
     final terms = l10n.trialUpsellRenewalTerms(TrialUpsellSheet.trialDays);
     final priceLine = widget.price.trialLabel(context, TrialUpsellSheet.trialDays);
-    // The title and card note scroll at the reader's full text size. The renewal terms, price, Claim
-    // and No Thanks stay pinned together on the first screen (Nik, 2026-11-30): at large sizes their
-    // text stops growing just where all four still fit, which on small phones is below the system size.
+    final title = l10n.trialUpsellTitle(TrialUpsellSheet.trialDays);
+    // The card note, renewal terms, price, Claim and No Thanks stay pinned together on the first screen,
+    // under a whole first line of the scrolling title (Nik, 2026-11-30). At large sizes their text stops
+    // growing just where all of it fits, which on small phones is below the system size.
     return LayoutBuilder(builder: (context, constraints) {
-      final offerScaler =
-          _offerScaler(context, constraints, terms, priceLine, [claimLabel, l10n.pleaseWait], l10n.noThanks);
+      final fit = _fit(context, constraints, title, l10n.trialUpsellCardNote, terms, priceLine,
+          [claimLabel, l10n.pleaseWait], l10n.noThanks);
+      final gaps = fit.compact ? _Gaps.compact : _Gaps.regular;
+      final media = MediaQuery.of(context);
       return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Flexible(
-            child: SingleChildScrollView(
-              key: const Key('trial_upsell_scroll'),
-              padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.lg, OmiSpacing.md, OmiSpacing.xs),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(l10n.trialUpsellTitle(TrialUpsellSheet.trialDays),
-                      style: OmiType.title2, textAlign: TextAlign.center),
-                  const SizedBox(height: OmiSpacing.sm),
-                  Text(
-                    l10n.trialUpsellCardNote,
-                    key: const Key('trial_upsell_card_note'),
-                    style: OmiType.body.copyWith(color: OmiColors.textPrimary),
-                    textAlign: TextAlign.center,
+            child: MediaQuery(
+              data: media.copyWith(textScaler: fit.title),
+              // Only whole title lines show; the rest scrolls up from below the last one.
+              child: LayoutBuilder(
+                builder: (context, area) => SizedBox(
+                  height: _titleHeight(context, area, title, gaps),
+                  child: SingleChildScrollView(
+                    key: const Key('trial_upsell_scroll'),
+                    padding: EdgeInsets.fromLTRB(OmiSpacing.md, gaps.titleTop, OmiSpacing.md, gaps.titleBottom),
+                    child: Text(title,
+                        key: const Key('trial_upsell_title'), style: OmiType.title2, textAlign: TextAlign.center),
                   ),
-                ],
+                ),
               ),
             ),
           ),
-          // Never taller than the sheet: on a screen too small even at 1x the offer scrolls on its own.
+          // Never taller than the sheet: on a screen too small even at the floor the offer scrolls on its own.
           ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: math.max(0, constraints.maxHeight - _titleRoom)),
+            constraints: BoxConstraints(maxHeight: math.max(0, constraints.maxHeight - fit.titleRoom)),
             child: MediaQuery(
-              data: MediaQuery.of(context).copyWith(textScaler: offerScaler),
+              data: media.copyWith(textScaler: fit.offer),
               child: SingleChildScrollView(
                 key: const Key('trial_upsell_offer'),
-                padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.sm, OmiSpacing.md, OmiSpacing.md),
+                padding: EdgeInsets.fromLTRB(OmiSpacing.md, gaps.top, OmiSpacing.md, gaps.bottom),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     // Card and charge terms are purchase information: full-contrast text.
+                    Text(l10n.trialUpsellCardNote,
+                        key: const Key('trial_upsell_card_note'), style: _termsStyle, textAlign: TextAlign.center),
+                    SizedBox(height: gaps.note),
                     Text(terms,
                         key: const Key('trial_upsell_renewal_terms'), style: _termsStyle, textAlign: TextAlign.center),
-                    const SizedBox(height: OmiSpacing.sm),
+                    SizedBox(height: gaps.terms),
                     Text(priceLine,
                         key: const Key('trial_upsell_price_terms'),
                         style: OmiType.headline,
                         textAlign: TextAlign.center),
-                    const SizedBox(height: OmiSpacing.lg),
+                    SizedBox(height: gaps.price),
                     // The onboarding pill at default size; grows and wraps instead of clipping at large text.
                     OmiButton(
                       key: const Key('trial_upsell_claim'),
@@ -163,10 +165,10 @@ class TrialUpsellContentState extends State<TrialUpsellContent> {
                       expand: true,
                       pill: true,
                       maxLines: null,
-                      height: _claimHeight,
+                      height: gaps.claimHeight,
                       labelStyle: OmiType.headline,
                     ),
-                    const SizedBox(height: OmiSpacing.xs),
+                    SizedBox(height: gaps.claim),
                     OmiButton.tertiary(
                       key: const Key('trial_upsell_decline'),
                       label: l10n.noThanks,
@@ -184,58 +186,116 @@ class TrialUpsellContentState extends State<TrialUpsellContent> {
     });
   }
 
-  static const double _claimHeight = 56;
   static const double _declineHeight = 48;
 
-  /// Room kept above the pinned offer so the start of the title still shows and scrolls.
-  static const double _titleRoom = 72;
+  /// iOS's smallest text size (14 pt body): the pinned offer never draws smaller.
+  static const double _minScale = 14 / 17;
 
   static TextStyle get _termsStyle => OmiType.body.copyWith(color: OmiColors.textPrimary);
 
-  /// The reader's text scaler, capped at the largest scale (in 0.05 steps, never below 1x) at which
-  /// the renewal terms, price line, Claim and No Thanks fit together under [_titleRoom].
-  /// Mirrors the pinned column below: same strings, styles, widths and button padding.
-  TextScaler _offerScaler(BuildContext context, BoxConstraints constraints, String terms, String priceLine,
-      List<String> claimLabels, String declineLabel) {
-    final system = MediaQuery.textScalerOf(context);
-    final full = system.scale(17) / 17;
-    if (full <= 1 || !constraints.hasBoundedHeight) return system;
-    final budget = constraints.maxHeight - _titleRoom;
-    final width = constraints.maxWidth - 2 * OmiSpacing.md;
-    final buttonTextWidth = width - 2 * OmiSpacing.xl;
-    final ambient = DefaultTextStyle.of(context).style;
-    final direction = Directionality.of(context);
-    final locale = Localizations.maybeLocaleOf(context);
-    double measure(String text, TextStyle style, double maxWidth, TextScaler scaler) {
-      final painter = TextPainter(
-        text: TextSpan(text: text, style: ambient.merge(style)),
+  /// The whole title when it fits in [area], else as many of its whole lines as fit.
+  static double _titleHeight(BuildContext context, BoxConstraints area, String title, _Gaps gaps) {
+    final painter = _layout(context, title, OmiType.title2, math.max(0, area.maxWidth - 2 * OmiSpacing.md),
+        MediaQuery.textScalerOf(context));
+    final lines = painter.computeLineMetrics();
+    final whole = gaps.titleTop + painter.height + gaps.titleBottom;
+    painter.dispose();
+    if (whole <= area.maxHeight) return whole;
+    var height = gaps.titleTop;
+    for (final line in lines) {
+      if (height + line.height > area.maxHeight) break;
+      height += line.height;
+    }
+    return height > gaps.titleTop ? height : area.maxHeight;
+  }
+
+  static TextPainter _layout(BuildContext context, String text, TextStyle style, double maxWidth, TextScaler scaler) =>
+      TextPainter(
+        text: TextSpan(text: text, style: DefaultTextStyle.of(context).style.merge(style)),
         textAlign: TextAlign.center,
-        textDirection: direction,
+        textDirection: Directionality.of(context),
         textScaler: scaler,
-        locale: locale,
+        locale: Localizations.maybeLocaleOf(context),
       )..layout(maxWidth: maxWidth);
+
+  /// The largest text that shows the title's first whole line above the whole pinned offer. In order:
+  /// the reader's size; the offer capped (0.05 steps) down to 1x; tighter gaps; the title capped
+  /// down to 1x; then title and offer together down to [_minScale]. Mirrors the layout above: same
+  /// strings, styles, widths, gaps and button padding.
+  _Fit _fit(BuildContext context, BoxConstraints constraints, String title, String cardNote, String terms,
+      String priceLine, List<String> claimLabels, String declineLabel) {
+    final system = MediaQuery.textScalerOf(context);
+    final width = math.max(0.0, constraints.maxWidth - 2 * OmiSpacing.md);
+    double measure(String text, TextStyle style, double maxWidth, TextScaler scaler) {
+      final painter = _layout(context, text, style, maxWidth, scaler);
       final height = painter.height;
       painter.dispose();
       return height;
     }
 
-    for (var scale = full; scale > 1; scale -= 0.05) {
-      final scaler = system.clamp(maxScaleFactor: scale);
+    double titleRoom(TextScaler scaler, _Gaps gaps) {
+      final painter = _layout(context, title, OmiType.title2, width, scaler);
+      final lines = painter.computeLineMetrics();
+      final firstLine = lines.isEmpty ? painter.height : lines.first.height;
+      painter.dispose();
+      return gaps.titleTop + firstLine.ceilToDouble() + gaps.titleBottom;
+    }
+
+    double offerHeight(TextScaler scaler, _Gaps gaps) {
+      final buttonTextWidth = width - 2 * OmiSpacing.xl;
       final claimText =
           claimLabels.map((label) => measure(label, OmiType.headline, buttonTextWidth, scaler)).reduce(math.max);
       final declineText =
           measure(declineLabel, OmiType.callout.copyWith(fontWeight: FontWeight.w600), buttonTextWidth, scaler);
-      final height = OmiSpacing.sm +
+      return gaps.top +
+          measure(cardNote, _termsStyle, width, scaler) +
+          gaps.note +
           measure(terms, _termsStyle, width, scaler) +
-          OmiSpacing.sm +
+          gaps.terms +
           measure(priceLine, OmiType.headline, width, scaler) +
-          OmiSpacing.lg +
-          math.max(_claimHeight, claimText + 2 * OmiSpacing.sm) +
-          OmiSpacing.xs +
+          gaps.price +
+          math.max(gaps.claimHeight, claimText + 2 * OmiSpacing.sm) +
+          gaps.claim +
           math.max(_declineHeight, declineText + 2 * OmiSpacing.sm) +
-          OmiSpacing.md;
-      if (height <= budget) return scaler;
+          gaps.bottom;
     }
-    return system.clamp(maxScaleFactor: 1);
+
+    _Fit fit(TextScaler title, TextScaler offer, bool compact) {
+      final gaps = compact ? _Gaps.compact : _Gaps.regular;
+      return (title: title, offer: offer, compact: compact, titleRoom: titleRoom(title, gaps));
+    }
+
+    final regular = fit(system, system, false);
+    if (!constraints.hasBoundedHeight) return regular;
+    bool fits(_Fit f) =>
+        f.titleRoom + offerHeight(f.offer, f.compact ? _Gaps.compact : _Gaps.regular) <= constraints.maxHeight;
+    if (fits(regular)) return regular;
+    TextScaler cap(double scale) => system.clamp(maxScaleFactor: scale);
+    final full = system.scale(17) / 17;
+    final candidates = <_Fit Function()>[
+      for (var scale = full - 0.05; scale > 1; scale -= 0.05) () => fit(system, cap(scale), false),
+      for (var scale = full; scale > 1; scale -= 0.05) () => fit(cap(scale), cap(1), true),
+      for (var scale = 1.0; scale > _minScale; scale -= 0.05) () => fit(cap(scale), cap(scale), true),
+    ];
+    for (final candidate in candidates) {
+      final f = candidate();
+      if (fits(f)) return f;
+    }
+    return fit(cap(_minScale), cap(_minScale), true);
   }
+}
+
+typedef _Fit = ({TextScaler title, TextScaler offer, bool compact, double titleRoom});
+
+/// Title padding and pinned-offer spacing; [compact] once the offer is down to 1x and still too tall.
+class _Gaps {
+  const _Gaps(this.titleTop, this.titleBottom, this.top, this.note, this.terms, this.price, this.claim, this.bottom,
+      this.claimHeight);
+
+  final double titleTop, titleBottom, top, note, terms, price, claim, bottom, claimHeight;
+
+  static const regular = _Gaps(OmiSpacing.lg, OmiSpacing.xs, OmiSpacing.sm, OmiSpacing.xs, OmiSpacing.sm, OmiSpacing.lg,
+      OmiSpacing.xs, OmiSpacing.md, 56);
+  static const compact = _Gaps(OmiSpacing.xs, OmiSpacing.xxs, OmiSpacing.xxs, OmiSpacing.xxs, OmiSpacing.xs,
+      OmiSpacing.xs, OmiSpacing.xxs, OmiSpacing.xs, 48);
 }
