@@ -411,6 +411,11 @@ class ScenarioOps(ProductV3Ops):
         if current:
             # Production: finalize_conversation -> client_finalize job -> capture close stores the request.
             label = self.scenario.label_of(str(current.get('id')))
+            if self.scenario.finish and self.scenario.finish.checkpoint:
+                await asyncio.to_thread(
+                    self._ref(uid, self.scenario.recording(label)).update,
+                    {'end_checkpoint_at': self.scenario.at(self.scenario.finish.at)},
+                )
             self.requested.add(label)
             if self.finish_label is None:  # a later tap does not move the Finish target
                 self.finish_label = label

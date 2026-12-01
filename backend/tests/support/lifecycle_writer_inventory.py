@@ -1,6 +1,10 @@
 """Reviewed payload sites, including values/keys and duplicate sites. Never refresh in a test."""
 
 FIELD_SITES = {
+    # Redis End receipt outcomes are independent of conversation and job status.
+    'utils/conversations/end_checkpoint_receipt.py': [
+        ('receipt', 'status', 'status', ('conversation_id', 'segments', 'status', 'through_s')),
+    ],
     # An End answered while its conversation is still open projects processing into the HTTP response
     # only (flag end_open_conversation). Nothing is stored.
     'utils/conversations/v3/end_answer.py': [

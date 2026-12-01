@@ -21,6 +21,7 @@ from utils.capture_evidence import (
     sync_segment_receipt,
     unknown_envelope,
 )
+from utils.conversations.end_checkpoint_receipt import owes_tail
 from utils.metrics import OMI_CAPTURE_EVIDENCE_ENVELOPES_TOTAL
 from utils.observability.fallback import record_fallback
 from utils.stt.outcomes import TranscriptionOutcome
@@ -245,6 +246,9 @@ def complete_sync_intake(
     existing_completion = completion_pending
     conversation_id = assigned['id']
     with lock:
+        if not repeat_only and owes_tail(assigned):
+            response.setdefault('_end_tails', set()).add(conversation_id)
+            response.setdefault('_merged', {})[conversation_id] = language
         if not repeat_only:
             response['new_memories' if created else 'updated_memories'].add(conversation_id)
             if assigned['sync_relevance'] == 'keep' or assigned.get('sync_bridge_pending'):

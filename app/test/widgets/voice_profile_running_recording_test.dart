@@ -119,7 +119,8 @@ class _Capture extends CaptureProvider {
   Future<void> restoreBatchModeAfterOnboarding() async => calls.add('restoreBatch');
 
   @override
-  Future<void> forceProcessingCurrentConversation({bool manualFinish = false, String? liveConversationId}) async =>
+  Future<void> forceProcessingCurrentConversation(
+          {bool manualFinish = false, String? liveConversationId, int? pendantEndPacket}) async =>
       calls.add('forceProcessing');
   @override
   Future<void> pauseCapture() async => calls.add('pauseCapture');
