@@ -19,14 +19,20 @@ def test_worker_option_requires_service_and_supervisor(monkeypatch):
     monkeypatch.setenv('OMI_SYNC_WORKER_DIRECTORY', '/tmp/test')
     monkeypatch.setenv('K_SERVICE', 'backend-sync-backfill')
     assert not opted_in()
+    assert worker_budget(32) == 32
+    assert worker_budget(4) == 4
     assert worker_budget(16) == 16
 
     monkeypatch.setenv('K_SERVICE', 'backend-sync')
     monkeypatch.delenv('OMI_SYNC_WORKER_DIRECTORY')
     assert opted_in()
+    assert worker_budget(32) == 32
+    assert worker_budget(4) == 4
     assert worker_budget(16) == 16
 
     monkeypatch.setenv('OMI_SYNC_WORKER_DIRECTORY', '/tmp/test')
+    assert worker_budget(32) == 16
+    assert worker_budget(4) == 2
     assert worker_budget(16) == 8
     assert worker_budget(1) == 1
     assert worker_budget(0) == 0
