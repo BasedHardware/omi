@@ -15,6 +15,7 @@ from utils.conversations.v3 import (
     handoff,
     memory,
     metrics,
+    pass_budget,
     service,
 )
 from utils.observability.reasons import RetryReason
@@ -57,7 +58,15 @@ async def _builder_task(body: ReconcileRequest):
 async def reconcile(body: ReconcileRequest, request: Request, _retry: int = Depends(verify_cloud_tasks_oidc)):
     try:
         with bind_request_log_trace(dict(request.headers.raw)):
-            return await _builder_task(body)
+            if os.getenv('CONVERSATIONS_V3_PASS_BUDGET', 'on').strip().lower() == 'off':
+                return await _builder_task(body)
+            with pass_budget.limit():
+                return await _builder_task(body)
+    except pass_budget.PassBudgetSpent:
+        # Retry the same delivery, preserving an End's lane or a summary's conversation ID.
+        # No work is detached: the next delivery starts after this pass unwound its leases.
+        metrics.safe_metric(lambda: metrics.RECONCILES.labels('budget_yield').inc())
+        return retry_response(RetryReason.POLICY_DEFER)
     except Exception as error:
         # The composition boundary may already have answered a provider fault
         # with the typed retryable contract (and recorded its metric). Re-raise
