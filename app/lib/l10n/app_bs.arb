@@ -12369,7 +12369,6 @@
     "pairingConnected": "Povezano",
     "localAudioKeepRecentSubtitle": "Nedavni razgovori odmah se puštaju. Do 2 GB.",
     "playbackSkipForward": "Naprijed {seconds} sekundi",
-    "accessoryPickerNearestName": "{name} · Najbliži",
     "voiceProfileNotesOnTheWay": "Vaše bilješke stižu na početnu stranicu",
     "permissionPrimingNotificationsBody": "Omi šalje sažetke razgovora, podsjetnike za zadatke i odgovore iz vaših aplikacija. Ovo možete promijeniti u Postavkama u bilo kojem trenutku.",
     "pairingWakeStepPress": "Pritisnite dugme dok Omi ne zavibrira.",

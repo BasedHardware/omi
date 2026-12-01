@@ -15854,11 +15854,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => '保存しました。新しい会話を開始しました。';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · 最も近い';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'ミュート / 解除';
 
   @override

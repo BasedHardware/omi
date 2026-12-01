@@ -4854,7 +4854,6 @@
     "firstMemoryFreeTalkDevice": "Vienkārši runājiet. Jūsu Omi jau klausās, pogas nav jāspiež.",
     "deviceOnboardingSkipStep": "Izlaist šo darbību",
     "playbackSkipForward": "Pāriet {seconds} sekundes uz priekšu",
-    "accessoryPickerNearestName": "{name} · Tuvākais",
     "voiceProfileNotesOnTheWay": "Jūsu piezīmes jau ceļā uz sākumlapu",
     "permissionPrimingNotificationsBody": "Omi sūta sarunu kopsavilkumus, uzdevumu atgādinājumus un atbildes no jūsu lietotnēm. To jebkurā laikā varat mainīt iestatījumos.",
     "consentPromiseNoTraining": "Mūsu MI partneri neizmanto jūsu sarunas savu modeļu apmācībai.",

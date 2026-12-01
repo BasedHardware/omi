@@ -4854,7 +4854,6 @@
     "firstMemoryFreeTalkDevice": "Lihtsalt räägi. Sinu Omi juba kuulab, nuppe pole vaja vajutada.",
     "deviceOnboardingSkipStep": "Jäta see samm vahele",
     "playbackSkipForward": "{seconds} sekundit edasi",
-    "accessoryPickerNearestName": "{name} · Lähim",
     "voiceProfileNotesOnTheWay": "Sinu märkmed on teel avalehele",
     "permissionPrimingNotificationsBody": "Omi saadab vestluste kokkuvõtteid, ülesannete meeldetuletusi ja vastuseid sinu rakendustest. Saad seda seadetes igal ajal muuta.",
     "consentPromiseNoTraining": "Meie tehisintellekti partnerid ei treeni oma mudeleid sinu vestlustega.",

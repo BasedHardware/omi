@@ -16117,11 +16117,6 @@ class AppLocalizationsBs extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'Sačuvano. Započet je novi razgovor.';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · Najbliži';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'Isključi / uključi zvuk';
 
   @override

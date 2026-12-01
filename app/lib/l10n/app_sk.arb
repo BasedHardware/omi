@@ -4854,7 +4854,6 @@
     "firstMemoryFreeTalkDevice": "Jednoducho hovorte. Vaše Omi už počúva, netreba stláčať žiadne tlačidlá.",
     "deviceOnboardingSkipStep": "Preskočiť tento krok",
     "playbackSkipForward": "Pretočiť dopredu o {seconds} sekúnd",
-    "accessoryPickerNearestName": "{name} · Najbližšie",
     "voiceProfileNotesOnTheWay": "Vaše poznámky sa presúvajú na Domov",
     "permissionPrimingNotificationsBody": "Omi posiela súhrny konverzácií, pripomienky úloh a odpovede z vašich aplikácií. Toto môžete kedykoľvek zmeniť v Nastaveniach.",
     "consentPromiseNoTraining": "Naši partneri v oblasti AI netrénujú svoje modely na vašich konverzáciách.",

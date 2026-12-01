@@ -4854,7 +4854,6 @@
     "firstMemoryFreeTalkDevice": "बस बोलें। आपका Omi पहले से सुन रहा है, बटन दबाने की ज़रूरत नहीं।",
     "deviceOnboardingSkipStep": "यह चरण छोड़ें",
     "playbackSkipForward": "{seconds} सेकंड आगे",
-    "accessoryPickerNearestName": "{name} · सबसे नज़दीकी",
     "voiceProfileNotesOnTheWay": "आपके नोट्स होम पर आ रहे हैं",
     "permissionPrimingNotificationsBody": "Omi बातचीत के सारांश, काम के रिमाइंडर और आपके ऐप्स के जवाब भेजता है। आप इसे कभी भी सेटिंग में बदल सकते हैं।",
     "consentPromiseNoTraining": "हमारे AI पार्टनर आपकी बातचीत से अपने मॉडल को ट्रेन नहीं करते।",

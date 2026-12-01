@@ -15861,11 +15861,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => '저장했어요. 새 대화가 시작됐어요.';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · 가장 가까움';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => '음소거 / 해제';
 
   @override
