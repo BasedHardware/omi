@@ -96,10 +96,13 @@ class HomeAskOmiButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final label = context.l10n.askOmi;
+    // One button node with the label once: the Text inside would repeat it.
     return Semantics(
       container: true,
       button: true,
       label: label,
+      onTap: onTap,
+      excludeSemantics: true,
       child: GestureDetector(
         key: const ValueKey('home_ask_omi_bar'),
         behavior: HitTestBehavior.opaque,

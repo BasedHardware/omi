@@ -58,7 +58,7 @@ void main() {
         expect(kHomeChatBarHeight, detailFloatingBarHeight, reason: 'as tall as the Listening page bar');
         // One accessibility node: a button that carries the label and the tap.
         final node = tester.getSemantics(find.byKey(const ValueKey('home_ask_omi_bar')));
-        expect(node.label, contains('Ask Omi'));
+        expect(node.label, 'Ask Omi', reason: 'read once, not twice');
         expect(node.flagsCollection.isButton, isTrue);
         expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
 
