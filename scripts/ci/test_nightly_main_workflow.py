@@ -77,6 +77,9 @@ INTENTIONAL_BUDGET_CHANGES = {
     # the 720s step line and scaled the p50 forecast to 6; the 900s budget
     # still bounds every shard with headroom.
     ("backend-unit-tests.yml", "backend-unit-shard", "timeout-minutes"): "30",
+    # SCA-3508: job 142419256104 hit the 20m ceiling after 18m57s of proofs.
+    # Give the shared PR/nightly job five more minutes with the same proof list.
+    ("backend-emulator-proofs.yml", "emulator-proofs", "timeout-minutes"): "25",
     # 2026-11-03 checkout stalls (run 41672443108): a trickling depth-one
     # fetch exceeded 300s without tripping Git's low-speed retry. Increase the
     # four test jobs' checkout caps 5->10 minutes and preserve test headroom
@@ -95,13 +98,6 @@ INTENTIONAL_BUDGET_CHANGES = {
     # stayed cold. 30m fits the cold path; warm runs still finish in ~7m,
     # so budget_p50 stays 7.
     ("desktop-windows-ci.yml", "build-linux", "timeout-minutes"): "30",
-    # Backend emulator proofs: the 20-min ceiling sat on the measured path. On
-    # 2026-12-01 main's healthy runs took 18.4-19.5 min and branches were
-    # cancelled at the cap with every executed proof passing (jobs
-    # 142410267448 on #26875, which adds three proofs of about 70 s together,
-    # and an unrelated agent branch at 20.2 min). 30 restores headroom;
-    # budget_p50 is unchanged.
-    ("backend-emulator-proofs.yml", "emulator-proofs", "timeout-minutes"): "30",
 }
 
 
