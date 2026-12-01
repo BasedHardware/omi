@@ -16146,6 +16146,6 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String paywallTrialFirstChargeOn(String date) {
-    return 'Bugün başlarsan ilk ödeme $date';
+    return 'Bugün başlarsan ilk ödeme $date civarı';
   }
 }

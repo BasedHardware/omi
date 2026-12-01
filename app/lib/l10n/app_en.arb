@@ -19880,9 +19880,9 @@
     "@livePreviewLiveTextReason": {
         "description": "Live conversation page: one sentence under 'Turn on live text' when iOS Speech Recognition is turned off for Omi."
     },
-    "paywallTrialFirstChargeOn": "If you start today, first charge on {date}",
+    "paywallTrialFirstChargeOn": "If you start today, first charge around {date}",
     "@paywallTrialFirstChargeOn": {
-        "description": "Trial paywall, under the price line at the largest text sizes: the estimated first charge date if the reader starts the free trial today, in the reader's locale",
+        "description": "Trial paywall, beside Start Free Trial at the largest text sizes: an estimate of the first charge date if the reader starts the free trial today, in the reader's locale",
         "placeholders": {
             "date": {
                 "type": "String"

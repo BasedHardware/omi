@@ -16194,6 +16194,6 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String paywallTrialFirstChargeOn(String date) {
-    return 'Ако започнете днес, първо плащане на $date';
+    return 'Ако започнете днес, първо плащане около $date';
   }
 }

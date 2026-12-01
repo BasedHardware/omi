@@ -4873,5 +4873,5 @@
     "pairingHelpRestart": "Slå av och på Omi igen och försök sedan på nytt.",
     "pairingHelpOtherDevices": "Använder du en annan enhet? Se alla enheter som stöds",
     "livePreviewLiveTextReason": "Se dina ord visas medan du pratar.",
-    "paywallTrialFirstChargeOn": "Börjar du i dag, första debitering {date}"
+    "paywallTrialFirstChargeOn": "Börjar du i dag, första debitering runt {date}"
 }

@@ -4873,5 +4873,5 @@
     "pairingHelpRestart": "Omi को बंद करके फिर चालू करें, फिर दोबारा कोशिश करें।",
     "pairingHelpOtherDevices": "दूसरा डिवाइस इस्तेमाल कर रहे हैं? सभी समर्थित डिवाइस देखें",
     "livePreviewLiveTextReason": "बात करते समय अपने शब्दों को सामने आते देखें।",
-    "paywallTrialFirstChargeOn": "आज शुरू करने पर, पहला शुल्क {date} को"
+    "paywallTrialFirstChargeOn": "आज शुरू करने पर, पहला शुल्क लगभग {date} को"
 }

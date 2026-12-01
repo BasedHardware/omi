@@ -16197,6 +16197,6 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String paywallTrialFirstChargeOn(String date) {
-    return 'Ha ma kezded, az első terhelés: $date';
+    return 'Ha ma kezded, az első terhelés kb. $date';
   }
 }

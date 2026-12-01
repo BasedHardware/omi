@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -67,7 +68,7 @@ class _Auth extends AuthenticationProvider {
 typedef _Call = ({String priceId, String interval, int amountMinor, String tierId});
 
 Future<(_Auth, List<_Call>)> _pump(WidgetTester tester,
-    {double textScale = 1, Future<PaywallCheckoutOutcome> Function()? checkout, _Usage? usage}) async {
+    {double textScale = 1, Future<PaywallCheckoutOutcome> Function()? checkout, _Usage? usage, Clock? clock}) async {
   tester.view.physicalSize = _phone * 3;
   tester.view.devicePixelRatio = 3;
   tester.view.padding = const FakeViewPadding(top: 62 * 3, bottom: 34 * 3);
@@ -90,7 +91,8 @@ Future<(_Auth, List<_Call>)> _pump(WidgetTester tester,
         home: TrialPaywallPage(
           source: 'onboarding',
           offer: _offer,
-          now: DateTime(2026, 11, 22),
+          now: clock == null ? DateTime(2026, 11, 22) : null,
+          clock: clock,
           checkout: (_, price, tierId) async {
             calls.add(
                 (priceId: price.priceId, interval: price.interval, amountMinor: price.amountMinor, tierId: tierId));
@@ -299,7 +301,7 @@ void main() {
     _expectOnScreen(tester, find.byKey(const Key('trial_paywall_price_terms')), 'price line');
     // The dated timeline scrolls away at this size: the first charge's date stays beside the button.
     final date = find.byKey(const Key('trial_paywall_first_charge_date'));
-    expect(tester.widget<Text>(date).data, 'If you start today, first charge on Nov 29, 2026');
+    expect(tester.widget<Text>(date).data, 'If you start today, first charge around Nov 29, 2026');
     _expectOnScreen(tester, date, 'first charge date');
     expect(
         tester.getRect(date).bottom, lessThanOrEqualTo(tester.getRect(find.byKey(const Key('trial_paywall_cta'))).top));
@@ -323,5 +325,17 @@ void main() {
     await _pump(tester, textScale: _largeText, usage: _Usage(eligible: false));
     tester.takeException();
     expect(find.byKey(const Key('trial_paywall_first_charge_date')), findsNothing);
+  });
+
+  testWidgets('the estimated first charge date moves on when the local day changes on an open page', (tester) async {
+    var time = DateTime(2026, 11, 22, 23, 59, 30);
+    await _pump(tester, textScale: _largeText, clock: Clock(() => time));
+    tester.takeException();
+    final date = find.byKey(const Key('trial_paywall_first_charge_date'));
+    expect(tester.widget<Text>(date).data, 'If you start today, first charge around Nov 29, 2026');
+    time = DateTime(2026, 11, 23, 0, 0, 5);
+    await tester.pump(const Duration(seconds: 36));
+    tester.takeException();
+    expect(tester.widget<Text>(date).data, 'If you start today, first charge around Nov 30, 2026');
   });
 }

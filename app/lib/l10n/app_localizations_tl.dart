@@ -16273,6 +16273,6 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String paywallTrialFirstChargeOn(String date) {
-    return 'Kung magsisimula ka ngayon, unang singil sa $date';
+    return 'Kung magsisimula ka ngayon, unang singil bandang $date';
   }
 }

@@ -12379,5 +12379,5 @@
     "pairingHelpRestart": "Omi را خاموش و دوباره روشن کنید، سپس دوباره تلاش کنید.",
     "pairingHelpOtherDevices": "از دستگاه دیگری استفاده می‌کنید؟ همهٔ دستگاه‌های پشتیبانی‌شده را ببینید",
     "livePreviewLiveTextReason": "ببینید کلمات شما همزمان با صحبت کردن ظاهر می‌شوند.",
-    "paywallTrialFirstChargeOn": "اگر امروز شروع کنید، اولین پرداخت در {date}"
+    "paywallTrialFirstChargeOn": "اگر امروز شروع کنید، اولین پرداخت حدود {date}"
 }

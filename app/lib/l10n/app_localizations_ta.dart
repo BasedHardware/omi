@@ -16257,6 +16257,6 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String paywallTrialFirstChargeOn(String date) {
-    return 'இன்று தொடங்கினால், முதல் கட்டணம் $date';
+    return 'இன்று தொடங்கினால், முதல் கட்டணம் சுமார் $date';
   }
 }

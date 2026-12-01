@@ -4915,5 +4915,5 @@
     "pairingHelpRestart": "Sluk Omi, og tænd den igen. Prøv derefter igen.",
     "pairingHelpOtherDevices": "Bruger du en anden enhed? Se alle understøttede enheder",
     "livePreviewLiveTextReason": "Se dine ord dukke op, mens du taler.",
-    "paywallTrialFirstChargeOn": "Starter du i dag, første betaling {date}"
+    "paywallTrialFirstChargeOn": "Starter du i dag, første betaling omkring {date}"
 }

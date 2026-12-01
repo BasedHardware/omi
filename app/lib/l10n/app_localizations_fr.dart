@@ -16278,6 +16278,6 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String paywallTrialFirstChargeOn(String date) {
-    return 'Si vous commencez aujourd\'hui, premier prélèvement le $date';
+    return 'Si vous commencez aujourd\'hui, premier prélèvement vers le $date';
   }
 }

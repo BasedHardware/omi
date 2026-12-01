@@ -15904,6 +15904,6 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String paywallTrialFirstChargeOn(String date) {
-    return '오늘 시작하면 첫 결제일: $date';
+    return '오늘 시작하면 첫 결제는 $date경';
   }
 }

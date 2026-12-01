@@ -16130,6 +16130,6 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String paywallTrialFirstChargeOn(String date) {
-    return 'Kui alustad täna, esimene makse $date';
+    return 'Kui alustad täna, esimene makse umbes $date';
   }
 }

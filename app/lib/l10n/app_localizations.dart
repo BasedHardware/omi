@@ -28425,10 +28425,10 @@ abstract class AppLocalizations {
   /// **'See your words appear as you talk.'**
   String get livePreviewLiveTextReason;
 
-  /// Trial paywall, under the price line at the largest text sizes: the estimated first charge date if the reader starts the free trial today, in the reader's locale
+  /// Trial paywall, beside Start Free Trial at the largest text sizes: an estimate of the first charge date if the reader starts the free trial today, in the reader's locale
   ///
   /// In en, this message translates to:
-  /// **'If you start today, first charge on {date}'**
+  /// **'If you start today, first charge around {date}'**
   String paywallTrialFirstChargeOn(String date);
 }
 

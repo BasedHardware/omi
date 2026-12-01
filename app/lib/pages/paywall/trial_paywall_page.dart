@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -23,7 +26,7 @@ import 'package:omi/utils/platform/platform_manager.dart';
 /// "Try for a formatted zero amount" button that opens the shared Stripe checkout with a trial. Light canvas on
 /// purpose: it sits between the light onboarding steps. Prices come from the catalog.
 class TrialPaywallPage extends StatefulWidget {
-  const TrialPaywallPage({super.key, required this.source, this.offer, this.checkout, this.now});
+  const TrialPaywallPage({super.key, required this.source, this.offer, this.checkout, this.now, this.clock});
 
   /// Days before the first charge; the backend only honors it for a first-time subscriber.
   static const int trialDays = 7;
@@ -39,21 +42,51 @@ class TrialPaywallPage extends StatefulWidget {
   /// Test seam: the clock the timeline dates are computed from.
   final DateTime? now;
 
+  /// The time source when [now] is not pinned; tests move it across midnight.
+  @visibleForTesting
+  final Clock? clock;
+
   @override
   State<TrialPaywallPage> createState() => _TrialPaywallPageState();
 }
 
-class _TrialPaywallPageState extends State<TrialPaywallPage> {
+class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBindingObserver {
   final _slides = PageController(viewportFraction: 0.86);
   int _slide = 0;
   bool _yearly = true;
   bool _busy = false;
   bool _dismissed = false;
   bool _monthlyOffered = false;
+  Timer? _dayTimer;
+
+  Clock get _clock => widget.clock ?? clock;
+
+  /// The dates on the page are projections from today: redraw them when the local day changes.
+  void _scheduleDayChange() {
+    _dayTimer?.cancel();
+    if (widget.now != null) return;
+    final now = _clock.now();
+    final midnight = DateTime(now.year, now.month, now.day + 1);
+    _dayTimer = Timer(midnight.difference(now) + const Duration(seconds: 1), () {
+      if (!mounted) return;
+      setState(() {});
+      _scheduleDayChange();
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      setState(() {});
+      _scheduleDayChange();
+    }
+  }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _scheduleDayChange();
     PaywallPacing.markShown();
     if (widget.offer == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -66,6 +99,8 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
 
   @override
   void dispose() {
+    _dayTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     _slides.dispose();
     super.dispose();
   }
@@ -237,7 +272,7 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
         Navigator.of(context).pop(false);
       });
     }
-    final now = widget.now ?? DateTime.now();
+    final now = widget.now ?? _clock.now();
     final dateFormat = DateFormat.yMMMd(Localizations.localeOf(context).toString());
     String onDay(int days) => dateFormat.format(now.add(Duration(days: days)));
     final slides = _slideSpecs(l10n);

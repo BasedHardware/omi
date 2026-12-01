@@ -16192,6 +16192,6 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String paywallTrialFirstChargeOn(String date) {
-    return 'Если начать сегодня, первое списание $date';
+    return 'Если начать сегодня, первое списание около $date';
   }
 }
