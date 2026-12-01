@@ -76,7 +76,9 @@ def owner_key(owner_id: str) -> str:
     return hashlib.sha256(owner_id.encode()).hexdigest()
 
 
-def _append(tx: Transaction, control: dict, job: dict) -> None:
+def _append(tx: Transaction, control: dict, job: dict, *, admitting: bool = False) -> None:
+    if not admitting and job.get('admitted_priority', 0) > job['priority']:
+        job['priority'] = job['admitted_priority']  # A promotion (fresh_class) covers the first wait only.
     queue_key = f"{job['priority']}_{job['owner_key']}"
     queue = tx.get('queues', queue_key) or {'head': '', 'tail': '', 'deficit': 0.0, 'continuing': False}
     ring = control['rings'][str(job['priority'])]
@@ -350,7 +352,7 @@ def _defer(job: dict, now: float, reason: str) -> None:
 
 
 def stored_identity(job: dict) -> dict:
-    """The job as admitted: a demoted row compares against its admission priority."""
+    """The job as admitted: a demoted or promoted row compares against its admission priority."""
     if 'admitted_priority' not in job:
         return job
     return {**job, 'priority': job['admitted_priority']}
@@ -406,7 +408,7 @@ class Scheduler:
 
     @staticmethod
     def enqueue_in_transaction(
-        tx: Transaction, item: WorkItem, now: float, *, policy=None, park_allowance: bool = False
+        tx: Transaction, item: WorkItem, now: float, *, policy=None, park_allowance: bool = False, service_priority=None
     ) -> bool:
         if getattr(item, 'source_alias_of', None):
             raise ValueError('source aliases cannot enter paid queues')
@@ -468,8 +470,11 @@ class Scheduler:
             and allowance_hold.park(tx, job, now, at_intake=True)
         )
         if not parked:
+            if service_priority is not None and int(service_priority) < int(item.priority):
+                # Served ahead of its class; identity, spending and enrichment keep the admitted one.
+                job.update(admitted_priority=int(item.priority), priority=int(service_priority))
             control = read_control(tx, scheduler_control_key(key))
-            _append(tx, control, job)
+            _append(tx, control, job, admitting=True)
             tx.put('jobs', item.segment_id, job)
         # Admission and merge serialize through this fence even for different classes.
         owner['revision'] = owner.get('revision', 0) + 1

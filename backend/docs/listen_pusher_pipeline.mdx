@@ -155,11 +155,14 @@ observed. `rollout` is how many of the recording-reliability rollouts
 (`config/reliability_experiments.py`) the owner is admitted to; the flag store buckets each rule separately,
 so a partial percentage reads mostly `some`, and an allow-list stage or a full rollout reads `all` against `none`.
 
-`omi_batch_pipeline_admitted_to_text_seconds{arrival=on_time|late|backlog, rollout}` is the server's share of
+`omi_batch_pipeline_admitted_to_text_seconds{arrival=on_time|late|backlog, rollout, served}` is the server's share of
 that wait for the same units: admission of the upload (`enqueued_at` on the job row) to the commit. `arrival` is
 the age of the audio at admission: `on_time` within the 10-minute fresh bar, `late` up to 6 hours, `backlog`
 older. Read `late` and `backlog` to see how fast audio that a phone or pendant held and then sent together
 becomes text; capture-to-text cannot show it, because for such audio it is almost all time on the device.
+`served` is the GPU queue class the unit was served in (`fresh`, `recent`, `deep`), or `promoted` for a unit
+put in the fresh ring while admitted as recent, including one whose promotion ended at a retry
+(see [Fresh class for new audio](#fresh-class-for-new-audio)).
 
 `CONVERSATIONS_V3_FAST_FINISH` defaults to `cohort` (the `v3-fast-finish` rollout cohort, empty
 until a member is added). For a member, or for every v3 owner with `on`, a manually
@@ -10223,6 +10226,32 @@ creation is not a close prerequisite. Each attempt has a five-second bound and
 the pending handshake a thirty-second deadline; expiry preserves custody fences.
 Prepared EOF/deadline recovery still blocks default-on admission. See the
 [Q12-S boundary note](./listen_pusher_pipeline/changes/2026-11-15-q12-s-source-close-boundary.md).
+
+### Fresh class for new audio
+
+A phone upload without server capture proof is filed in the `backfill` sync lane, and `priority_for` queues
+that lane as RECENT whatever its age, so audio recorded seconds ago shares a class with every owner's catch-up
+audio. Flag store rule `fresh_class_for_new_audio` (`config/reliability_experiments.py`, default off, read per
+account in `utils/batch_pipeline/fresh_class.py` from batch intake) serves such an upload's new GPU units with
+the fresh class when the upload's age, as the upload route already computes it, is at most
+`FRESH_CAPTURE_LAG_SECONDS` (10 minutes).
+
+Only the class the scheduler serves changes. The job row carries `priority` 0 and `admitted_priority` 1; the
+work item, the sync lane on the intake row, compute admission, the fair-use meter source, the enrichment queue
+binding, the upload hold window and the merge class (`fresh_capture`) read what they read before. A promotion
+covers the first wait: `scheduler._append` puts a row whose `admitted_priority` is behind its `priority` back in
+its admitted class whenever it rejoins a ring (retry, expired lease, allowance release, held requeue), and a unit
+parked at admission is not promoted. Vendor-route uploads, automatic releases, repair re-drives and uploads
+held to be combined are never promoted. The GPU workers requeue too (the pump's recover pass, the
+stale-merge-head requeue), so the whole fleet runs a build with this rule before the flag store rule exists.
+
+Promotion pauses while the fresh ring holds `fresh_class.MAX_READY_UNITS` (600) or more admissible ready units
+and resumes under half of that, from one `ready_for_capacity` count per 30 s per process; an unreadable count
+(a failed one, or one still in flight when the last answer is two windows old) means no promotion and does
+not forget a pause. So a unit that is fresh without the rule is served no later than before.
+`omi_batch_pipeline_fresh_class_promotions_total{outcome=promoted|paused|unavailable}` counts the decisions.
+The rule reorders the queue and adds no capacity: older audio waits longer in proportion to the admitted share.
+See the [change note](./listen_pusher_pipeline/changes/2026-12-01-fresh-class-for-new-audio.md).
 
 ### Protected capture share
 

@@ -70,7 +70,7 @@ from config.refactor_modes import serving_for
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
 from database.outbox import OutboxKind, outbox_for
-from utils.batch_pipeline import gpu_overflow
+from utils.batch_pipeline import fresh_class, gpu_overflow
 from utils.batch_pipeline.provider_stt_admission import provider_enqueue
 from utils.batch_pipeline.route_selection import overflow_language as route_overflow_language, select_route
 from utils.sync import legacy_dark
@@ -1216,6 +1216,7 @@ async def accept_upload(
         )
         outcome = await run_blocking(
             db_executor,
+            fresh_class.admit_served,
             admit,
             store,
             items,
@@ -1248,6 +1249,7 @@ async def accept_upload(
             },
             enqueue=provider_enqueue(route, outbox, wakes) if provider else None,
             overflow_language=overflow_language,
+            served=(lane, recording_age_seconds, seed.priority, provider, release, repair_job_id, _coalescing_group),
             adopt=adopt,
             coalescing_group=_coalescing_group,
             source_aliases=source_aliases,
