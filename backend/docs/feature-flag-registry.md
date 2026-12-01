@@ -1725,6 +1725,7 @@ admission.
 | Key | Retired | Reason |
 | --- | --- | --- |
 | `onboarding-variant` | 2026-12-01 | Pocket is the sole first-run flow. Removed the mobile experiment arms and exposure emitter. |
+| `SONIOX_ORDERED_FINALIZE` | 2026-11-23 | SCA-3889 retired the Soniox ordered-finalize runtime reader in #26136. Reserve the name so live configuration adoption cannot restore the binding. |
 | `clients_boundary_evidence` | 2026-11-22 | SCA-3689 retires the dormant macOS meeting boundary evidence producer. The server intake is retained for released builds. |
 | `DREAM_HUNT_BACKOFF_MODE` | 2026-11-22 | SCA-3686: Nov 17 retirement ruling; Nov 22 serving readback confirmed shadow defaults and no serving cohort. |
 | `DREAM_HUNT_BACKOFF_MODE_SERVE_PERCENT` | 2026-11-22 | SCA-3686: Nov 17 retirement ruling; Nov 22 serving readback confirmed shadow defaults and no serving cohort. |
