@@ -1122,7 +1122,7 @@ def _hold_for_pending_units(client, uid, recordings, *, budget, now, silence_gap
         return
     clusters = _held_sync_clusters(recordings, now, silence_gap, lock_delay)
     try:
-        for device, left, right, rows in clusters:
+        for _, left, right, rows in clusters:
             if budget.deadline is None:
                 budget.deadline = time.monotonic() + SIBLING_SECONDS
             remaining = budget.deadline - time.monotonic()
