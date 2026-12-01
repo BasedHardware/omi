@@ -387,9 +387,11 @@ def test_flag_names_are_owned_by_one_slice():
 def test_metric_names_are_frozen_kept_and_backed_by_collectors():
     names = {value for key, value in vars(c).items() if key.startswith('METRIC_')}
     # 15 frozen by slice A + 2 GPU-overflow gauges (slice B follow-up) + the overflow-spend counter
-    # (#24637, read by the omi-batch-vendor-overflow-spend alert) + the short-speech skip counter.
-    assert len(names) == 19
+    # (#24637, read by the omi-batch-vendor-overflow-spend alert) + the short-speech skip counter
+    # + the overflow-pump diversion and slot-wait counters (SCA-5986).
+    assert len(names) == 21
     assert c.METRIC_OVERFLOW_AUDIO in names
+    assert {c.METRIC_OVERFLOW_DIVERTED, c.METRIC_SLOT_WAITS} <= names
     assert all(name.startswith('omi_batch_pipeline_vendor_') for name in names)
     collected = {collector._name for collector in m.COLLECTORS}
     assert {name.removesuffix('_total') for name in names} == collected

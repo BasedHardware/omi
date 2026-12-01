@@ -4198,7 +4198,7 @@
     {
       "type": "timeseries",
       "title": "Margin by plan",
-      "description": "Allocated estimate, not gross margin. Revenue = that day's FinOps MRR \u00f7 30.4. Cost = FinOps fully-loaded plan cost + the shared pool (TV all-in \u2212 FinOps: BigQuery, STT, SaaS) split by each plan's cost-active user-days. Lines: margin % (left); Free: \u2212$/day bars (right); $/day and the unattributed row in the tooltip. FinOps plan cost settles ~3 days back, so this chart ends earlier than the wall (its data-through day is the marginStatus frame of /api/omi/stats/wall/series/health); a day without both cost and revenue is a gap. Caveats: STT is not invoiced per plan (vendor cost is pooled; GCP audio is allocated by speech seconds), and plan membership comes from a point-in-time snapshot.",
+      "description": "All-in margin by plan from settled revenue and allocated cost. The ledger view uses cash MRR \u00f7 30.44, assigns costs by usage, revenue or cost-active user-days, and shows days only when both cost totals reconcile to the ledger. The legacy view uses the previous FinOps allocation and shared pool. Paid plans show margins as percentages. Free shows cost per day. The tooltip gives the unattributed amount. The billed cost belongs to the whole product. Each plan's share is an estimate.",
       "datasource": {
         "type": "yesoreyeram-infinity-datasource",
         "uid": "omi-admin-api"
@@ -6059,6 +6059,11 @@
               "type": "number"
             },
             {
+              "selector": "engineeringTooling",
+              "text": "Engineering tooling",
+              "type": "number"
+            },
+            {
               "selector": "memoTotal",
               "text": "Memo (not in totals)",
               "type": "number"
@@ -6076,6 +6081,11 @@
             {
               "selector": "modulateModelled",
               "text": "Modulate model (cross-check)",
+              "type": "number"
+            },
+            {
+              "selector": "codingPlansMemo",
+              "text": "Coding plans (memo)",
               "type": "number"
             },
             {
@@ -6975,6 +6985,45 @@
           {
             "matcher": {
               "id": "byName",
+              "options": "Engineering tooling"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": false,
+                  "viz": false
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
               "options": "Memo (not in totals)"
             },
             "properties": [
@@ -7127,6 +7176,45 @@
                 }
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Coding plans (memo)"
+            },
+            "properties": [
+              {
+                "id": "custom.drawStyle",
+                "value": "line"
+              },
+              {
+                "id": "custom.lineWidth",
+                "value": 0
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              },
+              {
+                "id": "custom.showPoints",
+                "value": "never"
+              },
+              {
+                "id": "custom.stacking",
+                "value": {
+                  "mode": "none",
+                  "group": "A"
+                }
+              },
+              {
+                "id": "custom.hideFrom",
+                "value": {
+                  "legend": true,
+                  "tooltip": false,
+                  "viz": false
+                }
+              }
+            ]
           }
         ]
       },
@@ -7177,13 +7265,15 @@
               "STT est.": 24,
               "SaaS measured (Mercury)": 25,
               "SaaS est.": 26,
-              "Revenue": 27,
-              "Memo (not in totals)": 28,
-              "Vertex PT (memo)": 29,
-              "Dev GCP (memo)": 30,
-              "Modulate model (cross-check)": 31,
-              "One-time excluded": 32,
-              "All-in total": 33
+              "Engineering tooling": 27,
+              "Revenue": 28,
+              "Memo (not in totals)": 29,
+              "Vertex PT (memo)": 30,
+              "Dev GCP (memo)": 31,
+              "Coding plans (memo)": 32,
+              "Modulate model (cross-check)": 33,
+              "One-time excluded": 34,
+              "All-in total": 35
             },
             "excludeByName": {},
             "renameByName": {}
