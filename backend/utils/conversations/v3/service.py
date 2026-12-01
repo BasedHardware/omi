@@ -9,7 +9,7 @@ from config.llm_spend import (
     outline_cache_prefix_enabled,
     v3_summary_first_open_gating_enabled,
 )
-from database import transcript_multipart
+from database import transcript_multipart, transcript_part_retirement
 from database import conversations_v3_leases as leases
 
 from database import conversations_v3_processing as writers
@@ -33,6 +33,8 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from config import reliability_experiments
 from config.conversations_v3 import (
+    multipart_backfill_bound,
+    multipart_transcript_reclamation_enabled,
     multipart_transcript_write_enabled,
     bounded_pending_enabled,
     DEFAULT_BOUNDARY_SECONDS,
@@ -782,7 +784,12 @@ async def _plan_projection(
     # One ownership index per plan (adoption can add rows before a replan), shared by the
     # two-hour cap and both projections below.
     ownership = planner.Ownership(immutable, recordings)
-    multipart = not derive and multipart_transcript_write_enabled()
+    multipart = (
+        not derive
+        and multipart_transcript_write_enabled(uid)
+        and not any(multipart_backfill_bound(row) for row in existing.values())
+        and not any(multipart_backfill_bound(row) for row in recordings.values())
+    )
     size_cap = transcript_size_cap_enabled() and not multipart
     # Locked rows whose evidence choice this attempt (``chose``) or an earlier one (``plain``) failed the hard limits:
     # their late turns outside the claims then go to visible continuations instead.
@@ -1345,6 +1352,7 @@ async def reconcile(
         custom_timing = (silence_seconds, lock_seconds) != (DEFAULT_BOUNDARY_SECONDS, DEFAULT_BOUNDARY_SECONDS)
         silence_gap, lock_delay = timedelta(seconds=silence_seconds), timedelta(seconds=lock_seconds)
         owner_cuts = []
+        continuity = capture_continuity_enabled() and not derive if historical_timing is None else False
         if historical_timing is not None:
             groups = historical_stretches(eligible, now, since=since, until=until, internal_end=internal_end)
         else:
@@ -1363,7 +1371,7 @@ async def reconcile(
                 max_window=timedelta(seconds=max_window_seconds()),
                 **({'manual_cuts': owner_cuts} if owner_cuts else {}),
                 # Live passes only: backfill and re-derive keep their windowing (cuts there are long settled).
-                continuity=capture_continuity_enabled() and not derive,
+                continuity=continuity,
             )
         if live and any(not g['finished'] or (g.get('window_cap_end') and not g['locked']) for g in groups):
             # Speech within five minutes of now is still the live builder's; refuse before any paid call.
@@ -1536,6 +1544,9 @@ async def reconcile(
             cap_starts = {group['lines'][0]['start'] for group in groups if group['after_window_cap']}
             new_cap_starts = {row['started_at'] for row in rows if row['id'] not in existing} & cap_starts
             metrics.safe_metric(lambda: metrics.WINDOW_CAP_CUTS.inc(len(new_cap_starts)))
+            metrics.safe_metric(
+                lambda: _observe_settled_speech_gaps(groups, rows, existing, recordings, continuity=continuity)
+            )
         report.update(
             sources=len(eligible),
             windows=len(rows),
@@ -1697,6 +1708,27 @@ async def _maybe_publish_live_title(uid, key, token, row):
                 component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded'
             )
         )
+
+
+def _observe_settled_speech_gaps(groups, rows, existing, recordings, *, continuity):
+    # A stretch can produce several topic/size windows plus continuations routed after them, so no
+    # single row stands for it. It settles in the pass where every planned window is locked and at
+    # least one of its stored rows was still open (or none was stored yet). A replan, replay or late
+    # append to an already settled stretch finds every stored row locked and observes nothing.
+    by_stretch = {}
+    for row in rows:
+        if planner.STRETCH_FIELD in row:
+            by_stretch.setdefault(row[planner.STRETCH_FIELD], []).append(row)
+    for group in groups:
+        own = by_stretch.get(planner.stretch_key(group))
+        if not group['finished'] or not own:
+            continue
+        if any(row.get('backfilled') or planner.is_unlocked(row) for row in own):
+            continue
+        priors = [existing[row['id']] for row in own if existing.get(row['id']) is not None]
+        if priors and not any(planner.is_unlocked(prior) for prior in priors):
+            continue
+        metrics.observe_speech_gaps(outline.speech_gaps(group['lines'], recordings, continuity=continuity))
 
 
 def _commit(
@@ -2029,7 +2061,7 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
         metrics.safe_metric(
             lambda: metrics.SUMMARY_WRITES.labels('rewrite' if row.get('v3_rewrites') else 'first').inc()
         )
-    metrics.safe_metric(lambda: metrics.observe_summary_latency(row, manual, datetime.now(timezone.utc)))
+    metrics.safe_metric(lambda: metrics.observe_summary_latency(row, manual, datetime.now(timezone.utc), uid))
     memory_args: dict[str, Any] = {'memory_hash': writers.processing_hash(row)} if memory_owed else {}
     word_floor_outcomes = None
     if not (passive or manual or row.get('backfilled') or row.get('v3_rewrites')) and any(
@@ -2200,6 +2232,11 @@ async def sweep():
         if len(purges) < 1000:
             break
         cursor = purges[-1]
+    if multipart_transcript_reclamation_enabled():
+        try:
+            await run_blocking(db_executor, transcript_part_retirement.sweep_due_parts, now)
+        except Exception as error:
+            logger.warning('event=v3_transcript_retirement outcome=retry exception_type=%s', type(error).__name__)
     from utils.conversations.v3 import memory
 
     await memory.redrive_pending(client, now)

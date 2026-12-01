@@ -489,11 +489,12 @@ def test_decode_past_the_deadline_never_yields_that_row(monkeypatch):
     real_prepare = conversation_scan.prepare_conversation_for_read
     calls = [0]
 
-    def slow_decode(raw, uid):
+    def slow_decode(raw, uid, *, read_budget):
+        assert read_budget is budget
         calls[0] += 1
         if calls[0] == 2:
             clock_now[0] += 10.0  # the second row's decode overruns the deadline
-        return real_prepare(raw, uid)
+        return real_prepare(raw, uid, read_budget=read_budget)
 
     monkeypatch.setattr(conversation_scan, 'prepare_conversation_for_read', slow_decode)
     client = _StrictClient(UID, [_stored('c0', 0), _stored('c1', 1)])
