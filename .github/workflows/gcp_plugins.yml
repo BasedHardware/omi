@@ -65,7 +65,19 @@ jobs:
       - name: Delete huge unnecessary tools folder
         run: rm -rf /opt/hostedtoolcache
 
+      # Stage the notification actions from the dispatch's actual workflow SHA
+      # before pin validation so an invalid production request still reports failure.
+      - name: Checkout production workflow helpers
+        id: workflow-helpers
+        if: github.event.inputs.environment == 'prod'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: .github/actions
+
       - name: Validate production pins
+        id: production-pins
         if: github.event.inputs.environment == 'prod'
         shell: bash
         env:
@@ -87,15 +99,6 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ github.event.inputs.branch }}
-
-      - name: Checkout production workflow helpers
-        id: workflow-helpers
-        if: github.event.inputs.environment == 'prod'
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ github.workflow_sha }}
-          persist-credentials: false
-          sparse-checkout: .github/actions
 
       - name: Checkout production source
         if: github.event.inputs.environment == 'prod'
@@ -224,9 +227,9 @@ jobs:
         if: always() && steps.workflow-helpers.outcome == 'success'
         uses: ./.github/actions/deployment-summary
         with:
-          deployment_tag: ${{ inputs.source_sha }}
+          deployment_tag: ${{ steps.production-pins.outcome == 'success' && inputs.source_sha || 'unverified' }}
           environment: prod (candidate staging at 0% traffic)
-          release_version: ${{ github.event.inputs.release_version }}
+          release_version: ${{ steps.production-pins.outcome == 'success' && github.event.inputs.release_version || '' }}
           status: ${{ job.status }}
           service: ${{ env.SERVICE }}
 
@@ -234,9 +237,9 @@ jobs:
         if: always() && steps.workflow-helpers.outcome == 'success'
         uses: ./.github/actions/deployment-notifier
         with:
-          deployment_tag: ${{ inputs.source_sha }}
+          deployment_tag: ${{ steps.production-pins.outcome == 'success' && inputs.source_sha || 'unverified' }}
           environment: prod (candidate staging at 0% traffic)
-          release_version: ${{ github.event.inputs.release_version }}
+          release_version: ${{ steps.production-pins.outcome == 'success' && github.event.inputs.release_version || '' }}
           status: ${{ job.status }}
           telegram_bot_token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           telegram_chat_id: ${{ secrets.TELEGRAM_CHAT_ID }}
