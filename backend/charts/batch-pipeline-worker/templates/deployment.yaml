@@ -14,6 +14,9 @@
 {{- if or (lt $processes 1) (gt $processes 3) }}
 {{- fail "worker.processes must be in [1,3]" }}
 {{- end }}
+{{- if and (ge $processes 3) (not .Values.worker.mpsClientMemoryLimit) }}
+{{- fail "worker.processes 3 runs MPS clients and requires worker.mpsClientMemoryLimit (the worker refuses to start without it)" }}
+{{- end }}
 {{- $resources := .Values.resources }}
 {{- if gt $processes 1 }}
 {{- $resources = required (printf "processResources.%d must size the pod for %d worker processes" $processes $processes) (index (.Values.processResources | default dict) (toString $processes)) }}

@@ -134,8 +134,9 @@ worker:
   # 1 disables preparation and restores serial artifact IO.
   ioConcurrency: 5
   # Per-client MPS device memory cap (BATCH_PIPELINE_MPS_CLIENT_MEMORY_LIMIT),
-  # e.g. 7G; empty means none. Set it with processes: 3 so allocator caches
-  # cannot outgrow the L4 (dev bench: 4.73 GiB allocated per process).
+  # e.g. 7G; empty means none. Required with processes: 3 (the chart and the
+  # worker refuse three MPS clients without it) so allocator caches cannot
+  # outgrow the L4 (dev bench: 4.73 GiB allocated per process).
   mpsClientMemoryLimit: ""
   # A waiting lane prepares every leading unit of its flight that fits the
   # shared 1800-audio-second decode budget, not only the first, so the GPU
