@@ -22,9 +22,23 @@ SMALL = dict(
 OVERLOADED = dict(SMALL, gpu_seconds_per_unit=20.0)
 
 
+# The runs live in module fixtures, as in the other simulator tests: the per-test time guard covers assertions.
 @pytest.fixture(scope='module')
 def arms():
     return new_audio_wait.compare(1, **SMALL)
+
+
+@pytest.fixture(scope='module')
+def again():
+    return new_audio_wait.compare(1, **SMALL)
+
+
+@pytest.fixture(scope='module')
+def overloaded():
+    run = lambda limit: new_audio_wait.summarize(  # noqa: E731
+        new_audio_wait.simulate(new_audio_wait.config(1, promoted=True, pause_units=limit, **OVERLOADED))
+    )
+    return {'paused': run(10), 'unbounded': run(10**6)}
 
 
 def test_off_new_audio_queues_as_recent_behind_the_catch_up_stock(arms):
@@ -58,17 +72,12 @@ def test_the_experiment_reorders_the_queue_and_adds_no_capacity(arms):
     )
 
 
-def test_the_same_seed_gives_the_same_run():
-    assert new_audio_wait.compare(3, **SMALL) == new_audio_wait.compare(3, **SMALL)
+def test_the_same_seed_gives_the_same_run(arms, again):
+    assert again == arms
 
 
-def test_promotion_pauses_when_new_audio_alone_exceeds_the_fleet():
-    paused = new_audio_wait.summarize(
-        new_audio_wait.simulate(new_audio_wait.config(1, promoted=True, pause_units=10, **OVERLOADED))
-    )
-    unbounded = new_audio_wait.summarize(
-        new_audio_wait.simulate(new_audio_wait.config(1, promoted=True, pause_units=10**6, **OVERLOADED))
-    )
+def test_promotion_pauses_when_new_audio_alone_exceeds_the_fleet(overloaded):
+    paused, unbounded = overloaded['paused'], overloaded['unbounded']
     # Without a pause every upload joins the fresh ring and the ring's own wait grows with the run.
     assert unbounded['promoted_uploads'] == unbounded['new_units']
     # With it, part of the uploads stay recent (as without the experiment) and the fresh ring stays short.
