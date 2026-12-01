@@ -26,18 +26,21 @@ import math
 from prometheus_client import Histogram
 
 from config import reliability_experiments
-from config.batch_pipeline import FRESH_CAPTURE_LAG_SECONDS
+from config.batch_pipeline import FRESH_CAPTURE_LAG_SECONDS, Priority
 
 logger = logging.getLogger(__name__)
 
 ROLLOUTS = ('all', 'some', 'none')
+TEXT_BUCKETS = (5, 10, 20, 30, 60, 120, 300, 600, 1800, 3600, 21600, 86400)
+PRIORITY_NAMES = {Priority.FRESH: 'fresh', Priority.RECENT: 'recent', Priority.DEEP: 'deep'}
+PRIORITY_NAMES_BY_VALUE = {int(key): name for key, name in PRIORITY_NAMES.items()}
 # Old audio drained from a pendant or a stalled phone arrives hours or days late: the top buckets keep
 # that tail readable instead of folding it into +Inf.
 CAPTURE_TO_TEXT = Histogram(
     'omi_batch_pipeline_capture_to_text_seconds',
     'End of captured audio to its transcript committed into a conversation, by rollout cohort',
     ['rollout'],
-    buckets=(5, 10, 20, 30, 60, 120, 300, 600, 1800, 3600, 21600, 86400),
+    buckets=TEXT_BUCKETS,
 )
 ARRIVALS = ('on_time', 'late', 'backlog')
 # The phone sends audio under 6 hours old newest first and older audio oldest first; the same bound splits here.
@@ -47,7 +50,13 @@ ADMITTED_TO_TEXT = Histogram(
     'Server admission of a batch unit to its transcript committed into a conversation, by how late the audio '
     'arrived and by rollout cohort',
     ['arrival', 'rollout'],
-    buckets=(5, 10, 20, 30, 60, 120, 300, 600, 1800, 3600, 21600, 86400),
+    buckets=TEXT_BUCKETS,
+)
+ADMITTED_TO_TEXT_BY_PRIORITY = Histogram(
+    'omi_batch_pipeline_admitted_to_text_by_priority_seconds',
+    'Server admission of a batch unit to its transcript committed into a conversation, by lease priority',
+    ['priority'],
+    buckets=TEXT_BUCKETS,
 )
 for rollout in ROLLOUTS:
     CAPTURE_TO_TEXT.labels(rollout)
@@ -81,8 +90,13 @@ def observe(item, uid: str | None, now: float, job: dict | None = None) -> None:
         CAPTURE_TO_TEXT.labels(rollout).observe(max(0.0, seconds))
         admitted = (job or {}).get('enqueued_at')
         if isinstance(admitted, (int, float)) and not isinstance(admitted, bool) and math.isfinite(admitted):
-            ADMITTED_TO_TEXT.labels(arrival_class(admitted - captured), rollout).observe(
-                max(0.0, float(now) - admitted)
-            )
+            latency = max(0.0, float(now) - admitted)
+            ADMITTED_TO_TEXT.labels(arrival_class(admitted - captured), rollout).observe(latency)
+            # The scheduler leases the job's effective priority; admitted_priority is its original class.
+            raw_priority = (job or {}).get('priority')
+            priority = 'unknown'
+            if isinstance(raw_priority, int) and not isinstance(raw_priority, bool):
+                priority = PRIORITY_NAMES_BY_VALUE.get(int(raw_priority), 'unknown')
+            ADMITTED_TO_TEXT_BY_PRIORITY.labels(priority).observe(latency)
     except Exception as error:
         logger.warning('event=capture_to_text outcome=error exception_type=%s', type(error).__name__)

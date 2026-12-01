@@ -418,6 +418,30 @@ async def test_offline_batches_of_old_speech_do_not_lock_on_arrival(strict, monk
     assert len(rows) == 1 and not planner_open(rows[0])
 
 
+def _max_gap_count():
+    from prometheus_client import REGISTRY
+
+    return REGISTRY.get_sample_value('omi_conversations_v3_group_max_speech_gap_seconds_count') or 0
+
+
+@pytest.mark.asyncio
+async def test_live_reconcile_observes_speech_gaps_when_the_group_locks(strict, monkeypatch):
+    # Drives the real reconcile call site: the observation runs inside safe_metric, so a
+    # broken argument there would be swallowed and the histogram would silently stay empty.
+    timing(monkeypatch, 300, 300)
+    landed = T0 + timedelta(hours=2)
+    put_recording(strict, speech(20), status='completed', landed=landed)
+    assert await reconcile_at(strict, monkeypatch, landed) == 'committed'
+    before = _max_gap_count()
+    assert await reconcile_at(strict, monkeypatch, landed + timedelta(seconds=360)) == 'committed'
+    (row,) = derived(strict)
+    assert not planner_open(row)
+    assert _max_gap_count() == before + 1
+    # A later pass over the already locked group observes nothing more.
+    await reconcile_at(strict, monkeypatch, landed + timedelta(seconds=480))
+    assert _max_gap_count() == before + 1
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('gap, lock', [(300, 300), (900, 3600)])
 @pytest.mark.parametrize('switch', [None, 'off'])
