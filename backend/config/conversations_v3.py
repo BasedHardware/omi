@@ -7,6 +7,7 @@ from config.refactor_modes import default_off, default_on
 from config.rollout_cohorts import (
     V3_HOLDOUT_COHORT,
     RolloutCohortUnavailable,
+    cohort_admits,
     in_rollout_cohort,
     parse_cohort,
     valid_uid,
@@ -79,13 +80,20 @@ def transcript_size_cap_enabled() -> bool:
     return default_on('CONVERSATIONS_V3_TRANSCRIPT_SIZE_CAP')
 
 
-def multipart_transcript_write_enabled() -> bool:
-    return default_off('CONVERSATIONS_V3_MULTIPART_WRITES')
+def multipart_transcript_write_enabled(uid: str) -> bool:
+    return default_off('CONVERSATIONS_V3_MULTIPART_WRITES') and cohort_admits(
+        uid, os.getenv('CONVERSATIONS_V3_MULTIPART_WRITE_COHORT')
+    )
 
 
 def multipart_transcript_reclamation_enabled() -> bool:
     """Requires explicit activation after bounded readers are serving and drained."""
-    return multipart_transcript_write_enabled() and default_off('CONVERSATIONS_V3_MULTIPART_RECLAIM')
+    cohort = parse_cohort(os.getenv('CONVERSATIONS_V3_MULTIPART_WRITE_COHORT'))
+    return (
+        bool(cohort and (cohort[0] or cohort[1]))
+        and default_off('CONVERSATIONS_V3_MULTIPART_WRITES')
+        and default_off('CONVERSATIONS_V3_MULTIPART_RECLAIM')
+    )
 
 
 def size_quarantine_enabled() -> bool:

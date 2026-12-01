@@ -851,7 +851,7 @@ def load(
     firestore_client=None,
 ):
     client = firestore_client or get_firestore_client()
-    defer_multipart = not conversation_id and multipart_transcript_write_enabled()
+    defer_multipart = not conversation_id and multipart_transcript_write_enabled(uid)
     if account_deletion_blocks_user_work(uid):
         raise Conflict('account_deletion')
     # A listed owner's builder load is an allowance attempt: charged to the caller's own held lease (lease_token)
@@ -1590,7 +1590,7 @@ def commit_projection(
         r['id']: r.get('v3_process_failed') and not (existing.get(r['id']) or {}).get('v3_process_failed') for r in rows
     }
 
-    multipart_writes = key == 'builder' and multipart_transcript_write_enabled()
+    multipart_writes = key == 'builder' and multipart_transcript_write_enabled(uid)
 
     def prepare(row):
         if _DEFERRED_PARTS in (existing.get(row['id']) or {}):

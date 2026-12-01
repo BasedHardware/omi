@@ -23,10 +23,11 @@ from utils.firestore_document_size import estimate_firestore_document_bytes
 
 
 @pytest.fixture
-def store():
+def store(monkeypatch):
     if not os.getenv('FIRESTORE_EMULATOR_HOST', '').startswith('127.0.0.1:'):
         pytest.skip('requires a loopback Firestore emulator')
 
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITE_COHORT', 'all')
     client = firestore.Client(project='demo-v3-multipart', credentials=AnonymousCredentials())
     user = client.collection('synthetic_owners').document(uuid4().hex)
     card = user.collection('conversations').document('one-card')
@@ -100,6 +101,21 @@ def page(client, user, card, revision, number):
     return firestore.transactional(read_part)(
         client.transaction(read_only=True), card, uid=user.id, expected_revision=revision, number=number
     )
+
+
+def test_multipart_publication_requires_enabled_writer_and_valid_cohort(monkeypatch):
+    from config.conversations_v3 import multipart_transcript_write_enabled
+
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', 'on')
+    monkeypatch.delenv('CONVERSATIONS_V3_MULTIPART_WRITE_COHORT', raising=False)
+    assert not multipart_transcript_write_enabled('synthetic-pilot')
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITE_COHORT', 'uid:synthetic-pilot,bad')
+    assert not multipart_transcript_write_enabled('synthetic-pilot')
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITE_COHORT', 'uid:synthetic-pilot')
+    assert multipart_transcript_write_enabled('synthetic-pilot')
+    assert not multipart_transcript_write_enabled('synthetic-control')
+    monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', 'off')
+    assert not multipart_transcript_write_enabled('synthetic-pilot')
 
 
 def test_long_transcript_keeps_one_card_with_bounded_reads_and_writes(store, measure_operations):

@@ -10,7 +10,8 @@ hydration, MCP detail, and export. MCP performs a final batched authorization an
 A page whose cursor is already stale at the parent stops before reading children. A timed-out reconcile keeps its
 pending source and exact claims.
 
-The writer and reclamation both default off. Reclamation additionally requires an explicit enablement, a ready
+The writer and reclamation both default off. Writes also require an explicit eligible owner cohort.
+Reclamation requires an explicit enablement, a ready
 collection-group due index, and a Release decision after bounded-reader deployment and drain. Disabling the writer
 stops both new seals and reclamation while existing referenced parts remain readable.
 

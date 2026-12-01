@@ -778,7 +778,12 @@ async def _plan_projection(
     # One ownership index per plan (adoption can add rows before a replan), shared by the
     # two-hour cap and both projections below.
     ownership = planner.Ownership(immutable, recordings)
-    multipart = not derive and multipart_transcript_write_enabled()
+    multipart = (
+        not derive
+        and multipart_transcript_write_enabled(uid)
+        and not any(transcript_part_retirement.bound_to_backfill(row) for row in existing.values())
+        and not any(transcript_part_retirement.bound_to_backfill(row) for row in recordings.values())
+    )
     size_cap = transcript_size_cap_enabled() and not multipart
     # Locked rows whose evidence choice this attempt (``chose``) or an earlier one (``plain``) failed the hard limits:
     # their late turns outside the claims then go to visible continuations instead.

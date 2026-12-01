@@ -33,7 +33,7 @@ _PART_ID = re.compile(r'[0-9a-f]{64}')
 
 def bound_to_backfill(row: dict[str, Any]) -> bool:
     """Exclude ambiguous lineage as well as directly undo-removable copies."""
-    return bool(row.get('backfilled') or row.get('v3_backfill_run') or row.get('v3_backfill_prior'))
+    return any(row.get(key) for key in ('backfilled', 'v3_backfill_run', '_v3_backfill_run', 'v3_backfill_prior'))
 
 
 def live_ids(value: Any, *, cid: str | None = None) -> frozenset[str]:
@@ -113,7 +113,7 @@ def plan_replacement(tx, card, uid, prior, segments, payload, *, firestore_clien
     old = prior.get('transcript_segments')
     if not transcript_multipart.is_multipart(old) or 'transcript_segments' not in payload:
         return None
-    if not multipart_transcript_write_enabled() or bound_to_backfill(prior):
+    if not multipart_transcript_write_enabled(uid) or bound_to_backfill(prior):
         raise transcript_multipart.InvalidMultipartTranscript('multipart transcript edit unavailable')
     previous = live_ids(old, cid=card.id)
     if prior.get(TRACKED_FIELD) != live_fingerprint(previous):

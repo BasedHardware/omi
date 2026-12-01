@@ -3241,10 +3241,10 @@ def _update_conversation_once(uid, conversation_id, doc_ref, update_data, *, rec
     doc_snapshot = doc_ref.get()
     if not doc_snapshot.exists:
         return None
+    current = doc_snapshot.to_dict() or {}
+    changes_transcript = 'transcript_segments' in update_data
 
-    if 'transcript_segments' in update_data and transcript_multipart.is_multipart(
-        (doc_snapshot.to_dict() or {}).get('transcript_segments')
-    ):
+    if changes_transcript and transcript_multipart.is_multipart(current.get('transcript_segments')):
         raise transcript_multipart.InvalidMultipartTranscript('multipart updates require a transcript transaction')
 
     if expected_audio_files is not None and audio_files_revision(
@@ -3265,18 +3265,19 @@ def _update_conversation_once(uid, conversation_id, doc_ref, update_data, *, rec
     prepared_data = _prepare_conversation_for_write(
         update_data, uid, doc_level, conversation_id=conversation_id, conversation_state=doc_snapshot.to_dict()
     )
+    if changes_transcript:
+        _reapply_current_manual_assignments(uid, prepared_data, current)
     guard_match_score_size(prepared_data, doc_snapshot.to_dict(), getattr(doc_ref, 'path', None))
     # A created_at move can carry an unstamped row above an owner's Home index cutoff, so it
     # restamps (from the fenced snapshot) like a change to either source flag. Callers that
     # echo the stored created_at back keep the plain, unfenced write.
-    current = doc_snapshot.to_dict() or {}
     changes_visibility = any(flag in prepared_data for flag in home_visibility_index.FLAGS) or (
         'created_at' in prepared_data and prepared_data['created_at'] != current.get('created_at')
     )
     if changes_visibility:
         home_visibility_index.stamp(prepared_data, doc_snapshot.to_dict())
     try:
-        if expected_audio_files is None and not changes_visibility:
+        if expected_audio_files is None and not changes_visibility and not changes_transcript:
             doc_ref.update(prepared_data)
         else:
             # Fence the source flags and audio inventory against concurrent updates.
@@ -3286,7 +3287,7 @@ def _update_conversation_once(uid, conversation_id, doc_ref, update_data, *, rec
     except FailedPrecondition as exc:
         if expected_audio_files is not None:
             raise AudioFilesChanged('audio projection changed during update') from exc
-        if not changes_visibility:
+        if not changes_visibility and not changes_transcript:
             raise
         raise _VisibilityPatchRaced() from exc
     except NotFound:
