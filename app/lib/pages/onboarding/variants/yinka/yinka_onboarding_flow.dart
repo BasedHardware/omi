@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/interactive_device_onboarding_wrapper.dart';
+import 'package:omi/pages/onboarding/variants/pocket/accessory_pairing_step.dart';
 import 'package:omi/pages/onboarding/variants/yinka/activation/activation_flow.dart';
 import 'package:omi/pages/onboarding/variants/yinka/activation/onboarding_plans_sheet.dart';
 import 'package:omi/pages/onboarding/variants/yinka/connect_omi_step.dart';
@@ -18,6 +19,7 @@ import 'package:omi/pages/paywall/paywall_router.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/intercom.dart';
 import 'package:omi/utils/device.dart';
@@ -175,6 +177,17 @@ class _YinkaOnboardingFlowState extends State<YinkaOnboardingFlow> {
           },
         );
       case kConnectOmiPage:
+        // iOS 18+ (AccessorySetupKit): Apple's accessory sheet is the only way to find a new device.
+        if (AccessorySetup.instance.isActiveSync == true) {
+          return Scaffold(
+            backgroundColor: OmiColors.surface0,
+            body: AccessoryPairingStep(
+              onConnected: () => _leaveConnectOmi(OnboardingDeviceChoice.connected),
+              // They have a device but skipped pairing; "on its way" is the closest existing choice.
+              onSkip: () => _leaveConnectOmi(OnboardingDeviceChoice.ordered),
+            ),
+          );
+        }
         return ConnectOmiStep(onDone: _leaveConnectOmi);
       default:
         return ActivationFlow(

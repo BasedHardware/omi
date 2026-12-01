@@ -77,7 +77,7 @@ def ledger_rows():
     """Ledger cost rows (lib/wall-ledger.ts ledgerCostFrame shape), one old-method gap day."""
     groups = ["gcpUsage", "llm", "stt", "feesPinecone", "otherVariable", "gcpFixed", "saasInfra", "otherFixed"]
     detail = ["openai", "anthropic", "vertexPaygo", "soniox", "modulate", "stripeSubscription", "pinecone",
-              "ptMemo", "devMemo", "modulateModelled"]
+              "ptMemo", "devMemo", "modulateModelled", "codingPlansMemo", "engineeringTooling"]
     rows = []
     for i, day in enumerate(DAYS):
         row = {"date": f"{day}T00:00:00Z", "live": 0, "costSource": "ledger", "basisVersion": "2026-11-28.1",
@@ -90,7 +90,7 @@ def ledger_rows():
                        saasInfra=200, otherFixed=None, variableTotal=1780, allInTotal=3280, total=3280,
                        memoTotal=420, revenuePerDay=3300, openai=150, anthropic=40, vertexPaygo=310, soniox=200,
                        modulate=60, stripeSubscription=40, pinecone=80, ptMemo=380, devMemo=40,
-                       modulateModelled=55)
+                       modulateModelled=55, codingPlansMemo=15, engineeringTooling=185)
         rows.append(row)
     return rows
 

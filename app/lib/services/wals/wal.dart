@@ -18,6 +18,9 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 
 const chunkSizeInSeconds = 60;
+
+/// The app-cache folder (relative `filePath` prefix) holding pendant playback copies.
+const walPlaybackCopyDirectory = 'omi_playback';
 const flushIntervalInSeconds = 90;
 
 const sdcardChunkSizeSecs = 60;
@@ -382,6 +385,12 @@ class Wal {
   // Existing and released rows keep their original id.
   final bool recoveredOrphan;
   String? _orphanIdentityPath, _orphanIdentity;
+
+  /// A pendant playback copy (ruling David 2026-11-29): live frames the socket delivered, kept in
+  /// the app cache only so recent conversations play from the phone. Never custody: never
+  /// uploaded, stamped, judged for transcript coverage or adopted as an orphan; it ages out with
+  /// the 7-day retention policy and is deleted at sign-out.
+  final bool playbackCopy;
 
   bool _holdForUser;
   bool get holdForUser => _holdForUser;
@@ -934,6 +943,8 @@ class Wal {
   String? _id;
 
   String get id {
+    // A playback copy can start in the same second as a custody file of the same device.
+    if (playbackCopy) return _id ??= 'playback_${_device}_$_timerStart';
     final file = filePath;
     if (!recoveredOrphan || file == null || file.isEmpty) return _id ??= '${_device}_$_timerStart';
     if (_orphanIdentityPath != file) {
@@ -1043,6 +1054,7 @@ class Wal {
     bool onDeviceOnly = false,
     bool holdForUser = false,
     this.recoveredOrphan = false,
+    this.playbackCopy = false,
     DeviceType? deviceType,
     Map<String, dynamic>? onDeviceConversation,
     Map<String, dynamic>? onDevicePreparedUpload,
@@ -1169,6 +1181,7 @@ class Wal {
       onDeviceOnly: json['on_device_only'] == true,
       holdForUser: json['hold_for_user'] == true,
       recoveredOrphan: json['recovered_orphan'] == true,
+      playbackCopy: json['playback_copy'] == true,
       deviceType: DeviceType.values.asNameMap()[json['device_type']],
       onDeviceConversation:
           json['on_device_conversation'] is Map ? Map<String, dynamic>.from(json['on_device_conversation']) : null,
@@ -1251,6 +1264,7 @@ class Wal {
       'on_device_only': onDeviceOnly,
       'hold_for_user': holdForUser,
       if (recoveredOrphan) 'recovered_orphan': true,
+      if (playbackCopy) 'playback_copy': true,
       if (deviceType != null) 'device_type': deviceType!.name,
       'on_device_conversation': onDeviceConversation,
       if (onDevicePreparedUpload != null) 'on_device_prepared_upload': onDevicePreparedUpload,
@@ -1329,6 +1343,7 @@ class Wal {
     h = _mixFingerprint(h, onDeviceOnly ? 1 : 0);
     h = _mixFingerprint(h, holdForUser ? 1 : 0);
     h = _mixFingerprint(h, recoveredOrphan ? 1 : 0);
+    h = _mixFingerprint(h, playbackCopy ? 1 : 0);
     h = _mixFingerprint(h, deviceType?.index ?? -1);
     h = _mixFingerprint(h, identityHashCode(onDeviceConversation));
     h = _mixFingerprint(h, identityHashCode(onDevicePreparedUpload));
@@ -1419,6 +1434,11 @@ class Wal {
       return null;
     }
 
+    if (pathOrName.startsWith('$walPlaybackCopyDirectory/')) {
+      // Playback copies live in the app cache, which the OS may clear under storage pressure.
+      final cache = await getApplicationCacheDirectory();
+      return '${cache.path}/$walPlaybackCopyDirectory/${pathOrName.split('/').last}';
+    }
     final directory = await getApplicationDocumentsDirectory();
     if (pathOrName.contains('/')) {
       final filename = pathOrName.split('/').last;

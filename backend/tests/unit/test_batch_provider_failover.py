@@ -488,7 +488,7 @@ class MeteredHealth(Health):
             return False, VendorHealthReason.DAILY_CAP_REACHED
         return True, VendorHealthReason.HEALTHY
 
-    def record_attempt(self, service, outcome, *, latency_seconds=None):
+    def record_attempt(self, service, outcome, *, latency_seconds=None, audio_seconds=None):
         self.recorded.append((service, outcome, latency_seconds is not None))
 
 

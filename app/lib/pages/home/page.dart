@@ -60,6 +60,7 @@ import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/providers/task_integration_provider.dart';
 import 'package:omi/services/integrations/apple_reminders_sync_service.dart';
 import 'package:omi/services/quick_actions_service.dart';
+import 'package:omi/utils/first_run_launch.dart';
 import 'package:omi/utils/device.dart';
 import 'package:omi/utils/platform/platform_service.dart';
 import 'package:omi/services/announcement_service.dart';
@@ -121,12 +122,14 @@ class _HomePageProduct extends StatefulWidget {
 
 class _HomePageProductState extends State<_HomePageProduct> {
   String? _navigateToRoute;
-  bool _homeTrialSheetArmed = SharedPreferencesUtil().homeTrialSheetPending;
+  // Never in the launch that ran onboarding: the reader has just seen the sign-up offers.
+  bool _homeTrialSheetArmed = SharedPreferencesUtil().homeTrialSheetPending && !FirstRunLaunch.deferred;
   bool _homeTrialSheetChecking = false;
 
-  /// Pocket's placement: the trial paywall once more, on the first tap in Home, for a reader who
-  /// declined both sign-up offers. Fires at most once per device; a paid or ineligible reader
-  /// never sees it.
+  /// Pocket's placement: the trial paywall once more, when Home opens on the next app launch after
+  /// onboarding, for a reader who declined both sign-up offers. It opens on its own rather than on a
+  /// tap, so it never replaces what the reader tapped. Fires at most once per device; a paid or
+  /// ineligible reader never sees it.
   Future<void> _showHomeTrialSheetOnce() async {
     if (!_homeTrialSheetArmed || _homeTrialSheetChecking) return;
     final usage = context.read<UsageProvider>();
@@ -144,10 +147,9 @@ class _HomePageProductState extends State<_HomePageProduct> {
     if (!usage.showSubscriptionUI) return;
     if (usage.subscription?.subscription.plan.isPaid == true) return;
     if (usage.subscription?.trialEligible != true) return;
-    PlatformManager.instance.analytics.track('Home Trial Sheet Shown', properties: {'source': 'home_first_tap'});
-    await Future<void>.delayed(const Duration(milliseconds: 250));
+    PlatformManager.instance.analytics.track('Home Trial Sheet Shown', properties: {'source': 'home_next_launch'});
     if (!mounted) return;
-    await routeToPage(context, const TrialPaywallPage(source: 'home_first_tap'));
+    await routeToPage(context, const TrialPaywallPage(source: 'home_next_launch'));
   }
 
   @override
@@ -167,18 +169,18 @@ class _HomePageProductState extends State<_HomePageProduct> {
       }
     });
     _navigateToRoute = widget.navigateToRoute;
+    if (_homeTrialSheetArmed) {
+      // Let Home settle first, so the sheet arrives over it rather than instead of it.
+      Future<void>.delayed(const Duration(milliseconds: 1500), () {
+        if (mounted) unawaited(_showHomeTrialSheetOnce());
+      });
+    }
     super.initState();
   }
 
   @override
   Widget build(BuildContext context) {
-    final home = HomePage(navigateToRoute: _navigateToRoute);
-    if (!_homeTrialSheetArmed) return home;
-    return Listener(
-      behavior: HitTestBehavior.translucent,
-      onPointerDown: (_) => _showHomeTrialSheetOnce(),
-      child: home,
-    );
+    return HomePage(navigateToRoute: _navigateToRoute);
   }
 }
 

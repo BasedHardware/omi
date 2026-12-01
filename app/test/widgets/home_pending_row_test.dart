@@ -224,7 +224,7 @@ void main() {
       ]);
       await pumpWithServerWork(tester, _FakeSync(wals: [_wal('phone', 4, WalStatus.uploaded)]), store);
 
-      expect(find.text('Uploaded, awaiting server'), findsOneWidget, reason: 'the recording only, not the job again');
+      expect(find.text('Transcribing'), findsOneWidget, reason: 'the recording only, not the job again');
     });
 
     testWidgets('a refused recording does not hide a server sync job', (tester) async {
@@ -252,7 +252,7 @@ void main() {
       await _pumpPage(tester, _FakeSync(wals: [phone, deviceTwin]));
 
       expect(find.text('On your device'), findsNothing);
-      expect(find.text('Uploaded, awaiting server'), findsOneWidget);
+      expect(find.text('Transcribing'), findsOneWidget);
     });
 
     testWidgets('a fully synced twin hides its lagging device source completely', (tester) async {
@@ -414,7 +414,7 @@ void main() {
         extras: [ChangeNotifierProvider<ConversationProvider>.value(value: conversations)],
       );
       expect(find.textContaining('1 recording'), findsOneWidget);
-      expect(find.text('Uploaded, awaiting server'), findsOneWidget);
+      expect(find.text('Transcribing'), findsOneWidget);
     });
 
     testWidgets('a live capture still processing is not repeated as its not-yet-uploaded audio', (tester) async {
@@ -437,15 +437,14 @@ void main() {
         _FakeSync(wals: [safety]),
         extras: [ChangeNotifierProvider<ConversationProvider>.value(value: conversations)],
       );
-      expect(find.textContaining('1 recording'), findsOneWidget);
-      // The copy of a conversation the server already created is listed, but as being checked:
-      // still visible (server work cannot hide it), never queued as Next.
-      expect(find.text('Being checked'), findsOneWidget,
-          reason: 'the WAL still waits locally; server work cannot hide it');
+      // A backup copy of a conversation the server already has is not on its way to anything
+      // (ruling David 2026-11-29): the processing conversation is listed once, the copy not at all.
+      expect(find.text('Being checked'), findsNothing);
       expect(find.text('Next'), findsNothing);
+      expect(find.textContaining('4m'), findsNothing, reason: 'the copy adds no audio to the page');
     });
 
-    testWidgets('copies of saved conversations fold into Being checked and never take Next', (tester) async {
+    testWidgets('backup copies of saved conversations are not listed and never take Next', (tester) async {
       Wal at(int offset, int minutes) => Wal(
             timerStart: _baseSeconds + offset,
             codec: BleAudioCodec.opus,
@@ -458,22 +457,10 @@ void main() {
       final waiting = at(0, 5);
       final copy = at(3 * 3600, 30)..conversationId = 'conv-1';
       await _pumpPage(tester, _FakeSync(wals: [waiting, copy]));
-      final summary = find.byKey(const Key('on_the_way_checking_summary'));
-      expect(summary, findsOneWidget);
-      expect(find.descendant(of: summary, matching: find.textContaining('1 recording')), findsOneWidget);
+      expect(find.byKey(const Key('on_the_way_checking_summary')), findsNothing);
       expect(find.text('Next'), findsOneWidget, reason: 'the real waiting recording is still Next');
-      expect(find.byKey(const Key('on_the_way_checking_footnote')), findsOneWidget);
-      expect(
-          find.byWidgetPredicate(
-              (w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('on_the_way_checking_day_')),
-          findsNothing,
-          reason: 'collapsed until tapped');
-      await tester.tap(summary);
-      await tester.pumpAndSettle();
-      expect(
-          find.byWidgetPredicate(
-              (w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('on_the_way_checking_day_')),
-          findsOneWidget);
+      expect(find.textContaining('30m'), findsNothing, reason: 'the copy is not on its way to anything');
+      expect(find.textContaining('1 recording · 5m'), findsOneWidget);
     });
 
     testWidgets('one recording straddling an upload batch is listed once, by its least advanced part', (tester) async {
