@@ -253,7 +253,7 @@ def stage_notes_people(transaction, user_ref, pending):
         else:
             transaction.update(ref, person)
     # One generation bump covers every Person mutation in this atomic commit.
-    bump_people_generation(transaction, ref)
+    bump_people_generation(transaction, people_ref.document(next(iter(pending))))
 
 
 def stage_notes_identity(transaction, user_ref, write_data, existing, *, decode_segments, decode_receipt, encode):
