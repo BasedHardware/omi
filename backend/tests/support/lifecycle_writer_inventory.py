@@ -3249,6 +3249,8 @@ FIELD_SITES = {
             "first.get('state') if first else None",
             ('segment_ids', 'state', 'waited'),
         ),
+        # Gone-head skip (rule commit_wake): the same read-only note, marked ``gone`` when the wait was skipped.
+        ('_fresh_pick', 'state', "rows[0].get('state')", ('gone', 'segment_ids', 'state', 'waited')),
         ('_fresh_pick', 'state', "rows[0].get('state')", ('segment_ids', 'state', 'waited')),
     ],
     'utils/batch_pipeline/provider_stt.py': [

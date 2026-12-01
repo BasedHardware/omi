@@ -33,6 +33,9 @@ _lock = Lock()
 _answers: OrderedDict[tuple[str, str], tuple[bool, float]] = OrderedDict()
 # Accounts whose rules a worker thread is learning now: one task per account, whatever the key asked for.
 _refreshing: set[str] = set()
+# key -> (admits every account, monotonic time learned), and the keys a worker thread is learning now.
+_everyone: dict[str, tuple[bool, float]] = {}
+_everyone_refreshing: set[str] = set()
 
 
 def _now() -> float:
@@ -110,12 +113,47 @@ async def warm(uid: str, key: str | None = None) -> None:
         await executors.run_blocking(executors.get_rollout_executor(), _learn, key, uid)
 
 
+def _learn_everyone(key: str) -> bool:
+    try:
+        rule = omi_flags.snapshot().rules.get(key)
+        admitted = rule is not None and omi_flags.admits_everyone(rule)
+    except Exception as error:
+        logger.warning('event=reliability_flag outcome=read_failed exception_type=%s', type(error).__name__)
+        admitted = False
+    with _lock:
+        _everyone[key] = (admitted, _now())
+        _everyone_refreshing.discard(key)
+    return admitted
+
+
+def everyone(key: str) -> bool:
+    """Whether rule ``key`` admits every account. Like ``admits``: read directly on a thread, and on an
+    event loop answered from what was last learned while a worker thread learns it again."""
+    if not _on_event_loop():
+        return _learn_everyone(key)
+    with _lock:
+        known = _everyone.get(key)
+        stale = known is None or _now() - known[1] >= REFRESH_SECONDS
+        refresh = stale and key not in _everyone_refreshing
+        if refresh:
+            _everyone_refreshing.add(key)
+    if refresh:
+        try:
+            executors.get_rollout_executor().submit(contextvars.copy_context().run, _learn_everyone, key)
+        except Exception:
+            with _lock:
+                _everyone_refreshing.discard(key)
+    return known is not None and known[0]
+
+
 def reset() -> None:
     """Forget every answer (tests)."""
     with _lock:
         _answers.clear()
         _refreshing.clear()
+        _everyone.clear()
+        _everyone_refreshing.clear()
 
 
 def configure() -> None:
-    reliability_experiments.configure_resolver(admits, warm, rule_warmer=warm)
+    reliability_experiments.configure_resolver(admits, warm, rule_warmer=warm, everyone=everyone)
