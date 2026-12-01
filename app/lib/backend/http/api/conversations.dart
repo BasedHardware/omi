@@ -1108,6 +1108,7 @@ class UploadFilesResult {
 /// A synchronous `kept_on_device` answer in a 200/202 upload body (contract §2), or null.
 UploadFilesResult? keptOnDeviceUploadResult(String body) {
   try {
+    // omi-perf-allow: history-json-on-ui -- one small upload status object, read once per upload; not history
     final decoded = jsonDecode(body);
     if (decoded is! Map<String, dynamic>) return null;
     final status = decoded['status'];
