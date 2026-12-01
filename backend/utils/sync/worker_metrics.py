@@ -16,6 +16,7 @@ from prometheus_client.registry import Collector
 
 # In-flight work and configured capacity are disjoint across workers. Stock,
 # store snapshots, one-hot config, and custom collectors have one local owner.
+# A process-local breaker is open for the instance if any live worker opened it.
 _SUM_GAUGES = frozenset(
     {
         'omi_executor_task_active',
@@ -29,9 +30,19 @@ _SUM_GAUGES = frozenset(
         'omi_stt_shape_posts_inflight',
         'omi_stt_window_sessions_active',
         'omi_stt_window_sessions_capacity',
+        'omi_stt_managed_legs_open',
+        'pusher_sessions_degraded',
         'process_resident_memory_bytes',
         'process_virtual_memory_bytes',
         'process_open_fds',
+    }
+)
+
+_MAX_GAUGES = frozenset(
+    {
+        'llm_gateway_circuit_open',
+        'omi_stt_provider_circuit_open',
+        'omi_prerecorded_vendor_breaker_open',
     }
 )
 
@@ -94,24 +105,28 @@ class WorkerGroupCollector(Collector):
         addresses.sort(key=lambda path: path.stem != leader)
 
         owned: dict[str, Metric] = {}
-        summed: dict[str, Metric] = {}
+        aggregated: dict[str, Metric] = {}
         values: dict[tuple[str, str, tuple[tuple[str, str], ...]], float] = {}
         for address in addresses:
             for family in _scrape(address):
                 if family.name in persisted:
                     continue
-                if family.type != 'gauge' or family.name not in _SUM_GAUGES:
+                take_max = family.name in _MAX_GAUGES
+                if family.type != 'gauge' or (not take_max and family.name not in _SUM_GAUGES):
                     owned.setdefault(family.name, family)
                     continue
-                summed.setdefault(family.name, Metric(family.name, family.documentation, 'gauge'))
+                aggregated.setdefault(family.name, Metric(family.name, family.documentation, 'gauge'))
                 for sample in family.samples:
                     key = family.name, sample.name, tuple(sorted(sample.labels.items()))
-                    values[key] = values.get(key, 0) + sample.value
+                    if take_max:
+                        values[key] = max(values.get(key, sample.value), sample.value)
+                    else:
+                        values[key] = values.get(key, 0) + sample.value
         for (family_name, sample_name, labels), value in values.items():
-            summed[family_name].add_sample(sample_name, dict(labels), value)
+            aggregated[family_name].add_sample(sample_name, dict(labels), value)
 
         yield from owned.values()
-        yield from summed.values()
+        yield from aggregated.values()
 
 
 def worker_group_registry(directory: str) -> CollectorRegistry:

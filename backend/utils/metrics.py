@@ -26,6 +26,8 @@ from utils.observability import (
 )
 from utils.sync import absorption_metrics as _absorption_metrics  # pyright: ignore[reportUnusedImport]  # noqa: F401
 
+from utils.sync.worker_metrics import worker_group_registry
+
 if TYPE_CHECKING:
     from fastapi import Response
 
@@ -1750,8 +1752,6 @@ def metrics_response() -> 'Response':
 
     registry = REGISTRY
     if directory := worker_directory():
-        from utils.sync.worker_metrics import worker_group_registry
-
         registry = worker_group_registry(directory)
     return Response(content=generate_latest(registry), media_type=CONTENT_TYPE_LATEST)
 

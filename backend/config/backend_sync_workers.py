@@ -13,7 +13,7 @@ def worker_directory() -> str | None:
 
 def worker_budget(total: int) -> int:
     """Split a process-local limit without changing single-worker callers."""
-    return max(1, total // 2) if worker_directory() and total else total
+    return max(1, total // 2) if worker_directory() and total > 0 else total
 
 
 def sidecar_port() -> int | None:

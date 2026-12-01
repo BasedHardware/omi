@@ -503,6 +503,7 @@ def get_context_executor() -> MonitoredThreadPoolExecutor:
         return _context_executor
 
 
+FAST_FINISH_CHUNK_WORKERS = 16
 _fast_finish_chunk_executor: MonitoredThreadPoolExecutor | None = None
 _fast_finish_chunk_executor_lock = threading.Lock()
 
@@ -519,7 +520,7 @@ def get_fast_finish_chunk_executor() -> MonitoredThreadPoolExecutor:
     with _fast_finish_chunk_executor_lock:
         if _fast_finish_chunk_executor is None:
             _fast_finish_chunk_executor = MonitoredThreadPoolExecutor(
-                name='fast_finish_chunk', max_workers=16, thread_name_prefix='ff-chunk'
+                name='fast_finish_chunk', max_workers=FAST_FINISH_CHUNK_WORKERS, thread_name_prefix='ff-chunk'
             )
             _ALL_EXECUTORS.append(_fast_finish_chunk_executor)
         return _fast_finish_chunk_executor

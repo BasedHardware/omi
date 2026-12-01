@@ -24,7 +24,7 @@ from database import conversations_v3
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from utils.batch_pipeline import live
 from utils.conversations.v3 import fast_finish
-from utils.executors import get_fast_finish_chunk_executor
+from utils.executors import FAST_FINISH_CHUNK_WORKERS, MonitoredThreadPoolExecutor, get_fast_finish_chunk_executor
 from utils.stt import language_gate, pre_recorded, prerecorded_deadline
 
 UID = 'owner-uid-0000000000000000000'
@@ -532,6 +532,22 @@ def test_a_slow_long_pass_does_not_starve_a_concurrent_short_finish():
         release.set()
         thread.join(30)
     assert results == {'long': 'written'}
+
+
+def test_split_pool_preserves_a_full_short_window_and_limits_long_rounds(monkeypatch):
+    monkeypatch.setenv('K_SERVICE', 'backend-sync')
+    monkeypatch.setenv('OMI_BACKEND_SYNC_WORKERS', '2')
+    monkeypatch.setenv('OMI_SYNC_WORKER_DIRECTORY', '/tmp/worker')
+    with MonitoredThreadPoolExecutor('test_fast_finish_chunk', max_workers=FAST_FINISH_CHUNK_WORKERS) as pool:
+        monkeypatch.setattr(fast_finish, 'get_fast_finish_chunk_executor', lambda: pool)
+        long_unit, read = recording(2400)
+        release = threading.Event()
+        provider = Provider(hold=_gate(4, release))
+        assert run([long_unit], read, provider)[0] == 'written'
+        assert provider.peak == 4
+        assert pool._max_workers - provider.peak == fast_finish.PASS_CHUNK_WINDOW
+        oversized, _ = recording(4000)
+        assert fast_finish.screen(UID, [oversized]) == 'too_long'
 
 
 def test_two_long_passes_share_the_process_chunk_pool(monkeypatch):

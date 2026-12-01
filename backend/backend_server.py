@@ -10,8 +10,12 @@ from contextlib import ExitStack
 from multiprocessing.connection import wait
 from socket import socket
 
+from prometheus_client.multiprocess import mark_process_dead
+from uvicorn import Config, Server
+
 from config.backend_sync_workers import opted_in, sidecar_port
 from omi_logging import configure_logging
+from utils.sync.worker_metrics import remove_worker_socket, start_scrape_server
 
 configure_logging(os.environ.get('K_SERVICE') or 'backend', default_format='text', access_policy='platform')
 
@@ -23,8 +27,6 @@ _MAX_REPLACEMENTS = 8
 
 
 def _serve(app: str, port: int, listener: socket) -> None:
-    from uvicorn import Config, Server
-
     server = Server(
         Config(
             app,
@@ -39,17 +41,12 @@ def _serve(app: str, port: int, listener: socket) -> None:
 
 
 def run_workers(app: str, port: int) -> None:
-    from uvicorn import Config
-
     with tempfile.TemporaryDirectory(prefix='omi-sync-', dir='/tmp') as directory, ExitStack() as cleanup:
-        # Set before importing prometheus_client or spawning any workers.
+        # Spawned workers import Prometheus afresh with this directory in their environment.
         os.environ['OMI_SYNC_WORKER_DIRECTORY'] = directory
         os.environ['PROMETHEUS_MULTIPROC_DIR'] = directory
         cleanup.callback(os.environ.pop, 'OMI_SYNC_WORKER_DIRECTORY')
         cleanup.callback(os.environ.pop, 'PROMETHEUS_MULTIPROC_DIR')
-        from prometheus_client.multiprocess import mark_process_dead
-        from utils.sync.worker_metrics import start_scrape_server, remove_worker_socket
-
         stopping = False
 
         def request_shutdown(_sig, _frame):

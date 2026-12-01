@@ -11,7 +11,10 @@ from pathlib import Path
 from urllib.error import URLError
 from urllib.request import urlopen
 
+import pytest
+
 from config.backend_sync_workers import opted_in, worker_budget
+from utils.executors import MonitoredThreadPoolExecutor
 
 
 def test_worker_option_requires_service_and_supervisor(monkeypatch):
@@ -36,20 +39,27 @@ def test_worker_option_requires_service_and_supervisor(monkeypatch):
     assert worker_budget(16) == 8
     assert worker_budget(1) == 1
     assert worker_budget(0) == 0
+    assert worker_budget(-1) == -1
+    for invalid in (0, -1):
+        with pytest.raises(ValueError, match='max_workers'):
+            MonitoredThreadPoolExecutor('invalid', max_workers=invalid)
 
 
 _APP = '''
 import asyncio
 import os
+from pathlib import Path
 from fastapi import FastAPI
 from prometheus_client import Counter, Gauge, Histogram
+from utils.conversations.final_pass_sync import _final_pass_slot
+from utils.metrics import LLM_GATEWAY_CIRCUIT_OPEN
 from utils.sync.worker_maintenance import run_instance_maintenance
 from utils.sync.worker_metrics import start_worker_metrics
 
 app = FastAPI()
 events = Counter('fixture_events', 'Orders completed')
 duration = Histogram('fixture_duration_seconds', 'Work duration')
-inflight = Gauge('omi_executor_task_active', 'Active work')
+inflight = Gauge('omi_pinecone_mutations_inflight', 'Active work')
 live = Gauge('fixture_owner', 'Leader PID')
 directory = os.environ['OMI_SYNC_WORKER_DIRECTORY']
 
@@ -64,6 +74,43 @@ async def work():
     events.inc()
     duration.observe(0.1)
     return os.getpid()
+
+@app.get('/worker')
+async def worker():
+    return os.getpid()
+
+
+@app.get('/circuit/{pid}')
+async def open_circuit(pid: int):
+    if os.getpid() != pid:
+        return False
+    LLM_GATEWAY_CIRCUIT_OPEN.set(1)
+    return True
+
+
+@app.get('/slot/{pid}')
+async def final_pass_slot(pid: int, hold: bool = False):
+    if os.getpid() != pid:
+        return 'other'
+    with _final_pass_slot() as acquired:
+        if not acquired:
+            return 'busy'
+        if hold:
+            (Path(directory) / 'fixture-held').touch()
+            while not (Path(directory) / 'fixture-release').exists():
+                await asyncio.sleep(0.01)
+        return 'acquired'
+
+
+@app.get('/slot-held')
+async def slot_held():
+    return (Path(directory) / 'fixture-held').exists()
+
+
+@app.get('/slot-release')
+async def slot_release():
+    (Path(directory) / 'fixture-release').touch()
+
 
 @app.get('/slow')
 async def slow():
@@ -106,6 +153,7 @@ def _sample(port, metric):
     return values[0] if values else 0
 
 
+@pytest.mark.slow
 def test_metrics_and_maintenance_across_worker_replacement_and_term(tmp_path):
     (tmp_path / 'fixture_app.py').write_text(_APP)
     (tmp_path / 'run.py').write_text(
@@ -132,8 +180,25 @@ def test_metrics_and_maintenance_across_worker_replacement_and_term(tmp_path):
         stderr=subprocess.STDOUT,
     ) as parent:
         try:
-            _until(lambda: _sample(scrape_port, 'omi_executor_task_active') == 2)
+            _until(lambda: _sample(scrape_port, 'omi_pinecone_mutations_inflight') == 2)
             leader = int(_until(lambda: _sample(scrape_port, 'fixture_owner')))
+            follower = int(_until(lambda: (pid := int(_read(port, '/worker'))) != leader and pid))
+            assert _sample(scrape_port, 'llm_gateway_circuit_open') == 0
+            _until(lambda: _read(port, f'/circuit/{follower}') == 'true')
+            assert _sample(scrape_port, 'llm_gateway_circuit_open') == 1
+
+            with ThreadPoolExecutor(max_workers=1) as client:
+                held = client.submit(
+                    _until, lambda: (result := _read(port, f'/slot/{leader}?hold=true')) != '"other"' and result
+                )
+                try:
+                    _until(lambda: _read(port, '/slot-held') == 'true')
+                    _until(lambda: (result := _read(port, f'/slot/{follower}')) != '"other"' and result == '"busy"')
+                finally:
+                    _read(port, '/slot-release')
+                assert held.result(timeout=5) == '"acquired"'
+                _until(lambda: _read(port, f'/slot/{follower}') == '"acquired"')
+
             completed = 16
             for _ in range(completed):
                 _read(port)
@@ -142,7 +207,7 @@ def test_metrics_and_maintenance_across_worker_replacement_and_term(tmp_path):
 
             os.kill(leader, signal.SIGKILL)
             _until(lambda: _sample(scrape_port, 'fixture_owner') not in (0, leader))
-            _until(lambda: _sample(scrape_port, 'omi_executor_task_active') == 2)
+            _until(lambda: _sample(scrape_port, 'omi_pinecone_mutations_inflight') == 2)
             assert _sample(scrape_port, 'fixture_events_total') == completed
             assert _sample(scrape_port, 'fixture_duration_seconds_count') == completed
             _read(port)
@@ -150,7 +215,7 @@ def test_metrics_and_maintenance_across_worker_replacement_and_term(tmp_path):
 
             with ThreadPoolExecutor(max_workers=1) as client:
                 inflight = client.submit(_read, port, '/slow')
-                _until(lambda: _sample(scrape_port, 'omi_executor_task_active') == 3)
+                _until(lambda: _sample(scrape_port, 'omi_pinecone_mutations_inflight') == 3)
                 started = time.monotonic()
                 parent.terminate()
                 assert inflight.result(timeout=5) == '"drained"'

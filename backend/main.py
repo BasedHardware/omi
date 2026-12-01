@@ -29,6 +29,7 @@ configure_logging(os.getenv('K_SERVICE') or 'backend', default_format='text', ac
 logger = logging.getLogger(__name__)
 
 import firebase_admin
+from anyio.to_thread import current_default_thread_limiter
 from fastapi import FastAPI, Request
 from starlette.middleware.cors import CORSMiddleware
 from starlette.responses import JSONResponse
@@ -46,11 +47,13 @@ from utils.observability.external_lists import ExternalListMetricsMiddleware
 
 # app_roles imports every router (the route table) in the original order.
 from app_roles import AppRole, mount_routers, role_from_env
+from config.batch_pipeline import projection_pump_enabled
 from config.process_role import ProcessRole, SERVING_ENV, startup_process_role
 from database.batch_account_authority import ErasedAccountMutationRefused
 from routers import messaging  # also used directly for the adapter runtime below
 from routers.listen.registry import proactive_message_dispatcher
 
+from utils import mcp_daily_rollup
 from utils.other.timeout import TimeoutMiddleware
 from utils.observability import log_langsmith_status
 from utils.subscription import validate_stripe_price_ids
@@ -59,7 +62,10 @@ from utils.http_client import close_all_clients
 from utils.metrics import start_metrics_sidecar_server, stop_metrics_sidecar_server
 from utils.observability.sync_phases import shutdown_sync_metrics
 from utils.sync.cap_hold_lifecycle import flush_active
+from utils.sync.worker_maintenance import run_instance_maintenance
+from utils.sync.worker_metrics import start_worker_metrics
 from utils.executors import (
+    MonitoredThreadPoolExecutor,
     drain_background_tasks,
     log_executor_health,
     run_blocking,
@@ -260,10 +266,6 @@ async def startup_event():
     full = startup_process_role() is ProcessRole.ALL
     directory = worker_directory()
     if directory:
-        from anyio.to_thread import current_default_thread_limiter
-        from config.batch_pipeline import projection_pump_enabled
-        from utils.executors import MonitoredThreadPoolExecutor
-
         if not full or projection_pump_enabled() or os.environ.get(SERVING_ENV, '').strip().lower() == 'true':
             raise RuntimeError('The backend-sync two-worker profile requires the batch pump and serving loops off')
         # Starlette's sync work and asyncio.to_thread use independent pools.
@@ -280,8 +282,6 @@ async def startup_event():
         app.state.messaging_runtime = await start_adapters(messaging.register_adapter)
     install_month_shadow()
     if directory:
-        from utils.sync.worker_metrics import start_worker_metrics
-
         app.state.sync_worker_metrics = start_worker_metrics(directory)
     else:
         start_metrics_sidecar_server()
@@ -301,7 +301,6 @@ async def startup_event():
     if not full:
         return
     if directory:
-        from utils.sync.worker_maintenance import run_instance_maintenance
 
         def start_leader_duties() -> None:
             start_soniox_usage_if_configured(start_background_task)
@@ -315,8 +314,6 @@ async def startup_event():
 
 def _start_maintenance() -> None:
     if OMI_APP_ROLE in (AppRole.ALL, AppRole.API):
-        from utils import mcp_daily_rollup
-
         if mcp_daily_rollup.enabled():
             start_background_task(mcp_daily_rollup.sweep_forever(), name='mcp_daily_rollup')
     # Drain account-deletion wipes orphaned by a previous deploy/restart. Offloaded
