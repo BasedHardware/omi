@@ -5,12 +5,14 @@ from unittest.mock import AsyncMock, Mock
 
 import fakeredis
 import pytest
+from fastapi import HTTPException
 
 from config.conversations_v3 import SPEECH_LANDED_FIELD
 from config import reliability_experiments
 from config.reliability_experiments import ENV, MANUAL_END_LANDING_WAKE_FLAG_KEY
+from routers import conversations_v3_tasks as route
 from utils import omi_flags, reliability_flags
-from utils.conversations.v3 import finish_landing, metrics, triggers
+from utils.conversations.v3 import finish_landing, metrics, outline, policy, service, triggers
 
 UID = 'owner'
 FINAL = 'last-recording'
@@ -111,9 +113,6 @@ def test_ordinary_wake_survives_missing_or_failed_hint(monkeypatch, projected, f
 
 @pytest.mark.asyncio
 async def test_landing_task_retries_busy_builder_on_shared_queue(monkeypatch):
-    from fastapi import HTTPException
-    from routers import conversations_v3_tasks as route
-
     now = datetime.now(timezone.utc)
     body = route.ReconcileRequest(uid=UID, finish_landed_at=now)
     builder = AsyncMock(side_effect=['busy', 'committed'])
@@ -127,8 +126,6 @@ async def test_landing_task_retries_busy_builder_on_shared_queue(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_held_cut_keeps_the_timed_wake(monkeypatch):
-    from utils.conversations.v3 import outline, policy, service
-
     now = datetime.now(timezone.utc)
     until = now + policy.FINISH_WAIT
     enqueue = Mock()
@@ -156,8 +153,6 @@ async def test_held_cut_keeps_the_timed_wake(monkeypatch):
 
 @pytest.mark.parametrize('arm_name', ['off', 'on'])
 def test_release_records_latest_awaited_landing_in_both_arms(monkeypatch, projected, arm_name):
-    from utils.conversations.v3 import policy
-
     _, ordinary, _ = projected
     dispatch = Mock(return_value=True)
     monkeypatch.setattr(triggers, 'enqueue_named_task', dispatch)
@@ -192,8 +187,6 @@ def test_release_records_latest_awaited_landing_in_both_arms(monkeypatch, projec
 
 @pytest.mark.parametrize('revision', [0, 1, 2])
 def test_release_racing_projection_callback_uses_only_first_revision(monkeypatch, projected, revision):
-    from utils.conversations.v3 import policy
-
     now = datetime.now(timezone.utc)
     cut = now - timedelta(seconds=35)
     release = Mock()
