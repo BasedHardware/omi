@@ -13,7 +13,7 @@ call and nothing else.
   (`fresh_recovery_candidates`, served by the existing state / recovery_state / enqueued_at index), and hands
   them to the same `dispatch` the sweep uses, four at a time. A unit leaves the page when `prepare` moves it to
   `prepared`.
-- `BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS` (60..604800, default off, read only with the fresh window on).
+- `BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS` (longer than the active fresh window, through held expiry at 7 days, default off).
   A second page of the window pass with the same query over a longer window, an eighth of a pass at a time, to
   drain older stock in age order.
 - Rule `recovery_fresh_dispatch` in the Omi flag store: both pages act only on owners the rule admits. Rows of
@@ -25,7 +25,8 @@ call and nothing else.
 No fence changes: `RecoveryStore.prepare`, the wake lease and `RecoveryStore.start` are called exactly as before.
 The window pass and the sweep may reach the same unit; `prepare` and the wake claim's compare-and-set already
 keep two dispatchers of one unit apart (two instances run the sweep today). A failed window page logs
-`action=fresh_page outcome=retry` and dispatches nothing.
+`action=<lane>_page outcome=retry` and resets that cursor. Candidates from previous pages and the other lane
+can still dispatch.
 
 Contract: [batch pipeline](../../listen_pusher_pipeline.mdx).
 
@@ -60,6 +61,10 @@ Measured in production on 2026-11-30 (job rows, time and state fields only; requ
 3. At 100%, widen the fresh window (up to 6 h) so a unit refused late after a GPU queue wait is still inside it.
    Set the catch-up window (up to 7 days) while the recovery queue and the builder queues have room, and unset
    it when the stock is gone.
+
+For a trial account, confirm its affected job rows reached `recovery.prepared_at` and compare that timestamp
+with `quarantined_at` for the refusal delay and `enqueued_at` for the full admission-to-recovery delay. The
+histogram aggregates by cohort across the fleet and the gauge reports the active leader’s page across owners.
 
 Series added (prefix `omi_batch_pipeline_`, already kept by the sync-fleet scrape rule):
 

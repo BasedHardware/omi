@@ -8353,12 +8353,19 @@ serving reconciliation loop prepares the existing fenced recovery intent and
 queues a named HTTP task on `BATCH_PIPELINE_RECOVERY_TASKS_QUEUE` (falling back
 to `SYNC_TASKS_QUEUE` when unset), using `SYNC_TASKS_INVOKER_SA`. Production
 integration declares `batch-quarantine-recovery`; the existing backend deploy
-action provisions it before the integration revision, with 16 concurrent
+action reads its queue settings from the production ops file before the integration revision. It allows 64 concurrent
 dispatches, eight dispatches/second and five attempts. This keeps accepted-work
 recovery independent of legacy sync queue saturation without changing the paid
 intent or provider budget. Dev retains its existing queue. To roll back queue
 isolation, clear `BATCH_PIPELINE_RECOVERY_TASKS_QUEUE` on integration; keep
 request-based recovery enabled. Queued wakes in either queue remain fenced.
+The maintenance leader can also hand recently admitted, still-held units to the same recovery path
+oldest first. Set `BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS` (60 seconds to six hours) and
+admit the account to `recovery_fresh_dispatch` to enable this pass. The optional
+`BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS` must exceed the fresh window and may extend to
+the seven-day held expiry. It drains older work in batches of one eighth the configured dispatch size.
+Both windows default to off. The ordinary sweep keeps serving other units.
+
 The target is `BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE` (integration's own HTTPS
 origin, declared separately from the worker audience in dev and prod) plus
 `/v2/batch-pipeline/recover-quarantine`; the audience must be an HTTPS origin.

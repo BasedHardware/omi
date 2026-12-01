@@ -62,14 +62,26 @@ def test_fresh_window_is_off_unless_a_bounded_value_is_set(monkeypatch, value, e
 
 @pytest.mark.parametrize(
     'value,expected',
-    [(None, 0), ('off', 0), ('0', 0), ('59', 0), ('60', 60), ('86400', 86400), ('604800', 604800), ('604801', 0)]
+    [
+        (None, 0),
+        ('off', 0),
+        ('0', 0),
+        ('59', 0),
+        ('60', 0),
+        ('899', 0),
+        ('900', 0),
+        ('901', 901),
+        ('86400', 86400),
+        ('604800', 604800),
+        ('604801', 0),
+    ]
     + [('x', 0)],
 )
 def test_catchup_window_is_off_unless_a_bounded_value_is_set(monkeypatch, value, expected):
     monkeypatch.delenv('BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS', raising=False)
     if value is not None:
         monkeypatch.setenv('BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS', value)
-    assert recovery_catchup_window_seconds() == expected
+    assert recovery_catchup_window_seconds(900) == expected
 
 
 class _FreshQuery:

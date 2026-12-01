@@ -521,13 +521,10 @@ def recovery_fresh_window_seconds() -> int:
     return value if RECOVERY_FRESH_WINDOW_MIN <= value <= RECOVERY_FRESH_WINDOW_MAX else 0
 
 
-RECOVERY_CATCHUP_WINDOW_MAX = 604800
-
-
-def recovery_catchup_window_seconds() -> int:
+def recovery_catchup_window_seconds(fresh_window: int) -> int:
     """Default off (0). Only read while the fresh window is on.
 
-    A value from the fresh window's minimum up to 7 days adds a second, paced page to the
+    A horizon longer than the fresh window, up to the held expiry, adds a second, paced page to the
     window pass: the oldest units admitted inside that window that still wait for a
     recovery intent, an eighth of a pass at a time. It drains stock the fresh window no
     longer covers in age order instead of leaving it to the document-order walk. Seven
@@ -540,7 +537,7 @@ def recovery_catchup_window_seconds() -> int:
         value = int(raw)
     except ValueError:
         return 0
-    return value if RECOVERY_FRESH_WINDOW_MIN <= value <= RECOVERY_CATCHUP_WINDOW_MAX else 0
+    return value if 0 < fresh_window < value <= HELD_DEAD_LETTER_SECONDS else 0
 
 
 # Window candidates handed to recovery side by side in one pass. Each hand-off is the same fenced

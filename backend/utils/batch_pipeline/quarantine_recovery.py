@@ -1000,7 +1000,7 @@ class QuarantineRecovery:
         window = recovery_fresh_window_seconds()
         fresh = self._window_candidates('fresh', window, budget)
         catchup = self._window_candidates(
-            'catchup', recovery_catchup_window_seconds() if window else 0, max(1, budget // CATCHUP_SHARE_DIVISOR)
+            'catchup', recovery_catchup_window_seconds(window) if window else 0, max(1, budget // CATCHUP_SHARE_DIVISOR)
         )
         planned, taken = [], set()
         for lane, rows in (('fresh', fresh), ('catchup', catchup)):
