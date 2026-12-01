@@ -14,6 +14,7 @@ type notesOperation struct {
 	Step         string `json:"step"`
 	InputHash    string `json:"input_hash"`
 	SyncRevision int64  `json:"sync_revision"`
+	Protocol     int    `json:"protocol,omitempty"`
 }
 
 type recoveredNotes struct {

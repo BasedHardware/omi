@@ -14,12 +14,12 @@ func TestStatusUsesQueueAttemptsAndDispositions(t *testing.T) {
 		attempt int
 		want    JobStatus
 	}{
-		{queue.StateReady, nil, 0, JobStatus{"queued", 0, "unknown"}},
-		{queue.StateWaiting, nil, 2, JobStatus{"queued", 2, "unknown"}},
-		{queue.StateLeased, nil, 3, JobStatus{"leased", 2, "unknown"}},
-		{queue.StateParked, new(queue.TerminalFailure), 3, JobStatus{"dead_letter", 3, "failure"}},
-		{queue.StateCompleted, new(queue.TerminalSuccess), 3, JobStatus{"completed", 2, "success"}},
-		{queue.StateCompleted, new(queue.TerminalFenced), 3, JobStatus{"completed", 2, "stale"}},
+		{queue.StateReady, nil, 0, JobStatus{Status: "queued", TerminalOutcome: "unknown"}},
+		{queue.StateWaiting, nil, 2, JobStatus{Status: "queued", AttemptCount: 2, TerminalOutcome: "unknown"}},
+		{queue.StateLeased, nil, 3, JobStatus{Status: "leased", AttemptCount: 2, TerminalOutcome: "unknown"}},
+		{queue.StateParked, new(queue.TerminalFailure), 3, JobStatus{Status: "dead_letter", AttemptCount: 3, TerminalOutcome: "failure"}},
+		{queue.StateCompleted, new(queue.TerminalSuccess), 3, JobStatus{Status: "completed", AttemptCount: 2, TerminalOutcome: "success"}},
+		{queue.StateCompleted, new(queue.TerminalFenced), 3, JobStatus{Status: "completed", AttemptCount: 2, TerminalOutcome: "stale"}},
 	} {
 		status, err := projectJobStatus(queue.Job{State: tc.state, Attempts: tc.attempt, Outcome: tc.result})
 		if err != nil || status != tc.want {

@@ -13,6 +13,8 @@ type JobStatus struct {
 	Status          string `json:"status"`
 	AttemptCount    int    `json:"attempt_count"`
 	TerminalOutcome string `json:"terminal_outcome"`
+	OwnerEpoch      int64  `json:"owner_epoch,omitempty"`
+	QueueEpoch      int64  `json:"queue_epoch,omitempty"`
 }
 
 // Status resolves the queue projection for this ordinary-sync revision.
@@ -30,7 +32,11 @@ func (s *Service) Status(ctx context.Context, ref Ref, revision int64) (JobStatu
 		intent.Trigger != rules.SyncUpdate || intent.RequiresBYOK {
 		return JobStatus{}, ErrStale
 	}
-	return projectJobStatus(job)
+	status, err := projectJobStatus(job)
+	if err == nil && intent.FoldedSync() {
+		status.OwnerEpoch, status.QueueEpoch = intent.OwnerEpoch, job.Token
+	}
+	return status, err
 }
 
 func projectJobStatus(job queue.Job) (JobStatus, error) {

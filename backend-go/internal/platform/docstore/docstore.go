@@ -212,17 +212,30 @@ type Tx struct {
 // live is checked before the transaction starts and again after fn returns, immediately
 // before the commit: a caller whose guard ended while fn ran commits nothing.
 func (s *Store) Fenced(ctx context.Context, live Live, owner string, fn func(*Tx) error) error {
+	_, err := s.fenced(ctx, live, owner, fn)
+	return err
+}
+
+// FencedLimited preserves both live checks and the deletion fence and caps
+// transaction attempts, including the initial attempt.
+func (s *Store) FencedLimited(ctx context.Context, live Live, owner string, attempts int, fn func(*Tx) error) (int, error) {
+	return s.fenced(ctx, live, owner, fn, firestore.MaxAttempts(attempts))
+}
+
+func (s *Store) fenced(ctx context.Context, live Live, owner string, fn func(*Tx) error, options ...firestore.TransactionOption) (int, error) {
 	if err := live.Err(); err != nil {
-		return err
+		return 0, err
 	}
 	if live.Tenant() != owner {
-		return ErrOwnerMismatch
+		return 0, ErrOwnerMismatch
 	}
 	marker, err := Doc(MarkerCollection, owner)
 	if err != nil {
-		return err
+		return 0, err
 	}
+	attempts := 0
 	err = s.client.RunTransaction(ctx, func(_ context.Context, tx *firestore.Transaction) error {
+		attempts++
 		fenced := &Tx{store: s, tx: tx}
 		var fields map[string]any
 		exists, getErr := fenced.Get(marker, &fields)
@@ -236,8 +249,8 @@ func (s *Store) Fenced(ctx context.Context, live Live, owner string, fn func(*Tx
 			return fnErr
 		}
 		return live.Err()
-	})
-	return classify(err)
+	}, options...)
+	return attempts, classify(err)
 }
 
 // Get reads a document into dst, a pointer to a struct or map. It reports false when the

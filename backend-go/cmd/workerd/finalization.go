@@ -18,6 +18,11 @@ import (
 // conversation port and the finalization lifecycle store. Registration still
 // requires the serving gateway and the remaining effect ports.
 func wireFinalizationDocuments(service *finalization.Service, store finalizationdocs.Store, offload conversations.TranscriptReader, notesDedupe bool) {
+	if store.SyncOnly {
+		store.StageSyncBind = conversations.StageSyncBind
+		service.Folded = store
+		service.Handback = store
+	}
 	service.Outbox = store
 	service.Lifecycle = store
 	service.Replay = store

@@ -31,6 +31,7 @@ router = APIRouter()
 Identifier = Annotated[str, StringConstraints(pattern=r'^[A-Za-z0-9_-]{1,256}$')]
 Positive = Annotated[int, Field(strict=True, gt=0)]
 RECEIPTS = 'go_sync_reference_operations'
+CUSTODY = 'go_finalization_custody'
 APP_OUTPUT_FIELDS = ('apps_results', 'suggested_summarization_apps')
 
 
@@ -96,6 +97,7 @@ class ReferenceRequest(BaseModel):
     ]
     operation: Annotated[str, StringConstraints(pattern=r'^op_[0-9a-f]{40}$')]
     action_items: Annotated[list, Field(max_length=64)] | None = None
+    owner_epoch: Annotated[int, Field(ge=0, strict=True)] = 0
 
     def expected_operation(self) -> str:
         material = f'{self.job}\0sync-reference:{self.step}:{self.sync_revision}'
@@ -115,6 +117,11 @@ def _owns(row: dict, job: dict, req: ReferenceRequest) -> bool:
     mirror_epoch = job.get('go_lease_epoch')
     return (
         row.get('finalization_engine') == job.get('finalization_engine') == 'go'
+        and (
+            (job.get('generation') == 'conversation_v1' and job.get('job_id') == req.job and epoch == req.owner_epoch)
+            if req.owner_epoch
+            else CUSTODY not in row
+        )
         and type(epoch) is int
         and epoch > 0
         and job.get('finalization_owner_epoch') == epoch
@@ -130,6 +137,19 @@ def _owns(row: dict, job: dict, req: ReferenceRequest) -> bool:
         and mirror_epoch == job.get('lease_epoch')
         and not job.get('requires_byok')
     )
+
+
+def _folded_job(row):
+    custody = row.get(CUSTODY)
+    return custody if isinstance(custody, dict) else {}
+
+
+def _job_fields(req, fields):
+    return {f'{CUSTODY}.{name}': value for name, value in fields.items()} if req.owner_epoch else fields
+
+
+def _reference_transaction(client, req):
+    return client.transaction(max_attempts=3) if req.owner_epoch else client.transaction()
 
 
 def _eligible(row: dict) -> bool:
@@ -197,11 +217,20 @@ def _read_or_reserve(
     user = client.collection('users').document(req.owner)
     job_ref = client.collection('conversation_finalization_jobs').document(req.job)
     row_ref = user.collection('conversations').document(req.conversation)
+    if req.owner_epoch:
+        job_ref = row_ref
+        job_version = None
 
     @firestore.transactional
     def claim(txn, prior=None):
-        row = row_ref.get(transaction=txn).to_dict() or {}
-        if prior is None:
+        if req.owner_epoch and _deletion_blocks(client, txn, req):
+            return 'ownership_changed', None
+        source = row_ref.get(transaction=txn)
+        row = source.to_dict() or {}
+        if req.owner_epoch:
+            job = _folded_job(row)
+            observed = _JobVersion(job, source.update_time)
+        elif prior is None:
             snapshot = job_ref.get(transaction=txn)
             job = snapshot.to_dict() or {}
             observed = _JobVersion(job, snapshot.update_time)
@@ -232,7 +261,7 @@ def _read_or_reserve(
             return 'unsupported_row', None
         if not reserve:
             # Notes can return transcript content.
-            if req.step == 'notes' and _deletion_blocks(client, txn, req):
+            if not req.owner_epoch and req.step == 'notes' and _deletion_blocks(client, txn, req):
                 return 'ownership_changed', None
             return 'owned', row, observed
         journal = job.get(RECEIPTS) or {}
@@ -248,14 +277,14 @@ def _read_or_reserve(
             return 'operation_unsettled', None
         if len(journal) >= 16:
             return 'operation_unsettled', None
-        if _deletion_blocks(client, txn, req):
+        if not req.owner_epoch and _deletion_blocks(client, txn, req):
             return 'ownership_changed', None
         option = client.write_option(last_update_time=prior.updated_at) if prior is not None else None
-        txn.update(job_ref, {f'{RECEIPTS}.{key}': 'reserved'}, option=option)
+        txn.update(job_ref, _job_fields(req, {f'{RECEIPTS}.{key}': 'reserved'}), option=option)
         return 'owned', row, observed
 
     prior = job_version if reserve and job_version and job_version.updated_at else None
-    txn = client.transaction()
+    txn = _reference_transaction(client, req)
     result = None
     if prior is not None:
         try:
@@ -282,7 +311,7 @@ def _read_or_reserve(
     return result[:2]
 
 
-def _current_output_row(client, txn, req: ReferenceRequest, job: dict, *, row=None):
+def _current_output_row(client, txn, req: ReferenceRequest, job: dict, *, row=None, deletion_checked=False):
     user = client.collection('users').document(req.owner)
     ref = user.collection('conversations').document(req.conversation)
     if row is None:
@@ -292,7 +321,7 @@ def _current_output_row(client, txn, req: ReferenceRequest, job: dict, *, row=No
         or not _eligible(row)
         or row.get('sync_content_revision') != req.sync_revision
         or not _current_fanout(row, job, req)
-        or _deletion_blocks(client, txn, req)
+        or (not deletion_checked and _deletion_blocks(client, txn, req))
     ):
         return ref, None
     return ref, row
@@ -337,22 +366,37 @@ def _settle(
     job_version: _JobVersion | None = None,
 ) -> bool:
     job_ref = client.collection('conversation_finalization_jobs').document(req.job)
+    if req.owner_epoch:
+        job_ref = client.collection('users').document(req.owner).collection('conversations').document(req.conversation)
+        job_version = None
 
     @firestore.transactional
     def commit(txn, prior=None):
-        job = prior.row if prior is not None else job_ref.get(transaction=txn).to_dict() or {}
+        source = None
+        if req.owner_epoch:
+            if _deletion_blocks(client, txn, req):
+                return False
+            source = job_ref.get(transaction=txn).to_dict() or {}
+            job = _folded_job(source)
+            if not _owns(source, job, req):
+                return False
+        else:
+            job = prior.row if prior is not None else job_ref.get(transaction=txn).to_dict() or {}
         key = req.operation
         journal = job.get(RECEIPTS) or {}
         if job.get('finalization_engine') != 'go' or journal.get(key) != 'reserved':
             return False
+        folded_output = {}
         if req.step == 'effects':
             from utils.home_feed.projection import stamp
 
-            ref, row = _current_output_row(client, txn, req, job)
+            ref, row = _current_output_row(client, txn, req, job, row=source, deletion_checked=bool(req.owner_epoch))
             if row is not None:
                 fields = _effect_fields(row, *effects_write) if effects_write is not None else {}
                 fields.update(stamp(req.owner, row | fields, 'conversation'))
-                if fields:
+                if req.owner_epoch:
+                    folded_output = fields
+                elif fields:
                     txn.update(ref, fields)
         # Record the original operation even if a sync append advanced its input.
         # Handback may only proceed after a reservation's outcome is resolved.
@@ -360,7 +404,7 @@ def _settle(
         if req.step.startswith('relevance-'):
             job_fields[f'go_sync_reference_relevance.{req.operation}'] = relevance_result
         option = client.write_option(last_update_time=prior.updated_at) if prior is not None else None
-        txn.update(job_ref, job_fields, option=option)
+        txn.update(job_ref, folded_output | _job_fields(req, job_fields), option=option)
         return True
 
     if job_version is not None and job_version.updated_at is not None:
@@ -368,7 +412,7 @@ def _settle(
             return commit(client.transaction(), job_version)
         except (FailedPrecondition, NotFound):
             pass
-    return commit(client.transaction())
+    return commit(_reference_transaction(client, req))
 
 
 class _RelevanceOperation:

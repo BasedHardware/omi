@@ -17,6 +17,20 @@ type Outbox interface {
 	Admit(ctx context.Context, a queue.Admitting, req AdmissionRequest, decide func(rules.AdmissionFacts) rules.AdmissionAction) (Intent, error)
 }
 
+// FoldedAdmission plans from the serving source and arbitrates bind versus
+// expiry on that same conversation. Planning never transfers custody.
+type FoldedAdmission interface {
+	PlanFoldedSync(context.Context, queue.Admitting, Ref) (intent Intent, bound bool, err error)
+	BindFoldedSync(context.Context, queue.Admitting, Intent) error
+	ExpireFoldedSync(context.Context, queue.Guarded, Intent) (bool, error)
+}
+
+// FoldedHandback changes epoch and adopts settled progress in one Firestore
+// transaction. The caller must first establish terminal SQL custody.
+type FoldedHandback interface {
+	HandbackFoldedSync(context.Context, queue.Admitting, Intent) error
+}
+
 // Claim identifies this invocation's immutable intent and queue fencing token.
 // A lifecycle write must check the token and its authoritative document state
 // in the same transaction as the write.
@@ -26,6 +40,7 @@ type Claim struct {
 	BudgetRequeues int
 	LiveBYOK       bool
 	Reconcile      bool
+	Initializing   bool
 }
 
 // Conversation is the guarded document snapshot used by ordinary finalization.

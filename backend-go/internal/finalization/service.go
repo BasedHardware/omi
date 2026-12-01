@@ -11,8 +11,13 @@ import (
 // Service admits durable intents and runs ordinary finalization. The binary
 // supplies the ports. Admitting and running can be deployed separately.
 type Service struct {
+	InterruptedHandback InterruptedNotesHandback
+	ConfirmNotesReceipt CommittedNotesLookup
+
 	Queue        *queue.Store
 	Outbox       Outbox
+	Folded       FoldedAdmission
+	Handback     FoldedHandback
 	Documents    Documents
 	Lifecycle    Lifecycle
 	Replay       ReplayStore
@@ -35,6 +40,12 @@ func (s *Service) Admit(ctx context.Context, req AdmissionRequest) (Intent, erro
 	}
 	if (req.RequiresDispatch || req.Trigger == rules.SilentBackfill) && !req.DispatchAvailable {
 		return Intent{}, ErrDispatchUnavailable
+	}
+	if req.Trigger == rules.SyncUpdate {
+		if req.RequiresBYOK || !req.DispatchAvailable || s.Folded == nil {
+			return Intent{}, ErrDispatchUnavailable
+		}
+		return s.admitFoldedSync(ctx, req)
 	}
 	if req.Trigger == rules.SilentBackfill && (req.BackfillRunID == "" || req.ExpectedUpdateTime.IsZero() || req.RequiresBYOK) {
 		return Intent{}, ErrInvalid
@@ -60,6 +71,28 @@ func (s *Service) Admit(ctx context.Context, req AdmissionRequest) (Intent, erro
 // Dispatch enqueues an already accepted intent. It is safe to repeat after
 // either a failed enqueue or a lost dispatch response.
 func (s *Service) Dispatch(ctx context.Context, in Intent) (queue.Job, error) {
+	if in.FoldedSync() {
+		return queue.Job{}, ErrInvalid
+	}
+	return s.enqueue(ctx, in)
+}
+
+// StageFoldedSync persists the SQL half of admission without binding the
+// conversation. Only a queue with the folded generation declared can stage
+// it. Its worker must acquire the matching durable conversation binding
+// before running effects.
+func (s *Service) StageFoldedSync(ctx context.Context, in Intent) (queue.Job, error) {
+	if !in.FoldedSync() {
+		return queue.Job{}, ErrInvalid
+	}
+	job, err := s.enqueue(ctx, in)
+	if err == nil && job.Outcome != nil {
+		return queue.Job{}, queue.ErrState
+	}
+	return job, err
+}
+
+func (s *Service) enqueue(ctx context.Context, in Intent) (queue.Job, error) {
 	var job queue.Job
 	err := s.Queue.Tenant(ctx, in.Ref.Owner, func(scope *queue.Scope) error {
 		var err error
@@ -92,7 +125,8 @@ func (s *Service) Work(ctx context.Context, run *queue.Run) queue.Outcome {
 	if err != nil {
 		return queue.Fail(CauseInvalid)
 	}
-	claim := Claim{Intent: in, Epoch: run.Job().Token, BudgetRequeues: run.Job().BudgetRequeues, LiveBYOK: run.Secret() != ""}
+	claim := Claim{Intent: in, Epoch: run.Job().Token, BudgetRequeues: run.Job().BudgetRequeues,
+		LiveBYOK: run.Secret() != "", Initializing: run.Job().Initializing}
 	state, snapshot, err := s.beginWork(ctx, run, claim)
 	if err != nil {
 		return s.workError(ctx, run, claim, err)
@@ -210,6 +244,9 @@ func (s *Service) completion(ctx context.Context, run guardedRun, claim Claim) (
 }
 
 func (s *Service) workError(ctx context.Context, run *queue.Run, claim Claim, err error) queue.Outcome {
+	if errors.Is(err, ErrFoldedUnbound) && run.Job().Initializing {
+		return queue.Retry(CauseStore, 0)
+	}
 	if !errors.Is(err, ErrStale) {
 		return queue.FromError(err, CauseStore)
 	}
@@ -240,8 +277,25 @@ func (s *Service) Exhausted(ctx context.Context, run *queue.Reconcile) queue.Res
 	if err != nil {
 		return queue.Park()
 	}
-	claim := Claim{Intent: in, Epoch: run.Job().Token, BudgetRequeues: run.Job().BudgetRequeues, LiveBYOK: run.Secret() != "", Reconcile: true}
+	if in.FoldedSync() && run.Job().Initializing && s.Folded != nil {
+		expired, expireErr := s.expireFoldedSync(ctx, run, in)
+		if errors.Is(expireErr, queue.ErrLease) || errors.Is(expireErr, context.Canceled) {
+			return queue.Dropped()
+		}
+		if expireErr != nil {
+			return queue.RecoverInitialization(false)
+		}
+		if expired {
+			return queue.Fenced(CauseStale)
+		}
+		return queue.RecoverInitialization(true)
+	}
+	claim := Claim{Intent: in, Epoch: run.Job().Token, BudgetRequeues: run.Job().BudgetRequeues,
+		LiveBYOK: run.Secret() != "", Reconcile: true, Initializing: run.Job().Initializing}
 	state, err := s.begin(ctx, run, claim)
+	if errors.Is(err, ErrFoldedUnbound) && run.Job().Initializing {
+		return queue.Fenced(CauseStale)
+	}
 	if errors.Is(err, ErrStale) {
 		state, err = s.completion(ctx, run, claim)
 	}

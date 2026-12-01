@@ -34,7 +34,7 @@ type terminalRequest struct {
 
 func (s Store) finish(ctx context.Context, g queue.Guarded, claim finalization.Claim, request terminalRequest) (finalization.TerminalState, error) {
 	var state finalization.TerminalState
-	err := s.withJob(ctx, g, claim, func(tx *docstore.Tx, ref docstore.Ref, job document, now time.Time, bound boundReader) error {
+	err := s.withJob(ctx, g, claim, "terminal", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
 		var finishErr error
 		state, finishErr = finish(tx, ref, job, claim, request, now, bound)
 		return finishErr
@@ -48,7 +48,7 @@ func (s Store) finish(ctx context.Context, g queue.Guarded, claim finalization.C
 	return state, nil
 }
 
-func finish(tx *docstore.Tx, ref docstore.Ref, job document, claim finalization.Claim, req terminalRequest, now time.Time, bound boundReader) (finalization.TerminalState, error) {
+func finish(tx *docstore.Tx, ref jobTarget, job document, claim finalization.Claim, req terminalRequest, now time.Time, bound boundReader) (finalization.TerminalState, error) {
 	if state := terminal(job); state != finalization.TerminalPending {
 		return state, nil
 	}
@@ -94,7 +94,7 @@ func prepareTerminalConversation(tx *docstore.Tx, claim finalization.Claim, req 
 	return req.state, update, err
 }
 
-func closeJob(tx *docstore.Tx, ref docstore.Ref, job document, state finalization.TerminalState, cause queue.Cause, now time.Time) error {
+func closeJob(tx *docstore.Tx, ref jobTarget, job document, state finalization.TerminalState, cause queue.Cause, now time.Time) error {
 	delta := map[string]int64{field[string](job, "status"): -1}
 	status, outcome := completed, "success"
 	job["last_failure_code"] = nil
@@ -119,7 +119,7 @@ func closeJob(tx *docstore.Tx, ref docstore.Ref, job document, state finalizatio
 	if err := addProjection(tx, job, delta); err != nil {
 		return err
 	}
-	return tx.Set(ref, job)
+	return ref.replace(tx, job)
 }
 
 func terminal(job document) finalization.TerminalState {

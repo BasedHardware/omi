@@ -13,17 +13,18 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"google.golang.org/api/idtoken"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/finalizationdocs"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/integrations"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/llmgateway"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/syncfinalization"
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
-	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/integrationfanout"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
@@ -86,8 +87,15 @@ func TestOrdinarySyncReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(transport.Close)
+	var attemptsMu sync.Mutex
+	attempts := map[string][]int{}
 	wireFinalizationDocuments(runtime.family, finalizationdocs.Store{
 		Docs: docs, Codec: crypt.New(input.Key), Clock: clk, SyncOnly: true,
+		ObserveFoldedAttempts: func(phase string, count int) {
+			attemptsMu.Lock()
+			defer attemptsMu.Unlock()
+			attempts[phase] = append(attempts[phase], count)
+		},
 	}, nil, true)
 	wireSyncFinalizationReference(runtime.family, syncfinalization.Reference{
 		Client: transport, Bearer: func(context.Context) (string, error) { return "replay-only", nil },
@@ -96,11 +104,7 @@ func TestOrdinarySyncReplay(t *testing.T) {
 		Sender: replayRecipient(origin, transport), Receipts: integrations.Receipts{Store: docs},
 	}}
 
-	ref := finalization.Ref{Owner: input.Owner, ID: input.Conversation}
-	intent := finalization.Intent{Ref: ref, JobID: finalization.JobID(ref, 1), Revision: 1, Trigger: rules.SyncUpdate}
-	if _, err := runtime.family.Dispatch(t.Context(), intent); err != nil {
-		t.Fatal(err)
-	}
+	intent := replaySyncAdmission(t, runtime.family, input)
 	if input.CheckStatus {
 		reportReplayStatus(t, runtime.family, intent, "QUEUED")
 	}
@@ -127,6 +131,40 @@ func TestOrdinarySyncReplay(t *testing.T) {
 		replayServingErase(t, input.Owner, docs, harness)
 	}
 	fmt.Printf("ORDINARY_SYNC_RESULT=%s\nORDINARY_SYNC_CAUSE=%s\n", *job.Outcome, replayCause(job.Reason))
+	fmt.Printf("ORDINARY_SYNC_BINDING=%s,%d,%d\n", intent.JobID, intent.Revision, intent.OwnerEpoch)
+	attemptsMu.Lock()
+	attemptReport, err := json.Marshal(attempts)
+	attemptsMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Printf("ORDINARY_SYNC_ATTEMPTS=%s\n", attemptReport)
+}
+
+func replaySyncAdmission(t *testing.T, family *finalization.Service, input ordinaryReplayInput) finalization.Intent {
+	t.Helper()
+	body, err := json.Marshal(syncAdmissionRequest{Owner: input.Owner, Conversation: input.Conversation, PendingEpoch: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, syncAdmissionPath, bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer replay-only")
+	recorder := httptest.NewRecorder()
+	syncAdmissionEndpoint{
+		audience: "replay", caller: "sync-replay@example.invalid", family: family,
+		validate: func(context.Context, string, string) (*idtoken.Payload, error) {
+			return &idtoken.Payload{Issuer: "https://accounts.google.com",
+				Claims: map[string]any{"email": "sync-replay@example.invalid", "email_verified": true}}, nil
+		},
+	}.ServeHTTP(recorder, req)
+	var response syncAdmissionResponse
+	if recorder.Code != http.StatusOK || json.Unmarshal(recorder.Body.Bytes(), &response) != nil {
+		t.Fatalf("serving sync admission returned %d", recorder.Code)
+	}
+	return finalization.Intent{
+		Ref: finalization.Ref{Owner: input.Owner, ID: input.Conversation}, JobID: response.JobID,
+		Revision: response.Revision, OwnerEpoch: response.Epoch,
+	}
 }
 
 type ordinaryReplayInput struct {

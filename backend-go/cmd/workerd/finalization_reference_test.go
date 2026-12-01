@@ -97,7 +97,7 @@ func TestSyncFinalizationHandlerRunsOnlySeededGoWork(t *testing.T) {
 		t.Fatal("ordinary sync finalization handler did not register")
 	}
 	ref := finalization.Ref{Owner: "fixture-owner", ID: "fixture-sync"}
-	if _, admissionErr := service.Admit(t.Context(), finalization.AdmissionRequest{Ref: ref, Trigger: rules.SyncUpdate}); !errors.Is(admissionErr, finalizationdocs.ErrUnsupported) {
+	if _, admissionErr := service.Admit(t.Context(), finalization.AdmissionRequest{Ref: ref, Trigger: rules.SyncUpdate}); !errors.Is(admissionErr, finalization.ErrDispatchUnavailable) {
 		t.Fatalf("serving composition opened admission: %v", admissionErr)
 	}
 	cases := []struct {
