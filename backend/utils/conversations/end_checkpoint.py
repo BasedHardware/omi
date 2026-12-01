@@ -25,6 +25,20 @@ logger = logging.getLogger(__name__)
 WAIT_SECONDS = {'live': 5, 'batch': 30}
 
 
+async def _holds_speech(uid, conversation_id):
+    """The conversation exists and has transcript segments (not a speechless session placeholder)."""
+    from database import conversations as conversations_db
+    from utils.executors import db_executor, run_blocking
+
+    try:
+        conversation = await run_blocking(db_executor, conversations_db.get_conversation, uid, conversation_id)
+        return bool(conversation and conversation.get('transcript_segments'))
+    except Exception as error:
+        # Unknown is treated as written: today's pinning, never a looser one.
+        logger.warning('event=end_checkpoint_owner_lookup outcome=unavailable exception_type=%s', type(error).__name__)
+        return True
+
+
 async def bind_batch_owner(uid, end_id, candidate=None):
     from database.redis_db import get_async_redis_client
 
@@ -33,7 +47,15 @@ async def bind_batch_owner(uid, end_id, candidate=None):
     owner = await client.get(owner_key)
     if owner:
         return owner
-    candidate = candidate or await client.get(f'users:{uid}:in_progress_memory_id')
+    if not candidate:
+        candidate = await client.get(f'users:{uid}:in_progress_memory_id')
+        # Batch mode streams no speech, so the listen session's in-progress id names either no
+        # conversation or a speechless placeholder; the upload then creates the real one. Pinning
+        # the End to it would refuse that upload's receipt and hold the End for its whole bound
+        # (device runs 2026-11-30). Leave it unpinned: the receipt names the conversation the
+        # upload commits to.
+        if candidate and not await _holds_speech(uid, candidate):
+            candidate = None
     if candidate:
         if await client.set(owner_key, candidate, ex=TTL, nx=True):
             return candidate

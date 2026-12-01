@@ -83,6 +83,7 @@ async def test_socket_commit_before_http_finalize(receipts, http_first):
 @pytest.mark.asyncio
 async def test_timeout_and_batch_pin_survive_rollover(receipts, monkeypatch):
     uid, end_id = 'owner', str(uuid4())
+    monkeypatch.setattr(checkpoint, '_holds_speech', AsyncMock(return_value=True))
     receipts.data['users:owner:in_progress_memory_id'] = 'ending'
     assert await checkpoint.bind_batch_owner(uid, end_id) == 'ending'
     receipts.data['users:owner:in_progress_memory_id'] = 'successor'
@@ -183,3 +184,28 @@ async def test_unconfirmed_provider_flush_returns_timeout_and_fences_next_audio(
         {'type': 'end_checkpoint_ack', 'end_id': end_id, 'status': 'timeout'}
     )
     assert receiver._end_checkpoint_owner == owner
+
+
+@pytest.mark.asyncio
+async def test_batch_end_does_not_pin_a_speechless_in_progress_conversation(receipts, monkeypatch):
+    # Device runs 2026-11-30: in batch mode the listen session's in-progress id named no conversation, or a
+    # placeholder with no speech;
+    # the upload created the real one, its receipt was refused, and the End waited its full 30 s.
+    uid, end_id = 'owner', str(uuid4())
+    receipts.data['users:owner:in_progress_memory_id'] = 'never-written'
+    monkeypatch.setattr(checkpoint, '_holds_speech', AsyncMock(return_value=False))
+    assert await checkpoint.bind_batch_owner(uid, end_id) is None
+    assert checkpoint.key(uid, end_id) + ':owner' not in receipts.data
+    # An explicitly named conversation is still pinned as before.
+    assert await checkpoint.bind_batch_owner(uid, end_id, 'named') == 'named'
+
+
+@pytest.mark.asyncio
+async def test_a_placeholder_without_speech_does_not_count_as_holding_speech(monkeypatch):
+    from database import conversations as conversations_db
+
+    rows = {'placeholder': {'id': 'placeholder', 'transcript_segments': []}, 'spoken': {'transcript_segments': [{}]}}
+    monkeypatch.setattr(conversations_db, 'get_conversation', lambda uid, cid: rows.get(cid))
+    assert await checkpoint._holds_speech('owner', 'placeholder') is False
+    assert await checkpoint._holds_speech('owner', 'missing') is False
+    assert await checkpoint._holds_speech('owner', 'spoken') is True
