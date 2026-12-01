@@ -87,6 +87,7 @@ import 'package:omi/services/experiments/client_refactor_flags.dart';
 import 'package:omi/services/wals/upload_trace.dart';
 import 'package:omi/services/wals/upload_health.dart';
 import 'package:omi/services/wals/local_audio_retention.dart';
+import 'package:omi/services/phone_first/phone_first.dart';
 
 part 'capture_committed_custody.dart';
 part 'on_device_prepared_upload.dart';
@@ -2716,6 +2717,50 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
     return released;
   }
 
+  /// Phone-first (SCA-6157 C): the server answered `kept_on_device` for [wals]. They leave every
+  /// cloud drain ([Wal.onDeviceOnly]) and wait for the on-device runner, which transcribes them
+  /// and uploads only the transcript. Only [releaseKeptAudioForUpload] sends them to the cloud again.
+  Future<void> keepOnPhoneForAllowance(List<Wal> wals, int generation) async {
+    if (!_isCurrent(generation)) return;
+    for (final wal in wals) {
+      wal.status = WalStatus.miss;
+      wal.jobId = null;
+      wal.isSyncing = false;
+      wal.syncStartedAt = null;
+      wal.syncEtaSeconds = null;
+      wal.allowanceHeldUntil = 0;
+      wal.onDeviceOnly = true;
+      // Recording-time evidence stays "not phone-only"; a null would let the legacy import
+      // repair clear [Wal.onDeviceOnly] again on the next load.
+      wal.capturedOnDeviceOnly ??= false;
+      wal.keptForAllowance = true;
+    }
+    DebugLogManager.logEvent('wal_kept_on_device', {'walIds': wals.map((w) => w.id).toList()});
+    await _saveWalsToFile(generation);
+    _notifyUpdated(generation);
+  }
+
+  /// Recordings the server kept on this phone that are still waiting for on-device transcription.
+  List<Wal> get keptForAllowanceWals => _wals.where(isPhoneKeptWaiting).toList();
+
+  /// The user chose "Use this month's minutes" (or upgraded): phone-kept recordings the runner is
+  /// not transcribing now return to the ordinary cloud upload path. Returns how many moved.
+  Future<int> releaseKeptAudioForUpload() async {
+    final generation = _sessionGeneration;
+    var released = 0;
+    for (final wal in keptForAllowanceWals) {
+      if (_onDeviceClaims.contains(wal.id)) continue;
+      wal.onDeviceOnly = false;
+      wal.keptForAllowance = false;
+      wal.retryCount = 0;
+      released++;
+    }
+    if (released == 0 || !_isCurrent(generation)) return 0;
+    await _saveWalsToFile(generation);
+    _notifyUpdated(generation);
+    return released;
+  }
+
   List<Wal>? _publishedWals;
   WalTrackedList? _publishedSource;
   int _publishedRevision = -1;
@@ -3300,7 +3345,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         _observeNativeUpload(batchWals);
         UploadTrace.instance.accepted(oldest.id);
         UploadHealth.instance.recordAccepted();
-        if (result.completed != null) {
+        if (result.keptOnDevice) {
+          // Phone-first: over this month's cloud minutes. The server kept nothing; the phone does.
+          await keepOnPhoneForAllowance(batchWals, generation);
+        } else if (result.completed != null) {
           // 200 fast-path: server processed synchronously and returned a result.
           final r = result.completed!;
           final nowSeconds = _now().millisecondsSinceEpoch ~/ 1000;
@@ -3656,7 +3704,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
       mobileBatchUploadHold?.forget(walToSync);
 
       _observeNativeUpload([walToSync]);
-      if (result.completed != null) {
+      if (result.keptOnDevice) {
+        walToSync.holdForUser = false;
+        await keepOnPhoneForAllowance([walToSync], generation);
+      } else if (result.completed != null) {
         walToSync.holdForUser = false;
         final r = result.completed!;
         resp.newConversationIds.addAll(r.newConversationIds.where((id) => !resp.newConversationIds.contains(id)));

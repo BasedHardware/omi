@@ -12,6 +12,7 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/pages/apps/app_detail/app_detail.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
+import 'package:omi/pages/held_audio/held_audio_cards.dart';
 import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/widgets/freemium_switch_dialog.dart';
@@ -267,12 +268,22 @@ class SummaryRetryWidget extends StatelessWidget {
 /// A centred status: the server is still transcribing, so there is nothing to retry. A recording
 /// held by the free allowance adds its one action (Upgrade).
 class _SummaryWaitingNotice extends StatelessWidget {
-  const _SummaryWaitingNotice({super.key, required this.title, required this.body, this.actionLabel, this.onAction});
+  const _SummaryWaitingNotice({
+    super.key,
+    required this.title,
+    required this.body,
+    this.actionLabel,
+    this.onAction,
+    this.secondaryLabel,
+    this.onSecondary,
+  });
 
   final String title;
   final String body;
   final String? actionLabel;
   final Future<void> Function()? onAction;
+  final String? secondaryLabel;
+  final Future<void> Function()? onSecondary;
 
   @override
   Widget build(BuildContext context) {
@@ -289,7 +300,12 @@ class _SummaryWaitingNotice extends StatelessWidget {
           ),
           if (actionLabel != null && onAction != null) ...[
             const SizedBox(height: OmiSpacing.xl),
-            OmiButton.secondary(label: actionLabel!, onPressed: onAction),
+            OmiButton.secondary(key: const Key('summary_waiting_action'), label: actionLabel!, onPressed: onAction),
+          ],
+          if (secondaryLabel != null && onSecondary != null) ...[
+            const SizedBox(height: OmiSpacing.sm),
+            OmiButton.tertiary(
+                key: const Key('summary_waiting_secondary'), label: secondaryLabel!, onPressed: onSecondary),
           ],
         ],
       ),
@@ -547,16 +563,33 @@ class GetAppsWidgets extends StatelessWidget {
             final conversation = provider.conversation;
             if (conversation.isTranscriptionAllowanceHeld) {
               final l = context.l10n;
-              final upgradeMinutes = heldRecordingUpgradeLimitMinutes(conversation, context.watch<UsageProvider?>());
+              final usage = context.watch<UsageProvider?>();
+              final upgradeMinutes = heldRecordingUpgradeLimitMinutes(conversation, usage);
+              Future<void> upgrade() =>
+                  FreemiumSwitchHandler.openHeldRecordingUpgrade(context, source: 'held_recording_detail');
+              // SCA-6157 C: this month's minutes can process it now (contract §4, by conversation).
+              if (usage != null && usage.hasAllowanceLeft) {
+                return SliverToBoxAdapter(
+                  child: _SummaryWaitingNotice(
+                    key: const Key('conversation_detail_held_recording'),
+                    title: l.summaryTranscriptionPendingTitle,
+                    body: [heldConversationExpiryLine(context, conversation.heldExpiresAt), l.heldConversationBody]
+                        .whereType<String>()
+                        .join('\n'),
+                    actionLabel: l.process,
+                    onAction: () => processHeldAudioWithMinutes(context, conversationId: conversation.id),
+                    secondaryLabel: upgradeMinutes == null ? null : l.upgrade,
+                    onSecondary: upgradeMinutes == null ? null : upgrade,
+                  ),
+                );
+              }
               return SliverToBoxAdapter(
                 child: _SummaryWaitingNotice(
                   key: const Key('conversation_detail_held_recording'),
                   title: l.summaryTranscriptionPendingTitle,
                   body: upgradeMinutes == null ? l.waitingForTranscriptionAllowance : l.freeCapTitle(upgradeMinutes),
                   actionLabel: upgradeMinutes == null ? null : l.upgrade,
-                  onAction: upgradeMinutes == null
-                      ? null
-                      : () => FreemiumSwitchHandler.openHeldRecordingUpgrade(context, source: 'held_recording_detail'),
+                  onAction: upgradeMinutes == null ? null : upgrade,
                 ),
               );
             }

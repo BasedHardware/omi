@@ -10,7 +10,11 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/backend/schema/transcript_segment.dart';
+import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/models/subscription.dart';
+import 'package:omi/models/transcription_allowance.dart';
+import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/widgets.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_detail_header.dart';
@@ -53,11 +57,12 @@ ConversationDetailProvider _detail(ServerConversation conversation, {Conversatio
     ..titleFocusNode = FocusNode();
 }
 
-Widget _app(ConversationDetailProvider detail, Widget body, {FolderProvider? folders}) {
+Widget _app(ConversationDetailProvider detail, Widget body, {FolderProvider? folders, UsageProvider? usage}) {
   return MultiProvider(
     providers: [
       ChangeNotifierProvider<ConversationDetailProvider>.value(value: detail),
       if (folders != null) ChangeNotifierProvider<FolderProvider>.value(value: folders),
+      if (usage != null) ChangeNotifierProvider<UsageProvider>.value(value: usage),
     ],
     child: MaterialApp(
       theme: buildOmiTheme(),
@@ -129,6 +134,50 @@ void main() {
     expect(find.text(l10n.errorProcessingConversation), findsNothing);
     // The expiry timer must not outlive the test body.
     TranscriptionPendingConversations.reset();
+  });
+
+  testWidgets('a held conversation with minutes left offers Process for that conversation (SCA-6157 C)',
+      (tester) async {
+    final held = ServerConversation.fromJson({
+      ...heldListRowJson(),
+      'transcription_admission': 'allowance_held',
+      'held_expires_at': DateTime(2027, 1, 23, 12).millisecondsSinceEpoch ~/ 1000,
+    });
+    final detail = ConversationDetailProvider(fetchConversation: (_) async => held)
+      ..selectedDate = conversationLocalDayKey(held.createdAt)
+      ..setCachedConversation(held);
+    addTearDown(detail.dispose);
+    final processed = <String?>[];
+    final usage = UsageProvider(
+      subscriptionRequest: () async => null,
+      cloudHeldProcessRequest: ({required idempotencyKey, conversationId}) async {
+        processed.add(conversationId);
+        return const CloudHeldProcessReleased(
+            releasedCount: 1, releasedSeconds: 600, leftCount: 0, leftSeconds: 0, remainingSeconds: 1200);
+      },
+    );
+    addTearDown(usage.dispose);
+    usage.debugSetSubscription(UserSubscriptionResponse(
+      subscription: Subscription(plan: PlanType.basic, status: SubscriptionStatus.active),
+      transcriptionSecondsUsed: 16200,
+      transcriptionSecondsLimit: 18000,
+      wordsTranscribedUsed: 0,
+      wordsTranscribedLimit: 0,
+      insightsGainedUsed: 0,
+      insightsGainedLimit: 0,
+      transcriptionAllowance:
+          const TranscriptionAllowanceSnapshot(mode: 'managed', reason: 'plan_allowance', remainingSeconds: 1800),
+    ));
+    await tester.pumpWidget(_app(detail, _summary, usage: usage));
+    final l10n = AppLocalizations.of(tester.element(find.byType(Scaffold)));
+
+    expect(find.byKey(const Key('conversation_detail_held_recording')), findsOneWidget);
+    expect(find.text('Deleted on Jan 23 unless you process it\n${l10n.heldConversationBody}'), findsOneWidget);
+    await tester.tap(find.text(l10n.process));
+    await tester.pump();
+    await tester.pump();
+    expect(processed, [heldConversationId]);
+    expect(find.text(l10n.heldProcessStarted('10m')), findsOneWidget);
   });
 
   testWidgets('a confirmed hold becomes processing and then shows its transcript and summary', (tester) async {

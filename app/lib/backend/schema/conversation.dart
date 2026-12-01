@@ -438,6 +438,11 @@ class ServerConversation {
   final String? transcriptionAdmission;
 
   bool get isTranscriptionAllowanceHeld => transcriptionAdmission == 'allowance_held';
+
+  /// Epoch seconds when this held recording's cloud audio is deleted unless processed
+  /// (SCA-6157 C, 53 days after staging). Read from `held_expires_at` when the server sends it;
+  /// the v3 contract carries only the owner's earliest date, so this is usually null.
+  final int? heldExpiresAt;
   bool get isAdmittedForTranscription => transcriptionAdmission == 'processing';
 
   /// Authoritative episode membership, including before the episode list arrives.
@@ -501,6 +506,7 @@ class ServerConversation {
     this.homeStep,
     this.transcriptionWait,
     this.transcriptionAdmission,
+    this.heldExpiresAt,
     this.episodeId,
     this.v3,
   });
@@ -559,6 +565,7 @@ class ServerConversation {
         homeStep: homeStep ?? this.homeStep,
         transcriptionWait: transcriptionWait,
         transcriptionAdmission: transcriptionAdmission,
+        heldExpiresAt: heldExpiresAt,
         episodeId: episodeId,
         v3: v3,
       )..isNew = isNew;
@@ -606,6 +613,7 @@ class ServerConversation {
       transcriptionWait: json['transcription_wait'] is String ? json['transcription_wait'] as String : null,
       transcriptionAdmission:
           json['transcription_admission'] is String ? json['transcription_admission'] as String : null,
+      heldExpiresAt: json['held_expires_at'] is num ? (json['held_expires_at'] as num).toInt() : null,
       onDeviceProvenance:
           json['on_device_provenance'] is Map ? Map<String, dynamic>.from(json['on_device_provenance']) : null,
       clientProcessing: json['client_processing'] is Map ? Map<String, dynamic>.from(json['client_processing']) : null,
@@ -627,6 +635,7 @@ class ServerConversation {
     String? homeStep,
     String? transcriptionWait,
     String? transcriptionAdmission,
+    int? heldExpiresAt,
     ConversationV3Fields? v3,
   }) {
     final snippets = matchSnippets ?? const <TranscriptMatchSnippet>[];
@@ -679,6 +688,7 @@ class ServerConversation {
       homeStep: homeStep,
       transcriptionWait: transcriptionWait,
       transcriptionAdmission: transcriptionAdmission,
+      heldExpiresAt: heldExpiresAt,
       episodeId: generated.episodeId,
       v3: v3,
     );
@@ -989,6 +999,10 @@ class SyncJobStatusResponse {
   });
 
   bool get isTerminal => status == 'completed' || status == 'partial_failure' || status == 'failed';
+
+  /// Phone-first (SCA-6157 C): the server kept nothing for this upload; the phone keeps the
+  /// recording and transcribes it on device.
+  bool get keptOnDevice => status == 'kept_on_device' || reasonCode == 'keep_on_device';
   bool get isSuccess => status == 'completed';
   bool get isPartialFailure => status == 'partial_failure';
 

@@ -35,6 +35,7 @@ import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/utils/wal_sync_upload.dart';
 import 'package:omi/services/wals/upload_trace.dart';
 import 'package:omi/services/experiments/mobile_batch_upload_hold_gate.dart';
+import 'package:omi/services/phone_first/phone_first.dart';
 
 part 'sync_job_fetch.dart';
 part 'conversation_home_list.dart';
@@ -1091,12 +1092,33 @@ class UploadFilesResult {
   final SyncLocalFilesResponse? completed;
   final int pollAfterMs;
 
-  const UploadFilesResult._(this.jobId, this.completed, this.pollAfterMs);
+  /// Phone-first (SCA-6157 C): the server refused this upload for the monthly allowance and kept
+  /// nothing. The recording stays on the phone for on-device transcription.
+  final bool keptOnDevice;
+
+  const UploadFilesResult._(this.jobId, this.completed, this.pollAfterMs, {this.keptOnDevice = false});
   factory UploadFilesResult.queued(String jobId, {int pollAfterMs = 20000}) =>
       UploadFilesResult._(jobId, null, pollAfterMs);
   factory UploadFilesResult.done(SyncLocalFilesResponse result) => UploadFilesResult._(null, result, 0);
+  factory UploadFilesResult.kept() => const UploadFilesResult._(null, null, 0, keptOnDevice: true);
 
   bool get isQueued => jobId != null;
+}
+
+/// A synchronous `kept_on_device` answer in a 200/202 upload body (contract §2), or null.
+UploadFilesResult? keptOnDeviceUploadResult(String body) {
+  try {
+    final decoded = jsonDecode(body);
+    if (decoded is! Map<String, dynamic>) return null;
+    final status = decoded['status'];
+    final reason = decoded['reason_code'];
+    return PhoneFirst.isKeptOnDevice(
+            status: status is String ? status : null, reasonCode: reason is String ? reason : null)
+        ? UploadFilesResult.kept()
+        : null;
+  } catch (_) {
+    return null;
+  }
 }
 
 class SyncUploadHttpException implements Exception {
@@ -1516,6 +1538,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
         if (captureEvidence != null) 'X-Omi-Capture-Evidence': captureEvidence,
         if (geolocation != null) 'X-Omi-Conversation-Geolocation': jsonEncode(geolocation.toJson()),
         if (uploadTrace != null) 'X-Omi-Upload-Trace': uploadTrace.trace,
+        ...PhoneFirst.headers(),
       },
       headersAtSend: () {
         if (SharedPreferencesUtil().uid != owner) {
@@ -1551,6 +1574,16 @@ Future<UploadFilesResult> uploadLocalFilesV2(
       }
     }
 
+    if (response.statusCode == 200 || response.statusCode == 202) {
+      // Phone-first: over this month's cloud minutes, the server kept nothing (contract §2).
+      final kept = keptOnDeviceUploadResult(response.body);
+      if (kept != null) {
+        if (coverageClaims != null && coverageKey != null) {
+          await _walCoverageWaits.clear(owner, coverageClaims, coverageKey);
+        }
+        return kept;
+      }
+    }
     if (response.statusCode == 200) {
       // Fast-path: server processed synchronously and returned the result. A
       // legacy server can still encode partial work in a 200, which must follow

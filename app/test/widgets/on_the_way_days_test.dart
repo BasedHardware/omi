@@ -235,16 +235,19 @@ void main() {
 }
 
 void _heldAllowanceGroup() {
-  testWidgets('uploads parked behind the monthly allowance say when and how, never Transcribing', (tester) async {
+  // SCA-6157 C: held cloud audio no longer processes at the renewal on its own, so no date is
+  // promised; the row offers the way out instead.
+  testWidgets('uploads parked behind the monthly allowance wait for minutes, never Transcribing', (tester) async {
     final renewal = DateTime(2026, 11, 1).millisecondsSinceEpoch ~/ 1000;
     await _pump(tester, [
       _wal(DateTime(2026, 10, 18, 8, 15), 40 * 60, WalStatus.uploaded)..allowanceHeldUntil = renewal,
       _wal(DateTime(2026, 10, 17, 10), 20 * 60, WalStatus.uploaded),
     ]);
-    expect(find.text('Will process on Nov 1 when your minutes renew'), findsOneWidget);
-    expect(find.text('Or process them right away with a plan upgrade'), findsOneWidget);
-    expect(_dayTexts(tester, '2026-10-18').last, 'Processes Nov 1');
-    expect(_dayTexts(tester, '2026-10-17').last, isNot('Processes Nov 1'));
+    expect(find.text('Waiting for monthly minutes'), findsOneWidget);
+    expect(find.text("Process with this month's minutes, or upgrade"), findsOneWidget);
+    expect(find.textContaining('Nov 1'), findsNothing);
+    expect(_dayTexts(tester, '2026-10-18').last, 'Waiting for minutes');
+    expect(_dayTexts(tester, '2026-10-17').last, isNot('Waiting for minutes'));
   });
 
   testWidgets('a held date already past shows no allowance row', (tester) async {

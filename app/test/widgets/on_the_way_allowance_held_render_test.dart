@@ -94,7 +94,7 @@ Future<void> _loadFonts() async {
 void main() {
   setUpAll(_loadFonts);
 
-  testWidgets('allowance-held uploads: when and how, with the upgrade row', (tester) async {
+  testWidgets('allowance-held uploads: waiting for minutes, with the way out', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     tester.view.physicalSize = const Size(393, 852);
     tester.view.devicePixelRatio = 1;
@@ -125,8 +125,9 @@ void main() {
     await tester.pump();
 
     expect(tester.takeException(), isNull);
-    expect(find.text('Will process on Dec 1 when your minutes renew'), findsOneWidget);
-    expect(find.text('Processes Dec 1'), findsNWidgets(2));
+    // SCA-6157 C: no renewal date is promised; the row offers Process or Upgrade.
+    expect(find.text('Waiting for monthly minutes'), findsOneWidget);
+    expect(find.text('Waiting for minutes'), findsNWidgets(2));
     if (_evidence.isNotEmpty) {
       await tester.runAsync(() async {
         final render = _boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;

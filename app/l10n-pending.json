@@ -1,0 +1,185 @@
+{
+  "strings": [
+    {
+      "key": "phoneKeptAudioTitle",
+      "en": "{duration} on your phone",
+      "description": "Title of a card on Plan & Usage and On the Way: recordings over this month's free cloud minutes that stay on the phone to be transcribed there. {duration} is a compact length like '2h 10m'.",
+      "placeholders": {
+        "duration": {
+          "type": "String"
+        }
+      }
+    },
+    {
+      "key": "phoneKeptAudioSubtitle",
+      "en": "Over this month's cloud minutes. Your phone transcribes it for free while it charges.",
+      "description": "Body of the 'on your phone' card: why the audio stayed on the phone and that the phone transcribes it automatically while charging, at no cost."
+    },
+    {
+      "key": "phoneKeptAudioTranscribing",
+      "en": "Transcribing on this phone…",
+      "description": "Body of the 'on your phone' card while the phone is transcribing the recordings right now."
+    },
+    {
+      "key": "phoneKeptAudioSettingUp",
+      "en": "Getting on-phone transcription ready",
+      "description": "Body of the 'on your phone' card while the phone downloads or installs its speech model."
+    },
+    {
+      "key": "phoneKeptAudioWaitingForWifi",
+      "en": "Connect to Wi-Fi to set up on-phone transcription",
+      "description": "Body of the 'on your phone' card when the speech model can only download on Wi-Fi and the phone is not on Wi-Fi."
+    },
+    {
+      "key": "phoneKeptAudioUnsupported",
+      "en": "This phone can't transcribe it. Use this month's minutes or upgrade.",
+      "description": "Body of the 'on your phone' card when this phone cannot run on-device transcription."
+    },
+    {
+      "key": "processOnPhoneNow",
+      "en": "Process on Phone Now",
+      "description": "Button on the 'on your phone' card: transcribe the waiting recordings on this phone right away instead of waiting for the charger."
+    },
+    {
+      "key": "useThisMonthsMinutes",
+      "en": "Use This Month's Minutes",
+      "description": "Button: send recordings to the cloud for processing, spending this month's remaining cloud transcription minutes."
+    },
+    {
+      "key": "phoneKeptUploadStarted",
+      "en": "Uploading with this month's minutes",
+      "description": "Short confirmation toast after the user chose to upload phone-kept recordings using this month's cloud minutes."
+    },
+    {
+      "key": "cloudHeldAudioTitle",
+      "en": "{duration} waiting in the cloud",
+      "description": "Title of a card for audio already uploaded to the cloud but waiting for monthly transcription minutes. {duration} is a compact length like '3h 5m'.",
+      "placeholders": {
+        "duration": {
+          "type": "String"
+        }
+      }
+    },
+    {
+      "key": "cloudHeldAudioExpires",
+      "en": "Deleted on {date} unless you process it",
+      "description": "Line on the 'waiting in the cloud' card: the oldest waiting audio is deleted on this short date (for example 'Jan 30') if it is never processed.",
+      "placeholders": {
+        "date": {
+          "type": "String"
+        }
+      }
+    },
+    {
+      "key": "cloudHeldAudioBody",
+      "en": "Processing uses this month's minutes, newest first.",
+      "description": "Line on the 'waiting in the cloud' card explaining that Process spends this month's cloud minutes, starting with the newest audio."
+    },
+    {
+      "key": "cloudHeldAudioNoMinutes",
+      "en": "No minutes left this month. Upgrade to process it now.",
+      "description": "Line on the 'waiting in the cloud' card when no monthly minutes remain, so Process is unavailable."
+    },
+    {
+      "key": "cloudHeldAudioProcessing",
+      "en": "Processing with this month's minutes",
+      "description": "Line on the 'waiting in the cloud' card while a processing run started by the user is in progress."
+    },
+    {
+      "key": "heldAutoProcessTitle",
+      "en": "Auto-process when minutes renew",
+      "description": "Settings toggle title on Plan & Usage: when monthly minutes renew, automatically process audio waiting in the cloud."
+    },
+    {
+      "key": "heldAutoProcessSubtitle",
+      "en": "Waiting cloud audio uses next month's minutes, newest first",
+      "description": "Subtitle under the auto-process toggle: what turning it on does."
+    },
+    {
+      "key": "heldProcessStarted",
+      "en": "Processing {duration}",
+      "description": "Toast after Process: this much waiting audio is now being processed. {duration} is a compact length like '1h 20m'.",
+      "placeholders": {
+        "duration": {
+          "type": "String"
+        }
+      }
+    },
+    {
+      "key": "heldProcessPartial",
+      "en": "Processing {processed}. {left} didn't fit this month's minutes.",
+      "description": "Toast after Process when only part of the waiting audio fit the remaining monthly minutes. {processed} and {left} are compact lengths like '45m'.",
+      "placeholders": {
+        "processed": {
+          "type": "String"
+        },
+        "left": {
+          "type": "String"
+        }
+      }
+    },
+    {
+      "key": "heldProcessNoMinutes",
+      "en": "No minutes left this month",
+      "description": "Toast after Process when there are no monthly cloud minutes left to spend."
+    },
+    {
+      "key": "heldProcessNothingWaiting",
+      "en": "Nothing is waiting to process",
+      "description": "Toast after Process when the server has no waiting audio (already processed or deleted)."
+    },
+    {
+      "key": "heldConversationBody",
+      "en": "Waiting for minutes. Process it now with this month's minutes, or upgrade.",
+      "description": "Body text on a conversation whose audio waits in the cloud for monthly transcription minutes; buttons Process and Upgrade follow."
+    },
+    {
+      "key": "onTheWayCloudHeldTitle",
+      "en": "Waiting for monthly minutes",
+      "description": "On the Way row title: uploaded recordings wait in the cloud for monthly transcription minutes. Tapping opens the processing options."
+    },
+    {
+      "key": "onTheWayCloudHeldSubtitle",
+      "en": "Process with this month's minutes, or upgrade",
+      "description": "Subtitle under the 'Waiting for monthly minutes' row on On the Way."
+    },
+    {
+      "key": "onTheWayDayWaitingForMinutes",
+      "en": "Waiting for minutes",
+      "description": "Short status at the right of one day's row on On the Way: that day's uploaded recordings wait in the cloud for monthly minutes."
+    },
+    {
+      "key": "cloudHeldAudioWarningTitle",
+      "en": "{duration} will be deleted on {date}",
+      "description": "Warning title on the 'waiting in the cloud' card from 30 days before held audio is deleted. {duration} is a compact length like '3h 5m'; {date} is a short date like 'Jan 23'.",
+      "placeholders": {
+        "duration": {
+          "type": "String"
+        },
+        "date": {
+          "type": "String"
+        }
+      }
+    },
+    {
+      "key": "cloudHeldAudioWarningSoonTitle",
+      "en": "{duration} will be deleted soon",
+      "description": "Warning title on the 'waiting in the cloud' card when its deletion date has already arrived. {duration} is a compact length like '3h 5m'.",
+      "placeholders": {
+        "duration": {
+          "type": "String"
+        }
+      }
+    },
+    {
+      "key": "cloudHeldAudioWarningBody",
+      "en": "Process it with this month's minutes, or upgrade to keep it.",
+      "description": "Body under the deletion warning on the 'waiting in the cloud' card; buttons Process and Upgrade follow."
+    },
+    {
+      "key": "cloudHeldAudioWarningNoMinutes",
+      "en": "No minutes left this month. Upgrade to keep it.",
+      "description": "Body under the deletion warning when no monthly minutes remain; an Upgrade button follows."
+    }
+  ]
+}

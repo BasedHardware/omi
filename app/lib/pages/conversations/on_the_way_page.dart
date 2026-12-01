@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 
 import 'package:provider/provider.dart';
 
@@ -9,12 +8,14 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/sync_state.dart';
+import 'package:omi/pages/held_audio/held_audio_cards.dart';
 import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/pages/conversations/recording_blocks.dart';
 import 'package:omi/pages/conversations/sync_pending_work.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
+import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/ui/ui.dart';
@@ -93,6 +94,7 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
         final quiet = p.needsAttentionWalsCount > 0 || p.terminallyFailedWalsCount > 0;
         final refusals = p.refusalSummary;
         final pipeline = p.pipelineStatus(online: online, nowSeconds: nowSeconds);
+        final cloudHeldDescribed = context.select<UsageProvider?, bool>((u) => u?.cloudHeldAudio != null);
 
         final Widget body;
         if (work.isEmpty && !quiet && stalled.isEmpty) {
@@ -147,14 +149,18 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
                 ]),
                 const SizedBox(height: OmiSpacing.lg),
               ],
-              // When and how, never what the user cannot do: held uploads process at the renewal,
-              // or now with a plan upgrade (ruling David 2026-11-27, SCA-5264).
-              if (work.allowanceHeldUntil > nowSeconds) ...[
+              // Audio kept on this phone, and audio waiting in the cloud: where it is and what the
+              // reader can do (SCA-6157 C). Held cloud audio no longer processes at the renewal on
+              // its own, so no date is promised.
+              HeldAudioSection(padding: const EdgeInsets.only(bottom: OmiSpacing.lg), now: widget.clock),
+              // A server that does not describe its held audio yet: the uploads still say they
+              // wait for minutes, with the way out.
+              if (work.allowanceHeldUntil > nowSeconds && !cloudHeldDescribed) ...[
                 OmiSettingsGroup(children: [
                   OmiSettingsRow(
                     key: const Key('on_the_way_allowance_held'),
-                    title: l.onTheWayAllowanceHeldTitle(_heldDate(work.allowanceHeldUntil, l)),
-                    subtitle: l.onTheWayAllowanceHeldUpgrade,
+                    title: l.onTheWayCloudHeldTitle,
+                    subtitle: l.onTheWayCloudHeldSubtitle,
                     onTap: () => openHeldAudioPlans(context),
                   ),
                 ]),
@@ -266,13 +272,6 @@ class _OnTheWayPageState extends State<OnTheWayPage> with _PendingWorkListener {
 }
 
 /// What On the Way lists, split by whether a trustworthy day exists.
-String _heldDate(int seconds, AppLocalizations l) {
-  // The guarded resolver: an app locale without intl date symbols degrades, never throws.
-  final parts = l.localeName.split(RegExp('[_-]'));
-  final locale = OmiDateFormat.resolveIntlLocale(Locale(parts.first, parts.length > 1 ? parts[1] : null));
-  return DateFormat.MMMd(locale).format(DateTime.fromMillisecondsSinceEpoch(seconds * 1000));
-}
-
 class _PendingWork {
   _PendingWork(this.dated, this.undated);
 
@@ -317,11 +316,10 @@ class _PendingWork {
           step: 0,
         );
       } else if (block.wals.every((w) => w.status == WalStatus.uploaded)) {
-        // Parked behind the monthly allowance: say when it will process, not "Transcribing".
+        // Parked behind the monthly allowance: it waits for minutes, it is not "Transcribing".
         final heldUntil = block.wals.fold(0, (latest, w) => math.max(latest, w.allowanceHeldUntil));
         item = heldUntil > nowSeconds
-            ? _PendingItem.block(block,
-                label: l.onTheWayDayProcessesOn(_heldDate(heldUntil, l)), step: 2, allowanceHeldUntil: heldUntil)
+            ? _PendingItem.block(block, label: l.onTheWayDayWaitingForMinutes, step: 2, allowanceHeldUntil: heldUntil)
             : _PendingItem.block(block, label: l.syncDetailsTranscribing, step: 2);
       } else if (block.state != WalSyncDisplayState.syncing && block.wals.every(walIsConversationCopy)) {
         // Backup copies of a conversation the server already has are not on their way to anything
