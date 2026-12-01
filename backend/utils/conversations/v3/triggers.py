@@ -11,7 +11,12 @@ from urllib.parse import urlsplit
 from google.api_core.exceptions import NotFound
 
 from config import reliability_experiments
-from config.conversations_v3 import SPEECH_LANDED_FIELD, conversations_v3_enabled, v3_intake_held_out
+from config.conversations_v3 import (
+    SPEECH_LANDED_FIELD,
+    conversations_v3_enabled,
+    settle_older_enabled,
+    v3_intake_held_out,
+)
 from database import conversations_v3 as store
 from database.helpers import set_data_protection_level
 from utils.cloud_tasks import enqueue_named_task
@@ -102,7 +107,11 @@ def queue(kind=None):
     return base + handoff.SUFFIXES[kind] if kind else base
 
 
-def enqueue(uid, *, at=None, manual_end_id=None, native_manual_ready=None, native_rearm=False, wake_key=None):
+def enqueue(
+    uid, *, at=None, manual_end_id=None, native_manual_ready=None, native_rearm=False, wake_key=None, settlement=False
+):
+    if settlement and not settle_older_enabled(uid):
+        return  # #26771 is off for this owner: no settlement wake is dispatched, as on main
     # A fractional silence deadline must have elapsed when reconcile runs.
     # Truncating can wake it early and defer a finished group for another minute.
     scheduled = math.ceil(at.timestamp()) if at is not None else int(datetime.now(timezone.utc).timestamp())
@@ -120,6 +129,11 @@ def enqueue(uid, *, at=None, manual_end_id=None, native_manual_ready=None, nativ
         # A live task may already have completed in this minute. Its retained
         # Cloud Tasks name must not swallow the user's later explicit close.
         task_id += '-end-' + hashlib.sha256(manual_end_id.encode()).hexdigest()[:32]
+    elif settlement:
+        # A normal wake in this minute can run before the deadline. Coalesce settlement wakes
+        # only at the same delivery second, including across repeated builder passes.
+        task_id = f'{prefix}-settle-{scheduled}'
+        payload['trigger'] = 'settlement_deadline'
     if wake_key:
         # A builder continuation: an earlier same-minute wake may run (busy) under this pass's lease.
         task_id += '-wake-' + hashlib.sha256(wake_key.encode()).hexdigest()[:32]
@@ -146,6 +160,7 @@ def enqueue(uid, *, at=None, manual_end_id=None, native_manual_ready=None, nativ
         and at is None
         and not manual_end_id
         and native_manual_ready is None
+        and not settlement
         and not wake_key
         and reliability_experiments.enabled('instant_live_text', uid)
     ):
