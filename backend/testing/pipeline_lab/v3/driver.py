@@ -68,9 +68,10 @@ class V3Ops(Protocol):
 
 
 def staged(task: Task) -> bool:
-    """A task of a split builder stage: the memory route, or a reconcile payload naming a stage or a lane."""
+    """Tasks that need the route's payload handling in addition to a plain builder pass."""
     return task.path == MEMORY_PATH or (
-        task.path == RECONCILE_PATH and bool(task.payload.get('stage') or task.payload.get('lane'))
+        task.path == RECONCILE_PATH
+        and bool(task.payload.get('stage') or task.payload.get('lane') or task.payload.get('finish_landed_at'))
     )
 
 

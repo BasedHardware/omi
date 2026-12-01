@@ -38,6 +38,7 @@ END_BUTTON_BY_DEVICE_FLAG_KEY = 'end_button_by_device'
 INSTANT_LIVE_TEXT_FLAG_KEY = 'instant_live_text'
 COMMIT_WAKE_FLAG_KEY = 'commit_wake'
 RECOVERY_FRESH_DISPATCH_FLAG_KEY = 'recovery_fresh_dispatch'
+MANUAL_END_LANDING_WAKE_FLAG_KEY = 'manual_end_landing_wake'
 VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY = 'vendor_recognizer_on_opened_app'
 TITLE_AT_END_FLAG_KEY = 'title_at_end'
 LIVE_WORDS_CASCADE_FLAG_KEY = 'live_words_cascade'
@@ -129,6 +130,12 @@ EXPERIMENTS = {
         'owners. The sweep of every quarantined unit in document order is unchanged and still reaches every '
         'unit. Every fence of the recovery is unchanged (prepare, wake lease, the paid-once start). Off, or with '
         'the window unset, a refused unit waits until the document-order sweep reaches its id.'
+    ),
+    MANUAL_END_LANDING_WAKE_FLAG_KEY: (
+        'When the v3 builder holds a manual End for batch transcripts, it remembers the awaited recordings '
+        'in an expiring Redis hint. Their first batch projections can dispatch one immediate builder wake per '
+        'cut when the last awaited recording lands. Ordinary timed wakes still cover missed signals. Both arms '
+        'measure the wait after landing. Off, the projector does not dispatch a cut-named wake.'
     ),
     VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY: (
         'WebSocket /v4/live-words exists (routers/listen/live_words.py): while the phone app is in front and '
