@@ -144,7 +144,7 @@ class ProjectionDiscovery:
         """Only the newest-commits half of ``next``; the main cursor keeps its place.
 
         For a pass whose read of the old stock is paced
-        (``projection_stock_discovery_interval_seconds``). ``None`` means that read is off
+        (``push_pace.stock_interval_seconds``). ``None`` means that read is off
         here or has just failed, and the caller must read a whole page instead: a paced pass
         never reads nothing because of it."""
         if (

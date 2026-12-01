@@ -9,7 +9,6 @@ from typing import TypeGuard
 
 from google.api_core.exceptions import Aborted, FailedPrecondition, GoogleAPICallError
 
-from config import reliability_experiments
 from config.batch_pipeline import (
     MERGE_GONE_HEAD_SECONDS,
     MERGE_STALE_HEAD_SECONDS,
@@ -138,14 +137,15 @@ def _ready_since(row: dict) -> float | None:
 
 
 def _fresh_pick(
-    rows: list[dict], now: float, wait: float, *, skip_gone: bool = False
+    rows: list[dict], now: float, wait: float, *, skip_gone: bool = False, timed: bool = True
 ) -> tuple[dict | None, dict | None]:
     """The earliest pending fresh row once ready. If it is not, and a ready fresh
     row has waited ``wait`` behind it, the earliest ready one (the bounded head
     wait among fresh rows; the skipped row appends later as late_capture).
 
-    ``skip_gone`` (rule merge_gone_head_skip): the earliest ready one also when every
-    earlier row is gone (``_gone``), without the wait."""
+    ``skip_gone`` (gone-head skip, rule commit_wake): the earliest ready one also when every
+    earlier row is gone (``_gone``), without the wait. ``timed`` false leaves out the wait-based
+    pick: for a caller whose own gate has already refused it."""
     if not rows:
         return None, None
     if rows[0].get('state') == 'result_ready':
@@ -155,7 +155,7 @@ def _fresh_pick(
     # settle instant on its intent. Reading only ready_at left such rows behind an unready
     # earlier fresh row until ready_at was restored.
     waited = max((now - since for row in ready if (since := _ready_since(row)) is not None), default=None)
-    if wait > 0 and waited is not None and waited >= wait:
+    if timed and wait > 0 and waited is not None and waited >= wait:
         earlier = [row['segment_id'] for row in rows[: rows.index(ready[0])]]
         return ready[0], {'segment_ids': earlier, 'state': rows[0].get('state'), 'waited': waited}
     if skip_gone and wait > 0 and ready:
@@ -171,6 +171,22 @@ def _fresh_pick(
     return None, None
 
 
+def _vendor_may_arrive(job: dict, state: str, now: float, wait: float) -> bool:
+    """A vendor-route unit that may still settle within the wait, however long ago it was admitted.
+
+    A held unit is sent again at ``vendor_hold.redrive_at``: due within the wait (or with no clock to
+    say) keeps the wait. A pending unit made eligible within the last ``MERGE_GONE_HEAD_SECONDS`` (a
+    redrive, a slot wait) was requeued recently, like a lease-waiting row on its own clock."""
+    if state == 'vendor_held':
+        hold = job.get('vendor_hold')
+        due = hold.get('redrive_at') if isinstance(hold, dict) else None
+        return not _number(due) or due - now <= wait
+    if state == 'provider_pending':
+        eligible = job.get('provider_eligible_at')
+        return _number(eligible) and now - eligible < MERGE_GONE_HEAD_SECONDS
+    return False
+
+
 def _number(value) -> TypeGuard[float]:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
@@ -182,7 +198,8 @@ def _gone(job: dict, now: float, wait: float) -> str | None:
     leasable for longer than the wait. ``aged``: admitted ``MERGE_GONE_HEAD_SECONDS`` ago and still
     without a result; a row in a lease-waiting state must also have sat that long on its own clock
     (``_STARVED_CLOCKS``: due that long, or its lease expired that long ago), so a row that was
-    requeued, released or leased recently keeps the wait. A row on a GPU now, in a vendor call, or
+    requeued, released or leased recently keeps the wait, and so does a vendor-route unit about to
+    be sent again (``_vendor_may_arrive``). A row on a GPU now, in a vendor call, or
     privacy-blocked is never gone: it may finish, or be released, inside the wait."""
     state = job.get('state')
     if state == 'result_ready' or not isinstance(state, str) or state in _GONE_EXEMPT_STATES:
@@ -193,6 +210,8 @@ def _gone(job: dict, now: float, wait: float) -> str | None:
     if state in ('ready', 'retry') and _number(clock) and clock - now > wait:
         return 'not_due'
     if state in _STARVED_CLOCKS and not (_number(clock) and now - clock >= MERGE_GONE_HEAD_SECONDS):
+        return None
+    if _vendor_may_arrive(job, state, now, wait):
         return None
     if _number(job.get('enqueued_at')) and now - job['enqueued_at'] >= MERGE_GONE_HEAD_SECONDS:
         return 'aged'
@@ -349,7 +368,7 @@ class OrderedMerge:
         # Owners whose last promotion stopped at a bound: LRU-capped, entries expire.
         self._stale_owners: OrderedDict[str, float] = OrderedDict()
         self._stale_lock = threading.Lock()
-        # Owners (rule merge_wait_timer) whose last commit attempt was refused only because a
+        # Owners (head-wait timer, rule commit_wake) whose last commit attempt was refused only because a
         # ready row had not yet waited out the head wait, and the instant that wait ends.
         self._wait_due: OrderedDict[str, float] = OrderedDict()
         self._wait_lock = threading.Lock()
@@ -361,9 +380,7 @@ class OrderedMerge:
 
     def _note_wait(self, owner_id: str, due_at: float | None) -> None:
         """Remember (or forget) when the owner's longest-waiting ready row has waited out the head wait."""
-        timed = due_at is not None and reliability_experiments.enabled(
-            reliability_experiments.MERGE_WAIT_TIMER_FLAG_KEY, owner_id
-        )
+        timed = due_at is not None and merge_wait.timer_on(owner_id)
         kept = due_at if timed else None
         with self._wait_lock:
             self._wait_due.pop(owner_id, None)
@@ -377,7 +394,7 @@ class OrderedMerge:
         """Epoch seconds at which the owner's refused commit is worth trying again, taken once.
 
         Set only when the last ``commit_next`` for the owner committed nothing because a ready row
-        was still inside the head wait, and only for owners the merge_wait_timer rule admits."""
+        was still inside the head wait, and only for owners rule commit_wake admits."""
         with self._wait_lock:
             return self._wait_due.pop(owner_id, None)
 
@@ -582,10 +599,10 @@ class OrderedMerge:
         A due ``retry`` row read at the owner's head is promoted before the
         head wait, so it runs (or parks) now instead of blocking newer rows.
 
-        Rule merge_gone_head_skip: a ready row skips the head wait when every earlier pending
+        Gone-head skip (rule commit_wake): a ready row skips the head wait when every earlier pending
         row is gone (``_gone``); the skipped rows append later as late_capture, as after the wait.
 
-        Rule merge_wait_timer: a call that commits nothing only because a ready row is still inside
+        Head-wait timer (rule commit_wake): a call that commits nothing only because a ready row is still inside
         the head wait leaves the instant that wait ends for ``wait_due``. ``waiting`` is this
         method's own argument for that: callers leave it out."""
         if waiting is None:
@@ -602,9 +619,7 @@ class OrderedMerge:
         def gone_rule() -> bool:
             # Read once, and only by an attempt that found something to wait behind.
             if 'gone' not in rule:
-                rule['gone'] = wait > 0 and reliability_experiments.enabled(
-                    reliability_experiments.MERGE_GONE_HEAD_SKIP_FLAG_KEY, owner_id
-                )
+                rule['gone'] = wait > 0 and merge_wait.skip_on(owner_id)
             return rule['gone']
 
         def wait_until(since: float) -> None:
@@ -624,7 +639,7 @@ class OrderedMerge:
         head: dict = {}
         # Retry rows read at the owner's strict or fresh head (see _promote_stale_heads).
         stale: dict[str, dict] = {}
-        gate = {'determined': True, 'fresh_check_clear': False}
+        gate = {'determined': True, 'fresh_check_clear': False, 'gone_first': False}
         backlog: dict = {}
         metered = kill_switch('BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED', log=False)
 
@@ -650,6 +665,7 @@ class OrderedMerge:
             head.clear()
             gate['determined'] = True  # Reset on every transaction retry.
             gate['fresh_check_clear'] = False
+            gate['gone_first'] = False
             owner = tx.get('owners', key)
             # Terminal quarantine atomically removes merge_pending; it never
             # enters this success log or the projection predecessor chain.
@@ -701,9 +717,10 @@ class OrderedMerge:
                         if not (metered and _backlog_held(candidate)):
                             if wait > 0:
                                 wait_until(since)
-                                if first is not None and _gone(first, now, wait) and gone_rule():
-                                    # The probe reads every earlier fresh row: all gone skips the wait.
-                                    gate['determined'] = False
+                                if first is not None and _gone(first, now, wait):
+                                    # Gone-head skip: decided after this transaction, where the rule
+                                    # is read with no transaction open.
+                                    gate['gone_first'] = True
                             return None
                         fresh = None
                     else:
@@ -1003,6 +1020,7 @@ class OrderedMerge:
             # any other fence keeps its strict-order behaviour.
             raise fenced
         depth_probe = bool(depth and (strict_catch_up or strict_blocked.get('catch_up') or fenced))
+        gone_only = False
         sibling_probe = bool(strict_blocked.get('sibling') and fresh_query)
         probe = entry is None and (backlog_probe or depth_probe or sibling_probe)
         if (
@@ -1017,6 +1035,11 @@ class OrderedMerge:
                 # carry its conclusive empty result into both aged-release paths.
                 fresh_probe_succeeded = gate['fresh_check_clear']
                 probe = not gate['determined']
+                if not probe and entry is None and gate['gone_first'] and gone_rule():
+                    # Gone-head skip: the gate refused only for the wait and the first fresh row is
+                    # gone. The probe reads every earlier fresh row and may take the skip, and
+                    # nothing else: the gate has already refused the wait-based pick.
+                    probe = gone_only = True
             except _FreshGateReadError as failure:
                 if isinstance(failure.error, FailedPrecondition):
                     self._fresh_tx_retry_at = time.monotonic() + HEAD_WAIT_UNAVAILABLE_RETRY_SECONDS
@@ -1129,10 +1152,10 @@ class OrderedMerge:
                     type(error).__name__,
                 )
                 pending = []
-            fresh, skipped = _fresh_pick(pending, now, wait)
+            fresh, skipped = (None, None) if gone_only else _fresh_pick(pending, now, wait)
             if fresh is None and gone_rule():
-                fresh, skipped = _fresh_pick(pending, now, wait, skip_gone=True)
-            if fresh is None and wait > 0:
+                fresh, skipped = _fresh_pick(pending, now, wait, skip_gone=True, timed=not gone_only)
+            if fresh is None and wait > 0 and not gone_only:
                 waits = [
                     since
                     for row in pending

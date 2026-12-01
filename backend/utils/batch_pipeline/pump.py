@@ -20,7 +20,6 @@ from config.batch_pipeline import (
     dispatch_overlap_enabled,
     idle_poll_max_seconds,
 )
-from config import reliability_experiments
 from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_enabled
 from utils.batch_pipeline.contracts import (
     BatchWorker,
@@ -35,6 +34,7 @@ from utils.batch_pipeline.contracts import (
 from utils.batch_pipeline.contracts import Priority
 from utils.batch_pipeline.ready_discovery import ReadyDiscovery
 from utils.batch_pipeline.merge import OrderedMerge
+from utils.batch_pipeline import merge_wait
 from utils.batch_pipeline.merge_wait import WaitTimers
 from utils.batch_pipeline.errors import FatalGpuError, error_site_field
 from utils.batch_pipeline.compute_client import from_env as compute_client_from_env, failure_outcome
@@ -65,7 +65,7 @@ HEARTBEAT_TIMEOUT_SECONDS = 8
 # unevaluated and wait out the admission backoff (32% of leases at 25%,
 # 2026-11-02). Each call gets its own wait, above the client HTTP timeout.
 ADMISSION_LEASES_PER_CALL = 4
-# Rule merge_wait_timer: how soon a drain that failed after publication (contention) is tried once more.
+# Head-wait timer (rule commit_wake): how soon a drain that failed after publication (contention) is tried once more.
 DRAIN_RETRY_SECONDS = 2.0
 ADMISSION_CALL_TIMEOUT_SECONDS = 10
 
@@ -135,7 +135,7 @@ class Pump:
         self._last_metrics = float('-inf')
         self.publish_concurrency = publish_concurrency
         self._owner_locks: dict[str, list] = {}
-        # Rule merge_wait_timer: owners to drain again when their head wait ends (in memory, bounded).
+        # Head-wait timer (rule commit_wake): owners to drain again when their head wait ends (in memory, bounded).
         self._wait_timers = WaitTimers(self.drain_owner)
         self._segment_owners: OrderedDict[str, str] = OrderedDict()
         # ``flights`` pump lanes overlap claim/admission and result publication
@@ -986,9 +986,10 @@ class Pump:
         except Exception as error:
             # The transition is durable; maintenance and serving drain later.
             logger.error('event=batch_merge outcome=retry exception_type=%s', type(error).__name__)
-            if reliability_experiments.enabled(reliability_experiments.MERGE_WAIT_TIMER_FLAG_KEY, owner_id):
-                # Rule merge_wait_timer: one more try shortly, instead of only at the owner's next
-                # unit or when a discovery pass reaches the owner. The timer's own failure is final.
+            if merge_wait.retryable(error) and merge_wait.timer_on(owner_id):
+                # Head-wait timer (rule commit_wake): one more try shortly, instead of only at the owner's
+                # next unit or when a discovery pass reaches the owner. The timer retries on its own
+                # bounded schedule; a privacy fence, which refuses again every time, gets no timer.
                 self._wait_timers.arm(owner_id, time.time() + DRAIN_RETRY_SECONDS)
 
     async def _publish_flight(self, leases: list[LeasedWork], result_map: dict, lost: set[str]) -> None:

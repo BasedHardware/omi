@@ -1,82 +1,112 @@
-# 2026-12-01: the projection sweep can pace its reads of old stock
+# 2026-12-01: one rule paces the serving scans for every account
 
 ## What changed
 
-New setting `BATCH_PIPELINE_PROJECTION_STOCK_DISCOVERY_INTERVAL_SECONDS` (default `0`, not set anywhere,
-range 0-900).
+New Omi flag store rule `batch_scan_pace`, default off (no rule exists). It is the switch for everything in
+the polling-to-push work that cannot be switched per account: a page of a serving scan holds rows of every
+account, so its pace is one choice per process. The per-account part (commit wake, head-wait timer,
+gone-head skip) stays under rule `commit_wake`.
 
-A pass of the projection sweep (`Projector.sweep`, pending-page mode) reads three things:
+The rule is read once per process, not per account, and counts as on only when it admits everyone: active,
+at 100 %, nobody denied (`reliability_experiments.enabled_for_everyone`, `utils/batch_pipeline/push_pace.py`).
+An allow list alone does not switch it. On, in every serving process:
 
-1. the newest commits: up to half the assignment page, from a random point inside the last
-   `BATCH_PIPELINE_PROJECTION_RECENT_DISCOVERY_SECONDS` (default 120 s);
-2. the main cursor: the rest of the assignment page, walking every pending row oldest first;
-3. the finish page: persisted and ready rows.
+1. **Projection sweep.** A pass of `Projector.sweep` (pending-page mode) reads three things: the newest
+   commits (up to half the assignment page, from a random point inside the last
+   `BATCH_PIPELINE_PROJECTION_RECENT_DISCOVERY_SECONDS`, default 120 s), the main cursor over every pending
+   row oldest first, and the finish page (persisted and ready rows). The main cursor and the finish page
+   are read at most once per 300 s (`push_pace.SCAN_PACE_SECONDS`). The newest-commits read still runs on
+   every pass with the same half-page size, so a freshly committed row is offered exactly as before,
+   whether or not its owner has a commit wake.
+2. **Follow-up scan.** Its periodic discovery read runs at most once per 300 s, as if
+   `BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS` were set
+   ([pacing note](2026-11-26-followup-discovery-pacing.md)). That setting keeps its meaning where it is set;
+   unset (every environment today), the read follows the rule.
+3. **Owed rows.** While that read is paced, rows a walk just wrote start their follow-ups without waiting
+   for it ([owed rows note](2026-12-01-followup-owed-rows-through-a-paced-read.md)).
 
-With the setting above zero, one serving process reads 2 and 3 at most once per interval. Read 1 still runs
-on every pass, with the same half-page size, so a freshly committed row is offered exactly as before,
-whether or not a commit wake exists for its owner.
+With the rule off (every environment today) nothing changes: every pass reads everything.
 
-With the setting at `0` (every environment today) nothing changes: every pass reads all three.
-
-Details:
+Details of the sweep's pace:
 
 - A new process reads the stock on its first pass. The pace is process memory only.
-- A paced pass repeats what the last stock read said about async receipts (`has_async_followups`), so
-  the follow-up drain is scheduled no less often than before. Its own pace stays
-  `BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS`.
-- The pace is ignored where read 1 is off (window `0`, pagination off) or the mixed page is in use, and a
-  paced pass whose newest-commits query fails reads whole pages instead. A paced pass never reads nothing
-  because of the pace.
-- The main cursor keeps its place across paced passes. Its 30-minute restart rule is unchanged.
-- Counter `omi_batch_projection_stock_passes_total{outcome="read"|"paced"}` moves only while the setting
-  is above zero.
+- A paced pass repeats what the last stock read said about async receipts (`has_async_followups`), so the
+  follow-up drain is scheduled no less often than before.
+- The pace is ignored where the newest-commits read is off (window `0`, pagination off) or the mixed page
+  is in use, and a paced pass whose newest-commits query fails reads whole pages instead. A paced pass
+  never reads nothing because of the pace.
+- The main cursor keeps its place across paced passes. Its 30-minute restart rule is unchanged, so a
+  paced process reads about six stock pages between restarts where it read about ninety: where the stock
+  is larger than that (as today), old stock is sampled from random points, not walked end to end, and the
+  sampling rate falls by the pace over the pass period.
+- Counter `omi_batch_projection_stock_passes_total{outcome="read"|"paced"}` moves only while the rule is on.
+- A serving pass runs on a worker thread and reads the rule directly; the follow-up scheduler runs on the
+  event loop and answers from what was last learned (refreshed every 15 s on a worker thread), so a change
+  of the rule reaches a process within that refresh.
 
 ## Why
 
 Most rows on the sweep's pages are old stock: rows blocked for days behind a head that cannot move, and
 receipts whose upload cannot close. Each serving process re-reads a page of each about once a minute, and
-that re-reading is the larger part of this scan's database reads. New rows are found by read 1, by the
-owner-chain walks and, for admitted owners, by the commit wake; the main cursor reaches a given old row
-only once per wrap of the whole stock.
+that re-reading is the larger part of this scan's database reads. New rows are found by the newest-commits
+read, by the owner-chain walks and, for admitted owners, by the commit wake; the main cursor reaches a given
+old row only once per wrap of the whole stock.
 
-A single pace for the whole sweep would also slow read 1 and so delay every owner whose rows have no wake.
-Pacing only the stock reads keeps the path of a new row as it is and makes the re-reading of old rows
-rarer.
+Why a rule of its own, and why it reads "everyone": the pace cannot follow the per-account rule, since one
+page serves accounts on both sides of it. Folding it into `commit_wake` would make the scans change pace by
+themselves when that rule reaches 100 %. A separate rule keeps the two decisions apart and gives each its
+own rollback.
+
+## Order of rollout
+
+`commit_wake` for every account first, then this rule. A paced sweep leaves a new row's path as it is for
+every account, but the old-stock read is the last safety net of an account without a wake (a row whose one
+newest-commits offer failed waits for another process or for the stock read). The whole-chain suite runs
+the harder order on purpose: scans paced while half the accounts have no wake, and those accounts are not
+slower than in baseline.
 
 ## What gets slower, stated plainly
 
-A row that is older than the newest-commits window and that nothing else wakes (no chain walk, no targeted
-wake) is found by the main cursor or the finish page. Their wrap time grows in proportion to the interval
-divided by the pass period. Rows of that kind are already waiting for a wrap of the whole stock today. Keep
-the newest-commits window at least as long as the longest ordinary write delay before raising the interval,
-and read the guard below.
+- A row that is older than the newest-commits window and that nothing else wakes (no chain walk, no
+  targeted wake) is found by the main cursor or the finish page. The time until one of them reaches a
+  given row grows in proportion to the pace divided by the pass period (about fifteen times at 300 s
+  against a 20 s pass). Rows of that kind already wait for the stock to be covered today.
+- When a serving process dies, the uploads whose follow-ups were in its memory close at another process's
+  next paced read: up to one pace later. Their text is already in the conversation.
 
-## Guard for a trial
+## Guard for the switch
 
-Set it on one serving revision first. Compare with the unset revisions:
+After switching it on, compared with the hour before:
 
 - `omi_batch_pipeline_commit_to_text_seconds{path="sweep"}`: its count share and upper percentiles must not
   rise;
 - `omi_batch_projection_drain_oldest_age_seconds` must not grow;
-- `omi_firestore_billed_reads_by_origin_total{origin="task:batch_pipeline_serving"}` per instance should
-  fall.
+- follow-up and completion p90 latency unchanged;
+- `omi_firestore_billed_reads_by_origin_total` of origins `task:batch_pipeline_serving` and
+  `task:batch_projection_followup` per instance should fall.
 
 ## Failure cases
 
 | Case | What happens |
 |---|---|
 | Newest-commits query fails on a paced pass | That pass reads whole pages (main cursor and finish page included). |
-| Process restart | The new process reads the stock on its first pass. |
-| Setting malformed or out of range | Treated as `0`. |
-| Newest-commits read switched off | The pace is ignored; every pass reads the stock. |
+| Process restart | The new process reads the stock on its first pass; on the event loop the rule reads off until first learned. |
+| Flag store unreadable, rule absent, inactive, below 100 % or with a deny list | Off: every pass reads everything. |
+| Newest-commits read switched off | The sweep's pace is ignored; every pass reads the stock. |
 
 ## Verification
 
-- `tests/unit/test_batch_pipeline_projection_stock_pace.py`: which pages each pass reads at interval 0 and
-  above; a paced pass writes a fresh row; the main cursor keeps its place; follow-up scheduling is kept;
-  fallbacks when the newest-commits read is off or fails; setting bounds.
-- Whole-chain emulator suite (see the PR): baseline against paced, with accounts that have no wake.
+- `tests/unit/test_batch_pipeline_projection_stock_pace.py`: which pages each pass reads with the rule off
+  and on; a paced pass writes a fresh row; the main cursor keeps its place; follow-up scheduling is kept;
+  fallbacks when the newest-commits read is off or fails; the per-account rule paces nothing.
+- `tests/unit/test_reliability_experiments_switch.py`: when a rule admits everyone, on a thread and on an
+  event loop.
+- `tests/unit/test_batch_pipeline_followup_desync.py`, `test_batch_pipeline_owner_drain.py`: the follow-up
+  read and the drain under the rule, the same as under the setting.
+- Whole-chain emulator suite (see the PR): baseline, per-account rule only, and both rules, with accounts
+  that have no wake in every arm.
 
 ## Rollback
 
-Set the interval to `'0'` explicitly. Nothing durable is changed by the setting.
+Deactivate the rule, or lower it below 100 %. A process follows within the store's refresh (15 s). Nothing
+durable is changed by the rule.

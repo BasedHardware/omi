@@ -24,7 +24,6 @@ from database.batch_pipeline_privacy import BatchPrivacyBlocked, matches_live_pr
 from database.batch_privacy_attempt import with_batch_privacy_attempt
 from config.batch_pipeline import (
     projection_followup_backoff_seconds,
-    projection_followup_discovery_interval_seconds,
     projection_followup_claimed_sibling_skip_enabled,
     projection_followup_early_coalesce_enabled,
     projection_followup_page_enabled,
@@ -42,6 +41,7 @@ from database.batch_pipeline_projection_session import (
     FollowupPrivacyProof,
     ready_followup_privacy_ids,
 )
+from utils.batch_pipeline import push_pace
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
 from utils.batch_pipeline.projection import (
     error_site_field,
@@ -418,7 +418,7 @@ class ProjectionFollowups:
         # Pace only the periodic sweep (SCA-3120). Targeted wakes and queued rows
         # were handled above. Owed rows are already known to this process, so a
         # paced pass launches them without the read instead of holding them for it.
-        interval = projection_followup_discovery_interval_seconds()
+        interval = push_pace.followup_interval_seconds()
         now = _monotonic()
         if interval > 0 and self.last_discovery is not None and now - self.last_discovery < interval:
             OUTCOMES.labels('discovery_paced').inc()
@@ -460,8 +460,8 @@ class ProjectionFollowups:
     def launch_owed(self):
         """Queue the walk-owed rows behind whatever is queued, with no discovery read.
 
-        Only a paced pass calls this (discovery interval above zero). With the interval at
-        zero every pass reads, and owed rows join behind that page as before."""
+        Only a paced pass and, while the read is paced, the owner drain call this. With the
+        interval at zero every pass reads, and owed rows join behind that page as before."""
         if not self.owed:
             return
         queued = list(self.pending)
@@ -479,7 +479,7 @@ class ProjectionFollowups:
         Owed rows launched between reads must not keep the read from running: a queue that
         holds only owed or targeted rows does not postpone it. Discovered rows still queued
         do, as before, so a slow page is never overrun by the next one."""
-        interval = projection_followup_discovery_interval_seconds()
+        interval = push_pace.followup_interval_seconds()
         if interval <= 0 or self.last_discovery is None or _monotonic() - self.last_discovery < interval:
             return False
         return all(self.pending_sources.get(segment, 'discovered') != 'discovered' for segment in self.pending)

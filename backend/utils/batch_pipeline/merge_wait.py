@@ -1,6 +1,10 @@
-"""The ordered merge's head wait: a retry when it ends, and counters for the two rules that shorten it.
+"""The ordered merge's head wait: a retry when it ends, and counters for the two parts that shorten it.
 
-Rule ``merge_wait_timer``. A ready result behind an earlier unit with no result commits once it has
+Both parts are switched for an owner by rule ``commit_wake`` (``timer_on``, ``skip_on``): the same
+rule that makes the worker send the commit wake, so an owner is on the push path as a whole or not
+at all.
+
+Head-wait timer. A ready result behind an earlier unit with no result commits once it has
 been ready for the head wait, but nothing used to try again at that moment: the commit waited for
 another unit of the owner to finish or for a discovery pass to reach the owner. ``WaitTimers`` holds
 one timer per owner and drains that owner when its wait ends. The timer is a hint held in memory.
@@ -11,8 +15,8 @@ Units of many owners finish in one GPU flight, so their waits end in the same se
 therefore spread over ``SPREAD_SECONDS``, at most ``DRAIN_CONCURRENCY`` of their drains run at once,
 and a drain that fails (transaction contention) is tried again after each of ``RETRY_DELAYS``.
 
-Rule ``merge_gone_head_skip`` lives in ``utils.batch_pipeline.merge``; its counter is here so the
-worker exports both through one collector list.
+The gone-head skip lives in ``utils.batch_pipeline.merge``; its counter is here so the worker
+exports both through one collector list.
 """
 
 import asyncio
@@ -23,9 +27,29 @@ from collections.abc import Awaitable, Callable
 
 from prometheus_client import Counter
 
+from config import reliability_experiments
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from utils.executors import start_background_task
 
 logger = logging.getLogger(__name__)
+
+
+def timer_on(owner_id: str) -> bool:
+    """The head-wait timer is on for this owner (rule commit_wake)."""
+    return reliability_experiments.enabled(reliability_experiments.COMMIT_WAKE_FLAG_KEY, owner_id)
+
+
+def skip_on(owner_id: str) -> bool:
+    """The gone-head skip is on for this owner (rule commit_wake). Named apart from ``timer_on`` so
+    each part is tested alone; in a deployed process the two always answer the same."""
+    return reliability_experiments.enabled(reliability_experiments.COMMIT_WAKE_FLAG_KEY, owner_id)
+
+
+def retryable(error: BaseException) -> bool:
+    """A failed drain worth one more try: contention and other passing faults. A privacy fence
+    refuses the owner again every time until an account action lifts it, so it is not."""
+    return not isinstance(error, BatchPrivacyBlocked)
+
 
 TASK_NAME = 'batch_merge_wait_timer'
 # Owners with a timer set. Past it a refused owner is left to ready discovery.
@@ -47,12 +71,12 @@ SOURCES = frozenset({'gpu_pump', 'ordered_merge'})
 
 TIMERS = Counter(
     'omi_batch_pipeline_merge_wait_timer_total',
-    'Ordered-merge head-wait timers by outcome (rule merge_wait_timer)',
+    'Ordered-merge head-wait timers by outcome (head-wait timer, rule commit_wake)',
     ['outcome'],
 )
 GONE_SKIPS = Counter(
     'omi_batch_pipeline_merge_gone_head_skips_total',
-    'Commits that skipped the head wait behind units that cannot arrive within it (rule merge_gone_head_skip)',
+    'Commits that skipped the head wait behind units that cannot arrive within it (gone-head skip, rule commit_wake)',
     ['reason', 'source'],
 )
 COLLECTORS = (TIMERS, GONE_SKIPS)
@@ -96,6 +120,9 @@ class WaitTimers:
         self._sleep = sleep
         self._spread = spread
         self._tasks: dict[str, asyncio.Task] = {}
+        # Timers past their sleep: waiting for a drain slot or draining. Counted against the bound
+        # and cancelled on close, like the sleeping ones.
+        self._draining: set[asyncio.Task] = set()
         self._gate: asyncio.Semaphore | None = None
         self._closed = False
 
@@ -113,7 +140,7 @@ class WaitTimers:
         if owner_id in self._tasks:
             # The first timer is for the owner's longest-waiting row; its drain re-arms for the next.
             return False
-        if len(self._tasks) >= self._max_owners:
+        if len(self._tasks) + len(self._draining) >= self._max_owners:
             timer('dropped_full')
             return False
         # Tracked, and its reads carry their own Firestore origin (task:batch_merge_wait_timer).
@@ -130,6 +157,9 @@ class WaitTimers:
             self._tasks.pop(owner_id, None)
         if self._gate is None:
             self._gate = asyncio.Semaphore(self._concurrency)
+        current = asyncio.current_task()
+        if current is not None:
+            self._draining.add(current)
         try:
             async with self._gate:
                 timer('fired')
@@ -139,8 +169,10 @@ class WaitTimers:
         except Exception as error:
             # The rows stay result_ready. Try again a little later; after the last try, ready
             # discovery or the owner's next unit commits them, as before this rule.
-            retried = attempt < len(self._retry_delays) and self._start(
-                owner_id, self._retry_delays[attempt] + self._spread(), attempt + 1
+            retried = (
+                retryable(error)
+                and attempt < len(self._retry_delays)
+                and self._start(owner_id, self._retry_delays[attempt] + self._spread(), attempt + 1)
             )
             if not retried:
                 timer('error')
@@ -150,12 +182,19 @@ class WaitTimers:
                 attempt + 1,
                 type(error).__name__,
             )
+        finally:
+            if current is not None:
+                self._draining.discard(current)
 
     async def close(self) -> None:
-        """Cancel every pending timer; none is durable, so nothing else needs undoing."""
+        """Cancel every timer, sleeping or draining; none is durable, so nothing else needs undoing.
+
+        A drain cancelled here may have committed without sending its wake: the row is durable and the
+        wake is a hint."""
         self._closed = True
-        tasks = list(self._tasks.values())
+        tasks = [*self._tasks.values(), *self._draining]
         self._tasks.clear()
+        self._draining.clear()
         for task in tasks:
             task.cancel()
         if tasks:

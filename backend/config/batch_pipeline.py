@@ -994,29 +994,6 @@ def projection_followup_discovery_interval_seconds() -> float:
     return value
 
 
-PROJECTION_STOCK_DISCOVERY_INTERVAL_MAX = 900.0
-
-
-def projection_stock_discovery_interval_seconds() -> float:
-    """Minimum seconds between one serving process's reads of the old projection stock.
-
-    The first scan reads three things each pass: the newest commits (up to half the
-    assignment page), the main cursor over every pending row, and the finish page. ``0``
-    (the default) keeps today's behavior: all three on every pass. A positive value paces
-    only the main cursor and the finish page; the newest-commits read still runs on every
-    pass, so a row committed inside ``projection_recent_discovery_seconds`` is offered as
-    before. Ignored where that read is off. Malformed or out-of-range values keep ``0``.
-    """
-    raw = os.getenv('BATCH_PIPELINE_PROJECTION_STOCK_DISCOVERY_INTERVAL_SECONDS', '').strip()
-    try:
-        value = float(raw) if raw else 0.0
-    except ValueError:
-        return 0.0
-    if not math.isfinite(value) or not 0 <= value <= PROJECTION_STOCK_DISCOVERY_INTERVAL_MAX:
-        return 0.0
-    return value
-
-
 PROJECTION_FOLLOWUP_BACKOFF_DEFAULT = 900.0
 PROJECTION_FOLLOWUP_BACKOFF_MAX = 3600.0
 

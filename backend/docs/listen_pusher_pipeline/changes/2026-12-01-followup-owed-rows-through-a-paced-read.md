@@ -2,6 +2,10 @@
 
 ## What changed
 
+Where the follow-up read is paced: by its setting (below), or by rule `batch_scan_pace`, the one switch
+that paces both serving scans for every account
+([stock pace note](2026-12-01-projection-stock-discovery-pacing.md)). Nothing here has a switch of its own.
+
 `BATCH_PIPELINE_PROJECTION_FOLLOWUP_DISCOVERY_INTERVAL_SECONDS`
 ([pacing note](2026-11-26-followup-discovery-pacing.md), default `0`, not set anywhere) spaces one serving
 process's periodic follow-up discovery reads. The rows a projection walk has just written ("owed" rows) are
@@ -19,10 +23,10 @@ what it was:
   (past it the read rediscovers them).
 
 The per-owner drain writes rows between serving passes and owes their follow-ups to the next pass. With the
-interval at `0` another process's read of the same pass usually finds such a row first. With a positive
-interval nothing would, so the drain now starts the follow-ups it owes at once (the targeted path a settled
-walk already uses: same slots, same segment claims, same receipt fences). Only where the interval is above
-zero.
+read unpaced another process's read of the same pass usually finds such a row first. With a paced read
+nothing would, so the drain hands the rows it owes to the scheduler at once, exactly as a paced pass does:
+they join the owed set (256 rows; past it discovery restarts at the head and rediscovers them), queue behind
+whatever is queued and keep their `owed` label. Only while the read is paced.
 
 With the interval at `0` (every environment today) nothing changes: every pass reads, and owed rows join
 behind that page.
@@ -56,4 +60,5 @@ pacing note would have tripped. With this change the interval only spaces the sa
 
 ## Rollback
 
-Set the interval to `'0'` explicitly (see the pacing note: deleting the key leaves the old value serving).
+Deactivate rule `batch_scan_pace`; where the setting is used, set the interval to `'0'` explicitly (see the
+pacing note: deleting the key leaves the old value serving).

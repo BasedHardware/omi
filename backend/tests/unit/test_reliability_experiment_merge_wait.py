@@ -1,4 +1,8 @@
-"""Rules merge_gone_head_skip and merge_wait_timer: the ordered merge's head wait, off and on.
+"""The head-wait timer and the gone-head skip of rule commit_wake: the ordered merge's head wait, off and on.
+
+One rule switches both for an owner. Each part has its own predicate (``merge_wait.timer_on``,
+``merge_wait.skip_on``) so the cases below can run one part alone; the last tests check that the rule
+itself switches both together.
 
 Off, every case below behaves as production does today (the wait runs its full length and nothing
 retries when it ends). On, a ready result does not wait behind units that cannot arrive within the
@@ -14,6 +18,7 @@ import pytest
 
 from config import reliability_experiments
 from config.batch_pipeline import MERGE_GONE_HEAD_SECONDS
+from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore, item
 from utils.batch_pipeline import merge_wait
 from utils.batch_pipeline.contracts import PoolCapacity, ProjectionBinding, WorkResult
@@ -26,10 +31,11 @@ from utils.batch_pipeline.merge import (
 )
 from utils.batch_pipeline.merge_wait import WaitTimers
 from utils.batch_pipeline.pump import Pump
-from utils.batch_pipeline.scheduler import Scheduler
+from utils.batch_pipeline.scheduler import Scheduler, owner_key
 
-SKIP = reliability_experiments.MERGE_GONE_HEAD_SKIP_FLAG_KEY
-TIMER = reliability_experiments.MERGE_WAIT_TIMER_FLAG_KEY
+# The two parts of rule commit_wake that act in the merge; ``on`` switches them one by one.
+SKIP = 'skip_on'
+TIMER = 'timer_on'
 NOW = 2_000_000.0
 W = 60
 DAY = MERGE_GONE_HEAD_SECONDS
@@ -72,7 +78,8 @@ def rules_off(monkeypatch):
 
 
 def on(monkeypatch, *names):
-    monkeypatch.setenv(reliability_experiments.ENV, ','.join(names))
+    for part in (SKIP, TIMER):
+        monkeypatch.setattr(merge_wait, part, lambda owner_id, admitted=part in names: admitted)
 
 
 def world(heads=(DEAD,), units=('first',), fresh=True, wait=W, depth=0):
@@ -96,6 +103,44 @@ def ready(store, sid, at=NOW):
 
 
 # --- _gone: the definition -------------------------------------------------------------------------
+
+# Vendor-route units have clocks of their own: a held unit is sent again at vendor_hold.redrive_at, and a
+# pending unit carries the instant it last became eligible.
+VENDOR_MAY_ARRIVE = {
+    'held_and_sent_again_within_the_wait': {
+        'state': 'vendor_held',
+        'enqueued_at': NOW - 3 * DAY,
+        'vendor_hold': {'redrive_at': NOW + 10},
+    },
+    'held_with_no_clock': {'state': 'vendor_held', 'enqueued_at': NOW - 3 * DAY},
+    'pending_again_since_an_hour': {
+        'state': 'provider_pending',
+        'enqueued_at': NOW - 3 * DAY,
+        'provider_eligible_at': NOW - 3600,
+    },
+}
+VENDOR_GONE = {
+    'held_and_not_sent_again_within_the_wait': {
+        'state': 'vendor_held',
+        'enqueued_at': NOW - 3 * DAY,
+        'vendor_hold': {'redrive_at': NOW + W + 240},
+    },
+    'pending_and_eligible_for_two_days': {
+        'state': 'provider_pending',
+        'enqueued_at': NOW - 3 * DAY,
+        'provider_eligible_at': NOW - 2 * DAY,
+    },
+}
+
+
+@pytest.mark.parametrize('name', sorted(VENDOR_MAY_ARRIVE))
+def test_an_old_vendor_unit_about_to_be_tried_again_keeps_the_wait(name):
+    assert _gone(VENDOR_MAY_ARRIVE[name], NOW, W) is None
+
+
+@pytest.mark.parametrize('name', sorted(VENDOR_GONE))
+def test_an_old_vendor_unit_with_nothing_due_is_gone(name):
+    assert _gone(VENDOR_GONE[name], NOW, W) == 'aged'
 
 
 @pytest.mark.parametrize('name', sorted(GONE_HEADS))
@@ -404,6 +449,27 @@ def test_on_a_fresh_result_waits_when_one_earlier_fresh_row_may_arrive(monkeypat
     assert merge.commit_next('owner', NOW + W)['head_wait_bypass'] is True
 
 
+@pytest.mark.parametrize('gate', [True, False])
+def test_on_a_gone_first_row_changes_nothing_when_the_skip_does_not_apply(monkeypatch, gate):
+    """Earlier fresh rows: one dead, one on a GPU now, behind a catch-up head held at the depth cap.
+    ``new`` is ready for 10 s and a later result for 70 s. The skip does not apply (the unit on a GPU
+    may arrive), so the commit must be the one made with the rule off, by the same path: a gone first
+    row must not send the transactional gate's refusal to the wait-based pick of the probe."""
+
+    def at_ten_seconds(skip):
+        on(monkeypatch, *((SKIP,) if skip else ()))
+        store, merge = fresh_world(monkeypatch, (DEAD, LIVE_HEADS['on_a_gpu_now']), gate)
+        Scheduler(store).enqueue(item('later', owner='owner', capture=NOW - 10), NOW - 80)
+        store.rows['jobs', 'later'].update(fresh_capture=True)
+        ready(store, 'later', at=NOW - 60)
+        store.rows['owners', owner_key('owner')] = {'log_sequence': 1}  # one row not yet projected
+        entry = merge.commit_next('owner', NOW + 10)
+        marks = ('head_wait_bypass', 'gone_head_skip', 'fresh_first', 'late_capture')
+        return entry and (entry['segment_id'], {mark for mark in marks if entry.get(mark)})
+
+    assert at_ten_seconds(True) == at_ten_seconds(False)
+
+
 def test_on_the_fresh_commit_transaction_rechecks_every_passed_row(monkeypatch):
     on(monkeypatch, SKIP)
     store, merge = fresh_world(monkeypatch, (AGED_QUEUED,), gate=False)
@@ -426,7 +492,7 @@ def test_on_a_full_probe_page_of_gone_rows_keeps_the_wait(monkeypatch):
     assert merge.commit_next('owner', NOW + W)['segment_id'] == 'new'
 
 
-# --- merge_wait_timer: when the wait ends ------------------------------------------------------------
+# --- the head-wait timer: when the wait ends ---------------------------------------------------------
 
 
 def test_timer_rule_notes_when_the_wait_ends(monkeypatch):
@@ -590,6 +656,50 @@ def test_timers_retry_a_failed_drain_then_give_up():
     asyncio.run(scenario())
 
 
+def test_timers_do_not_retry_a_privacy_fence():
+    async def scenario():
+        sleeper = Sleeper()
+        sleeper.release.set()
+        calls = []
+
+        async def drain(owner):
+            calls.append(owner)
+            raise BatchPrivacyBlocked('fenced')
+
+        timers = WaitTimers(drain, clock=lambda: NOW, sleep=sleeper, spread=lambda: 0.0, retry_delays=(2.0, 5.0))
+        timers.arm('owner', NOW)
+        await asyncio.sleep(0.02)
+        assert calls == ['owner'] and len(timers) == 0  # It would refuse again every time.
+
+    asyncio.run(scenario())
+
+
+def test_timers_past_their_sleep_still_count_and_are_cancelled_on_close():
+    async def scenario():
+        sleeper = Sleeper()
+        sleeper.release.set()
+        entered, hold, cancelled = [], asyncio.Event(), []
+
+        async def drain(owner):
+            entered.append(owner)
+            try:
+                await hold.wait()
+            except asyncio.CancelledError:
+                cancelled.append(owner)
+                raise
+
+        timers = WaitTimers(drain, max_owners=3, concurrency=1, clock=lambda: NOW, sleep=sleeper, spread=lambda: 0.0)
+        assert [timers.arm(owner, NOW) for owner in ('a', 'b', 'c')] == [True, True, True]
+        await asyncio.sleep(0.01)
+        # One drains, two wait for the slot: none sleeps any more, and all three still hold the bound.
+        assert entered == ['a'] and len(timers) == 0
+        assert timers.arm('d', NOW) is False
+        await timers.close()
+        assert cancelled == ['a'] and entered == ['a']  # The two waiting never drained.
+
+    asyncio.run(scenario())
+
+
 def test_timers_a_retry_that_succeeds_ends_the_chain():
     async def scenario():
         sleeper = Sleeper()
@@ -731,6 +841,21 @@ def test_pump_a_drain_that_failed_after_publication_is_tried_once_more(monkeypat
     asyncio.run(scenario())
 
 
+def test_pump_a_drain_refused_by_a_privacy_fence_gets_no_timer(monkeypatch):
+    async def scenario():
+        store, pump = pump_world(monkeypatch, (TIMER,))
+
+        def fenced(owner_id, now):
+            raise BatchPrivacyBlocked('fenced')
+
+        pump.merge.commit_next = fenced
+        assert await pump.run_once(maintain=False) == 1
+        assert len(pump._wait_timers) == 0
+        await pump._wait_timers.close()
+
+    asyncio.run(scenario())
+
+
 def test_pump_an_owner_already_re_offered_every_pass_gets_no_timer(monkeypatch):
     async def scenario():
         store, pump = pump_world(monkeypatch, (TIMER,))
@@ -765,3 +890,26 @@ def test_pump_stop_cancels_pending_timers(monkeypatch):
         assert len(pump._wait_timers) == 0 and store.rows['jobs', 'mine']['state'] == 'result_ready'
 
     asyncio.run(scenario())
+
+
+# --- one rule switches both parts -------------------------------------------------------------------
+
+
+def test_rule_commit_wake_switches_the_timer_and_the_skip_together(monkeypatch):
+    assert not merge_wait.timer_on('owner') and not merge_wait.skip_on('owner')
+    admitted = {(reliability_experiments.COMMIT_WAKE_FLAG_KEY, 'owner')}
+    monkeypatch.setattr(reliability_experiments, '_resolver', lambda name, uid: (name, uid) in admitted)
+    assert merge_wait.timer_on('owner') and merge_wait.skip_on('owner')
+    assert not merge_wait.timer_on('someone-else') and not merge_wait.skip_on('someone-else')
+
+
+def test_with_the_rule_on_a_gone_head_is_skipped_and_a_live_head_gets_the_timer(monkeypatch):
+    monkeypatch.setenv(reliability_experiments.ENV, reliability_experiments.COMMIT_WAKE_FLAG_KEY)
+    store, merge = world(heads=(DEAD,))
+    ready(store, 'first')
+    entry = merge.commit_next('owner', NOW)
+    assert entry is not None and entry['gone_head_skip'] is True
+    store, merge = world(heads=(LIVE_HEADS['on_a_gpu_now'],))
+    ready(store, 'first')
+    assert merge.commit_next('owner', NOW) is None
+    assert merge.wait_due('owner') == NOW + W

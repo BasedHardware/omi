@@ -1,9 +1,8 @@
 # LIFECYCLE: permanent
-"""Rules merge_gone_head_skip and merge_wait_timer through real Store transactions (sim + Firestore emulator).
+"""The gone-head skip and the head-wait timer of rule commit_wake through real Store transactions (sim + Firestore emulator).
 
 A ready result behind earlier units that cannot get a result within the head wait commits at once
-under merge_gone_head_skip, and a refused commit leaves the instant its wait ends under
-merge_wait_timer. These proofs run the production Scheduler, OrderedMerge and Store transaction
+(the skip), and a refused commit leaves the instant its wait ends (the timer). These proofs run the production Scheduler, OrderedMerge and Store transaction
 (real queries, real privacy fence); only audio and results are synthetic. The heads are produced by
 the scheduler itself where a path exists (a failed unit backing off, a lease left to expire); a
 ``dead`` row that still holds its place is written directly, as no current path produces one. Unit
@@ -29,6 +28,7 @@ import pytest
 from config import reliability_experiments
 from config.batch_pipeline import MERGE_GONE_HEAD_SECONDS
 from testing.store_fixtures import store_backend  # noqa: F401
+from utils.batch_pipeline import merge_wait
 from utils.batch_pipeline.contracts import Priority, WorkItem, WorkResult
 from utils.batch_pipeline.merge import STALE_HEAD_SWITCH, OrderedMerge
 from utils.batch_pipeline.scheduler import Scheduler
@@ -36,8 +36,9 @@ from utils.batch_pipeline.scheduler import Scheduler
 pytestmark = pytest.mark.integration
 NOW = 3_000_000.0
 W = 3  # Shorter than the scheduler's first retry backoff (5 s): a failed unit is "not due" within it.
-SKIP = reliability_experiments.MERGE_GONE_HEAD_SKIP_FLAG_KEY
-TIMER = reliability_experiments.MERGE_WAIT_TIMER_FLAG_KEY
+# The two parts of rule commit_wake that act in the merge; ``on`` switches them one by one.
+SKIP = 'skip_on'
+TIMER = 'timer_on'
 
 
 @pytest.fixture
@@ -50,7 +51,8 @@ def h(store_backend, monkeypatch):  # noqa: F811
 
 
 def on(monkeypatch, *names):
-    monkeypatch.setenv(reliability_experiments.ENV, ','.join(names))
+    for part in (SKIP, TIMER):
+        monkeypatch.setattr(merge_wait, part, lambda owner_id, admitted=part in names: admitted)
 
 
 def work(h, segment, capture):
