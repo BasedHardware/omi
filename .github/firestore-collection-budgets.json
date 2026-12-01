@@ -404,6 +404,18 @@
     },
     {
       "site": "backend/database/batch_pipeline_purge.py",
+      "expression": "f'{namespace}_jobs'",
+      "collection_pattern": "batch_pipeline_*_jobs",
+      "owner": "Goal: Margin (SCA-3508 staged-audio clearance)",
+      "unit": "eligible recording-policy audio receipt in one admitted erasure slot",
+      "reads_per_unit_budget": 10,
+      "reads_per_day_budget": 57600,
+      "basis": "planning-bound",
+      "source": "One job point read and at most one ready predecessor lookup per transaction attempt, with five attempts budgeted. At four shared sweep slots/minute and 1,440 minutes/day, the existing release envelope plans up to 57,600 incremental job reads/day. Queue/control reads use the existing purge allocation; no scheduler hot-path reads. This is a planning envelope for one admitted workload, excluding restart bursts and additional workloads. Verify attribution before expanding.",
+      "reviewed": "2026-12-01"
+    },
+    {
+      "site": "backend/database/batch_pipeline_purge.py",
       "expression": "f'{namespace}_{ALLOWANCE_OWNERS}'",
       "collection_pattern": "batch_pipeline_*_allowance_holds",
       "owner": "Pipeline allowance parking (SCA-2195)",

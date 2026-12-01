@@ -305,6 +305,8 @@ def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict 
             return {'_coalescing_intake': intake}
         ledger = tx.get('content', f"{uid}/{intake['content_id']}")
         jobs = [tx.get('jobs', segment) for segment in intake['segment_ids']]
+        if any(job.get('audio_erased_at') is not None for job in jobs):
+            raise BatchPrivacyBlocked('recording_privacy_changed')
         # Polling sometimes redrives a job in this transaction, and partial or
         # complete results may expose conversation IDs. Keep both paths fenced.
         may_redrive = any(job.get('state') == 'dead' and job.get('merge_pending') for job in jobs)
