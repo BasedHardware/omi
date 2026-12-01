@@ -1,0 +1,114 @@
+"""Regression coverage for R7 fixture transport and report handling."""
+
+import json
+from types import SimpleNamespace
+from unittest.mock import Mock
+import zlib
+
+import httpx
+import pytest
+
+from testing.finalization_replay.gateway_v2 import is_notes_submission, ledger_path
+from testing.finalization_replay.providers import provider_server
+from testing.finalization_replay.r7_assignment import _assignment_row
+from testing.finalization_replay.r7_report import ARCHIVED_TOTALS, assignment_report, gateway_report, pair_cases
+
+
+def assignments():
+    return [
+        {
+            'case': f'fixture-{i}',
+            'reads': 5 + (7 if i == 0 else 0),
+            'writes': 6 + (5 if i == 0 else 0),
+            'deletes': 0,
+            'provider_calls': 0,
+            'hold_pending': True,
+        }
+        for i in range(42)
+    ]
+
+
+def test_assignment_requires_per_case_parity_and_archived_totals():
+    python = assignments()
+    go = assignments()
+    report = assignment_report({'python': python, 'go': go})
+    assert report['status'] == 'pass'
+    assert report['totals'] == {'python': ARCHIVED_TOTALS, 'go': ARCHIVED_TOTALS}
+    go[0]['hold_pending'] = False
+    assert assignment_report({'python': python, 'go': go})['status'] == 'blocked'
+    go[0]['hold_pending'] = True
+    go[0]['reads'] -= 1
+    go[1]['reads'] += 1
+    assert assignment_report({'python': python, 'go': go})['status'] == 'blocked'
+
+
+def test_pairing_refuses_mismatched_case_order():
+    with pytest.raises(ValueError, match='different case names'):
+        pair_cases({'python': [{'name': 'one'}], 'go': [{'name': 'two'}]}, [{'case': 'one'}])
+
+
+def test_assignment_decodes_the_stored_transcript_before_ingesting():
+    transcript = [{'text': 'synthetic text', 'start': 0, 'end': 1}]
+    stored = {
+        'transcript_segments': zlib.compress(json.dumps(transcript).encode()),
+        'transcript_segments_compressed': True,
+        'sync_content_revision': 2,
+    }
+    row = _assignment_row(
+        {'name': 'compressed-fixture'}, SimpleNamespace(cid='fixture'), Mock(return_value=stored), Mock()
+    )
+    assert row['transcript_segments'][0]['text'] == transcript[0]['text']
+    assert 'transcript_segments_compressed' not in row
+    assert 'sync_content_revision' not in row
+
+
+def test_fixture_gateway_preserves_keyed_route_body_and_receipt_headers():
+    gateway = Mock()
+    gateway.forward.return_value = 409, {'Retry-After': '2'}, b'{}'
+    with provider_server() as fixture, httpx.Client(trust_env=False) as client:
+        fixture.gateway = gateway
+        root = f'http://127.0.0.1:{fixture.server_port}'
+        path = '/v1/chat/completions/operations-v2'
+        reply = client.post(root + path, content=b'{"test": true}', headers={'Idempotency-Key': 'fixture'})
+        assert (reply.status_code, reply.headers['retry-after']) == (409, '2')
+        method, target, headers, body = gateway.forward.call_args.args
+        assert (method, target, headers['Idempotency-Key'], body) == ('POST', path, 'fixture', b'{"test": true}')
+        client.get(root + path + '/fixture')
+        method, target, _, body = gateway.forward.call_args.args
+        assert (method, target, body) == ('GET', path + '/fixture', None)
+
+
+def test_native_notes_v2_evidence_requires_keyed_structure_post():
+    route = '/v1/chat/completions/operations-v2'
+    assert is_notes_submission('POST', route, 'omi:auto:conv-structure', 'fixture')
+    assert not is_notes_submission('POST', route.removesuffix('-v2'), 'omi:auto:conv-structure', 'fixture')
+    assert not is_notes_submission('POST', route, 'omi:auto:conv-structure', None)
+    assert ledger_path('llm_gateway_attempts/attempt')
+    assert ledger_path('users/replay-one/llm_gateway_idempotency_results/result')
+    assert not ledger_path('users/replay-one/conversations/recording')
+
+
+def test_gateway_report_preserves_metered_delta_when_attribution_is_incomplete():
+    evidence = {
+        'gateway_operations': {'reads': 0, 'writes': 1, 'deletes': 0},
+        'finalization_operations': {'reads': 5, 'writes': 0, 'deletes': 0},
+        'upstream_provider_calls': 1,
+        'accounting_drained': True,
+        'v2_notes_posts': 0,
+        'own_key_fixture': False,
+    }
+    python = {
+        'gateway_r7': evidence,
+        'replay_entrypoints': ['python_fixture'],
+        'firestore_read_sources': [{'count': 5, 'path': 'users/replay-one', 'call_site': 'database.users::read'}],
+    }
+    go = {'gateway_r7': evidence | {'upstream_provider_calls': 2}, 'replay_entrypoints': ['go_fixture']}
+    report = gateway_report(
+        [{'name': 'fixture', 'errors': {}, 'python': python, 'go': go, 'assignment': {}}],
+        {'default': {'python': ['python_fixture'], 'go': ['go_fixture']}, 'shortcuts': {}, 'overrides': {}, 'rule': ''},
+    )
+    assert report['status'] == 'invalid'
+    assert report['measurement_status'] == 'blocked'
+    assert report['complete_pairs'] == 1
+    assert report['cases'][0]['errors'] == {'go': 'UnexplainedFirestoreRead'}
+    assert report['cases'][0]['go_provider_call_increase'] == 1

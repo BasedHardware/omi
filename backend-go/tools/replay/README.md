@@ -36,6 +36,8 @@ Python's stored writes.
 
 ## Run
 
+For the pinned SCA-6042 hold-ON fixture measurement, use the [paired R7 replay adapter](R7-ADAPTER.md).
+
 From `backend-go/`, with the backend lock installed via
 `../backend/scripts/sync-python-deps.sh`, Postgres 16, Java 21 and firebase-tools 15:
 

@@ -23,7 +23,9 @@ from testing.finalization_replay import reference as reference_module
 from testing.finalization_replay.corpus import FIXED_DATE, unpack
 from testing.finalization_replay.driver import _observe
 from testing.finalization_replay.firestore_proxy import FirestoreProxy
+from testing.finalization_replay.gateway_v2 import ledger_path
 from testing.finalization_replay.metrics import suspend_meter
+from testing.finalization_replay.read_sources import ReadSources
 from testing.finalization_replay.reference import _run as _run_python_job
 from testing.finalization_replay.ordinary_sync_retry import UNREADABLE, check_ciphertext, retry_to_park
 from testing.finalization_replay.speaker_trace import record_speaker_trace
@@ -155,6 +157,7 @@ def _go_sync(state, binary, database, key, url, firestore_proxy, wait_for_backgr
     process = _run_go_replay(state, binary, database, key, url, firestore_proxy, wait_for_background)
     state.add_firestore_operations(**firestore_proxy.counts())
     state.firestore_operation_sources = firestore_proxy.operation_sources()
+    state.go_read_sources = firestore_proxy.read_sources.rows()
     for bucket, count in firestore_proxy.home_receipt_trace().items():
         value = {'set_true': True, 'set_false': False, 'deleted': 'deleted'}.get(bucket)
         for _ in range(count):
@@ -280,7 +283,7 @@ def _observe_sync(state, run, leaves, url):
         wait_for_background()
 
 
-def run_cases(states, side, binary, database, key, worker_backend, server, client, url):
+def run_cases(states, side, binary, database, key, worker_backend, server, client, url, *, bridge=None):
     with patch.object(analytics, 'datetime', HourlyUsageReplayClock):
         if side == 'go':
             server.reference = _receiver(client)
@@ -296,7 +299,13 @@ def run_cases(states, side, binary, database, key, worker_backend, server, clien
                 return _python_sync(state)
             privacy_document_path = f"batch_pipeline_privacy/{sha256(state.uid.encode('utf-8')).hexdigest()}"
             with FirestoreProxy(emulator_endpoint(), privacy_document_path, state.home_dirty_receipt_path) as proxy:
-                return _go_sync(state, binary, database, key, url, proxy, wait_for_background)
+
+                def before_erase():
+                    wait_for_background()
+                    if bridge:
+                        bridge.drain()
+
+                return _go_sync(state, binary, database, key, url, proxy, before_erase)
 
         outputs = []
         for state in states:
@@ -307,9 +316,25 @@ def run_cases(states, side, binary, database, key, worker_backend, server, clien
             server.errors.clear()
             state.replay_side = side
             with ExitStack() as leaves:
+                gateway_case = bridge.begin_case() if bridge else None
+                if gateway_case:
+                    state.read_sources = ReadSources()
+                    state.replay_token_calls = []
+                    documents = state.documents
+                    leaves.enter_context(
+                        patch.object(
+                            state,
+                            'documents',
+                            lambda: {path: row for path, row in documents().items() if not ledger_path(path)},
+                        )
+                    )
 
                 def run_paired_lifecycle(target):
-                    status = _observe_sync(target, invoke, leaves, url)
+                    try:
+                        status = _observe_sync(target, invoke, leaves, url)
+                    finally:
+                        if gateway_case and not gateway_case.drained:
+                            bridge.drain()
                     if side == 'python' and target.replay_erase:
                         if status != 'completed':
                             raise RuntimeError('serving Python replay did not complete before erasure')
@@ -322,6 +347,15 @@ def run_cases(states, side, binary, database, key, worker_backend, server, clien
             if getattr(state, 'diag_missing_module', None):
                 out['errors'][side] = f'ModuleNotFoundError: {state.diag_missing_module}'
             if side in out:
+                if gateway_case:
+                    out[side]['gateway_r7'] = gateway_case.evidence(state.cost()['firestore_operations'])
+                    out[side]['gateway_r7']['own_key_fixture'] = bool(state.case.get('own_key'))
+                    out[side]['firestore_read_sources'] = state.read_sources.rows() + getattr(
+                        state, 'go_read_sources', []
+                    )
+                    out[side]['replay_entrypoints'] = ['go_serving_sync_admission_from_seeded_pending']
+                    if state.replay_erase:
+                        out[side]['replay_entrypoints'].extend(['go_serving_queue_erase', 'go_fixture_erase_tail'])
                 out[side]['ordinary_sync_diagnostic'] = True
                 if state.case['name'] == 'kept-with-effects':
                     out[side]['observed_notes_output'] = _observed_notes_output(out[side])

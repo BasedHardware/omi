@@ -136,9 +136,11 @@ class CaseState:
     def record_embedding_request(self, values):
         if not isinstance(values, list):
             values = [values]
+        tokens = sum(embedding_token_estimate(value) for value in values)
         with self._metrics_lock:
             self.provider_calls.append('openai-embeddings')
-            self.embedding_tokens += sum(embedding_token_estimate(value) for value in values)
+            self.embedding_tokens += tokens
+        return tokens
 
     def add_firestore_operations(self, **counts):
         with self._metrics_lock:

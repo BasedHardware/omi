@@ -1,0 +1,130 @@
+"""Measure fresh serving assignment for the archived hold-ON corpus."""
+
+from contextlib import ExitStack
+from datetime import timedelta
+import importlib
+import json
+import socket
+from unittest.mock import patch
+from uuid import uuid4
+import zlib
+
+
+def _assignment_row(case, state, seed_document, encryption):
+    row = seed_document({**case, 'document': case.get('document') or {}}, state.cid)
+    segments = row['transcript_segments']
+    if case['name'] == 'unreadable-ciphertext-dead-letters':
+        segments = seed_document({**case, 'document': {}}, state.cid)['transcript_segments']
+    elif row.get('transcript_segments_compressed'):
+        if isinstance(segments, str):
+            segments = bytes.fromhex(encryption.decrypt(segments, state.uid))
+        segments = json.loads(zlib.decompress(segments))
+    row['transcript_segments'] = [
+        {'id': f'segment-{index}', 'speaker': 'SPEAKER_00', 'speaker_id': 0, **segment}
+        for index, segment in enumerate(segments)
+    ]
+    row.pop('transcript_segments_compressed', None)
+    row.pop('sync_content_revision', None)
+    row['status'] = 'completed'
+    return row
+
+
+def _assign(ingest, state, row):
+    if state.case['name'] != 'revision-two-segment-transcript':
+        assigned, created, _ = ingest(state.uid, row)
+        if not created:
+            raise RuntimeError('fresh sync assignment did not create the conversation')
+        return assigned, 1
+
+    first, tail = row['transcript_segments']
+    first_end = row['started_at'] + timedelta(seconds=first['end'])
+    first_row = {**row, 'finished_at': first_end, 'transcript_segments': [first]}
+    assigned, created, _ = ingest(state.uid, first_row)
+    if not created or assigned['sync_content_revision'] != 1:
+        raise RuntimeError('first assignment did not create revision one')
+    start = tail['start']
+    tail_row = {
+        **row,
+        'id': f'{state.cid}-tail',
+        'started_at': row['started_at'] + timedelta(seconds=start),
+        'transcript_segments': [{**tail, 'start': 0, 'end': tail['end'] - start}],
+    }
+    assigned, created, _ = ingest(state.uid, tail_row, target_id=state.cid)
+    if created:
+        raise RuntimeError('second assignment created a different conversation')
+    return assigned, 2
+
+
+def measure_assignment(cases, side):
+    # Resolve these modules only once the child has selected its backend root.
+    firestore = importlib.import_module('google.cloud.firestore')
+    auth = importlib.import_module('google.auth.credentials')
+    fixtures = importlib.import_module('testing.store_fixtures')
+    driver = importlib.import_module('testing.finalization_replay.driver')
+    corpus = importlib.import_module('testing.finalization_replay.corpus')
+    metrics = importlib.import_module('testing.finalization_replay.metrics')
+    providers = importlib.import_module('testing.finalization_replay.providers')
+    state_module = importlib.import_module('testing.finalization_replay.state')
+    attribution = importlib.import_module('testing.finalization_replay.read_sources')
+    env = importlib.import_module('testing.replay_harness.env')
+    metrics.install_firestore_meter()
+    client = firestore.Client(project=f'demo-sync-replay-{uuid4().hex[:12]}', credentials=auth.AnonymousCredentials())
+    connect, connect_ex = socket.socket.connect, socket.socket.connect_ex
+    results = []
+    with ExitStack() as cleanup, providers.provider_server() as server:
+        cleanup.callback(client.close)
+        cleanup.callback(driver._clear, client)
+        url = f'http://127.0.0.1:{server.server_port}'
+        with (
+            patch.object(fixtures, '_emulator_client', lambda: client),
+            env.replay_environment(driver._ReplayKey(corpus.DEFAULT_TEST_KEY, client.project, url)),
+            providers.allow_provider_port(server.server_port, connect, connect_ex),
+        ):
+            encryption = importlib.import_module('utils.encryption')
+            lifecycle = importlib.import_module('utils.conversations.lifecycle')
+            minimum = importlib.import_module('utils.conversations.deterministic_minimum')
+            conversation = importlib.import_module('models.conversation')
+            hold = importlib.import_module('utils.sync.processing_hold')
+            if not hold.enabled():
+                raise RuntimeError('R7 assignment requires processing hold ON')
+            if side == 'go':
+                rollout = importlib.import_module('utils.rollout.go_finalization_admission')
+                # Exercise the current selection logic with a closed switch
+                # and empty fixture allowlist. No Workerd URL is installed.
+                cleanup.enter_context(patch.object(rollout, '_switch', rollout._Switch(lambda: None)))
+                cleanup.enter_context(patch.object(rollout.policy, 'in_rollout_cohort', return_value=False))
+            for case in cases:
+                state = state_module.CaseState(client, case)
+                state.read_sources = attribution.ReadSources()
+                state.user.set(
+                    {
+                        'data_protection_level': (case.get('document') or {}).get('data_protection_level', 'standard'),
+                        'byok': {'active': bool(case.get('own_key'))},
+                    }
+                )
+                server.state = state
+                server.errors.clear()
+                row = _assignment_row(case, state, corpus.seed_document, encryption)
+                row['structured'] = minimum.build_deterministic_minimum_structured(
+                    conversation.CreateConversation.model_validate(row), uid=state.uid
+                ).model_dump()
+                with metrics.measure(state):
+                    assigned, revision = _assign(lifecycle.ingest_sync_conversation, state, row)
+                stored = state.conversation.get().to_dict()
+                if server.errors or assigned['id'] != state.cid or assigned['sync_content_revision'] != revision:
+                    raise RuntimeError(f"invalid assignment observation for {case['name']}")
+                if stored.get('go_finalization_custody') or stored.get('finalization_engine') in {'pending', 'go'}:
+                    raise RuntimeError(f"assignment admitted Go with the closed switch for {case['name']}")
+                counts = state.firestore_operations
+                results.append(
+                    {
+                        'case': case['name'],
+                        'reads': counts['document_reads'] + counts['query_documents'],
+                        'writes': counts['writes'],
+                        'deletes': counts['deletes'],
+                        'provider_calls': len(state.provider_calls),
+                        'hold_pending': bool((stored.get(hold.FIELD) or {}).get('pending_since')),
+                        'reads_by_path_and_call_site': state.read_sources.rows(),
+                    }
+                )
+    return results
