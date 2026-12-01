@@ -210,19 +210,21 @@ func boundConversation(tx *docstore.Tx, claim finalization.Claim) boundSnapshot 
 	if err != nil {
 		return boundSnapshot{err: err}
 	}
-	deleted, err := conversationTombstoned(tx, claim.Intent.Ref)
-	if err != nil || deleted {
-		return boundSnapshot{ref: ref, err: err}
-	}
 	var row document
 	version, err := tx.GetVersion(ref, &row)
-	if err != nil {
+	if err != nil || version.IsZero() {
+		return boundSnapshot{ref: ref, err: err}
+	}
+	// A missing source cannot own a folded job. Existing sources still
+	// enroll the tombstone in the same transaction before any use or write.
+	deleted, err := conversationTombstoned(tx, claim.Intent.Ref)
+	if err != nil || deleted {
 		return boundSnapshot{ref: ref, err: err}
 	}
 	// Only the exact Go short-clip discard may finish its existing claim.
 	ownedDiscard := claim.Intent.Trigger == rules.SyncUpdate && ownsSyncMinimum(row) &&
 		field[bool](row, finalization.SyncMinimumDiscardedField)
-	if version.IsZero() || field[bool](row, "deleted") || field[bool](row, "is_deleted") ||
+	if field[bool](row, "deleted") || field[bool](row, "is_deleted") ||
 		(field[bool](row, "discarded") && !ownedDiscard) || field[bool](row, "is_locked") || field[string](row, "data_protection_level") == "private" ||
 		field[string](row, "finalization_job_id") != claim.Intent.JobID || field[int64](row, "finalization_revision") != claim.Intent.Revision {
 		return boundSnapshot{ref: ref}
