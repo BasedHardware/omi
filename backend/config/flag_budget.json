@@ -349,6 +349,11 @@
       "owner": "provider-stt drain",
       "review_by": "2026-12-12"
     },
+    "BATCH_PIPELINE_PROJECTION_STOCK_DISCOVERY_INTERVAL_SECONDS": {
+      "owner": "batch record lane",
+      "review_by": "2026-12-22",
+      "reason": "Paces the first scan's reads of old stock per serving process; trial on one revision, then keep with a value or remove by review"
+    },
     "BATCH_PIPELINE_PROJECTION_RESTORABLE_CAP_EXPIRY_ENABLED": {
       "owner": "omi-pipeline",
       "review_by": "2026-12-06",

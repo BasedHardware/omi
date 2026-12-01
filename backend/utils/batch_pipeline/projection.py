@@ -50,6 +50,7 @@ from database.batch_pipeline_quarantine_recovery import held_candidates
 from database.batch_pipeline_store import PROJECTION_ASSIGNMENT_STATES, PROJECTION_FINISH_STATES, FirestoreStore
 from utils.batch_pipeline.projection_discovery import ProjectionDiscovery
 from utils.batch_pipeline.projection_finish_page import FinishPage
+from utils.batch_pipeline.projection_stock_pace import StockPace
 from utils.batch_pipeline.projection_disposition import persist_disposition, mirror_assignment
 from utils.batch_pipeline.projection_prefetch import NativeAudioPending
 from utils.batch_pipeline.projection_privacy import PRIVACY_HELD, settle_refusals
@@ -452,6 +453,7 @@ class Projector:
         self.outbox_followup_slots: Semaphore | None = None
         self.discovery = ProjectionDiscovery(store, outbox_coverage=self.has_outbox_coverage)
         self.finish_page = FinishPage(self)
+        self.stock_pace = StockPace()
         # Pending-page mode: assignment never spends page slots on rows it can
         # only replay, and persisted/ready rows advance on their own cursor.
         self.assignment_discovery = ProjectionDiscovery(
@@ -1812,6 +1814,9 @@ class Projector:
         # owners for it and still hands its own persisted page rows off.
         drain = chain and owner_drain_enabled()
         discovery = self.assignment_discovery if pending_page else self.discovery
+        # Old stock (main cursor, finish page) may be paced; the newest commits never are.
+        page = None if not pending_page or self.stock_pace.due() else discovery.newest(limit=size)
+        stock = page is None
         # At most one walk per owner per sweep. Page rows a walk already
         # persisted are skipped unread and left out of ``counts``: the
         # sweep_chain summary owns them. Every other row is attempted as before.
@@ -1825,7 +1830,7 @@ class Projector:
         handed: set[str] = set()
         # The shared budget starts with the first walk, not the page.
         chain_deadline: float | None = None
-        for segment_id in discovery.next(limit=size):
+        for segment_id in discovery.next(limit=size) if page is None else page:
             if segment_id in chained:
                 continue
             binding = None
@@ -1937,8 +1942,11 @@ class Projector:
                             'event=batch_projection action=sweep_chain outcome=error exception_type=%s',
                             error_type(error),
                         )
-        if pending_page:
+        if pending_page and stock:
             contention = self._sweep_finish(size, counts, blocked, touched | chained) or contention
+            self.stock_pace.read(self.has_async_followups)
+        elif pending_page:
+            self.has_async_followups = self.stock_pace.paced() or self.has_async_followups
         counts['blocked'] = sum(blocked.values())
         # A read can be fenced before its policy is available. Include those
         # attempts without changing the historical contention-summary denominator.
