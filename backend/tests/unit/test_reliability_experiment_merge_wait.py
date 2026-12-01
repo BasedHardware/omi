@@ -449,7 +449,7 @@ def test_timers_drain_the_owner_once_when_its_wait_ends():
         async def drain(owner):
             drained.append(owner)
 
-        timers = WaitTimers(drain, clock=lambda: NOW, sleep=sleeper, margin=1.0)
+        timers = WaitTimers(drain, clock=lambda: NOW, sleep=sleeper, margin=1.0, spread=lambda: 0.0)
         assert timers.arm('owner', NOW + 40) is True
         assert timers.arm('owner', NOW + 55) is False  # One timer per owner.
         await asyncio.sleep(0)
@@ -473,7 +473,7 @@ def test_timers_let_the_drain_set_the_next_timer():
         async def drain(owner):
             armed.append(timers.arm(owner, NOW + 60) if len(armed) < 2 else None)
 
-        timers = WaitTimers(drain, clock=lambda: NOW, sleep=sleeper)
+        timers = WaitTimers(drain, clock=lambda: NOW, sleep=sleeper, spread=lambda: 0.0)
         timers.arm('owner', NOW)
         await asyncio.sleep(0.02)
         assert armed == [True, True, None]
@@ -488,12 +488,81 @@ def test_timers_are_bounded_and_a_failed_drain_is_swallowed():
         async def drain(owner):
             raise RuntimeError('store unavailable')
 
-        timers = WaitTimers(drain, max_owners=2, clock=lambda: NOW, sleep=sleeper)
+        timers = WaitTimers(drain, max_owners=2, clock=lambda: NOW, sleep=sleeper, spread=lambda: 0.0, retry_delays=())
         assert [timers.arm(owner, NOW) for owner in ('a', 'b', 'c')] == [True, True, False]
         assert timers.arm('', NOW) is False
         sleeper.release.set()
         await asyncio.sleep(0.01)
         assert len(timers) == 0  # Both drains raised and neither escaped.
+
+    asyncio.run(scenario())
+
+
+def test_timers_retry_a_failed_drain_then_give_up():
+    async def scenario():
+        sleeper = Sleeper()
+        sleeper.release.set()
+        calls = []
+
+        async def drain(owner):
+            calls.append(owner)
+            raise RuntimeError('contention exhausted')
+
+        errors = merge_wait.TIMERS.labels('error')._value.get()
+        retried = merge_wait.TIMERS.labels('retried')._value.get()
+        timers = WaitTimers(drain, clock=lambda: NOW, sleep=sleeper, spread=lambda: 0.0, retry_delays=(2.0, 5.0))
+        timers.arm('owner', NOW)
+        await asyncio.sleep(0.02)
+        assert calls == ['owner'] * 3 and len(timers) == 0  # The first try and one after each delay.
+        assert sleeper.delays == [1.0, 2.0, 5.0]
+        assert merge_wait.TIMERS.labels('retried')._value.get() == retried + 2
+        assert merge_wait.TIMERS.labels('error')._value.get() == errors + 1
+
+    asyncio.run(scenario())
+
+
+def test_timers_a_retry_that_succeeds_ends_the_chain():
+    async def scenario():
+        sleeper = Sleeper()
+        sleeper.release.set()
+        calls = []
+
+        async def drain(owner):
+            calls.append(owner)
+            if len(calls) == 1:
+                raise RuntimeError('contention exhausted')
+
+        timers = WaitTimers(drain, clock=lambda: NOW, sleep=sleeper, spread=lambda: 0.0)
+        timers.arm('owner', NOW)
+        await asyncio.sleep(0.02)
+        assert calls == ['owner', 'owner'] and len(timers) == 0
+
+    asyncio.run(scenario())
+
+
+def test_timers_run_a_bounded_number_of_drains_at_once_and_spread_their_start():
+    async def scenario():
+        running, peak, hold = [], [], asyncio.Event()
+
+        async def drain(owner):
+            running.append(owner)
+            peak.append(len(running))
+            await hold.wait()
+            running.remove(owner)
+
+        sleeper = Sleeper()
+        offsets = iter([0.0, 0.5, 1.5, 0.25])
+        timers = WaitTimers(drain, concurrency=2, clock=lambda: NOW, sleep=sleeper, spread=lambda: next(offsets))
+        for owner in ('a', 'b', 'c', 'd'):
+            timers.arm(owner, NOW + 10)
+        await asyncio.sleep(0)
+        assert sleeper.delays == [11.0, 11.5, 12.5, 11.25]  # Not the same instant.
+        sleeper.release.set()
+        await asyncio.sleep(0.01)
+        assert len(running) == 2  # Two drain, two wait their turn.
+        hold.set()
+        await asyncio.sleep(0.01)
+        assert running == [] and max(peak) == 2 and len(peak) == 4
 
     asyncio.run(scenario())
 
@@ -505,7 +574,7 @@ def test_timers_close_cancels_what_is_pending():
         async def drain(owner):
             drained.append(owner)
 
-        timers = WaitTimers(drain, clock=lambda: NOW, sleep=sleeper)
+        timers = WaitTimers(drain, clock=lambda: NOW, sleep=sleeper, spread=lambda: 0.0)
         timers.arm('owner', NOW + 30)
         await asyncio.sleep(0)
         await timers.close()
@@ -536,7 +605,7 @@ def pump_world(monkeypatch, rules):
     store.rows['jobs', 'mine'].update(fresh_capture=True)
     merge = OrderedMerge(store, head_wait_seconds=0.3, commit_source='gpu_pump')
     pump = Pump(queue, Worker(), merge=merge, capacity=lambda: PoolCapacity(time.time(), 8))
-    pump._wait_timers = WaitTimers(pump.drain_owner, margin=0.05)
+    pump._wait_timers = WaitTimers(pump.drain_owner, margin=0.05, spread=lambda: 0.0)
     return store, pump
 
 
@@ -596,7 +665,7 @@ def test_pump_a_drain_that_failed_after_publication_is_tried_once_more(monkeypat
 def test_pump_stop_cancels_pending_timers(monkeypatch):
     async def scenario():
         store, pump = pump_world(monkeypatch, (TIMER,))
-        pump._wait_timers = WaitTimers(pump.drain_owner, margin=30.0)
+        pump._wait_timers = WaitTimers(pump.drain_owner, margin=30.0, spread=lambda: 0.0)
         await pump.run_once(maintain=False)
         assert len(pump._wait_timers) == 1
         stop = asyncio.Event()

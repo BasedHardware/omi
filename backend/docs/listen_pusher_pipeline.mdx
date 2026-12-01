@@ -10283,10 +10283,12 @@ the head wait itself is unchanged.
 `merge_wait_timer`: a commit attempt refused only because a ready row is still
 inside the head wait leaves the instant that wait ends
 (`OrderedMerge.wait_due`). The GPU pump sets one in-memory timer per owner
-(at most 4,096) and drains the owner again one second after that instant; it
-also tries once more two seconds after a drain that failed after publication.
-The commit rule is the same, so the log is what it would have been. A lost
-timer leaves the owner to ready discovery.
+(at most 4,096) and drains the owner again one to three seconds after that
+instant (timers are spread, and at most two timer drains run at once in a
+process). A timer drain that fails is tried again after 2 s and after 5 s more,
+and a drain that failed after publication gets the same timer two seconds
+later. The commit rule is the same, so the log is what it would have been. A
+lost timer leaves the owner to ready discovery.
 
 `merge_gone_head_skip`: a ready row commits without the head wait when every
 pending row captured before it is gone. Gone means `dead`; or `ready` / `retry`

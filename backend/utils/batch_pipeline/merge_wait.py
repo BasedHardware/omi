@@ -7,12 +7,17 @@ one timer per owner and drains that owner when its wait ends. The timer is a hin
 The merge transaction still decides every commit, so a duplicate or early timer commits nothing it
 should not, and a lost one (restart, full table) leaves the owner to ready discovery, as before.
 
+Units of many owners finish in one GPU flight, so their waits end in the same second. Timers are
+therefore spread over ``SPREAD_SECONDS``, at most ``DRAIN_CONCURRENCY`` of their drains run at once,
+and a drain that fails (transaction contention) is tried again after each of ``RETRY_DELAYS``.
+
 Rule ``merge_gone_head_skip`` lives in ``utils.batch_pipeline.merge``; its counter is here so the
 worker exports both through one collector list.
 """
 
 import asyncio
 import logging
+import random
 import time
 from collections.abc import Awaitable, Callable
 
@@ -29,8 +34,14 @@ MAX_OWNERS = 4096
 MARGIN_SECONDS = 1.0
 # A timer never sleeps longer than this, whatever instant it was given.
 MAX_SLEEP_SECONDS = 3600.0
+# Timers whose waits end together fire over this long, not in the same instant.
+SPREAD_SECONDS = 2.0
+# Timer drains running at once in one process; the others wait their turn.
+DRAIN_CONCURRENCY = 2
+# A failed timer drain is tried again after each of these, then left to ready discovery.
+RETRY_DELAYS = (2.0, 5.0)
 
-TIMER_OUTCOMES = frozenset({'armed', 'dropped_full', 'fired', 'error'})
+TIMER_OUTCOMES = frozenset({'armed', 'dropped_full', 'fired', 'retried', 'error'})
 GONE_REASONS = frozenset({'dead', 'not_due', 'aged'})
 SOURCES = frozenset({'gpu_pump', 'ordered_merge'})
 
@@ -70,15 +81,22 @@ class WaitTimers:
         *,
         max_owners: int = MAX_OWNERS,
         margin: float = MARGIN_SECONDS,
+        retry_delays: tuple[float, ...] = RETRY_DELAYS,
+        concurrency: int = DRAIN_CONCURRENCY,
         clock: Callable[[], float] = time.time,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        spread: Callable[[], float] = lambda: random.uniform(0.0, SPREAD_SECONDS),
     ):
         self._drain = drain
         self._max_owners = max_owners
         self._margin = margin
+        self._retry_delays = retry_delays
+        self._concurrency = concurrency
         self._clock = clock
         self._sleep = sleep
+        self._spread = spread
         self._tasks: dict[str, asyncio.Task] = {}
+        self._gate: asyncio.Semaphore | None = None
         self._closed = False
 
     def __len__(self) -> int:
@@ -86,6 +104,10 @@ class WaitTimers:
 
     def arm(self, owner_id: str, due_at: float) -> bool:
         """Drain ``owner_id`` once ``due_at`` (epoch seconds) has passed. False when no timer was added."""
+        delay = min(MAX_SLEEP_SECONDS, max(0.0, due_at - self._clock()) + self._margin + self._spread())
+        return self._start(owner_id, delay, 0)
+
+    def _start(self, owner_id: str, delay: float, attempt: int) -> bool:
         if self._closed or not owner_id:
             return False
         if owner_id in self._tasks:
@@ -94,28 +116,40 @@ class WaitTimers:
         if len(self._tasks) >= self._max_owners:
             timer('dropped_full')
             return False
-        delay = min(MAX_SLEEP_SECONDS, max(0.0, due_at - self._clock()) + self._margin)
         # Tracked, and its reads carry their own Firestore origin (task:batch_merge_wait_timer).
-        task = start_background_task(self._run(owner_id, delay), name=TASK_NAME)
+        task = start_background_task(self._run(owner_id, delay, attempt), name=TASK_NAME)
         self._tasks[owner_id] = task
-        timer('armed')
+        timer('retried' if attempt else 'armed')
         return True
 
-    async def _run(self, owner_id: str, delay: float) -> None:
+    async def _run(self, owner_id: str, delay: float, attempt: int) -> None:
         try:
             await self._sleep(delay)
         finally:
             # Out of the table before the drain, so the drain's own refusal can set the next timer.
             self._tasks.pop(owner_id, None)
+        if self._gate is None:
+            self._gate = asyncio.Semaphore(self._concurrency)
         try:
-            timer('fired')
-            await self._drain(owner_id)
+            async with self._gate:
+                timer('fired')
+                await self._drain(owner_id)
         except asyncio.CancelledError:
             raise
         except Exception as error:
-            # The rows stay result_ready; ready discovery or the owner's next unit commits them.
-            timer('error')
-            logger.warning('event=batch_merge_wait_timer outcome=retry exception_type=%s', type(error).__name__)
+            # The rows stay result_ready. Try again a little later; after the last try, ready
+            # discovery or the owner's next unit commits them, as before this rule.
+            retried = attempt < len(self._retry_delays) and self._start(
+                owner_id, self._retry_delays[attempt] + self._spread(), attempt + 1
+            )
+            if not retried:
+                timer('error')
+            logger.warning(
+                'event=batch_merge_wait_timer outcome=%s attempt=%d exception_type=%s',
+                'retry' if retried else 'gave_up',
+                attempt + 1,
+                type(error).__name__,
+            )
 
     async def close(self) -> None:
         """Cancel every pending timer; none is durable, so nothing else needs undoing."""

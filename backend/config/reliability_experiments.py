@@ -137,8 +137,9 @@ EXPERIMENTS = {
         'result yet commits only once it has been ready for the head wait (60 s), and nothing tries again at '
         'that moment: the commit happens when another unit of the owner finishes or a discovery pass reaches '
         'the owner. On, the GPU worker that was refused for that reason alone tries the owner again when the '
-        'wait ends (one timer per owner, held in memory, bounded), and tries once more two seconds after a '
-        'drain that failed outright (transaction contention). The rule that decides the commit is '
+        'wait ends (one timer per owner, held in memory, bounded, spread over two seconds, two drains at a '
+        'time, a failed drain retried twice), and sets the same timer two seconds after a drain that failed '
+        'outright after publication (transaction contention). The rule that decides the commit is '
         'unchanged, so the order of the log is what it would have been; a lost timer is found by ready '
         'discovery as before. Off, no timer is set.'
     ),

@@ -29,11 +29,14 @@ minute, often more, for nothing.
 
 **`merge_wait_timer`.** `OrderedMerge.commit_next` records, for an admitted owner, the instant at which the
 owner's longest-waiting ready row will have waited out the head wait, when that is the only reason the call
-committed nothing (`wait_due`, taken once). The GPU pump's `drain_owner` sets a timer for that instant plus
-one second and drains the owner again (`utils/batch_pipeline/merge_wait.py`, one timer per owner, at most
-4,096, in memory). The same rule retries once, two seconds later, a drain that failed outright after
-publication (transaction contention), which today also waits for the owner's next unit or for discovery.
-The transaction that decides a commit is untouched, so the log is what it would have been, only sooner.
+committed nothing (`wait_due`, taken once). The GPU pump's `drain_owner` sets a timer for that instant and
+drains the owner again (`utils/batch_pipeline/merge_wait.py`, one timer per owner, at most 4,096, in
+memory). Units of many owners finish in one GPU flight, so their waits end in the same second: timers fire
+one to three seconds after the instant, spread at random, and at most two timer drains run at once in a
+process. A timer drain that fails (transaction contention) is tried again after 2 s and after 5 s more,
+then left to discovery. The same rule gives a drain that failed outright after publication one such timer
+two seconds later; today that drain also waits for the owner's next unit or for discovery. The transaction
+that decides a commit is untouched, so the log is what it would have been, only sooner.
 
 **`merge_gone_head_skip`.** A ready row commits without the head wait when every pending row captured
 before it is gone:
@@ -59,7 +62,8 @@ minute or more earlier.
 
 ## Counters and logs
 
-- `omi_batch_pipeline_merge_wait_timer_total{outcome}`: `armed`, `fired`, `dropped_full`, `error` (GPU worker).
+- `omi_batch_pipeline_merge_wait_timer_total{outcome}`: `armed`, `fired`, `retried`, `dropped_full`, `error`
+  (GPU worker; `error` is a timer that gave up after its retries).
 - `omi_batch_pipeline_merge_gone_head_skips_total{reason, source}`: `dead`, `not_due`, `aged` by committing
   process (`gpu_pump`, `ordered_merge`).
 - `event=batch_merge outcome=gone_head_skip source= head_state= reason= wait_bucket=`.
@@ -72,6 +76,7 @@ minute or more earlier.
 |---|---|
 | Timer lost (worker restart, table full) | The owner waits for its next unit or for ready discovery, as today. `dropped_full` counts the second case. |
 | Timer fires early or twice | The merge transaction refuses or commits as it would for any drain; the refusal sets the next timer. |
+| Timer drain fails (contention) | Tried again after 2 s and 5 s (`retried`), then counted as `error` and left to discovery. |
 | Two worker processes hold a timer for one owner | Both drain; the per-owner transaction serialises them. |
 | A unit judged gone gets a result later | It appends as `late_capture`, as it would after an expired wait. |
 | A unit ahead changes state between the read and the commit (leased by a GPU, released) | The commit transaction re-reads it and keeps the wait. |
