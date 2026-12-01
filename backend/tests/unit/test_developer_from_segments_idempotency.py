@@ -851,8 +851,17 @@ def test_budget_cut_keeps_claim_and_next_upload_resumes_same_row(monkeypatch, st
     event.assert_called_once_with('conversation_created', client_kind='ios', app_build='12574', uid='uid1')
 
 
-@pytest.mark.parametrize('mode', ['off', 'serve'])
-async def test_ios_notes_continue_after_http_deadline_and_same_row_replays(monkeypatch, segment_api_app, caplog, mode):
+@pytest.mark.parametrize(
+    ('mode', 'platform', 'source', 'client_kind'),
+    [
+        ('off', 'ios', 'phone', 'mobile_ios'),
+        ('serve', 'ios', 'phone', 'mobile_ios'),
+        ('serve', 'macos', 'desktop', 'desktop_macos'),
+    ],
+)
+async def test_notes_continue_after_http_deadline_and_same_row_replays(
+    monkeypatch, segment_api_app, caplog, mode, platform, source, client_kind
+):
     row = {}
     entered_notes = Event()
     release_notes = Event()
@@ -915,9 +924,9 @@ async def test_ios_notes_continue_after_http_deadline_and_same_row_replays(monke
         finished.set()
 
     monkeypatch.setattr(developer, 'record_product_event', record_event)
-    body = _request(source='phone', client_session_id='ondevice-test').model_dump(mode='json')
+    body = _request(source=source, client_session_id='ondevice-test').model_dump(mode='json')
     path = '/v1/conversations/from-segments'
-    headers = {'X-App-Platform': 'ios', 'X-App-Build': '12574'}
+    headers = {'X-App-Platform': platform, 'X-App-Build': '12574'}
 
     start_background_task = developer.start_background_task
 
@@ -954,7 +963,7 @@ async def test_ios_notes_continue_after_http_deadline_and_same_row_replays(monke
     assert row['status'] == ConversationStatus.completed
     claim.assert_called_once()
     processor.assert_called_once()
-    event.assert_called_once_with('conversation_created', client_kind='mobile_ios', app_build='12574', uid='uid1')
+    event.assert_called_once_with('conversation_created', client_kind=client_kind, app_build='12574', uid='uid1')
     rollback.assert_not_called()
     delete.assert_not_called()
     assert [
@@ -997,7 +1006,7 @@ async def test_ios_notes_continue_after_http_deadline_and_same_row_replays(monke
         'worker_finished_ms',
     }
     assert all(entry.keys() <= allowed_fields for entry in timing_entries)
-    assert all(entry['client_kind'] == 'mobile_ios' and entry['keyed'] is True for entry in timing_entries)
+    assert all(entry['client_kind'] == client_kind and entry['keyed'] is True for entry in timing_entries)
 
 
 def test_timing_emits_closed_label_and_one_http_entry_when_worker_finishes_first(caplog):
