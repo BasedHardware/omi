@@ -1434,6 +1434,7 @@ async def sync_local_files_v2(
                 record_router=registered_record_response,
                 policy=batch_policy,
                 evidence=intake_evidence,
+                sync_predecessor=os.getenv('K_SERVICE') == 'backend-sync',
             )
             if batch_response is not None:
                 # Count only a fresh admission this request (a re-ACK of prior
