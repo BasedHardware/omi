@@ -448,6 +448,8 @@ class LivePreflightTest(unittest.TestCase):
                         },
                     )
                     self.serving = schema
+                    serving = self.evidence['revision']['spec']['containers'][0]
+                    serving['image'] = f'gcr.io/based-hardware/{current_image}:unbound'
                     config = self.evidence['config']['config']
                     config['Labels'] = {'org.opencontainers.image.revision': schema}
                     ok, token, detail = self.check('batch-pipeline')
