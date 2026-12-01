@@ -959,8 +959,15 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
     }
     # Version-pinned, single-role bindings. David 2026-11-20 (SCA-3063): the internal TestFlight
     # live-recap cohort mounts version 1 on the conversation API role only; other roles must not bind it.
+    # Nik 2026-12-01 (#26771): the settle-older owner list (his own owner tag only) mounts version 1 on every
+    # builder runner; the projection pump inherits it from integration.
+    settle_older = ('CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', 'CONVERSATIONS_V3_SETTLE_OLDER_OWNERS', '1')
     pinned = {
-        ('services', 'backend'): {(_LIVE_RECAP_COHORT, _LIVE_RECAP_COHORT, '1')},
+        ('services', 'backend'): {(_LIVE_RECAP_COHORT, _LIVE_RECAP_COHORT, '1'), settle_older},
+        **{
+            ('services', name): {settle_older}
+            for name in ('backend-sync', 'backend-sync-backfill', 'backend-integration', 'backend-projection-pump')
+        },
     }
     prod = _MANIFEST['environments']['prod']
     for kind, baseline in (('services', service_baseline), ('jobs', job_baseline)):
@@ -1353,7 +1360,7 @@ def test_cli_emits_only_resource_metadata_never_runtime_credential_value(
 
 # Ops keys the lead re-set by hand after every Cloud Run train until the prod overlay carried them.
 _TRAIN_DRIFT_KEYS = {
-    'backend': ('BATCH_PIPELINE_SPEECH_EMPTY_MULTILINGUAL_ENABLED',),
+    'backend': ('BATCH_PIPELINE_SPEECH_EMPTY_MULTILINGUAL_ENABLED', 'MOBILE_BATCH_UPLOAD_HOLD_IOS_MIN_BUILD'),
     'backend-sync': ('BATCH_PIPELINE_SPEECH_EMPTY_MULTILINGUAL_ENABLED', 'SUMMARY_DEBT_REPAIR_ENABLED'),
     'backend-sync-backfill': ('BATCH_PIPELINE_SPEECH_EMPTY_MULTILINGUAL_ENABLED',),
     'backend-integration': ('BATCH_PIPELINE_RECOVERY_ALL_ADMITTED', 'BATCH_PIPELINE_SPEECH_EMPTY_MULTILINGUAL_ENABLED'),

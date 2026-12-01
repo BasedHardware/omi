@@ -9962,23 +9962,15 @@
     "@ifYouCancel": {
         "description": "Header for consequences list"
     },
-    "cancelConsequenceNoAccess": "در پایان دوره صورت‌حساب دیگر دسترسی نامحدود ندارید.",
+    "cancelConsequenceNoAccess": "رونویسی ابری به ساعت‌های ماهانهٔ طرح رایگان محدود است.",
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "مصرف باتری 7 برابر بیشتر (پردازش روی دستگاه)",
+    "cancelConsequenceBattery": "پس از پایان ساعت‌های ابری رایگان، می‌توانید روی یک گوشی پشتیبانی‌شده رونویسی کنید.",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceQuality": "کیفیت رونویسی 30٪ پایین‌تر (مدل‌های روی دستگاه)",
-    "@cancelConsequenceQuality": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceDelay": "تاخیر پردازش 5-7 ثانیه (مدل‌های روی دستگاه)",
-    "@cancelConsequenceDelay": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceSpeakers": "نمی‌تواند گوینده‌ها را شناسایی کند.",
+    "cancelConsequenceSpeakers": "نمی‌تواند افراد دیگر را از روی صدا تشخیص دهد.",
     "@cancelConsequenceSpeakers": {
         "description": "Cancel consequence"
     },
@@ -10349,10 +10341,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "نحوه استفاده از Omi",
-    "deviceOnboardingTranscriptionTitle": "با Omi خود صحبت کنید",
-    "deviceOnboardingTranscriptionSubtitle": "چند کلمه بگویید و ظاهر شدن آن‌ها را به‌صورت لحظه‌ای ببینید",
-    "deviceOnboardingGoodJob": "آفرین!",
-    "deviceOnboardingStartSpeaking": "شروع به صحبت کنید…",
     "deviceOnboardingAskQuestionTitle": "از Omi سؤالی بپرسید",
     "deviceOnboardingAskQuestionSubtitle": "یک‌بار دکمه را فشار دهید، سؤالتان را بگویید و پس از پایان دوباره فشار دهید",
     "deviceOnboardingProcessingQuestion": "در حال پردازش سؤال شما…",
@@ -11634,6 +11622,9 @@
     "summaryLimitTitle": "به سقف خلاصه‌ها رسیدید",
     "summaryLimitBody": "در یک ساعت گذشته چندین خلاصه را دوباره ایجاد کرده‌اید. بعداً دوباره امتحان کنید.",
     "summaryFailedTitle": "خلاصه‌سازی انجام نشد",
+    "summaryProviderQuota": "حساب ارائه‌دهندهٔ هوش مصنوعی خود را شارژ کنید یا سهمیهٔ آن را بررسی کنید.",
+    "summaryProviderRateLimit": "ارائه‌دهندهٔ هوش مصنوعی شما نرخ درخواست‌ها را محدود کرده است. بعداً دوباره تلاش کنید.",
+    "summaryProviderInvalidKey": "کلید API ارائه‌دهندهٔ هوش مصنوعی خود را در تنظیمات به‌روزرسانی کنید.",
     "summaryFailedBody": "هنگام خلاصه‌سازی این گفتگو مشکلی پیش آمد.",
     "noContentToDisplay": "محتوایی برای نمایش نیست",
     "@noContentToDisplay": {
@@ -11783,8 +11774,9 @@
     "deviceOnboardingAskNowTitle": "سؤال خود را بپرسید",
     "deviceOnboardingAskNowSubtitle": "بلند بگویید. Omi گوش می‌دهد.",
     "deviceOnboardingPressAgainHint": "تمام شد؟ برای ارسال دوباره دکمه را فشار دهید.",
-    "trialUpsellTitle": "به {days} روز رایگان ارتقا یافتید",
-    "trialUpsellBody": "{days} روز Omi Pro مهمان ما. قبل از هر پرداختی یادآوری می‌کنیم. هر زمان لغو کنید.",
+    "trialUpsellTitle": "Omi Pro را {days} روز رایگان امتحان کنید",
+    "trialUpsellCardNote": "برای شروع یک کارت اضافه کنید. امروز چیزی پرداخت نمی‌کنید.",
+    "trialUpsellRenewalTerms": "بعد از {days} روز طرح پولی شما با قیمت زیر شروع می‌شود، مگر اینکه قبل از آن لغو کنید. لغو از تنظیمات، سپس طرح و استفاده.",
     "trialUpsellClaim": "دریافت آزمایشی {days} روزه",
     "settingsUpgradeTrialSubtitle": "آزمایش رایگان {days} روزه را شروع کنید",
     "pairingPowerOnTitle": "Omi را روشن کنید",
@@ -12390,5 +12382,6 @@
     "pairingHelpStillTitle": "هنوز وصل نمی‌شود؟",
     "pairingHelpKeepClose": "Omi را درست کنار تلفنتان نگه دارید و بلوتوث را روشن کنید.",
     "pairingHelpRestart": "Omi را خاموش و دوباره روشن کنید، سپس دوباره تلاش کنید.",
-    "pairingHelpOtherDevices": "از دستگاه دیگری استفاده می‌کنید؟ همهٔ دستگاه‌های پشتیبانی‌شده را ببینید"
+    "pairingHelpOtherDevices": "از دستگاه دیگری استفاده می‌کنید؟ همهٔ دستگاه‌های پشتیبانی‌شده را ببینید",
+    "livePreviewLiveTextReason": "ببینید کلمات شما همزمان با صحبت کردن ظاهر می‌شوند."
 }

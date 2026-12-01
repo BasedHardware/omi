@@ -15645,34 +15645,22 @@ abstract class AppLocalizations {
   /// **'If you cancel:'**
   String get ifYouCancel;
 
-  /// Cancel consequence
+  /// Cancel flow: after canceling, cloud transcription is capped at the free plan's monthly hours
   ///
   /// In en, this message translates to:
-  /// **'No longer have unlimited access at the end of your billing period.'**
+  /// **'Cloud transcription is limited to the free plan\'s monthly hours.'**
   String get cancelConsequenceNoAccess;
 
-  /// Cancel consequence
+  /// Cancel flow: after the free monthly cloud hours, transcription is available on the phone if the phone supports it
   ///
   /// In en, this message translates to:
-  /// **'7x more battery usage (on-device processing)'**
+  /// **'After your free cloud hours, you can transcribe on a supported phone.'**
   String get cancelConsequenceBattery;
 
   /// Cancel consequence
   ///
   /// In en, this message translates to:
-  /// **'30% lower transcription quality (on-device models)'**
-  String get cancelConsequenceQuality;
-
-  /// Cancel consequence
-  ///
-  /// In en, this message translates to:
-  /// **'5-7 second processing delay (on-device models)'**
-  String get cancelConsequenceDelay;
-
-  /// Cancel consequence
-  ///
-  /// In en, this message translates to:
-  /// **'Cannot identify speakers.'**
+  /// **'Cannot recognize other people by voice.'**
   String get cancelConsequenceSpeakers;
 
   /// Confirm cancellation button text
@@ -17228,30 +17216,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'How to Use Your Omi'**
   String get deviceTutorial;
-
-  /// Tutorial step 1 title — prompts the user to speak into the Omi device for the live-transcription demo
-  ///
-  /// In en, this message translates to:
-  /// **'Speak into your Omi'**
-  String get deviceOnboardingTranscriptionTitle;
-
-  /// Tutorial step 1 subtitle — explains that spoken words appear in real time
-  ///
-  /// In en, this message translates to:
-  /// **'Say a few words and watch them appear in real-time'**
-  String get deviceOnboardingTranscriptionSubtitle;
-
-  /// Tutorial step 1 success message after the user speaks enough words
-  ///
-  /// In en, this message translates to:
-  /// **'Good job!'**
-  String get deviceOnboardingGoodJob;
-
-  /// Tutorial step 1 placeholder in the live transcript area before any speech is detected
-  ///
-  /// In en, this message translates to:
-  /// **'Start speaking…'**
-  String get deviceOnboardingStartSpeaking;
 
   /// Tutorial step 2 title — prompts the user to ask Omi a voice question with a single button press
   ///
@@ -24741,6 +24705,24 @@ abstract class AppLocalizations {
   /// **'Couldn\'t summarize'**
   String get summaryFailedTitle;
 
+  /// Reprocess summary failure when the configured AI provider account is out of credit or quota.
+  ///
+  /// In en, this message translates to:
+  /// **'Top up your AI provider account or check its quota.'**
+  String get summaryProviderQuota;
+
+  /// Reprocess summary failure when the AI provider is rate limiting requests.
+  ///
+  /// In en, this message translates to:
+  /// **'Your AI provider is rate limiting requests. Try again later.'**
+  String get summaryProviderRateLimit;
+
+  /// Reprocess summary failure when the AI provider rejected the API key.
+  ///
+  /// In en, this message translates to:
+  /// **'Update your AI provider’s API key in Settings.'**
+  String get summaryProviderInvalidKey;
+
   /// Body when summarizing the conversation failed for an unknown reason.
   ///
   /// In en, this message translates to:
@@ -25620,14 +25602,20 @@ abstract class AppLocalizations {
   /// Pocket onboarding arm: trialUpsellTitle
   ///
   /// In en, this message translates to:
-  /// **'You\'ve been upgraded to {days} days free'**
+  /// **'Try Omi Pro free for {days} days'**
   String trialUpsellTitle(int days);
 
-  /// Pocket onboarding arm: trialUpsellBody
+  /// 30-day trial offer sheet: card needed, nothing charged today. Scrolls with the title.
   ///
   /// In en, this message translates to:
-  /// **'{days} days of Omi Pro, on us. We\'ll remind you before anything is charged. Cancel anytime.'**
-  String trialUpsellBody(int days);
+  /// **'Add a card to start. You pay nothing today.'**
+  String get trialUpsellCardNote;
+
+  /// 30-day trial offer sheet: automatic paid renewal and where to cancel. Pinned directly above the price line and Claim button.
+  ///
+  /// In en, this message translates to:
+  /// **'After {days} days, your paid plan starts at the price below unless you cancel first. Cancel in Settings > Plan & Usage.'**
+  String trialUpsellRenewalTerms(int days);
 
   /// Pocket onboarding arm: trialUpsellClaim
   ///
@@ -28460,6 +28448,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Using another device? See all supported devices'**
   String get pairingHelpOtherDevices;
+
+  /// Live conversation page: one sentence under 'Turn on live text' when iOS Speech Recognition is turned off for Omi.
+  ///
+  /// In en, this message translates to:
+  /// **'See your words appear as you talk.'**
+  String get livePreviewLiveTextReason;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

@@ -21,7 +21,7 @@ def hydrate_recognition(uid, recordings, windows):
 
 
 def project(
-    kind, recordings, recording_ids, *, words, finished, manual_end, own_words=None, uncertain_background_min_words=0
+    kind, recordings, recording_ids, *, words, finished, manual_end, own_words=None, uncertain_background_min_words=150
 ):
     uncertain = kind == 'background' and not any(
         recordings[rid].get('_v3_wearer_recognized')

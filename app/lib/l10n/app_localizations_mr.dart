@@ -8379,19 +8379,13 @@ class AppLocalizationsMr extends AppLocalizations {
   String get ifYouCancel => 'जर तू रद्द करतोस:';
 
   @override
-  String get cancelConsequenceNoAccess => 'तुमच्या बिलिंग कालावधीच्या शेवटी अधिक असीम प्रवेशाधिकार नाहीत.';
+  String get cancelConsequenceNoAccess => 'क्लाउड ट्रान्सक्रिप्शन मोफत प्लॅनच्या मासिक तासांपुरते मर्यादित आहे.';
 
   @override
-  String get cancelConsequenceBattery => '7 पट अधिक बॅटरी वापर (ऑन-डिव्हाइस प्रोसेसिंग)';
+  String get cancelConsequenceBattery => 'मोफत क्लाउड तासांनंतर, तुम्ही समर्थित फोनवर ट्रान्सक्राइब करू शकता.';
 
   @override
-  String get cancelConsequenceQuality => '30% कमी ट्रांसक्रिप्शन गुणवत्ता (ऑन-डिव्हाइस मॉडेल)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 सेकंदांचा प्रोसेसिंग विलंब (ऑन-डिव्हाइस मॉडेल)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'स्पीकर ओळखू शकत नाही.';
+  String get cancelConsequenceSpeakers => 'इतर लोकांना आवाजावरून ओळखू शकत नाही.';
 
   @override
   String get confirmAndCancel => 'पुष्टी करा आणि रद्द करा';
@@ -9283,18 +9277,6 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get deviceTutorial => 'Omi कसे वापरावे';
-
-  @override
-  String get deviceOnboardingTranscriptionTitle => 'तुमच्या Omi शी बोला';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => 'काही शब्द बोला आणि ते रिअल-टाइममध्ये दिसताना पाहा';
-
-  @override
-  String get deviceOnboardingGoodJob => 'छान!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'बोलायला सुरुवात करा…';
 
   @override
   String get deviceOnboardingAskQuestionTitle => 'Omi ला प्रश्न विचारा';
@@ -13844,6 +13826,15 @@ class AppLocalizationsMr extends AppLocalizations {
   String get summaryFailedTitle => 'सारांश करता आला नाही';
 
   @override
+  String get summaryProviderQuota => 'तुमच्या एआय प्रदात्याच्या खात्यात शिल्लक भरा किंवा त्याचा कोटा तपासा.';
+
+  @override
+  String get summaryProviderRateLimit => 'तुमचा एआय प्रदाता विनंत्यांचा दर मर्यादित करत आहे. नंतर पुन्हा प्रयत्न करा.';
+
+  @override
+  String get summaryProviderInvalidKey => 'सेटिंग्जमध्ये तुमच्या एआय प्रदात्याची API की अपडेट करा.';
+
+  @override
   String get summaryFailedBody => 'हे संभाषण सारांशित करताना काहीतरी चूक झाली.';
 
   @override
@@ -14395,12 +14386,15 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'तुम्हाला $days दिवस मोफत मिळाले';
+    return 'Omi Pro $days दिवस मोफत वापरून पहा';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days दिवस Omi Pro आमच्याकडून. शुल्काआधी आठवण करून देऊ. कधीही रद्द करा.';
+  String get trialUpsellCardNote => 'सुरू करण्यासाठी कार्ड जोडा. आज तुम्ही काहीही भरत नाही.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return '$days दिवसांनंतर, आधी रद्द न केल्यास खालील किमतीत तुमची सशुल्क योजना सुरू होईल. सेटिंग्ज > योजना आणि वापर मध्ये रद्द करा.';
   }
 
   @override
@@ -16163,4 +16157,7 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'दुसरे डिव्हाइस वापरत आहात? सर्व समर्थित डिव्हाइस पहा';
+
+  @override
+  String get livePreviewLiveTextReason => 'तुम्ही बोलत असताना तुमचे शब्द कसे दिसतात ते पहा.';
 }

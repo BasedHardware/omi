@@ -8390,19 +8390,13 @@ class AppLocalizationsLv extends AppLocalizations {
   String get ifYouCancel => 'Ja atcelsiet:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Norēķinu perioda beigās vairs nebūs neierobežotas piekļuves.';
+  String get cancelConsequenceNoAccess => 'Mākoņa transkripcija ir ierobežota līdz bezmaksas plāna mēneša stundām.';
 
   @override
-  String get cancelConsequenceBattery => '7x lielāks baterijas patēriņš (apstrāde ierīcē)';
+  String get cancelConsequenceBattery => 'Pēc bezmaksas mākoņa stundām varat veikt transkripciju atbalstītā tālrunī.';
 
   @override
-  String get cancelConsequenceQuality => '30% zemāka transkripcijas kvalitāte (modeļi ierīcē)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 sekunžu apstrādes aizkave (modeļi ierīcē)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Nevar identificēt runātājus.';
+  String get cancelConsequenceSpeakers => 'Nevar atpazīt citus cilvēkus pēc balss.';
 
   @override
   String get confirmAndCancel => 'Apstiprināt un atcelt';
@@ -9300,18 +9294,6 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get deviceTutorial => 'Kā lietot Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionTitle => 'Runā savā Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => 'Pasaki dažus vārdus un vēro, kā tie parādās reāllaikā';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Lieliski!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Sāc runāt…';
 
   @override
   String get deviceOnboardingAskQuestionTitle => 'Uzdod Omi jautājumu';
@@ -13871,6 +13853,16 @@ class AppLocalizationsLv extends AppLocalizations {
   String get summaryFailedTitle => 'Neizdevās apkopot';
 
   @override
+  String get summaryProviderQuota => 'Papildiniet sava MI pakalpojumu sniedzēja konta atlikumu vai pārbaudiet kvotu.';
+
+  @override
+  String get summaryProviderRateLimit =>
+      'Jūsu MI pakalpojumu sniedzējs ierobežo pieprasījumu biežumu. Mēģiniet vēlreiz vēlāk.';
+
+  @override
+  String get summaryProviderInvalidKey => 'Iestatījumos atjauniniet sava MI pakalpojumu sniedzēja API atslēgu.';
+
+  @override
   String get summaryFailedBody => 'Apkopojot šo sarunu, radās kļūda.';
 
   @override
@@ -14419,12 +14411,15 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'Jums $days dienas bez maksas';
+    return 'Izmēģiniet Omi Pro bez maksas $days dienas';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days dienas Omi Pro uz mūsu rēķina. Atgādināsim pirms maksas. Atceliet jebkurā brīdī.';
+  String get trialUpsellCardNote => 'Lai sāktu, pievienojiet karti. Šodien jūs neko nemaksājat.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Pēc $days dienām sāksies maksas plāns par zemāk norādīto cenu, ja vien neatcelsiet iepriekš. Atcelt var sadaļā “Iestatījumi > Plāns un lietojums”.';
   }
 
   @override
@@ -16190,4 +16185,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Izmantojat citu ierīci? Skatiet visas atbalstītās ierīces';
+
+  @override
+  String get livePreviewLiveTextReason => 'Vērojiet, kā jūsu vārdi parādās, kamēr runājat.';
 }

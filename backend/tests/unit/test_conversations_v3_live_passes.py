@@ -432,6 +432,30 @@ async def test_offline_batches_of_old_speech_do_not_lock_on_arrival(strict, monk
     assert len(rows) == 1 and not planner_open(rows[0])
 
 
+def _max_gap_count():
+    from prometheus_client import REGISTRY
+
+    return REGISTRY.get_sample_value('omi_conversations_v3_group_max_speech_gap_seconds_count') or 0
+
+
+@pytest.mark.asyncio
+async def test_live_reconcile_observes_speech_gaps_when_the_group_locks(strict, monkeypatch):
+    # Drives the real reconcile call site: the observation runs inside safe_metric, so a
+    # broken argument there would be swallowed and the histogram would silently stay empty.
+    timing(monkeypatch, 300, 300)
+    landed = T0 + timedelta(hours=2)
+    put_recording(strict, speech(20), status='completed', landed=landed)
+    assert await reconcile_at(strict, monkeypatch, landed) == 'committed'
+    before = _max_gap_count()
+    assert await reconcile_at(strict, monkeypatch, landed + timedelta(seconds=360)) == 'committed'
+    (row,) = derived(strict)
+    assert not planner_open(row)
+    assert _max_gap_count() == before + 1
+    # A later pass over the already locked group observes nothing more.
+    await reconcile_at(strict, monkeypatch, landed + timedelta(seconds=480))
+    assert _max_gap_count() == before + 1
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('gap, lock', [(300, 300), (900, 3600)])
 @pytest.mark.parametrize('switch', [None, 'off'])
@@ -1539,7 +1563,7 @@ async def test_evidence_only_overflow_keeps_claim_bound_turns_on_the_locked_card
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('kind', ['conversation', 'media', 'background', 'media-toggle'])
+@pytest.mark.parametrize('kind', ['conversation', 'media', 'background'])
 async def test_a_required_continuation_shows_as_its_visible_owner(strict, monkeypatch, kind):
     """Round-16/17 reviews, at a twentieth: a visible End card grows from 35 to 54 lines, to 49,872 B field /
     51,023 B document (the review's 450 -> 777 lines, 1,043,824 / 1,045,746 B). Ten more turns, 140 words, from
@@ -1548,16 +1572,12 @@ async def test_a_required_continuation_shows_as_its_visible_owner(strict, monkey
     the classification (conversation, media, recognized background: each would hide it as its own row), keeps its
     own classification, plays 10/10, and stays visible on re-arm.
     Round-18 review: the End stays the owner's alone. Once the continuation has settled, re-arm leaves exactly one
-    End, no cut stamp on the continuation and no processing re-queued. ``media-toggle``: manual-End Home visibility
-    is off for the first two passes and on when the ten turns land; the continuation follows the owner as planned in
-    that pass (visible), not as it was stored (hidden)."""
+    End, no cut stamp on the continuation and no processing re-queued. A validated manual End is always visible, so
+    there is no off variant of that switch to toggle."""
     from tests.unit.test_conversations_v3_engine import dinner_segments
 
     size_check = scaled_budgets(monkeypatch, 20)
     written = size_guard(monkeypatch, factor=20)
-    toggle = kind == 'media-toggle'
-    kind = 'media' if toggle else kind
-    monkeypatch.setenv('CONVERSATIONS_V3_MANUAL_END_HOME_VISIBLE', 'off' if toggle else 'on')
     outline = [{'first_line': 1, 'kind': kind, 'title': 'Talk', 'line': '', 'people': [], 'sections': []}]
     first = dinner_segments(lines=35, minutes=15)
     last = T0 + timedelta(seconds=first[-1]['end'])
@@ -1576,7 +1596,6 @@ async def test_a_required_continuation_shows_as_its_visible_owner(strict, monkey
     at = strict.rows[path('late0')]['finished_at'] + timedelta(seconds=1)  # after every card line, before the End
     ten, row = late_recording('late1', at, 10, 14, seed=1)
     strict.rows[path('late1')] = {**row, 'audio_files': [{'id': 'f1', 'started_at': at, 'duration': 60}]}
-    monkeypatch.setenv('CONVERSATIONS_V3_MANUAL_END_HOME_VISIBLE', 'on')
     for rearm in (False, True):
         if rearm:
             settled = {'status': 'completed', 'v3_process_pending': False, 'v3_notes_written': True}

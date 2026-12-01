@@ -4,6 +4,7 @@ import asyncio
 import logging
 import os
 
+from config.backend_sync_workers import worker_directory
 from utils.executors import start_background_task, run_blocking, sync_executor
 from utils.messaging.adapters.decoder import MediaDecoderUnavailable, get_media_decoder
 
@@ -87,6 +88,11 @@ def _keiki_adapter(channel):
 
 
 async def recover_pending(gateways, stop, *, interval=30):
+    if directory := worker_directory():
+        # Only the two-worker profile coordinates recovery across processes.
+        from utils.sync.worker_maintenance import acquire_worker_lease
+
+        await acquire_worker_lease(directory, 'messaging-recovery')
     # Pending wakes transactionally settle expired heads without replaying ambiguous effects.
     while not stop.is_set():
         for gateway in gateways:

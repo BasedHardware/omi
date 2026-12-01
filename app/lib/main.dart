@@ -5,6 +5,7 @@
 // renders a retry surface rather than exiting -- and background entry points
 // (Firebase messaging, on-device overflow) initialize only their own slice of
 // the app instead of the full UI tree.
+import 'package:omi/services/live_preview/live_preview_setup.dart';
 import 'package:omi/services/on_device/on_device_background.dart';
 import 'package:omi/services/onboarding_sync_runtime.dart';
 import 'package:omi/env/physical_qualification.dart';
@@ -322,6 +323,8 @@ Future _init() async {
   }
 
   await PhysicalQualification.startupStage('shared_preferences', SharedPreferencesUtil.init);
+  // Before any capture reads it: the retired Transcribe Later opt-in is off from now on.
+  SharedPreferencesUtil().retireTranscribeLater();
   // The saved Developer Settings choice now; the account's flag once analytics knows who this is.
   ExperimentalDesign.start();
   // Persisted override must be live before auth resolution and product traffic.
@@ -596,11 +599,9 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       final context = globalNavigatorKey.currentContext;
       if (context == null) return (source: 'unknown', mode: 'unknown');
       final capture = context.read<CaptureProvider>();
-      if (capture.isPhoneMicBatchRecording) return (source: 'phone_mic', mode: 'batch');
       if (capture.isPendantBatchRecording) return (source: 'pendant', mode: 'batch');
       final source = capture.liveCaptureSource;
       if (source == null) return (source: 'none', mode: 'none');
-      if (source == 'phone') return (source: 'phone_mic', mode: 'live');
       if (source == 'apple_watch') return (source: 'watch', mode: 'live');
       if (source == 'omi' || source == 'friend') return (source: 'pendant', mode: 'live');
       return (source: 'other', mode: 'live');
@@ -618,6 +619,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
 
   @override
   void initState() {
+    unawaited(LivePreviewSetup.instance.resumePendingAsset());
     NotificationUtil.initializeNotificationsEventListeners();
     NotificationUtil.initializeIsolateReceivePort();
     WidgetsBinding.instance.addObserver(this);
@@ -677,6 +679,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
 
     if (state == AppLifecycleState.resumed) {
       OnboardingSyncRuntime.setActive(true);
+      unawaited(LivePreviewSetup.instance.resumePendingAsset());
       if (!PhysicalQualification.enabled) {
         _appSessionTelemetry.recordResumed();
         _performanceTelemetry.onLifecycleState(state);

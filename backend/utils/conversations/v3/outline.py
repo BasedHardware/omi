@@ -5,6 +5,7 @@ Engine carried from d5798e416a6; no episode/daypart policy or persistence.
 
 import hashlib
 import json
+import math
 from bisect import bisect_left, bisect_right
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
@@ -19,6 +20,33 @@ def utc(value):
     if isinstance(value, str):
         value = datetime.fromisoformat(value.replace('Z', '+00:00'))
     return value.replace(tzinfo=timezone.utc) if value and value.tzinfo is None else value
+
+
+# The settlement path (#26771) only places instants in this range: anything outside it is no real capture, landing or
+# deadline (a corrupt or absurd stamp), and arithmetic that would leave it counts as no result.
+EARLIEST = datetime(2000, 1, 1, tzinfo=timezone.utc)
+LATEST = datetime(2100, 1, 1, tzinfo=timezone.utc)
+
+
+def instant(value):
+    """``utc(value)`` for stored data read best effort: None for anything that is not a valid instant in range."""
+    try:
+        parsed = utc(value)
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return None
+    return parsed if isinstance(parsed, datetime) and EARLIEST <= parsed < LATEST else None
+
+
+def shifted(stamp, delta):
+    """``stamp + delta`` for every clock sum on the settlement path: None when either is missing, the sum overflows or
+    it leaves [EARLIEST, LATEST). The caller then keeps main's plan."""
+    if stamp is None or delta is None:
+        return None
+    try:
+        moved = stamp + delta
+    except (OverflowError, TypeError):
+        return None
+    return moved if EARLIEST <= moved < LATEST else None
 
 
 def playback_origin(audio_file, recording):
@@ -152,6 +180,14 @@ FINISH_PREDECESSORS = '_v3_finish_predecessors'
 # Set by ``stretches`` on every source a held Finish depends on (its own recording, and recordings whose
 # speech after the cut waits): the commit keeps them pending until then (``preview_wakes``).
 HOLD_UNTIL = '_v3_hold_until'
+# Set by ``stretches`` on the sources of an older stretch it leaves out while that speech settles
+# (``_settle_older``): the commit keeps them pending until then (``preview_wakes``).
+SETTLE_UNTIL = '_v3_settle_until'
+# Set with SETTLE_UNTIL: the stretch's hard cap (``settle_older_cap``), in memory only, so a retry of a hold past its
+# deadline is never scheduled after it.
+SETTLE_CAP = '_v3_settle_cap'
+# Set by the loader on a held device-sync source whose pending sibling it could not load or read this pass.
+UNLOADED_PENDING_SIBLING = '_v3_unloaded_pending_sibling'
 # Set by the loader on a source whose next capture may still carry the stretch's speech (a rotation, or a seal
 # that cut live speech): the last stretch holding that source stays open, whichever source spoke last.
 SUCCESSOR_HOLD = '_v3_successor_hold'
@@ -170,6 +206,13 @@ def _session(row):
 def _device(row):
     value = row.get('client_device_id')
     return value if isinstance(value, str) and value else None
+
+
+def device_sync_landing(row):
+    """Device sync delivered this recording: sync intake stamped a content revision (a positive integer; no other
+    sync stamp counts), and it is not a live capture sync extended (``sync_live_target``)."""
+    revision = row.get('sync_content_revision')
+    return type(revision) is int and revision > 0 and not row.get('sync_live_target')
 
 
 def _bounds(row):
@@ -205,6 +248,22 @@ def unrecorded(earlier, later, left, right):
     if gap is None:
         return timedelta(0)
     return max(timedelta(0), min(right, gap[1]) - max(left, gap[0]))
+
+
+def speech_gaps(lines, recordings, *, continuity):
+    """Positive gaps between speech intervals in a group, with overlapping lines treated as one interval."""
+    right = right_rid = None
+    for line in lines:
+        left = line['start']
+        if right is not None and left > right:
+            gap = left - right
+            if continuity:
+                # At a lower silence threshold the builder discounts a reconnect's missing audio too.
+                gap -= unrecorded(recordings.get(right_rid), recordings.get(line['conversation_id']), right, left)
+            if gap > timedelta(0):
+                yield gap.total_seconds()
+        if right is None or line['end'] >= right:
+            right, right_rid = line['end'], line['conversation_id']
 
 
 def _held_cuts(members, lines, now, silence_gap, continuity):
@@ -262,6 +321,7 @@ def stretches(
     max_window=timedelta(0),
     manual_cuts=(),
     continuity=False,
+    settle_older=False,
 ):
     """``manual_cuts`` are owner-level end instants (experiment ``end_open_conversation``); empty is the baseline.
 
@@ -273,6 +333,10 @@ def stretches(
     is not silence, and a manual-end cut waits for a pending transcript (``_held_cuts``). An End that
     stored an owner-level cut does not wait: the cut applies at the End time at once, and speech from
     before it that lands later joins the ended conversation (``planner.Ownership``).
+
+    ``settle_older`` (live builder passes, with ``settle_on_landing``): an older stretch of one device's synced old
+    speech that has just landed behind that device's newer speech, and that nothing has placed yet, is left out
+    while it settles (``_settle_older``).
     """
     lines = []
     seen = []
@@ -412,6 +476,8 @@ def stretches(
     rows = {row['id']: row for row in members} if continuity else {}
     for row in members:
         row.pop(HOLD_UNTIL, None)
+        row.pop(SETTLE_UNTIL, None)
+        row.pop(SETTLE_CAP, None)
     held = _held_cuts(members, lines, now, silence_gap, continuity)
     # Experiment end_open_conversation: the End behind an owner-level cut is applied now, not held for a
     # pending transcript. Its late speech joins the ended conversation instead of delaying its notes.
@@ -578,7 +644,239 @@ def stretches(
                 sort_keys=True,
             ).encode()
         ).hexdigest()
+    if settle_older and settle_on_landing:
+        groups = _settle_older(groups, members, now, silence_gap, lock_delay)
     return groups
+
+
+def _audio_covers(members, left, right):
+    """Whether successfully transcribed audio covers the gap, allowing capture clock skew at joins.
+
+    Coverage only ever lets a stretch be planned as on main, so a row whose fields cannot be read counts as no
+    coverage: it never fails the pass."""
+    spans = []
+    for row in members:
+        try:
+            span = _transcribed_span(row)
+        except Exception:  # unreadable stored fields: no coverage from this row
+            span = None
+        if span is not None:
+            spans.append(span)
+    cursor = left
+    for start, end in sorted(spans):
+        reach = shifted(cursor, policy.CAPTURE_SKEW)
+        if reach is None or start > reach:
+            break
+        cursor = max(cursor, end)
+    return cursor >= right
+
+
+def _transcribed_span(row):
+    """The capture-time ``(start, end)`` of a successfully transcribed recording, else None."""
+    projected = row.get('record_projection_revision')
+    if (
+        row.get('status') != 'completed'
+        or policy.transcription_pending(row)
+        or policy.transcription_failed(row)
+        or (row.get('record_lane_owner') in policy.BATCH_RECORD_OWNERS and not projected)
+        or not (projected or row.get('transcript_segments'))
+    ):
+        return None
+    start = (
+        _capture_instant(row.get('server_batch_audio_start'))
+        or instant(row.get('recorded_start'))
+        or instant(row.get('started_at'))
+    )
+    end = (
+        _capture_instant(row.get('server_batch_audio_end'))
+        or instant(row.get('sync_recorded_end_at'))
+        or instant(row.get('recorded_end'))
+    )
+    return (start, end) if start is not None and end is not None and end > start else None
+
+
+def capture_span_without_transcript(row, lock_delay):
+    """Best capture-time ``(start, end)`` available without decoding ``transcript_segments``.
+
+    Never trusts an arrival-stamped ``finished_at`` as capture extent so a late sync recording
+    whose ``finished_at`` equals its upload wall clock cannot falsely overlap unrelated talks.
+    Stored fields are read best effort: a value that is not a valid instant or duration counts as absent.
+    """
+    start = (
+        _capture_instant(row.get('server_batch_audio_start'))
+        or instant(row.get('recorded_start'))
+        or instant(row.get('started_at'))
+    )
+    if start is None:
+        return None, None
+    capture_ends = [
+        stamp
+        for stamp in (
+            _capture_instant(row.get('server_batch_audio_end')),
+            instant(row.get('sync_recorded_end_at')),
+            instant(row.get('recorded_end')),
+            instant(row.get('last_speech_at')),
+        )
+        if stamp is not None
+    ]
+    audio_ends = []
+    total_duration = 0.0
+    for af in row.get('audio_files') or ():
+        if not isinstance(af, dict):
+            continue
+        dur = af.get('duration')
+        if not (
+            isinstance(dur, (int, float))
+            and not isinstance(dur, bool)
+            and math.isfinite(dur)
+            and 0 < dur <= AUDIO_FILE_MAX
+        ):
+            continue
+        af_start = instant(af.get('started_at'))
+        if af_start is not None:
+            audio_ends.append(shifted(af_start, timedelta(seconds=float(dur))))
+        else:
+            total_duration += float(dur)
+    audio_ends = [stamp for stamp in audio_ends if stamp is not None]
+    if audio_ends:
+        capture_ends.append(max(audio_ends))
+    elif total_duration > 0 and (summed := shifted(start, timedelta(seconds=total_duration))) is not None:
+        capture_ends.append(summed)
+    end = max(capture_ends) if capture_ends else None
+    if end is None:
+        finished = instant(row.get('finished_at'))
+        created = instant(row.get('created_at'))
+        settled = shifted(start, lock_delay)
+        arrivals = [
+            stamp
+            for stamp in (
+                instant(row.get('v3_speech_landed_at')),
+                instant(row.get('arrival_at')),
+                instant(row.get('processing_admitted_at')),
+                created if created is not None and settled is not None and created > settled else None,
+            )
+            if stamp is not None
+        ]
+        before_arrival = shifted(min(arrivals), -lock_delay) if arrivals else None
+        if finished is not None and before_arrival is not None and finished < before_arrival:
+            end = finished
+    if end is None or end < start:
+        end = start
+    return start, end
+
+
+# A stored audio file longer than this is no capture extent (it can only be a corrupt duration).
+AUDIO_FILE_MAX = 7 * 24 * 3600
+
+
+def _capture_instant(value):
+    """``policy.capture_clock(value)`` for stored data read best effort: None when it is not a valid instant in
+    range."""
+    try:
+        clock = policy.capture_clock(value)
+    except (OverflowError, OSError, ValueError):
+        return None
+    return clock if clock is not None and EARLIEST <= clock < LATEST else None
+
+
+def settle_older_cap(rows, end):
+    """The latest a held older device-sync stretch of ``rows`` may wait: ``policy.SETTLE_OLDER_SYNC_CAP`` after the
+    first arrival of any of its sources (``arrival_at`` is kept when a file appends to a recording, its landing clock
+    is not). None when no clock can be placed."""
+    landings = [due for row in rows if (due := instant(row.get('v3_speech_landed_at'))) is not None]
+    arrivals = [due for row in rows if (due := instant(row.get('arrival_at'))) is not None]
+    return shifted(min([*landings, *arrivals], default=end), policy.SETTLE_OLDER_SYNC_CAP)
+
+
+def before_cap(rows, due):
+    """``due``, moved back to the earliest cap (SETTLE_CAP) a held row carries: no retry is scheduled after it."""
+    return min([due, *(row[SETTLE_CAP] for row in rows if row.get(SETTLE_CAP) is not None)])
+
+
+def settle_older_deadline(rows, end):
+    """When a held older device-sync stretch of ``rows``, whose speech ends at ``end``, is planned: the sync window
+    after the latest valid landing of its own sources, never past its cap. The loader and the plan both use it. None
+    when a clock cannot be placed (main's plan)."""
+    landings = [due for row in rows if (due := instant(row.get('v3_speech_landed_at'))) is not None]
+    window = shifted(max([end, *landings]), policy.SETTLE_OLDER_SYNC_WINDOW)
+    cap = settle_older_cap(rows, end)
+    return None if window is None or cap is None else min(window, cap)
+
+
+def _settle_older(groups, members, now, silence_gap, lock_delay):
+    """The stretches to plan now: an older one of old speech that landed recently waits while it settles.
+
+    Only the newest stretch may stay open, so every older one finishes at once, however recently its speech landed.
+    Device sync delivers a device's old audio file by file, often after newer speech from that device: each file's
+    stretch then finished on arrival, and the next file of the same talk, landing a minute later, became a card of
+    its own. A stretch of device-sync files from one device, followed by newer speech from that same device, that is
+    old by its speech clock but not yet by its landing clock, and whose next silence gap of audio has not landed, is
+    left out until ``policy.SETTLE_OLDER_SYNC_WINDOW`` has passed after its last landing (never past
+    ``policy.SETTLE_OLDER_SYNC_CAP`` after its first arrival), with its sources pending until then (SETTLE_UNTIL); a
+    file landing meanwhile joins it and restarts the window. The stored hold remembers this
+    decision when the newer speech leaves the loaded page. A stretch with a pending sibling the loader could not
+    load (UNLOADED_PENDING_SIBLING) also waits, bounded by ``policy.TRANSCRIPT_WAIT``, so a saturated page boundary
+    cannot split it. Any other stretch (a live or batch capture, another device's newer speech, a placed, shared,
+    manually ended or capped one) is planned as before.
+    """
+    by_id = {row['id']: row for row in members}
+    stretch_of = {}
+    for index, group in enumerate(groups):
+        for rid in group_rids(group):
+            stretch_of.setdefault(rid, set()).add(index)
+    newer_devices = [set() for _ in groups]  # the devices of every newer stretch
+    for index in range(len(groups) - 1, 0, -1):
+        newer_devices[index - 1] = newer_devices[index] | {_device(by_id[rid]) for rid in group_rids(groups[index])}
+    kept = []
+    for index, group in enumerate(groups):
+        rids = group_rids(group)
+        # A stored deadline that is not a valid instant is no deadline: the stretch keeps main's plan.
+        held = [due for rid in rids if (due := instant(by_id[rid].get(policy.SETTLE_UNTIL_FIELD))) is not None]
+        devices = {_device(by_id[rid]) for rid in rids}
+        eligible = (
+            not group['manual_end']
+            and not group.get('after_manual_end')
+            and not group.get('window_cap_end')
+            and not group.get('after_window_cap')
+            and all(not by_id[rid].get('claims') and stretch_of[rid] == {index} for rid in rids)
+            # Only one device's synced backlog waits, and only behind that device's newer speech (or a wait it
+            # already stores): the rest of the talk may still be queued on the device.
+            and all(device_sync_landing(by_id[rid]) for rid in rids)
+            and len(devices) == 1
+            and None not in devices
+            and bool(held or devices <= newer_devices[index])
+        )
+        # Only an eligible stretch's clocks are read, and every sum goes through ``shifted``: a stamp it cannot place
+        # keeps main's plan.
+        end = instant(group['end']) if eligible else None
+        # The sync window after the latest valid landing of its own sources (a stamp out of range is dropped before
+        # the maximum, so it cannot hide a valid landing), capped after its first arrival.
+        rows = [by_id[rid] for rid in rids]
+        landing_deadline = settle_older_deadline(rows, end) if end is not None else None
+        cap = settle_older_cap(rows, end) if end is not None else None
+        cover_until = shifted(end, silence_gap)
+        if end is None or landing_deadline is None or cap is None or cover_until is None or now - end < lock_delay:
+            kept.append(group)
+            continue
+        # Recomputed every pass from all of its sources: a deadline a source stored before it joined this stretch never
+        # outlasts the cap of the joined stretch, and neither does the wait for an off-page sibling.
+        deadline = min(max([landing_deadline, *held]), cap)
+        sibling_wait = shifted(deadline, policy.TRANSCRIPT_WAIT)
+        if (
+            sibling_wait is not None
+            and now < min(sibling_wait, cap)
+            and any(by_id[rid].get(UNLOADED_PENDING_SIBLING) for rid in rids)
+        ):
+            for row in rows:
+                row[SETTLE_UNTIL], row[SETTLE_CAP] = deadline, cap
+            continue
+        # Recorded silence after it proves it ended; audio not yet landed may still carry its speech.
+        if now < deadline and not _audio_covers(members, end, cover_until):
+            for row in rows:
+                row[SETTLE_UNTIL], row[SETTLE_CAP] = deadline, cap
+            continue
+        kept.append(group)
+    return kept
 
 
 def wanted(groups, cache):
@@ -588,6 +886,44 @@ def wanted(groups, cache):
         for group in groups
         if not (group['key'] in stored and (stored[group['key']].get('fingerprint') == group['fingerprint']))
     ]
+
+
+# Experiment outline_keep_stored: the bound ``save_outline`` already keeps, and a ceiling on the lease document.
+STORED_OUTLINES = 128
+STORED_OUTLINE_BYTES = 256 * 1024
+
+
+def with_unvisited(cached, cache, replaced_previews, *, every):
+    """The pass's outline cache, preceded by stored outlines of stretches this pass did not visit.
+
+    ``every`` is a partial pass (``service._keeps_unselected_outlines``): all of them stay, as before.
+    Otherwise (experiment ``outline_keep_stored``) only what a later pass can reuse unchanged stays: a model
+    outline that did not fail and is not a timing preview, newest first, inside the row and byte bounds. Such a
+    row is marked ``kept`` until a pass visits its stretch again, so a hit on it counts as a model call saved.
+    """
+    replaced = {row['fingerprint'] for row in cache}
+    rest = [
+        row for row in cached if row.get('preview_key') not in replaced_previews and row['fingerprint'] not in replaced
+    ]
+    if every:
+        return rest + cache
+    size = sum(len(json.dumps(row, default=str)) for row in cache)
+    kept = []
+    for row in reversed(rest):
+        if row.get('preview_key') or any(entry.get('_outline_failed') for entry in row['entries']):
+            continue
+        size += len(json.dumps(row, default=str))
+        if len(kept) + len(cache) >= STORED_OUTLINES or size > STORED_OUTLINE_BYTES:
+            break
+        kept.append({**row, 'kept': True})
+    return kept[::-1] + cache
+
+
+def reuse_source(hit, group, on_open):
+    """``kept`` is a model call saved: without the kept row this pass would have asked the model."""
+    if not hit.get('kept'):
+        return 'visited'
+    return 'kept' if group['outline_ready'] or on_open else 'kept_open'
 
 
 def _line_anchors(lines):

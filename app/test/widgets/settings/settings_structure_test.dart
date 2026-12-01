@@ -49,6 +49,9 @@ class _Device extends ChangeNotifier implements DeviceProvider {
   BtDevice? get pairedDevice => paired;
 
   @override
+  BtDevice? get capabilityNormalizedDevice => paired;
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
@@ -63,6 +66,9 @@ class _Usage extends ChangeNotifier implements UsageProvider {
 class _Capture extends ChangeNotifier implements CaptureProvider {
   @override
   bool get hasNativeBackgroundStreamRoute => true;
+
+  @override
+  BtDevice? get recordingDevice => null;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -157,6 +163,16 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('Transcribe Later is retired: Recording has no switch for it', (tester) async {
+    final wearable = BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceType.omi, rssi: -40);
+    await pumpSheet(tester, device: _Device(connected: false, paired: wearable));
+    await tester.tap(find.byKey(const ValueKey('settings_group_recording')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('settings_row_transcribeLater')), findsNothing);
+    expect(find.text(en.transcribeLaterTitle), findsNothing);
+  });
 
   testWidgets(
       'the sheet is Account, Plan, Referral, the groups, Connect an Agent, Memories, Goals and Feedback, in order, keyed',
@@ -296,7 +312,6 @@ void main() {
       en.speechProfile,
       en.identifyingOthers,
       en.voiceResponseMode,
-      en.transcribeLaterTitle,
       en.userId,
       en.deleteAccountTitle,
     ];
@@ -350,7 +365,6 @@ void main() {
       en.identifyingOthers,
       en.voiceResponseMode,
       en.conversationTimeout,
-      en.transcribeLaterTitle,
     ]);
     expect(pageTitles['settings_page_notifications'], [en.notifications, en.conversationDisplay, en.appearance]);
     expect(pageTitles['settings_page_privacy'], [en.dataProtection, en.exportAllData, en.importData]);

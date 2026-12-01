@@ -82,7 +82,7 @@ def ready_patch(row, upload_revision, sealed_at, now):
 
 def requested_finish_patch(transaction, collection, cid, row, silent, session, now):
     window_id = row.get(FINISH_WINDOW_FIELD)
-    upload_revision = session.job.get('record_input_upload_revision')
+    revision = upload_revision(session.job) or session.job.get('record_input_upload_revision')
     if (
         row.get(NATIVE_MANUAL_STOP)
         or not (window_id or row.get(FINISH_RECORDING_FIELD))
@@ -90,7 +90,7 @@ def requested_finish_patch(transaction, collection, cid, row, silent, session, n
         or row.get('v3_manual_end')
         or any(row.get(k) for k in ('record_audio_partial', 'record_upload_failed', 'is_locked'))
         or row.get('data_protection_level') == 'private'
-        or (upload_revision is not None and upload_revision != row.get('record_upload_revision'))
+        or (revision is not None and revision != row.get('record_upload_revision'))
     ):
         return {}
     if row.get('sync_merged_into'):

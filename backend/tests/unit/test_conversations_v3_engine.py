@@ -610,7 +610,9 @@ def test_six_word_manual_end_visible(native, recognized, kind):
     assert built['outline_kind'] == kind
 
 
-@pytest.mark.parametrize('setting,words,hidden', [(None, 149, True), (None, 150, False), ('0', 6, False)])
+@pytest.mark.parametrize(
+    'setting,words,hidden', [(None, 149, True), (None, 150, False), ('0', 6, False), ('off', 6, False)]
+)
 def test_uncertain_background_uses_own_words(monkeypatch, setting, words, hidden):
     key = 'CONVERSATIONS_V3_UNCERTAIN_BACKGROUND_MIN_WORDS'
     monkeypatch.delenv(key, raising=False)
@@ -670,7 +672,8 @@ def test_validated_empty_finish_gets_one_visible_row_without_derived_work(native
 @pytest.mark.parametrize(
     'recognized,words,expected_hidden', [(False, 150, False), (True, 150, True), (False, 149, True)]
 )
-def test_background_visibility_requires_wearer_recognition(recognized, words, expected_hidden):
+def test_background_visibility_requires_wearer_recognition(recognized, words, expected_hidden, monkeypatch):
+    monkeypatch.delenv('CONVERSATIONS_V3_UNCERTAIN_BACKGROUND_MIN_WORDS', raising=False)
     row = recording(segments=[{'id': 's', 'text': 'speech ' * words, 'start': 0, 'end': 10, 'is_user': recognized}])
     group = outline.stretches([row], NOW + timedelta(hours=1))[0]
     result = planner.build('u', planner.windows([group], [[entry(kind='background')]])[0], {'r': row})

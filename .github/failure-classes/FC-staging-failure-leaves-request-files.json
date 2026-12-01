@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "id": "FC-staging-failure-leaves-request-files",
+  "family": "resource-lifecycle",
+  "violated_contract": "A multi-file staging helper owns every local file it creates until it returns the complete set to the caller. If staging raises before that handoff, paths already written must not fall outside both the helper's and the caller's cleanup.",
+  "canonical_prevention": "Create a staging directory owned by the current attempt and put all writes and validation after directory creation inside the helper's failure cleanup boundary. Remove only that directory after writes stop, preserve the original error and leave successful handoffs to the existing custody owner. Exercise a failure after staging has started alongside another request and check that successful handoff preserves the worker's input.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_sync_capture_time_skew.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/utils/sync/pipeline.py"
+  ],
+  "status": "open"
+}

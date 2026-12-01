@@ -4,6 +4,8 @@ import math
 
 from prometheus_client import Counter, Histogram
 
+from utils.batch_pipeline.contracts import TAIL_PRIORITY_ARMS
+
 from config.request_clock import (
     MAX_UPLOAD_AGE_MS,
     CLASSES,
@@ -27,7 +29,22 @@ INTER_UPLOAD_GAP = Histogram(
     ['entitlement', 'freshness', 'boundary'],
     buckets=(1, 5, 10, 20, 30, 45, 55, 60, 65, 70, 75, 90, 120, 180, 240, 300, 600, 1800, 7200, 86400),
 )
-COLLECTORS = (CREATED, DELIVERED, INTER_UPLOAD_GAP)
+PRIORITY_ASSIGNED = Counter(
+    'omi_batch_pipeline_sync_priority_assigned_total',
+    'First durable sync GPU priority assignments, including allowance-parked units',
+    ['rule', 'priority'],
+)
+TAIL_PRIORITY_CANDIDATES = Counter(
+    'omi_batch_pipeline_sync_tail_priority_candidates_total',
+    'First durable sync GPU units eligible for tail promotion, by admission arm',
+    ['arm'],
+)
+COLLECTORS = (CREATED, DELIVERED, INTER_UPLOAD_GAP, PRIORITY_ASSIGNED, TAIL_PRIORITY_CANDIDATES)
+for _priority in ('fresh', 'recent', 'deep'):
+    PRIORITY_ASSIGNED.labels('lane_start', _priority)
+PRIORITY_ASSIGNED.labels('unit_end', 'fresh')
+for _arm in TAIL_PRIORITY_ARMS:
+    TAIL_PRIORITY_CANDIDATES.labels(_arm)
 for _class in sorted(CLASSES):
     CREATED.labels(_class)
     DELIVERED.labels(_class, 'unknown', 'false', 'unknown', '')

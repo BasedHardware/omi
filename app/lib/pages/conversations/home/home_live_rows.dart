@@ -13,7 +13,6 @@ import 'package:omi/pages/conversations/home/home_model.dart';
 import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/conversations/widgets/conversation_list_item.dart';
 import 'package:omi/pages/conversations/widgets/live_capture_card.dart';
-import 'package:omi/pages/conversations/widgets/processing_capture.dart';
 import 'package:omi/pages/episodes/episode_presentation.dart';
 import 'package:omi/pages/episodes/live_episode_page.dart';
 import 'package:omi/pages/phone_calls/active_call_page.dart';
@@ -40,8 +39,6 @@ class HomeLiveRowView extends StatelessWidget {
     final failure = context.select<CaptureProvider, Object?>((c) => c.localSttFailure);
     final Widget body = switch (row.kind) {
       HomeLiveKind.call => const _CallRow(),
-      // Transcribe Later keeps its actions in a sheet, on the same row geometry as Home's other rows.
-      HomeLiveKind.transcribeLater => const ConversationCaptureWidget(homeRowForTranscribeLater: true),
       // The server's conversation in progress is its own row, as every conversation is: its live tile,
       // "Listening" until it has a title, its length, and no snippet or date.
       HomeLiveKind.conversation => ConversationListItem(
@@ -53,7 +50,7 @@ class HomeLiveRowView extends StatelessWidget {
       // A capture the server shows no conversation for yet.
       HomeLiveKind.capture => const _CaptureRow(),
     };
-    if (failure == null || row.kind == HomeLiveKind.call || row.kind == HomeLiveKind.transcribeLater) return body;
+    if (failure == null || row.kind == HomeLiveKind.call) return body;
     final capture = context.read<CaptureProvider>();
     return Column(
       key: const Key('home_live_row'),

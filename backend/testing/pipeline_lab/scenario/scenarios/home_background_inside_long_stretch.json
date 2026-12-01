@@ -1021,6 +1021,13 @@
       "visible": true,
       "on_home": true,
       "min_words": 500
+    },
+    {
+      "label": "second_conversation_on_home",
+      "conversation_of": "A",
+      "visible": true,
+      "on_home": true,
+      "min_words": 700
     }
   ],
   "budget": {

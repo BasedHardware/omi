@@ -32,6 +32,7 @@ import 'package:omi/widgets/conversation_bottom_bar.dart' show ConversationTab;
 import '../fakes.dart';
 import '../harness.dart';
 import 'capture.dart' show AuditCaptureProvider, AuditLive, HomeFrame;
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 
 const _reviewPage = 'lib/pages/review/review_page.dart (ReviewPage)';
 const _sheet = 'lib/pages/review/review_item_sheet.dart (showReviewItemSheet)';
@@ -542,7 +543,7 @@ final reviewScenarios = <AuditScenario>[
         ..conversations = items
         ..groupConversationsByDate();
       await a.pump(const HomeFrame(), scaffold: false, providers: [
-        ChangeNotifierProvider<DeviceProvider>.value(value: AuditDeviceProvider()),
+        ChangeNotifierProvider<DeviceProvider>.value(value: AuditDeviceProvider(device: _pairedOmi)),
         ChangeNotifierProvider<CaptureProvider>.value(value: AuditCaptureProvider(AuditLive.idle)),
         ChangeNotifierProvider<ConversationProvider>.value(value: conversations),
         ChangeNotifierProvider<ReviewProvider>.value(value: review),
@@ -764,7 +765,7 @@ final reviewScenarios = <AuditScenario>[
         providers: [
           ChangeNotifierProvider<ActionItemsProvider>.value(value: actionItems),
           ChangeNotifierProvider<HomeProvider>(create: (_) => HomeProvider()..setIndex(HomeProvider.tasksTab)),
-          ChangeNotifierProvider<DeviceProvider>.value(value: AuditDeviceProvider()),
+          ChangeNotifierProvider<DeviceProvider>.value(value: AuditDeviceProvider(device: _pairedOmi)),
           ChangeNotifierProvider<CaptureProvider>.value(value: AuditCaptureProvider(AuditLive.idle)),
           ChangeNotifierProvider<ReviewProvider>.value(value: review),
         ],
@@ -806,3 +807,6 @@ final reviewScenarios = <AuditScenario>[
     },
   ),
 ];
+
+/// A paired Omi, so Home's prompt slot holds Review rather than the connect-a-device prompt.
+final _pairedOmi = BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceType.omi, rssi: -40);

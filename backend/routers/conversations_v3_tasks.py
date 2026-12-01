@@ -4,7 +4,7 @@ import os
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationInfo, ValidatorFunctionWrapHandler, field_validator
 
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from utils.cloud_tasks import verify_cloud_tasks_oidc
@@ -21,9 +21,11 @@ from utils.conversations.v3 import (
 from utils.observability.reasons import RetryReason
 from utils.workers.retry import exhausted_transaction_retry_class, retry_response
 from utils.llm.gateway_error_contract import retryable_provider_failure_http_exception
-from config.conversations_v3 import backfill_enabled
+from config.conversations_v3 import backfill_enabled, settle_older_enabled
 
 router = APIRouter()
+# Accepted only for owners #26771 is on for (ReconcileRequest keeps main's trigger type for everyone else).
+SETTLEMENT_DEADLINE: str = 'settlement_deadline'
 
 
 class ReconcileRequest(BaseModel):
@@ -36,6 +38,15 @@ class ReconcileRequest(BaseModel):
     cid: str | None = Field(default=None, min_length=1, max_length=128, pattern=r'^[^/]+$')
     lane: Literal['user'] | None = None
 
+    @field_validator('trigger', mode='wrap')
+    @classmethod
+    def _settlement_when_enabled(cls, trigger, handler: ValidatorFunctionWrapHandler, info: ValidationInfo):
+        # A settlement wake (#26771) is accepted only for an owner it is on for. Anything else, a settlement task
+        # queued before the owner left the allowlist included, goes through main's own validation and errors.
+        if trigger == SETTLEMENT_DEADLINE and settle_older_enabled(info.data.get('uid')):
+            return trigger
+        return handler(trigger)
+
 
 async def _builder_task(body: ReconcileRequest):
     if body.stage == handoff.SUMMARY and body.cid:
@@ -45,6 +56,10 @@ async def _builder_task(body: ReconcileRequest):
         # A user's End on its own queue: group the account, then write that conversation's summary in
         # this task. A busy owner is retried by the queue instead of leaving the End to a later wake.
         outcome = await service.reconcile(body.uid, lane=handoff.USER)
+    elif body.trigger == SETTLEMENT_DEADLINE:
+        # A held older stretch's settlement deadline (#26771): a background pass the queue retries while the
+        # owner is busy, so the deadline is never acknowledged unplanned.
+        outcome = await service.reconcile(body.uid, background=True)
     elif body.trigger != 'native_manual_ready':
         return {'outcome': await service.reconcile(body.uid, background=True)}
     else:

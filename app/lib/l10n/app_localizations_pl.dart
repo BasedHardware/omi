@@ -8388,19 +8388,15 @@ class AppLocalizationsPl extends AppLocalizations {
   String get ifYouCancel => 'Jeśli anulujesz:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Brak nieograniczonego dostępu po zakończeniu okresu rozliczeniowego.';
+  String get cancelConsequenceNoAccess =>
+      'Transkrypcja w chmurze jest ograniczona do miesięcznych godzin darmowego planu.';
 
   @override
-  String get cancelConsequenceBattery => '7x większe zużycie baterii (przetwarzanie na urządzeniu)';
+  String get cancelConsequenceBattery =>
+      'Po wykorzystaniu darmowych godzin w chmurze możesz transkrybować na obsługiwanym telefonie.';
 
   @override
-  String get cancelConsequenceQuality => '30% niższa jakość transkrypcji (modele na urządzeniu)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 sekundowe opóźnienie przetwarzania (modele na urządzeniu)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Nie może identyfikować mówców.';
+  String get cancelConsequenceSpeakers => 'Nie rozpoznaje innych osób po głosie.';
 
   @override
   String get confirmAndCancel => 'Potwierdź i anuluj';
@@ -9301,18 +9297,6 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get deviceTutorial => 'Jak korzystać z Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionTitle => 'Mów do Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => 'Powiedz kilka słów i zobacz, jak pojawiają się na żywo';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Świetna robota!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Zacznij mówić…';
 
   @override
   String get deviceOnboardingAskQuestionTitle => 'Zadaj Omi pytanie';
@@ -13879,6 +13863,15 @@ class AppLocalizationsPl extends AppLocalizations {
   String get summaryFailedTitle => 'Nie udało się podsumować';
 
   @override
+  String get summaryProviderQuota => 'Doładuj konto u dostawcy AI lub sprawdź limit użycia.';
+
+  @override
+  String get summaryProviderRateLimit => 'Twój dostawca AI ogranicza częstotliwość żądań. Spróbuj ponownie później.';
+
+  @override
+  String get summaryProviderInvalidKey => 'Zaktualizuj klucz API dostawcy AI w ustawieniach.';
+
+  @override
   String get summaryFailedBody => 'Coś poszło nie tak podczas podsumowywania tej rozmowy.';
 
   @override
@@ -14429,12 +14422,15 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'Masz $days dni za darmo';
+    return 'Wypróbuj Omi Pro za darmo przez $days dni';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days dni Omi Pro na nasz koszt. Przypomnimy przed obciążeniem. Anuluj w każdej chwili.';
+  String get trialUpsellCardNote => 'Aby zacząć, dodaj kartę. Dziś nic nie płacisz.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Po $days dniach zacznie się płatny plan w cenie poniżej, chyba że wcześniej anulujesz. Anuluj w „Ustawienia > Plan i wykorzystanie”.';
   }
 
   @override
@@ -16205,4 +16201,7 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Używasz innego urządzenia? Zobacz wszystkie obsługiwane urządzenia';
+
+  @override
+  String get livePreviewLiveTextReason => 'Zobacz, jak Twoje słowa pojawiają się, gdy mówisz.';
 }

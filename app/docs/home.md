@@ -42,8 +42,7 @@ quiet-payer row ("No recordings in 5 days", `QuietPayerRow`), which decides for 
 - Every row has one geometry: one card, one 36 pt tile, title, one subtitle line in one
   style, and an optional trailing action (`HomeRowAction`). Most rows are a `HomeRowShell`;
   conversation rows (`ConversationListItem`) draw the same geometry themselves. No row
-  carries a chevron. Exceptions that add height: Transcribe Later's live card keeps its
-  Pause, New recording and Stop controls (`ConversationCaptureWidget`); a conversation adds
+  carries a chevron. Exceptions that add height: a conversation adds
   a line for a search or discarded snippet, an on-device provenance chip, a deferred marker
   or a pending-transcription note.
 - Every row deletes with one swipe (`HomeSwipeDelete`): a conversation confirms and offers

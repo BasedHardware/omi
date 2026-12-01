@@ -147,6 +147,7 @@ class ConversationsV3Provider extends ChangeNotifier {
     _recordManualEnd(accepted);
     if (!accepted) {
       _finishFailures++;
+      _endTitles.remove(_finishLiveId);
       _clearManualFinish();
     } else {
       _finishAccepted = true;
@@ -300,6 +301,42 @@ class ConversationsV3Provider extends ChangeNotifier {
   Future<void> Function()? _summaryRowsFallback;
   void Function(ServerConversation row)? _summaryShowRow;
 
+  final Map<String, ({String title, DateTime expiresAt})> _endTitles = {};
+
+  /// An End response may name its conversation before its canonical outline lands. Display only.
+  String? endTitleFor(String conversationId, {String? canonicalTitle}) {
+    if (canonicalTitle?.trim().isNotEmpty == true) {
+      _endTitles.remove(conversationId);
+      return canonicalTitle;
+    }
+    final preview = _endTitles[conversationId];
+    if (preview != null && !clock.now().isBefore(preview.expiresAt)) {
+      _endTitles.remove(conversationId);
+      return null;
+    }
+    return _uid() == _owner ? preview?.title : null;
+  }
+
+  void rememberEndTitle(ServerConversation response, {required String? conversationId}) {
+    if (_disposed) return;
+    _ensureOwner();
+    if (!v3 ||
+        !ReliabilityExperiments.enabled('fast_end_feedback') ||
+        conversationId == null ||
+        response.discarded ||
+        response.status == ConversationStatus.in_progress) {
+      return;
+    }
+    final title = response.structured.title.trim();
+    if (title.isEmpty) return;
+    _endTitles.remove(conversationId);
+    _endTitles[conversationId] = (title: title, expiresAt: clock.now().add(const Duration(minutes: 20)));
+    while (_endTitles.length > 10) {
+      _endTitles.remove(_endTitles.keys.first);
+    }
+    notifyListeners();
+  }
+
   /// Each answer of the waiting requests, for a page that shows that conversation.
   Stream<SummaryWaitAnswer> get summaryAnswers => _summaryAnswers.stream;
 
@@ -372,6 +409,7 @@ class ConversationsV3Provider extends ChangeNotifier {
     if (uid == _owner) return;
     _clearManualFinish();
     _owner = uid;
+    _endTitles.clear();
     _live = null;
     _reading = null;
   }
@@ -493,6 +531,7 @@ class ConversationsV3Provider extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _endTitles.clear();
     _clearManualFinish();
     _poll?.cancel();
     unawaited(_summaryAnswers.close());

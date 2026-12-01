@@ -26,8 +26,8 @@ import os
 from pathlib import Path
 import re
 import threading
-import time
 from typing import Any, Protocol, Sequence
+from testing.pipeline_lab.stack.clock import product_monotonic
 from testing.pipeline_lab.store import private_subdir
 
 _TOKEN = re.compile(r'[a-z0-9]+')
@@ -247,7 +247,8 @@ def install_embeddings(stack: ExitStack, embedder: Embedder) -> LangchainEmbeddi
         from database import vector_db
 
         def embed_query_once(text: str, *, deadline_monotonic: float) -> list[float]:
-            if time.monotonic() >= deadline_monotonic:
+            # The deadline was armed on the product's monotonic clock, which a simulated run virtualises.
+            if product_monotonic() >= deadline_monotonic:
                 raise TimeoutError('summary embedding deadline')
             return adapter.embed_query(text)
 
