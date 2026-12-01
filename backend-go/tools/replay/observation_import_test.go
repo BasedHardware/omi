@@ -115,7 +115,7 @@ func TestPrivateImportComparesAndRedacts(t *testing.T) {
 		{Name: "private-second", Errors: map[string]string{"go": "private-error"}},
 		{Name: "private-first", Python: python, Go: &candidate},
 	}
-	raw, err := json.Marshal(map[string]any{"corpus_sha256": digest, "cases": cases})
+	raw, err := json.Marshal(map[string]any{"commit_sha": strings.Repeat("a", 40), "corpus_sha256": digest, "cases": cases})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,12 +137,13 @@ func TestPrivateImportComparesAndRedacts(t *testing.T) {
 	}
 
 	for _, invalid := range [][]byte{
+		bytes.ReplaceAll(raw, []byte(strings.Repeat("a", 40)), []byte(strings.Repeat("b", 40))),
 		bytes.ReplaceAll(raw, []byte(digest), []byte(strings.Repeat("0", 64))),
 		bytes.ReplaceAll(raw, []byte("private-first"), []byte("private-second")),
 		bytes.ReplaceAll(raw, []byte("private-first"), []byte("private-unknown")),
 		[]byte(`{"corpus_sha256":"` + digest + `","cases":[]}`),
 	} {
-		if _, err := compareImportedObservations(invalid, corpus, "", digest, true); err == nil ||
+		if _, err := compareImportedObservations(invalid, corpus, strings.Repeat("a", 40), digest, true); err == nil ||
 			strings.Contains(err.Error(), "private-first") || strings.Contains(err.Error(), "private-unknown") {
 			t.Fatalf("invalid capture must fail without disclosing case names: %v", err)
 		}

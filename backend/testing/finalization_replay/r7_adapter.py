@@ -160,6 +160,31 @@ def write_json(path, value):
         output.write('\n')
 
 
+def write_stock_observations(path, observations, commit, corpus_digest):
+    audit_fields = {
+        'gateway_r7', 'replay_entrypoints', 'held_assignment',
+        'firestore_read_sources', 'batch_privacy_operation_sources',
+    }
+    cases = []
+    for case in observations:
+        stock = {'name': case['name'], 'errors': case['errors']}
+        for side in ('python', 'go'):
+            if side not in case:
+                continue
+            view = {key: value for key, value in case[side].items() if key not in audit_fields}
+            if before := view.get('before_erasure'):
+                view['before_erasure'] = {
+                    key: value for key, value in before.items() if key != 'batch_privacy_operation_sources'
+                }
+            stock[side] = view
+        cases.append(stock)
+
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w', encoding='utf-8') as output:
+        json.dump({'commit_sha': commit, 'corpus_sha256': corpus_digest, 'cases': cases},
+                  output, indent=2, allow_nan=False)
+        output.write('\n')
+
+
 def git(repo, *args):
     return subprocess.check_output(['git', '-C', str(repo), *args], text=True).strip()
 
@@ -310,6 +335,7 @@ def run(args):
             for side in sides:
                 case.get(side, {}).pop('gateway_r7', None)
         write_json(args.output / 'observations.json', provenance | {'cases': observations})
+        write_stock_observations(args.output / 'stock-observations.json', observations, candidate, CORPUS)
         print(
             f"Assignment {assignment['status']} ({len(assignment['cases'])} cases). "
             f"Gateway measurement {report['measurement_status']} ({len(report['cases'])} cases). "

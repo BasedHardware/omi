@@ -14,8 +14,9 @@ func corpusSHA256(corpus []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func importObservations(raw, corpus []byte, digest string, corpusOrder bool) ([]replayCase, error) {
+func importObservations(raw, corpus []byte, digest, commit string, corpusOrder bool) ([]replayCase, error) {
 	var capture struct {
+		CommitSHA    string          `json:"commit_sha"`
 		CorpusSHA256 string          `json:"corpus_sha256"`
 		Cases        json.RawMessage `json:"cases"`
 	}
@@ -26,6 +27,9 @@ func importObservations(raw, corpus []byte, digest string, corpusOrder bool) ([]
 	}
 	if capture.CorpusSHA256 != digest {
 		return nil, errors.New("observation corpus SHA-256 is missing or does not match the selected corpus")
+	}
+	if (corpusOrder || capture.CommitSHA != "") && capture.CommitSHA != commit {
+		return nil, errors.New("observation commit SHA is missing or does not match the selected commit")
 	}
 	cases, err := decodeCases(capture.Cases)
 	if err != nil {
@@ -79,7 +83,7 @@ func invalidObservationReport(commit, digest string, err error) report {
 }
 
 func compareImportedObservations(raw, corpus []byte, commit, digest string, private bool) (report, error) {
-	cases, err := importObservations(raw, corpus, digest, private)
+	cases, err := importObservations(raw, corpus, digest, commit, private)
 	if err != nil {
 		if private {
 			return report{}, errors.New("invalid private observations or corpus binding")

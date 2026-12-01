@@ -258,8 +258,8 @@ go run ./tools/replay \
 ```
 
 Keep the corpus, key, capture, and report outside Git worktrees. The capture
-must be a regular 0600 file containing the two-field import envelope
-(`corpus_sha256` and `cases`). Use the exact selected corpus bytes and include
+must be a regular 0600 file containing the import envelope
+(`commit_sha`, `corpus_sha256`, and `cases`). Use the capture’s candidate SHA and exact selected corpus bytes and include
 one comparator-schema observation pair or execution error for each corpus case.
 The gateway metrics report contains budget and entrypoint evidence. Use the paired
 capture for comparison so the stock comparator can evaluate the observed values
