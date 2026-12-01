@@ -7,6 +7,21 @@ import 'dart:async';
 
 import 'package:uuid/uuid.dart';
 
+/// How the closing packet was chosen; logged on both sides so a run shows which path each End took.
+enum EndBarrier {
+  /// The pendant named its last packet before the tap (12-byte double-tap notify).
+  pendantMarker('pendant_marker'),
+
+  /// The last packet received when the End arrived, plus [EndCheckpoint.fallbackPackets].
+  estimate('estimate'),
+
+  /// No pendant audio: the End closes at once.
+  immediate('immediate');
+
+  const EndBarrier(this.wire);
+  final String wire;
+}
+
 /// How the ended conversation's last audio reaches the server.
 enum EndLane {
   /// Streamed on the live transcription socket; an `end_checkpoint` frame follows it.
@@ -24,7 +39,21 @@ enum EndLane {
 
 /// One End: its id, its instant and the pendant packet that closes it.
 class EndCheckpoint {
-  EndCheckpoint({required this.endedAt, this.targetPacket, String? endId}) : endId = endId ?? const Uuid().v4();
+  EndCheckpoint({required this.endedAt, this.targetPacket, this.barrier = EndBarrier.immediate, String? endId})
+      : endId = endId ?? const Uuid().v4();
+
+  /// Picks the closing packet for an End: the pendant's marker, else an estimate, else none.
+  factory EndCheckpoint.at(DateTime endedAt, {int? pendantMarker, int? lastReceivedPacket}) => EndCheckpoint(
+        endedAt: endedAt,
+        targetPacket: target(pendantMarker: pendantMarker, lastReceivedPacket: lastReceivedPacket),
+        barrier: pendantMarker != null
+            ? EndBarrier.pendantMarker
+            : lastReceivedPacket != null
+                ? EndBarrier.estimate
+                : EndBarrier.immediate,
+      );
+
+  final EndBarrier barrier;
 
   /// How long the phone waits for the closing packet before ending at whatever it has.
   static const barrierTimeout = Duration(milliseconds: 1500);
@@ -64,6 +93,7 @@ class EndCheckpoint {
         'type': 'end_checkpoint',
         'version': 1,
         'end_id': endId,
+        'barrier': barrier.wire,
         'ended_at': endedAt.millisecondsSinceEpoch / 1000.0,
         'capture_root': captureRoot,
         'source_frame': sourceFrame,

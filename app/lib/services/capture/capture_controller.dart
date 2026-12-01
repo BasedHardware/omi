@@ -4641,11 +4641,16 @@ class CaptureController extends ChangeNotifier
     EndCheckpoint? end;
     EndLane? endLane;
     if (checkpoint && endedAt != null) {
-      end = EndCheckpoint(
-        endedAt: endedAt,
-        targetPacket: EndCheckpoint.target(pendantMarker: pendantEndPacket, lastReceivedPacket: _livePendantPacket),
-      );
+      end = EndCheckpoint.at(endedAt, pendantMarker: pendantEndPacket, lastReceivedPacket: _livePendantPacket);
+      final barrierStarted = _now();
       endLane = await _closeEndBarrier(end);
+      // One line per End in the shared debug log: which barrier, which lane, how long the phone waited.
+      unawaited(DebugLogManager.logEvent('end_checkpoint', {
+        'end_id': end.endId,
+        'barrier': end.barrier.wire,
+        'lane': endLane.wire,
+        'wait_ms': _now().difference(barrierStarted).inMilliseconds,
+      }));
     } else if (endedAt != null) {
       _mobileStandardBatch?.sealForEnd();
     }
@@ -4703,6 +4708,7 @@ class CaptureController extends ChangeNotifier
                   liveTail: liveTail,
                   endId: end?.endId,
                   endLane: endLane,
+                  endBarrier: end?.barrier,
                   sendRequest: _processRequestSender);
       requestAdmitted = true;
       if (confirmedProcessing) _lastProcessRequest = request;

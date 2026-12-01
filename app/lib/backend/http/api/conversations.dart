@@ -92,11 +92,15 @@ Map<String, String> endedAtHeaders(DateTime? endedAt) =>
 /// The server waits (bounded) until that audio is transcribed before finalizing.
 const endIdHeader = 'X-Omi-End-Id';
 const endLaneHeader = 'X-Omi-End-Lane';
+const endBarrierHeader = 'X-Omi-End-Barrier';
 
-Map<String, String> endCheckpointHeaders({DateTime? endedAt, String? endId, EndLane? endLane}) => {
+Map<String, String> endCheckpointHeaders(
+        {DateTime? endedAt, String? endId, EndLane? endLane, EndBarrier? endBarrier}) =>
+    {
       ...endedAtHeaders(endedAt),
       if (endId != null) endIdHeader: endId,
       if (endId != null) endLaneHeader: (endLane ?? EndLane.none).wire,
+      if (endId != null && endBarrier != null) endBarrierHeader: endBarrier.wire,
     };
 
 Future<InProgressProcessOutcome> processInProgressConversationOutcome({
@@ -108,13 +112,14 @@ Future<InProgressProcessOutcome> processInProgressConversationOutcome({
   Map<String, Object?>? liveTail,
   String? endId,
   EndLane? endLane,
+  EndBarrier? endBarrier,
   InProgressConversationRequestSender? sendRequest,
   @visibleForTesting Future<void> Function(Duration)? waitBeforeRetry,
   @visibleForTesting void Function(http.Response)? reportUnexpectedResponse,
 }) async {
   final request = ApiRequest(
     url: '${Env.apiBaseUrl}v1/conversations',
-    headers: endCheckpointHeaders(endedAt: endedAt, endId: endId, endLane: endLane),
+    headers: endCheckpointHeaders(endedAt: endedAt, endId: endId, endLane: endLane, endBarrier: endBarrier),
     method: 'POST',
     body: jsonEncode({
       if (liveConversationId != null) 'live_conversation_id': liveConversationId,
