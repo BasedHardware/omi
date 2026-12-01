@@ -32,7 +32,6 @@ from utils.conversations.v3.live import (
     FINISH_SOURCE_FIELDS,
     FINISH_WINDOW_FIELD,
     active,
-    has_finish_content,
 )
 from utils.batch_pipeline.empty_transcription import EMPTY_OUTCOMES
 from database.batch_pipeline_policy import load_stage_policy
@@ -953,6 +952,25 @@ class ProjectionStore:
             # This is a job-wide decision after collecting every sibling/part.
             # A no-text receipt must suppress IDs from parts assigned earlier.
             source_deleted = any(receipt.get('disposition') == 'source_deleted' for receipt in receipts)
+            native_silent_finish = bool(
+                native_manual_candidate
+                and not (erased_count or terminal_empty_count)
+                and silent_count == len(binding.segment_ids)
+                and receipts
+                and all(
+                    not any(
+                        receipt.get(key)
+                        for key in (
+                            'conversation_id',
+                            'disposition',
+                            'privacy_reason',
+                            'size_rollover_outputs',
+                            'speech_seconds',
+                        )
+                    )
+                    for receipt in receipts
+                )
+            )
             native_manual_candidate = (
                 native_manual_candidate
                 and not (source_deleted or erased_count or terminal_empty_count)
@@ -962,6 +980,21 @@ class ProjectionStore:
             new, updated = (
                 ([], []) if zero_speech else self._visible(transaction, binding, receipts, rows_out=conversation_rows)
             )
+            if native_silent_finish:
+                # Silence produces no destination receipt. Re-read the sealed target and its deletion
+                # fence before binding the Finish to the same immutable upload revision.
+                try:
+                    session.guard(transaction, (target,))
+                except BatchPrivacyBlocked:
+                    native_silent_finish = False
+            if native_silent_finish:
+                target_ref = (
+                    self.client.collection('users')
+                    .document(binding.owner_id)
+                    .collection('conversations')
+                    .document(target)
+                )
+                conversation_rows[target] = {**(target_ref.get(transaction=transaction).to_dict() or {}), 'id': target}
             superseded_count = sum(receipt.get('disposition') == 'superseded' for receipt in receipts)
             deleted_output_count = sum(receipt.get('disposition') == 'output_deleted' for receipt in receipts)
             # Re-read canonical deletion fences before publishing any visible IDs.
@@ -1193,11 +1226,10 @@ class ProjectionStore:
                 for ref, data in writes:
                     transaction.set(ref, data)
             if (
-                native_manual_candidate
+                (native_manual_candidate or native_silent_finish)
                 and target
                 and upload_revision is not None
-                and set(new + updated) == {target}
-                and seconds > 0
+                and ((set(new + updated) == {target} and seconds > 0) or (native_silent_finish and seconds == 0))
             ):
                 ready_patch = native_finish.ready_patch(
                     conversation_rows.get(target) or {}, upload_revision, sealed_at, now
@@ -1335,7 +1367,7 @@ class ProjectionStore:
             return {}
         clock = datetime.fromtimestamp(now, timezone.utc)
         if silent and not window_id:
-            if row.get('discarded') or not has_finish_content(row, {}, cid):
+            if row.get('discarded'):
                 return {'v3_manual_end_requested': False}
         elif silent:
             window = (
@@ -1347,7 +1379,6 @@ class ProjectionStore:
                 or window.get('is_locked')
                 or row['finished_at'] < (window.get('finished_at') or row['finished_at'])
                 or cid not in (window.get('v3_recording_ids') or ())
-                or not has_finish_content(row, window, cid)
             ):
                 return {'v3_manual_end_requested': False}
         elif row.get('discarded') or not row.get('record_projection_revision'):
@@ -1356,6 +1387,7 @@ class ProjectionStore:
             'v3_manual_end': True,
             'v3_pending': True,
             'v3_pending_since': row.get('v3_pending_since') or clock,
+            **({'v3_manual_finish_empty': True} if silent else {}),
         }
 
     def _visible(

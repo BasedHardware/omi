@@ -199,11 +199,9 @@ with positive wearer recognition somewhere in the contributing recordings:
 evidence. Without it, background becomes conversation and uses the normal
 150-word rule or the manual-end override. `kind`, `outline_kind` and the
 classification reason remain available for analytics.
-Set `CONVERSATIONS_V3_MANUAL_END_HOME_VISIBLE=off` on every service that runs the
-v3 reconcile (`backend` for on-open rebuilds, `backend-sync`, `backend-sync-backfill`)
-to restore classification-based hiding for manually ended media and recognized
-background on subsequent projections. The service reads the switch and passes it to
-the pure planner. Previously written rows keep their stored visibility until rebuilt.
+Finished background with uncertain recognition needs 150 words in the card itself.
+Set `CONVERSATIONS_V3_UNCERTAIN_BACKGROUND_MIN_WORDS=0` on reconcile services to disable
+the own-word floor. Validated manual finishes remain visible at every setting.
 A mobile capture is audio-only when the user finishes it: the transcript is produced by the
 batch pipeline afterwards. The finalization worker closes such a recording through
 `complete_server_batch_capture`, which stores `v3_manual_end_requested` for a `client_finalize` job.

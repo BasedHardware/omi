@@ -627,10 +627,24 @@ def test_only_final_fragment_of_manual_end_bypasses_classification():
     assert [(r['manual_end'], r['home_hidden']) for r in built] == [(False, True), (True, False)]
 
 
-def test_manual_end_without_speech_creates_no_window():
-    row = recording(finished_at=NOW, v3_manual_end=True)
-    row['transcript_segments'] = []
-    assert planner.windows(outline.stretches([row], NOW), []) == []
+@pytest.mark.parametrize('native', [False, True])
+def test_validated_empty_finish_gets_one_visible_row_without_derived_work(native):
+    end = NOW + timedelta(seconds=10)
+    fields = native_ready_fields(end) if native else dict(status='completed', finished_at=end, v3_manual_end=True)
+    source = recording(**fields)
+    source['transcript_segments'] = []
+    inputs = {source['id']: source}
+    (row,) = planner.silent_finish_rows('u', inputs, {}, [])
+    assert row['manual_end'] and not row['home_hidden'] and row['terminal_no_derived_effects']
+    assert row['transcript_segments'] == []
+    assert not planner.silent_finish_rows('u', inputs, {row['id']: row}, [])
+    for flags in (
+        {'deleted': True},
+        {'discarded': True},
+        {'data_protection_level': 'private'},
+        {'deleted_spans': [{}]},
+    ):
+        assert not planner.silent_finish_rows('u', {source['id']: {**source, **flags}}, {}, [])
 
 
 @pytest.mark.parametrize(

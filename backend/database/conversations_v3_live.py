@@ -434,8 +434,10 @@ def _window_tail_plan(
             return 'requested', cid, {'v3_manual_end_requested': True, FINISH_WINDOW_FIELD: window_id, **stamp}
         if state == 'unavailable':
             return ('already_empty', cid, None) if resolved_here else ('batch_unavailable', '', None)
-        if (resolved_here or state == 'empty' or row.get('has_content') is False) and not has_finish_content(
-            row, window, cid
+        if (
+            state != 'empty'
+            and (resolved_here or row.get('has_content') is False)
+            and not has_finish_content(row, window, cid)
         ):
             if requested_here:
                 return 'resolved_empty', cid, {'v3_manual_end_requested': False}
@@ -448,6 +450,7 @@ def _window_tail_plan(
             'v3_pending': True,
             'v3_pending_since': row.get('v3_pending_since') or now,
             FINISH_WINDOW_FIELD: window_id,
+            **({'v3_manual_finish_empty': True} if state == 'empty' else {}),
             # A consuming cut keeps the stamp of the Finish that stored the request.
             **({} if requested_here else stamp),
         },
@@ -752,7 +755,7 @@ def _finish_capture(
             return 'recording_requested', response_row
         if state not in {'complete', 'empty'}:
             return 'batch_unavailable', None
-        if not has_finish_content(row, {}, cid):
+        if state != 'empty' and not has_finish_content(row, {}, cid):
             if row.get('v3_manual_end_requested') is True:
                 tx.update(ref, {'v3_manual_end_requested': False})
                 return 'resolved_empty', response_row
@@ -767,6 +770,7 @@ def _finish_capture(
             'v3_pending': True,
             'v3_pending_since': row.get('v3_pending_since') or now,
             FINISH_RECORDING_FIELD: True,
+            **({'v3_manual_finish_empty': True} if state == 'empty' else {}),
             # A consuming cut keeps the stamp of the Finish that stored the request.
             **({} if row.get('v3_manual_end_requested') is True else stamp),
         },

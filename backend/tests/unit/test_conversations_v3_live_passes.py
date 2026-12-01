@@ -1557,7 +1557,7 @@ async def test_a_required_continuation_shows_as_its_visible_owner(strict, monkey
     strict.rows[path('late0')] = row
     assert await run(strict, monkeypatch, last + timedelta(minutes=30), outline_entries=outline) == 'committed'
     (grown,) = derived(strict)
-    assert grown['id'] == card['id'] and grown['home_hidden'] is toggle and len(decoded(grown)) == 54
+    assert grown['id'] == card['id'] and grown['home_hidden'] is False and len(decoded(grown)) == 54
     assert size_check.FIELD_LIMIT < max(f for f, _ in written) <= size_check.HARD_FIELD_LIMIT
     at = strict.rows[path('late0')]['finished_at'] + timedelta(seconds=1)  # after every card line, before the End
     ten, row = late_recording('late1', at, 10, 14, seed=1)

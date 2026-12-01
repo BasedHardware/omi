@@ -41,7 +41,6 @@ from config.conversations_v3 import (
     boundary_seconds,
     capture_continuity_enabled,
     live_title_enabled,
-    manual_end_home_visible_enabled,
     max_window_seconds,
     settle_on_landing_enabled,
     size_quarantine_enabled,
@@ -891,7 +890,6 @@ async def _plan_projection(
                 recordings,
                 current_window,
                 allocated=allocated,
-                manual_end_home_visible=manual_end_home_visible_enabled(),
             )
             # A continuation the hard limits required shows on Home as its owner does (main appended there).
             locked_append.shown_as_owner(row, window, planned, existing)
@@ -936,7 +934,6 @@ async def _plan_projection(
                             recordings,
                             current_window,
                             allocated=allocated,
-                            manual_end_home_visible=manual_end_home_visible_enabled(),
                         )
                         if lines
                         else None
@@ -1156,6 +1153,8 @@ async def _plan_projection(
                 allocated.setdefault(rid, []).extend((claim['start'], claim['end']) for claim in claims)
         if merge is not None:
             rows.append(merge[1])
+        if not (derive or on_open):
+            rows.extend(planner.silent_finish_rows(uid, recordings, existing, rows))
         rows.extend(planner.unavailable_preview(row, recordings) for row in unavailable.values())
         return rows
 

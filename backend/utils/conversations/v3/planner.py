@@ -572,6 +572,7 @@ def windows(
                     and entry.get('resumes_previous')
                     and not oversize
                     and not prior.get('manual_end')
+                    and not candidate.get('manual_end')
                     and prior['kind'] == candidate['kind']
                     and prior.get('people') == candidate.get('people')
                     and max(timedelta(0), part[0]['start'] - max(line['end'] for line in prior['lines'])) < silence_gap
@@ -678,7 +679,7 @@ def ending_cut(finished_at, cuts, silence_gap):
     return cut if cut is not None and cut - finished_at < silence_gap else None
 
 
-def build(uid, window, recordings, existing=None, *, allocated=None, manual_end_home_visible=True):
+def build(uid, window, recordings, existing=None, *, allocated=None):
     lines = window['lines']
     start, end = lines[0]['start'], max(line['end'] for line in lines)
     if existing and (not is_unlocked(existing) or window.get('_held_provisional')):
@@ -972,6 +973,66 @@ def build(uid, window, recordings, existing=None, *, allocated=None, manual_end_
         row.pop(policy.LIVE_SUMMARY_FIELD, None)
     row.pop('updated_at', None)
     return row
+
+
+def silent_finish_rows(uid, recordings, existing, planned):
+    """A sealed Finish with no transcript still owns a Home row and its deletion span."""
+    covered = {rid for row in planned for rid in row.get('v3_recording_ids', ())}
+    rows = []
+    for rid, source in recordings.items():
+        if (
+            rid in covered
+            or not policy.builder_eligible(source)
+            or source.get('v3_manual_end') is not True
+            or source.get('status') != 'completed'
+            or source.get('transcript_segments')
+            or (
+                policy.awaiting_batch_transcript(source)
+                and not source.get('v3_manual_finish_empty')
+                and not policy.native_manual_binding(source)
+            )
+            or source.get('deleted_spans')
+            or source.get('is_locked')
+            or not source.get('finished_at')
+        ):
+            continue
+        binding = policy.native_manual_binding(source)
+        if policy.NATIVE_MANUAL_READY in source and not binding:
+            continue
+        cid = source.get(FINISH_WINDOW_FIELD) or str(uuid5(NAMESPACE_URL, f'v3-silent-finish:{uid}:{rid}'))
+        prior = existing.get(cid)
+        if prior or source.get('claims'):
+            continue
+        start, end = source['started_at'], source['finished_at']
+        if end < start:
+            continue
+        rows.append(
+            {
+                'id': cid,
+                'created_at': start,
+                'started_at': start,
+                'finished_at': end,
+                'source': source.get('source') or 'omi',
+                'status': 'completed',
+                'tile_state': 'done',
+                'data_protection_level': source.get('data_protection_level') or 'standard',
+                'private_cloud_sync_enabled': bool(source.get('private_cloud_sync_enabled')),
+                'v3_derived': True,
+                'manual_end': True,
+                'home_hidden': False,
+                'home_hidden_reason': 'manual_end',
+                'kind': 'conversation',
+                'structured': {},
+                'transcript_segments': [],
+                'recording_pieces': [],
+                'v3_recording_ids': [rid],
+                '_v3_claims': {rid: [{'start': start, 'end': end}]},
+                'terminal_no_derived_effects': True,
+                'sync_content_revision': 1,
+                **({policy.NATIVE_MANUAL_BINDING: binding} if binding else {}),
+            }
+        )
+    return rows
 
 
 def unavailable_preview(row, recordings):
