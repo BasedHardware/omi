@@ -106,7 +106,11 @@ async def wait(uid, end_id, lane):
 def record_finalize(uid, owner, checkpoint, end_time):
 
     pending = checkpoint['status'] != 'drained'
-    conversations_db.update_conversation(uid, owner, {'end_checkpoint_at': end_time, 'end_tail_pending': pending})
+    try:
+        conversations_db.update_conversation(uid, owner, {'end_checkpoint_at': end_time, 'end_tail_pending': pending})
+    except Exception as error:
+        logger.warning('event=end_checkpoint_stamp outcome=unavailable exception_type=%s', type(error).__name__)
+        return
     logger.info(
         'event=end_finalize_completeness pre_end_transcribed_share=%s through_s=%s',
         'unknown' if pending else '1',

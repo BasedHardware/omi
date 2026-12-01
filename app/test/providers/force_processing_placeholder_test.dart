@@ -279,7 +279,7 @@ void main() {
     }
   });
 
-  test('end_checkpoint: every End names itself and its lane; with no pendant audio the lane is none', () async {
+  test('end_checkpoint: a lost End request retries its original ID and lane', () async {
     Env.overrideApiBaseUrl('https://finish.test/');
     addTearDown(Env.clearApiBaseUrlOverride);
     addTearDown(() => ReliabilityExperiments.overrideForTesting(null));
@@ -289,7 +289,7 @@ void main() {
       finalizeGate: Completer<void>()..complete(),
       processRequestSender: (request) async {
         requests.add(request);
-        return http.Response('', 404);
+        return requests.length == 2 ? null : http.Response('', 404);
       },
     );
     addTearDown(provider.dispose);
@@ -300,12 +300,19 @@ void main() {
     expect(requests.single.headers.containsKey(endIdHeader), isFalse, reason: 'off: no checkpoint');
 
     ReliabilityExperiments.overrideForTesting({'end_checkpoint'});
-    await provider.forceProcessingCurrentConversation(manualFinish: true, pendantEndPacket: 42);
+    await provider.forceProcessingCurrentConversation(manualFinish: true);
     await _flushEventQueue();
     final checkpointed = requests.last.headers;
     expect(checkpointed[endIdHeader], isNotEmpty);
     expect(checkpointed[endLaneHeader], 'none', reason: 'no socket and no batch lane carried audio');
     expect(checkpointed.containsKey(endedAtHeader), isTrue, reason: 'the checkpoint stamps the End time too');
+    await provider.forceProcessingCurrentConversation(manualFinish: true);
+    await _flushEventQueue();
+    expect(requests.last.headers[endIdHeader], checkpointed[endIdHeader]);
+    expect(requests.last.headers[endedAtHeader], checkpointed[endedAtHeader]);
+    await provider.forceProcessingCurrentConversation(manualFinish: true);
+    await _flushEventQueue();
+    expect(requests.last.headers[endIdHeader], isNot(checkpointed[endIdHeader]));
   });
 
   // Nik, 2026-11-30 (TestFlight 1.0.603 build 1658, pendant, v3, an 84 minute conversation): End spun and

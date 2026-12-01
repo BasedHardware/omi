@@ -4,7 +4,9 @@ import asyncio
 import json
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from itertools import chain
+from typing import cast
 
 from database import redis_db
 from utils.conversations import end_checkpoint
@@ -65,8 +67,12 @@ async def drain(receiver, payload, buffer):
                 while getattr(receiver, '_replay_ingesting', False) or getattr(receiver.stt_socket, 'tail', None):
                     await asyncio.sleep(0.02)
                 sockets = receiver.stt_sockets_multi if host.is_multi_channel else [receiver.stt_socket]
-                provider_flushes = [getattr(raw_transport(socket), 'checkpoint_flush', None) for socket in sockets]
-                if not provider_flushes or not all(callable(flush) for flush in provider_flushes):
+                provider_flushes = [
+                    cast(Callable[[], Awaitable[None]], flush)
+                    for socket in sockets
+                    if callable(flush := getattr(raw_transport(socket), 'checkpoint_flush', None))
+                ]
+                if not provider_flushes or len(provider_flushes) != len(sockets):
                     logger.info('event=end_checkpoint_provider outcome=unsupported')
                     status = 'unsupported'
                 else:

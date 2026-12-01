@@ -97,6 +97,18 @@ async def test_timeout_and_batch_pin_survive_rollover(receipts, monkeypatch):
     assert result == checkpoint.receipt('missing', 'ending', None, 0)
 
 
+def test_finalize_can_proceed_when_the_checkpoint_stamp_is_unavailable(monkeypatch, caplog):
+    def fail_stamp(*args):
+        raise RuntimeError('Firestore unavailable')
+
+    monkeypatch.setattr(checkpoint.conversations_db, 'update_conversation', fail_stamp)
+    checkpoint.record_finalize(
+        'owner', 'ending', checkpoint.receipt('drained', 'ending', 10, 1), datetime.fromtimestamp(10, timezone.utc)
+    )
+    assert 'event=end_checkpoint_stamp outcome=unavailable' in caplog.text
+    assert 'pre_end_transcribed_share=1' not in caplog.text
+
+
 def test_only_new_pre_end_speech_forces_a_rewrite(monkeypatch):
     at = datetime.fromtimestamp(10, timezone.utc)
     row = dict(end_checkpoint_at=at, status='completed', sync_content_revision=4)

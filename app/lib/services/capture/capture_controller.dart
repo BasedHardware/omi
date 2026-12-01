@@ -313,6 +313,7 @@ class CaptureController extends ChangeNotifier
   // again within [_endResendWindow] is the same End sent again, not a later one: the next
   // conversation must not lose the words spoken while the first request was lost.
   DateTime? _unansweredEndAt;
+  EndCheckpoint? _unansweredEndCheckpoint;
   static const _endResendWindow = Duration(minutes: 2);
 
   /// Reliability experiment end_open_conversation: the longest an End's request waits for the file queue.
@@ -1302,6 +1303,8 @@ class CaptureController extends ChangeNotifier
 
   void _rollCaptureSession(String identity) {
     _retireEndBarrier();
+    _unansweredEndAt = null;
+    _unansweredEndCheckpoint = null;
     _lastPendantPacket = null;
     _lastPendantPacketAt = null;
     _liveSocketIdentity = null;
@@ -4001,7 +4004,7 @@ class CaptureController extends ChangeNotifier
     // (it waits for the disk below). Seal the speech file still being written so the audio up to this
     // moment is published, and send the moment with the request. Off: neither happens.
     var endedAt = checkpoint || ReliabilityExperiments.enabled('end_open_conversation') ? DateTime.now() : null;
-    if (endedAt != null && ExperimentalDesign.enabled) {
+    if (endedAt != null && (checkpoint || ExperimentalDesign.enabled)) {
       final unanswered = _unansweredEndAt;
       if (unanswered != null && endedAt.difference(unanswered) < _endResendWindow) endedAt = unanswered;
       _unansweredEndAt = endedAt;
@@ -4011,10 +4014,27 @@ class CaptureController extends ChangeNotifier
     if (checkpoint && endedAt != null) {
       final endGeneration = _endCaptureGeneration;
       final endRecordingId = activeRecordingId;
-      end = EndCheckpoint.at(endedAt, pendantMarker: pendantEndPacket, lastReceivedPacket: _livePendantPacket);
+      final endRevision = _systemSurfaceConversationRevision;
+      final retry = _unansweredEndCheckpoint;
       final barrierStarted = _now();
-      endLane = await _closeEndBarrier(end);
-      if (lifetime.isClosed || endGeneration != _endCaptureGeneration || endRecordingId != activeRecordingId) return;
+      if (retry != null && retry.endedAt == endedAt) {
+        end = retry;
+        endLane = await retry.reached;
+      } else {
+        end = EndCheckpoint.at(endedAt, pendantMarker: pendantEndPacket, lastReceivedPacket: _livePendantPacket);
+        _unansweredEndCheckpoint = end;
+        endLane = await _closeEndBarrier(end);
+      }
+      if (lifetime.isClosed ||
+          endGeneration != _endCaptureGeneration ||
+          endRecordingId != activeRecordingId ||
+          endRevision != _systemSurfaceConversationRevision) {
+        if (identical(_unansweredEndCheckpoint, end)) {
+          _unansweredEndAt = null;
+          _unansweredEndCheckpoint = null;
+        }
+        return;
+      }
       // One line per End in the shared debug log: which barrier, which lane, how long the phone waited.
       unawaited(DebugLogManager.logEvent('end_checkpoint', {
         'end_id': end.endId,
@@ -4091,7 +4111,10 @@ class CaptureController extends ChangeNotifier
         if (endedAt != null && outcome.absence != ProcessAbsence.transport) {
           // Answered: a later End is a new one. Accepted (anything but "audio not received"): the
           // live words of the ended conversation leave the screens of the next one.
-          if (_unansweredEndAt == endedAt) _unansweredEndAt = null;
+          if (_unansweredEndAt == endedAt) {
+            _unansweredEndAt = null;
+            _unansweredEndCheckpoint = null;
+          }
           if (saved?.status != ConversationStatus.in_progress) liveWordsOnEndAccepted?.call(endedAt);
         }
         close.bind(conversationId);
