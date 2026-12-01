@@ -50,6 +50,7 @@ FUNNEL_REASONS = {
             'locked',
             'not_completed',
             'revision_changed',
+            'multipart_unavailable',
         }
     ),
     'cas_committed': frozenset({'done'}),

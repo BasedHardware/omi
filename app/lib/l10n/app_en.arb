@@ -10083,23 +10083,15 @@
     "@ifYouCancel": {
         "description": "Header for consequences list"
     },
-    "cancelConsequenceNoAccess": "No longer have unlimited access at the end of your billing period.",
+    "cancelConsequenceNoAccess": "Cloud transcription is limited to the free plan's monthly hours.",
     "@cancelConsequenceNoAccess": {
-        "description": "Cancel consequence"
+        "description": "Cancel flow: after canceling, cloud transcription is capped at the free plan's monthly hours"
     },
-    "cancelConsequenceBattery": "7x more battery usage (on-device processing)",
+    "cancelConsequenceBattery": "After your free cloud hours, you can transcribe on a supported phone.",
     "@cancelConsequenceBattery": {
-        "description": "Cancel consequence"
+        "description": "Cancel flow: after the free monthly cloud hours, transcription is available on the phone if the phone supports it"
     },
-    "cancelConsequenceQuality": "30% lower transcription quality (on-device models)",
-    "@cancelConsequenceQuality": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceDelay": "5-7 second processing delay (on-device models)",
-    "@cancelConsequenceDelay": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceSpeakers": "Cannot identify speakers.",
+    "cancelConsequenceSpeakers": "Cannot recognize other people by voice.",
     "@cancelConsequenceSpeakers": {
         "description": "Cancel consequence"
     },
@@ -17601,7 +17593,7 @@
     "@deviceOnboardingPressAgainHint": {
         "description": "Device walkthrough, Ask Omi step: PressAgainHint"
     },
-    "trialUpsellTitle": "You've been upgraded to {days} days free",
+    "trialUpsellTitle": "Try Omi Pro free for {days} days",
     "@trialUpsellTitle": {
         "description": "Pocket onboarding arm: trialUpsellTitle",
         "placeholders": {
@@ -17610,9 +17602,13 @@
             }
         }
     },
-    "trialUpsellBody": "{days} days of Omi Pro, on us. We'll remind you before anything is charged. Cancel anytime.",
-    "@trialUpsellBody": {
-        "description": "Pocket onboarding arm: trialUpsellBody",
+    "trialUpsellCardNote": "Add a card to start. You pay nothing today.",
+    "@trialUpsellCardNote": {
+        "description": "30-day trial offer sheet: card needed, nothing charged today. Scrolls with the title."
+    },
+    "trialUpsellRenewalTerms": "After {days} days, your paid plan starts at the price below unless you cancel first. Cancel in Settings > Plan & Usage.",
+    "@trialUpsellRenewalTerms": {
+        "description": "30-day trial offer sheet: automatic paid renewal and where to cancel. Pinned directly above the price line and Claim button.",
         "placeholders": {
             "days": {
                 "type": "int"

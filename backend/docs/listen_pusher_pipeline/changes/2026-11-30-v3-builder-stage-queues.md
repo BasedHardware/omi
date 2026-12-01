@@ -51,6 +51,10 @@ An enqueue that fails runs the stage in the task that tried and is counted
 are declared with `enabled: false` in `deploy/ops/prod.yaml` and `staging.yaml`, so nothing creates them until
 that line changes; until they exist an admitted account behaves as with the switch off.
 
+The memory sweep and claim check account deletion and conversation tombstones. The sweep falls back to the
+builder queue when the memory queue returns NotFound. The memory handler checks the deletion markers again
+before starting extraction and supplies the source fence for the canonical memory write.
+
 Metrics: `omi_conversations_v3_stage_handoffs_total{stage,mode}` and
 `omi_conversations_v3_memory_extractions_total{outcome}`.
 
@@ -59,6 +63,9 @@ Metrics: `omi_conversations_v3_stage_handoffs_total{stage,mode}` and
 Measured in the pipeline lab on one automatic conversation, switch on against off: 2 more Firestore writes (the
 memory claim and its finish) and 6 more reads per summarised conversation, the same model calls. A grouping pass
 that writes no summary reads and writes nothing more than before.
+
+A reconcile deadline yield refunds the pending notes attempt while the same summary lease still
+owns that attempt. Cloud Tasks can then retry the summary without spending its failure allowance.
 
 ## Evidence
 

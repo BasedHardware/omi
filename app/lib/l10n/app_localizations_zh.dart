@@ -8238,19 +8238,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get ifYouCancel => '如果您取消：';
 
   @override
-  String get cancelConsequenceNoAccess => '计费周期结束后将无法享受无限访问。';
+  String get cancelConsequenceNoAccess => '云端转录仅限免费方案的每月时长。';
 
   @override
-  String get cancelConsequenceBattery => '7倍电池消耗（设备端处理）';
+  String get cancelConsequenceBattery => '用完免费云端时长后，你可以在受支持的手机上转录。';
 
   @override
-  String get cancelConsequenceQuality => '转录质量降低30%（设备端模型）';
-
-  @override
-  String get cancelConsequenceDelay => '5-7秒处理延迟（设备端模型）';
-
-  @override
-  String get cancelConsequenceSpeakers => '无法识别说话者。';
+  String get cancelConsequenceSpeakers => '无法通过声音识别其他人。';
 
   @override
   String get confirmAndCancel => '确认并取消';
@@ -14149,12 +14143,15 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return '已升级为 $days 天免费';
+    return '免费试用 Omi Pro $days 天';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return 'Omi Pro 免费 $days 天。扣费前会提醒你。随时可取消。';
+  String get trialUpsellCardNote => '添加银行卡即可开始。今天无需付款。';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return '$days 天后，除非你提前取消，付费套餐将按下方价格开始。可在“设置 > 套餐与用量”中取消。';
   }
 
   @override

@@ -137,8 +137,7 @@ Home (home/page.dart) — main app after auth, 4-slot bottom nav
 ├── [mic in the bar] → Chat with voice auto-start
 ├── [battery/record widget, top left] (battery_info_widget.dart)
 │   ├── Device connected → battery pill → Connected Device (home/device.dart); phone icon → Phone Calls
-│   └── No device → Connect → Connect Device page; Record pill → Conversation Capturing (episodes/live_episode_page.dart)
-│       └── Chevron → record options sheet (Phone Mic record / Phone Call)
+│   └── No device → Connect Device prompt → Connect Device page
 ├── [settings gear, top right] → Settings sheet (settings_drawer.dart) — present on every slot
 │
 ├── [slot 0] Home (home/home_content.dart)
@@ -173,7 +172,7 @@ Plan & Usage, Referral Program · Device … Data & Privacy · Help & About, Fee
 Every top-level row has a ValueKey (`settings_account`, `settings_group_<group>`, or
 `settings_row_<SettingsDestination>` for the direct rows Plan, Referral and Feedback); each page has a
 Scaffold key (`settings_page_<page>`); rows on group/Account pages are `settings_row_<SettingsDestination>`
-(plus `settings_row_voiceResponseMode`, `settings_row_transcribeLater`, `settings_row_backgroundMode`,
+(plus `settings_row_voiceResponseMode`, `settings_row_backgroundMode`,
 `settings_row_name`, `settings_row_email`, `settings_row_userId`, `settings_row_version`).
 ├── Account [settings_account] — shows the name, email as subtitle → Account page (profile.dart, ProfilePage)
 │   ├── Name → Change name dialog; Email (read-only)

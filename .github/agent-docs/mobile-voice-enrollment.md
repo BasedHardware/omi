@@ -18,8 +18,7 @@ audio becomes their voice profile.
   through `openVoiceProfile`. The card shows only with a connected Omi and no
   profile (`HomeProvider.hasSpeakerProfile`).
 - Capture: `PipelineActivationCapture`
-  (`app/lib/pages/voice_profile/activation_capture.dart`) records through the Omi when one is
-  streaming, otherwise the phone microphone, using the app's own capture
+  (`app/lib/pages/voice_profile/activation_capture.dart`) records through the connected Omi using the app's own capture
   pipeline (live transport; Transcribe Later is suspended while it runs).
 
 ## What Continue does

@@ -323,6 +323,8 @@ Future _init() async {
   }
 
   await PhysicalQualification.startupStage('shared_preferences', SharedPreferencesUtil.init);
+  // Before any capture reads it: the retired Transcribe Later opt-in is off from now on.
+  SharedPreferencesUtil().retireTranscribeLater();
   // The saved Developer Settings choice now; the account's flag once analytics knows who this is.
   ExperimentalDesign.start();
   // Persisted override must be live before auth resolution and product traffic.
@@ -597,11 +599,9 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       final context = globalNavigatorKey.currentContext;
       if (context == null) return (source: 'unknown', mode: 'unknown');
       final capture = context.read<CaptureProvider>();
-      if (capture.isPhoneMicBatchRecording) return (source: 'phone_mic', mode: 'batch');
       if (capture.isPendantBatchRecording) return (source: 'pendant', mode: 'batch');
       final source = capture.liveCaptureSource;
       if (source == null) return (source: 'none', mode: 'none');
-      if (source == 'phone') return (source: 'phone_mic', mode: 'live');
       if (source == 'apple_watch') return (source: 'watch', mode: 'live');
       if (source == 'omi' || source == 'friend') return (source: 'pendant', mode: 'live');
       return (source: 'other', mode: 'live');

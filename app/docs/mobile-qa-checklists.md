@@ -23,8 +23,7 @@ becomes a conversation and its audio the voice sample. Run the regressions from
 flutter test test/widgets/teach_voice_view_test.dart
 ```
 
-For device verification, use the dev flavor and dev backend. Check talking,
-Skip, and the phone-microphone ask on the onboarding step and from Settings.
+For device verification, use the dev flavor and dev backend. Check talking, Skip, and the Connect Device prompt on the onboarding step and from Settings.
 Continue is a navigation event: verify the conversation on Home and the upload
 result (`GET /v3/speech-profile`) separately.
 

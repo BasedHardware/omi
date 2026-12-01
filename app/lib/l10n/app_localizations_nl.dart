@@ -8391,19 +8391,14 @@ class AppLocalizationsNl extends AppLocalizations {
   String get ifYouCancel => 'Als je annuleert:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Geen onbeperkte toegang meer aan het einde van je factureringsperiode.';
+  String get cancelConsequenceNoAccess =>
+      'Transcriptie in de cloud is beperkt tot de maandelijkse uren van het gratis abonnement.';
 
   @override
-  String get cancelConsequenceBattery => '7x meer batterijverbruik (verwerking op het apparaat)';
+  String get cancelConsequenceBattery => 'Na je gratis clouduren kun je transcriberen op een ondersteunde telefoon.';
 
   @override
-  String get cancelConsequenceQuality => '30% lagere transcriptiekwaliteit (modellen op het apparaat)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 seconden verwerkingsvertraging (modellen op het apparaat)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Kan sprekers niet identificeren.';
+  String get cancelConsequenceSpeakers => 'Kan andere mensen niet aan hun stem herkennen.';
 
   @override
   String get confirmAndCancel => 'Bevestigen en annuleren';
@@ -14412,12 +14407,15 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'Je krijgt $days dagen gratis';
+    return 'Probeer Omi Pro $days dagen gratis';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days dagen Omi Pro van ons. We herinneren je voor er iets wordt afgeschreven. Altijd opzegbaar.';
+  String get trialUpsellCardNote => 'Voeg een kaart toe om te starten. Vandaag betaal je niets.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Na $days dagen start je betaalde abonnement tegen de prijs hieronder, tenzij je eerder opzegt. Opzeggen via Instellingen > Abonnement en gebruik.';
   }
 
   @override

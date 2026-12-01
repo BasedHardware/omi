@@ -73,7 +73,7 @@ from database.users import (
     resolve_deletion_wipe_job_id,
     set_user_transcription_preferences,
 )
-from utils import ai_profile_refresh, billing_recovery, screen_vector_entitlements
+from utils import ai_profile_refresh, billing_recovery, local_currency, screen_vector_entitlements
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import RetryReason
 from utils.workers.retry import retry_response
@@ -1335,6 +1335,27 @@ def _byok_unlimited_subscription(
     )
 
 
+def _apply_local_currency_offer(
+    response: UserSubscriptionResponse, uid: str, platform: Optional[str], region: Optional[str]
+) -> None:
+    """A buyer with no paid plan sees price strings in their currency (utils.local_currency)."""
+    if response.subscription.plan != PlanType.basic:
+        return
+    prices = [price for plan in response.available_plans for price in plan.prices]
+    try:
+        offer = local_currency.new_buyer_offer(
+            platform, region, lambda: users_db.get_stripe_customer_id(uid), [price.id for price in prices]
+        )
+    except Exception as e:  # noqa: BLE001 - the strings stay as today
+        logger.warning(f"Local currency price lookup failed: {type(e).__name__}")
+        return
+    if not offer.currency or not offer.amounts or not offer.rows:
+        return
+    for price in prices:
+        interval = offer.rows[price.id]['recurring']['interval']
+        price.price_string = f"{local_currency.display_money(offer.amounts[price.id], offer.currency)}/{interval}"
+
+
 @router.get('/v1/users/me/subscription', tags=['v1'], response_model=UserSubscriptionResponse)
 def get_user_subscription_endpoint(
     request: Request,
@@ -1378,6 +1399,7 @@ def get_user_subscription_endpoint(
         )
         funded = allowance
     response.transcription_allowance = TranscriptionAllowanceSnapshot(**allowance.as_dict())
+    _apply_local_currency_offer(response, uid, x_app_platform, request.headers.get(local_currency.REGION_HEADER))
     # Resolve from the real subscription, never the synthetic BYOK response plan.
     try:
         if 'subscription' not in already_read:

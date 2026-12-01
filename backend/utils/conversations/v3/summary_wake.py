@@ -63,8 +63,12 @@ def publish_committed(uid: str, rows, existing) -> None:
     if not enabled(uid):
         return
     for row in rows:
-        before = (existing.get(row['id']) or {}).get('tile_state')
-        if row.get('tile_state') in COMMIT_WAKE_STATES and before != row.get('tile_state'):
+        prior = existing.get(row['id']) or {}
+        title = (row.get('structured') or {}).get('title')
+        title_changed = bool(title and title != (prior.get('structured') or {}).get('title'))
+        if row.get('tile_state') in COMMIT_WAKE_STATES and (
+            prior.get('tile_state') != row.get('tile_state') or title_changed
+        ):
             publish(uid, row['id'])
 
 
@@ -105,6 +109,7 @@ async def wait(
 
     async def poll(next_message):
         row = await read()
+        title = (row.get('structured') or {}).get('title')
         checked = time.monotonic()
         while not reached(row):
             remaining = deadline - time.monotonic()
@@ -114,6 +119,11 @@ async def wait(
             if woke or time.monotonic() - checked >= recheck:
                 row = await read()
                 checked = time.monotonic()
+                # A client already waiting for notes still needs the separately
+                # committed title now. Its next request continues the same wait.
+                current_title = (row.get('structured') or {}).get('title')
+                if advanced(row) and current_title and current_title != title:
+                    break
         return row, state(row)
 
     subscription = None

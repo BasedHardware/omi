@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
-import 'package:omi/services/audio_sources/phone_mic_source.dart';
 import 'package:omi/services/experiments/wal_source_positions.dart';
 import 'package:omi/services/wals/sync_upload_batch.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -84,22 +83,5 @@ void main() {
     marks.bracket(1, 3, 0, 3); // either [1,2] or [2,1]
     expect(marks.frame('d', 8, 3, 'r', 1, 3, 10), isNull);
     expect(marks.forWal('r', 1, 0, 3, 8), isNull);
-  });
-
-  test('mic counts samples across callbacks and excludes a padded terminal frame', () {
-    final mic = PhoneMicSource();
-    expect(mic.processBytes([1]), isEmpty);
-    final frames = mic.processBytes(List.filled(640, 0));
-    expect(frames.map((f) => f.micSampleStart), [0, 160]);
-    expect(frames.first.micEpoch, frames.last.micEpoch);
-    mic.noteDiscontinuity();
-    final resumed = mic.processBytes(List.filled(640, 0));
-    expect(resumed.first.micSampleStart, isNull);
-    expect(resumed.last.micSampleStart, 0);
-    expect(resumed.last.micEpoch, isNot(frames.first.micEpoch));
-    expect(mic.flush().single.micSampleStart, isNull);
-    expect(PhoneMicSource().processBytes(List.filled(320, 0)).single.micEpoch, isNot(frames.first.micEpoch));
-    WalSourcePositions.readFlag = (_) => true;
-    expect(mic.processBytes(List.filled(320, 0)).single.micSampleStart, isNull);
   });
 }

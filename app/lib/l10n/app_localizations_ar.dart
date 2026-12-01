@@ -8311,19 +8311,13 @@ class AppLocalizationsAr extends AppLocalizations {
   String get ifYouCancel => 'إذا ألغيت:';
 
   @override
-  String get cancelConsequenceNoAccess => 'لن يكون لديك وصول غير محدود بعد نهاية فترة الفوترة.';
+  String get cancelConsequenceNoAccess => 'يقتصر النسخ السحابي على الساعات الشهرية للخطة المجانية.';
 
   @override
-  String get cancelConsequenceBattery => 'استهلاك بطارية أكثر بـ 7 أضعاف (معالجة على الجهاز)';
+  String get cancelConsequenceBattery => 'بعد انتهاء ساعاتك السحابية المجانية، يمكنك النسخ على هاتف مدعوم.';
 
   @override
-  String get cancelConsequenceQuality => 'جودة نسخ أقل بنسبة 30% (نماذج على الجهاز)';
-
-  @override
-  String get cancelConsequenceDelay => 'تأخير معالجة 5-7 ثوانٍ (نماذج على الجهاز)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'لا يمكن التعرف على المتحدثين.';
+  String get cancelConsequenceSpeakers => 'لا يمكن التعرف على الأشخاص الآخرين من أصواتهم.';
 
   @override
   String get confirmAndCancel => 'تأكيد والإلغاء';
@@ -14292,12 +14286,15 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'تمت ترقيتك إلى $days يومًا مجانًا';
+    return 'جرّب Omi Pro مجانًا لمدة $days يومًا';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days يومًا من Omi Pro على حسابنا. سنذكّرك قبل أي خصم. يمكنك الإلغاء في أي وقت.';
+  String get trialUpsellCardNote => 'أضف بطاقة للبدء. لن تدفع شيئًا اليوم.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'بعد $days يومًا تبدأ خطتك المدفوعة بالسعر أدناه، ما لم تلغِ قبل ذلك. ألغِ من الإعدادات، ثم الخطة والاستخدام.';
   }
 
   @override

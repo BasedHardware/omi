@@ -8325,19 +8325,13 @@ class AppLocalizationsTh extends AppLocalizations {
   String get ifYouCancel => 'หากคุณยกเลิก:';
 
   @override
-  String get cancelConsequenceNoAccess => 'ไม่มีการเข้าถึงแบบไม่จำกัดเมื่อสิ้นสุดรอบการเรียกเก็บเงิน';
+  String get cancelConsequenceNoAccess => 'การถอดเสียงบนคลาวด์จำกัดตามชั่วโมงรายเดือนของแพ็กเกจฟรี';
 
   @override
-  String get cancelConsequenceBattery => 'ใช้แบตเตอรี่มากขึ้น 7 เท่า (ประมวลผลบนอุปกรณ์)';
+  String get cancelConsequenceBattery => 'หลังใช้ชั่วโมงคลาวด์ฟรีหมด คุณสามารถถอดเสียงบนโทรศัพท์ที่รองรับได้';
 
   @override
-  String get cancelConsequenceQuality => 'คุณภาพการถอดเสียงต่ำลง 30% (โมเดลบนอุปกรณ์)';
-
-  @override
-  String get cancelConsequenceDelay => 'หน่วงเวลาประมวลผล 5-7 วินาที (โมเดลบนอุปกรณ์)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'ไม่สามารถระบุผู้พูดได้';
+  String get cancelConsequenceSpeakers => 'ไม่สามารถจดจำคนอื่นจากเสียงได้';
 
   @override
   String get confirmAndCancel => 'ยืนยันและยกเลิก';
@@ -14303,12 +14297,15 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'คุณได้รับฟรี $days วัน';
+    return 'ทดลองใช้ Omi Pro ฟรี $days วัน';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return 'Omi Pro ฟรี $days วัน เราจะเตือนก่อนเรียกเก็บเงิน ยกเลิกได้ทุกเมื่อ';
+  String get trialUpsellCardNote => 'เพิ่มบัตรเพื่อเริ่มต้น วันนี้คุณยังไม่ต้องจ่ายอะไร';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'หลังจาก $days วัน แผนแบบชำระเงินจะเริ่มในราคาด้านล่าง เว้นแต่คุณยกเลิกก่อน ยกเลิกได้ที่ การตั้งค่า > แผนและการใช้งาน';
   }
 
   @override

@@ -266,6 +266,11 @@ async def run_scenario(
             ops.speaker_scoring = SpeakerScoring.for_scenario(scenario, audio or {})
             ops.speaker_scoring.final_pass = speakers.final_pass
         ops.stt_sources = {row['label']: row['source'] for row in (result.get('audio') or {}).get('recordings', [])}
+        ops.stt_routes = {
+            row['label']: row['route']
+            for row in (result.get('audio') or {}).get('recordings', [])
+            if isinstance(row.get('route'), dict)
+        }
         clock.set(start)
         reset_lab_state(env.firestore, env.redis, config.uid, redis_lease=redis_lease)
         result['account'] = seed_account(config.uid, scenario.account.private_cloud_sync_enabled)

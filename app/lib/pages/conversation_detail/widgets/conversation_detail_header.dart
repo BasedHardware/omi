@@ -115,6 +115,7 @@ class ConversationDetailHeader extends StatelessWidget {
   }
 
   Widget _titleRow(BuildContext context, ConversationDetailProvider provider, ServerConversation conversation) {
+    final v3 = context.watch<ConversationsV3Provider?>();
     final titleStyle = OmiType.title1.copyWith(height: 1.15, letterSpacing: -0.4);
     if (conversation.discarded) return Text(context.l10n.discardedConversation, style: titleStyle);
     // The title field falls back to the recording date when an older status placeholder would
@@ -128,10 +129,13 @@ class ConversationDetailHeader extends StatelessWidget {
           style: titleStyle,
           // An empty display shows the hint: "Listening" while the conversation awaits its name
           // (always, with the reliability experiment title_at_end, until it ends).
-          displayText: (stored) => TranscriptionPendingConversations.replacesTitle(conversation, title: stored) ||
-                  awaitsLiveTitle(conversation, title: stored)
-              ? ''
-              : presentableConversationTitle(conversation, title: stored),
+          displayText: (stored) {
+            final canonical = TranscriptionPendingConversations.replacesTitle(conversation, title: stored) ||
+                    awaitsLiveTitle(conversation, title: stored)
+                ? ''
+                : presentableConversationTitle(conversation, title: stored);
+            return v3?.endTitleFor(conversation.id, canonicalTitle: canonical) ?? canonical;
+          },
           // A hint shows only while the field is empty, so a live conversation's empty field reads
           // Listening even if the server named it during an edit that skipped the server title.
           hintText: conversation.v3?.tileState == ConversationTileState.live && !ended

@@ -8389,19 +8389,14 @@ class AppLocalizationsMs extends AppLocalizations {
   String get ifYouCancel => 'Jika anda membatalkan:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Tiada lagi akses tanpa had pada akhir tempoh pengebilan anda.';
+  String get cancelConsequenceNoAccess => 'Transkripsi awan terhad kepada jam bulanan pelan percuma.';
 
   @override
-  String get cancelConsequenceBattery => '7x lebih penggunaan bateri (pemprosesan pada peranti)';
+  String get cancelConsequenceBattery =>
+      'Selepas jam awan percuma anda habis, anda boleh mentranskripsi pada telefon yang disokong.';
 
   @override
-  String get cancelConsequenceQuality => '30% kualiti transkripsi lebih rendah (model pada peranti)';
-
-  @override
-  String get cancelConsequenceDelay => 'Kelewatan pemprosesan 5-7 saat (model pada peranti)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Tidak dapat mengenal pasti penutur.';
+  String get cancelConsequenceSpeakers => 'Tidak dapat mengecam orang lain melalui suara.';
 
   @override
   String get confirmAndCancel => 'Sahkan dan batalkan';
@@ -14408,12 +14403,15 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'Anda dapat $days hari percuma';
+    return 'Cuba Omi Pro percuma selama $days hari';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days hari Omi Pro percuma daripada kami. Kami ingatkan sebelum dicaj. Batal bila-bila masa.';
+  String get trialUpsellCardNote => 'Tambah kad untuk bermula. Anda tidak membayar apa-apa hari ini.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Selepas $days hari, pelan berbayar anda bermula pada harga di bawah melainkan anda batal lebih awal. Batal di Tetapan > Pelan & Penggunaan.';
   }
 
   @override

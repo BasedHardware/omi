@@ -9962,23 +9962,15 @@
     "@ifYouCancel": {
         "description": "Header for consequences list"
     },
-    "cancelConsequenceNoAccess": "Na koncu obdobja zaračunavanja ne boš več imel neomejenega dostopa.",
+    "cancelConsequenceNoAccess": "Prepis v oblaku je omejen na mesečne ure brezplačnega paketa.",
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "7-krat večja poraba baterije (obdelava na napravi)",
+    "cancelConsequenceBattery": "Po brezplačnih urah v oblaku lahko prepisujete na podprtem telefonu.",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceQuality": "30 % nižja kakovost prepisovanja (modeli na napravi)",
-    "@cancelConsequenceQuality": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceDelay": "Zakasnitev obdelave 5-7 sekund (modeli na napravi)",
-    "@cancelConsequenceDelay": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceSpeakers": "Ne moreš prepoznati govorcev.",
+    "cancelConsequenceSpeakers": "Ne more prepoznati drugih ljudi po glasu.",
     "@cancelConsequenceSpeakers": {
         "description": "Cancel consequence"
     },
@@ -11779,8 +11771,9 @@
     "deviceOnboardingAskNowTitle": "Zastavi vprašanje",
     "deviceOnboardingAskNowSubtitle": "Povej na glas. Omi posluša.",
     "deviceOnboardingPressAgainHint": "Končano? Pritisni gumb še enkrat za pošiljanje.",
-    "trialUpsellTitle": "Dobil si {days} dni brezplačno",
-    "trialUpsellBody": "{days} dni Omi Pro na naš račun. Opomnimo te pred plačilom. Prekliči kadarkoli.",
+    "trialUpsellTitle": "Preizkusi Omi Pro brezplačno {days} dni",
+    "trialUpsellCardNote": "Za začetek dodaj kartico. Danes ne plačaš nič.",
+    "trialUpsellRenewalTerms": "Po {days} dneh se začne plačljivi načrt po spodnji ceni, razen če prej prekličeš. Prekliči v »Nastavitve > Načrt in uporaba«.",
     "trialUpsellClaim": "Vzemi {days}-dnevni preizkus",
     "settingsUpgradeTrialSubtitle": "Začni {days}-dnevni brezplačni preizkus",
     "pairingPowerOnTitle": "Vklopi Omi",
