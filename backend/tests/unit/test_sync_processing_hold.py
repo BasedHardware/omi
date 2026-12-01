@@ -221,7 +221,7 @@ def test_smart_merge_refresh_is_handed_off_without_full_processing(monkeypatch):
         0,
         5,
         **{hold.FIELD: {'pending_since': 100, 'last_content_at': 100}},
-        smart_merge={'role': 'survivor', 'revision': 2, 'refreshed_revision': 1}
+        smart_merge={'role': 'survivor', 'revision': 2, 'refreshed_revision': 1},
     )
     mark = Mock()
     monkeypatch.setattr(smart_merge.enrichment_outbox, 'mark', mark)
@@ -248,6 +248,50 @@ def test_completion_receipt_is_revision_fenced_and_preserves_late_budget(monkeyp
     state.update(pending_since=200, late_runs=1)
     assert conversations_db.complete_sync_processing_hold('user-1', 'parent', 2, None, firestore_client=world.store)
     assert world.raw('parent')[hold.FIELD]['late_runs'] == 1
+
+
+@pytest.mark.parametrize('existing_pending', [{}, {'summary_first_pending_at': 75.5}])
+def test_go_hold_transfer_preserves_first_pending_clock(monkeypatch, existing_pending):
+    from database import conversations as conversations_db
+    from utils.conversations.summary_delivery import ACCEPT_CONTEXT
+
+    world = World(monkeypatch)
+    state = {'pending_since': 120, 'last_content_at': 300, 'held': True, hold.GO_CANDIDATE: True}
+    world.add(
+        'parent',
+        0,
+        5,
+        structured={'title': 'Minimum'},
+        sync_content_revision=2,
+        **{hold.FIELD: state},
+        **existing_pending,
+    )
+    before = deepcopy(world.raw('parent'))
+    token = ACCEPT_CONTEXT.set(100.25)
+    try:
+        assert not conversations_db.complete_sync_processing_hold(
+            'user-1', 'parent', 1, None, go_hold=state, firestore_client=world.store
+        )
+        assert world.raw('parent') == before
+        assert conversations_db.complete_sync_processing_hold(
+            'user-1', 'parent', 2, None, go_hold=state, firestore_client=world.store
+        )
+    finally:
+        ACCEPT_CONTEXT.reset(token)
+
+    transferred = deepcopy(world.raw('parent'))
+    assert transferred['summary_first_pending_at'] == existing_pending.get('summary_first_pending_at', 100.25)
+    assert transferred['finalization_engine'] == 'pending' and transferred['finalization_owner_epoch'] == 1
+    assert not transferred[hold.FIELD]['held'] and transferred[hold.FIELD]['pending_since'] is None
+    assert hold.GO_CANDIDATE not in transferred[hold.FIELD]
+    token = ACCEPT_CONTEXT.set(400)
+    try:
+        assert not conversations_db.complete_sync_processing_hold(
+            'user-1', 'parent', 2, None, go_hold=state, firestore_client=world.store
+        )
+    finally:
+        ACCEPT_CONTEXT.reset(token)
+    assert world.raw('parent') == transferred
 
 
 def test_first_summary_repair_cannot_bypass_a_stored_hold(monkeypatch):
@@ -360,7 +404,7 @@ def test_late_wal_after_smart_refresh_still_processes_new_content(monkeypatch, h
         5,
         sync_content_revision=3,
         **{hold.FIELD: {'pending_since': 100, 'last_content_at': 100}},
-        smart_merge={'role': 'survivor', 'revision': 2, 'refreshed_revision': 2, 'processed_sync_revision': 2}
+        smart_merge={'role': 'survivor', 'revision': 2, 'refreshed_revision': 2, 'processed_sync_revision': 2},
     )
     current = world.get('user-1', 'parent')
     monkeypatch.setattr(callback.conversations_db, 'get_conversation', lambda *_, **_kwargs: current)
@@ -647,7 +691,7 @@ def test_non_cohort_hold_keeps_the_python_completion_receipt(monkeypatch):
         0,
         5,
         sync_content_revision=2,
-        **{hold.FIELD: {'pending_since': 100, 'last_content_at': 100, 'held': True}}
+        **{hold.FIELD: {'pending_since': 100, 'last_content_at': 100, 'held': True}},
     )
     current = world.get('user-1', 'parent')
     expected = deepcopy(world.raw('parent'))

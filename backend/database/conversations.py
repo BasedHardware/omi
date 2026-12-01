@@ -5938,6 +5938,10 @@ def complete_sync_processing_hold(
         updates: dict[str, Any] = {processing_hold.FIELD: state}
         if go_hold is not None:
             updates.update(finalization_engine='pending', finalization_owner_epoch=1)
+            # The Go worker does not run the Python callback that normally persists this clock.
+            accepted = summary_delivery.ACCEPT_CONTEXT.get()
+            if accepted is not None and 'summary_first_pending_at' not in existing:
+                updates['summary_first_pending_at'] = accepted
         transaction.update(ref, updates)
         return True
 
