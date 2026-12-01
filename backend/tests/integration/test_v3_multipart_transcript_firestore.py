@@ -486,7 +486,7 @@ def test_serving_projection_publishes_parts_and_claims_together(store, monkeypat
     coll = conversations_v3.user_conversations(client, uid)
     source = coll.document('oversized-recording')
     card = coll.document('oversized-conversation')
-    transcript = [turn(start, noise_bytes=110_000) for start in (0, 100, 200, 300)]
+    transcript = [turn(start, noise_bytes=220_000) for start in (0, 100, 200, 300)]
     source.set({'status': 'completed', 'recording': True, 'v3_pending': True})
     recording = conversations_v3.recording_input(uid, source.get())
     started = datetime(2026, 11, 29, tzinfo=timezone.utc)
@@ -654,10 +654,10 @@ def test_multipart_standard_storage_survives_protection_migration_and_final_pass
             id=f'turn-{start}',
             start=start,
             end=start + 1,
-            text=turn(start, noise_bytes=110_000)['text'],
+            text=turn(start, noise_bytes=220_000)['text'],
             is_user=False,
         )
-        for start in range(0, 100, 10)
+        for start in range(0, 110, 10)
     ]
     started = datetime(2026, 11, 29, tzinfo=timezone.utc)
     row = {
@@ -666,7 +666,7 @@ def test_multipart_standard_storage_survives_protection_migration_and_final_pass
         'v3_derived': True,
         'created_at': started,
         'started_at': started,
-        'finished_at': started + timedelta(seconds=91),
+        'finished_at': started + timedelta(seconds=101),
         'data_protection_level': 'standard',
         'transcript_segments': [segment.model_dump() for segment in segments],
         'v3_recording_ids': [],
@@ -684,9 +684,28 @@ def test_multipart_standard_storage_survives_protection_migration_and_final_pass
     manifest = card.get().get('transcript_segments')
     parts = card.collection(transcript_multipart.COLLECTION)
     assert manifest['body_codec'] == transcript_multipart.ENCRYPTED_BODY_CODEC
-    assert isinstance(manifest['tail'], str)
+    assert isinstance(manifest['tail'], bytes)
     assert len(manifest['parts']) == len(segments) - 1
-    assert all(isinstance(parts.document(key).get().get('blob'), str) for key in manifest['parts'])
+    encrypted = [parts.document(key).get().get('blob') for key in manifest['parts']]
+    assert all(isinstance(blob, bytes) for blob in encrypted)
+    parsed = transcript_multipart.Manifest.parse(manifest)
+    with monkeypatch.context() as moved:
+        moved.setattr(transcript_multipart.Manifest, 'load_encoded', lambda *_a, **_kw: [*encrypted, parsed.tail])
+        with pytest.raises(transcript_multipart.InvalidMultipartTranscript, match='decryption failed'):
+            list(parsed.decode('wrong-owner'))
+        moved_manifest = transcript_multipart.Manifest.parse({**manifest, 'conversation_id': 'wrong-card'})
+        with pytest.raises(transcript_multipart.InvalidMultipartTranscript, match='decryption failed'):
+            list(moved_manifest.decode(uid))
+        illegal_body = encrypted[0][:-1] + bytes([encrypted[0][-1] ^ 1])
+        moved.setattr(
+            transcript_multipart.Manifest,
+            'load_encoded',
+            lambda *_a, **_kw: [illegal_body, *encrypted[1:], parsed.tail],
+        )
+        with pytest.raises(transcript_multipart.InvalidMultipartTranscript, match='decryption failed'):
+            list(parsed.decode(uid))
+    with pytest.raises(transcript_multipart.InvalidMultipartTranscript, match='body codec'):
+        transcript_multipart.Manifest.parse({**manifest, 'body_codec': 'unsupported'})
     try:
         snapshot = card.get().to_dict()
 
@@ -871,6 +890,60 @@ def test_retirement_sweep_caps_deletes_and_preserves_live_or_renewed_parts(store
     finally:
         deletion.delete()
         client.recursive_delete(card)
+
+
+def test_retirement_sweep_moves_past_parked_markers_with_tied_due_times(store, measure_operations):
+    from database import transcript_multipart, transcript_part_retirement as retirement
+    from database.account_deletion_marker import account_deletion_document
+
+    client, synthetic, _ = store
+    uid = synthetic.id
+    conversations = client.collection('users').document(uid).collection('conversations')
+    stamp = datetime(2000, 1, 1, tzinfo=timezone.utc)
+    now = stamp + retirement.GRACE
+    key = '1' * 64
+    cards = [conversations.document(f'page-{i:02}') for i in range(retirement.MAX_MARKERS_PER_SWEEP + 1)]
+    progress = retirement.SweepProgress()
+    for ref in cards:
+        collection = ref.collection(transcript_multipart.COLLECTION)
+        collection.document(retirement.MARKER_ID).set({'parts': {key: stamp}, retirement.DUE_FIELD: stamp})
+        collection.document(key).set({'blob': b'synthetic'})
+    # The first page has no parents. It cannot delete anything or block a later owner.
+    healthy = cards[-1]
+    healthy.set({retirement.TRACKED_FIELD: retirement.live_fingerprint(frozenset())})
+    marker = healthy.collection(transcript_multipart.COLLECTION).document(retirement.MARKER_ID)
+    child = marker.parent.document(key)
+    deletion = account_deletion_document(uid, firestore_client=client)
+
+    def sweep(expected):
+        assert retirement.sweep_due_parts(now, firestore_client=client, progress=progress) == 0
+        return expected
+
+    try:
+        measure_operations(sweep, Operations(3 * retirement.MAX_MARKERS_PER_SWEEP, 0))
+        assert progress.after.reference.parent.parent == cards[-2]
+        assert child.get().exists
+        # The account fence is re-evaluated at commit even though the query has advanced.
+        deletion.set({'wipe_status': 'pending_deletion'})
+        measure_operations(sweep, Operations(3, 0))
+        assert progress.after is None
+        assert child.get().exists
+        deletion.delete()
+        measure_operations(sweep, Operations(3 * retirement.MAX_MARKERS_PER_SWEEP, 0))
+        assert retirement.sweep_due_parts(now, firestore_client=client, progress=progress) == 1
+        assert progress.after is None
+        assert not marker.get().exists and not child.get().exists
+
+        measure_operations(sweep, Operations(3 * retirement.MAX_MARKERS_PER_SWEEP, 0))
+        measure_operations(sweep, Operations(0, 0))  # A next page with no documents wraps.
+        assert progress.after is None
+        measure_operations(sweep, Operations(3 * retirement.MAX_MARKERS_PER_SWEEP, 0))
+        progress.clear()
+        assert progress.after is None
+    finally:
+        deletion.delete()
+        for ref in cards:
+            client.recursive_delete(ref)
 
 
 def test_inline_evidence_overflow_selects_parts(store):

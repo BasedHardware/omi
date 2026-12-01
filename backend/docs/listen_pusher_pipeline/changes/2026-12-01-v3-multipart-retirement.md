@@ -10,15 +10,27 @@ hydration, MCP detail, and export. MCP performs a final batched authorization an
 A page whose cursor is already stale at the parent stops before reading children. A timed-out reconcile keeps its
 pending source and exact claims.
 
-The writer and reclamation both default off. Writes also require an explicit eligible owner cohort.
-Reclamation requires an explicit enablement, a ready
-collection-group due index, and a Release decision after bounded-reader deployment and drain. Disabling the writer
-stops both new seals and reclamation while existing referenced parts remain readable.
+New multipart bodies, including standard-mode bodies, use authenticated encryption of compressed bytes. The
+envelope binds its format, owner and conversation. The binary body adds 28 bytes of nonce and tag per part and
+tail. Existing readers in this release also recognize the prior plaintext-byte and encrypted-string encodings.
 
-One successful supersession adds one marker read and write. The sweep takes at most eight due markers per run, each
-with one three-document transaction attempt and up to 32 deletes. The final MCP batch adds at most two document reads
-to a successfully hydrated multipart detail. The pilot must report aggregate reads including retries, writes, latency,
-timeouts, and retirement backlog using existing probes.
+The writer and reclamation both default off. Writes also require an explicit eligible owner cohort.
+Release must verify an exact rollback image set that reads all three encodings for serving, background workers,
+and operator paths. Confirm those images or compatible successors serve every relevant role and all older work
+has drained before the pilot writes compact parts. An earlier decoder cannot read the compact envelope. Rehearse
+disabling publication and reclaiming and restoring the verified image set with compact parts already present.
+Reclamation requires a ready collection-group due index and separate Release approval. Disabling the writer stops
+both new seals and reclaiming. Compact parts remain readable at the verified rollback floor.
+
+One successful supersession adds one marker read and write. The sweep scans one page of at most eight due markers
+in timestamp and document order, then attempts at most three transactional reads and 32 deletes per marker. It
+advances over a full page even if none can be deleted and wraps after a short page. The in-process cursor only
+controls discovery. The transaction continues to check the account, live references, and age. The sweep adds one
+bounded discovery query per enabled run. Confirm the document minimum and index-entry charges for the exact query,
+including an empty next page, using [Firestore Query Explain](https://firebase.google.com/docs/firestore/query-explain).
+
+The final MCP batch adds at most two document reads to a successfully hydrated multipart detail. The pilot must
+report aggregate reads including retries, writes, latency, timeouts, and retirement backlog using existing probes.
 
 This change concerns the v3 projection and read boundary in the [pipeline contract](../../listen_pusher_pipeline.mdx).
 The loopback Firestore suite exercises real builder and MCP entry points, ownership races, blocked undo eligibility,

@@ -16,16 +16,21 @@ from hmac import compare_digest, digest
 import json
 import math
 import re
+from os import urandom
 from time import monotonic
 import zlib
 from typing import Any, Callable, Mapping, ParamSpec, TypedDict, TypeVar
 
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from google.api_core.exceptions import DeadlineExceeded
 from database._client import get_data_plane_firestore_client
 from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 
 FORMAT = 'omi_transcript_parts_v1'
-ENCRYPTED_BODY_CODEC = 'owner_encrypted_v1'
+ENCRYPTED_BODY_CODEC = 'owner_encrypted_binary_v2'
+_NONCE_BYTES = 12
+_MIN_ENCRYPTED_BODY_BYTES = _NONCE_BYTES + 16 + 1
 COLLECTION = 'transcript_parts'
 MAX_PARTS = 128
 MAX_PART_BYTES = 384 * 1024
@@ -120,11 +125,33 @@ def part_id(blob):
     return sha256(value.encode() if isinstance(value, str) else value).hexdigest()
 
 
-def _decode_part(uid, blob, limit):
+def _body_aad(uid: str, cid: str) -> bytes:
+    return json.dumps([FORMAT, ENCRYPTED_BODY_CODEC, uid, cid], separators=(',', ':')).encode()
+
+
+def _seal_part(secret: bytes, aad: bytes, encoded: bytes) -> bytes:
+    nonce = urandom(_NONCE_BYTES)
+    return nonce + AESGCM(secret).encrypt(nonce, zlib.compress(encoded), aad)
+
+
+def _open_part(uid: str, cid: str, value: str | bytes) -> bytes:
+    from utils.encryption import derive_key
+
+    if not isinstance(value, bytes) or len(value) < _MIN_ENCRYPTED_BODY_BYTES:
+        raise InvalidMultipartTranscript('invalid encrypted multipart body')
+    try:
+        return AESGCM(derive_key(uid)).decrypt(value[:_NONCE_BYTES], value[_NONCE_BYTES:], _body_aad(uid, cid))
+    except InvalidTag:
+        raise InvalidMultipartTranscript('multipart transcript decryption failed') from None
+
+
+def _decode_part(uid, cid, codec, blob, limit):
     from utils.encryption import decrypt
 
     value = _blob(blob)
-    if isinstance(value, str):
+    if codec == ENCRYPTED_BODY_CODEC:
+        value = _open_part(uid, cid, value)
+    elif isinstance(value, str):
         plaintext = decrypt(value, uid)
         if plaintext == value:
             raise InvalidMultipartTranscript('multipart transcript decryption failed')
@@ -174,7 +201,9 @@ class Manifest:
             raise InvalidMultipartTranscript('invalid multipart transcript size index')
         tail = _blob(value.get('tail'))
         codec = value.get('body_codec')
-        if codec is not None and (codec != ENCRYPTED_BODY_CODEC or not isinstance(tail, str)):
+        if codec is not None and (
+            codec != ENCRYPTED_BODY_CODEC or not isinstance(tail, bytes) or len(tail) < _MIN_ENCRYPTED_BODY_BYTES
+        ):
             raise InvalidMultipartTranscript('invalid multipart transcript body codec')
         return cls(cid, tuple(parts), tail, tuple(sizes), codec)
 
@@ -195,6 +224,8 @@ class Manifest:
             compressed,
             correction_digest,
         ]
+        if self.body_codec is not None:
+            identity.append(self.body_codec)
         return sha256(json.dumps(identity, separators=(',', ':')).encode()).hexdigest()
 
     def decode(self, uid):
@@ -202,7 +233,9 @@ class Manifest:
         remaining = MAX_DECODED_TRANSCRIPT_BYTES
         for blob, size in zip(self.load_encoded(uid, deadline=deadline), self.decoded_sizes, strict=True):
             deadline.remaining()
-            segments, decoded_bytes = _decode_part(uid, blob, min(remaining, size))
+            segments, decoded_bytes = _decode_part(
+                uid, self.conversation_id, self.body_codec, blob, min(remaining, size)
+            )
             remaining -= decoded_bytes
             deadline.remaining()
             yield segments
@@ -249,7 +282,7 @@ class Manifest:
             if not snapshot.exists or snapshot.id not in keys:
                 raise InvalidMultipartTranscript('multipart transcript part unavailable')
             blob = _blob((snapshot.to_dict() or {}).get('blob'))
-            if self.uses_encrypted_codec() and not isinstance(blob, str):
+            if self.uses_encrypted_codec() and (not isinstance(blob, bytes) or len(blob) < _MIN_ENCRYPTED_BODY_BYTES):
                 raise InvalidMultipartTranscript('multipart transcript part does not match its encrypted codec')
             if part_id(blob) != snapshot.id:
                 raise InvalidMultipartTranscript('multipart transcript part integrity failed')
@@ -397,7 +430,13 @@ def hydrate_replay(uid, raw, level, segments):
     missing = [key for key, part in zip(manifest.parts, rebuilt) if part is None]
     blobs = manifest.load_parts(uid, missing, deadline=deadline)
     resolved = MultipartSegments(
-        part if part is not None else _decode_part(uid, manifest.tail if key is None else blobs[key], size)[0]
+        (
+            part
+            if part is not None
+            else _decode_part(
+                uid, manifest.conversation_id, manifest.body_codec, manifest.tail if key is None else blobs[key], size
+            )[0]
+        )
         for part, key, size in zip(rebuilt, [*manifest.parts, None], manifest.decoded_sizes, strict=True)
     )
     deadline.remaining()
@@ -411,7 +450,6 @@ class PreparedMultipartWrite(TypedDict):
 
 def prepare_write(uid, row, prior, encoded) -> PreparedMultipartWrite | None:
     """Plan all part mutations before opening a Firestore transaction."""
-    from database import conversations
     from utils.encryption import derive_key
 
     old = prior.get(PRIOR_FIELD, prior.get('transcript_segments'))
@@ -450,17 +488,17 @@ def prepare_write(uid, row, prior, encoded) -> PreparedMultipartWrite | None:
     keys = []
     decoded_sizes = []
     secret = derive_key(uid)
+    aad = _body_aad(uid, row['id'])
 
     def partition(batch):
         evidence = _protect_part(uid, batch)
         if evidence is not None:
             protected, verified = evidence
-            decoded_size = len(json.dumps(protected).encode())
+            serialized = json.dumps(protected).encode()
+            decoded_size = len(serialized)
             if decoded_size <= MAX_DECODED_PART_BYTES:
-                blob = conversations._protect_json_value(  # pyright: ignore[reportPrivateUsage]
-                    protected, uid, 'enhanced'
-                )
-                if isinstance(blob, str) and len(blob) < MAX_PART_BYTES:
+                blob = _seal_part(secret, aad, serialized)
+                if len(blob) <= MAX_PART_BYTES:
                     yield _fingerprint(secret, ENCRYPTED_BODY_CODEC, verified), blob, batch[0]['start'], decoded_size
                     return
         if len(batch) == 1:

@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from hashlib import sha256
 import logging
 import re
+from threading import Lock
 from typing import Any
 
 from google.api_core.exceptions import GoogleAPICallError
@@ -204,17 +205,35 @@ def _sweep_marker(client, ref) -> int:
     return sweep(client.transaction(max_attempts=1))
 
 
-def sweep_due_parts(now: datetime, *, firestore_client=None) -> int:
+class SweepProgress:
+    """An in-process discovery hint. Transactions revalidate every deletion."""
+
+    def __init__(self) -> None:
+        self.after: firestore.DocumentSnapshot | None = None
+        self.lock = Lock()
+
+    def clear(self) -> None:
+        with self.lock:
+            self.after = None
+
+
+def sweep_due_parts(now: datetime, *, firestore_client=None, progress: SweepProgress | None = None) -> int:
     """Run one bounded discovery page followed by at most one attempt per marker."""
     client = firestore_client or get_data_plane_firestore_client()
-    query = (
-        client.collection_group(transcript_multipart.COLLECTION)
-        .where(filter=FieldFilter(DUE_FIELD, '<=', now - GRACE))
-        .order_by(DUE_FIELD)
-        .limit(MAX_MARKERS_PER_SWEEP)
-        .select([])
-    )
-    found = list(query.stream(retry=None))
+    progress = progress if progress is not None else SweepProgress()
+    with progress.lock:
+        query = (
+            client.collection_group(transcript_multipart.COLLECTION)
+            .where(filter=FieldFilter(DUE_FIELD, '<=', now - GRACE))
+            .order_by(DUE_FIELD)
+            .order_by('__name__')
+            .limit(MAX_MARKERS_PER_SWEEP)
+            .select([DUE_FIELD])
+        )
+        if progress.after is not None:
+            query = query.start_after(progress.after)
+        found = list(query.stream(timeout=10, retry=None))
+        progress.after = found[-1] if len(found) == MAX_MARKERS_PER_SWEEP else None
     removed = 0
     failures = 0
     for marker in found:
