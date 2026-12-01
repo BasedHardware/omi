@@ -80,12 +80,18 @@ class ConversationToEntryTests(unittest.TestCase):
         self.assertEqual(mind_entry.utc_label("2026-11-30T22:34:00Z"), " on 2026-11-30 22:34 UTC")
         self.assertEqual(mind_entry.utc_label("2026-11-30T22:34:00"), " on 2026-11-30 22:34 UTC")
         self.assertEqual(mind_entry.utc_label("not a date"), "")
+        self.assertEqual(mind_entry.utc_label("0001-01-01T00:00:00+05:00"), "")
 
     def test_skips_discarded_empty_and_malformed(self) -> None:
         self.assertIsNone(mind_entry.conversation_to_entry({**SAMPLE, "discarded": True}))
         self.assertIsNone(mind_entry.conversation_to_entry({"transcript_segments": [], "structured": {}}))
         self.assertIsNone(mind_entry.conversation_to_entry(["not", "a", "dict"]))
         self.assertIsNone(mind_entry.conversation_to_entry({"transcript_segments": "nope", "structured": None}))
+
+    def test_keeps_action_only_conversations(self) -> None:
+        entry = mind_entry.conversation_to_entry({"structured": {"action_items": [{"description": "Call the dentist"}]}})
+        assert entry is not None
+        self.assertIn("- [ ] Call the dentist", entry["content"])
 
     def test_titles_from_transcript_and_truncates(self) -> None:
         entry = mind_entry.conversation_to_entry({"transcript_segments": [{"text": "word " * 10_000, "is_user": True}]})
@@ -105,6 +111,7 @@ class SettingsAndReceiptTests(unittest.TestCase):
         no_secret = mind_entry.Settings("mind_k", "https://mind.test", frozenset({"uid-1"}))
         self.assertFalse(no_secret.configured)
         self.assertFalse(no_secret.token_ok(""))
+        self.assertFalse(mind_entry.Settings("not-a-mind-key", "https://mind.test", frozenset({"uid-1"}), SECRET).configured)
 
     def test_non_ascii_uid_is_rejected_not_raised(self) -> None:
         self.assertFalse(SETTINGS.allows("üid-1"))
@@ -133,6 +140,9 @@ class SettingsAndReceiptTests(unittest.TestCase):
     def test_delivery_key_prefers_omi_idempotency_header(self) -> None:
         entry = {"title": "t", "content": "c"}
         self.assertEqual(mind_entry.delivery_key("u", "k1", entry), "u:hdr:k1")
+        long_a, long_b = "k" * 300 + "a", "k" * 300 + "b"
+        self.assertNotEqual(mind_entry.delivery_key("u", long_a, entry), mind_entry.delivery_key("u", long_b, entry))
+        self.assertNotEqual(mind_entry.delivery_key("u", "", {**entry, "tags": ["omi"]}), mind_entry.delivery_key("u", "", {**entry, "tags": ["omi", "work"]}))
         self.assertEqual(mind_entry.delivery_key("u", "", entry), mind_entry.delivery_key("u", " ", entry))
         self.assertNotEqual(mind_entry.delivery_key("u", "", entry), mind_entry.delivery_key("u", "", {"title": "t", "content": "d"}))
 

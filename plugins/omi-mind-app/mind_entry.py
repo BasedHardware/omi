@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import os
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -43,7 +44,7 @@ class Settings:
 
     @property
     def configured(self) -> bool:
-        return bool(self.mind_api_key) and bool(self.mind_base_url) and bool(self.allowed_uids) and bool(self.webhook_secret)
+        return self.mind_api_key.startswith("mind_") and bool(self.mind_base_url) and bool(self.allowed_uids) and bool(self.webhook_secret)
 
     def allows(self, uid: str) -> bool:
         # Compare bytes: compare_digest raises TypeError for non-ASCII str input.
@@ -77,9 +78,11 @@ class ReceiptCache:
 
 def delivery_key(uid: str, idempotency_header: str, entry: dict[str, Any]) -> str:
     """Omi's X-Omi-Idempotency-Key when sent, otherwise a hash of the uid and the exact entry."""
-    if idempotency_header.strip():
-        return f"{uid}:hdr:{idempotency_header.strip()[:200]}"
-    digest = hashlib.sha256(f"{entry.get('title', '')}\n{entry.get('content', '')}".encode()).hexdigest()
+    header = idempotency_header.strip()
+    if header:
+        # Hash rather than truncate long keys so distinct keys never collide.
+        return f"{uid}:hdr:{header}" if len(header) <= 200 else f"{uid}:hdrsha:{hashlib.sha256(header.encode()).hexdigest()}"
+    digest = hashlib.sha256(json.dumps(entry, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     return f"{uid}:sha:{digest}"
 
 
@@ -112,11 +115,11 @@ def utc_label(value: str) -> str:
         return ""
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc).strftime(" on %Y-%m-%d %H:%M UTC")
+    except (ValueError, OverflowError):
         return ""
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(timezone.utc).strftime(" on %Y-%m-%d %H:%M UTC")
 
 
 def conversation_to_entry(conversation: Any) -> dict[str, Any] | None:
@@ -128,7 +131,13 @@ def conversation_to_entry(conversation: Any) -> dict[str, Any] | None:
     segments = [s for s in raw_segments if isinstance(s, dict) and _text(s.get("text"))] if isinstance(raw_segments, list) else []
     title = _text(structured.get("title"))
     overview = _text(structured.get("overview"))
-    if not title and not overview and not segments:
+    actions = structured.get("action_items") if isinstance(structured.get("action_items"), list) else []
+    action_lines = [
+        f"- [{'x' if a.get('completed') is True else ' '}] {_text(a.get('description'))}"
+        for a in actions
+        if isinstance(a, dict) and _text(a.get("description"))
+    ]
+    if not title and not overview and not segments and not action_lines:
         return None
 
     if not title:
@@ -142,12 +151,6 @@ def conversation_to_entry(conversation: Any) -> dict[str, Any] | None:
     lines = [f"Omi conversation{date_label}{f' ({category})' if category else ''}."]
     if overview:
         lines += ["", "Summary:", overview]
-    actions = structured.get("action_items") if isinstance(structured.get("action_items"), list) else []
-    action_lines = [
-        f"- [{'x' if a.get('completed') is True else ' '}] {_text(a.get('description'))}"
-        for a in actions
-        if isinstance(a, dict) and _text(a.get("description"))
-    ]
     if action_lines:
         lines += ["", "Action items:", *action_lines]
     if segments:
