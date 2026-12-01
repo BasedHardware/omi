@@ -74,6 +74,7 @@ from utils.sync.source_reuse_decode import decode_for_intake
 from config.refactor_modes import serving_for
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
 from utils.batch_pipeline.intake_outcome import IntakeRouteEvidence
+from utils.batch_pipeline.keep_on_device import kept_on_device_answer, kept_on_device_status
 from database.outbox import OutboxKind, outbox_for
 from utils.batch_pipeline import fresh_class, gpu_overflow
 from utils.batch_pipeline.provider_stt_admission import SttRoute, provider_enqueue
@@ -298,6 +299,9 @@ def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict 
             raise HTTPException(status_code=403, detail='Not authorized to view this sync job')
         if intake.get('coalesce_group'):
             return {'_coalescing_intake': intake}
+        if intake.get('kept_on_device_at') is not None:
+            # Phone-first over-allowance receipt: no units, no ledger, the phone keeps the WAL.
+            return kept_on_device_status(job_id, intake)
         ledger = tx.get('content', f"{uid}/{intake['content_id']}")
         jobs = [tx.get('jobs', segment) for segment in intake['segment_ids']]
         if any(job.get('audio_erased_at') is not None for job in jobs):
@@ -481,10 +485,13 @@ def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict 
             'poll_after_ms': 0 if completed or failed else 3000,
         }
         if status in {'queued', 'processing'} and not recovering and _waiting_on_allowance(jobs):
-            # Read-only projection of rows this read already holds: the upload waits for the
-            # monthly allowance. The phone shows when (retry_after, seconds to the next UTC month
-            # reset, when the hold controller re-offers it at the latest) and how (upgrade). A
-            # grant or plan change can release it sooner; nothing here writes job or hold state.
+            # Read-only projection of rows this read already holds: the upload is parked behind
+            # the monthly allowance. retry_after is only when that allowance renews (next UTC
+            # month). It is not a promise to process: since SCA-6157 a usage-month rollover alone
+            # re-offers held audio only for owners who opted into auto-process (or with
+            # BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED off). Otherwise it waits for the owner to process
+            # it (POST /v1/users/cloud-held-audio/process), a plan/grant change, or the 60-day
+            # staging lifecycle. Nothing here writes job or hold state.
             from utils.sync.held_audio_summary import next_utc_month_start
 
             answer.update(
@@ -675,9 +682,13 @@ async def accept_upload(
     sync_predecessor: bool = False,
     release: str | None = None,
     tail_capture_received_at: float | None = None,
+    phone_first: bool = False,
     _coalescing_group: dict | None = None,
 ) -> JSONResponse | None:
     """None preserves a prior legacy receipt; batch outcomes never fall through.
+
+    ``phone_first`` is the client's ``X-Omi-Phone-First: 1`` capability: a free owner's
+    definitive monthly-allowance refusal is answered ``kept_on_device`` instead of parked.
 
     ``decode(max_seconds)`` replaces WAL decoding of ``paths`` for server-held audio
     (the cap-hold adapter); it must yield the same ``AudioUnit`` shape. ``evidence``
@@ -1222,6 +1233,26 @@ async def accept_upload(
         phase = 'admit'
         outbox = await run_blocking(db_executor, outbox_for, OutboxKind.PROVIDER_STT) if provider else None
         intake_refusal = await _probe_upload_allowance(store, uid, policy, lane, items, source_aliases)
+        # Server-custody markers: this upload is not a plain phone WAL (decode adapter, record
+        # custody, repair, coalescing, legacy adoption or an automatic release).
+        server_custody = (record_origin, decode, repair_job_id, _coalescing_group, adopt, release)
+        kept = await kept_on_device_answer(
+            store,
+            intake_refusal,
+            items,
+            source_aliases,
+            phone_first=phone_first,
+            intake_context=intake_context,
+            provider=provider,
+            server_held=(*server_custody, usage_period),
+            uid=uid,
+            job_id=public_job_id,
+            content_id=content_id,
+            total_files=len(paths),
+            lane=lane,
+        )
+        if kept is not None:
+            return kept
         accepted_at = time.time()
         packing_observations = packing.observations(
             subscription=user.get('subscription'),
@@ -1275,19 +1306,7 @@ async def accept_upload(
             source_aliases=source_aliases,
             packing_observations=packing_observations,
             intake_refusal=intake_refusal,
-            tail_capture_received_at=(
-                tail_capture_received_at
-                if not (
-                    provider
-                    or record_origin
-                    or decode is not None
-                    or repair_job_id
-                    or _coalescing_group
-                    or adopt
-                    or release
-                )
-                else None
-            ),
+            tail_capture_received_at=None if provider or any(server_custody) else tail_capture_received_at,
         )
         phase = 'wake'
         for row_id, wake_token in wakes.items():

@@ -85,6 +85,8 @@ from utils.sync.held_audio_summary import attach_subscription_held_audio
 from config.stt_cap_dispatch import any_execution_admission_enabled as funded_processing_enabled
 from utils.generated_compute import require_generated_compute, generated_compute_configured
 from models.users import PlayBillingConfig, ProcessingBacklog
+from models.users import CloudHeldAudio, CloudHeldProcessRequest, CloudHeldProcessResponse
+from utils.batch_pipeline import cloud_held
 from config.stt_provider_policy import supports_live_multilingual_mode
 from models.users import AvailableLanguage, AvailableLanguagesResponse
 from utils.user_language import PRIMARY_LANGUAGE_OPTIONS, normalize_user_language
@@ -1365,6 +1367,7 @@ def get_user_subscription_endpoint(
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
     x_app_version: Optional[str] = Header(None, alias='X-App-Version'),
     x_app_build: Optional[str] = Header(None, alias='X-App-Build'),
+    x_omi_phone_first: Optional[str] = Header(None, alias='X-Omi-Phone-First'),
 ):
     """Gets the user's subscription plan and usage, plus the one transcription-allowance answer."""
     already_read: dict[str, Any] = {}
@@ -1443,7 +1446,55 @@ def get_user_subscription_endpoint(
         except Exception:  # noqa: BLE001 - the map only helps bind notification-only tokens
             logger.warning('play_billing account map write failed')
     _apply_prepaid_code_switch(response, uid, uses_play=uses_play)
+    if x_omi_phone_first == '1':
+        _attach_cloud_held_audio(response, uid)
     return response
+
+
+def _attach_cloud_held_audio(response: UserSubscriptionResponse, uid: str) -> None:
+    """Phone-first clients see audio parked in the cloud (SCA-6157 C); old clients pay no reads."""
+    try:
+        held = cloud_held.summary(uid)
+    except Exception:  # noqa: BLE001 - an additive display field must not break the subscription read
+        record_fallback(
+            component='firestore_read',
+            from_mode='cloud_held_audio',
+            to_mode='omitted',
+            reason='unavailable',
+            outcome='degraded',
+            log=logger,
+        )
+        return
+    if held is not None:
+        response.cloud_held_audio = CloudHeldAudio(**held)
+
+
+_CLOUD_HELD_ERRORS = {
+    cloud_held.NothingHeld: (404, 'nothing_held'),
+    cloud_held.BudgetExhausted: (402, 'usage_budget_exhausted'),
+    cloud_held.InProgress: (409, 'in_progress'),
+    cloud_held.Unavailable: (503, 'unavailable'),
+}
+
+
+@router.post(
+    '/v1/users/cloud-held-audio/process',
+    response_model=CloudHeldProcessResponse,
+    tags=['v1'],
+    responses={code: {'description': error} for code, error in _CLOUD_HELD_ERRORS.values()},
+)
+def process_cloud_held_audio(
+    body: Optional[CloudHeldProcessRequest] = None,
+    uid: str = Depends(auth.get_current_user_uid),
+    idempotency_key: str = Header(..., alias='Idempotency-Key', min_length=8, max_length=128),
+):
+    """Process audio held in the cloud, newest first, within this month's remaining allowance."""
+    try:
+        return cloud_held.process(uid, idempotency_key, conversation_id=body.conversation_id if body else None)
+    except tuple(_CLOUD_HELD_ERRORS) as error:
+        status_code, code = _CLOUD_HELD_ERRORS[type(error)]
+        headers = {'Retry-After': '30'} if status_code in (409, 503) else None
+        return JSONResponse(status_code=status_code, content={'error': code}, headers=headers)
 
 
 def _apply_prepaid_code_switch(response: UserSubscriptionResponse, uid: str, *, uses_play: bool = False) -> None:

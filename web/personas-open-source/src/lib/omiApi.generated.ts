@@ -1466,6 +1466,25 @@ export interface ClientProcessing {
   transcript_sha256: string;
 }
 
+export interface CloudHeldAudio {
+  count: number;
+  processing?: boolean;
+  seconds: number;
+}
+
+export interface CloudHeldProcessRequest {
+  conversation_id?: string | null;
+}
+
+export interface CloudHeldProcessResponse {
+  left_count: number;
+  left_seconds: number;
+  released_count: number;
+  released_seconds: number;
+  remaining_seconds?: number | null;
+  truncated?: boolean;
+}
+
 export interface ColdStartSequence {
   sequence_id: string;
   step: number;
@@ -4348,6 +4367,7 @@ export interface PlanIdentityUserSubscriptionResponse {
   chat_quota_reset_at?: number | null;
   chat_quota_unit?: ChatQuotaUnit | null;
   chat_quota_used?: number;
+  cloud_held_audio?: CloudHeldAudio | null;
   cloud_screen_vectors?: boolean | null;
   desktop_grandfather_until?: number | null;
   held_audio?: HeldAudioSummary | null;
@@ -6589,6 +6609,7 @@ export interface UserSubscriptionResponse {
   chat_quota_reset_at?: number | null;
   chat_quota_unit?: ChatQuotaUnit | null;
   chat_quota_used?: number;
+  cloud_held_audio?: CloudHeldAudio | null;
   cloud_screen_vectors?: boolean | null;
   desktop_grandfather_until?: number | null;
   held_audio?: HeldAudioSummary | null;
@@ -7054,6 +7075,9 @@ export interface OmiApiSchemas {
   "ClientFlag": ClientFlag;
   "ClientFlagsResponse": ClientFlagsResponse;
   "ClientProcessing": ClientProcessing;
+  "CloudHeldAudio": CloudHeldAudio;
+  "CloudHeldProcessRequest": CloudHeldProcessRequest;
+  "CloudHeldProcessResponse": CloudHeldProcessResponse;
   "ColdStartSequence": ColdStartSequence;
   "ColdStartSequenceTerminalReceipt": ColdStartSequenceTerminalReceipt;
   "ConnectorAccess": ConnectorAccess;
@@ -11910,6 +11934,20 @@ export interface OmiApiPaths {
         "200": UserStatusResponse;
         "401": void;
         "422": HTTPValidationError;
+      };
+    };
+  };
+  "/v1/users/cloud-held-audio/process": {
+    post: {
+      operationId: "process_cloud_held_audio_v1_users_cloud_held_audio_process_post";
+      responses: {
+        "200": CloudHeldProcessResponse;
+        "401": void;
+        "402": void;
+        "404": void;
+        "409": void;
+        "422": HTTPValidationError;
+        "503": void;
       };
     };
   };
@@ -21434,6 +21472,28 @@ export async function report_surface_state_v1_users_client_state_post(header: { 
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
+export async function process_cloud_held_audio_v1_users_cloud_held_audio_process_post(header: { Idempotency_Key: string, authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: CloudHeldProcessRequest | null, init?: OmiApiClientInit): Promise<CloudHeldProcessResponse> {
+  const _base = init?.baseURL ?? "";
+  const _path = `/v1/users/cloud-held-audio/process`;
+  const _search = "";
+  const _res = await fetch(`${_base}${_path}${_search}`, {
+    method: "POST",
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...init?.headers,
+      "Idempotency-Key": String(header.Idempotency_Key),
+      ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
+      ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
+      ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
+      ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!_res.ok) throw new OmiApiError(_res.status, _res);
+  return _res.status === 204 ? (undefined as any) : await _res.json();
+}
+
 export async function get_daily_summaries_v1_users_daily_summaries_get(query: { limit?: number, offset?: number }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<DailySummariesResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/users/daily-summaries`;
@@ -22151,7 +22211,7 @@ export async function claim_referral_v1_users_me_referral_claim_post(header: { a
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function get_user_subscription_endpoint_v1_users_me_subscription_get(header: { X_App_Platform?: string, X_App_Version?: string, X_App_Build?: string | null, authorization?: string, X_Device_Id_Hash?: string, X_Omi_Plan_Identity?: string }, init?: OmiApiClientInit): Promise<UserSubscriptionResponse> {
+export async function get_user_subscription_endpoint_v1_users_me_subscription_get(header: { X_App_Platform?: string, X_App_Version?: string, X_App_Build?: string | null, X_Omi_Phone_First?: string | null, authorization?: string, X_Device_Id_Hash?: string, X_Omi_Plan_Identity?: string }, init?: OmiApiClientInit): Promise<UserSubscriptionResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/users/me/subscription`;
   const _search = "";
@@ -22163,6 +22223,7 @@ export async function get_user_subscription_endpoint_v1_users_me_subscription_ge
       ...(header.X_App_Platform !== undefined ? { "X-App-Platform": String(header.X_App_Platform) } : {}),
       ...(header.X_App_Version !== undefined ? { "X-App-Version": String(header.X_App_Version) } : {}),
       ...(header.X_App_Build !== undefined ? { "X-App-Build": String(header.X_App_Build) } : {}),
+      ...(header.X_Omi_Phone_First !== undefined ? { "X-Omi-Phone-First": String(header.X_Omi_Phone_First) } : {}),
       ...(header.authorization !== undefined ? { "authorization": String(header.authorization) } : {}),
       ...(header.X_Device_Id_Hash !== undefined ? { "X-Device-Id-Hash": String(header.X_Device_Id_Hash) } : {}),
       ...(header.X_Omi_Plan_Identity !== undefined ? { "X-Omi-Plan-Identity": String(header.X_Omi_Plan_Identity) } : {}),
@@ -24603,4 +24664,4 @@ export async function get_speech_profile_v4_speech_profile_get(header: { authori
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-// Total: 560 client methods generated.
+// Total: 561 client methods generated.

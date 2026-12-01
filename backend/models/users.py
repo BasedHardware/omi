@@ -303,6 +303,33 @@ class PlayBillingConfig(BaseModel):
     obfuscated_account_id: str
 
 
+class CloudHeldAudio(BaseModel):
+    """Audio parked in the cloud behind the monthly allowance (SCA-6157 C).
+
+    Sent only to clients that send ``X-Omi-Phone-First: 1`` and omitted when nothing is held.
+    """
+
+    count: int
+    seconds: int
+    # A manual process run released audio in the last 15 minutes (not yet charged).
+    processing: bool = False
+
+
+class CloudHeldProcessRequest(BaseModel):
+    conversation_id: Optional[str] = Field(default=None, min_length=1, max_length=128)
+
+
+class CloudHeldProcessResponse(BaseModel):
+    released_count: int
+    released_seconds: int
+    left_count: int
+    left_seconds: int
+    # Allowance seconds left after this run; null when the allowance is unlimited.
+    remaining_seconds: Optional[int] = None
+    # The per-request bound stopped the run; ask again with a new Idempotency-Key.
+    truncated: bool = False
+
+
 class UserSubscriptionResponse(BaseModel):
     subscription: Subscription
     transcription_seconds_used: int
@@ -339,6 +366,8 @@ class UserSubscriptionResponse(BaseModel):
     # Older clients ignore the field.
     held_audio: Optional[HeldAudioSummary] = None
     processing_backlog: Optional[ProcessingBacklog] = None
+    # Phone-first clients only (X-Omi-Phone-First: 1); omitted when nothing is held in the cloud.
+    cloud_held_audio: Optional[CloudHeldAudio] = None
     # Server catalog capability, independent of BYOK and usage-budget availability.
     cloud_screen_vectors: Optional[bool] = None
     # A failed renewal the user can still pay. Omitted when there is none; older clients ignore it.
@@ -361,6 +390,8 @@ class UserSubscriptionResponse(BaseModel):
             data.pop('held_audio', None)
         if data.get('processing_backlog') is None:
             data.pop('processing_backlog', None)
+        if data.get('cloud_held_audio') is None:
+            data.pop('cloud_held_audio', None)
         if data.get('payment_issue') is None:
             data.pop('payment_issue', None)
         return data

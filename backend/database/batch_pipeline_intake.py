@@ -387,6 +387,76 @@ def admit(
     return outcome
 
 
+KEPT_ON_DEVICE_STATUS = 'kept_on_device'
+KEPT_ON_DEVICE_REASON_CODE = 'keep_on_device'
+KEPT_ON_DEVICE_RECEIPT_DAYS = 7
+
+
+def keep_on_device(
+    store: Store,
+    items: list[WorkItem],
+    *,
+    uid: str,
+    job_id: str,
+    content_id: str,
+    total_files: int,
+    lane: str,
+    source_aliases: dict | None,
+    refusal: allowance_hold.IntakeRefusal,
+    now: float,
+) -> bool:
+    """Answer a phone-first over-allowance upload without taking custody (SCA-6157 C).
+
+    The phone keeps its WAL and transcribes it on the device. Nothing is queued
+    or parked, no content ledger row is written (a later re-upload is a fresh
+    intake), and this request's staged audio is released to the retention
+    sweeper at once instead of after the orphan grace. Only the receipt the
+    status poll reads is written. False when the refusal is no longer current
+    (a release check crossed the probe); the caller then admits normally.
+    """
+    aliases = source_aliases or {}
+
+    def commit(tx) -> bool:
+        if not refusal.current(tx.get(allowance_hold.OWNERS, owner_key(uid)), time.time()):
+            return False
+        staged = []
+        for item in items:
+            if item.segment_id in aliases or not item.audio_uri:
+                continue  # A source alias reuses another unit's audio; never release that.
+            key = artifact_id(item.segment_id, item.audio_uri)
+            artifact = tx.get('artifacts', key)
+            if artifact and artifact.get('owner_id') == uid and not artifact.get('cleanup_after'):
+                staged.append((key, artifact))
+        cleanup_after = datetime.fromtimestamp(now, timezone.utc)
+        for key, artifact in staged:
+            retire_upload_reservation(artifact)
+            artifact['cleanup_after'] = cleanup_after
+            tx.put('artifacts', key, artifact)
+        tx.put(
+            'intakes',
+            job_id,
+            {
+                'owner_id': uid,
+                'owner_key': owner_key(uid),
+                'content_id': content_id,
+                'segment_ids': [],
+                'total_files': total_files,
+                'total_segments': len(items),
+                'lane': lane,
+                'kept_on_device_at': now,
+                'accepted_at': now,
+                'expires_at': cleanup_after + timedelta(days=KEPT_ON_DEVICE_RECEIPT_DAYS),
+            },
+        )
+        return True
+
+    kept = store.run(commit)
+    if kept:
+        record_decision(DispatchPath.BATCH_INTAKE, False, DispatchReason.ALLOWANCE_EXHAUSTED)
+        logger.info('event=batch_allowance_intake outcome=kept_on_device units=%s', len(items))
+    return kept
+
+
 def cache_completed(store: Store, uid: str, content_id: str, job_id: str, intake: dict, now: float) -> bool:
     """Expose a completed legacy receipt without recompute or Redis dependence."""
 

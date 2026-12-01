@@ -19,6 +19,16 @@ def intake_enabled() -> bool:
     return enabled() and kill_switch('BATCH_ALLOWANCE_INTAKE_PARK_ENABLED', log=False)
 
 
+def keep_on_device_enabled() -> bool:
+    """On unless off: phone-first free uploads refused over the allowance stay on the phone (SCA-6157 C)."""
+    return kill_switch('BATCH_ALLOWANCE_KEEP_ON_DEVICE_ENABLED', log=False)
+
+
+def cloud_held_enabled() -> bool:
+    """On unless off: the cloud-held summary and the owner's manual process route (SCA-6157 C)."""
+    return kill_switch('BATCH_ALLOWANCE_CLOUD_HELD_ENABLED', log=False)
+
+
 def release_fence(owner: dict) -> tuple[str | None, float | None] | None:
     if owner.get('token') or owner.get('draining'):
         return None

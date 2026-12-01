@@ -286,3 +286,52 @@ owner acknowledged before this shipped has no stored `authority` and keeps the
 legacy release once; every active owner is rechecked within minutes, so all
 held owners carry it well before 2027-01-01T00:00Z. Rollback: set the switch
 `off` on backend-integration; the next rollover then re-offers as before.
+
+## Phone-first free tier and owner-chosen processing (SCA-6157 C)
+
+David, 2026-12-01: the free tier is phone-first. Audio over the monthly cloud
+allowance stays on the phone and is transcribed there. Cloud-held stock is not
+re-offered at the rollover and is not deleted: it is processed on idle capacity
+in a lowest-priority lane billed to its capture month (SCA-6157 D, separate
+change), and the owner can "Process now" with this month's allowance. The app
+contract is `data/run-2026-12-01-batch-allowance-release/c-contract.md` in the
+omi workspace.
+
+**Intake (`BATCH_ALLOWANCE_KEEP_ON_DEVICE_ENABLED`, on unless `off`).** A sync
+upload carrying `X-Omi-Phone-First: 1` from an owner whose upload entitlement
+is `free`, refused by the existing intake allowance probe, is not parked.
+`database.batch_pipeline_intake.keep_on_device` re-checks the probe fence,
+marks this request's staged audio rows `cleanup_after=now` (the retention
+sweeper deletes the objects), writes only an `intakes` receipt with
+`kept_on_device_at`, and writes no job, owner hold or content ledger row. The
+upload and its status poll answer `status: kept_on_device`,
+`reason_code: keep_on_device`; record custody treats it as a refusal. Old
+clients, paid and trial owners, and server-held audio (record custody,
+cap-hold adapter, repair, coalescing, automatic release) park as before. The
+switch only matters where `BATCH_ALLOWANCE_INTAKE_PARK_ENABLED` is on
+(backend-sync). Rollback: `off` on backend-sync; phones then upload and park.
+
+**Summary and Process now (`BATCH_ALLOWANCE_CLOUD_HELD_ENABLED`, on unless
+`off`).** `GET /v1/users/me/subscription` with the header adds
+`cloud_held_audio` `{count, seconds, processing}`
+(`utils/batch_pipeline/cloud_held.summary`): one hold-row read, then for owners
+with held units one COUNT+SUM aggregation. `POST /v1/users/cloud-held-audio/process`
+claims a 2-minute owner lease on the hold row (`manual_process`), reads the
+funded batch allowance, and releases units newest capture first through
+`Scheduler.release_allowance_in_transaction` while they fit, at most 200 units
+or 20 s per request; released rows carry `allowance_manual_release_at`.
+Released seconds are not charged until projection, so for 15 minutes
+(`manual_pending`) they are subtracted from the next run's budget and the
+summary says `processing`. The last Idempotency-Key's result is replayed.
+Off: the field is omitted and the route answers 404.
+
+**Indexes.** The summary and the newest-first page need
+`{prod,dev}_batch_allowance_owner_{seconds,desc}` on `batch_pipeline_*_jobs`.
+Schedule the production index build before the backend release; until READY
+the summary fails open (field omitted, fallback recorded) and the process route
+answers 503.
+
+**Reads.** Budgeted in `.github/firestore-collection-budgets.json`
+(`backend/database/batch_pipeline_cloud_held.py`): at most ~21 reads per
+summary of an owner with held units and ~320 per manual run; phone-first
+owners without held units pay one hold-row read per subscription read.

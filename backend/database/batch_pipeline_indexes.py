@@ -65,6 +65,21 @@ BATCH_PIPELINE_INDEX_REQUIREMENTS = (
         for stage in ('prod', 'dev')
         for owner in (False, True)
     ),
+    # SCA-6157 C: the owner's cloud-held summary (SUM of seconds) and the manual process
+    # route's newest-first page.
+    *(
+        FirestoreIndexRequirement(
+            f'{stage}_batch_allowance_owner_{name}',
+            f'batch_pipeline_{stage}_jobs',
+            'COLLECTION',
+            (_asc('state'), _asc('owner_key')) + tail,
+        )
+        for stage in ('prod', 'dev')
+        for name, tail in (
+            ('seconds', (_asc('duration_seconds'), _asc('__name__'))),
+            ('desc', (_desc('capture_at'), _desc('segment_id'), _desc('__name__'))),
+        )
+    ),
     *(
         FirestoreIndexRequirement(
             f'{stage}_batch_allowance_migration',

@@ -100,6 +100,9 @@ def test_cohort_registry_and_live_switch_contract():
             in {
                 'BATCH_ALLOWANCE_PARK_ENABLED',
                 'BATCH_ALLOWANCE_INTAKE_PARK_ENABLED',
+                'BATCH_ALLOWANCE_ROLLOVER_HOLD_ENABLED',
+                'BATCH_ALLOWANCE_KEEP_ON_DEVICE_ENABLED',
+                'BATCH_ALLOWANCE_CLOUD_HELD_ENABLED',
                 'BATCH_PIPELINE_SERVING_PROJECTION_SWEEP',
                 'BATCH_PIPELINE_PROJECTION_STRIPING_ENABLED',
                 'PROJECTION_DRAIN_CLAIM_AWARE',

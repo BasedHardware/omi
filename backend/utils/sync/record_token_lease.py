@@ -35,9 +35,10 @@ _upload: ContextVar[UploadState | None] = ContextVar('record_custody_upload', de
 def accepted_response(response: Response | None) -> bool:
     if response is None or not 200 <= response.status_code < 300:
         return False
-    # A capped upload deliberately answers 202/failed so the WAL retries. It
-    # is a refusal, not a durable append acceptance.
-    return json.loads(bytes(response.body)).get('status') != 'failed'
+    # A capped upload deliberately answers 202/failed so the WAL retries, and a
+    # phone-first over-allowance upload answers 202/kept_on_device so the phone
+    # keeps it. Both are refusals, not durable append acceptances.
+    return json.loads(bytes(response.body)).get('status') not in {'failed', 'kept_on_device'}
 
 
 def custody_upload(fn: Callable[P, Awaitable[R]]) -> Callable[P, Awaitable[R]]:

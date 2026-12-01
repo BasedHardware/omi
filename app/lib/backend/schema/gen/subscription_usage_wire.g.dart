@@ -391,6 +391,94 @@ class GeneratedProcessingBacklog {
   }
 }
 
+class GeneratedCloudHeldAudio {
+  final int count;
+  final bool processing;
+  final int seconds;
+
+  const GeneratedCloudHeldAudio({
+    required this.count,
+    this.processing = false,
+    required this.seconds,
+  });
+
+  factory GeneratedCloudHeldAudio.fromJson(Map<String, dynamic> json) {
+    return GeneratedCloudHeldAudio(
+      count: _required(_readFieldValue<int>(_readField(json, const ["count"]), "count", _readInt, requiredField: true, nullable: false), "count"),
+      processing: _required(_readFieldValue<bool>(_readField(json, const ["processing"]), "processing", _readBool, requiredField: false, nullable: false, defaultValue: false), "processing"),
+      seconds: _required(_readFieldValue<int>(_readField(json, const ["seconds"]), "seconds", _readInt, requiredField: true, nullable: false), "seconds"),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'count': count,
+      'processing': processing,
+      'seconds': seconds,
+    };
+  }
+}
+
+class GeneratedCloudHeldProcessRequest {
+  final String? conversationId;
+
+  const GeneratedCloudHeldProcessRequest({
+    this.conversationId,
+  });
+
+  factory GeneratedCloudHeldProcessRequest.fromJson(Map<String, dynamic> json) {
+    return GeneratedCloudHeldProcessRequest(
+      conversationId: _readFieldValue<String>(_readField(json, const ["conversation_id"]), "conversation_id", _readString, requiredField: false, nullable: true),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'conversation_id': conversationId,
+    };
+  }
+}
+
+class GeneratedCloudHeldProcessResponse {
+  final int leftCount;
+  final int leftSeconds;
+  final int releasedCount;
+  final int releasedSeconds;
+  final int? remainingSeconds;
+  final bool truncated;
+
+  const GeneratedCloudHeldProcessResponse({
+    required this.leftCount,
+    required this.leftSeconds,
+    required this.releasedCount,
+    required this.releasedSeconds,
+    this.remainingSeconds,
+    this.truncated = false,
+  });
+
+  factory GeneratedCloudHeldProcessResponse.fromJson(Map<String, dynamic> json) {
+    return GeneratedCloudHeldProcessResponse(
+      leftCount: _required(_readFieldValue<int>(_readField(json, const ["left_count"]), "left_count", _readInt, requiredField: true, nullable: false), "left_count"),
+      leftSeconds: _required(_readFieldValue<int>(_readField(json, const ["left_seconds"]), "left_seconds", _readInt, requiredField: true, nullable: false), "left_seconds"),
+      releasedCount: _required(_readFieldValue<int>(_readField(json, const ["released_count"]), "released_count", _readInt, requiredField: true, nullable: false), "released_count"),
+      releasedSeconds: _required(_readFieldValue<int>(_readField(json, const ["released_seconds"]), "released_seconds", _readInt, requiredField: true, nullable: false), "released_seconds"),
+      remainingSeconds: _readFieldValue<int>(_readField(json, const ["remaining_seconds"]), "remaining_seconds", _readInt, requiredField: false, nullable: true),
+      truncated: _required(_readFieldValue<bool>(_readField(json, const ["truncated"]), "truncated", _readBool, requiredField: false, nullable: false, defaultValue: false), "truncated"),
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'left_count': leftCount,
+      'left_seconds': leftSeconds,
+      'released_count': releasedCount,
+      'released_seconds': releasedSeconds,
+      'remaining_seconds': remainingSeconds,
+      'truncated': truncated,
+    };
+  }
+}
+
 class GeneratedPaymentIssueMonthlySwitch {
   final int amount;
   final String currency;
@@ -514,6 +602,7 @@ class GeneratedUserSubscriptionResponse {
   final int? chatQuotaResetAt;
   final String? chatQuotaUnit;
   final double chatQuotaUsed;
+  final GeneratedCloudHeldAudio? cloudHeldAudio;
   final bool? cloudScreenVectors;
   final int? desktopGrandfatherUntil;
   final GeneratedHeldAudioSummary? heldAudio;
@@ -540,6 +629,7 @@ class GeneratedUserSubscriptionResponse {
     this.chatQuotaResetAt,
     this.chatQuotaUnit,
     this.chatQuotaUsed = 0.0,
+    this.cloudHeldAudio,
     this.cloudScreenVectors,
     this.desktopGrandfatherUntil,
     this.heldAudio,
@@ -568,6 +658,7 @@ class GeneratedUserSubscriptionResponse {
       chatQuotaResetAt: _readFieldValue<int>(_readField(json, const ["chat_quota_reset_at"]), "chat_quota_reset_at", _readInt, requiredField: false, nullable: true),
       chatQuotaUnit: _readFieldValue<String>(_readField(json, const ["chat_quota_unit"]), "chat_quota_unit", _readString, requiredField: false, nullable: true),
       chatQuotaUsed: _required(_readFieldValue<double>(_readField(json, const ["chat_quota_used"]), "chat_quota_used", _readDouble, requiredField: false, nullable: false, defaultValue: 0.0), "chat_quota_used"),
+      cloudHeldAudio: _readFieldValue<GeneratedCloudHeldAudio>(_readField(json, const ["cloud_held_audio"]), "cloud_held_audio", (value) => _readObject(value, GeneratedCloudHeldAudio.fromJson), requiredField: false, nullable: true),
       cloudScreenVectors: _readFieldValue<bool>(_readField(json, const ["cloud_screen_vectors"]), "cloud_screen_vectors", _readBool, requiredField: false, nullable: true),
       desktopGrandfatherUntil: _readFieldValue<int>(_readField(json, const ["desktop_grandfather_until"]), "desktop_grandfather_until", _readInt, requiredField: false, nullable: true),
       heldAudio: _readFieldValue<GeneratedHeldAudioSummary>(_readField(json, const ["held_audio"]), "held_audio", (value) => _readObject(value, GeneratedHeldAudioSummary.fromJson), requiredField: false, nullable: true),
@@ -597,6 +688,7 @@ class GeneratedUserSubscriptionResponse {
       'chat_quota_reset_at': chatQuotaResetAt,
       'chat_quota_unit': chatQuotaUnit,
       'chat_quota_used': chatQuotaUsed,
+      'cloud_held_audio': cloudHeldAudio?.toJson(),
       'cloud_screen_vectors': cloudScreenVectors,
       'desktop_grandfather_until': desktopGrandfatherUntil,
       'held_audio': heldAudio?.toJson(),

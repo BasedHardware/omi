@@ -9271,6 +9271,93 @@
         "title": "ClientProcessing",
         "type": "object"
       },
+      "CloudHeldAudio": {
+        "description": "Audio parked in the cloud behind the monthly allowance (SCA-6157 C).\n\nSent only to clients that send ``X-Omi-Phone-First: 1`` and omitted when nothing is held.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "processing": {
+            "default": false,
+            "title": "Processing",
+            "type": "boolean"
+          },
+          "seconds": {
+            "title": "Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "seconds"
+        ],
+        "title": "CloudHeldAudio",
+        "type": "object"
+      },
+      "CloudHeldProcessRequest": {
+        "properties": {
+          "conversation_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Id"
+          }
+        },
+        "title": "CloudHeldProcessRequest",
+        "type": "object"
+      },
+      "CloudHeldProcessResponse": {
+        "properties": {
+          "left_count": {
+            "title": "Left Count",
+            "type": "integer"
+          },
+          "left_seconds": {
+            "title": "Left Seconds",
+            "type": "integer"
+          },
+          "released_count": {
+            "title": "Released Count",
+            "type": "integer"
+          },
+          "released_seconds": {
+            "title": "Released Seconds",
+            "type": "integer"
+          },
+          "remaining_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaining Seconds"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "released_count",
+          "released_seconds",
+          "left_count",
+          "left_seconds"
+        ],
+        "title": "CloudHeldProcessResponse",
+        "type": "object"
+      },
       "ColdStartSequence": {
         "additionalProperties": false,
         "description": "Explicit local-only identity for the fixed sparse cold-start script.",
@@ -27254,6 +27341,16 @@
             "title": "Chat Quota Used",
             "type": "number"
           },
+          "cloud_held_audio": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CloudHeldAudio"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "cloud_screen_vectors": {
             "anyOf": [
               {
@@ -40870,6 +40967,16 @@
             "default": 0.0,
             "title": "Chat Quota Used",
             "type": "number"
+          },
+          "cloud_held_audio": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CloudHeldAudio"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "cloud_screen_vectors": {
             "anyOf": [
@@ -78842,6 +78949,124 @@
         ]
       }
     },
+    "/v1/users/cloud-held-audio/process": {
+      "post": {
+        "description": "Process audio held in the cloud, newest first, within this month's remaining allowance.",
+        "operationId": "process_cloud_held_audio_v1_users_cloud_held_audio_process_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 8,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Platform",
+            "required": false,
+            "schema": {
+              "title": "X-App-Platform",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Device-Id-Hash",
+            "required": false,
+            "schema": {
+              "title": "X-Device-Id-Hash",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-App-Version",
+            "required": false,
+            "schema": {
+              "title": "X-App-Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CloudHeldProcessRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudHeldProcessResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "402": {
+            "description": "usage_budget_exhausted"
+          },
+          "404": {
+            "description": "nothing_held"
+          },
+          "409": {
+            "description": "in_progress"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "unavailable"
+          }
+        },
+        "security": [
+          {
+            "firebaseBearer": []
+          }
+        ],
+        "summary": "Process Cloud Held Audio",
+        "tags": [
+          "v1"
+        ]
+      }
+    },
     "/v1/users/daily-summaries": {
       "get": {
         "description": "Get list of daily summaries for the authenticated user.\nReturns summaries in reverse chronological order.",
@@ -81930,6 +82155,22 @@
                 }
               ],
               "title": "X-App-Build"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Omi-Phone-First",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Omi-Phone-First"
             }
           },
           {

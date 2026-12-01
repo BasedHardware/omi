@@ -97,6 +97,14 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'Remove the migration after old retry stock is retired',
         'e35642c43b85be89615421ae50a40dc92ea4339e10489e6d4b17f2e1c0da414f',
     ),
+    'database.batch_pipeline_cloud_held.newest_held_page': _legacy(
+        'SCA-6157 C owner-requested process: one owner, newest held first, stops when the allowance is spent',
+        100,
+        'per owner tap of Process (lease-guarded, <=200 units/request)',
+        'Replace when held audio gets a per-owner due inbox',
+        'f6f6772956b60560b366f508a7949b4cf0cd137391285484d8bf5fe2f109f3b7',
+        owner='omi-pipeline',
+    ),
     'database.batch_pipeline_delivered_share.delivered_share_page': _legacy(
         'Fixed healthy-age audit cohort with explicit truncation',
         5000,

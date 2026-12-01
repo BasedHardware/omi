@@ -54,6 +54,24 @@ def entries():
             neutrals={'limit': (100, 'page bound only')},
         ),
         DriverEntry('database.batch_pipeline_store.allowance_held_count', domains={'namespace': namespaces}),
+        DriverEntry(
+            'database.batch_pipeline_cloud_held.held_totals',
+            domains={'store': stores},
+            base={'owner_key': 'synthetic-owner-hash'},
+            neutrals={'timeout': (5.0, 'RPC deadline')},
+        ),
+        DriverEntry(
+            'database.batch_pipeline_cloud_held.newest_held_page',
+            domains={'store': stores, 'after': [None, [1.0, 'previous']]},
+            base={'owner_key': 'synthetic-owner-hash'},
+            neutrals={'limit': (100, 'page bound only'), 'timeout': (5.0, 'RPC deadline')},
+        ),
+        DriverEntry(
+            'database.batch_pipeline_cloud_held.conversation_rows',
+            domains={'store': stores},
+            base={'uid': 'synthetic-owner', 'conversation_id': 'synthetic-conversation'},
+            neutrals={'timeout': (5.0, 'RPC deadline')},
+        ),
         DriverEntry('database.batch_pipeline_allowance_migration.counts', domains={'store': stores}),
         DriverEntry(
             'database.batch_pipeline_allowance_migration.apply_page',

@@ -863,6 +863,7 @@ async def sync_local_files_v2(
     x_omi_device_model: Optional[str] = Header(None, alias='X-Omi-Device-Model'),
     x_omi_conversation_geolocation: Optional[str] = Header(None, alias='X-Omi-Conversation-Geolocation'),
     x_omi_wal_retry: Optional[str] = Header(None, alias='X-Omi-Wal-Retry', include_in_schema=False),
+    x_omi_phone_first: Optional[str] = Header(None, alias='X-Omi-Phone-First', include_in_schema=False),
     x_omi_wal_coverage: Optional[str] = Header(None, alias='X-Omi-Wal-Coverage', include_in_schema=False),
     x_omi_wal_coverage_recovery: Optional[str] = Header(None, alias=RECOVERY_HEADER, include_in_schema=False),
     x_omi_upload_trace: Optional[str] = Header(None, alias='X-Omi-Upload-Trace', include_in_schema=False),
@@ -1577,6 +1578,8 @@ async def sync_local_files_v2(
                 policy=batch_policy,
                 evidence=intake_evidence,
                 sync_predecessor=os.getenv('K_SERVICE') == 'backend-sync',
+                # SCA-6157 C: this client keeps over-allowance audio on the phone (contract section 2).
+                phone_first=x_omi_phone_first == '1',
             )
             if batch_response is not None:
                 # Count only a fresh admission this request (a re-ACK of prior
