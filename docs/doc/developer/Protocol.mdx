@@ -103,6 +103,9 @@ The codec type characteristic determines how to decode the audio data:
 | `10` | Mu-law | 16 kHz | 8-bit mono |
 | `11` | Mu-law | 8 kHz | 8-bit mono |
 | `20` | Opus | 16 kHz | 16-bit mono |
+| `21` | Opus FS320 | 16 kHz | 16-bit mono |
+
+Value `20` (DevKit) uses 160-sample frames (10 ms, 100 fps). Value `21` (Omi CV1) uses 320-sample frames (20 ms, 50 fps). Both decode to the same PCM format.
 
 <Info>
 Starting with firmware v1.0.3, the default codec is **Opus**. Earlier versions used PCM 16-bit at 8 kHz.
