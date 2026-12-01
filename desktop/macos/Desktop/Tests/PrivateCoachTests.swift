@@ -2510,4 +2510,279 @@ final class PrivateCoachPersonaTests: XCTestCase {
       "provider failure during learning must write no proposals and preserve existing outputs"
     )
   }
+
+  func testPersonaDeletionSourceRemovedTombstoneReusedTurnIdEraseFencingAndMigration() async throws {
+    let now = Date(timeIntervalSince1970: 1_750_030_000)
+    let migratedDirectory = directory.deletingLastPathComponent()
+      .appendingPathComponent("MigratedPrivate", isDirectory: true)
+
+    var v3Store: CoachStore? = try CoachStore(directory: migratedDirectory, upToMigration: "v3")
+    let preV4Meeting = try XCTUnwrap(
+      v3Store?.createMeeting(
+        style: .meeting, goal: "Legacy v3", examples: "", microphone: true, systemAudio: true, now: now
+      )
+    )
+    let preV4Turn = try XCTUnwrap(
+      v3Store?.insertSegment(
+        meetingId: preV4Meeting.id,
+        id: "seg-v3",
+        channel: .microphone,
+        start: 0,
+        end: 3,
+        text: "I will rotate the vault root token tomorrow.",
+        kind: .speech,
+        now: now
+      )
+    )
+    let preV4Task = try XCTUnwrap(
+      v3Store?.createTask(title: "Rotate vault token", owner: "me", dueDate: nil, now: now)
+    )
+    _ = try v3Store?.saveRecap(
+      meetingId: preV4Meeting.id,
+      summary: "Agreed to rotate vault root token.",
+      citations: [preV4Turn.id],
+      decisions: [],
+      openQuestions: [],
+      now: now
+    )
+    try v3Store?.close()
+    v3Store = nil
+
+    let migratedStore = try CoachStore(directory: migratedDirectory)
+    defer { try? migratedStore.close() }
+    XCTAssertEqual(try migratedStore.meetings().map(\.id), [preV4Meeting.id])
+    XCTAssertEqual(try migratedStore.tasks().map(\.id), [preV4Task.id])
+    XCTAssertEqual(try migratedStore.recap(meetingId: preV4Meeting.id)?.summary, "Agreed to rotate vault root token.")
+    XCTAssertTrue(try migratedStore.persona().isEmpty)
+    XCTAssertEqual(try migratedStore.proposals(), [])
+
+    let store = try self.store
+    let http = SequencedCoachHTTPClient()
+    let workspace = CoachWorkspace(store: store, model: ScriptedCoachModel([]), httpClient: http)
+    workspace.setModelSettings(
+      CoachModelSettings(
+        provider: .localServer,
+        baseURL: "http://127.0.0.1:18098/v1",
+        modelName: "privacy-model"
+      )
+    )
+    let m1 = try store.createMeeting(
+      style: .meeting, goal: "Privacy m1", examples: "", microphone: true, systemAudio: true, now: now
+    )
+    let sharedTurnId = "shared-turn-id"
+    _ = try store.insertSegment(
+      meetingId: m1.id,
+      id: sharedTurnId,
+      channel: .microphone,
+      start: 0,
+      end: 4,
+      text: "I am Lead Platform SRE running Terraform and aiming for zero-downtime upgrades.",
+      kind: .speech,
+      now: now
+    )
+
+    await http.enqueueJSON(json(["items": []]))
+    await http.enqueueJSON(
+      json([
+        "summary": "Discussed platform SRE role and upgrade goals.",
+        "citations": [sharedTurnId],
+        "decisions": [],
+        "openQuestions": [],
+      ])
+    )
+    await http.enqueueJSON(
+      json([
+        "proposals": [
+          [
+            "field": "role",
+            "proposedText": "Lead Platform SRE",
+            "turnId": sharedTurnId,
+            "quote": "I am Lead Platform SRE",
+          ],
+          [
+            "field": "stack",
+            "proposedText": "Terraform",
+            "turnId": sharedTurnId,
+            "quote": "running Terraform",
+          ],
+          [
+            "field": "goals",
+            "proposedText": "Zero-downtime upgrades",
+            "turnId": sharedTurnId,
+            "quote": "aiming for zero-downtime upgrades",
+          ],
+        ]
+      ])
+    )
+    let stopM1 = try XCTUnwrap(workspace.finishActiveSessionForExtraction(meetingId: m1.id))
+    let stopM1State = await stopM1.value
+    XCTAssertEqual(stopM1State, .processed)
+
+    let roleProposal = try XCTUnwrap(workspace.personaProposals.first(where: { $0.field == .role }))
+    let stackProposal = try XCTUnwrap(workspace.personaProposals.first(where: { $0.field == .stack }))
+    let goalsProposal = try XCTUnwrap(workspace.personaProposals.first(where: { $0.field == .goals }))
+
+    if case .approved = workspace.approvePersonaProposal(roleProposal.id, now: now.addingTimeInterval(1)) {
+    } else {
+      XCTFail("Expected first role approval to succeed")
+    }
+    if case .noOp = workspace.approvePersonaProposal(roleProposal.id, now: now.addingTimeInterval(2)) {
+    } else {
+      XCTFail("Expected repeated approval to be a no-op")
+    }
+    if case .noOp = workspace.dismissPersonaProposal(roleProposal.id, now: now.addingTimeInterval(3)) {
+    } else {
+      XCTFail("Expected dismissing an already-approved proposal to be a no-op")
+    }
+    if case .dismissed = workspace.dismissPersonaProposal(stackProposal.id, now: now.addingTimeInterval(4)) {
+    } else {
+      XCTFail("Expected stack dismissal to succeed")
+    }
+    if case .noOp = workspace.dismissPersonaProposal(stackProposal.id, now: now.addingTimeInterval(5)) {
+    } else {
+      XCTFail("Expected repeated dismissal to be a no-op")
+    }
+    if case .noOp = workspace.approvePersonaProposal(stackProposal.id, now: now.addingTimeInterval(6)) {
+    } else {
+      XCTFail("Expected approving an already-dismissed proposal to be a no-op")
+    }
+    XCTAssertEqual(workspace.persona.role, "Lead Platform SRE")
+    XCTAssertEqual(workspace.persona.stack, "")
+
+    let m2 = try store.createMeeting(
+      style: .meeting, goal: "Reused turn id meeting", examples: "", microphone: true, systemAudio: true, now: now
+    )
+    _ = try store.insertSegment(
+      meetingId: m2.id,
+      id: sharedTurnId,
+      channel: .microphone,
+      start: 0,
+      end: 4,
+      text: "I am Lead Platform SRE running Terraform and aiming for zero-downtime upgrades.",
+      kind: .speech,
+      now: now.addingTimeInterval(10)
+    )
+
+    workspace.deleteMeeting(m1)
+    XCTAssertEqual(
+      workspace.persona.role, "Lead Platform SRE", "approved profile values remain user-owned after source deletion")
+
+    let tombstones = try store.proposals().filter { $0.meetingId == m1.id }
+    XCTAssertEqual(tombstones.count, 3)
+    for tombstone in tombstones {
+      XCTAssertEqual(tombstone.state, .sourceRemoved)
+      XCTAssertEqual(tombstone.baseValue, "")
+      XCTAssertEqual(tombstone.proposedText, "")
+      XCTAssertEqual(tombstone.quote, "")
+      XCTAssertEqual(workspace.resolveCitation(tombstone.citationReference), .removed)
+      XCTAssertEqual(workspace.citationLabel(tombstone.citationReference), "Source removed")
+      XCTAssertFalse(workspace.navigateToCitation(tombstone.citationReference))
+    }
+    XCTAssertEqual(
+      workspace.resolveCitation(CoachCitationReference(meetingId: nil, turnId: sharedTurnId)),
+      .removed,
+      "bare turn id without meetingId must never resolve to a live meeting reusing that turn id"
+    )
+    if case .sourceRemoved = workspace.approvePersonaProposal(goalsProposal.id, now: now.addingTimeInterval(15)) {
+    } else {
+      XCTFail("Approving a proposal from a deleted meeting must return .sourceRemoved")
+    }
+    XCTAssertEqual(workspace.persona.goals, "")
+
+    let mRaceDelete = try store.createMeeting(
+      style: .meeting, goal: "Race delete", examples: "", microphone: true, systemAudio: true, now: now
+    )
+    let raceDeleteTurn = try store.insertSegment(
+      meetingId: mRaceDelete.id,
+      id: "seg-race-delete",
+      channel: .microphone,
+      start: 0,
+      end: 3,
+      text: "Our stack now includes Crossplane.",
+      kind: .speech,
+      now: now
+    )
+    await http.enqueueJSON(json(["items": []]))
+    await http.enqueueJSON(
+      json([
+        "summary": "Crossplane discussion.",
+        "citations": [raceDeleteTurn.id],
+        "decisions": [],
+        "openQuestions": [],
+      ])
+    )
+    await http.enqueueJSON(
+      json([
+        "proposals": [
+          [
+            "field": "stack",
+            "proposedText": "Crossplane",
+            "turnId": raceDeleteTurn.id,
+            "quote": "Our stack now includes Crossplane.",
+          ]
+        ]
+      ]),
+      onCall: { @MainActor in
+        workspace.deleteMeeting(mRaceDelete)
+      }
+    )
+    let raceDeleteStop = try XCTUnwrap(workspace.finishActiveSessionForExtraction(meetingId: mRaceDelete.id))
+    _ = await raceDeleteStop.value
+    XCTAssertEqual(
+      try store.proposals().filter { $0.meetingId == mRaceDelete.id },
+      [],
+      "late learning response after meeting deletion must not persist proposals"
+    )
+    XCTAssertNil(workspace.notice)
+
+    let mRaceErase = try store.createMeeting(
+      style: .meeting, goal: "Race erase", examples: "", microphone: true, systemAudio: true, now: now
+    )
+    let raceEraseTurn = try store.insertSegment(
+      meetingId: mRaceErase.id,
+      id: "seg-race-erase",
+      channel: .microphone,
+      start: 0,
+      end: 3,
+      text: "Our goal is 99.99% availability.",
+      kind: .speech,
+      now: now
+    )
+    await http.enqueueJSON(json(["items": []]))
+    await http.enqueueJSON(
+      json([
+        "summary": "Availability goal discussion.",
+        "citations": [raceEraseTurn.id],
+        "decisions": [],
+        "openQuestions": [],
+      ])
+    )
+    await http.enqueueJSON(
+      json([
+        "proposals": [
+          [
+            "field": "goals",
+            "proposedText": "99.99% availability",
+            "turnId": raceEraseTurn.id,
+            "quote": "Our goal is 99.99% availability.",
+          ]
+        ]
+      ]),
+      onCall: { @MainActor in
+        await workspace.eraseEverything()
+      }
+    )
+    let raceEraseStop = try XCTUnwrap(workspace.finishActiveSessionForExtraction(meetingId: mRaceErase.id))
+    _ = await raceEraseStop.value
+    XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+    XCTAssertTrue(workspace.persona.isEmpty)
+    XCTAssertTrue(workspace.personaDraft.isEmpty)
+    XCTAssertEqual(workspace.personaProposals, [])
+    XCTAssertNil(workspace.notice)
+
+    opened = try CoachStore(directory: directory)
+    let freshAfterErase = CoachWorkspace(store: try self.store, model: ScriptedCoachModel([]))
+    XCTAssertTrue(freshAfterErase.persona.isEmpty)
+    XCTAssertEqual(freshAfterErase.personaProposals, [])
+  }
 }
