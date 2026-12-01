@@ -16207,11 +16207,6 @@ class AppLocalizationsTa extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'சேமிக்கப்பட்டது. புதிய உரையாடல் தொடங்கியது.';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · அருகிலுள்ளது';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'முடக்கு / நீக்கு';
 
   @override

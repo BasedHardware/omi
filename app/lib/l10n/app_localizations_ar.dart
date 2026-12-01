@@ -15996,11 +15996,6 @@ class AppLocalizationsAr extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'تم الحفظ. بدأت محادثة جديدة.';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · الأقرب';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'كتم / إلغاء الكتم';
 
   @override

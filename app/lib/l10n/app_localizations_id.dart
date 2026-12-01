@@ -16111,11 +16111,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'Tersimpan. Percakapan baru dimulai.';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · Terdekat';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'Bisukan / Aktifkan';
 
   @override

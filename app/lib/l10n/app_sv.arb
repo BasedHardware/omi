@@ -4854,7 +4854,6 @@
     "firstMemoryFreeTalkDevice": "Bara prata. Din Omi lyssnar redan, du behöver inte trycka på några knappar.",
     "deviceOnboardingSkipStep": "Hoppa över det här steget",
     "playbackSkipForward": "Framåt {seconds} sekunder",
-    "accessoryPickerNearestName": "{name} · Närmast",
     "voiceProfileNotesOnTheWay": "Dina anteckningar är på väg till Hem",
     "permissionPrimingNotificationsBody": "Omi skickar konversationssammanfattningar, uppgiftspåminnelser och svar från dina appar. Du kan ändra detta när som helst i Inställningar.",
     "consentPromiseNoTraining": "Våra AI-partner tränar inte sina modeller på dina konversationer.",

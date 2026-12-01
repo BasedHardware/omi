@@ -16018,11 +16018,6 @@ class AppLocalizationsTh extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'บันทึกแล้ว เริ่มบทสนทนาใหม่แล้ว';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · ใกล้ที่สุด';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'ปิดเสียง / เปิดเสียง';
 
   @override

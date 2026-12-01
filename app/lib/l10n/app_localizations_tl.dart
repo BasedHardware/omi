@@ -16227,11 +16227,6 @@ class AppLocalizationsTl extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'Na-save. Nagsimula na ang bagong pag-uusap.';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · Pinakamalapit';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'I-mute / I-unmute';
 
   @override

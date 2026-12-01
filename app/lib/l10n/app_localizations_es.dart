@@ -16143,11 +16143,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'Guardado. Nueva conversación iniciada.';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · Más cercano';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'Silenciar / Reactivar';
 
   @override

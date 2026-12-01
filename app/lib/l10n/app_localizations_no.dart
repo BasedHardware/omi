@@ -16096,11 +16096,6 @@ class AppLocalizationsNo extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'Lagret. Ny samtale startet.';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · Nærmest';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'Demp / opphev demping';
 
   @override
