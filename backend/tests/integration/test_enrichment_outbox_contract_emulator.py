@@ -521,7 +521,9 @@ def test_claim_reuses_its_privacy_transaction_reads(outbox, monkeypatch, created
         assert saved['owner'] == claim.lease_token
 
 
-@pytest.mark.parametrize('source_state', ['in_flight', 'discarded', 'summarized', 'deletion_started', 'purging', 'leased'])
+@pytest.mark.parametrize(
+    'source_state', ['in_flight', 'discarded', 'summarized', 'deletion_started', 'purging', 'leased']
+)
 def test_verified_go_hold_settles_or_parks_without_callback(outbox, monkeypatch, source_state):
     from database.outbox import Claim
     from utils.enrichment.consumer import EnrichmentConsumer
