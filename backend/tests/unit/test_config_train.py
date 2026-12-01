@@ -37,6 +37,8 @@ INTENTIONAL_STAGING_QUEUE_CAPACITY_DIVERGENCES = {
     },
     # 2026-11-30: production worker refusals outran 16 recovery slots; staging has no such volume.
     'batch-quarantine-recovery': {'max_concurrent_dispatches': (64, 16)},
+    # SCA-6050 (David GO 2026-12-01): production builder backlog drain; staging has no such volume.
+    'conversations-v3': {'max_concurrent_dispatches': (128, 64)},
 }
 
 
