@@ -1155,6 +1155,10 @@ def assign_in_transaction(
                 result['v3_pending_since'] = result.get('v3_pending_since') or datetime.now(timezone.utc)
                 for cid in custody_donors:
                     donor_updates[cid].update(custody_updates.pop(cid))
+        if created:
+            # Persist the model default with the source create. Later summary
+            # writes can preserve the same STT authority without rotating it.
+            result.setdefault('uses_custom_stt', False)
         payload = encode(result)
         payload.pop('photos', None)
         if current is not None:
