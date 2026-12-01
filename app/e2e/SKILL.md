@@ -119,17 +119,16 @@ sleep 3 && agent-flutter disconnect && agent-flutter connect
 
 ### Screen Map
 ```
-Onboarding (wrapper.dart) — step wizard
-├── 0: Auth (auth.dart) — Google/Apple sign-in
-├── 1: AI Consent
-├── 2: Name (name_widget.dart)
-├── 3: Primary Language (primary_language_widget.dart)
-├── 4: Found Omi (found_omi_widget.dart)
-├── 5: Permissions (permissions_widget.dart)
-├── 6: User Review (user_review_page.dart)
-├── 6: Teach Omi your voice (first_memory/first_memory_step.dart → voice_profile/teach_voice_view.dart)
-├── 10: Knowledge Graph (knowledge_graph_step.dart)
-└── 11: Complete (complete_screen.dart) → Home
+Onboarding (wrapper.dart)
+├── Auth (auth.dart) → AI Consent
+├── Pocket (variants/pocket/pocket_onboarding_flow.dart)
+│   ├── Name, when missing from the account
+│   ├── Notifications → Location → Background activity (Android only)
+│   ├── Primary Language → Pair Omi or continue without it
+│   ├── Omi is already listening (first_memory/first_memory_step.dart)
+│   ├── Pendant button walkthrough (eligible paired CV1 only)
+│   └── How did you hear about us? → Home
+└── Returning users with missing permissions → permissions interstitial → Home
 
 Home (home/page.dart) — main app after auth, 4-slot bottom nav
 ├── ["Ask Omi" input bar] → Chat (chat/page.dart) — full-width bar above bottom nav, not a tab

@@ -9264,18 +9264,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get deviceTutorial => 'Kuidas Omi\'t kasutada';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'Räägi oma Omisse';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => 'Ütle paar sõna ja vaata, kuidas need reaalajas ilmuvad';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Tubli!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Hakka rääkima…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Esita Omile küsimus';
 
   @override
@@ -16146,4 +16134,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Kasutate muud seadet? Vaadake kõiki toetatud seadmeid';
+
+  @override
+  String get livePreviewLiveTextReason => 'Vaadake, kuidas teie sõnad rääkimise ajal ilmuvad.';
 }

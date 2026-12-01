@@ -2984,10 +2984,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "如何使用 Omi",
-    "deviceOnboardingTranscriptionTitle": "对着 Omi 说话",
-    "deviceOnboardingTranscriptionSubtitle": "说几句话，看它们实时显示出来",
-    "deviceOnboardingGoodJob": "做得好！",
-    "deviceOnboardingStartSpeaking": "开始说话…",
     "deviceOnboardingAskQuestionTitle": "向 Omi 提问",
     "deviceOnboardingAskQuestionSubtitle": "按一下按钮，说出你的问题，说完后再按一下",
     "deviceOnboardingProcessingQuestion": "正在处理你的问题…",
@@ -4877,5 +4873,6 @@
     "pairingHelpStillTitle": "还是无法连接？",
     "pairingHelpKeepClose": "将 Omi 放在手机旁边，并开启蓝牙。",
     "pairingHelpRestart": "关闭 Omi 后再重新开启，然后重试。",
-    "pairingHelpOtherDevices": "正在使用其他设备？查看所有支持的设备"
+    "pairingHelpOtherDevices": "正在使用其他设备？查看所有支持的设备",
+    "livePreviewLiveTextReason": "说话时即可看到您的文字实时显示。"
 }

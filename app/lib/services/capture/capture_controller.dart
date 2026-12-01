@@ -278,6 +278,12 @@ class CaptureController extends ChangeNotifier
   LivePreviewController? get livePreview => _localPreview.preview;
   bool get localPreviewAdmitted => _localPreview.admitted;
 
+  // Refusal revokes the socket grant, but setup remains available for this capture.
+  bool get livePreviewNeedsSetup =>
+      liveCaptureSource != null &&
+      (_localPreview.engineUnavailableForCapture ||
+          (localPreviewAdmitted && livePreview?.phase == LivePreviewPhase.unavailable));
+
   // Reliability experiment vendor_recognizer_on_opened_app (lib/services/live_preview/live_words_coordinator.dart).
   // Routing keeps reading [localPreviewAdmitted]; only what the screens show reads [liveWordsShown].
 
@@ -4335,10 +4341,6 @@ class CaptureController extends ChangeNotifier
 
   @override
   void onSegmentReceived(List<TranscriptSegment> newSegments) {
-    // Forward to interactive device onboarding if active on transcription step
-    if (deviceOnboardingProvider?.isOnboardingActive == true && deviceOnboardingProvider!.currentStep == 0) {
-      deviceOnboardingProvider!.onTranscriptSegments(newSegments);
-    }
     if (newSegments.any((segment) => segment.text.trim().isNotEmpty)) _armUplinkSilence();
     _processNewSegmentReceived(newSegments);
   }

@@ -9273,19 +9273,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get deviceTutorial => 'Cara Menggunakan Omi';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'Bicara ke Omi Anda';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle =>
-      'Ucapkan beberapa kata dan lihat kata-katanya muncul secara langsung';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Bagus sekali!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Mulai bicara…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Ajukan Pertanyaan ke Omi';
 
   @override
@@ -16173,4 +16160,7 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get pairingHelpOtherDevices => 'Menggunakan perangkat lain? Lihat semua perangkat yang didukung';
+
+  @override
+  String get livePreviewLiveTextReason => 'Lihat kata-kata Anda muncul saat Anda berbicara.';
 }

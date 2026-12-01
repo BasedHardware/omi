@@ -3077,10 +3077,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Az Omi használata",
-    "deviceOnboardingTranscriptionTitle": "Beszélj az Omihoz",
-    "deviceOnboardingTranscriptionSubtitle": "Mondj néhány szót, és nézd, ahogy valós időben megjelennek",
-    "deviceOnboardingGoodJob": "Szép munka!",
-    "deviceOnboardingStartSpeaking": "Kezdj el beszélni…",
     "deviceOnboardingAskQuestionTitle": "Tegyél fel kérdést az Ominak",
     "deviceOnboardingAskQuestionSubtitle": "Nyomd meg egyszer a gombot, mondd el a kérdésed, majd nyomd meg újra, ha végeztél",
     "deviceOnboardingProcessingQuestion": "Kérdés feldolgozása…",
@@ -4973,5 +4969,6 @@
     "pairingHelpStillTitle": "Még mindig nem csatlakozik?",
     "pairingHelpKeepClose": "Tartsd az Omit közvetlenül a telefonod mellett, bekapcsolt Bluetooth-szal.",
     "pairingHelpRestart": "Kapcsold ki, majd be az Omit, és próbáld újra.",
-    "pairingHelpOtherDevices": "Másik eszközt használsz? Nézd meg az összes támogatott eszközt"
+    "pairingHelpOtherDevices": "Másik eszközt használsz? Nézd meg az összes támogatott eszközt",
+    "livePreviewLiveTextReason": "Nézd, ahogy a szavaid megjelennek beszéd közben."
 }
