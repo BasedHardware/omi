@@ -16044,6 +16044,87 @@ class AppLocalizationsAr extends AppLocalizations {
   String get pairingHelpOtherDevices => 'تستخدم جهازًا آخر؟ اطّلع على جميع الأجهزة المدعومة';
 
   @override
+  String get connectAgentChatApps => 'تطبيقات الدردشة';
+
+  @override
+  String get connectClaudeTitle => 'ربط Claude';
+
+  @override
+  String get connectClaudeSubtitle =>
+      'يستغرق الأمر نحو دقيقة. أضف Omi إلى Claude مرة واحدة، وسيعمل على هاتفك وجهاز الكمبيوتر.';
+
+  @override
+  String get connectClaudeStepCopy => 'ننسخ رابط خادم Omi';
+
+  @override
+  String get connectClaudeStepCopyBody => 'سيكون الرابط في الحافظة عند فتح Claude.';
+
+  @override
+  String get connectClaudeStepAdd => 'الصق الرابط في موصل مخصص';
+
+  @override
+  String get connectClaudeStepAddBody => 'يفتح Claude صفحة إضافة موصل مخصص. سمّه Omi والصق الرابط.';
+
+  @override
+  String get connectClaudeStepApprove => 'اضغط على «إضافة»، ثم «اتصال»، وسجّل الدخول إلى Omi';
+
+  @override
+  String get connectClaudeStepApproveBody => 'استخدم الحساب نفسه الذي تستخدمه هنا، ثم عُد. سنتحقق من الاتصال تلقائيًا.';
+
+  @override
+  String get connectClaudeOpen => 'انسخ الرابط وافتح Claude';
+
+  @override
+  String get disconnectClaude => 'قطع الاتصال بـ Claude';
+
+  @override
+  String get disconnectClaudeQuestion => 'قطع الاتصال بـ Claude؟';
+
+  @override
+  String get disconnectClaudeMessage => 'لن يتمكن Claude بعد الآن من قراءة ذكريات Omi أو محادثاتك أو مهامك.';
+
+  @override
+  String get connectAiPromptTitle => 'أضف Omi إلى الذكاء الاصطناعي الذي تستخدمه بالفعل';
+
+  @override
+  String get connectAiPromptSubtitle => 'اربطه مرة واحدة، ثم اسأل عن محادثاتك وذكرياتك ومهامك.';
+
+  @override
+  String get connectAiPromptChatGptDetail => 'بلمسة واحدة';
+
+  @override
+  String get connectAiPromptClaudeDetail => 'نحو دقيقة';
+
+  @override
+  String get connectAiPromptNoAiTools => 'لا أستخدم أدوات الذكاء الاصطناعي';
+
+  @override
+  String connectClaudeClientIdHint(String clientId) {
+    return 'إذا طلب Claude معرّف عميل OAuth، فأدخل $clientId واترك سر العميل فارغًا.';
+  }
+
+  @override
+  String connectAiPromptSettingsHint(String destination) {
+    return 'يمكنك الربط في أي وقت من الإعدادات › $destination.';
+  }
+
+  @override
+  String get connectAgentOtherAgentDetail => 'Claude Code وCodex وCursor والمزيد';
+
+  @override
+  String get connectAiPromptGearHint => 'اربط ChatGPT أو Claude أو وكلاءك في أي وقت من الإعدادات.';
+
+  @override
+  String get recapNotifyTitle => 'ملخصك اليومي جاهز';
+
+  @override
+  String get recapNotifyBody =>
+      'يلخّص Omi يومك: أبرز اللحظات والقرارات والمهام. فعّل الإشعارات لتصلك كل خلاصة بمجرد أن تصبح جاهزة.';
+
+  @override
+  String get recapNotifyAllow => 'تفعيل الإشعارات';
+
+  @override
   String get livePreviewLiveTextReason => 'شاهد كلماتك تظهر أثناء حديثك.';
 
   @override

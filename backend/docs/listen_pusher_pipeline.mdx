@@ -87,9 +87,10 @@ keeps `v3:true` and records a `lookup_cap` fallback). Their Home list reads lega
 shows existing `v3_derived` cards and new legacy pieces held for notes. Unknown membership
 admits and records a `feature_flags`/`v3_holdout` fallback.
 
-`CONVERSATIONS_V3_MANUAL_END_HOME_VISIBLE` defaults to `on`. Set it to `off`
-to restore classification-based hiding for derived media and recognized background
-on subsequent projections. The manual-end marker and classification remain stored.
+Finished background with uncertain wearer recognition needs 150 words in its own card.
+Set `CONVERSATIONS_V3_UNCERTAIN_BACKGROUND_MIN_WORDS=0` to disable this floor.
+A validated manual Finish shows its card on Home unless the normal delete, discard, failed-summary
+or privacy filters apply.
 
 `CONVERSATIONS_V3_BATCH_MANUAL_END` defaults to `on`. A user finish of an audio-only
 v3 recording (server-batch capture, no transcript yet) stores `v3_manual_end_requested` in the

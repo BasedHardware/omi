@@ -236,8 +236,8 @@ Only new `omi`/`phone` capture/sync creates become recordings. Existing document
 keep their layer through stage changes. A recording is not a product item;
 `home_hidden` only removes a conversation from unfiltered Home and its count.
 The derived fragment reaching an explicit manual cut is Home-visible regardless
-of length or media/background classification. The normal delete, discard and
-failed-summary filters still apply. A capture with no speech creates no window.
+of length or media/background classification. The normal delete, discard,
+failed-summary and privacy filters still apply. A validated Finish with no speech creates a completed Home row without notes.
 The persisted `manual_end` survives rebuilds and allows conversational notes
 even below 20 words. Naturally ended media is hidden. Background hides only
 with positive wearer recognition somewhere in the contributing recordings:
@@ -245,11 +245,10 @@ with positive wearer recognition somewhere in the contributing recordings:
 evidence. Without it, background becomes conversation and uses the normal
 150-word rule or the manual-end override. `kind`, `outline_kind` and the
 classification reason remain available for analytics.
-Set `CONVERSATIONS_V3_MANUAL_END_HOME_VISIBLE=off` on every service that runs the
-v3 reconcile (`backend` for on-open rebuilds, `backend-sync`, `backend-sync-backfill`)
-to restore classification-based hiding for manually ended media and recognized
-background on subsequent projections. The service reads the switch and passes it to
-the pure planner. Previously written rows keep their stored visibility until rebuilt.
+Finished background with uncertain recognition needs 150 words in the card itself.
+Set `CONVERSATIONS_V3_UNCERTAIN_BACKGROUND_MIN_WORDS=0` (or `off`) on every service that runs the
+v3 reconcile (`backend` for on-open rebuilds, `backend-sync`, `backend-sync-backfill`) to disable
+the own-word floor. Validated manual finishes remain visible at every setting.
 A mobile capture is audio-only when the user finishes it: the transcript is produced by the
 batch pipeline afterwards. The finalization worker closes such a recording through
 `complete_server_batch_capture`, which stores `v3_manual_end_requested` for a `client_finalize` job.

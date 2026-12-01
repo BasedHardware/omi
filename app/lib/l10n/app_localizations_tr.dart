@@ -16153,6 +16153,91 @@ class AppLocalizationsTr extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Başka bir cihaz mı kullanıyorsunuz? Desteklenen tüm cihazları görün';
 
   @override
+  String get connectAgentChatApps => 'Sohbet uygulamaları';
+
+  @override
+  String get connectClaudeTitle => 'Claude\'u bağla';
+
+  @override
+  String get connectClaudeSubtitle =>
+      'Yaklaşık bir dakika sürer. Omi\'yi Claude\'a bir kez eklersiniz; telefonunuzda ve bilgisayarınızda çalışır.';
+
+  @override
+  String get connectClaudeStepCopy => 'Omi sunucu bağlantısını kopyalıyoruz';
+
+  @override
+  String get connectClaudeStepCopyBody => 'Claude açıldığında bağlantı panonuzda olur.';
+
+  @override
+  String get connectClaudeStepAdd => 'Bağlantıyı özel bir bağlayıcıya yapıştırın';
+
+  @override
+  String get connectClaudeStepAddBody =>
+      'Claude\'da “Add custom connector” formu açılır. Adını Omi koyup bağlantıyı yapıştırın.';
+
+  @override
+  String get connectClaudeStepApprove => 'Add\'e, ardından Connect\'e dokunun ve Omi\'de oturum açın';
+
+  @override
+  String get connectClaudeStepApproveBody =>
+      'Burada kullandığınız hesabın aynısını kullanıp geri dönün. Bağlantıyı otomatik olarak kontrol ederiz.';
+
+  @override
+  String get connectClaudeOpen => 'Bağlantıyı Kopyala ve Claude\'u Aç';
+
+  @override
+  String get disconnectClaude => 'Claude bağlantısını kes';
+
+  @override
+  String get disconnectClaudeQuestion => 'Claude bağlantısı kesilsin mi?';
+
+  @override
+  String get disconnectClaudeMessage => 'Claude artık Omi anılarınızı, konuşmalarınızı veya görevlerinizi okuyamaz.';
+
+  @override
+  String get connectAiPromptTitle => 'Omi\'yi zaten kullandığınız yapay zekaya ekleyin';
+
+  @override
+  String get connectAiPromptSubtitle =>
+      'Bir kez bağlayın, ardından konuşmalarınız, anılarınız ve görevleriniz hakkında soru sorun.';
+
+  @override
+  String get connectAiPromptChatGptDetail => 'Tek dokunuş';
+
+  @override
+  String get connectAiPromptClaudeDetail => 'Yaklaşık bir dakika';
+
+  @override
+  String get connectAiPromptNoAiTools => 'Yapay Zeka Araçları Kullanmıyorum';
+
+  @override
+  String connectClaudeClientIdHint(String clientId) {
+    return 'Claude bir OAuth Client ID isterse $clientId değerini girin ve İstemci Gizli Anahtarı alanını boş bırakın.';
+  }
+
+  @override
+  String connectAiPromptSettingsHint(String destination) {
+    return 'İstediğiniz zaman Ayarlar › $destination bölümünden bağlanabilirsiniz.';
+  }
+
+  @override
+  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor ve daha fazlası';
+
+  @override
+  String get connectAiPromptGearHint =>
+      'ChatGPT\'yi, Claude\'u veya ajanlarınızı istediğiniz zaman Ayarlar\'dan bağlayın.';
+
+  @override
+  String get recapNotifyTitle => 'Günlük özetiniz hazır';
+
+  @override
+  String get recapNotifyBody =>
+      'Omi gününüzü özetler: öne çıkanlar, kararlar ve görevler. Her özeti hazır olur olmaz almak için bildirimleri açın.';
+
+  @override
+  String get recapNotifyAllow => 'Bildirimleri Aç';
+
+  @override
   String get livePreviewLiveTextReason => 'Konuşurken kelimelerinizin görünmesini izleyin.';
 
   @override

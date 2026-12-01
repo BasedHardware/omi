@@ -188,6 +188,7 @@ void main() {
       await tester.pump();
       expect(picks, 1);
       expect(find.text(_l10n.pairingLookingForDevice), findsOneWidget);
+      expect(find.byType(OmiSpinner), findsOneWidget, reason: 'the status line is the only spinner while busy');
 
       pending.complete(_picked('ID-1'));
       await tester.pump();
