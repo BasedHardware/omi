@@ -33,6 +33,7 @@ logger = logging.getLogger(__name__)
 ROLLOUTS = ('all', 'some', 'none')
 TEXT_BUCKETS = (5, 10, 20, 30, 60, 120, 300, 600, 1800, 3600, 21600, 86400)
 PRIORITY_NAMES = {Priority.FRESH: 'fresh', Priority.RECENT: 'recent', Priority.DEEP: 'deep'}
+PRIORITY_NAMES_BY_VALUE = {int(key): name for key, name in PRIORITY_NAMES.items()}
 # Old audio drained from a pendant or a stalled phone arrives hours or days late: the top buckets keep
 # that tail readable instead of folding it into +Inf.
 CAPTURE_TO_TEXT = Histogram(
@@ -93,9 +94,9 @@ def observe(item, uid: str | None, now: float, job: dict | None = None) -> None:
             ADMITTED_TO_TEXT.labels(arrival_class(admitted - captured), rollout).observe(latency)
             # The scheduler leases the job's effective priority; admitted_priority is its original class.
             raw_priority = (job or {}).get('priority')
-            priority = (
-                PRIORITY_NAMES.get(raw_priority, 'unknown') if type(raw_priority) in (int, Priority) else 'unknown'
-            )
+            priority = 'unknown'
+            if isinstance(raw_priority, int) and not isinstance(raw_priority, bool):
+                priority = PRIORITY_NAMES_BY_VALUE.get(int(raw_priority), 'unknown')
             ADMITTED_TO_TEXT_BY_PRIORITY.labels(priority).observe(latency)
     except Exception as error:
         logger.warning('event=capture_to_text outcome=error exception_type=%s', type(error).__name__)

@@ -1532,7 +1532,7 @@ async def reconcile(
             new_cap_starts = {row['started_at'] for row in rows if row['id'] not in existing} & cap_starts
             metrics.safe_metric(lambda: metrics.WINDOW_CAP_CUTS.inc(len(new_cap_starts)))
             metrics.safe_metric(
-                lambda: _observe_settled_speech_gaps(groups, rows, previous, recordings, continuity=continuity)
+                lambda: _observe_settled_speech_gaps(groups, rows, existing, recordings, continuity=continuity)
             )
         report.update(
             sources=len(eligible),

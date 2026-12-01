@@ -16,6 +16,7 @@ except ImportError:
     encode_value = None
     Value = None
 
+from config.conversations_v3 import SPEECH_LANDED_FIELD
 from config.speaker_match_scores import FIELD as MATCH_SCORES
 from database import conversations
 from utils.conversations.v3 import metrics
@@ -263,6 +264,10 @@ def same_conversation(uid: str, stored: dict, planned: dict) -> bool:
     # Its invalidation bit is meaningful and must still match what that write would produce.
     before = dict(stored)
     after = dict(planned)
+    # The derived row's landing stamp only feeds summary-latency telemetry. A re-landing of the
+    # same speech moves it without changing the card, which must not cost a conversation write.
+    before.pop(SPEECH_LANDED_FIELD, None)
+    after.pop(SPEECH_LANDED_FIELD, None)
     if _generated_version(before.get('home_source_version')):
         before.pop('home_source_version')
         after.pop('home_source_version', None)

@@ -208,7 +208,7 @@ def unrecorded(earlier, later, left, right):
 
 def speech_gaps(lines, recordings, *, continuity):
     """Positive gaps between speech intervals in a group, with overlapping lines treated as one interval."""
-    right = None
+    right = right_rid = None
     for line in lines:
         left = line['start']
         if right is not None and left > right:
