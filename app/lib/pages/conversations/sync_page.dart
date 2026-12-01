@@ -516,7 +516,6 @@ class _SyncPageState extends State<SyncPage> {
           break;
         case SyncPhase.waitingForInternet:
           title = l.syncCardWaitingInternet;
-          titleColor = OmiColors.textPrimary;
           break;
         case SyncPhase.idle:
           title = l.syncCardUploadingTitle;
@@ -528,7 +527,6 @@ class _SyncPageState extends State<SyncPage> {
       }
     } else if (paused) {
       title = syncCooldownTitle(syncProvider.rateLimitReason, l);
-      titleColor = OmiColors.textPrimary;
     } else if (uploaded > 0) {
       // Audio length, never server jobs: "Processing 0/5914" was one job per 75 s file.
       final amounts = SyncPipelineAmounts.fromPending(pending);
@@ -538,7 +536,6 @@ class _SyncPageState extends State<SyncPage> {
       subtitle = l.syncProcessingBackgroundHint;
     } else if (syncProvider.needsAttentionWalsCount > 0) {
       title = l.syncCardNeedsAttention(syncProvider.needsAttentionWalsCount);
-      titleColor = OmiColors.textPrimary;
     } else if (readyToSync > 0 && pending.where((w) => w.status == WalStatus.miss).every(walIsConversationCopy)) {
       // Only backup copies of conversations the server already has: nothing is on its way
       // (ruling David 2026-11-29), but they have not uploaded, so no completion claim either. The
@@ -549,7 +546,6 @@ class _SyncPageState extends State<SyncPage> {
       // A server or account error, named as one; Sync stays available for a deliberate retry.
       title = l.uploadsNotGoingThrough;
       subtitle = l.uploadsSafeOnPhone(pipeline.phoneRecordings);
-      titleColor = OmiColors.textPrimary;
       action = statusActionPill(l.sync, OmiColors.accent, () => _handleSyncWals(context, syncProvider));
     } else if (readyToSync > 0) {
       final seconds = walSeconds(pending.where((w) => w.status == WalStatus.miss && !walIsConversationCopy(w)));
@@ -717,13 +713,14 @@ class _SyncPageState extends State<SyncPage> {
       }
     }
 
-    if (phoneWals.isNotEmpty)
+    if (phoneWals.isNotEmpty) {
       addSection(context.l10n.phone, FontAwesomeIcons.mobileScreen, OmiColors.textSecondary, phoneWals);
+    }
     if (sdCardWals.isNotEmpty) {
       addSection(context.l10n.sdCard, FontAwesomeIcons.sdCard, OmiColors.textSecondary, sdCardWals);
     }
     if (limitlessWals.isNotEmpty) {
-      addSection(context.l10n.limitless, FontAwesomeIcons.bolt, OmiColors.categorical[1], limitlessWals);
+      addSection(context.l10n.limitless, FontAwesomeIcons.bolt, OmiColors.textSecondary, limitlessWals);
     }
 
     return SliverList.builder(

@@ -182,7 +182,6 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
         barFraction = s.progress > 0 ? s.progress : null;
       } else if (s.phase == SyncPhase.waitingForInternet) {
         title = l.syncCardWaitingInternet;
-        titleColor = OmiColors.textPrimary;
         barFraction = known ? step.fraction : 0;
       } else {
         subtitle = known ? l.syncStepUploadingAmount(dur(step.doneSeconds), dur(step.totalSeconds)) : null;
@@ -197,7 +196,6 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       action = statusActionPill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
     } else if (paused) {
       title = syncCooldownTitle(p.rateLimitReason, l);
-      titleColor = OmiColors.textPrimary;
     } else if (isActive && step == null) {
       title = l.syncCardSyncingTitle;
       action = statusActionPill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
@@ -214,7 +212,6 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       if (isActive) action = statusActionPill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));
     } else if (attentionWals.isNotEmpty) {
       title = l.syncCardNeedsAttention(groupRecordingBlocks(attentionWals).length);
-      titleColor = OmiColors.textPrimary;
       // A deliberate retry re-arms spent budgets and retained request refusals.
       // Missing files and permanent audio/lookback verdicts stay excluded.
       if (p.retryableAttentionWals.isNotEmpty) {
@@ -229,7 +226,6 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       // A server or account error, named as one; Sync stays available for a deliberate retry.
       title = l.uploadsNotGoingThrough;
       subtitle = l.uploadsSafeOnPhone(pipeline.phoneRecordings);
-      titleColor = OmiColors.textPrimary;
       action = statusActionPill(l.sync, OmiColors.accent, startSync);
     } else if (readyWals.isNotEmpty || unlistedRingSeconds > 0) {
       final seconds = walSeconds(readyWals) + unlistedRingSeconds;

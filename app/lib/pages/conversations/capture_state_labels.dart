@@ -73,8 +73,7 @@ String captureStateLabel(
 
 /// What the Home live card says for a state: a short [status] (line 1, must fit one line at 320pt
 /// and 1.3x text in English), an optional [detail] (line 2, after the timer), and for a problem
-/// the [explanation] its details sheet shows. [hasExplanation] makes the row tappable for that
-/// sheet. Colour stays neutral: audio is still being kept, so none of these is a warning. Only
+/// the [explanation] a details sheet shows. Home shows only [status] and [detail]. Colour stays neutral: audio is still being kept, so none of these is a warning. Only
 /// [CaptureDisplayState.noAudio], where audio is being lost, takes the warning colour.
 class CaptureCardCopy {
   const CaptureCardCopy(this.status, {this.detail, this.explanation});

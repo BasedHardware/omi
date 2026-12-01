@@ -175,10 +175,6 @@ abstract final class OmiColors {
   /// Colours for categories: folders, avatars, permission kinds, syntax. They leave out red, orange,
   /// yellow and green so a category never reads as a status, and anything off-brand
   /// (INV-UI-1). The same in both appearances: blue, teal, mint, brown, grey.
-  /// The tint Android gives the notification icon and header. Monochrome like the accent; Android
-  /// raises its contrast against a dark shade on its own.
-  static const Color notificationTint = Color(0xFF000000);
-
   static const List<Color> categorical = [
     Color(0xFF007AFF), // blue
     Color(0xFF30B0C7), // teal

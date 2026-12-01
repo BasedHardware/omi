@@ -941,7 +941,7 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
       dotColor = OmiColors.textTertiary;
       text = context.l10n.audioUploadRetrying(label);
     } else if (uploading) {
-      dotColor = OmiColors.success;
+      dotColor = OmiColors.textTertiary;
       text = context.l10n.uploadingAudioForTranscription(label);
     } else {
       dotColor = OmiColors.success;
