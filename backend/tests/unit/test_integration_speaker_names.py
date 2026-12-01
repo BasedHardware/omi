@@ -279,3 +279,99 @@ def test_max_transcript_segments_zero_skips_speaker_lookup(integration_env):
     assert result['conversations'][0]['transcript_segments'] == []
     people_lookup.assert_not_called()
     owner_lookup.assert_not_called()
+
+
+def test_malformed_transcript_segment_skips_bad_conversation(integration_env):
+    integration, get_conversations, _, _, people_lookup, _ = integration_env
+    malformed = _sample_conversation(conversation_id='conv-bad')
+    malformed['transcript_segments'] = ['not-a-dict']
+    valid = _sample_conversation(conversation_id='conv-good')
+    get_conversations.return_value = [malformed, valid]
+
+    result = integration.get_conversations_via_integration(
+        request=MagicMock(),
+        app_id='app-1',
+        uid='uid-1',
+        limit=10,
+        offset=0,
+        include_discarded=False,
+        statuses=['completed'],
+        start_date=None,
+        end_date=None,
+        max_transcript_segments=100,
+        authorization='Bearer key',
+    )
+
+    assert [conv['id'] for conv in result['conversations']] == ['conv-good']
+    segments = result['conversations'][0]['transcript_segments']
+    assert [seg['speaker_name'] for seg in segments] == ['Alex', 'Maya Lin', 'Speaker A']
+    people_lookup.assert_called_once_with('uid-1', ['person-maya'])
+
+
+def test_max_transcript_segments_truncates_before_people_lookup(integration_env):
+    integration, get_conversations, _, _, people_lookup, owner_lookup = integration_env
+    get_conversations.return_value = [_sample_conversation()]
+
+    result = integration.get_conversations_via_integration(
+        request=MagicMock(),
+        app_id='app-1',
+        uid='uid-1',
+        limit=10,
+        offset=0,
+        include_discarded=False,
+        statuses=['completed'],
+        start_date=None,
+        end_date=None,
+        max_transcript_segments=1,
+        authorization='Bearer key',
+    )
+
+    segments = result['conversations'][0]['transcript_segments']
+    assert len(segments) == 1
+    assert segments[0]['speaker_name'] == 'Alex'
+    people_lookup.assert_not_called()
+    owner_lookup.assert_called_once_with('uid-1', use_default=False)
+
+
+def test_preserve_api_values_uses_developer_api_fallbacks(integration_env):
+    integration, get_conversations, _, _, people_lookup, owner_lookup = integration_env
+    owner_lookup.return_value = None
+    get_conversations.return_value = [
+        _sample_conversation(
+            segments=[
+                {
+                    'id': 'seg-1',
+                    'text': 'Hello',
+                    'is_user': True,
+                    'speaker_id': 0,
+                    'start': 0.0,
+                    'end': 1.0,
+                },
+                {
+                    'id': 'seg-2',
+                    'text': 'Who is there?',
+                    'is_user': False,
+                    'start': 1.0,
+                    'end': 2.0,
+                },
+            ]
+        )
+    ]
+
+    result = integration.get_conversations_via_integration(
+        request=MagicMock(),
+        app_id='app-1',
+        uid='uid-1',
+        limit=10,
+        offset=0,
+        include_discarded=False,
+        statuses=['completed'],
+        start_date=None,
+        end_date=None,
+        max_transcript_segments=100,
+        authorization='Bearer key',
+    )
+
+    segments = result['conversations'][0]['transcript_segments']
+    assert [seg['speaker_name'] for seg in segments] == ['User', 'Unknown speaker']
+    people_lookup.assert_not_called()

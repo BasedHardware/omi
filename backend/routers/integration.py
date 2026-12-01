@@ -271,24 +271,14 @@ def _build_integration_conversation_items(
     max_transcript_segments: int,
     project_hold: bool,
 ) -> List[integration_models.ConversationItem]:
-    prepared_conversations: List[Dict[str, Any]] = []
+    conversation_items: List[integration_models.ConversationItem] = []
+    items_to_enrich: List[tuple[integration_models.ConversationItem, List[Dict[str, Any]]]] = []
+
     for conv in conversations:
         try:
             projected = transcribing_hold.project(conv) if project_hold else conv
             redact_conversation_for_integration(projected)
-            prepared_conversations.append(projected)
-        except Exception as e:
-            logger.error(f"Error parsing conversation {conv.get('id')}: {str(e)}")
-            continue
-
-    conversations_with_segments = [conv for conv in prepared_conversations if conv.get('transcript_segments')]
-    if max_transcript_segments != 0 and conversations_with_segments:
-        populate_speaker_names(uid, conversations_with_segments, preserve_api_values=True)
-
-    conversation_items: List[integration_models.ConversationItem] = []
-    for conv in prepared_conversations:
-        try:
-            item = integration_models.ConversationItem.model_validate(conv)
+            item = integration_models.ConversationItem.model_validate(projected)
             if (
                 max_transcript_segments != -1
                 and item.transcript_segments
@@ -296,9 +286,29 @@ def _build_integration_conversation_items(
             ):
                 item.transcript_segments = item.transcript_segments[:max_transcript_segments]
             conversation_items.append(item)
+
+            if max_transcript_segments != 0 and item.transcript_segments:
+                raw_segments = projected.get('transcript_segments')
+                if isinstance(raw_segments, list):
+                    sliced = (
+                        raw_segments[: len(item.transcript_segments)]
+                        if max_transcript_segments != -1
+                        else raw_segments
+                    )
+                    if all(isinstance(seg, dict) for seg in sliced):
+                        items_to_enrich.append((item, [dict(seg) for seg in sliced]))
         except Exception as e:
-            logger.error(f"Error parsing conversation {conv.get('id')}: {str(e)}")
+            conv_id = conv.get('id') if isinstance(conv, dict) else None
+            logger.error(f"Error parsing conversation {conv_id}: {str(e)}")
             continue
+
+    if items_to_enrich:
+        enrichment_targets = [{'transcript_segments': segments} for _, segments in items_to_enrich]
+        populate_speaker_names(uid, enrichment_targets, preserve_api_values=True)
+        for (item, _), target in zip(items_to_enrich, enrichment_targets):
+            if item.transcript_segments:
+                for seg_model, enriched_seg in zip(item.transcript_segments, target['transcript_segments']):
+                    seg_model.speaker_name = enriched_seg.get('speaker_name')
 
     return conversation_items
 
