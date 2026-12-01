@@ -257,6 +257,74 @@ final settingsPagesScenarios = <AuditScenario>[
     },
   ),
   AuditScenario(
+    id: 'settings-people-voice-setup',
+    title: 'People: voice setup card with one open step, turned on in place',
+    page: 'lib/pages/settings/widgets/voice_setup_card.dart (VoiceSetupCard)',
+    state: 'Same eleven people; the owner voice and Remember voices are on, cloud audio is off',
+    run: (a) async {
+      await a.pump(const UserPeoplePage(), providers: [
+        ChangeNotifierProvider<PeopleProvider>.value(value: _auditPeople()),
+        ...auditVoiceSettings(cloudAudio: false),
+      ]);
+      expect(find.byKey(const Key('voice_setup_card')), findsOneWidget);
+      await a.shot('Open People with cloud audio off: the card says what is missing and how to turn it on');
+      await a.tap(find.byKey(const Key('voice_setup_fix_cloudAudio')));
+      await a.shot('Tap Turn On: cloud storage asks first, as its own page does', step: 'confirm');
+      await a.tap(find.text('Enable'));
+      expect(find.byKey(const Key('voice_setup_ready')), findsOneWidget);
+      await a.shot('Enable: the card folds to one line counting the voices Omi knows', step: 'ready');
+    },
+  ),
+  AuditScenario(
+    id: 'settings-people-voice-new-account',
+    title: 'People: voice setup on an account with nothing set up',
+    page: 'lib/pages/settings/widgets/voice_setup_card.dart (VoiceSetupCard)',
+    state: 'No people yet; no owner voice, cloud audio off, Remember voices off',
+    run: (a) async {
+      await a.pump(const UserPeoplePage(), providers: [
+        ChangeNotifierProvider<PeopleProvider>.value(
+          value: PeopleProvider(loadPeople: () async => const PeopleListResponse(people: [])),
+        ),
+        ...auditVoiceSettings(ownVoice: false, cloudAudio: false, rememberVoices: false),
+      ]);
+      expect(find.text('0 of 3 steps done'), findsOneWidget);
+      await a.shot('Open People on a new account: three steps, the first one filled');
+    },
+  ),
+  AuditScenario(
+    id: 'settings-person-voice-blocked',
+    title: 'One person: why Omi does not know their voice, with the fix',
+    page: 'lib/pages/settings/widgets/person_voice_status.dart (PersonVoiceStatus)',
+    state: 'Theo was labeled while cloud audio was off; the server reports voice learning disabled',
+    run: (a) async {
+      a.server.conversations.add(auditConversation('pv-1', title: 'Deploy check-in').toJson());
+      final people = PeopleProvider(
+        loadPeople: () async => PeopleListResponse(people: [
+          Person(
+            id: 'p-theo',
+            name: 'Theo Park',
+            createdAt: DateTime.utc(2026, 11, 1),
+            updatedAt: DateTime.utc(2026, 11, 1),
+            conversationCount: 1,
+            lastHeardAt: DateTime.now(),
+            talkSeconds: 380,
+            confidence: 'likely',
+            confidenceReasons: const [GeneratedPersonConfidenceReason(code: 'manual_labels', count: 1)],
+            voiceReadiness: 'not_learned',
+            voiceLearningState: 'disabled',
+          ),
+        ]),
+      );
+      await people.refresh();
+      await a.pump(const PersonDetailPage(personId: 'p-theo'), providers: [
+        ChangeNotifierProvider<PeopleProvider>.value(value: people),
+        ...auditVoiceSettings(cloudAudio: false),
+      ]);
+      expect(find.byKey(const Key('voice_blocker_cloudAudioOff')), findsOneWidget);
+      await a.shot('Open Theo: the Voice section names cloud audio as the reason and turns it on');
+    },
+  ),
+  AuditScenario(
     id: 'settings-payments',
     title: 'Payments with no connected payout method',
     page: 'lib/pages/payments/payments_page.dart (PaymentsPage)',

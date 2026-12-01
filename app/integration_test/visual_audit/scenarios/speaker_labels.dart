@@ -65,6 +65,7 @@ Future<void> _pumpTranscript(
   AuditRun a,
   ServerConversation conversation, {
   SpeakerTagOutcomeController? outcome,
+  Map<String, bool>? voice,
 }) async {
   final people = await a.tester.runAsync(_people);
   await a.pump(
@@ -83,6 +84,12 @@ Future<void> _pumpTranscript(
         )..selectedDate = conversationLocalDayKey(conversation.createdAt),
       ),
       if (outcome != null) ChangeNotifierProvider<SpeakerTagOutcomeController>.value(value: outcome),
+      if (voice != null)
+        ...auditVoiceSettings(
+          ownVoice: voice['ownVoice'] ?? true,
+          cloudAudio: voice['cloudAudio'] ?? true,
+          rememberVoices: voice['rememberVoices'] ?? true,
+        ),
     ],
   );
 }
@@ -224,6 +231,63 @@ final speakerLabelScenarios = <AuditScenario>[
       await _tagFirstSpeakerAsMaya(a);
       expect(find.byKey(const Key('speaker_tag_outcome_voice_needs_more_speech')), findsOneWidget);
       await a.shot('Tag a speaker with little clear speech: the card says why the voice was not learned');
+      outcome.dismiss();
+    },
+  ),
+  AuditScenario(
+    id: 'speaker-labels-tag-outcome-cloud-off',
+    title: 'After tagging: voice not learned because cloud audio is off',
+    page: _transcript,
+    state: 'An unnamed speaker tagged as Maya; the server reports disabled; Remember voices is on, cloud audio off',
+    run: (a) async {
+      final outcome = SpeakerTagOutcomeController(
+        fetchPerson: (id) async => ApiSuccess(_person(id, 'Maya Chen', voice: 'disabled')),
+        fetchMatches: (_) async => const ApiSuccess([]),
+        pollInterval: const Duration(milliseconds: 100),
+      );
+      await _pumpTranscript(a, _unnamedConversation('outcome-cloud-off'),
+          outcome: outcome, voice: {'cloudAudio': false});
+      await _tagFirstSpeakerAsMaya(a);
+      expect(find.byKey(const Key('voice_blocker_cloudAudioOff')), findsOneWidget);
+      await a.shot('Tag a speaker with cloud audio off: the card names cloud audio, not the Remember voices switch');
+      outcome.dismiss();
+    },
+  ),
+  AuditScenario(
+    id: 'speaker-labels-tag-outcome-no-audio',
+    title: 'After tagging: voice not learned because the conversation has no saved audio',
+    page: _transcript,
+    state: 'An unnamed speaker tagged as Maya; the server reports disabled; every setting is on now',
+    run: (a) async {
+      final outcome = SpeakerTagOutcomeController(
+        fetchPerson: (id) async => ApiSuccess(_person(id, 'Maya Chen', voice: 'disabled')),
+        fetchMatches: (_) async => const ApiSuccess([]),
+        pollInterval: const Duration(milliseconds: 100),
+      );
+      await _pumpTranscript(a, _unnamedConversation('outcome-no-audio'), outcome: outcome, voice: const {});
+      await _tagFirstSpeakerAsMaya(a);
+      expect(find.byKey(const Key('voice_blocker_noSavedAudio')), findsOneWidget);
+      await a.shot('Tag a speaker in a conversation with no saved audio: label them in a newer one');
+      outcome.dismiss();
+    },
+  ),
+  AuditScenario(
+    id: 'speaker-labels-tag-outcome-own-voice',
+    title: 'After tagging: voice not learned because Omi does not know the owner yet',
+    page: _transcript,
+    state: 'An unnamed speaker tagged as Maya; the server never settles; no owner voice profile',
+    run: (a) async {
+      final outcome = SpeakerTagOutcomeController(
+        fetchPerson: (id) async => ApiSuccess(_person(id, 'Maya Chen', voice: 'unknown')),
+        fetchMatches: (_) async => const ApiSuccess([]),
+        pollInterval: const Duration(milliseconds: 100),
+      );
+      await _pumpTranscript(a, _unnamedConversation('outcome-own'), outcome: outcome, voice: {'ownVoice': false});
+      await _tagFirstSpeakerAsMaya(a);
+      await a.tester.pump(const Duration(seconds: 1));
+      await a.settle();
+      expect(find.byKey(const Key('voice_blocker_ownVoiceMissing')), findsOneWidget);
+      await a.shot('Tag a speaker before teaching Omi your voice: the card asks for your voice first');
       outcome.dismiss();
     },
   ),

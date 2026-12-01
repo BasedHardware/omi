@@ -1,0 +1,78 @@
+import 'package:flutter/material.dart';
+
+import 'package:omi/backend/schema/person.dart';
+import 'package:omi/pages/settings/widgets/voice_readiness.dart';
+import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/l10n_extensions.dart';
+
+/// The first line of a person's Voice section: recognized, learning, what is in the way (with the
+/// button that clears it), how much more speech is needed, or that there is no sample yet.
+class PersonVoiceStatus extends StatefulWidget {
+  const PersonVoiceStatus({super.key, required this.person});
+
+  final Person person;
+
+  @override
+  State<PersonVoiceStatus> createState() => _PersonVoiceStatusState();
+}
+
+class _PersonVoiceStatusState extends State<PersonVoiceStatus> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) loadVoiceReadiness(context);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final person = widget.person;
+    final name = person.name;
+    final state = person.voiceLearningState;
+    if (person.voiceReadiness == 'ready' || state == 'learned') {
+      return VoiceStatusLine(
+        key: const Key('person_voice_learned'),
+        leading: Icon(Icons.check, size: 18, color: OmiColors.success),
+        title: l10n.personVoiceRecognized(name),
+      );
+    }
+    if (state == 'pending' || person.voiceReadiness == 'saved_sample_awaiting_embedding') {
+      return VoiceStatusLine(
+        key: const Key('person_voice_pending'),
+        leading: const OmiSpinner(size: OmiSpinnerSize.small),
+        title: l10n.personVoiceLearning(name),
+        detail: l10n.speakerLabelVoiceDetail('pending', name),
+      );
+    }
+    final readiness = VoiceReadiness.of(context);
+    final blocker = readiness.blockerFor(state);
+    if (blocker != null) return VoiceBlockerLine(key: const Key('person_voice_blocked'), blocker: blocker, name: name);
+    if (state == 'needs_more_speech') {
+      final needed = person.voiceNeededSeconds;
+      return VoiceStatusLine(
+        key: const Key('person_voice_needs_more_speech'),
+        leading: Icon(Icons.schedule, size: 18, color: OmiColors.textSecondary),
+        title: l10n.speakerLabelVoiceStatus('other'),
+        detail: needed != null && needed > 0
+            ? l10n.personVoiceNeedsSeconds(needed.ceil(), name)
+            : l10n.speakerLabelVoiceDetail('other', name),
+      );
+    }
+    if (state == 'disabled') {
+      // The server said no; the settings that say why are still being read.
+      return VoiceStatusLine(
+        key: const Key('person_voice_checking'),
+        leading: const OmiSpinner(size: OmiSpinnerSize.small),
+        title: l10n.voiceNotSaved,
+      );
+    }
+    return VoiceStatusLine(
+      key: const Key('person_voice_no_sample'),
+      leading: Icon(Icons.graphic_eq, size: 18, color: OmiColors.textSecondary),
+      title: l10n.personVoiceNoSample,
+      detail: l10n.personVoiceNoSampleDetail(name),
+    );
+  }
+}

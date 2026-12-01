@@ -28598,6 +28598,198 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'If you start today, first charge around {date}'**
   String paywallTrialFirstChargeOn(String date);
+
+  /// People page, top card 'Teach Omi to recognize voices': title shown while one of the three setup steps is still missing
+  ///
+  /// In en, this message translates to:
+  /// **'Teach Omi to recognize voices'**
+  String get voiceSetupTitle;
+
+  /// People page, top card 'Teach Omi to recognize voices': subtitle under the title; done/total are small counts of setup steps
+  ///
+  /// In en, this message translates to:
+  /// **'{done} of {total} steps done'**
+  String voiceSetupProgress(int done, int total);
+
+  /// People page, top card 'Teach Omi to recognize voices': title once every setup step is done
+  ///
+  /// In en, this message translates to:
+  /// **'Voice recognition is on'**
+  String get voiceSetupReadyTitle;
+
+  /// People page, top card 'Teach Omi to recognize voices': subtitle once setup is done; count = people whose voice Omi knows, total = all people
+  ///
+  /// In en, this message translates to:
+  /// **'{total, plural, =0{Name someone in a conversation and Omi will learn their voice} =1{Omi recognizes {count} of 1 person by voice} other{Omi recognizes {count} of {total} people by voice}}'**
+  String voiceSetupReadyCount(int total, int count);
+
+  /// People page, top card 'Teach Omi to recognize voices': setup step: Omi knows the user's own voice
+  ///
+  /// In en, this message translates to:
+  /// **'Your voice'**
+  String get voiceSetupOwnVoice;
+
+  /// People page, top card 'Teach Omi to recognize voices': detail under 'Your voice' when done
+  ///
+  /// In en, this message translates to:
+  /// **'Omi knows your voice'**
+  String get voiceSetupOwnVoiceDone;
+
+  /// People page, top card 'Teach Omi to recognize voices': detail under 'Your voice' when not done yet
+  ///
+  /// In en, this message translates to:
+  /// **'So Omi never mistakes you for someone else'**
+  String get voiceSetupOwnVoiceTodo;
+
+  /// People page, top card 'Teach Omi to recognize voices': setup step: recordings are kept in the user's private cloud storage
+  ///
+  /// In en, this message translates to:
+  /// **'Cloud audio'**
+  String get voiceSetupCloudAudio;
+
+  /// People page, top card 'Teach Omi to recognize voices': detail under 'Cloud audio' when on
+  ///
+  /// In en, this message translates to:
+  /// **'Recordings are saved, so Omi can learn from them'**
+  String get voiceSetupCloudAudioDone;
+
+  /// People page, top card 'Teach Omi to recognize voices': detail under 'Cloud audio' when off
+  ///
+  /// In en, this message translates to:
+  /// **'Omi learns each voice from saved recordings'**
+  String get voiceSetupCloudAudioTodo;
+
+  /// People page, top card 'Teach Omi to recognize voices': setup step: the setting that keeps a voice sample of people the user names
+  ///
+  /// In en, this message translates to:
+  /// **'Remember voices you name'**
+  String get voiceSetupRemember;
+
+  /// People page, top card 'Teach Omi to recognize voices': detail under 'Remember voices you name' when on
+  ///
+  /// In en, this message translates to:
+  /// **'Omi keeps a short sample of each person you name'**
+  String get voiceSetupRememberDone;
+
+  /// People page, top card 'Teach Omi to recognize voices': detail under 'Remember voices you name' when off
+  ///
+  /// In en, this message translates to:
+  /// **'Omi keeps a short sample when you name someone'**
+  String get voiceSetupRememberTodo;
+
+  /// Button (Title Case) that switches a voice setup step on
+  ///
+  /// In en, this message translates to:
+  /// **'Turn On'**
+  String get voiceSetupTurnOn;
+
+  /// Button (Title Case) that opens the flow where the user records their own voice
+  ///
+  /// In en, this message translates to:
+  /// **'Teach Omi'**
+  String get voiceSetupTeach;
+
+  /// Shown under 'Voice saving is off' after tagging a person; name is that person
+  ///
+  /// In en, this message translates to:
+  /// **'Turn it on so Omi can recognize {name} next time.'**
+  String voiceBlockerRememberDetail(String name);
+
+  /// After tagging a person: the voice was not learned because recordings are not saved to the cloud
+  ///
+  /// In en, this message translates to:
+  /// **'Cloud audio is off'**
+  String get voiceBlockerCloudTitle;
+
+  /// Under 'Cloud audio is off'; name is the tagged person
+  ///
+  /// In en, this message translates to:
+  /// **'Omi learns voices from saved recordings. Turn on cloud audio so it can recognize {name}.'**
+  String voiceBlockerCloudDetail(String name);
+
+  /// After tagging a person: settings are fine, but that conversation's audio was not saved
+  ///
+  /// In en, this message translates to:
+  /// **'No saved audio to learn from'**
+  String get voiceBlockerNoAudioTitle;
+
+  /// Under 'No saved audio to learn from'; name is the tagged person
+  ///
+  /// In en, this message translates to:
+  /// **'Label {name} in a newer conversation and Omi will learn their voice.'**
+  String voiceBlockerNoAudioDetail(String name);
+
+  /// After tagging a person: the voice was not learned because Omi does not know the user's own voice yet
+  ///
+  /// In en, this message translates to:
+  /// **'Omi needs your voice first'**
+  String get voiceBlockerOwnVoiceTitle;
+
+  /// Under 'Omi needs your voice first'; name is the tagged person
+  ///
+  /// In en, this message translates to:
+  /// **'Teach Omi your voice so it never mistakes you for {name}.'**
+  String voiceBlockerOwnVoiceDetail(String name);
+
+  /// Confirmation after the user fixed the setting that blocked learning a voice; name is that person
+  ///
+  /// In en, this message translates to:
+  /// **'Done. Omi will learn {name}\'s voice next time you talk.'**
+  String voiceBlockerFixed(String name);
+
+  /// After tagging a person, briefly, while Omi checks why the voice was not learned
+  ///
+  /// In en, this message translates to:
+  /// **'Voice not saved'**
+  String get voiceNotSaved;
+
+  /// Section header on a person's page about recognizing their voice
+  ///
+  /// In en, this message translates to:
+  /// **'Voice'**
+  String get personVoiceSection;
+
+  /// Person page, Voice section: the voice is learned; name is the person
+  ///
+  /// In en, this message translates to:
+  /// **'Omi recognizes {name}\'s voice'**
+  String personVoiceRecognized(String name);
+
+  /// Person page, Voice section: the voice is being learned right now
+  ///
+  /// In en, this message translates to:
+  /// **'Learning {name}\'s voice…'**
+  String personVoiceLearning(String name);
+
+  /// Person page, Voice section: Omi has never heard a usable sample of this person
+  ///
+  /// In en, this message translates to:
+  /// **'No voice sample yet'**
+  String get personVoiceNoSample;
+
+  /// Under 'No voice sample yet'; name is the person
+  ///
+  /// In en, this message translates to:
+  /// **'Label {name} in a conversation and Omi will keep a short voice sample.'**
+  String personVoiceNoSampleDetail(String name);
+
+  /// Person page, Voice section: how much more clear speech Omi needs to learn the voice
+  ///
+  /// In en, this message translates to:
+  /// **'{seconds, plural, =1{About 1 more second of clear speech from {name} will do it.} other{About {seconds} more seconds of clear speech from {name} will do it.}}'**
+  String personVoiceNeedsSeconds(int seconds, String name);
+
+  /// Confidence sheet, how to reach Confirmed: voice setup (People page) is incomplete
+  ///
+  /// In en, this message translates to:
+  /// **'Omi also needs a voice sample of {name}. Finish voice setup in People first.'**
+  String confidenceNextVoiceSetup(String name);
+
+  /// Confidence sheet, how to reach Confirmed: a voice sample is missing and setup is complete
+  ///
+  /// In en, this message translates to:
+  /// **'Omi also needs a voice sample of {name}. Label them in a conversation.'**
+  String confidenceNextVoiceLabel(String name);
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

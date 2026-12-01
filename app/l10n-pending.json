@@ -1,0 +1,238 @@
+{
+ "strings": [
+  {
+   "key": "voiceSetupTitle",
+   "en": "Teach Omi to recognize voices",
+   "description": "People page, top card 'Teach Omi to recognize voices': title shown while one of the three setup steps is still missing"
+  },
+  {
+   "key": "voiceSetupProgress",
+   "en": "{done} of {total} steps done",
+   "description": "People page, top card 'Teach Omi to recognize voices': subtitle under the title; done/total are small counts of setup steps",
+   "placeholders": {
+    "done": {
+     "type": "int"
+    },
+    "total": {
+     "type": "int"
+    }
+   }
+  },
+  {
+   "key": "voiceSetupReadyTitle",
+   "en": "Voice recognition is on",
+   "description": "People page, top card 'Teach Omi to recognize voices': title once every setup step is done"
+  },
+  {
+   "key": "voiceSetupReadyCount",
+   "en": "{total, plural, =0{Name someone in a conversation and Omi will learn their voice} =1{Omi recognizes {count} of 1 person by voice} other{Omi recognizes {count} of {total} people by voice}}",
+   "description": "People page, top card 'Teach Omi to recognize voices': subtitle once setup is done; count = people whose voice Omi knows, total = all people",
+   "placeholders": {
+    "total": {
+     "type": "int"
+    },
+    "count": {
+     "type": "int"
+    }
+   }
+  },
+  {
+   "key": "voiceSetupOwnVoice",
+   "en": "Your voice",
+   "description": "People page, top card 'Teach Omi to recognize voices': setup step: Omi knows the user's own voice"
+  },
+  {
+   "key": "voiceSetupOwnVoiceDone",
+   "en": "Omi knows your voice",
+   "description": "People page, top card 'Teach Omi to recognize voices': detail under 'Your voice' when done"
+  },
+  {
+   "key": "voiceSetupOwnVoiceTodo",
+   "en": "So Omi never mistakes you for someone else",
+   "description": "People page, top card 'Teach Omi to recognize voices': detail under 'Your voice' when not done yet"
+  },
+  {
+   "key": "voiceSetupCloudAudio",
+   "en": "Cloud audio",
+   "description": "People page, top card 'Teach Omi to recognize voices': setup step: recordings are kept in the user's private cloud storage"
+  },
+  {
+   "key": "voiceSetupCloudAudioDone",
+   "en": "Recordings are saved, so Omi can learn from them",
+   "description": "People page, top card 'Teach Omi to recognize voices': detail under 'Cloud audio' when on"
+  },
+  {
+   "key": "voiceSetupCloudAudioTodo",
+   "en": "Omi learns each voice from saved recordings",
+   "description": "People page, top card 'Teach Omi to recognize voices': detail under 'Cloud audio' when off"
+  },
+  {
+   "key": "voiceSetupRemember",
+   "en": "Remember voices you name",
+   "description": "People page, top card 'Teach Omi to recognize voices': setup step: the setting that keeps a voice sample of people the user names"
+  },
+  {
+   "key": "voiceSetupRememberDone",
+   "en": "Omi keeps a short sample of each person you name",
+   "description": "People page, top card 'Teach Omi to recognize voices': detail under 'Remember voices you name' when on"
+  },
+  {
+   "key": "voiceSetupRememberTodo",
+   "en": "Omi keeps a short sample when you name someone",
+   "description": "People page, top card 'Teach Omi to recognize voices': detail under 'Remember voices you name' when off"
+  },
+  {
+   "key": "voiceSetupTurnOn",
+   "en": "Turn On",
+   "description": "Button (Title Case) that switches a voice setup step on"
+  },
+  {
+   "key": "voiceSetupTeach",
+   "en": "Teach Omi",
+   "description": "Button (Title Case) that opens the flow where the user records their own voice"
+  },
+  {
+   "key": "voiceBlockerRememberDetail",
+   "en": "Turn it on so Omi can recognize {name} next time.",
+   "description": "Shown under 'Voice saving is off' after tagging a person; name is that person",
+   "placeholders": {
+    "name": {
+     "type": "String"
+    }
+   }
+  },
+  {
+   "key": "voiceBlockerCloudTitle",
+   "en": "Cloud audio is off",
+   "description": "After tagging a person: the voice was not learned because recordings are not saved to the cloud"
+  },
+  {
+   "key": "voiceBlockerCloudDetail",
+   "en": "Omi learns voices from saved recordings. Turn on cloud audio so it can recognize {name}.",
+   "description": "Under 'Cloud audio is off'; name is the tagged person",
+   "placeholders": {
+    "name": {
+     "type": "String"
+    }
+   }
+  },
+  {
+   "key": "voiceBlockerNoAudioTitle",
+   "en": "No saved audio to learn from",
+   "description": "After tagging a person: settings are fine, but that conversation's audio was not saved"
+  },
+  {
+   "key": "voiceBlockerNoAudioDetail",
+   "en": "Label {name} in a newer conversation and Omi will learn their voice.",
+   "description": "Under 'No saved audio to learn from'; name is the tagged person",
+   "placeholders": {
+    "name": {
+     "type": "String"
+    }
+   }
+  },
+  {
+   "key": "voiceBlockerOwnVoiceTitle",
+   "en": "Omi needs your voice first",
+   "description": "After tagging a person: the voice was not learned because Omi does not know the user's own voice yet"
+  },
+  {
+   "key": "voiceBlockerOwnVoiceDetail",
+   "en": "Teach Omi your voice so it never mistakes you for {name}.",
+   "description": "Under 'Omi needs your voice first'; name is the tagged person",
+   "placeholders": {
+    "name": {
+     "type": "String"
+    }
+   }
+  },
+  {
+   "key": "voiceBlockerFixed",
+   "en": "Done. Omi will learn {name}'s voice next time you talk.",
+   "description": "Confirmation after the user fixed the setting that blocked learning a voice; name is that person",
+   "placeholders": {
+    "name": {
+     "type": "String"
+    }
+   }
+  },
+  {
+   "key": "voiceNotSaved",
+   "en": "Voice not saved",
+   "description": "After tagging a person, briefly, while Omi checks why the voice was not learned"
+  },
+  {
+   "key": "personVoiceSection",
+   "en": "Voice",
+   "description": "Section header on a person's page about recognizing their voice"
+  },
+  {
+   "key": "personVoiceRecognized",
+   "en": "Omi recognizes {name}'s voice",
+   "description": "Person page, Voice section: the voice is learned; name is the person",
+   "placeholders": {
+    "name": {
+     "type": "String"
+    }
+   }
+  },
+  {
+   "key": "personVoiceLearning",
+   "en": "Learning {name}'s voice…",
+   "description": "Person page, Voice section: the voice is being learned right now",
+   "placeholders": {
+    "name": {
+     "type": "String"
+    }
+   }
+  },
+  {
+   "key": "personVoiceNoSample",
+   "en": "No voice sample yet",
+   "description": "Person page, Voice section: Omi has never heard a usable sample of this person"
+  },
+  {
+   "key": "personVoiceNoSampleDetail",
+   "en": "Label {name} in a conversation and Omi will keep a short voice sample.",
+   "description": "Under 'No voice sample yet'; name is the person",
+   "placeholders": {
+    "name": {
+     "type": "String"
+    }
+   }
+  },
+  {
+   "key": "personVoiceNeedsSeconds",
+   "en": "{seconds, plural, =1{About 1 more second of clear speech from {name} will do it.} other{About {seconds} more seconds of clear speech from {name} will do it.}}",
+   "description": "Person page, Voice section: how much more clear speech Omi needs to learn the voice",
+   "placeholders": {
+    "seconds": {
+     "type": "int"
+    },
+    "name": {
+     "type": "String"
+    }
+   }
+  },
+  {
+   "key": "confidenceNextVoiceSetup",
+   "en": "Omi also needs a voice sample of {name}. Finish voice setup in People first.",
+   "description": "Confidence sheet, how to reach Confirmed: voice setup (People page) is incomplete",
+   "placeholders": {
+    "name": {
+     "type": "String"
+    }
+   }
+  },
+  {
+   "key": "confidenceNextVoiceLabel",
+   "en": "Omi also needs a voice sample of {name}. Label them in a conversation.",
+   "description": "Confidence sheet, how to reach Confirmed: a voice sample is missing and setup is complete",
+   "placeholders": {
+    "name": {
+     "type": "String"
+    }
+   }
+  }
+ ]
+}

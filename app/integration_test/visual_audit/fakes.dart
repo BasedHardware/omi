@@ -13,6 +13,8 @@ import 'package:omi/services/wals/storage_clear.dart';
 import 'package:omi/services/wals/wal_derived_sync_views.dart';
 import 'package:omi/backend/http/api/memories.dart';
 import 'package:omi/backend/http/api/users.dart';
+import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/backend/schema/gen/speaker_tag_prompts_wire.g.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/capture_group.dart';
 import 'package:omi/backend/schema/schema.dart';
@@ -110,6 +112,29 @@ List<SingleChildWidget> defaultAuditProviders({UsageProvider Function()? usage})
       ChangeNotifierProvider(create: (_) => AuthenticationProvider(initializeListeners: false)),
       ChangeNotifierProvider(create: (_) => SpeakerTagPromptsProvider()),
     ];
+
+/// The three things voice learning needs (the owner's own voice, cloud audio, Remember voices), as
+/// the People card, the person page and the tag outcome card read them. Only the two settings
+/// fetchers and writers are local; the providers are the production ones.
+List<SingleChildWidget> auditVoiceSettings({bool ownVoice = true, bool cloudAudio = true, bool rememberVoices = true}) {
+  var remember = rememberVoices;
+  return [
+    ChangeNotifierProvider<UserProvider>.value(
+      value: UserProvider(privateCloudSyncFetcher: () async => cloudAudio, privateCloudSyncSetter: (_) async => true),
+    ),
+    ChangeNotifierProvider<SpeakerTagPromptsProvider>.value(
+      value: SpeakerTagPromptsProvider(
+        fetchSettings: () async => ApiSuccess(GeneratedVoiceProfileSettings(saveOtherVoiceProfiles: remember)),
+        updateSettings: ({saveOtherVoiceProfiles, speakerTagPromptsEnabled, required source}) async {
+          remember = saveOtherVoiceProfiles ?? remember;
+          return ApiSuccess(GeneratedVoiceProfileSettings(saveOtherVoiceProfiles: remember));
+        },
+        emit: (_) {},
+      ),
+    ),
+    ChangeNotifierProvider<HomeProvider>.value(value: HomeProvider()..hasSpeakerProfile = ownVoice),
+  ];
+}
 
 /// A device provider with no BLE behind it.
 class AuditDeviceProvider extends ChangeNotifier implements DeviceProvider {

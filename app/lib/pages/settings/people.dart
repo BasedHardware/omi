@@ -6,14 +6,15 @@ import 'package:omi/pages/settings/people_clean_up_page.dart';
 import 'package:omi/pages/settings/person_name_dialog.dart';
 import 'package:omi/pages/settings/widgets/people_list.dart';
 import 'package:omi/pages/settings/widgets/voice_profile_settings_section.dart';
+import 'package:omi/pages/settings/widgets/voice_setup_card.dart';
 import 'package:omi/providers/people_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/widgets/extensions/functions.dart';
 
-/// Settings → Voice & People → People: the shared [PeopleList] with the management chrome — Select
-/// (plain selection or Clean Up), Add, the Clean Up banner, and the Voice Recognition switches.
+/// People: the shared [PeopleList] with the management chrome — Select (plain selection or Clean
+/// Up), Add, the Clean Up banner — under the voice setup card, and the voice settings at the end.
 class UserPeoplePage extends StatefulWidget {
   const UserPeoplePage({super.key});
 
@@ -182,6 +183,8 @@ class _UserPeoplePageState extends State<UserPeoplePage> {
               onChanged: _changeQuery,
               onCleared: () => _changeQuery(''),
             ),
+          // Not while searching or selecting: the list is the task then.
+          if (!selecting && _query.trim().isEmpty) VoiceSetupCard(people: provider.people),
         ],
         trailing: [
           if (!selecting) ...[const SizedBox(height: OmiSpacing.lg), const VoiceProfileSettingsSection()],
