@@ -1,7 +1,6 @@
 // Home's capture surfaces where the app really draws them: the live card at the top of Home, the
-// record button to the right of the floating Ask Omi bar, the device chip in the header,
-// the sheets they open, and the live page. The frame mirrors HomePage's layout; its Ask Omi bar
-// is a copy of HomePage._buildChatBar (private there).
+// floating Ask Omi bar, the device chip in the header, the sheets they open, and the live page.
+// The frame mirrors HomePage's layout; its Ask Omi bar is HomePage._buildChatBar's widget.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
@@ -261,7 +260,7 @@ class _AskOmiBar extends StatelessWidget {
   const _AskOmiBar();
 
   @override
-  Widget build(BuildContext context) => const HomeAskAnythingButton();
+  Widget build(BuildContext context) => const HomeAskOmiButton();
 }
 
 Future<void> _runHome(
@@ -389,7 +388,7 @@ CaptureWedgeMonitor _seededCaptureAttention() {
   return monitor;
 }
 
-const _home = 'lib/pages/home/page.dart (Home: live card, record button, device chip)';
+const _home = 'lib/pages/home/page.dart (Home: live card, Ask Omi bar, device chip)';
 const _live = 'lib/pages/episodes/live_episode_page.dart (LiveEpisodePage)';
 
 final captureScenarios = <AuditScenario>[
