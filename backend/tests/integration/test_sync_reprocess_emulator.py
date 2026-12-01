@@ -70,7 +70,7 @@ def test_concurrent_appends_claim_once_and_run_once(store):
     assert len(tasks) == 1
     row = client.collection(reprocess.COLLECTION).document(reprocess.key(uid, 'c')).get().to_dict()
     assert row['version'] == 8
-    process = Mock()
+    process = Mock(return_value=None)
     reprocess.run(reprocess.key(uid, 'c'), tasks[-1]['task_token'], process, now=600)
     process.assert_called_once_with(uid, 'c', 'en')
     assert not client.collection(reprocess.COLLECTION).document(reprocess.key(uid, 'c')).get().exists
@@ -84,9 +84,10 @@ def test_crash_between_dirty_commit_and_enqueue_repaired_by_sweep(store, monkeyp
         reprocess.mark(uid, 'c', 'en', now=0)
     assert not tasks
     monkeypatch.setattr(reprocess, '_enqueue', enqueue)
+    monkeypatch.setattr(reprocess, '_wake_exists', lambda _row: False)
     result = reprocess.sweep(now=600)
     assert result['repaired'] >= 1 and result['error'] == 0
-    process = Mock()
+    process = Mock(return_value=None)
     task = next(row for row in tasks if row['uid'] == uid)
     reprocess.run(reprocess.key(uid, 'c'), task['task_token'], process, now=600)
     process.assert_called_once()
@@ -103,7 +104,7 @@ def test_crashed_worker_and_append_during_processing_remain_owed(store):
     token = next(row['task_token'] for row in reversed(tasks) if row['uid'] == uid)
     reprocess.run(key, token, lambda *args: reprocess.mark(*args, now=2401), now=2400)
     assert client.collection(reprocess.COLLECTION).document(key).get().exists
-    process = Mock()
+    process = Mock(return_value=None)
     reprocess.run(key, tasks[-1]['task_token'], process, now=3001)
     process.assert_called_once()
     assert not client.collection(reprocess.COLLECTION).document(key).get().exists

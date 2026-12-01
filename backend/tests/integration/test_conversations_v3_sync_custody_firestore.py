@@ -340,7 +340,7 @@ async def test_reconcile_route_uses_real_processing_persistence_outcome(processi
         monkeypatch.setattr(db.pipeline_ledger, 'record_summary', lambda *a, **kw: None)
         monkeypatch.setattr(db, 'invalidate_people_stats_cache', lambda *_: None)
     monkeypatch.setattr(v3, 'backoff_state', lambda *_: (None, None))
-    monkeypatch.setattr(v3, 'load', lambda *_: ({}, {}, []))
+    monkeypatch.setattr(v3, 'load', lambda _uid, *, lease_token: ({}, {}, []))
     monkeypatch.setattr(service.context, 'outline_sources', lambda *_: ({}, [], []))
     monkeypatch.setattr(service, '_commit', lambda *a, **kw: set())
     original_pending_processing = service.pending_processing
