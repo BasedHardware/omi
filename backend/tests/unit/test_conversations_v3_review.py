@@ -1462,3 +1462,104 @@ def test_end_to_summary_is_split_by_how_the_conversation_ended_and_leaves_backen
     keep = next(rule for rule in config['spec']['endpoints'][0]['metricRelabeling'] if rule['action'] == 'keep')
     for suffix in ('bucket', 'count', 'sum'):
         assert re.fullmatch(keep['regex'], f'omi_conversations_v3_end_to_summary_seconds_{suffix}')
+
+
+def test_end_to_summary_companion_copies_the_legacy_sample_and_splits_the_flag(monkeypatch):
+    from config import reliability_experiments
+    from unittest.mock import Mock, call
+
+    legacy, by_arm = Mock(), Mock()
+    monkeypatch.setattr(service.metrics, 'SUMMARY_LATENCY', legacy)
+    monkeypatch.setattr(service.metrics, 'SUMMARY_LATENCY_BY_ARM', by_arm)
+    monkeypatch.delenv(reliability_experiments.ENV, raising=False)
+    monkeypatch.setattr(
+        reliability_experiments, '_resolver', lambda key, uid: key == 'fast_end_feedback' and uid == 'in'
+    )
+    for manual, uid in ((False, 'in'), (True, 'out')):
+        service.metrics.observe_summary_latency({'finished_at': AT}, manual, AT + timedelta(seconds=45), uid)
+    assert legacy.labels.call_args_list == [call('auto'), call('manual')]
+    assert by_arm.labels.call_args_list == [call('auto', 'on'), call('manual', 'off')]
+    assert by_arm.labels.return_value.observe.call_args_list == [call(45), call(45)]
+
+
+def test_server_summary_clock_prefers_the_manual_cut_when_it_is_later_than_landing(monkeypatch):
+    from config.conversations_v3 import SPEECH_LANDED_FIELD
+    from unittest.mock import Mock
+
+    histogram = Mock()
+    monkeypatch.setattr(service.metrics, 'SERVER_TO_SUMMARY', histogram)
+    row = {
+        'manual_end': True,
+        'finished_at': AT,
+        'v3_manual_cut_at': AT + timedelta(seconds=35),
+        SPEECH_LANDED_FIELD: AT + timedelta(seconds=20),
+    }
+    service.metrics.observe_server_to_summary(row, AT + timedelta(seconds=65))
+    service.metrics.observe_server_to_summary({'manual_end': True, 'finished_at': AT}, AT)
+    histogram.labels.assert_called_once_with('manual')
+    histogram.labels.return_value.observe.assert_called_once_with(30)
+
+
+def test_planner_carries_latest_contributing_transcript_landing_to_derived_row():
+    from config.conversations_v3 import SPEECH_LANDED_FIELD
+    from utils.conversations.v3 import outline, planner
+
+    first = source('first', **{SPEECH_LANDED_FIELD: AT + timedelta(seconds=100)})
+    second = source(
+        'second',
+        started_at=AT + timedelta(seconds=20),
+        finished_at=AT + timedelta(seconds=30),
+        **{SPEECH_LANDED_FIELD: AT + timedelta(seconds=120)},
+    )
+    other = source('other', **{SPEECH_LANDED_FIELD: AT + timedelta(seconds=500)})
+    groups = outline.stretches([first, second], AT + timedelta(minutes=20))
+    window = {'lines': groups[0]['lines'], 'finished': True, 'kind': 'conversation', 'title': 'Title', 'line': ''}
+    row = planner.build('u', window, {r['id']: r for r in (first, second, other)})
+    assert row[SPEECH_LANDED_FIELD] == second[SPEECH_LANDED_FIELD]
+
+
+def test_speech_gaps_are_observed_at_group_lock_once_across_topic_splits_and_replays(monkeypatch):
+    from unittest.mock import Mock, call
+    from utils.conversations.v3 import outline, planner
+
+    segments = [
+        {'text': 'first', 'start': 0, 'end': 20},
+        {'text': 'overlap', 'start': 5, 'end': 8},
+        {'text': 'second', 'start': 155, 'end': 165},
+        {'text': 'third', 'start': 385, 'end': 395},
+    ]
+    record = source(transcript_segments=segments)
+    openings = outline.stretches([record], AT + timedelta(seconds=400))
+    settled = outline.stretches([record], AT + timedelta(minutes=20))
+    key = planner.stretch_key(settled[0])
+    prefix = {'id': 'prefix', planner.STRETCH_FIELD: key, 'status': 'completed'}
+    open_tail = {'id': 'tail', planner.STRETCH_FIELD: key, 'status': 'in_progress'}
+    done_tail = {**open_tail, 'status': 'processing'}
+    gaps, max_gap = Mock(), Mock()
+    monkeypatch.setattr(service.metrics, 'SPEECH_GAP', gaps)
+    monkeypatch.setattr(service.metrics, 'MAX_SPEECH_GAP', max_gap)
+
+    service._observe_settled_speech_gaps(
+        openings, [prefix, open_tail], {'prefix': prefix}, {'r': record}, continuity=False
+    )
+    assert not gaps.observe.called and not max_gap.observe.called
+    service._observe_settled_speech_gaps(
+        settled, [prefix, done_tail], {'prefix': prefix, 'tail': open_tail}, {'r': record}, continuity=False
+    )
+    service._observe_settled_speech_gaps(
+        settled, [prefix, done_tail], {'prefix': prefix, 'tail': done_tail}, {'r': record}, continuity=False
+    )
+    assert gaps.observe.call_args_list == [call(135), call(220)]
+    max_gap.observe.assert_called_once_with(220)
+
+
+def test_group_gap_subtracts_unrecorded_reconnect_time(monkeypatch):
+    from utils.conversations.v3 import outline
+
+    lines = [
+        {'conversation_id': 'a', 'start': AT, 'end': AT + timedelta(seconds=10)},
+        {'conversation_id': 'b', 'start': AT + timedelta(seconds=150), 'end': AT + timedelta(seconds=170)},
+    ]
+    monkeypatch.setattr(outline, 'unrecorded', lambda *_: timedelta(seconds=45))
+    assert list(outline.speech_gaps(lines, {}, continuity=True)) == [95]
+    assert list(outline.speech_gaps(lines, {}, continuity=False)) == [140]

@@ -1827,6 +1827,7 @@ def persist_processing_result_with_lifecycle(
     from database.conversations_v3_fence import permits, wake_repairs
     from database.conversation_processing_result import stamp_native_visibility, update_fields
     from database.recurring_voice_privacy import filter_processing_write
+    from utils.conversations.v3 import metrics as v3_metrics
 
     conversation_data.pop('updated_at', None)
     if 'audio_base64_url' in conversation_data:
@@ -1846,12 +1847,15 @@ def persist_processing_result_with_lifecycle(
     terminal_refusal = None
     ledger_stages: tuple[str, ...] = ()
     source_revision = 0
+    first_v3_summary = None
     family_enabled = terminal_settled.serving(uid)
     repairs = []
 
     @firestore.transactional
     def _persist(transaction) -> Literal['stored', 'fenced'] | conversations_v3_fence.PersistenceDecline:
         nonlocal stale_sync_revision, first_completed, summary_receipt, summary_changed, notes_refresh_state_write, delivery_outcome, terminal_refusal, ledger_stages, source_revision
+        nonlocal first_v3_summary
+        first_v3_summary = None
         repairs.clear()
         terminal_refusal = None
         summary_changed = False
@@ -2104,7 +2108,12 @@ def persist_processing_result_with_lifecycle(
 
         _offload_processing_transcript(uid, write_data, existing)
         stamp_native_visibility(existing, write_data)
+        # merge_result may restore a stored outline to an empty processing write.
+        has_summary = write_data.get('summary_output_present')
         summary_receipt = summary_delivery.merge_result(existing, write_data, uid)
+        if has_summary and v3_metrics.first_summary_store(existing):
+            write_data[v3_metrics.FIRST_SUMMARY_STORED_FIELD] = True
+            first_v3_summary = existing
         ledger_stages = pipeline_ledger.summary_stages(summary_receipt)
         delivery_outcome = summary_terminal_outcome(existing, write_data)
         summary_changed = processing_backlog.stage_transition(
@@ -2151,6 +2160,10 @@ def persist_processing_result_with_lifecycle(
             outcome if isinstance(outcome, conversations_v3_fence.PersistenceDecline) else None,
         )
     persisted = outcome == 'stored'
+    if persisted and first_v3_summary is not None:
+        v3_metrics.safe_metric(
+            lambda: v3_metrics.observe_server_to_summary(first_v3_summary, datetime.now(timezone.utc))
+        )
     if persisted and ledger_stages:
         # After the real commit, in the ledger's own fenced transaction.
         pipeline_ledger.record_summary(

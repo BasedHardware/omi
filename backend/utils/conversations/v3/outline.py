@@ -206,6 +206,22 @@ def unrecorded(earlier, later, left, right):
     return max(timedelta(0), min(right, gap[1]) - max(left, gap[0]))
 
 
+def speech_gaps(lines, recordings, *, continuity):
+    """Positive gaps between speech intervals in a group, with overlapping lines treated as one interval."""
+    right = None
+    for line in lines:
+        left = line['start']
+        if right is not None and left > right:
+            gap = left - right
+            if continuity:
+                # At a lower silence threshold the builder discounts a reconnect's missing audio too.
+                gap -= unrecorded(recordings.get(right_rid), recordings.get(line['conversation_id']), right, left)
+            if gap > timedelta(0):
+                yield gap.total_seconds()
+        if right is None or line['end'] >= right:
+            right, right_rid = line['end'], line['conversation_id']
+
+
 def _held_cuts(members, lines, now, silence_gap, continuity):
     """``{cut: (until, finishing recording id, awaited rows)}`` for manual-end cuts that wait for speech.
 

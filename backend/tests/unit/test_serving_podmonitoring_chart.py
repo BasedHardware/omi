@@ -133,6 +133,14 @@ def test_serving_podmonitoring_render(chart, values_suffix, stage):
             'omi_stt_cost_routing_snapshot_timestamp_seconds',
         ):
             assert re.fullmatch(expression, name), name
+        for name in (
+            'omi_conversations_v3_end_or_landing_to_summary_seconds_bucket',
+            'omi_conversations_v3_summary_wait_total',
+            'omi_conversations_v3_fast_finish_skipped_total',
+            'omi_batch_pipeline_admitted_to_text_by_priority_seconds_count',
+        ):
+            # These diagnostic families get the lower-cost 120s production scrape.
+            assert not re.fullmatch(bulk_endpoint['metricRelabeling'][0]['regex'], name), name
         # All application metrics referenced by a GMP page retain 15s resolution.
         from scripts.alert_backtest import metric_names
 
