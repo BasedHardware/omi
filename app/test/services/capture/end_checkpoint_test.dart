@@ -8,8 +8,11 @@ import 'package:http/http.dart' as http;
 
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/services/capture/end_checkpoint.dart';
+import 'package:omi/services/wals/sync_upload_batch.dart';
+import 'package:omi/services/wals/wal.dart';
 
 void main() {
   group('pendant end marker', () {
@@ -84,6 +87,32 @@ void main() {
       EndCheckpointUploads.tag('mobile_batch/abc.bin', 'end-7');
       expect(EndCheckpointUploads.endIdFor(['/data/wals/mobile_batch/abc.bin']), 'end-7');
       expect(EndCheckpointUploads.endIdFor(['/data/wals/mobile_batch/other.bin']), isNull);
+    });
+
+    test('pending earlier uploads prevent the closing file from certifying a drained End', () {
+      Wal batchWal(int start, WalStatus status) => Wal(
+            timerStart: start,
+            codec: BleAudioCodec.opus,
+            seconds: 1,
+            status: status,
+            storage: WalStorage.disk,
+            recordingSessionId: 'recording',
+            filePath: 'audio_omimobilebatch_$start.bin',
+          );
+      final earlier = batchWal(100, WalStatus.uploaded);
+      final closing = batchWal(101, WalStatus.miss);
+      final later = batchWal(102, WalStatus.miss);
+      EndCheckpointUploads.tag(closing.filePath!, 'end-7');
+      clearEndTagForUncommittedPrefix(closing, [closing, later]);
+      expect(EndCheckpointUploads.endIdFor([closing.filePath!]), 'end-7');
+      final batches = nextSyncUploadBatch([earlier, closing], 102);
+      expect(batches, [closing]);
+      clearEndTagForUncommittedPrefix(closing, [earlier, closing, later]);
+      expect(EndCheckpointUploads.endIdFor([closing.filePath!]), isNull);
+      earlier.status = WalStatus.synced;
+      EndCheckpointUploads.tag(closing.filePath!, 'end-8');
+      clearEndTagForUncommittedPrefix(closing, [earlier, closing, later]);
+      expect(EndCheckpointUploads.endIdFor([closing.filePath!]), 'end-8');
     });
   });
 

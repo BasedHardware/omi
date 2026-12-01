@@ -1473,7 +1473,7 @@ Future<UploadFilesResult> uploadLocalFilesV2(
     var url = '${Env.apiBaseUrl}v2/sync-local-files';
     // A batch file sealed at an End names it, so the server finalizes that conversation once the
     // file is transcribed (end checkpoint).
-    final endId = EndCheckpointUploads.endIdFor(files.map((file) => file.path));
+    final endId = files.length == 1 ? EndCheckpointUploads.endIdFor([files.single.path]) : null;
     final query = <String, String>{
       if (endId != null) 'end_id': endId,
       if (conversationId != null && conversationId.isNotEmpty) 'conversation_id': conversationId,

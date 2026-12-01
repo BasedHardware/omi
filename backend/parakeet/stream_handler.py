@@ -505,13 +505,16 @@ class StreamSession:
     async def flush_checkpoint(self) -> List[Dict[str, Any]]:
         # Consume the residual PCM on this side of the cut. Keep the stream clock
         # and speaker centroids, but give the following utterance a fresh decoder.
-        partial = bytes(self._pcm_buf)
-        if partial:
+        complete_bytes = len(self._pcm_buf) // self._bytes_per_sample * self._bytes_per_sample
+        if complete_bytes:
+            partial = self._normalize_pcm16(bytes(self._pcm_buf[:complete_bytes]))
             self._asr_audio_buf.extend(partial)
+            if self._speech_start_s is None and self._run_vad(partial.ljust(self._vad_chunk_bytes, b'\0')):
+                self._speech_start_s = self._stream_offset_s
             if self._speech_start_s is not None:
                 self._pending_audio.extend(partial)
-            self._stream_offset_s += len(partial) / (self._sr * self._bytes_per_sample)
-            self._pcm_buf.clear()
+            self._stream_offset_s += complete_bytes / (self._sr * self._bytes_per_sample)
+        self._pcm_buf.clear()
         segments = await self.flush(include_short_speech=True)
         self._audio_buf.clear()
         self._asr_audio_buf.clear()

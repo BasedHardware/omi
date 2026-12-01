@@ -131,8 +131,8 @@ def _queue_end_tail_rewrite(uid: str, conversation_id: str, language: str) -> No
     """Pre-End speech landed after the conversation was finalized: queue its summary rewrite."""
     try:
         mark_enrichment(uid, conversation_id, language, end_tail=True)
-    except Exception:
-        logger.exception('End tail scheduling failed after transcript commit')
+    except Exception as error:
+        logger.warning('event=end_tail_schedule outcome=failed exception_type=%s', type(error).__name__)
 
 
 class LateTranscriptReplyError(RuntimeError):

@@ -143,5 +143,7 @@ abstract final class EndCheckpointUploads {
     return null;
   }
 
+  static void forget(String filePath) => _endIdByFile.remove(filePath);
+
   static void clearForTesting() => _endIdByFile.clear();
 }

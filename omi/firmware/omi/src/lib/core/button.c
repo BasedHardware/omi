@@ -137,17 +137,31 @@ static atomic_t waiting_frames;
 static void service_taps(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(tap_work, service_taps);
 
-static void send_tap(struct pending_tap *tap)
+static bool notify_can_retry(int error)
+{
+    return error == -ENOMEM || error == -EAGAIN || error == -ENOBUFS || error == -EBUSY;
+}
+
+static void send_tap(struct pending_tap *tap, bool ordered)
 {
     uint8_t payload[12] = {DOUBLE_TAP};
     sys_put_le32(tap->marker, payload + 8);
     int err = bt_gatt_notify(tap->conn, &button_service.attrs[1], payload, sizeof(payload));
+    if (ordered && tap->marker) {
+        /* Try the same short retries as audio while the pusher still owns the order. */
+        for (int attempt = 0; attempt < 2 && notify_can_retry(err); attempt++) {
+            k_sleep(K_MSEC(1));
+            err = bt_gatt_notify(tap->conn, &button_service.attrs[1], payload, sizeof(payload));
+        }
+    }
     if (err) {
         LOG_WRN("Double tap notify attempt %u failed: %d", 1 + tap->retries, err);
     }
     struct bt_conn *release = NULL;
     k_spinlock_key_t key = k_spin_lock(&tap_lock);
-    if ((err == -ENOMEM || err == -EAGAIN || err == -ENOBUFS || err == -EBUSY) && tap->retries < 3) {
+    if (notify_can_retry(err) && tap->retries < 3) {
+        /* A deferred notification can no longer prove ordering against the audio bearer. */
+        tap->marker = 0;
         tap->retries++;
         tap->due = k_uptime_get() + 100;
         tap->phase = TAP_READY;
@@ -187,7 +201,7 @@ static void service_taps(struct k_work *work)
             LOG_WRN("Double tap capture deadline expired");
         }
         if (send) {
-            send_tap(tap);
+            send_tap(tap, false);
         }
     }
     if (next != INT64_MAX) {
@@ -213,7 +227,7 @@ void button_audio_frame(struct bt_conn *conn, uint32_t frame, bool sent, uint16_
         }
         k_spin_unlock(&tap_lock, key);
         if (reached) {
-            send_tap(tap);
+            send_tap(tap, true);
         }
     }
 }

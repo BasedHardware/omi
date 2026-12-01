@@ -410,11 +410,20 @@ def build_app(
         dropped_before_flush = 0
         pending: asyncio.Queue[Utterance | None] = asyncio.Queue()
 
-        async def decode() -> None:
+        async def decode(
+            queue: asyncio.Queue[Utterance | None],
+            previous: "asyncio.Task[None] | None" = None,
+            dropped: int = 0,
+        ) -> None:
             # Beside the reader, never inside it: aiohttp answers the client's keepalive ping only
             # from receive(), so a reader that waited on the model stopped answering, and the
             # backend closed the socket (1006, keepalive ping timeout) while a sync backlog decoded.
-            while (utterance := await pending.get()) is not None:
+            if previous is not None:
+                await previous
+                if websocket.closed:
+                    return
+                await websocket.send_json({"type": "flush_failed" if dropped else "flushed"})
+            while (utterance := await queue.get()) is not None:
                 segment = await _live_segment(transcriber, live_executor, utterance)
                 if websocket.closed:
                     return  # nobody can receive the rest; stop holding live priority on the model
@@ -425,7 +434,7 @@ def build_app(
                 except ConnectionResetError:
                     return
 
-        decoder = asyncio.create_task(decode())
+        decoder = asyncio.create_task(decode(pending))
 
         def decoder_ended(task: "asyncio.Task[None]") -> None:
             if not task.cancelled() and task.exception() is not None:
@@ -447,10 +456,9 @@ def build_app(
                     for utterance in endpointer.flush():
                         pending.put_nowait(utterance)
                     pending.put_nowait(None)
-                    await decoder
-                    await websocket.send_json({"type": "flush_failed" if dropped_before_flush else "flushed"})
+                    pending = asyncio.Queue()
+                    decoder = asyncio.create_task(decode(pending, decoder, dropped_before_flush))
                     dropped_before_flush = 0
-                    decoder = asyncio.create_task(decode())
                     decoder.add_done_callback(decoder_ended)
                 elif message.type == WSMsgType.TEXT and message.data == "finalize":
                     finalize = True
@@ -468,6 +476,7 @@ def build_app(
         finally:
             if not decoder.done():
                 decoder.cancel()  # the client left: nobody reads what is still queued
+                await asyncio.gather(decoder, return_exceptions=True)
             active["streams"] -= 1
             logger.info("harness_local_stt event=stream_closed finalize=%s", finalize)
         return websocket

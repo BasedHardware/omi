@@ -249,6 +249,24 @@ const maxValidBatchesBeforeClockRecovery = 36;
 /// days ago stops deferring a backlog that is now alone.
 const drainRecordingShareWindowSeconds = 24 * 3600;
 
+/// An End-tagged upload can certify only a committed capture prefix. Leave incomplete
+/// prefixes to the existing bounded End wait and late-tail repair while uploading the audio normally.
+void clearEndTagForUncommittedPrefix(Wal closing, Iterable<Wal> indexed) {
+  final path = closing.filePath;
+  if (path == null || EndCheckpointUploads.endIdFor([path]) == null) return;
+  final session = closing.recordingSessionId;
+  if (session == null ||
+      indexed.any((wal) =>
+          !identical(wal, closing) &&
+          wal.filePath != path &&
+          wal.recordingSessionId == session &&
+          isMobileStandardBatchWal(wal) &&
+          wal.timerStart <= closing.timerStart &&
+          wal.status != WalStatus.synced)) {
+    EndCheckpointUploads.forget(path);
+  }
+}
+
 /// Upload priority for a pending set: live capture first (newest first), then
 /// the historical backlog oldest first, then unknown/future clocks. Untrusted
 /// clocks remain eligible for recovery, without spending valid audio's turn or

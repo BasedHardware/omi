@@ -3284,6 +3284,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
           recovered: oldest.recoveredMobileBatchHold,
           journalRecovery: journalRecovery,
         );
+        clearEndTagForUncommittedPrefix(batchWals.first, _wals);
         final result = await _uploadGate.upload(
           files,
           conversationId: batchWals.first.conversationId,
@@ -3638,6 +3639,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync {
         recovered: walToSync.recoveredMobileBatchHold,
         journalRecovery: mobileBatch ? _journalRecoveryForUpload([walToSync]) : null,
       );
+      clearEndTagForUncommittedPrefix(walToSync, _wals);
       final result = await _uploadGate.upload(
         [walFile],
         conversationId: walToSync.conversationId,

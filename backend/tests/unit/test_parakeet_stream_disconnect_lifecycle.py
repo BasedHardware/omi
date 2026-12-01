@@ -268,6 +268,27 @@ class TestReadyHandshake:
             transcribe.assert_awaited_once()
         assert session._stream_offset_s == pytest.approx(0.105)
 
+    @pytest.mark.asyncio
+    async def test_checkpoint_classifies_residual_start_without_advancing_clock_by_padding(self):
+        module = sys.modules['stream_handler']
+        with patch.object(module, '_get_vad_model', return_value=None):
+            session = module.StreamSession(sample_rate=16000)
+        session._stream_offset_s = 1.0
+        session._pcm_buf = bytearray(b'\x01\x00' * 80)
+
+        async def decode():
+            assert session._speech_start_s == 1.0
+            assert len(session._pending_audio) == 160
+            assert session._pending_audio != b'\x01\x00' * 80
+            return [{'text': 'short tail'}]
+
+        with patch.object(session, '_streaming_enabled', return_value=False), patch.object(
+            session, '_run_vad', return_value=True
+        ) as vad, patch.object(session, '_transcribe_utterance', side_effect=decode):
+            assert await session.flush_checkpoint() == [{'text': 'short tail'}]
+        assert len(vad.call_args.args[0]) == 1024
+        assert session._stream_offset_s == pytest.approx(1.005)
+
     def test_ready_frame_is_first_message_after_admission(self):
         mod, session, _ = _make_app()
 

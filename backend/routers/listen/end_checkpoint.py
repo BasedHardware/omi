@@ -65,19 +65,24 @@ async def drain(receiver, payload, buffer):
                 while getattr(receiver, '_replay_ingesting', False) or getattr(receiver.stt_socket, 'tail', None):
                     await asyncio.sleep(0.02)
                 sockets = receiver.stt_sockets_multi if host.is_multi_channel else [receiver.stt_socket]
-                for socket in sockets:
-                    await raw_transport(socket).checkpoint_flush()
-                while transcripts.checkpoint_pending:
-                    await asyncio.sleep(0.02)
-                value = end_checkpoint.receipt('drained', owner, through, transcripts.checkpoint_commits)
-                await client.set(key, json.dumps(value), ex=end_checkpoint.TTL)
-                status = 'drained'
+                provider_flushes = [getattr(raw_transport(socket), 'checkpoint_flush', None) for socket in sockets]
+                if not provider_flushes or not all(callable(flush) for flush in provider_flushes):
+                    logger.info('event=end_checkpoint_provider outcome=unsupported')
+                    status = 'unsupported'
+                else:
+                    for flush in provider_flushes:
+                        await flush()
+                    while transcripts.checkpoint_pending:
+                        await asyncio.sleep(0.02)
+                    value = end_checkpoint.receipt('drained', owner, through, transcripts.checkpoint_commits)
+                    await client.set(key, json.dumps(value), ex=end_checkpoint.TTL)
+                    status = 'drained'
     except Exception as error:
         logger.info('event=end_checkpoint_provider outcome=timeout exception_type=%s', type(error).__name__)
     finally:
         transcripts.checkpoint_pending = None
         transcripts.checkpoint_owner = None
-    if status == 'timeout':
+    if status in ('timeout', 'unsupported'):
         try:
             async with asyncio.timeout(0.15):
                 client = await redis_db.get_async_redis_client()
