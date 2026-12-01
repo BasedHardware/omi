@@ -128,15 +128,15 @@ async def authorize(store, leases: list[dict], *, now: float | None = None, budg
                 )
                 binding = job.get('projection_binding') or {}
                 intake = tx.get('intakes', binding.get('job_id', 'missing'))
-                return job, binding, intake
+                # Clock check plus a switch read, off the event loop; the seal records it
+                # so projection bills the same month.
+                return job, binding, intake, legacy_period(job)
 
             snapshot = await stage('read', store.run, read)
             if snapshot is None:
                 retries[segment] = 30
                 continue
-            job, binding, intake = snapshot
-            # Pure clock check; the seal records it so projection bills the same month.
-            legacy = legacy_period(job)
+            job, binding, intake, legacy = snapshot
             # Latest admission decision, not a sticky last denial: the same
             # transaction that seals (or defers) the unit records {reason,
             # outcome, at} so an outside reader can tell an exhausted-owner
