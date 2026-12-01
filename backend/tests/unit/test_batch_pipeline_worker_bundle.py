@@ -989,9 +989,9 @@ async def test_gpu_dispatch_overlaps_only_independent_fresh_checks(
     from collections import Counter
 
     if dispatch_switch is None:
-        monkeypatch.delenv('BATCH_DISPATCH_PARALLEL_CALLS', raising=False)
+        monkeypatch.delenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', raising=False)
     else:
-        monkeypatch.setenv('BATCH_DISPATCH_PARALLEL_CALLS', dispatch_switch)
+        monkeypatch.setenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', dispatch_switch)
     monkeypatch.setenv('BATCH_ADMISSION_PARALLEL_CALLS', str(flight_switch).lower())
     monkeypatch.setenv('STT_CAP_OFFLINE_ENFORCEMENT', 'true')
     store = MemoryStore()

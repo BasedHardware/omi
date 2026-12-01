@@ -227,8 +227,8 @@ def admission_parallel_calls_enabled() -> bool:
     return os.getenv('BATCH_ADMISSION_PARALLEL_CALLS', 'true').strip().lower() != 'false'
 
 
-def dispatch_parallel_calls_enabled() -> bool:
-    return os.getenv('BATCH_DISPATCH_PARALLEL_CALLS', 'false').strip().lower() == 'true'
+def dispatch_overlap_enabled() -> bool:
+    return os.getenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', 'false').strip().lower() == 'true'
 
 
 def idle_poll_max_seconds() -> float:

@@ -17,7 +17,7 @@ from config.batch_pipeline import (
     MAX_PUBLISH_CONCURRENCY,
     publish_concurrency as configured_publish_concurrency,
     admission_parallel_calls_enabled,
-    dispatch_parallel_calls_enabled,
+    dispatch_overlap_enabled,
     idle_poll_max_seconds,
 )
 from config.stt_cap_dispatch import offline_admission_enabled as cap_dispatch_enabled
@@ -407,7 +407,7 @@ class Pump:
                 if not self._draining_dispatch.done():
                     return {}
                 self._draining_dispatch = None
-            enabled = dispatch_parallel_calls_enabled() and admission_parallel_calls_enabled()
+            enabled = dispatch_overlap_enabled() and admission_parallel_calls_enabled()
             candidate = None
             if enabled and self.flights > 1:
                 peek = getattr(self.worker, 'dispatch_vad_candidate', None)
@@ -615,7 +615,7 @@ class Pump:
                     else:
                         worker_metrics.admission('unconfigured')
                     permitted = set(receipt.get('allowed') or [])
-                    if dispatch_parallel_calls_enabled() and admission_parallel_calls_enabled():
+                    if dispatch_overlap_enabled() and admission_parallel_calls_enabled():
                         permitted.difference_update(lost)
                     held = receipt.get('held_reason') or {}
                     retries = receipt.get('retry_after') or {}
@@ -629,7 +629,7 @@ class Pump:
             if prepare is not None and not (stop_event is not None and stop_event.is_set()):
                 prepared = prepare([v.item for v in leases if v.item.segment_id not in lost])
             if prepared is not None:
-                if dispatch_parallel_calls_enabled() and admission_parallel_calls_enabled() and self.flights > 1:
+                if dispatch_overlap_enabled() and admission_parallel_calls_enabled() and self.flights > 1:
                     offer = getattr(self.worker, 'offer_vad', None)
                     if offer:
                         segment_ids = prepared.segment_ids

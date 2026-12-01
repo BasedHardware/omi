@@ -759,7 +759,7 @@ def test_dispatch_overlap_renders_as_an_opt_in(arguments, expected):
     assert result.returncode == 0, result.stderr
     deployment = next(doc for doc in yaml.safe_load_all(result.stdout) if doc and doc['kind'] == 'Deployment')
     env = {v['name']: v.get('value') for v in deployment['spec']['template']['spec']['containers'][0]['env']}
-    assert env['BATCH_DISPATCH_PARALLEL_CALLS'] == expected
+    assert env['BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED'] == expected
 
 
 @pytest.mark.parametrize('arguments,expected', [((), 'true'), (('--set', 'worker.shardSpreadEnabled=false'), 'false')])

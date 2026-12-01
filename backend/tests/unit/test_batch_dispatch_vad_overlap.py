@@ -17,7 +17,7 @@ from utils.batch_pipeline.scheduler import Scheduler
 @pytest.mark.asyncio
 @pytest.mark.parametrize('decision', ['after_handoff', 'early_grant', 'early_revoked'])
 async def test_waiting_flight_vad_runs_while_first_flight_waits_for_fresh_allowance(monkeypatch, decision):
-    monkeypatch.setenv('BATCH_DISPATCH_PARALLEL_CALLS', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', 'true')
     monkeypatch.setenv('STT_CAP_OFFLINE_ENFORCEMENT', 'true')
     loop = asyncio.get_running_loop()
     first_vad = asyncio.Event()
@@ -104,7 +104,7 @@ async def test_waiting_flight_vad_runs_while_first_flight_waits_for_fresh_allowa
 
 @pytest.mark.parametrize('invalid', ['lease_lost', 'cancelled', 'oversize'])
 def test_invalid_prepared_attempt_never_lends_model_work(monkeypatch, invalid):
-    monkeypatch.setenv('BATCH_DISPATCH_PARALLEL_CALLS', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', 'true')
     worker, *_ = setup_worker(vad=lambda samples: pytest.fail('ineligible VAD reached GPU'), io_concurrency=2)
     prepared = worker.prepare_first([item('other', 31 if invalid == 'oversize' else 1)])
     prepared.future.result(timeout=2)
@@ -122,7 +122,7 @@ def test_failed_gpu_fence_aborts_asr_and_drains_pinned_decode(monkeypatch):
     from concurrent.futures import Future, ThreadPoolExecutor
     from diarizer.batch_pipeline import FatalGpuError
 
-    monkeypatch.setenv('BATCH_DISPATCH_PARALLEL_CALLS', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', 'true')
     check = Future()
     in_vad = threading.Event()
     finish_vad = threading.Event()
@@ -158,7 +158,7 @@ def test_failed_gpu_fence_aborts_asr_and_drains_pinned_decode(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize('invalid', ['lost', 'stop'])
 async def test_waiting_lane_loses_eligibility_during_borrow_and_never_reaches_asr(monkeypatch, invalid):
-    monkeypatch.setenv('BATCH_DISPATCH_PARALLEL_CALLS', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', 'true')
     monkeypatch.setenv('STT_CAP_OFFLINE_ENFORCEMENT', 'true')
     store = MemoryStore()
     queue = Scheduler(store)
@@ -223,7 +223,7 @@ async def test_waiting_lane_loses_eligibility_during_borrow_and_never_reaches_as
 
 @pytest.mark.parametrize('packed,switch', [(True, True), (False, False)])
 def test_packed_or_disabled_worker_leaves_vad_on_owning_flight(monkeypatch, packed, switch):
-    monkeypatch.setenv('BATCH_DISPATCH_PARALLEL_CALLS', str(switch).lower())
+    monkeypatch.setenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', str(switch).lower())
     worker, *_ = setup_worker(flight_models=object() if packed else None, io_concurrency=2)
     prepared = worker.prepare_first([item('other')])
     try:
@@ -238,7 +238,7 @@ async def test_overlapped_single_check_timeout_holds_and_drains(monkeypatch):
     from utils.batch_pipeline import pump as pump_module
     from utils.batch_pipeline.contracts import LeasedWork
 
-    monkeypatch.setenv('BATCH_DISPATCH_PARALLEL_CALLS', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', 'true')
     monkeypatch.setattr(pump_module, 'ADMISSION_CALL_TIMEOUT_SECONDS', 0.1)
     started, release = threading.Event(), threading.Event()
     model_calls, auth_calls = [], []
@@ -281,7 +281,7 @@ def test_invalid_decoded_duration_never_warms_a_gpu_model(monkeypatch, seconds):
     from concurrent.futures import Future
     from tests.unit.test_batch_pipeline_worker import Samples
 
-    monkeypatch.setenv('BATCH_DISPATCH_PARALLEL_CALLS', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', 'true')
     worker, *_ = setup_worker(decode=lambda _: Samples(seconds), vad=lambda _: pytest.fail('invalid input reached VAD'))
     waiting = worker.prepare_first([item('other', 30 if seconds > 30 else 1)])
     waiting.future.result(timeout=2)

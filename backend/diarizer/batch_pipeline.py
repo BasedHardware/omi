@@ -24,7 +24,7 @@ from diarizer.batch_pipeline_context import LeftContextIndex, capture_stream, st
 from config.batch_pipeline_empty_asr import safety_net_enabled
 from config.batch_pipeline import (
     LONG_SPEECH_HANDOFF_SECONDS,
-    dispatch_parallel_calls_enabled,
+    dispatch_overlap_enabled,
     long_speech_handoff_enabled,
     empty_asr_recovery_enabled,
     empty_asr_disposition_enabled,
@@ -400,7 +400,7 @@ class PipelineWorker:
         )
         self._decode_budget = DecodeBudget(PREFETCH_AHEAD_SECONDS)
         # A packed segmentation must retain its original model batching.
-        self._lookahead = DispatchVad() if dispatch_parallel_calls_enabled() and self.flight is None else None
+        self._lookahead = DispatchVad() if dispatch_overlap_enabled() and self.flight is None else None
 
     def _decode_context(self, item):
         try:

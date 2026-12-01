@@ -60,7 +60,7 @@
       "review_by": "2026-12-10",
       "reason": "ship-on kill switch for multilingual-profile routing; retire after the production readback"
     },
-    "BATCH_DISPATCH_PARALLEL_CALLS": {
+    "BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED": {
       "owner": "batch record lane",
       "review_by": "2026-12-28"
     },

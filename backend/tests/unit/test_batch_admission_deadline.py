@@ -208,7 +208,7 @@ async def test_expired_dispatch_ignores_late_receipts_and_bounds_outstanding_wor
     import threading
     from utils.batch_pipeline.contracts import LeasedWork
 
-    monkeypatch.setenv('BATCH_DISPATCH_PARALLEL_CALLS', 'true')
+    monkeypatch.setenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', 'true')
     monkeypatch.setenv('BATCH_ADMISSION_PARALLEL_CALLS', 'true')
     monkeypatch.setattr(module, 'ADMISSION_CALL_TIMEOUT_SECONDS', 0.1)
     started = threading.Barrier(5)
