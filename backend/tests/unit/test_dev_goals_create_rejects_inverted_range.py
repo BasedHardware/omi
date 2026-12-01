@@ -8,7 +8,7 @@ create path that meant the goal was written without the metric the caller sent a
 still answered 200.
 
 The in-app ``POST /v1/goals`` already rejects the same body, because ``GoalCreate`` builds a
-``GoalMetric`` and its bounds validator raises. These tests pin the developer route to the same
+``GoalMetric`` and its bounds validator raises. These tests pin inverted ranges on this route to the same
 contract: 422 with a usable message, nothing written, and no change for valid or qualitative
 goals.
 """

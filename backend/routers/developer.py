@@ -2835,7 +2835,7 @@ class CreateGoalRequest(BaseModel):
     def metric_bounds_must_be_ordered(self):
         # The store builds the metric with _metric_from_storage, which degrades an inconsistent
         # metric to "absent" so legacy rows stay readable. On create that silently dropped the
-        # caller's metric and still answered 200. Reject it here, as POST /v1/goals does.
+        # caller's metric and still answered 200. Reject inverted ranges here, as POST /v1/goals does.
         if (
             (self.target_value is not None or self.goal_type is not None)
             and self.min_value is not None
