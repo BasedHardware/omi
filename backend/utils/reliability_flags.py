@@ -118,4 +118,4 @@ def reset() -> None:
 
 
 def configure() -> None:
-    reliability_experiments.configure_resolver(admits, warm)
+    reliability_experiments.configure_resolver(admits, warm, rule_warmer=warm)

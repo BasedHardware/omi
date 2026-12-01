@@ -258,15 +258,18 @@ EXPERIMENTS = {
 
 
 _resolver: Callable[[str, str], bool] | None = None
-_warmer: Callable[[str, str | None], Awaitable[Any]] | None = None
+_warmer: Callable[[str], Awaitable[Any]] | None = None
+_rule_warmer: Callable[[str, str], Awaitable[Any]] | None = None
 
 
 def configure_resolver(
-    resolver: Callable[[str, str], bool] | None, warmer: Callable[[str, str | None], Awaitable[Any]] | None = None
+    resolver: Callable[[str, str], bool] | None,
+    warmer: Callable[[str], Awaitable[Any]] | None = None,
+    rule_warmer: Callable[[str, str], Awaitable[Any]] | None = None,
 ) -> None:
     """Bind the flag store read: ``resolver(key, uid)`` answers whether the rule admits the account."""
-    global _resolver, _warmer
-    _resolver, _warmer = resolver, warmer
+    global _resolver, _warmer, _rule_warmer
+    _resolver, _warmer, _rule_warmer = resolver, warmer, rule_warmer
 
 
 def selected() -> frozenset[str]:
@@ -302,7 +305,10 @@ async def warm(uid: str | None, key: str | None = None) -> None:
     overrides = selected()
     if uid and _warmer is not None and 'all' not in overrides and key not in overrides:
         try:
-            await _warmer(uid, key)
+            if key is not None and _rule_warmer is not None:
+                await _rule_warmer(uid, key)
+            else:
+                await _warmer(uid)
         except Exception:
             pass
 

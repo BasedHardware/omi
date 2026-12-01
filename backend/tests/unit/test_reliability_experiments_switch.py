@@ -23,6 +23,7 @@ def clean(monkeypatch):
     monkeypatch.delenv(experiments.ENV, raising=False)
     monkeypatch.setattr(experiments, '_resolver', None)
     monkeypatch.setattr(experiments, '_warmer', None)
+    monkeypatch.setattr(experiments, '_rule_warmer', None)
     reliability_flags.reset()
     yield
     reliability_flags.reset()
@@ -194,8 +195,7 @@ async def test_the_switch_warm_is_a_no_op_without_a_warmer_or_an_account():
     await experiments.warm(None)
     seen = []
 
-    async def warmer(uid, key):
-        assert key is None
+    async def warmer(uid):
         seen.append(uid)
         raise RuntimeError('pool closed')
 
