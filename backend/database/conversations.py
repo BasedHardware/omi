@@ -88,7 +88,7 @@ from utils.conversations.home_titles import (
 from utils.conversations import transcribing_hold
 from database.mcp_read_queries import MCP_CONVERSATION_CARD_FIELD_PATHS, MCP_CONVERSATION_TRANSCRIPT_FIELD_PATHS
 from database.quiet_check_retirement import restore_quiet_check_in_transaction, stop_quiet_check_for_conversation
-from database import transcript_multipart, transcript_pointer
+from database import transcript_multipart, transcript_part_retirement, transcript_pointer
 from utils.home_feed.projection import DISPLAY_FIELDS, stamp as stamp_home_display
 from database.transcript_pointer import (
     TranscriptSegmentsDecodeError,
@@ -2241,6 +2241,7 @@ def _mark_transcript_decode_status(uid: str, conversation_data: dict) -> None:
         conversation_data['transcript_segments'] = []
 
 
+@transcript_multipart.bounded_read_attempt
 @prepare_for_read(decrypt_func=prepare_conversation_for_read)
 @with_photos(get_conversation_photos)
 def get_conversation(
@@ -2510,6 +2511,7 @@ def get_conversation_audio_stamp(uid: str, conversation_id: str) -> Optional[dic
     return (snapshot.to_dict() or {}).get('conversation_audio')
 
 
+@transcript_multipart.bounded_read_attempt
 @_with_conversation_cursor_envelope
 @prepare_for_read(decrypt_func=prepare_conversation_for_read)
 @with_photos(get_conversation_photos)
@@ -2675,6 +2677,7 @@ def count_conversations_with_geolocation(uid: str, *, firestore_client: Any = No
     return max(0, int(result[0][0].value or 0) - int(recording_count[0][0].value or 0))
 
 
+@transcript_multipart.bounded_read_attempt
 @_with_conversation_cursor_envelope
 @prepare_for_read(decrypt_func=prepare_conversation_for_read)
 def get_conversations_without_photos(
@@ -2925,19 +2928,90 @@ def get_home_hybrid_conversations(
 
 
 def _prepare_mcp_conversation_for_read(data, uid):
+    deadline = data.pop('_mcp_multipart_read_deadline', None)
+    fence = data.pop('_mcp_multipart_fence', None)
     raw = data.get('transcript_segments')
     if transcript_multipart.is_multipart(raw):
         from google.api_core.exceptions import GoogleAPICallError
 
         try:
             # Resolve explicitly so an unavailable child cannot become an empty page.
-            data['transcript_segments'] = decode_transcript_segments_blob(uid, raw, True)
-        except (transcript_pointer.TranscriptPointerError, TranscriptSegmentsDecodeError, GoogleAPICallError):
+            with transcript_multipart.use_read_deadline(deadline):
+                data['transcript_segments'] = decode_transcript_segments_blob(uid, raw, True)
+        except (
+            transcript_pointer.TranscriptPointerError,
+            TranscriptSegmentsDecodeError,
+            GoogleAPICallError,
+            transcript_multipart.MultipartReadExpired,
+        ):
             data.pop('transcript_segments')
             data['_mcp_transcript_unavailable'] = True
     prepared = prepare_conversation_for_read(data, uid)
-    if prepared is not None:
-        prepared.pop('transcript_correction_overlay', None)
+    if prepared is None:
+        return None
+    prepared.pop('transcript_correction_overlay', None)
+    if deadline is not None and 'transcript_segments' in prepared:
+        return _fence_mcp_multipart_read(uid, prepared, deadline, fence)
+    return prepared
+
+
+def _fence_mcp_multipart_read(uid, prepared, deadline, fence):
+    from google.api_core.exceptions import GoogleAPICallError
+
+    from database.account_deletion_marker import account_deletion_document
+
+    client, cid, fields, include_discarded, legacy_overlay = fence
+    card = client.collection('users').document(uid).collection(conversations_collection).document(cid)
+    marker = account_deletion_document(uid, firestore_client=client)
+    try:
+        snapshots = {
+            snap.reference.path: snap
+            for snap in client.get_all(
+                [card, marker],
+                field_paths=fields,
+                timeout=deadline.remaining(),
+                retry=None,
+            )
+        }
+        deadline.remaining()
+    except (GoogleAPICallError, transcript_multipart.MultipartReadExpired):
+        snapshots = {}
+    if card.path not in snapshots or marker.path not in snapshots:
+        prepared.pop('transcript_segments')
+        prepared['_mcp_transcript_unavailable'] = True
+        return prepared
+
+    deletion = snapshots[marker.path]
+    if account_deletion_marker_blocks_access(
+        marker_exists=deletion.exists, raw_status=(deletion.to_dict() or {}).get('wipe_status')
+    ):
+        return None
+    current = snapshots[card.path].to_dict()
+    if not current or not is_visible_conversation(current, include_discarded=include_discarded, presentation=True):
+        return None
+    if current.get('is_locked'):
+        prepared.pop('transcript_segments')
+        prepared['is_locked'] = True
+        return prepared
+
+    # Current correction writers update the parent and the side doc together.
+    # A legacy side-only snapshot stays pinned unless the parent acquires an inline overlay.
+    raw = current.get('transcript_segments')
+    revision = None
+    valid_revision = not transcript_multipart.is_multipart(raw)
+    if not valid_revision:
+        if current.get('has_transcript_corrections') and current.get('transcript_correction_overlay') is None:
+            current['transcript_correction_overlay'] = legacy_overlay
+        if not current.get('has_transcript_corrections') or current.get('transcript_correction_overlay') is not None:
+            revision = _mcp_multipart_revision(uid, client, cid, current, raw)
+        valid_revision = revision is not None
+    if not valid_revision or revision != prepared['_mcp_multipart_revision'] or deadline.expired():
+        prepared.pop('transcript_segments')
+        prepared['_mcp_transcript_unavailable'] = True
+        if valid_revision:
+            prepared['_mcp_multipart_revision'] = revision
+    else:
+        prepared['_mcp_multipart_read_deadline'] = deadline
     return prepared
 
 
@@ -2990,6 +3064,7 @@ def get_mcp_conversations_by_id(
         field_paths.extend(transcribing_hold.READ_FIELDS)
     if extra_field_paths:
         field_paths.extend(extra_field_paths)
+    deadline = transcript_multipart.ReadDeadline.start()
     docs = client.get_all(doc_refs, field_paths=list(dict.fromkeys(field_paths)))
     conversations_by_id: Dict[str, Dict[str, Any]] = {}
     for doc in docs:
@@ -3004,9 +3079,21 @@ def get_mcp_conversations_by_id(
         revision = None
         if transcript_multipart.is_multipart(raw):
             if not data.get('is_locked'):
-                revision = _mcp_multipart_revision(uid, client, doc.id, data, raw)
+                legacy = data.get('transcript_correction_overlay') is None
+                if not deadline.expired():
+                    revision = _mcp_multipart_revision(uid, client, doc.id, data, raw)
                 if revision is None:
                     data['_mcp_transcript_unavailable'] = True
+                elif expected_transcript_revision is None or expected_transcript_revision == revision:
+                    data['_mcp_multipart_revision'] = revision
+                    data['_mcp_multipart_read_deadline'] = deadline
+                    data['_mcp_multipart_fence'] = (
+                        firestore_client or transcript_multipart.get_data_plane_firestore_client(),
+                        doc.id,
+                        [*dict.fromkeys(field_paths), 'wipe_status'],
+                        include_discarded,
+                        data.get('transcript_correction_overlay') if legacy else None,
+                    )
                 else:
                     data['_mcp_multipart_revision'] = revision
             if revision is None:
@@ -3037,19 +3124,26 @@ def iter_all_conversations(
         if cursor is not None:
             batch_ref = batch_ref.start_after(cursor)
         batch = []
+        deadline = transcript_multipart.ReadDeadline.start()
         snapshots = list(iter_portability_guarded(batch_ref.stream()))
         for doc in snapshots:
             check_portability_read()
             conv = doc.to_dict()
-            conv = prepare_conversation_for_read(conv, uid)
+            multipart = transcript_multipart.is_multipart((conv or {}).get('transcript_segments'))
+            with transcript_multipart.use_read_deadline(deadline):
+                conv = prepare_conversation_for_read(conv, uid)
             if conv is None:
                 continue
             if not is_visible_conversation(
                 conv, include_discarded=include_discarded, include_recordings=include_recordings
             ):
                 continue
-            batch.append(conv)
-        yield from batch
+            batch.append((conv, multipart))
+        for conv, multipart in batch:
+            if multipart:
+                check_portability_read()
+                deadline.remaining()
+            yield conv
         if len(snapshots) < batch_size:
             break
         cursor = snapshots[-1]
@@ -3147,6 +3241,11 @@ def _update_conversation_once(uid, conversation_id, doc_ref, update_data, *, rec
     doc_snapshot = doc_ref.get()
     if not doc_snapshot.exists:
         return None
+
+    if 'transcript_segments' in update_data and transcript_multipart.is_multipart(
+        (doc_snapshot.to_dict() or {}).get('transcript_segments')
+    ):
+        raise transcript_multipart.InvalidMultipartTranscript('multipart updates require a transcript transaction')
 
     if expected_audio_files is not None and audio_files_revision(
         doc_snapshot.to_dict().get('audio_files') or []
@@ -3495,6 +3594,7 @@ def delete_conversation(uid, conversation_id):
     _delete_conversation_search_index(uid, conversation_id)
 
 
+@transcript_multipart.bounded_read_attempt
 @prepare_for_read(decrypt_func=prepare_conversation_for_read)
 @with_photos(get_conversation_photos)
 def get_conversations_by_id(
@@ -3514,6 +3614,7 @@ def get_conversations_by_id(
     )
 
 
+@transcript_multipart.bounded_read_attempt
 @prepare_for_read(decrypt_func=prepare_conversation_for_read, read_budget_arg='read_budget')
 def get_conversations_by_id_without_photos(
     uid,
@@ -3723,6 +3824,7 @@ def migrate_conversations_level_batch(uid: str, conversation_ids: List[str], tar
 # **************************************
 
 
+@transcript_multipart.bounded_read_attempt
 @prepare_for_read(decrypt_func=prepare_conversation_for_read)
 @with_photos(get_conversation_photos)
 def get_in_progress_conversation(uid: str):
@@ -3741,6 +3843,7 @@ def get_in_progress_conversation(uid: str):
     return conversation
 
 
+@transcript_multipart.bounded_read_attempt
 @prepare_for_read(decrypt_func=prepare_conversation_for_read)
 @with_photos(get_conversation_photos)
 def get_processing_conversations(uid: str):
@@ -3758,6 +3861,7 @@ def get_processing_conversations(uid: str):
     return conversations
 
 
+@transcript_multipart.bounded_read_attempt
 @prepare_for_read(decrypt_func=prepare_conversation_for_read)
 def get_conversations_finished_after(
     uid: str,
@@ -4712,6 +4816,21 @@ def assign_conversation_speaker(
             decided_at,
             recording_voice_defaults,
         )
+        written = {'transcript_segments': segments, 'manual_speaker_assignments': receipt, **owner_updates}
+        payload = _prepare_conversation_for_write(
+            written,
+            uid,
+            raw.get('data_protection_level', 'standard'),
+            preserve_transcript_identity=bool(raw.get('has_transcript_corrections')),
+            conversation_id=current_id,
+            conversation_state=raw,
+            allow_offload=not transcript_multipart.is_multipart(raw.get('transcript_segments')),
+        )
+        replacement = transcript_part_retirement.plan_replacement(
+            transaction, ref, uid, raw, segments, payload, firestore_client=client
+        )
+        clear_client_processing(payload)
+        guard_match_score_size(payload, raw, getattr(ref, 'path', None))
         removed, relabeled = persist_assignment_effects(
             transaction,
             user_ref,
@@ -4732,18 +4851,9 @@ def assign_conversation_speaker(
             owner_segment_ids=owner_segment_ids,
         )
         extract_learning_receipt_markers(receipt, current)
-        written = {'transcript_segments': segments, 'manual_speaker_assignments': receipt, **owner_updates}
         current.update(owner_updates)
-        payload = _prepare_conversation_for_write(
-            written,
-            uid,
-            raw.get('data_protection_level', 'standard'),
-            preserve_transcript_identity=bool(raw.get('has_transcript_corrections')),
-            conversation_id=current_id,
-            conversation_state=raw,
-        )
-        clear_client_processing(payload)
-        guard_match_score_size(payload, raw, getattr(ref, 'path', None))
+        if replacement is not None:
+            replacement.stage(transaction, ref)
         transaction.update(ref, payload)
         for decision_ref, decision_payload in decision_writes:
             transaction.set(decision_ref, decision_payload)
@@ -5019,6 +5129,10 @@ def update_conversation_segments(
             preserve_transcript_identity=bool(current.get('has_transcript_corrections')),
             conversation_id=conversation_id,
             conversation_state=current,
+            allow_offload=not transcript_multipart.is_multipart(current.get('transcript_segments')),
+        )
+        replacement = transcript_part_retirement.plan_replacement(
+            transaction, doc_ref, uid, current, accepted, prepared_payload, firestore_client=client
         )
         if invalidate_client_processing:
             clear_client_processing(prepared_payload)
@@ -5029,6 +5143,8 @@ def update_conversation_segments(
             clear_client_processing(prepared_payload)
         guard_match_score_size(prepared_payload, current, getattr(doc_ref, 'path', None))
         _merge_owner_diagnostics(prepared_payload, current, getattr(doc_ref, 'path', None))
+        if replacement is not None:
+            replacement.stage(transaction, doc_ref)
         transaction.update(doc_ref, prepared_payload)
         if planned is not None:
             return planned.with_segments(accepted)
@@ -5711,6 +5827,7 @@ def select_closest_conversation(conversations, start_timestamp: int, end_timesta
     return closest_conversation
 
 
+@transcript_multipart.bounded_read_attempt
 @prepare_for_read(decrypt_func=prepare_conversation_for_read)
 @with_photos(get_conversation_photos)
 def get_closest_conversation_to_timestamps(
@@ -5752,6 +5869,7 @@ def get_closest_conversation_to_timestamps(
     return closest_conversation
 
 
+@transcript_multipart.bounded_read_attempt
 @prepare_for_read(decrypt_func=prepare_conversation_for_read)
 @with_photos(get_conversation_photos)
 def get_last_completed_conversation(uid: str) -> Optional[dict]:

@@ -6781,6 +6781,29 @@
       ]
     },
     {
+      "collectionGroup": "transcript_parts",
+      "fieldPath": "transcript_retirement_oldest_at",
+      "ttl": false,
+      "indexes": [
+        {
+          "queryScope": "COLLECTION",
+          "order": "ASCENDING"
+        },
+        {
+          "queryScope": "COLLECTION",
+          "order": "DESCENDING"
+        },
+        {
+          "queryScope": "COLLECTION",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "queryScope": "COLLECTION_GROUP",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "record_custody_recoveries",
       "fieldPath": "recorded_at",
       "ttl": false,
@@ -7413,6 +7436,12 @@
     {
       "collectionGroup": "conversations",
       "fieldPath": "live_transcript_replay_receipt",
+      "ttl": false,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "transcript_parts",
+      "fieldPath": "parts",
       "ttl": false,
       "indexes": []
     },

@@ -460,8 +460,10 @@ def test_serving_projection_publishes_parts_and_claims_together(store, monkeypat
         conversations_v3,
         conversations_v3_leases,
         transcript_multipart,
+        transcript_part_retirement,
         transcript_pointer,
     )
+    from utils.conversations.v3 import Conflict
 
     client, synthetic, _ = store
     uid = synthetic.id
@@ -539,7 +541,15 @@ def test_serving_projection_publishes_parts_and_claims_together(store, monkeypat
     changed = card.get().get('transcript_segments')
     assert changed['parts'][1:] == list(manifest.parts[1:])
     assert changed['parts'][0] != manifest.parts[0]
-    assert len(list(card.collection(transcript_multipart.COLLECTION).list_documents())) == 4
+    part_documents = card.collection(transcript_multipart.COLLECTION)
+    retirement = part_documents.document(transcript_part_retirement.MARKER_ID).get().to_dict()
+    assert retirement is not None
+    assert set(retirement['parts']) == {manifest.parts[0]}
+    assert retirement[transcript_part_retirement.DUE_FIELD] == retirement['parts'][manifest.parts[0]]
+    assert len(list(part_documents.list_documents())) == 5
+    assert card.get().get(transcript_part_retirement.TRACKED_FIELD) == transcript_part_retirement.live_fingerprint(
+        frozenset(changed['parts'])
+    )
     assert source.get().get('claims') == [{'conversation_id': card.id, **span} for span in claims]
 
     monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', 'off')
@@ -566,8 +576,127 @@ def test_serving_projection_publishes_parts_and_claims_together(store, monkeypat
         )
         assert card.get().get('transcript_segments') == changed
         assert card.get().get('title') == 'Metadata edit'
+
+        monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', 'on')
+        edits = [{**late_transcript[0], 'person_id': 'synthetic-speaker'}, *late_transcript[1:]]
+        assert conversations.update_conversation_segments(
+            uid,
+            card.id,
+            edits,
+            segment_update_fields=('person_id',),
+            firestore_client=client,
+        )
+        updated = card.get().get('transcript_segments')
+        assert transcript_multipart.is_multipart(updated)
+        assert updated['parts'][0] != changed['parts'][0]
+        assert updated['parts'][1:] == changed['parts'][1:]
+        queue = part_documents.document(transcript_part_retirement.MARKER_ID).get().to_dict()
+        assert queue is not None
+        assert set(queue['parts']) == {manifest.parts[0], changed['parts'][0]}
+        decoded = conversations.decode_transcript_segments_verified(uid, updated, True)
+        assert decoded[0]['person_id'] == 'synthetic-speaker'
+        assert source.get().get('claims') == [{'conversation_id': card.id, **span} for span in claims]
+        source.update({'v3_pending': True})
+        observed = card.get()
+        with pytest.raises(Conflict, match='v3_multipart_budget'):
+            conversations_v3.commit_projection(
+                uid,
+                token,
+                {source.id: conversations_v3.recording_input(uid, source.get())},
+                {card.id: conversations_v3.decode_row(uid, observed)},
+                [
+                    {
+                        **row,
+                        'backfilled': True,
+                        'v3_backfill_run': 'synthetic-undo-lineage',
+                        'transcript_segments': edits,
+                    }
+                ],
+                [],
+                firestore_client=client,
+            )
+        assert card.get().update_time == observed.update_time
+        assert source.get().get('v3_pending') is True
     finally:
         transcript_pointer.clear_memo()
+
+
+def test_retirement_sweep_caps_deletes_and_preserves_live_or_renewed_parts(store, measure_operations):
+    from database import transcript_multipart, transcript_part_retirement as retirement
+    from database.account_deletion_marker import account_deletion_document
+
+    client, synthetic, _ = store
+    uid = synthetic.id
+    card = client.collection('users').document(uid).collection('conversations').document('retirement')
+    collection = card.collection(transcript_multipart.COLLECTION)
+    marker = collection.document(retirement.MARKER_ID)
+    deletion = account_deletion_document(uid, firestore_client=client)
+    now = datetime.now(timezone.utc)
+    old = now - retirement.GRACE - timedelta(minutes=1)
+    live, renewed = 'f' * 64, 'e' * 64
+    inactive = [f'{index:064x}' for index in range(retirement.MAX_PARTS_PER_MARKER + 2)]
+    outbound = [*inactive, live, renewed]
+    card.set(
+        {
+            retirement.TRACKED_FIELD: retirement.live_fingerprint(frozenset({live})),
+            'transcript_segments': {
+                'format': transcript_multipart.FORMAT,
+                'conversation_id': card.id,
+                'parts': [live],
+                'tail': encode_fixture(uid, [turn(30)])['transcript_segments'],
+            },
+        }
+    )
+    for key in outbound:
+        collection.document(key).set({'blob': b'synthetic'})
+    marker.set({'parts': dict.fromkeys(outbound, old), retirement.DUE_FIELD: old})
+
+    @firestore.transactional
+    def retire_again(tx):
+        ref, payload = retirement.plan_marker(tx, card, frozenset({renewed}))
+        tx.set(ref, payload)
+        return Operations(1, 1)
+
+    def sweep(expected_deleted, expected_writes):
+        assert retirement.sweep_due_parts(now, firestore_client=client) == expected_deleted
+        # The counter hooks BatchGet and Commit. Discovery is a separately bounded query.
+        return Operations(3, expected_writes)
+
+    try:
+        measure_operations(retire_again, client.transaction())
+        updated = marker.get().to_dict()
+        assert updated is not None
+        assert updated['parts'][renewed] > old
+        assert updated[retirement.DUE_FIELD] == old
+
+        @firestore.transactional
+        def exceed_cap(tx):
+            extra = frozenset(f'{number + 1000:064x}' for number in range(retirement.MAX_QUEUED_PARTS))
+            ref, payload = retirement.plan_marker(tx, card, extra)
+            tx.set(ref, payload)
+
+        with pytest.raises(transcript_multipart.InvalidMultipartTranscript, match='queue is full'):
+            exceed_cap(client.transaction())
+        assert marker.get().to_dict() == updated
+
+        card.update({retirement.TRACKED_FIELD: retirement.live_fingerprint(frozenset())})
+        measure_operations(sweep, 0, 0)
+        card.update({retirement.TRACKED_FIELD: retirement.live_fingerprint(frozenset({live}))})
+
+        deletion.set({'wipe_status': 'pending_deletion'})
+        measure_operations(sweep, 0, 0)
+        deletion.delete()
+
+        measure_operations(sweep, retirement.MAX_PARTS_PER_MARKER, retirement.MAX_PARTS_PER_MARKER + 1)
+        measure_operations(sweep, 2, 3)
+        assert collection.document(live).get().exists
+        assert collection.document(renewed).get().exists
+        updated = marker.get().to_dict()
+        assert updated is not None
+        assert set(updated['parts']) == {renewed}
+    finally:
+        deletion.delete()
+        client.recursive_delete(card)
 
 
 def test_inline_evidence_overflow_selects_parts(store):
@@ -589,7 +718,7 @@ def test_inline_evidence_overflow_selects_parts(store):
 
 
 def test_post_root_account_erasure_removes_orphan_parts(store, monkeypatch):
-    from database import transcript_multipart, user_data_deletion
+    from database import transcript_multipart, transcript_part_retirement, user_data_deletion
     from database._client import delete_collection_recursive
 
     client, synthetic, _ = store
@@ -597,6 +726,7 @@ def test_post_root_account_erasure_removes_orphan_parts(store, monkeypatch):
     card = client.collection('users').document(uid).collection('conversations').document('missing-parent')
     collection = card.collection(transcript_multipart.COLLECTION)
     collection.document('former-version').set({'blob': encode_fixture(uid, [turn(0)])['transcript_segments']})
+    collection.document(transcript_part_retirement.MARKER_ID).set({'parts': {}})
     assert not card.get().exists
     monkeypatch.setenv('SPEAKER_EVIDENCE_ERASURE_CHECK_ENABLED', 'off')
 
@@ -672,6 +802,7 @@ def test_multipart_detail_cursor_tracks_transcript_and_skips_stale_children(stor
     from fastapi import HTTPException
 
     from database import conversations, review_store, transcript_multipart, transcript_pointer
+    from database.account_deletion_marker import account_deletion_document
     from routers import mcp as rest
     from utils.mcp_server.detail_cursors import encode_detail_cursor
     from utils.mcp_server.errors import ToolExecutionError
@@ -683,6 +814,7 @@ def test_multipart_detail_cursor_tracks_transcript_and_skips_stale_children(stor
     owner = client.collection('users').document(uid)
     card = owner.collection('conversations').document('multipart-pages')
     legacy_overlay = owner.collection('transcript_corrections').document(card.id)
+    account_marker = account_deletion_document(uid, firestore_client=client)
     children = card.collection(transcript_multipart.COLLECTION)
     monkeypatch.setattr(conversations, 'get_firestore_client', lambda: client)
     monkeypatch.setattr(transcript_multipart, 'get_data_plane_firestore_client', lambda: client)
@@ -695,7 +827,7 @@ def test_multipart_detail_cursor_tracks_transcript_and_skips_stale_children(stor
 
     options = {'conversation_id': card.id, 'max_segments': 1}
 
-    def read(expected_reads, cursor=None, error=None):
+    def read(expected_reads, cursor=None, error=None, *, concurrent_writes=0):
         transcript_pointer.clear_memo()
         arguments = {**options, **({'cursor': cursor} if cursor is not None else {})}
 
@@ -703,8 +835,8 @@ def test_multipart_detail_cursor_tracks_transcript_and_skips_stale_children(stor
             if error:
                 with pytest.raises(ToolExecutionError, match=error):
                     detail.get_conversation_by_id(uid, arguments)
-                return None, Operations(expected_reads, 0)
-            return detail.get_conversation_by_id(uid, arguments), Operations(expected_reads, 0)
+                return None, Operations(expected_reads, concurrent_writes)
+            return detail.get_conversation_by_id(uid, arguments), Operations(expected_reads, concurrent_writes)
 
         return measure_operations(operation)[0]
 
@@ -730,13 +862,71 @@ def test_multipart_detail_cursor_tracks_transcript_and_skips_stale_children(stor
         }
     )
     try:
-        page = read(2)
+        unavailable = 'Transcript revision is temporarily unavailable'
+        get_all = client.get_all
+
+        def delayed_stream(clock, *, after_parent):
+            def get(references, **kwargs):
+                is_parent = all(ref.parent == card.parent for ref in references)
+                for snapshot in get_all(references, **kwargs):
+                    if is_parent == after_parent:
+                        clock[0] += 31.0
+                        if not is_parent:
+                            assert kwargs['retry'] is None
+                            assert 0 < kwargs['timeout'] <= 30.0
+                    yield snapshot
+
+            return get
+
+        for after_parent, expected_reads in ((True, 1), (False, 2)):
+            with monkeypatch.context() as stage:
+                clock = [100.0]
+                stage.setattr(transcript_multipart, 'monotonic', lambda: clock[0])
+                stage.setattr(client, 'get_all', delayed_stream(clock, after_parent=after_parent))
+                read(expected_reads, error=unavailable)
+
+        with monkeypatch.context() as stage:
+            clock = [100.0]
+            stage.setattr(transcript_multipart, 'monotonic', lambda: clock[0])
+            read(4)
+            deadline = transcript_multipart.ReadDeadline.start()
+            clock[0] += 30.0
+
+            def expired_memo():
+                with transcript_multipart.use_read_deadline(deadline):
+                    with pytest.raises(transcript_pointer.TranscriptPointerFetchError, match='deadline expired'):
+                        transcript_pointer.resolve_pointer(uid, manifest)
+                return Operations(0, 0)
+
+            measure_operations(expired_memo)
+
+        def after_child_fetch(change):
+            def get(references, **kwargs):
+                yield from get_all(references, **kwargs)
+                if all(ref.parent == children for ref in references):
+                    change()
+
+            return get
+
+        with monkeypatch.context() as stage:
+            stage.setattr(client, 'get_all', after_child_fetch(lambda: card.update({'is_locked': True})))
+            read(4, error='paid plan is required', concurrent_writes=1)
+        card.update({'is_locked': False})
+
+        with monkeypatch.context() as stage:
+            stage.setattr(
+                client, 'get_all', after_child_fetch(lambda: account_marker.set({'wipe_status': 'pending_deletion'}))
+            )
+            read(4, error='Conversation not found', concurrent_writes=1)
+        account_marker.delete()
+
+        page = read(4)
         cursor = page['next_cursor']
         assert cursor
         previous_revision = card.get().update_time
         card.update({'structured.title': 'Updated title', 'structured.overview': 'Updated notes'})
         assert card.get().update_time != previous_revision
-        continued = read(2, cursor)
+        continued = read(4, cursor)
         assert [turn['id'] for turn in continued['conversation']['transcript_segments']] == [tail['id']]
 
         max_segments, max_chars = detail._conversation_fetch_bounds(options)
@@ -754,13 +944,13 @@ def test_multipart_detail_cursor_tracks_transcript_and_skips_stale_children(stor
         manifest['parts'] = [key]
         card.update({'transcript_segments': manifest})
         read(1, cursor, restart)
-        cursor = read(2)['next_cursor']
+        cursor = read(4)['next_cursor']
         assert cursor
 
         manifest['tail'] = encode_fixture(uid, [{**tail, 'text': 'Corrected tail'}])['transcript_segments']
         card.update({'transcript_segments': manifest})
         read(1, cursor, restart)
-        cursor = read(2)['next_cursor']
+        cursor = read(4)['next_cursor']
         assert cursor
 
         correction = {
@@ -776,28 +966,27 @@ def test_multipart_detail_cursor_tracks_transcript_and_skips_stale_children(stor
         undone_overlay = review_store.encode_doc(uid, {'source': [{**correction, 'undone': True}]})
         card.update({'has_transcript_corrections': True, 'transcript_correction_overlay': active_overlay})
         read(1, cursor, restart)
-        cursor = read(2)['next_cursor']
-        assert read(2, cursor)['conversation']['transcript_segments'][0]['text'] == 'Overlay edit'
+        cursor = read(4)['next_cursor']
+        assert read(4, cursor)['conversation']['transcript_segments'][0]['text'] == 'Overlay edit'
         card.update({'transcript_correction_overlay': undone_overlay})
         read(1, cursor, restart)
 
         legacy_overlay.set(active_overlay)
         card.update({'transcript_correction_overlay': firestore.DELETE_FIELD})
-        cursor = read(3)['next_cursor']
-        assert read(3, cursor)['conversation']['transcript_segments'][0]['text'] == 'Overlay edit'
+        cursor = read(5)['next_cursor']
+        assert read(5, cursor)['conversation']['transcript_segments'][0]['text'] == 'Overlay edit'
         legacy_overlay.set(undone_overlay)
         read(2, cursor, restart)
-        cursor = read(3)['next_cursor']
-        assert read(3, cursor)['conversation']['transcript_segments'][0]['text'] == 'Corrected tail'
+        cursor = read(5)['next_cursor']
+        assert read(5, cursor)['conversation']['transcript_segments'][0]['text'] == 'Corrected tail'
         assert card.get().get('transcript_segments') == manifest
 
         card.update({'has_transcript_corrections': firestore.DELETE_FIELD})
-        cursor = read(2)['next_cursor']
+        cursor = read(4)['next_cursor']
         card.update({'is_locked': True})
         read(1, cursor, 'paid plan is required')
         card.update({'is_locked': False})
         children.document(key).delete()
-        unavailable = 'Transcript revision is temporarily unavailable'
         read(2, error=unavailable)
         read(2, cursor, unavailable)
 
@@ -830,14 +1019,17 @@ def test_multipart_detail_cursor_tracks_transcript_and_skips_stale_children(stor
     finally:
         transcript_pointer.clear_memo()
         legacy_overlay.delete()
+        account_marker.delete()
         client.recursive_delete(card)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('late_offsets', [(), (110,), (110, 210)])
-async def test_cold_builder_replay_multipart_document_operations(store, monkeypatch, late_offsets):
+@pytest.mark.parametrize(
+    'late_offsets,expire_handoff', [((), False), ((110,), False), ((110, 210), False), ((110,), True)]
+)
+async def test_cold_builder_replay_multipart_document_operations(store, monkeypatch, late_offsets, expire_handoff):
     """Count children fetched by a settled card's source replay and late arrivals."""
-    from database import _client, conversations as codec, transcript_multipart, transcript_pointer
+    from database import _client, conversations as codec, conversations_v3, transcript_multipart, transcript_pointer
     from tests.integration.test_conversations_v3_locked_closure_cost_firestore import one_pass
     from utils.mcp_server.errors import ToolExecutionError
     from utils.mcp_server.handlers.conversations import get_conversation_by_id
@@ -906,6 +1098,25 @@ async def test_cold_builder_replay_multipart_document_operations(store, monkeypa
                     [*turns, *(turn(offset) for offset in late_offsets)], key=lambda segment: segment['start']
                 )
             source.update(pending)
+            if expire_handoff:
+                hydrate = conversations_v3.hydrate_multipart_candidates
+                clock = [100.0]
+
+                def pause(*args, **kwargs):
+                    clock[0] += 30.0
+                    return hydrate(*args, **kwargs)
+
+                with monkeypatch.context() as stage:
+                    stage.setattr(transcript_multipart, 'monotonic', lambda: clock[0])
+                    stage.setattr(conversations_v3, 'hydrate_multipart_candidates', pause)
+                    with pytest.raises(transcript_multipart.MultipartReadExpired):
+                        await one_pass(client, owner, outline_every=None)
+                assert not requested_parts
+                assert source.get().get('v3_pending') is True
+                assert source.get().get('claims') == claims
+                assert card.reference.get().update_time == card.update_time
+                return None, ()
+
             result = await one_pass(client, owner, outline_every=None)
             child_reads = tuple(requested_parts)
             assert source.get().get('claims') == claims, result
@@ -930,6 +1141,8 @@ async def test_cold_builder_replay_multipart_document_operations(store, monkeypa
             client.recursive_delete(owner)
 
     multipart, multipart_children = await replay('on')
+    if expire_handoff:
+        return
     if late_offsets:
         return
     inline, inline_children = await replay('off')

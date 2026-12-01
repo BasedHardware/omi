@@ -6,15 +6,19 @@ encoded payload and are scoped to the owner and conversation.
 """
 
 from bisect import bisect_right
+from contextlib import contextmanager
+from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass
+from functools import wraps
 from hashlib import sha256
 from hmac import compare_digest, digest
 import json
 import math
 import re
+from time import monotonic
 import zlib
-from typing import Mapping
+from typing import Any, Callable, Mapping, ParamSpec, TypedDict, TypeVar
 
 from database._client import get_data_plane_firestore_client
 
@@ -24,11 +28,67 @@ MAX_PARTS = 128
 MAX_PART_BYTES = 384 * 1024
 MAX_DECODED_PART_BYTES = 2 * 1024 * 1024
 MAX_DECODED_TRANSCRIPT_BYTES = 16 * 1024 * 1024
+READ_ATTEMPT_SECONDS = 30.0
 _DIGEST = re.compile(r'[0-9a-f]{64}')
 
 
 class InvalidMultipartTranscript(ValueError):
     """The manifest or a referenced part cannot be verified."""
+
+
+class MultipartReadExpired(InvalidMultipartTranscript):
+    """The parent read attempt can no longer authorize multipart hydration."""
+
+
+@dataclass(frozen=True)
+class ReadDeadline:
+    expires_at: float
+
+    @classmethod
+    def start(cls):
+        return cls(monotonic() + READ_ATTEMPT_SECONDS)
+
+    def expired(self) -> bool:
+        return monotonic() >= self.expires_at
+
+    def remaining(self) -> float:
+        remaining = self.expires_at - monotonic()
+        if remaining <= 0:
+            raise MultipartReadExpired('Multipart transcript read deadline expired')
+        return remaining
+
+
+_READ_DEADLINE: ContextVar[ReadDeadline | None] = ContextVar('multipart_transcript_read_deadline', default=None)
+
+
+def current_read_deadline() -> ReadDeadline | None:
+    return _READ_DEADLINE.get()
+
+
+@contextmanager
+def use_read_deadline(deadline: ReadDeadline):
+    """Carry the original deadline through nested codecs and projection helpers."""
+    active = current_read_deadline()
+    token = _READ_DEADLINE.set(active if active and active.expires_at < deadline.expires_at else deadline)
+    try:
+        yield
+    finally:
+        _READ_DEADLINE.reset(token)
+
+
+_P = ParamSpec('_P')
+_T = TypeVar('_T')
+
+
+def bounded_read_attempt(fn: Callable[_P, _T]) -> Callable[_P, _T]:
+    """Start the deadline before a synchronous operation acquires parent snapshots."""
+
+    @wraps(fn)
+    def read(*args: _P.args, **kwargs: _P.kwargs) -> _T:
+        with use_read_deadline(ReadDeadline.start()):
+            return fn(*args, **kwargs)
+
+    return read
 
 
 def _blob(value):
@@ -114,17 +174,22 @@ class Manifest:
         return sha256(json.dumps(identity, separators=(',', ':')).encode()).hexdigest()
 
     def decode(self, uid):
+        deadline = current_read_deadline() or ReadDeadline.start()
         remaining = MAX_DECODED_TRANSCRIPT_BYTES
-        for blob, size in zip(self.load_encoded(uid), self.decoded_sizes, strict=True):
+        for blob, size in zip(self.load_encoded(uid, deadline=deadline), self.decoded_sizes, strict=True):
+            deadline.remaining()
             segments, decoded_bytes = _decode_part(uid, blob, min(remaining, size))
             remaining -= decoded_bytes
+            deadline.remaining()
             yield segments
 
-    def load_encoded(self, uid, *, firestore_client=None):
-        blobs = self.load_parts(uid, self.parts, firestore_client=firestore_client)
+    def load_encoded(self, uid, *, firestore_client=None, deadline=None):
+        blobs = self.load_parts(uid, self.parts, firestore_client=firestore_client, deadline=deadline)
         return [*(blobs[key] for key in self.parts), self.tail]
 
-    def load_parts(self, uid, keys, *, firestore_client=None):
+    def load_parts(self, uid, keys, *, firestore_client=None, deadline=None):
+        deadline = deadline or current_read_deadline() or ReadDeadline.start()
+        deadline.remaining()
         if not keys:
             return {}
         if not set(keys) <= set(self.parts):
@@ -134,13 +199,16 @@ class Manifest:
         parts = card.collection(COLLECTION)
         references = [parts.document(key) for key in keys]
         blobs = {}
-        for snapshot in client.get_all(references):
+        snapshots = client.get_all(references, timeout=deadline.remaining(), retry=None)
+        for snapshot in snapshots:
+            deadline.remaining()
             if not snapshot.exists or snapshot.id not in keys:
                 raise InvalidMultipartTranscript('multipart transcript part unavailable')
             blob = _blob((snapshot.to_dict() or {}).get('blob'))
             if part_id(blob) != snapshot.id:
                 raise InvalidMultipartTranscript('multipart transcript part integrity failed')
             blobs[snapshot.id] = blob
+        deadline.remaining()
         if len(blobs) != len(keys):
             raise InvalidMultipartTranscript('multipart transcript part unavailable')
         return blobs
@@ -247,6 +315,8 @@ def hydrate_replay(uid, raw, level, segments):
     from utils.conversations.speaker_grouping_storage import MultipartSegments
     from utils.encryption import derive_key
 
+    deadline = current_read_deadline() or ReadDeadline.start()
+    deadline.remaining()
     manifest = Manifest.parse(raw)
     starts = raw.get('starts')
     receipts = raw.get('fingerprints')
@@ -278,14 +348,21 @@ def hydrate_replay(uid, raw, level, segments):
             else None
         )
     missing = [key for key, part in zip(manifest.parts, rebuilt) if part is None]
-    blobs = manifest.load_parts(uid, missing)
-    return MultipartSegments(
+    blobs = manifest.load_parts(uid, missing, deadline=deadline)
+    resolved = MultipartSegments(
         part if part is not None else _decode_part(uid, manifest.tail if key is None else blobs[key], size)[0]
         for part, key, size in zip(rebuilt, [*manifest.parts, None], manifest.decoded_sizes, strict=True)
     )
+    deadline.remaining()
+    return resolved
 
 
-def prepare_write(uid, row, prior, encoded):
+class PreparedMultipartWrite(TypedDict):
+    manifest: dict[str, Any]
+    writes: dict[str, str | bytes]
+
+
+def prepare_write(uid, row, prior, encoded) -> PreparedMultipartWrite | None:
     """Plan all part mutations before opening a Firestore transaction."""
     from database import conversations
     from utils.encryption import derive_key
@@ -317,7 +394,7 @@ def prepare_write(uid, row, prior, encoded):
         ):
             old_starts = starts
 
-    writes = {}
+    writes: dict[str, str | bytes] = {}
     fingerprints = []
     keys = []
     decoded_sizes = []
@@ -330,7 +407,7 @@ def prepare_write(uid, row, prior, encoded):
             decoded_size = len(json.dumps(protected).encode())
             if decoded_size <= MAX_DECODED_PART_BYTES:
                 blob = conversations._protect_json_value(protected, uid, level)  # pyright: ignore[reportPrivateUsage]
-                if blob is not None and len(blob) < MAX_PART_BYTES:
+                if isinstance(blob, (str, bytes)) and len(blob) < MAX_PART_BYTES:
                     yield _fingerprint(secret, level, verified), blob, batch[0]['start'], decoded_size
                     return
         if len(batch) == 1:

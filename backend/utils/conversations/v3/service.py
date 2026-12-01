@@ -9,7 +9,7 @@ from config.llm_spend import (
     outline_cache_prefix_enabled,
     v3_summary_first_open_gating_enabled,
 )
-from database import transcript_multipart
+from database import transcript_multipart, transcript_part_retirement
 from database import conversations_v3_leases as leases
 
 from database import conversations_v3_processing as writers
@@ -33,6 +33,7 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from config import reliability_experiments
 from config.conversations_v3 import (
+    multipart_transcript_reclamation_enabled,
     multipart_transcript_write_enabled,
     bounded_pending_enabled,
     DEFAULT_BOUNDARY_SECONDS,
@@ -2181,6 +2182,8 @@ async def sweep():
         if len(purges) < 1000:
             break
         cursor = purges[-1]
+    if multipart_transcript_reclamation_enabled():
+        await run_blocking(db_executor, transcript_part_retirement.sweep_due_parts, now)
     return len(users)
 
 

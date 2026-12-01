@@ -83,6 +83,11 @@ def multipart_transcript_write_enabled() -> bool:
     return default_off('CONVERSATIONS_V3_MULTIPART_WRITES')
 
 
+def multipart_transcript_reclamation_enabled() -> bool:
+    """Requires explicit activation after bounded readers are serving and drained."""
+    return multipart_transcript_write_enabled() and default_off('CONVERSATIONS_V3_MULTIPART_RECLAIM')
+
+
 def size_quarantine_enabled() -> bool:
     """A one-seed pass Firestore rejects for size sets the seed and the pending sources its rejected commit
     writes aside, so the rest of the backlog drains."""

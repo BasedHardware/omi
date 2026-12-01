@@ -3,7 +3,7 @@
 import json
 import logging
 
-from database import transcript_multipart
+from database import transcript_multipart, transcript_part_retirement
 from utils.conversations.v3 import Conflict
 
 logger = logging.getLogger(__name__)
@@ -59,7 +59,11 @@ def partition_rows(
         candidate = encoded.get(transcript_multipart.STAGED_FIELD)
         extra = 0 if candidate is None else len(candidate['writes'])
         amount = encoded_bytes(encoded)
-        if candidate is not None and (fixed + amount > max_bytes or 1 + extra > max_rows):
+        has_retirement = bool(encoded.get(transcript_part_retirement.PLANNED_FIELD))
+        if has_retirement:
+            extra += 1
+            amount += transcript_part_retirement.MARKER_WRITE_BYTES
+        if (candidate is not None or has_retirement) and (fixed + amount > max_bytes or 1 + extra > max_rows):
             raise Conflict('v3_multipart_budget')
         # Privacy filtering resolves each prepared pointer before the first write.
         pointer = isinstance(encoded.get('transcript_segments'), dict)

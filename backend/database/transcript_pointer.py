@@ -73,11 +73,19 @@ MAX_PRELOAD_DOCUMENTS = 32
 MAX_MEMO_DECODED_BYTES = 64 * 1024 * 1024
 
 
+@dataclass(frozen=True)
+class _CachedMultipart:
+    value: list
+    deadline: transcript_multipart.ReadDeadline
+
+
 def _decoded_bytes(value):
     # Account for decoded Python containers and strings, not compressed bytes.
     # Counting shared objects twice is deliberately conservative and avoids an
     # unbounded auxiliary set while measuring adversarial JSON.
     size = sys.getsizeof(value)
+    if isinstance(value, _CachedMultipart):
+        return size + _decoded_bytes(value.value)
     if isinstance(value, dict):
         for key, item in value.items():
             size += _decoded_bytes(key) + _decoded_bytes(item)
@@ -237,11 +245,14 @@ def preload_pointer(uid, pointer) -> None:
     if isinstance(ref, transcript_multipart.Manifest):
         from utils.conversations.speaker_grouping_storage import MultipartSegments
 
+        deadline = transcript_multipart.current_read_deadline() or transcript_multipart.ReadDeadline.start()
         try:
-            value = MultipartSegments(ref.decode(uid))
+            with transcript_multipart.use_read_deadline(deadline):
+                value = MultipartSegments(ref.decode(uid))
+                deadline.remaining()
         except (ValueError, TypeError, RecursionError, zlib.error) as error:
             raise TranscriptPointerFetchError('Multipart transcript could not be verified') from error
-        _memo().decoded[_memo_key(uid, ref)] = value
+        _memo().decoded[_memo_key(uid, ref)] = _CachedMultipart(value, deadline)
         return
 
     try:
@@ -259,8 +270,19 @@ def preload_pointer(uid, pointer) -> None:
     _memo().decoded[_memo_key(uid, ref)] = value
 
 
+def _check_multipart_read_deadline(ref) -> None:
+    if isinstance(ref, transcript_multipart.Manifest):
+        deadline = transcript_multipart.current_read_deadline()
+        if deadline is not None:
+            try:
+                deadline.remaining()
+            except transcript_multipart.MultipartReadExpired as error:
+                raise TranscriptPointerFetchError('Multipart transcript read deadline expired') from error
+
+
 def resolve_pointer(uid: str, pointer: Mapping) -> list:
     ref = _enabled_pointer(uid, pointer)
+    _check_multipart_read_deadline(ref)
     key = _memo_key(uid, ref)
     memo = _memo()
     try:
@@ -278,7 +300,15 @@ def resolve_pointer(uid: str, pointer: Mapping) -> list:
     if isinstance(value, Exception):
         # Cached failures must not accumulate caller tracebacks/plaintext frames.
         raise type(value)(str(value)) from None
-    return copy.deepcopy(value)
+    if isinstance(value, _CachedMultipart) and value.deadline.expired():
+        memo.decoded.pop(key, None)
+        raise TranscriptPointerFetchError('Multipart transcript read deadline expired')
+    resolved = copy.deepcopy(value.value if isinstance(value, _CachedMultipart) else value)
+    if isinstance(value, _CachedMultipart) and value.deadline.expired():
+        memo.decoded.pop(key, None)
+        raise TranscriptPointerFetchError('Multipart transcript read deadline expired')
+    _check_multipart_read_deadline(ref)
+    return resolved
 
 
 def _consent_stamp(uid) -> object_lake.ConsentStamp:
@@ -413,6 +443,7 @@ def _upload_candidate(uid, conversation_id, plaintext, source_digest, *, cache_d
     return ref
 
 
+@transcript_multipart.bounded_read_attempt
 def run_preloaded_operation(operation, *args, **kwargs):
     """Also supports transaction owners (e.g. ledger) with their own runner."""
     if _client.in_transaction_body():
