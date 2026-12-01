@@ -99,7 +99,7 @@ Current operator checklist:
    on-demand L4 nodes. If workers are Pending on an L4 stockout, a roll still keeps
    its nodes, but prefer to wait: a hung drain holds that slot for up to 1500 s.
 2. Keep chart `replicaCount` and `autoscaling.minReplicas` at 12 together, with
-   `maxReplicas` 16, and keep the node minimum equal to the floor. Let Helm
+   `maxReplicas` 12 (the pool maximum), and keep the node minimum equal to the floor. Let Helm
    preserve the live replica count; never force it to the baseline during an outage.
 3. Use the current chart's scale-in policy. The older sizing, prices,
    recommendations and scale-in procedures below are dated evidence only.

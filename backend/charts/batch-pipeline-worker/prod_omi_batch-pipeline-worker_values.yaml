@@ -19,9 +19,8 @@ secretName: prod-omi-backend-secrets
 # slower while the fleet is short (16-30 Nov, every day), so capacity has to be
 # standing before 12:00Z. With floor 6 the fleet started that ramp at 7-10
 # workers on 23, 24, 25 and 30 Nov. 12 is the most the on-demand pool holds today
-# (total maximum 12, operator-managed). The HPA may still ask for up to 16,
-# but until that maximum is raised the pool has no node for a 13th worker, so
-# the fleet is a fixed 12. Apply it while 12 nodes are standing; a floor raised
+# (total maximum 12, operator-managed). The HPA ceiling is 12 to match it, so
+# nothing asks for a 13th worker and the fleet is a fixed 12. Apply it while 12 nodes are standing; a floor raised
 # overnight has to be bought from GCE.
 # The batch-pipeline-pool node minimum must match it (operator-managed,
 # docs/runbooks/batch-vendor-routing-capacity.md).
