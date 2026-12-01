@@ -14,8 +14,8 @@ from utils.conversations.summary_delivery import EMPTY_BLOCKED_REASONS
 from utils.sync import processing_hold
 
 
-def discard_blocked(document_id: str, *, wake_token: str | None = None) -> bool:
-    """A deletion/protection fence retires derived work without recreating it."""
+def discard_blocked(document_id: str, *, wake_token: str | None = None) -> bool | None:
+    """Retire privacy-fenced work. Return None for a superseded push."""
     from utils.enrichment import outbox
 
     client = outbox.get_firestore_client()
@@ -24,11 +24,11 @@ def discard_blocked(document_id: str, *, wake_token: str | None = None) -> bool:
     @firestore.transactional
     def discard(transaction):
         row = ref.get(transaction=transaction).to_dict() or {}
-        if not row or (row.get('dormant') and not outbox.ownership_parked(row)):
-            return False
         # A superseded push has no authority over the current obligation.
         # The active wake and sweeper still check privacy before acting.
         if wake_token is not None and row.get('task_token') != wake_token:
+            return None
+        if not row or (row.get('dormant') and not outbox.ownership_parked(row)):
             return False
         try:
             assert_batch_write_allowed(client, transaction, row['uid'], conversation_ids=[row['conversation_id']])
