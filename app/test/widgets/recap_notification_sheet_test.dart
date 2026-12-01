@@ -111,6 +111,15 @@ void main() {
     expect(requests, 0);
   });
 
+  testWidgets('tapping outside the sheet closes as dismissed', (tester) async {
+    await pumpAsk(tester, OmiPermissionStatus.askable);
+    await tester.tapAt(const Offset(16, 16));
+    await tester.pumpAndSettle();
+    expect(outcome, RecapNotificationOutcome.dismissed);
+    expect(events.last.$2, {'outcome': 'dismissed'});
+    expect(requests, 0);
+  });
+
   testWidgets('a failed system ask closes as denied instead of spinning forever', (tester) async {
     throwOnRequest = true;
     await pumpAsk(tester, OmiPermissionStatus.askable);

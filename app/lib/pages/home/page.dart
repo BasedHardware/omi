@@ -702,6 +702,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
   /// recap itself.
   Future<void> _maybeAskRecapNotifications() async {
     final ask = RecapNotificationAsk.instance;
+    final uid = SharedPreferencesUtil().uid;
     final check = await ask.check();
     if (check == null || !mounted) return;
     PromptQueue.instance.enqueue(
@@ -709,11 +710,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       PromptPriority.low + 1,
       canShowNow: _homeIsVisible,
       show: (_) async {
-        if (!mounted || ask.isDone || _homePromptShownThisOpen) return;
+        if (!mounted || SharedPreferencesUtil().uid != uid || ask.isDone || _homePromptShownThisOpen) return;
         _homePromptShownThisOpen = true;
-        ask.markDone();
         final outcome = await showRecapNotificationSheet(context, check: check);
-        if (outcome == RecapNotificationOutcome.viewRecap && mounted) {
+        if (!mounted || SharedPreferencesUtil().uid != uid || outcome == RecapNotificationOutcome.dismissed) return;
+        ask.markDone();
+        if (outcome == RecapNotificationOutcome.viewRecap) {
           await routeToPage(context, DailySummaryDetailPage(summaryId: check.recap.id, summary: check.recap));
         }
       },

@@ -23,7 +23,8 @@ enum RecapNotificationOutcome {
   denied('denied'),
   openedSettings('opened_settings'),
   viewRecap('view_recap'),
-  notNow('not_now');
+  notNow('not_now'),
+  dismissed('dismissed');
 
   const RecapNotificationOutcome(this.wireName);
 
@@ -44,7 +45,7 @@ Future<bool> _platformRequest() async {
   return allowed;
 }
 
-/// Shows the ask for [check]. A swipe or the X counts as Not Now.
+/// Shows the ask for [check]. An implicit dismissal leaves the ask eligible for a later open.
 Future<RecapNotificationOutcome> showRecapNotificationSheet(
   BuildContext context, {
   required RecapNotificationCheck check,
@@ -57,7 +58,7 @@ Future<RecapNotificationOutcome> showRecapNotificationSheet(
         context: context,
         builder: (_) => RecapNotificationSheet(check: check, request: request, openSettings: openSettings),
       ) ??
-      RecapNotificationOutcome.notNow;
+      RecapNotificationOutcome.dismissed;
   track('Recap Notification Ask Closed', {'outcome': outcome.wireName});
   return outcome;
 }
