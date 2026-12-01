@@ -2353,10 +2353,10 @@ def test_tokenless_write_cache_is_limited_to_existing_compute_admitted_leases(pl
     pending_audits.clear()
 
     ref.set(row)
-    shadow = cache.TOKENLESS_SHADOW.labels('lease', 'match')
+    shadow = cache.tokenless_shadow_counter('lease', 'match')
     before = shadow._value.get()
     monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_tokenless_write_cache":100,"bpp_tokenless_write_shadow":100}')
-    probe_shadow = cache.TOKENLESS_SHADOW.labels('probe', 'match')._value
+    probe_shadow = cache.tokenless_shadow_counter('probe', 'match')._value
     before_probe = probe_shadow.get()
     assert store.run(lambda tx: tx._probe_write_privacy(plane.uid, ('source',), 0)) == 0
     assert probe_shadow.get() == before_probe + 1

@@ -5,6 +5,7 @@ Engine carried from d5798e416a6; no episode/daypart policy or persistence.
 
 import hashlib
 import json
+from bisect import bisect_left, bisect_right
 from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 
@@ -275,6 +276,7 @@ def stretches(
     """
     lines = []
     seen = []
+    starts = []
     covering, spent = [], []  # sync_repeats: lines that may hold a sync line's words; sync lines hidden here
     dedupe_sync_repeats = sync_repeats.enabled()
     for row in sorted(
@@ -292,6 +294,10 @@ def stretches(
             normalized = ' '.join(text.casefold().split())
             # Only duplicate capture is dropped: the same speech recorded by another recording at an
             # overlapping time. A speaker repeating a sentence within one recording is real speech.
+            # Timedeltas relative to now also work at the edges of datetime's range.
+            offset = start - now
+            left = bisect_left(starts, offset - timedelta(seconds=20))
+            right = bisect_right(starts, offset + timedelta(seconds=20))
             if any(
                 rid != row['id']
                 and start <= o_end + DUPLICATE_OVERLAP_SLACK
@@ -303,15 +309,16 @@ def stretches(
                         and SequenceMatcher(None, normalized, old).ratio() >= 0.92
                     )
                 )
-                for old, o_start, o_end, rid in seen
-                if abs((start - o_start).total_seconds()) <= 20
+                for old, o_start, o_end, rid in seen[left:right]
             ):
                 if dedupe_sync_repeats and sync_repeats.is_sync(segment):
                     spent.append(
                         {'start': start, 'end': end, 'text': text, 'segment': segment, 'conversation_id': row['id']}
                     )
                 continue
-            seen.append((normalized, start, end, row['id']))
+            position = bisect_right(starts, offset, left, right)
+            starts.insert(position, offset)
+            seen.insert(position, (normalized, start, end, row['id']))
             # Only a line this rule kept covers: a live line dropped as another recording's duplicate must
             # not also hide the sync line that kept its speech. A deleted live line still covers its copy.
             if dedupe_sync_repeats and sync_repeats.covers(segment):
