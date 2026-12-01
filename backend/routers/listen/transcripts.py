@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import math
 import time
@@ -123,6 +124,13 @@ def _observe_embedding_admission(speaker, raw, enabled):
         _observe_refusal(speaker, 'already_labeled', raw.get('speaker_id_scope'))
     elif raw.get('speaker_id') in speaker.speaker_to_person:
         _observe_refusal(speaker, 'already_mapped', raw.get('speaker_id_scope'))
+
+
+def _queue_end_tail_rewrite(uid: str, conversation_id: str, language: str) -> None:
+    """Pre-End speech landed after the conversation was finalized: queue its summary rewrite."""
+    from utils.enrichment.outbox import mark
+
+    mark(uid, conversation_id, language, end_tail=True)
 
 
 class LateTranscriptReplyError(RuntimeError):
@@ -581,6 +589,7 @@ class TranscriptProcessor:
                 conversation.id,
                 [segment.model_dump() for segment in targets],
                 live_segments=fresh,
+                on_end_tail=functools.partial(_queue_end_tail_rewrite, self.host.request.uid, conversation.id),
                 live_capture_reasons={str(s.id): s.capture_window_reason for s in segments},
                 **snapshot_proofs(self._capture_merge_tails, conversation.id, segments),
                 started_at=started_at,

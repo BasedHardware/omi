@@ -1274,7 +1274,7 @@ class ProjectionStore:
         ):
             result, changed, seconds = self.run(commit, policy=policy)
         if completion_upload.get('end_checkpoint') and is_valid_completed_sync_content_result(result):
-            from utils.conversations.end_checkpoint import batch_completed
+            from utils.conversations.end_checkpoint_receipt import batch_completed
 
             batch_completed(
                 dict(

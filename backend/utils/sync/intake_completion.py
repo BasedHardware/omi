@@ -21,7 +21,7 @@ from utils.capture_evidence import (
     sync_segment_receipt,
     unknown_envelope,
 )
-from utils.conversations.end_checkpoint import owes_tail
+from utils.conversations.end_checkpoint_receipt import owes_tail
 from utils.metrics import OMI_CAPTURE_EVIDENCE_ENVELOPES_TOTAL
 from utils.observability.fallback import record_fallback
 from utils.stt.outcomes import TranscriptionOutcome

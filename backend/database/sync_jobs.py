@@ -887,7 +887,7 @@ def _sync_job_finalization_updates(
 
 def _publish_end_checkpoint(finalized, result, status, total):
     if status == 'completed' and finalized.get('end_id'):
-        from utils.conversations.end_checkpoint import batch_completed
+        from utils.conversations.end_checkpoint_receipt import batch_completed
 
         batch_completed(finalized, result, total)
 

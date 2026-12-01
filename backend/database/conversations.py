@@ -4791,6 +4791,7 @@ def update_conversation_segments(
     owner_recognition_diagnostics: Optional[dict] = None,
     require_row: Optional[Callable[[dict], bool]] = None,
     guard: Optional[Callable[[Any], None]] = None,
+    on_end_tail: Optional[Callable[[str], None]] = None,
 ):
     """Merge live speech transactionally against the current receipt and pinned timeline.
 
@@ -4940,7 +4941,7 @@ def update_conversation_segments(
             # this fence must not depend on the lineage rollout allowlist.
             update_payload['sync_content_revision'] = (current.get('sync_content_revision') or 0) + 1
         if live_segments and current.get('end_checkpoint_at') and accepted != persisted:
-            from utils.conversations.end_checkpoint import late_tail_patch
+            from utils.conversations.end_checkpoint_receipt import late_tail_patch
 
             origin = started_at or current.get('started_at')
             if isinstance(origin, datetime):
@@ -5061,10 +5062,10 @@ def update_conversation_segments(
     except (transcript_pointer.TranscriptBlobAbsent, transcript_pointer.TranscriptShredded):
         return False
     if result is not False:
-        if tail_language[0] is not None:
-            from utils.enrichment.outbox import mark
-
-            mark(uid, conversation_id, tail_language[0], end_tail=True)
+        if tail_language[0] is not None and on_end_tail is not None:
+            # Pre-End speech landed after this conversation was finalized. The caller queues the
+            # summary rewrite; this layer stays free of enrichment imports (worker image closure).
+            on_end_tail(tail_language[0])
         invalidate_people_stats_cache(uid)
         if v3_recording[0]:
             from utils.conversations.v3.triggers import changed

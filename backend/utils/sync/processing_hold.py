@@ -195,7 +195,7 @@ def admission(
     outcome is ``end_proof``. The unchanged, immaterial and late-cap rules still
     apply. No answer, or a false one, leaves the quiet rule exactly as it was.
     """
-    from utils.conversations.end_checkpoint import owes_tail
+    from utils.conversations.end_checkpoint_receipt import owes_tail
 
     state = row.get(FIELD) or {}
     if owes_tail(row):
