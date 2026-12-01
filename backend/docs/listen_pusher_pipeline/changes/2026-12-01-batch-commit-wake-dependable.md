@@ -88,7 +88,7 @@ ordered merge plays no part in these numbers.
 |---|---|---|
 | Wake lost (send failure, full worker queue, serving instance stopped with the wake in memory) | Nothing retries; the sweep writes the row | worker `sent` above serving `received`; `cohort="on"` rows on `path="sweep"` |
 | Duplicate wake | One walker per owner: the second folds into at most one more walk in the same process, or meets the claim on another instance and retries. The assignment transaction's fences write each row once | `walk_empty` |
-| Busy owner claim | Retried four times within 8 s, then the sweep | `walk_busy`, `walk_retried`, `walk_gave_up` |
+| Busy owner claim | Retried after waits of 0.5, 1, 2 and 4 s, then the sweep | `walk_busy`, `walk_retried`, `walk_gave_up` |
 | Wake ahead of the row | Cannot happen: the hook runs after the commit transaction returned and Firestore reads are strongly consistent | (a walk that finds nothing is `walk_empty`) |
 | Instance restart | Wakes in memory are lost; no durable state existed to repair; the sweep writes the rows | as "wake lost" |
 

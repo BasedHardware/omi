@@ -86,7 +86,7 @@ OUTCOMES = (
     'received',  # owner ids that arrived in a commit-wake call
     'accepted',  # of those, owners the rule admits: a walk was asked for
     'walk_started',  # a walk began on a worker thread (one per wake round, not per retry)
-    'walk_wrote',  # the round advanced the owner's chain by at least one row
+    'walk_wrote',  # a try advanced the owner's chain by at least one row
     'walk_empty',  # the chain had nothing left to write: another walker got there first
     'walk_stopped',  # the chain is held for another reason (privacy, a failing head, a deadline)
     'walk_busy',  # one try met a busy owner claim
@@ -147,17 +147,17 @@ def _count(outcome: str, amount: int = 1) -> None:
 def _settle(walk) -> bool:
     """Count what one try of an owner's wake came to. True asks the coalescer for a retry."""
     stop = getattr(walk, 'stop', None) or 'end'
-    if stop in BUSY_STOPS and not getattr(walk, 'advanced', None):
-        _count('walk_busy')
-        return True
     if walk is None or stop == 'error':
         _count('walk_error')
-    elif walk.advanced:
+        return False
+    if walk.advanced:
         _count('walk_wrote')
-    elif stop == 'end':
-        _count('walk_empty')
-    else:
-        _count('walk_stopped')
+    if stop in BUSY_STOPS:
+        # Also when this try wrote rows first (the row-by-row claim): the rest of the chain is still owed.
+        _count('walk_busy')
+        return True
+    if not walk.advanced:
+        _count('walk_empty' if stop == 'end' else 'walk_stopped')
     return False
 
 
@@ -167,7 +167,9 @@ async def _project_owner(owner_id: str) -> bool:
     from utils.sync.stage import current_stage
 
     tries = _busy.get(owner_id, 0)
-    received = _received.pop(owner_id, None) if not tries else None
+    # Taken on every try: a wake that arrived during a retry wait is served by that retry, and its
+    # receipt time must not be left behind for a later wake to be timed from.
+    received = _received.pop(owner_id, None)
 
     def started() -> None:
         # On the worker thread, as the walk begins: the wait for a drain slot and a thread is over.
