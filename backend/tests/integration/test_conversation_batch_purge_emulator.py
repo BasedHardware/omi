@@ -2240,7 +2240,7 @@ def test_warm_write_cache_denies_after_opt_out_before_redis_invalidation(plane, 
     ref.set(row)
 
     def probe(tx):
-        return tx.probe_write_privacy(plane.uid, ('native',), 0)
+        return tx._probe_write_privacy(plane.uid, ('native',), 0)
 
     def lease(tx):
         job = tx.get('jobs', ref.id)
@@ -2298,7 +2298,7 @@ def test_tokenless_write_cache_is_limited_to_existing_compute_admitted_leases(pl
     monkeypatch.setattr(authority, 'ttl_disabled', lambda: False)
     monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_tokenless_write_cache":100}')
     store = FirestoreStore('batch_pipeline_dev', firestore_client=plane.client)
-    assert store.run(lambda tx: tx.probe_write_privacy(plane.uid, ('source',), 0)) == 0
+    assert store.run(lambda tx: tx._probe_write_privacy(plane.uid, ('source',), 0)) == 0
 
     ref = plane.client.collection('batch_pipeline_dev_jobs').document('unleased')
     row = {
@@ -2338,7 +2338,7 @@ def test_tokenless_write_cache_is_limited_to_existing_compute_admitted_leases(pl
     monkeypatch.setattr(audit, '_ROLE', 'integration')
     agree_by_role = audit.AUDIT_BY_ROLE.labels('integration', 'agree')._value
     before_role = agree_by_role.get()
-    assert read_count(lambda tx: tx.probe_write_privacy(plane.uid, ('source',), 0)) == 1
+    assert read_count(lambda tx: tx._probe_write_privacy(plane.uid, ('source',), 0)) == 1
     assert read_count(lease) == 1
     assert [args[1].site for _, args in pending_audits] == ['probe', 'lease']
     assert ref.get().to_dict()['state'] == 'leased'
@@ -2358,7 +2358,7 @@ def test_tokenless_write_cache_is_limited_to_existing_compute_admitted_leases(pl
     monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"bpp_tokenless_write_cache":100,"bpp_tokenless_write_shadow":100}')
     probe_shadow = cache.tokenless_shadow_counter('probe', 'match')._value
     before_probe = probe_shadow.get()
-    assert store.run(lambda tx: tx.probe_write_privacy(plane.uid, ('source',), 0)) == 0
+    assert store.run(lambda tx: tx._probe_write_privacy(plane.uid, ('source',), 0)) == 0
     assert probe_shadow.get() == before_probe + 1
     assert read_count(lease) > 1
     assert shadow._value.get() == before + 1

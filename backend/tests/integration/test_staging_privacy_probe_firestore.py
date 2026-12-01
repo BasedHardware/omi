@@ -14,7 +14,7 @@ import pytest
 from config.batch_pipeline import Priority, scheduler_control_key
 from database import batch_privacy_write_authority as authority, batch_privacy_write_cache as cache
 from database.batch_pipeline_store import FirestoreStore, FirestoreTransaction
-from utils.batch_pipeline import staging_privacy_probe as harness
+from diarizer import staging_privacy_harness as harness
 from utils.batch_pipeline.contracts import WorkItem
 from utils.batch_pipeline.scheduler import owner_key
 
@@ -193,7 +193,7 @@ def test_foreign_or_advertised_rows_fail_before_probe(world, monkeypatch, foreig
     def unexpected_probe(*args):
         pytest.fail('foreign data reached the probe site')
 
-    monkeypatch.setattr(FirestoreTransaction, 'probe_write_privacy', unexpected_probe)
+    monkeypatch.setattr(FirestoreTransaction, '_probe_write_privacy', unexpected_probe)
     with pytest.raises(ValueError, match='manifest|scheduler discovery'):
         harness._run_scoped(store, manifest)
     assert job.get().to_dict()['state'] == ref(store, 'jobs', sentinel.job_id).get().to_dict()['state'] == 'ready'

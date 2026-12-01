@@ -255,7 +255,7 @@ class FirestoreTransaction:
     def check_privacy(self, uid: str, conversation_ids=(), expected_generation: int | None = None) -> int:
         return self._check_privacy(uid, conversation_ids, expected_generation)
 
-    def probe_write_privacy(self, uid: str, conversation_ids=(), expected_generation: int | None = None) -> int:
+    def _probe_write_privacy(self, uid: str, conversation_ids=(), expected_generation: int | None = None) -> int:
         self.direct_reads.add('privacy')
         return self._check_privacy(uid, conversation_ids, expected_generation, site='probe')
 

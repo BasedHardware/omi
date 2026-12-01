@@ -3321,7 +3321,7 @@ FIELD_SITES = {
     ],
     'utils/batch_pipeline/scheduler.py': [
         (
-            'Scheduler._pull_shard.commit',
+            'stage_ready_lease',
             'state',
             "'leased'",
             ('attempt', 'lease_until', 'state', 'token'),

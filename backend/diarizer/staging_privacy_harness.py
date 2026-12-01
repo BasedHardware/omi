@@ -95,7 +95,7 @@ def _checked_head(tx: FirestoreTransaction, manifest: Manifest, now: float) -> t
 
 def _probe(tx: FirestoreTransaction, job: dict) -> None:
     ids = (job['conversation_id'],) if job.get('conversation_id') else ()
-    tx.probe_write_privacy(job['owner_id'], ids, job['privacy_generation'])
+    tx._probe_write_privacy(job['owner_id'], ids, job['privacy_generation'])
 
 
 def _shadow_matches(site: str) -> float:

@@ -6,7 +6,7 @@ import logging
 from pathlib import Path
 
 from omi_logging import configure_logging
-from utils.batch_pipeline.staging_privacy_probe import Manifest, qualify
+from diarizer.staging_privacy_harness import Manifest, qualify
 from utils.staging_fence import STAGING_DEPLOYMENT, STAGING_PROJECT
 
 configure_logging('staging-privacy-probe', environment=STAGING_DEPLOYMENT, project=STAGING_PROJECT)
