@@ -520,14 +520,18 @@ def test_a_new_row_is_always_looked_up(strict, monkeypatch, written_only):
 
 def test_an_unchanged_row_whose_transcript_parts_are_written_is_still_looked_up(strict, monkeypatch):
     monkeypatch.setenv('CONVERSATIONS_V3_SKIP_UNCHANGED_WRITES', 'on')
-    monkeypatch.setattr(store, 'multipart_transcript_write_enabled', lambda: True)
-    staged = {'manifest': {'parts': ['p1']}, 'writes': {'p1': b'encoded lines'}}
+    monkeypatch.setattr(store, 'multipart_transcript_write_enabled', lambda uid=None: True)
+    part = 'a' * 64  # a part id is a digest; the manifest must parse for the part-retirement check
+    manifest = {'format': store.transcript_multipart.FORMAT, 'conversation_id': 'c', 'parts': [part], 'tail': 't'}
+    staged = {'manifest': manifest, 'writes': {part: b'encoded lines'}}
     monkeypatch.setattr(store.transcript_multipart, 'prepare_write', lambda *a: dict(staged))
     monkeypatch.setattr(
         store, 'estimate_firestore_document_bytes', lambda row, path: 0
     )  # the fixture's path is a tuple
     token, row, card, existing, recordings = stored_card(strict)
     assert strict.rows[card]['transcript_parts_present'] is True
+    # A pass's load hands the commit the stored manifest beside the row; part retirement compares against it.
+    existing['c'][store.transcript_multipart.PRIOR_FIELD] = strict.rows[card]['transcript_segments']
     strict.rows[('users', 'synthetic', 'deleted_conversations', 'c')] = {'deleted': True}
     before = {path: dict(value) for path, value in strict.rows.items()}
     switch(monkeypatch, WRITTEN_ONLY)

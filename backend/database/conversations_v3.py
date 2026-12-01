@@ -28,7 +28,7 @@ from database.conversations_v3_projection_budget import (
     partition_rows,
 )
 from database._client import firestore_failure_reason, get_firestore_client
-from database import transcript_multipart, transcript_pointer
+from database import transcript_multipart, transcript_part_retirement, transcript_pointer
 from database.transcript_pointer import (
     MAX_PRELOAD_DOCUMENTS,
     TranscriptBlobAbsent,
@@ -73,6 +73,7 @@ from config.conversations_v3 import (
     boundary_seconds,
     capture_continuity_enabled,
     commit_lease_renewal_enabled,
+    multipart_backfill_bound,
     multipart_transcript_write_enabled,
     size_quarantine_filters,
     skip_unchanged_writes_enabled,
@@ -207,8 +208,8 @@ def hydrate_multipart_candidates(uid, existing, groups):
     if not intervals:
         return
     for cid, row in existing.items():
-        snapshot = row.get(_DEFERRED_PARTS)
-        if snapshot is None:
+        deferred = row.get(_DEFERRED_PARTS)
+        if deferred is None:
             continue
         start, end = row.get('started_at'), row.get('finished_at')
         cut = row.get('v3_manual_cut_at')
@@ -216,8 +217,13 @@ def hydrate_multipart_candidates(uid, existing, groups):
             # A locked End can own held audio after the row's stored speech.
             end = max(end, cut)
         if not start or not end or any(start <= right and left <= end for left, right in intervals):
-            replay = _replay_multipart_candidate(uid, row, groups) if start and end else None
-            full = decode_row(uid, snapshot, replay=replay)
+            snapshot, deadline = deferred
+            if deadline is None:
+                raise Conflict('multipart_parent_read_deadline_missing')
+            with transcript_multipart.use_read_deadline(deadline):
+                replay = _replay_multipart_candidate(uid, row, groups) if start and end else None
+                full = decode_row(uid, snapshot, replay=replay)
+                deadline.remaining()
             if full is None:
                 raise Conflict('recording_decode_unavailable')
             existing[cid] = full
@@ -848,6 +854,7 @@ def _select_unlocked(state, existing, limit, page):
     return ordered[: min(limit, DERIVED_LIMIT)]
 
 
+@transcript_multipart.bounded_read_attempt
 def load(
     uid,
     *,
@@ -868,7 +875,7 @@ def load(
     source rows of a closure round are fetched in one batched read instead of one read each. All three
     change how the same documents are fetched, never which."""
     client = firestore_client or get_firestore_client()
-    defer_multipart = not conversation_id and multipart_transcript_write_enabled()
+    defer_multipart = not conversation_id and multipart_transcript_write_enabled(uid)
     if account_deletion_blocks_user_work(uid):
         raise Conflict('account_deletion')
     # A listed owner's builder load is an allowance attempt: charged to the caller's own held lease (lease_token)
@@ -1629,7 +1636,7 @@ def commit_projection(
         r['id']: r.get('v3_process_failed') and not (existing.get(r['id']) or {}).get('v3_process_failed') for r in rows
     }
 
-    multipart_writes = key == 'builder' and multipart_transcript_write_enabled()
+    multipart_writes = key == 'builder' and multipart_transcript_write_enabled(uid)
 
     def prepare(row):
         if _DEFERRED_PARTS in (existing.get(row['id']) or {}):
@@ -1637,23 +1644,47 @@ def commit_projection(
             raise Conflict('recording_decode_unavailable')
         prior = existing.get(row['id']) or {}
         stored_multipart = prior.get(transcript_multipart.PRIOR_FIELD)
+        backfill_bound = multipart_backfill_bound(row) or multipart_backfill_bound(prior)
+        retired_or_live_parts = stored_multipart is not None or prior.get('transcript_parts_present')
+        if backfill_bound and retired_or_live_parts and not row.get('deleted'):
+            raise Conflict('v3_multipart_budget')
+        admit_parts = multipart_writes and not backfill_bound
         # Reuse the precise payload validated by the planner on the inline path.
         checked = row.get(CHECKED_ENCODING)
         if checked is not None:
             encoded = copy.deepcopy(checked)
-        elif multipart_writes or stored_multipart is not None:
+        elif admit_parts or stored_multipart is not None:
             encoded = encode_row(uid, row, prior, allow_offload=False)
         else:
             encoded = encode_row(uid, row, prior)
-        if stored_multipart is not None or prior.get('transcript_parts_present'):
+        if retired_or_live_parts:
             encoded['transcript_parts_present'] = True
-        if multipart_writes and not row.get('deleted'):
+        tracked = prior.get(transcript_part_retirement.TRACKED_FIELD)
+        if tracked is not None:
+            encoded[transcript_part_retirement.TRACKED_FIELD] = tracked
+        if admit_parts and not row.get('deleted'):
             try:
+                previous_live = transcript_part_retirement.live_ids(stored_multipart, cid=row['id'])
+                if retired_or_live_parts and tracked != transcript_part_retirement.live_fingerprint(previous_live):
+                    raise Conflict('v3_multipart_budget')
                 candidate = transcript_multipart.prepare_write(uid, row, prior, encoded)
+                following = candidate['manifest'] if candidate is not None else encoded.get('transcript_segments')
+                next_live = (
+                    transcript_part_retirement.live_ids(following, cid=row['id'])
+                    if candidate or tracked
+                    else frozenset()
+                )
             except transcript_multipart.InvalidMultipartTranscript as error:
                 raise Conflict('v3_multipart_budget') from error
             if candidate is not None:
                 encoded[transcript_multipart.STAGED_FIELD] = candidate
+            if candidate is not None or tracked:
+                encoded[transcript_part_retirement.TRACKED_FIELD] = transcript_part_retirement.live_fingerprint(
+                    next_live
+                )
+            retiring = previous_live - next_live
+            if retiring:
+                encoded[transcript_part_retirement.PLANNED_FIELD] = sorted(retiring)
         elif stored_multipart is not None and not row.get('deleted'):
             if row.get('transcript_segments') != prior.get('transcript_segments') or encoded.get(
                 'data_protection_level', 'standard'
@@ -1776,7 +1807,9 @@ def commit_projection(
         removed_parts = []
         if deleting:
             part_writes = sum(
-                len(row.get(transcript_multipart.STAGED_FIELD, {}).get('writes', {})) for row in batch_prepared
+                len(row.get(transcript_multipart.STAGED_FIELD, {}).get('writes', {}))
+                + bool(row.get(transcript_part_retirement.PLANNED_FIELD))
+                for row in batch_prepared
             )
             removed_parts = transcript_multipart.parts_for_removal(
                 tx,
@@ -1784,6 +1817,27 @@ def commit_projection(
                 ((cid, observed[cid]) for cid in deleting),
                 limit=max(0, BATCH_MAX_WRITES - fixed_writes - len(batch_rows) - part_writes),
             )
+        retirement_updates = {}
+        for prepared in batch_prepared:
+            planned = prepared.get(transcript_part_retirement.PLANNED_FIELD)
+            if not planned:
+                continue
+            cid = prepared['id']
+            current = observed.get(cid) or {}
+            candidate = prepared.get(transcript_multipart.STAGED_FIELD)
+            following = candidate['manifest'] if candidate is not None else prepared.get('transcript_segments')
+            try:
+                previous_live = transcript_part_retirement.live_ids(current.get('transcript_segments'), cid=cid)
+                if current.get(transcript_part_retirement.TRACKED_FIELD) != transcript_part_retirement.live_fingerprint(
+                    previous_live
+                ):
+                    raise Conflict('source_changed')
+                retiring = transcript_part_retirement.superseded(current.get('transcript_segments'), following)
+                if retiring != frozenset(planned):
+                    raise Conflict('source_changed')
+                retirement_updates[cid] = transcript_part_retirement.plan_marker(tx, coll.document(cid), retiring)
+            except transcript_multipart.InvalidMultipartTranscript as error:
+                raise Conflict('v3_multipart_budget') from error
         watch.phase('privacy')
         # Filtering can mutate the encoded payload; every attempt needs its original input.
         batch_prepared = [dict(row) for row in batch_prepared]
@@ -1799,6 +1853,7 @@ def commit_projection(
                 row = {**row, **retire[row['id']]}
             # Planned settles (failure patch, unavailable preview) close here; the planner row keeps any prior stamp.
             row = terminal_settled.stamp(observed.get(row['id']) or {}, dict(row), now=now, enabled=settle_enabled)
+            row.pop(transcript_part_retirement.PLANNED_FIELD, None)
             candidate = row.pop(transcript_multipart.STAGED_FIELD, None)
             if candidate is not None:
                 row['transcript_segments'] = candidate['manifest']
@@ -1860,6 +1915,10 @@ def commit_projection(
                 skipped_ids.add(cid)
                 continue
             # Every staged row, after its stamps and lineage, within Firestore's hard limits before it is sent.
+            if cid in retirement_updates:
+                marker, payload = retirement_updates[cid]
+                tx.set(marker, payload)
+                prepared_row.pop(transcript_part_retirement.PLANNED_FIELD, None)
             guard_staged(row, f'users/{uid}/conversations/{cid}')
             tx.set(coll.document(cid), row)
             written.add(cid)
@@ -2369,6 +2428,7 @@ def _rederive_prior(row):
     }
 
 
+@transcript_multipart.bounded_read_attempt
 def load_derive(uid, *, since, until, run_id, rederive=False, firestore_client=None):
     """One planned backfill partition: legacy donors, this run's converted donors and derived rows.
 
