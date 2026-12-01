@@ -217,7 +217,11 @@ class SyncUploadGate {
           for (final file in files)
             if (RecordingWaitDeferrals.key(filePath: file.path) case final key?) key,
       };
-      if (waitKeys.any(_recordingWaits.isWaiting)) throw const SyncRecordingWaitException();
+      final coverageRecovery = files.length == 1 && syncWalCoverageRecoveryDue(files.single.path);
+      final attemptWaitKeys = coverageRecovery
+          ? {if (RecordingWaitDeferrals.key(filePath: files.single.path) case final key?) key}
+          : waitKeys;
+      if (!coverageRecovery && waitKeys.any(_recordingWaits.isWaiting)) throw const SyncRecordingWaitException();
 
       final owner = SharedPreferencesUtil().uid;
       final attemptId = _attemptIdFactory();
@@ -253,7 +257,7 @@ class SyncUploadGate {
           geolocation: geolocation,
         );
         SyncJobPoller.instance.validateOwner(result);
-        if (owner == SharedPreferencesUtil().uid) await _recordingWaits.clear(waitKeys);
+        if (owner == SharedPreferencesUtil().uid) await _recordingWaits.clear(attemptWaitKeys);
         if (ReliabilityExperiments.enabled('keep_cooldown_after_upload')) {
           // A status GET can establish a new account cooldown during this POST.
           if (!_limiter.isLimited) _limiter.clear();
@@ -340,7 +344,7 @@ class SyncUploadGate {
           if (owner == SharedPreferencesUtil().uid) {
             // Install pacing under the same mutex that admits subsequent uploads.
             await _recordingWaits.defer(
-              waitKeys,
+              attemptWaitKeys,
               error.retryAfterSeconds,
               recordingWaitSeconds: error.recordingWaitSeconds,
             );

@@ -6,8 +6,10 @@ import 'package:http/http.dart' as http;
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api/sync_upload_refusal.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/services/wals/recording_wait_deferrals.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_upload_gate.dart';
+import 'package:omi/services/wals/wal_coverage_waits.dart';
 import 'package:omi/utils/reliability_experiments.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -447,6 +449,49 @@ void main() {
 
     expect(gate.isRecordingWaiting(recordingGroup: 'other'), isFalse);
     expect(limiter.isLimited, isFalse);
+  });
+
+  test('single-file coverage recovery preserves the sibling recording wait', () async {
+    final prefs = SharedPreferencesUtil();
+    await prefs.saveString('uid', 'recovery-test-owner');
+    final now = DateTime.now();
+    final file = File('due.bin');
+    final waits = WalCoverageWaits(
+      () => now.subtract(const Duration(days: 2)),
+      prefs.getString,
+      prefs.saveString,
+    );
+    await waits.remember(
+        prefs.uid,
+        [
+          {'name': 'due.bin', 'sha256': 'a' * 64}
+        ],
+        'test',
+        null,
+        30);
+    final recordingWaits = RecordingWaitDeferrals(() => now);
+    await recordingWaits.defer({'group:shared'}, 90);
+    final gate = SyncUploadGate(
+      limiter: limiter,
+      fairUseStatusLoader: () async => null,
+      recordingWaits: recordingWaits,
+      uploader: (files,
+              {onUploadProgress,
+              conversationId,
+              captureEvidence,
+              recordingSessionId,
+              audioStartSeconds,
+              audioEndSeconds,
+              claimLiveCapture = false,
+              geolocation}) async =>
+          UploadFilesResult.queued('recovery-receipt'),
+    );
+
+    expect((await gate.upload([file], recordingGroup: 'shared')).jobId, 'recovery-receipt');
+    await expectLater(
+      gate.upload([File('sibling.bin')], recordingGroup: 'shared'),
+      throwsA(isA<SyncRecordingWaitException>()),
+    );
   });
 
   test('an unscoped 503 with Retry-After still pauses the account', () async {
