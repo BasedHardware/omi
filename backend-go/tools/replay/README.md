@@ -243,3 +243,30 @@ or rollback durability; the shadow plan covers these behaviors. Separate cases a
 post-finalization erase removes the Go owner document and queue rows, and that malformed
 enhanced ciphertext produces a typed `transcript_unreadable` dead-letter without reaching
 note generation.
+
+### External paired observation import
+
+On `m5-mbp` outside CI, run the stock comparator against a paired serving
+capture using the external corpus and its external replay test key:
+
+```sh
+cd backend-go
+go run ./tools/replay \
+  -corpus "$external_corpus" -test-key-file "$external_key" \
+  -observations "$private_capture" -commit "$candidate_sha" \
+  -output "$new_report"
+```
+
+Keep the corpus, key, capture, and report outside Git worktrees. The capture
+must be a regular 0600 file containing the two-field import envelope
+(`corpus_sha256` and `cases`). Use the exact selected corpus bytes and include
+one comparator-schema observation pair or execution error for each corpus case.
+The gateway metrics report contains budget and entrypoint evidence. Use the paired
+capture for comparison so the stock comparator can evaluate the observed values
+in memory. The import applies the external corpus guard before reading the capture.
+
+The new 0600 report identifies each case by its one-based position in the selected
+corpus (`case-001`, etc.). It retains per-case costs, execution-error indicators,
+and reviewed or unexplained difference counts. Keep the paired capture on the
+authorized host. R7 also requires the separate serving-entrypoint audit and
+per-case operation and provider-call evidence.
