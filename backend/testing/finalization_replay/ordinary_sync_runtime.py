@@ -9,7 +9,6 @@ import re
 from selectors import DefaultSelector, EVENT_READ
 import subprocess
 from unittest.mock import patch
-from uuid import UUID
 
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
@@ -18,6 +17,7 @@ from database.apps import PUBLIC_APPROVED_APPS_CACHE_KEY
 from database.cache import get_memory_cache
 from database.redis_db import delete_generic_cache
 from models.conversation import Structured
+from models.finalization_owner import CUSTODY_FIELD, ENGINE_FIELD, EPOCH_FIELD
 from routers.sync_finalization_reference import ReferenceRequest, _adapt
 from testing.finalization_replay import reference as reference_module
 from testing.finalization_replay.corpus import FIXED_DATE, unpack
@@ -62,22 +62,10 @@ def _python_sync(state):
     return 'discarded' if result.discarded else result.status.value
 
 
-def _seed_worker_intent(state):
-    job_id = str(UUID(bytes=sha256(f'listen-finalization:{state.uid}:{state.cid}:1'.encode()).digest()[:16], version=4))
-    owner = {'finalization_engine': 'go', 'finalization_owner_epoch': 1, 'finalization_revision': 1}
-    state.conversation.update(owner | {'finalization_job_id': job_id, 'status': 'processing'})
-    job = state.client.collection('conversation_finalization_jobs').document(job_id)
-    job.create(
-        owner
-        | {
-            'status': 'queued',
-            'schema_version': 1,
-            'uid': state.uid,
-            'conversation_id': state.cid,
-            'processing_trigger': 'sync_update',
-        }
-    )
-    return job
+def _seed_pending_sync_owner(state):
+    # Model the stored creation-time decision. Workerd owns the transition
+    # from this pending fence to folded custody and the durable SQL job.
+    state.conversation.update({ENGINE_FIELD: 'pending', EPOCH_FIELD: 1})
 
 
 class UnexpectedGoOutcome(RuntimeError):
@@ -162,7 +150,7 @@ def _run_go_replay(state, binary, database, key, url, proxy, wait_for_background
 def _go_sync(state, binary, database, key, url, firestore_proxy, wait_for_background):
     with suspend_meter():
         original = state.conversation.get().to_dict() if state.case['name'] == UNREADABLE else None
-        job = _seed_worker_intent(state)
+        _seed_pending_sync_owner(state)
     firestore_proxy.reset()
     process = _run_go_replay(state, binary, database, key, url, firestore_proxy, wait_for_background)
     state.add_firestore_operations(**firestore_proxy.counts())
@@ -176,16 +164,27 @@ def _go_sync(state, binary, database, key, url, firestore_proxy, wait_for_backgr
     if process.returncode or result is None:
         details = '\n'.join((process.stdout + process.stderr).splitlines()[-12:])[-2000:]
         raise RuntimeError(f'workerd worker replay failed (exit {process.returncode}): {details}')
+    binding = re.search(r'^ORDINARY_SYNC_BINDING=([^,]+),(\d+),(\d+)$', process.stdout, re.MULTILINE)
+    if binding is None:
+        raise UnexpectedGoOutcome('serving sync replay had no admission binding')
+    job_id, revision, epoch = binding.groups()
     with suspend_meter():
-        row = job.get().to_dict() or {}
+        final = state.conversation.get().to_dict()
+    row = (final or {}).get(CUSTODY_FIELD) or {}
+    if not state.replay_fence and (
+        row.get('job_id') != job_id
+        or row.get('finalization_revision') != int(revision)
+        or row.get(EPOCH_FIELD) != int(epoch)
+    ):
+        raise UnexpectedGoOutcome('serving sync replay custody differed from its admission binding')
     fanout = row.get('fanout_key', '')
     state.admitted = {
-        'job_id': job.id,
+        'job_id': job_id,
         'fanout_key': fanout,
         'own_key': False,
-        'engine': row.get('finalization_engine', ''),
-        'owner_epoch': row.get('finalization_owner_epoch', 0),
-        'revision': row.get('finalization_revision', 0),
+        'engine': 'go',
+        'owner_epoch': int(epoch),
+        'revision': int(revision),
     }
     state.queue_fanout_key = fanout
     state.go_evidence = {
@@ -197,9 +196,8 @@ def _go_sync(state, binary, database, key, url, firestore_proxy, wait_for_backgr
         },
     }
     if state.replay_fence:
-        with suspend_meter():
-            if result[1] != 'fenced' or state.conversation.get().exists or state.provider_calls:
-                raise UnexpectedGoOutcome('missing row did not fence without provider work')
+        if result[1] != 'fenced' or final is not None or state.provider_calls:
+            raise UnexpectedGoOutcome('missing row did not fence without provider work')
         return 'fenced'
     if result[1] != 'success':
         if (
@@ -210,12 +208,10 @@ def _go_sync(state, binary, database, key, url, firestore_proxy, wait_for_backgr
             and row.get('status') == 'dead_letter'
         ):
             with suspend_meter():
-                check_ciphertext(original, state.conversation.get().to_dict())
+                check_ciphertext(original, final)
             state.go_evidence['ciphertext_kept'] = True
             return result[1]
         raise UnexpectedGoOutcome
-    with suspend_meter():
-        final = state.conversation.get().to_dict()
     status = 'discarded' if final.get('discarded') else final['status']
     if state.replay_erase:
         receipt = re.search(r'^ORDINARY_SYNC_ERASED=(\d+),(\d+)$', process.stdout, re.MULTILINE)
