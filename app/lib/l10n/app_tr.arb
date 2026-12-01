@@ -4908,5 +4908,5 @@
     "pairingHelpRestart": "Omi'yi kapatıp yeniden açın, sonra tekrar deneyin.",
     "pairingHelpOtherDevices": "Başka bir cihaz mı kullanıyorsunuz? Desteklenen tüm cihazları görün",
     "livePreviewLiveTextReason": "Konuşurken kelimelerinizin görünmesini izleyin.",
-    "paywallTrialFirstChargeOn": "Bugün başla, ilk ödeme {date}"
+    "paywallTrialFirstChargeOn": "Bugün başlarsan ilk ödeme {date}"
 }

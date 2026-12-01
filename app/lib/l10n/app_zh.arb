@@ -4873,5 +4873,5 @@
     "pairingHelpRestart": "关闭 Omi 后再重新开启，然后重试。",
     "pairingHelpOtherDevices": "正在使用其他设备？查看所有支持的设备",
     "livePreviewLiveTextReason": "说话时即可看到您的文字实时显示。",
-    "paywallTrialFirstChargeOn": "今天开始，首次扣款：{date}"
+    "paywallTrialFirstChargeOn": "如果今天开始，首次扣款日期：{date}"
 }

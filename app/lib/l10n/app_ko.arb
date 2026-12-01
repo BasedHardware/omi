@@ -4873,5 +4873,5 @@
     "pairingHelpRestart": "Omi의 전원을 껐다가 다시 켠 다음 재시도하세요.",
     "pairingHelpOtherDevices": "다른 기기를 사용하시나요? 지원되는 기기 모두 보기",
     "livePreviewLiveTextReason": "말하는 대로 내 말이 화면에 표시됩니다.",
-    "paywallTrialFirstChargeOn": "오늘 시작 시 첫 결제일: {date}"
+    "paywallTrialFirstChargeOn": "오늘 시작하면 첫 결제일: {date}"
 }

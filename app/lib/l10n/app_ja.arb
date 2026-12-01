@@ -4873,5 +4873,5 @@
     "pairingHelpRestart": "Omiの電源を切って入れ直し、もう一度お試しください。",
     "pairingHelpOtherDevices": "別のデバイスをお使いですか？対応デバイスをすべて見る",
     "livePreviewLiveTextReason": "話すと、あなたの言葉がリアルタイムで表示されます。",
-    "paywallTrialFirstChargeOn": "今日開始で初回請求日: {date}"
+    "paywallTrialFirstChargeOn": "今日始めた場合、初回請求日: {date}"
 }

@@ -16119,6 +16119,6 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String paywallTrialFirstChargeOn(String date) {
-    return 'आज शुरू करें, पहला शुल्क $date';
+    return 'आज शुरू करने पर, पहला शुल्क $date को';
   }
 }

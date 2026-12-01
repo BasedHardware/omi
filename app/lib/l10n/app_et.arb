@@ -4873,5 +4873,5 @@
     "pairingHelpRestart": "Lülitage Omi välja ja uuesti sisse ning proovige siis veel kord.",
     "pairingHelpOtherDevices": "Kasutate muud seadet? Vaadake kõiki toetatud seadmeid",
     "livePreviewLiveTextReason": "Vaadake, kuidas teie sõnad rääkimise ajal ilmuvad.",
-    "paywallTrialFirstChargeOn": "Alusta täna, esimene makse {date}"
+    "paywallTrialFirstChargeOn": "Kui alustad täna, esimene makse {date}"
 }

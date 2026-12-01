@@ -299,7 +299,7 @@ void main() {
     _expectOnScreen(tester, find.byKey(const Key('trial_paywall_price_terms')), 'price line');
     // The dated timeline scrolls away at this size: the first charge's date stays beside the button.
     final date = find.byKey(const Key('trial_paywall_first_charge_date'));
-    expect(tester.widget<Text>(date).data, 'Start today, first charge Nov 29, 2026');
+    expect(tester.widget<Text>(date).data, 'If you start today, first charge on Nov 29, 2026');
     _expectOnScreen(tester, date, 'first charge date');
     expect(
         tester.getRect(date).bottom, lessThanOrEqualTo(tester.getRect(find.byKey(const Key('trial_paywall_cta'))).top));

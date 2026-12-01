@@ -4873,5 +4873,5 @@
     "pairingHelpRestart": "Izslēdziet un atkal ieslēdziet Omi, pēc tam mēģiniet vēlreiz.",
     "pairingHelpOtherDevices": "Izmantojat citu ierīci? Skatiet visas atbalstītās ierīces",
     "livePreviewLiveTextReason": "Vērojiet, kā jūsu vārdi parādās, kamēr runājat.",
-    "paywallTrialFirstChargeOn": "Sāciet šodien, pirmais maksājums {date}"
+    "paywallTrialFirstChargeOn": "Ja sāksiet šodien, pirmais maksājums {date}"
 }

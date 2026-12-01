@@ -16180,6 +16180,6 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String paywallTrialFirstChargeOn(String date) {
-    return 'Start vandaag, eerste afschrijving $date';
+    return 'Als je vandaag begint, eerste afschrijving op $date';
   }
 }

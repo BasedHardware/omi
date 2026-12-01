@@ -12379,5 +12379,5 @@
     "pairingHelpRestart": "Исклучете го Omi и повторно вклучете го, па обидете се пак.",
     "pairingHelpOtherDevices": "Користите друг уред? Видете ги сите поддржани уреди",
     "livePreviewLiveTextReason": "Видете ги вашите зборови како се појавуваат додека зборувате.",
-    "paywallTrialFirstChargeOn": "Започнете денес, прва наплата {date}"
+    "paywallTrialFirstChargeOn": "Ако започнете денес, прва наплата на {date}"
 }

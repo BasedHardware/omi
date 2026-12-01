@@ -12379,5 +12379,5 @@
     "pairingHelpRestart": "Omi বন্ধ করে আবার চালু করুন, তারপর আবার চেষ্টা করুন।",
     "pairingHelpOtherDevices": "অন্য ডিভাইস ব্যবহার করছেন? সমর্থিত সব ডিভাইস দেখুন",
     "livePreviewLiveTextReason": "কথা বলার সময় আপনার শব্দগুলো দেখা দিতে দেখুন।",
-    "paywallTrialFirstChargeOn": "আজ শুরু করুন, প্রথম চার্জ {date}"
+    "paywallTrialFirstChargeOn": "আজ শুরু করলে, প্রথম চার্জ {date}"
 }

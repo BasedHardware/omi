@@ -15896,6 +15896,6 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String paywallTrialFirstChargeOn(String date) {
-    return '今日開始で初回請求日: $date';
+    return '今日始めた場合、初回請求日: $date';
   }
 }

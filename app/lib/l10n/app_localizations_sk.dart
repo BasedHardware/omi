@@ -16134,6 +16134,6 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String paywallTrialFirstChargeOn(String date) {
-    return 'Začnite dnes, prvá platba $date';
+    return 'Ak začnete dnes, prvá platba $date';
   }
 }

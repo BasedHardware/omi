@@ -15871,6 +15871,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String paywallTrialFirstChargeOn(String date) {
-    return '今天开始，首次扣款：$date';
+    return '如果今天开始，首次扣款日期：$date';
   }
 }

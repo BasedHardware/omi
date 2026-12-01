@@ -16188,6 +16188,6 @@ class AppLocalizationsKn extends AppLocalizations {
 
   @override
   String paywallTrialFirstChargeOn(String date) {
-    return 'ಇಂದು ಆರಂಭಿಸಿ, ಮೊದಲ ಶುಲ್ಕ $date';
+    return 'ಇಂದು ಪ್ರಾರಂಭಿಸಿದರೆ, ಮೊದಲ ಶುಲ್ಕ $date';
   }
 }

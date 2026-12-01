@@ -16202,6 +16202,6 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String paywallTrialFirstChargeOn(String date) {
-    return 'ఈరోజు ప్రారంభించండి, మొదటి ఛార్జ్ $date';
+    return 'ఈరోజు ప్రారంభిస్తే, మొదటి ఛార్జ్ $date';
   }
 }

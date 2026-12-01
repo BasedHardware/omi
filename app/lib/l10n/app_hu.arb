@@ -4969,5 +4969,5 @@
     "pairingHelpRestart": "Kapcsold ki, majd be az Omit, és próbáld újra.",
     "pairingHelpOtherDevices": "Másik eszközt használsz? Nézd meg az összes támogatott eszközt",
     "livePreviewLiveTextReason": "Nézd, ahogy a szavaid megjelennek beszéd közben.",
-    "paywallTrialFirstChargeOn": "Kezdd ma, első terhelés: {date}"
+    "paywallTrialFirstChargeOn": "Ha ma kezded, az első terhelés: {date}"
 }

@@ -4873,5 +4873,5 @@
     "pairingHelpRestart": "Вимкніть і знову ввімкніть Omi, а потім спробуйте ще раз.",
     "pairingHelpOtherDevices": "Користуєтеся іншим пристроєм? Перегляньте всі підтримувані пристрої",
     "livePreviewLiveTextReason": "Дивіться, як ваші слова з'являються під час розмови.",
-    "paywallTrialFirstChargeOn": "Почніть сьогодні, перше списання {date}"
+    "paywallTrialFirstChargeOn": "Якщо почати сьогодні, перше списання {date}"
 }

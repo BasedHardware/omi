@@ -4873,5 +4873,5 @@
     "pairingHelpRestart": "Sammuta Omi ja käynnistä se uudelleen. Yritä sitten uudestaan.",
     "pairingHelpOtherDevices": "Käytätkö toista laitetta? Katso kaikki tuetut laitteet",
     "livePreviewLiveTextReason": "Katso sanasi ilmestyvän puhuessasi.",
-    "paywallTrialFirstChargeOn": "Aloita tänään, ensimmäinen veloitus {date}"
+    "paywallTrialFirstChargeOn": "Jos aloitat tänään, ensimmäinen veloitus {date}"
 }

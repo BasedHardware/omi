@@ -16130,6 +16130,6 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String paywallTrialFirstChargeOn(String date) {
-    return 'আজ শুরু করুন, প্রথম চার্জ $date';
+    return 'আজ শুরু করলে, প্রথম চার্জ $date';
   }
 }

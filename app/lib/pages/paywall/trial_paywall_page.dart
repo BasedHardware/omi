@@ -520,12 +520,11 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
                         // beside the button instead. It is an estimate for a trial started today (same trial
                         // length as the line above), shown only while the reader can still start the trial.
                         if (notesScroll && !playTrialUnknown && usage.subscription?.trialEligible == true) ...[
-                          const SizedBox(height: 2),
                           Text(
                             l10n.paywallTrialFirstChargeOn(onDay(trialDays)),
                             key: const Key('trial_paywall_first_charge_date'),
                             textAlign: TextAlign.center,
-                            style: _Paper.body(size: 12, color: _Paper.textSecondary),
+                            style: _Paper.body(size: 12, color: _Paper.textSecondary, height: 1.2),
                           ),
                         ],
                         const SizedBox(height: 10),
@@ -637,9 +636,8 @@ class _Footer extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              ConstrainedBox(
-                // One row of legal links always fits under the button.
-                constraints: BoxConstraints(maxHeight: maxHeight - padding.vertical - 44),
+              // The legal links keep their own height; the offer takes the rest and scales down to fit it.
+              Flexible(
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   child: SizedBox(
@@ -648,7 +646,7 @@ class _Footer extends StatelessWidget {
                   ),
                 ),
               ),
-              Flexible(child: SingleChildScrollView(primary: false, child: legal)),
+              legal,
             ],
           ),
         ),

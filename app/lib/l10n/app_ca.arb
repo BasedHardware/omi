@@ -4873,5 +4873,5 @@
     "pairingHelpRestart": "Apaga i torna a encendre Omi, i després torna-ho a provar.",
     "pairingHelpOtherDevices": "Fas servir un altre dispositiu? Consulta tots els dispositius compatibles",
     "livePreviewLiveTextReason": "Mira com apareixen les teves paraules mentre parles.",
-    "paywallTrialFirstChargeOn": "Comença avui, primer càrrec el {date}"
+    "paywallTrialFirstChargeOn": "Si comences avui, primer càrrec el {date}"
 }

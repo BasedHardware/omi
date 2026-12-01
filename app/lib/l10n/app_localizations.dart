@@ -28428,7 +28428,7 @@ abstract class AppLocalizations {
   /// Trial paywall, under the price line at the largest text sizes: the estimated first charge date if the reader starts the free trial today, in the reader's locale
   ///
   /// In en, this message translates to:
-  /// **'Start today, first charge {date}'**
+  /// **'If you start today, first charge on {date}'**
   String paywallTrialFirstChargeOn(String date);
 }
 

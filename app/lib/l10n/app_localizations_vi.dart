@@ -16141,6 +16141,6 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String paywallTrialFirstChargeOn(String date) {
-    return 'Bắt đầu hôm nay, thu phí lần đầu $date';
+    return 'Nếu bắt đầu hôm nay, lần thu phí đầu tiên vào $date';
   }
 }
