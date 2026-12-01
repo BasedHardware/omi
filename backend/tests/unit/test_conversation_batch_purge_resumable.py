@@ -615,3 +615,23 @@ def test_pending_upload_keeps_purge_and_segment_link_until_replay(
     assert _run(armed, 2) == 'purged'
     assert plane.doc('artifacts', 'a1') is None
     assert _obligation(tombstone_db, 'c1') is None
+
+
+def test_conversation_purge_erases_its_sticky_language_decision_only(owner, tombstone_db, armed, dispatch, fast_clock):
+    """F1: the per-conversation LID decision row is a dependent of the deleted conversation."""
+    from database import batch_pipeline_language_decisions as decisions
+
+    plane = owner.plane()
+    for cid in ('c1', 'c2'):
+        plane.add(
+            decisions.TABLE,
+            decisions.document_id(UID, cid),
+            conversation_id=cid,
+            language='ja',
+            confidence=0.97,
+            evidence='audio_lid',
+        )
+    deletion_batch_purge.reconcile_conversation_batch_purges()
+    assert _run(armed, 1) == 'purged'
+    assert plane.doc(decisions.TABLE, decisions.document_id(UID, 'c1')) is None
+    assert plane.doc(decisions.TABLE, decisions.document_id(UID, 'c2')) is not None
