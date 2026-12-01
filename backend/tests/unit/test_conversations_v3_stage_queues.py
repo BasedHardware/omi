@@ -25,7 +25,7 @@ import yaml  # noqa: E402
 from fastapi import HTTPException, Request  # noqa: E402
 from google.api_core.exceptions import NotFound, ServiceUnavailable  # noqa: E402
 
-from config import reliability_experiments  # noqa: E402
+from config import reliability_experiments, sync_reprocess  # noqa: E402
 from database import conversations_v3 as store, conversations_v3_leases as leases  # noqa: E402
 from database import conversations_v3_processing as writers  # noqa: E402
 from database.account_deletion_marker import ACCOUNT_DELETION_COLLECTION  # noqa: E402
@@ -44,6 +44,7 @@ from utils.conversations.v3 import (
     summary_wake,
     triggers,
 )  # noqa: E402
+from utils.llm import working_observations  # noqa: E402
 from utils.metrics import OMI_FALLBACK_TOTAL  # noqa: E402
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore  # noqa: E402
 from tests.unit.test_duplicate_capture_policy import (
@@ -122,7 +123,7 @@ def tasks(monkeypatch):
     attempted = []
 
     def enqueue_named_task(queue, url, task_id, payload, *, schedule_at=None, **_):
-        attempted.append(queue)
+        attempted.append((queue, task_id))
         if queue in unavailable:
             raise ServiceUnavailable('Queue temporarily unavailable')
         if queue in missing:
@@ -632,27 +633,31 @@ def redrives(outcome):
     return memory.metrics.MEMORY_EXTRACTIONS.labels(outcome)._value.get()
 
 
-def stale_memory_snapshot(now):
+def stale_memory_snapshot(now, **updates):
     return SimpleNamespace(
         reference=SimpleNamespace(path='/'.join(C)),
         update_time=now - timedelta(minutes=20),
-        to_dict=lambda: derived(**writers.memory_patch('h1')),
+        to_dict=lambda: derived(**writers.memory_patch('h1'), **updates),
     )
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('marker_path, marker', DELETION_MARKERS)
-async def test_sweep_and_claim_skip_deleting_memory_sources(inline, tasks, strict, marker_path, marker):
+@pytest.mark.parametrize('rewrite_pending', [False, True])
+async def test_sweep_and_claim_clear_deleting_memory_sources(
+    inline, tasks, strict, marker_path, marker, rewrite_pending
+):
     now = datetime.now(timezone.utc)
-    strict.rows[C] = derived(**writers.memory_patch('h1'))
+    strict.rows[C] = derived(**writers.memory_patch('h1'), v3_process_pending=rewrite_pending)
     strict.rows[marker_path] = marker
-    client = SweepQuery([], [stale_memory_snapshot(now)], documents=strict.rows)
+    client = SweepQuery([], [stale_memory_snapshot(now, v3_process_pending=rewrite_pending)], documents=strict.rows)
 
     await memory.redrive_pending(client, now)
     assert tasks.attempted == []
+    assert client.rows[C]['v3_memory_pending'] is False
     assert writers.claim_memory(UID, 'c', firestore_client=strict) is None
     assert strict.rows[C]['v3_memory_attempts'] == 0
-    assert strict.rows[C]['v3_memory_pending'] is True
+    assert strict.rows[C]['v3_memory_pending'] is False
 
 
 @pytest.mark.asyncio
@@ -678,7 +683,7 @@ async def test_redrive_enqueue_failures(
 
     await memory.redrive_pending(SweepQuery([], [stale_memory_snapshot(now)]), now)
 
-    assert tasks.attempted == expected_attempts
+    assert [queue for queue, _ in tasks.attempted] == expected_attempts
     assert redrives(expected_outcome) == before + 1
     if expected_outcome == 'redrive_fallback':
         [(queue, path, task_id, payload, scheduled)] = tasks.seen
@@ -689,6 +694,7 @@ async def test_redrive_enqueue_failures(
             None,
         )
         assert '-redrive-' in task_id
+        assert tasks.attempted[0][1] == tasks.attempted[1][1] == task_id
     else:
         assert tasks.seen == []
 
@@ -1000,6 +1006,56 @@ async def test_memory_route_rechecks_deletion_after_a_claim(monkeypatch, stage, 
     extract_memories.assert_not_called()
     assert stage.rows[C]['v3_memory_pending'] is True
     assert stage.rows[C]['v3_memory_claim_until'] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('marker_path, marker', DELETION_MARKERS)
+async def test_memory_route_rechecks_deletion_at_model_dispatch(monkeypatch, stage, request_, marker_path, marker):
+    stage.rows[C] = derived(
+        **writers.memory_patch('h1'),
+        created_at=AT,
+        started_at=AT,
+        transcript_segments=[
+            {
+                'text': 'The project review is on Friday and we need to finish the agenda.',
+                'is_user': True,
+                'start': 0,
+                'end': 12,
+            }
+        ],
+    )
+    monkeypatch.setattr(memory, '_extract', stage.real_extract)
+    memory_service = MagicMock()
+    monkeypatch.setattr(processor, 'MemoryService', lambda **_: memory_service)
+    monkeypatch.setattr(processor, '_memory_extraction_client', lambda _: None)
+    monkeypatch.setattr(processor, 'serving_for', lambda *args: False)
+    monkeypatch.setattr(processor.l1_admission, 'skip', lambda *args: False)
+    monkeypatch.setattr(processor, '_sweep_owned_writer_mode', lambda uid: None)
+    monkeypatch.setattr(sync_reprocess, 'dedupe_enabled', lambda: False)
+    monkeypatch.setattr(processor.users_db, 'get_user_language_preference', lambda uid: 'en')
+    monkeypatch.setattr(processor.notification_db, 'get_user_time_zone', lambda uid: 'UTC')
+    monkeypatch.setattr(processor, 'get_user_name', lambda uid: 'Test User')
+    monkeypatch.setattr(processor, 'conversation_transcript_and_speaker_map', lambda *args: ('', {}))
+    monkeypatch.setattr(processor, 'rich_roster_inputs', lambda *args: (None, False))
+    monkeypatch.setattr(processor, 'conversation_known_spellings', lambda uid: '')
+    monkeypatch.setattr(processor, '_rejected_memory_examples_for_l1', lambda *args, **kwargs: [])
+
+    model = MagicMock()
+
+    def prepare_model(*args, **kwargs):
+        # The L1 system prompt already exists when the model factory runs.
+        stage.rows[marker_path] = marker
+        return model
+
+    get_llm = MagicMock(side_effect=prepare_model)
+    monkeypatch.setattr(working_observations, 'get_llm', get_llm)
+    before = redrives('fenced')
+    assert await route.extract_memory(route.MemoryRequest(uid=UID, cid='c'), request_, _retry=0) == {'outcome': 'done'}
+    get_llm.assert_called_once()
+    model.invoke.assert_not_called()
+    memory_service.replace_conversation_memories.assert_not_called()
+    assert stage.rows[C]['v3_memory_claim_until'] is None
+    assert redrives('fenced') == before + 1
 
 
 @pytest.mark.asyncio

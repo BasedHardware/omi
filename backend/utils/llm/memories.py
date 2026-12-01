@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional, cast
 
@@ -164,6 +164,7 @@ def extract_canonical_l1_memory_candidates(
     strict: bool = False,
     prompt_prefix: Optional[ConversationPromptPrefix] = None,
     rejected_memory_examples: Sequence[str] = (),
+    before_model_invoke: Callable[[], None] | None = None,
 ) -> List[CanonicalL1MemoryCandidate]:
     """Run the broad, source-aware L1 extractor without persisting archive routes.
 
@@ -209,6 +210,7 @@ def extract_canonical_l1_memory_candidates(
         prompt_prefix=prompt_prefix,
         prompt_cache_enabled=shared_conversation_cache_supported(),
         rejected_memory_examples=tuple(rejected_memory_examples),
+        before_model_invoke=before_model_invoke,
     )
     candidates: List[CanonicalL1MemoryCandidate] = []
     for item in items:

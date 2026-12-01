@@ -51,7 +51,12 @@ def _extract(uid, cid, row):
     )
     # The same usage scope the summary pass runs its derived effects under.
     with funded_processing.processing_usage_scope(uid):
-        extract_memories(uid, conversation, effect_source=effect_source)
+        extract_memories(
+            uid,
+            conversation,
+            effect_source=effect_source,
+            before_transcript_model_invoke=partial(writers.require_memory_source_active, uid, cid),
+        )
 
 
 async def extract(uid, cid):
@@ -75,6 +80,8 @@ async def extract(uid, cid):
         try:
             await run_blocking(postprocess_executor, _extract, uid, cid, row)
         except ConversationEffectFenced:
+            metrics.safe_metric(lambda: metrics.MEMORY_EXTRACTIONS.labels('fenced').inc())
+            logger.info('event=v3_memory outcome=fenced')
             await run_blocking(db_executor, writers.finish_memory, uid, cid, attempt, content_hash, extracted=False)
             return 'done'
         except Exception as error:
@@ -167,18 +174,24 @@ async def redrive_pending(client, now):
                 continue
             row = snapshot.to_dict() or {}
             claim_until = row.get('v3_memory_claim_until')
-            if (
-                row.get('v3_process_pending')
-                or not python_owns_finalization(row)
-                or (isinstance(claim_until, datetime) and claim_until > now)
-            ):
+            if not python_owns_finalization(row) or (isinstance(claim_until, datetime) and claim_until > now):
                 continue
             parts = snapshot.reference.path.split('/')
             if len(parts) != 4 or parts[0] != 'users':
                 continue
             uid, cid = parts[1], parts[3]
             try:
-                await run_blocking(db_executor, writers.require_memory_source_active, uid, cid, firestore_client=client)
+                try:
+                    await run_blocking(
+                        db_executor, writers.require_memory_source_active, uid, cid, firestore_client=client
+                    )
+                except ConversationEffectFenced:
+                    if await run_blocking(db_executor, writers.clear_fenced_memory, uid, cid, firestore_client=client):
+                        metrics.safe_metric(lambda: metrics.MEMORY_EXTRACTIONS.labels('fenced').inc())
+                        logger.info('event=v3_memory_redrive outcome=fenced')
+                    continue
+                if row.get('v3_process_pending'):
+                    continue
                 await run_blocking(
                     db_executor,
                     triggers.enqueue_memory,
@@ -188,8 +201,6 @@ async def redrive_pending(client, now):
                     row.get('v3_memory_attempts', 0),
                     redrive=True,
                 )
-            except ConversationEffectFenced:
-                continue
             except Exception as error:
                 metrics.safe_metric(lambda: metrics.MEMORY_EXTRACTIONS.labels('redrive_failed').inc())
                 logger.warning('event=v3_memory_redrive outcome=failed exception_type=%s', type(error).__name__)
