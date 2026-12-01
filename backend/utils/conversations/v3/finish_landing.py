@@ -6,7 +6,6 @@ from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 
 from config import reliability_experiments
-from utils import omi_flags
 from database.redis_connection import create_bounded_redis_client
 from utils.conversations.v3 import metrics, policy
 from utils.observability.fallback import record_fallback
@@ -33,6 +32,9 @@ def measuring() -> bool:
     if FLAG in names or 'all' in names:
         return True
     try:
+        # Imported here: the flag store pulls in Firestore query types, and many routers import this module.
+        from utils import omi_flags
+
         rule = omi_flags.snapshot().rules.get(FLAG)
     except Exception:
         return False
