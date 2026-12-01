@@ -151,6 +151,6 @@
       "stt": 0,
       "llm": 16
     },
-    "note": "Measured 2026-12-01 at the head that added it, experiments on (409 reads, 111 writes, 3 delete(s), 0 no-op, 0 STT, 16 LLM; reads and writes capped about +5%). The same story with the experiments off: 460 reads, 122 writes, 11 no-op (every one a lease renewal rewriting the lease's until at the instant it was claimed; the lean pass does not renew a lease that young). `scenario compare --arms scenario/fixtures/arms/fewer_requests.json` shows both."
+    "note": "Measured 2026-12-01 at the head that added it, experiments on (409 reads, 111 writes, 3 delete(s), 0 no-op, 0 STT, 16 LLM; reads and writes capped about +5%). The same story with the experiments off: 460 reads, 122 writes, 11 no-op (every one a lease renewal rewriting the lease's until at the instant it was claimed; the lean pass does not renew a lease that young). `scenario compare --arms scenario/fixtures/arms/fewer_requests.json` shows both. A scenario has one budget for every arm and this one is the experiments-on cost, so that compare's off arm is expected to fail budget_reads, budget_writes and budget_noop_writes here: compare then reports an outcome difference for this scenario (exit 1) with no conversation differing. Read the two arms' counts as the saving; do not raise the caps to the off arm's counts, which would stop this scenario catching the extra requests coming back."
   }
 }

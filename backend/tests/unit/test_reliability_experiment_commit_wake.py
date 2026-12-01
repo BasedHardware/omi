@@ -359,6 +359,8 @@ def run_wakes(monkeypatch, service, owners, *, during_sleep=None, concurrency=No
 
 
 BUSY = Walk([], [], stop='claim_busy')
+# What the walk reports when the row-by-row assignment claim is refused (owner drain off).
+ROW_CLAIM_BUSY = 'blocked_projection_assignment_claim_busy'
 WROTE = Walk([], ['segment-1'], stop='end')
 EMPTY = Walk([], [], stop='end')
 
@@ -415,9 +417,41 @@ def test_a_claim_that_stays_busy_is_left_to_the_sweep_after_the_last_retry(on, w
 
 def test_the_row_by_row_claim_refusal_is_a_busy_claim_too(on, wake_counts, monkeypatch):
     # Owner drain off: the claim is taken per row and a refusal stops the walk as a blocked row.
-    service = WalkingService(Walk([], [], stop='blocked_assignment_claim_busy'), EMPTY)
+    service = WalkingService(Walk([], [], stop=ROW_CLAIM_BUSY), EMPTY)
     run_wakes(monkeypatch, service, ['owner-a'])
     assert wake_counts()['walk_busy'] == 1 and wake_counts()['walk_empty'] == 1
+
+
+@pytest.mark.parametrize('owner_drain, stop', [('true', 'claim_busy'), ('false', ROW_CLAIM_BUSY)])
+def test_the_stop_the_real_walk_gives_for_a_held_claim_is_one_the_wake_retries(monkeypatch, owner_drain, stop):
+    # The projector's own walk on the result-log model, with the owner claim held by someone else. The
+    # token is read from the walk, not written by hand: a renamed stop must fail here, not pass silently.
+    from contextlib import contextmanager
+
+    from tests.unit.test_batch_pipeline_owner_chain_projection import BURST, ResultLog, chain, projector_for
+    from utils.batch_pipeline import projection
+
+    @contextmanager
+    def held(namespace, key):
+        yield False
+
+    monkeypatch.setattr(projection, 'projection_claim', held)
+    monkeypatch.setenv('BATCH_PIPELINE_OWNER_DRAIN_ENABLED', owner_drain)
+    monkeypatch.delenv('BATCH_PIPELINE_OWNER_CHAIN_PROJECTION_ENABLED', raising=False)
+    log = ResultLog()
+    chain(log, BURST, 'a', 2)
+    walk = projector_for(log).walk_owner(BURST, origin='wake')
+    assert walk.stop == stop and walk.advanced == []
+    assert walk.stop in commit_wake.BUSY_STOPS and commit_wake._settle(walk) is True
+
+
+def test_no_other_stop_of_the_walk_is_taken_for_a_busy_claim():
+    from utils.batch_pipeline.projection_walk_stop import WALK_STOPS
+
+    assert commit_wake.BUSY_STOPS == {'claim_busy', ROW_CLAIM_BUSY}
+    assert commit_wake.BUSY_STOPS & WALK_STOPS == {'claim_busy'}, 'the other one is a blocked_<reason> stop'
+    # The sweep's block label for the same refusal is not a walk stop and must not be mistaken for one.
+    assert 'blocked_assignment_claim_busy' not in commit_wake.BUSY_STOPS
 
 
 def test_a_second_wake_during_the_retry_sleep_folds_into_the_retry(on, wake_counts, monkeypatch):
@@ -467,7 +501,7 @@ def test_a_retrying_owner_holds_no_drain_slot_while_it_waits(on, wake_counts, mo
 
 def test_a_try_that_wrote_rows_and_then_met_a_busy_claim_is_retried_too(on, wake_counts, monkeypatch):
     # Owner drain off: the claim is taken per row, so a walk can write a row and lose the next one.
-    partly = Walk([], ['segment-1'], stop='blocked_assignment_claim_busy')
+    partly = Walk([], ['segment-1'], stop=ROW_CLAIM_BUSY)
     service = WalkingService(partly, Walk([], ['segment-2'], stop='end'))
     sleeps = run_wakes(monkeypatch, service, ['owner-a'])
     assert len(service.calls) == 2 and sleeps == [0.0, commit_wake.BUSY_RETRY_DELAYS[0]]
@@ -824,6 +858,58 @@ def test_a_missing_or_broken_stamp_observes_nothing_and_never_raises(off, text_s
 def test_a_clock_a_little_ahead_reads_zero_not_negative(off, text_samples):
     commit_to_text.observe({'committed_at': 100.2}, None, 'owner-a', 100.0)
     assert text_samples == [('commit', 'other', 'off', 0.0)]
+
+
+VENDOR_ROW = {'stt_route': {'stt_route': 'provider'}, 'provider_intent': {'settled_at': 90.0}}
+
+
+def test_a_vendor_row_without_the_ready_stamp_is_timed_from_its_settle(off, text_samples):
+    # Settled while provider settle did not stamp ready_at: the settle instant is when its transcript was ready.
+    commit_to_text.observe({'committed_at': 99.0}, VENDOR_ROW, 'owner-a', 100.0)
+    assert text_samples == [('commit', 'other', 'off', 1.0), ('ready', 'other', 'off', 10.0)]
+    del text_samples[:]
+    commit_to_text.observe(None, {**VENDOR_ROW, 'ready_at': 95.0}, 'owner-a', 100.0)
+    assert text_samples == [('ready', 'other', 'off', 5.0)], 'the stamp wins when the row has one'
+
+
+@pytest.mark.parametrize(
+    'job',
+    [
+        {'provider_intent': {'settled_at': 90.0}},  # no route
+        {'stt_route': {'stt_route': 'parakeet'}, 'provider_intent': {'settled_at': 90.0}},  # a GPU row
+        {'stt_route': {'stt_route': 'provider'}},  # never settled
+        {'stt_route': {'stt_route': 'provider'}, 'provider_intent': {'settled_at': None}},  # attempt running
+        {'stt_route': 'provider', 'provider_intent': 'settled'},  # not the stored shape
+    ],
+)
+def test_only_a_settled_vendor_row_borrows_its_settle_instant(off, text_samples, job):
+    commit_to_text.observe({'committed_at': 99.0}, job, 'owner-a', 100.0)
+    assert text_samples == [('commit', 'other', 'off', 1.0)]
+
+
+def test_the_ready_time_is_the_one_the_ordered_merge_reads(monkeypatch):
+    from utils.batch_pipeline import merge
+
+    monkeypatch.delenv('BATCH_PIPELINE_PROVIDER_MERGE_MEMBERSHIP_ENABLED', raising=False)
+    rows = [
+        VENDOR_ROW,
+        {**VENDOR_ROW, 'ready_at': 95.0},
+        {'ready_at': 95.0},
+        {'stt_route': {'stt_route': 'parakeet'}, 'provider_intent': {'settled_at': 90.0}},
+        {'stt_route': {'stt_route': 'provider'}},
+    ]
+    assert [commit_to_text._ready_since(row) for row in rows] == [merge._ready_since(row) for row in rows]
+    assert [commit_to_text._ready_since(row) for row in rows] == [90.0, 95.0, 95.0, None, None]
+
+
+def test_the_cohort_is_the_rule_at_the_write_not_at_the_commit(off, text_samples, monkeypatch):
+    # A known limit (module docstring, change note): the result row does not record whether its commit
+    # sent a wake. This result was committed while the rule did not admit the owner, so no wake was sent
+    # and the scan wrote it; the rule admits the owner by then, and the sample is counted as on.
+    monkeypatch.setenv(reliability_experiments.ENV, EXPERIMENT)
+    with commit_to_text.walk_origin('sweep'):
+        commit_to_text.observe({'committed_at': 80.0}, None, 'owner-a', 100.0)
+    assert text_samples == [('commit', 'sweep', 'on', 20.0)]
 
 
 def test_the_series_exist_for_every_path_and_cohort_before_the_first_write():

@@ -47,17 +47,38 @@ def passes(builder, monkeypatch):
     committed, calls = builder
     stored = []
 
-    async def run(recordings, **kwargs):
-        monkeypatch.setattr(store, 'load', lambda *a, **kw: (recordings, {}, list(stored)))
+    async def run(recordings, *, existing=None, **kwargs):
+        def load(*args, **options):
+            run.loads.append(options)
+            return recordings, dict(existing or {}), list(stored)
+
+        monkeypatch.setattr(store, 'load', load)
         await service.reconcile('u', **kwargs)
         stored[:] = committed[-1][5]
         return committed[-1]
 
+    run.loads = []
     return run, calls, stored
 
 
 def titles(commit):
     return sorted((row['started_at'], row['structured']['title']) for row in commit[4])
+
+
+async def open_the_morning(run):
+    """Both stretches are outlined, then the app opens the morning's conversation, as the route does: by its id.
+
+    The opened pass is handed both recordings and the conversations the first pass wrote, so the test fixture
+    does no scoping of its own: the afternoon stays out of the pass only through the service's on-open
+    selection (the opened conversation's ``v3_recording_ids`` and its span). Returns both recordings.
+    """
+    everything = {**morning(), **afternoon()}
+    existing = {row['id']: row for row in (await run(everything))[4]}
+    opened = next(cid for cid, row in existing.items() if row['v3_recording_ids'] == ['morning'])
+    commit = await run(everything, existing=existing, on_open=True, conversation_id=opened)
+    assert run.loads[-1]['conversation_id'] == opened, 'the load is scoped to the opened conversation'
+    assert [row['id'] for row in commit[4]] == [opened], 'only the opened conversation was planned'
+    return everything
 
 
 def test_the_experiment_is_registered_and_off_by_default(monkeypatch):
@@ -154,12 +175,11 @@ async def test_on_an_app_open_of_one_conversation_keeps_the_other_outlines(passe
     monkeypatch.setenv(reliability_experiments.ENV, EXPERIMENT)
     run, calls, stored = passes
 
-    await run({**morning(), **afternoon()})
-    assert len(calls) == 2 and len(stored) == 2
-    # The opened pass loads the morning only. Its key does not depend on the afternoon, so it is a hit.
-    await run(morning(), on_open=True)
+    everything = await open_the_morning(run)
+    # The opened pass visits the morning only. Its key does not depend on the afternoon, so it is a hit,
+    # and the afternoon's outline stays in the list as a kept row.
     assert len(calls) == 2 and [entry.get('kept') for entry in stored] == [True, None]
-    await run({**morning(), **afternoon()})
+    await run(everything)
     assert len(calls) == 2
 
 
@@ -168,11 +188,23 @@ async def test_off_an_app_open_of_one_conversation_drops_the_other_outlines(pass
     monkeypatch.delenv(reliability_experiments.ENV, raising=False)
     run, calls, stored = passes
 
-    await run({**morning(), **afternoon()})
-    await run(morning(), on_open=True)
+    everything = await open_the_morning(run)
     assert len(calls) == 2 and len(stored) == 1
-    await run({**morning(), **afternoon()})
+    await run(everything)
     assert len(calls) == 3 and calls[2] == calls[1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('experiment', ['', EXPERIMENT])
+async def test_an_app_open_of_an_unknown_conversation_writes_no_outline_list(passes, monkeypatch, experiment):
+    monkeypatch.setenv(reliability_experiments.ENV, experiment)
+    run, calls, stored = passes
+
+    first = await run({**morning(), **afternoon()})
+    kept = list(stored)
+    # No such conversation among the loaded ones: the pass ends before the outlines, in both arms.
+    assert await run({**morning(), **afternoon()}, on_open=True, conversation_id='not-a-conversation') is first
+    assert len(calls) == 2 and stored == kept
 
 
 @pytest.mark.asyncio

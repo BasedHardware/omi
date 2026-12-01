@@ -1,8 +1,9 @@
 """Experiment ``fresh_class_for_new_audio``: a just-recorded phone upload is served with the fresh class.
 
 A phone upload without server capture proof lands in the ``backfill`` sync lane, and that lane is queued as
-RECENT whatever its age (``config.batch_pipeline.priority_for``). At a peak the scheduler serves FRESH
-strictly first, so audio recorded seconds ago waits behind hours of catch-up audio.
+RECENT while its audio is at most seven days old (DEEP when older or of unknown age;
+``config.batch_pipeline.priority_for``). At a peak the scheduler serves FRESH strictly first, so audio
+recorded seconds ago waits behind hours of catch-up audio.
 
 With the experiment on for the owner, such an upload whose audio is at most ``FRESH_CAPTURE_LAG_SECONDS``
 old joins the fresh ring. Only the class the scheduler serves changes (the job row's ``priority``); the row
@@ -11,8 +12,9 @@ and the enrichment queue binding read. The sync lane on the intake row is untouc
 the first wait only: a unit that is held, deferred or retried rejoins at its admitted class
 (``scheduler._append``).
 
-The promotion pauses while the fresh ring already holds a queue, so the units that are fresh today are
-served no later than before. The signal is the autoscaler's own count of admissible ready units
+The promotion pauses while the fresh ring already holds a queue. That bounds what the experiment adds to the
+ring; it reserves nothing for the units that are fresh without it, which share the ring with the promoted ones
+and can wait behind them. The signal is the autoscaler's own count of admissible ready units
 (``Store.ready_for_capacity``), read at most once per ``REFRESH_SECONDS`` per process. An unreadable count
 answers "no promotion", which is the routing without the experiment.
 """

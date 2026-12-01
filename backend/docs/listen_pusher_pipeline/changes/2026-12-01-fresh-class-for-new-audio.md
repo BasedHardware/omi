@@ -38,7 +38,11 @@ In quiet hours both classes wait 3-4 s. Units under 10 minutes old are 65-80% of
   workload with the rule off and on, on the real admission, scheduler and pump.
 
 No row changes and no count is read for an account outside the rule; a qualifying upload of such an account
-costs one flag evaluation from the in-process snapshot, on the admission thread. Workers never read the rule.
+costs one flag evaluation from the in-process snapshot, on the admission thread. The scheduler and the GPU
+workers never use the rule to pick work: they lease whatever class the row carries. The rule is still
+evaluated where every registered rollout is: for the `rollout` label of the latency histograms, by the process
+that writes a transcript into its conversation (`capture_latency.rollout_cohort`), and when a process refreshes
+an account's rollout answers together (`utils/reliability_flags.py`). Neither changes the queue.
 
 ## Before the first rule
 
@@ -64,8 +68,13 @@ Compute admission already reads the sync lane.
 - The pause limit (600 waiting units, about 30 s of fleet work at that peak) is derived, not trialled. A new
   process starts with the pause open, and a count that hangs is trusted for one more window before the answer
   becomes "no promotion".
-- A promoted unit that the vendor overflow pump moves keeps its row as it was, so it is labelled `promoted`
-  although a vendor transcribed it.
+- The pause bounds what the rule adds to the fresh ring; it reserves nothing for units that are fresh without
+  the rule. They share the ring with the promoted units, owner by owner, and can wait longer than before: by
+  about the time the fleet needs for the units the pause let in (up to the limit, plus what is promoted between
+  two counts, which are 30 s apart per process).
+- `served` is the class on the job row, not who transcribed the unit. A promoted unit that the vendor overflow
+  pump moves keeps its row as it was, so it is labelled `promoted` although a vendor transcribed it; a
+  vendor-route unit reads the class it was admitted with.
 - A client that stamps old audio with a new capture time gets faster service for its own audio only: owners
   take turns inside a class, and spending checks are unchanged. Clamped or estimated capture clocks carry no age
   and never qualify.

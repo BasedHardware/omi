@@ -160,9 +160,11 @@ that wait for the same units: admission of the upload (`enqueued_at` on the job 
 the age of the audio at admission: `on_time` within the 10-minute fresh bar, `late` up to 6 hours, `backlog`
 older. Read `late` and `backlog` to see how fast audio that a phone or pendant held and then sent together
 becomes text; capture-to-text cannot show it, because for such audio it is almost all time on the device.
-`served` is the GPU queue class the unit was served in (`fresh`, `recent`, `deep`), or `promoted` for a unit
-put in the fresh ring while admitted as recent, including one whose promotion ended at a retry
-(see [Fresh class for new audio](#fresh-class-for-new-audio)).
+`served` is the queue class on the unit's job row when its transcript is written (`fresh`, `recent`, `deep`), or
+`promoted` for a unit put in the fresh ring while admitted as recent, including one whose promotion ended at a
+retry (see [Fresh class for new audio](#fresh-class-for-new-audio)). It does not say who transcribed the unit: a
+unit on the vendor route, or one the vendor overflow pump moved out of the GPU queue, keeps the class of its row,
+so a promoted unit that a vendor transcribed still reads `promoted`.
 
 `CONVERSATIONS_V3_FAST_FINISH` defaults to `cohort` (the `v3-fast-finish` rollout cohort, empty
 until a member is added). For a member, or for every v3 owner with `on`, a manually
@@ -10239,12 +10241,13 @@ Prepared EOF/deadline recovery still blocks default-on admission. See the
 
 ### Fresh class for new audio
 
-A phone upload without server capture proof is filed in the `backfill` sync lane, and `priority_for` queues
-that lane as RECENT whatever its age, so audio recorded seconds ago shares a class with every owner's catch-up
-audio. Flag store rule `fresh_class_for_new_audio` (`config/reliability_experiments.py`, default off, read per
-account in `utils/batch_pipeline/fresh_class.py` from batch intake) serves such an upload's new GPU units with
-the fresh class when the upload's age, as the upload route already computes it, is at most
-`FRESH_CAPTURE_LAG_SECONDS` (10 minutes).
+A phone upload without server capture proof is filed in the `backfill` sync lane. `priority_for` queues that
+lane as RECENT when the audio's age is known and at most seven days, and as DEEP when it is older or unknown, so
+audio recorded seconds ago shares a class with every owner's catch-up audio of the last week. Flag store rule
+`fresh_class_for_new_audio` (`config/reliability_experiments.py`, default off, read per account in
+`utils/batch_pipeline/fresh_class.py` from batch intake) serves such an upload's new GPU units with the fresh
+class when the upload's age, as the upload route already computes it, is at most `FRESH_CAPTURE_LAG_SECONDS`
+(10 minutes).
 
 Only the class the scheduler serves changes. The job row carries `priority` 0 and `admitted_priority` 1; the
 work item, the sync lane on the intake row, compute admission, the fair-use meter source, the enrichment queue
@@ -10258,7 +10261,10 @@ stale-merge-head requeue), so the whole fleet runs a build with this rule before
 Promotion pauses while the fresh ring holds `fresh_class.MAX_READY_UNITS` (600) or more admissible ready units
 and resumes under half of that, from one `ready_for_capacity` count per 30 s per process; an unreadable count
 (a failed one, or one still in flight when the last answer is two windows old) means no promotion and does
-not forget a pause. So a unit that is fresh without the rule is served no later than before.
+not forget a pause. The pause limits how many promoted units can wait in the fresh ring; it reserves nothing
+for units that are fresh without the rule. Those share the ring with the promoted ones, owner by owner, so one
+of them can wait longer than before: by about the time the fleet needs for the units the pause let in (up to
+the limit, plus what is promoted between two counts).
 `omi_batch_pipeline_fresh_class_promotions_total{outcome=promoted|paused|unavailable}` counts the decisions.
 The rule reorders the queue and adds no capacity: older audio waits longer in proportion to the admitted share.
 See the [change note](./listen_pusher_pipeline/changes/2026-12-01-fresh-class-for-new-audio.md).

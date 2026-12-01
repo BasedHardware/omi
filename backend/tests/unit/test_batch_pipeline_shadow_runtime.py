@@ -497,10 +497,13 @@ async def test_real_decode_encrypted_staging_preserves_legacy_files(repository, 
         (True, 'en', 'ja', 'ja'),  # the conversation outranks the user
         (True, 'ja', 'en', 'multi'),  # a supported pin is still not evidence
         (False, 'ja', 'en', 'multi'),
+        (True, 'ja', 'multi', 'ja'),  # a conversation that declares nothing does not hide the user's declaration
+        (False, 'ja', 'multi', 'multi'),
     ],
 )
+@pytest.mark.parametrize('inherit', [True, False])
 async def test_shadow_staging_keeps_an_unsupported_declaration_in_step_with_serving_intake(
-    repository, monkeypatch, tmp_path, on, user_language, conversation_language, expected
+    repository, monkeypatch, tmp_path, on, user_language, conversation_language, expected, inherit
 ):
     """Experiment declared_unsupported_language_route: shadow intake records the declaration serving intake uses."""
     from config import reliability_experiments
@@ -516,6 +519,8 @@ async def test_shadow_staging_keeps_an_unsupported_declaration_in_step_with_serv
     reads = []
     monkeypatch.setattr(reliability_experiments, '_resolver', lambda key, uid: reads.append((key, uid)) or on)
     monkeypatch.setattr(reliability_experiments, '_warmer', AsyncMock())
+    # The kept declaration is recorded with language inheritance on or off (the kill switch's per-unit input).
+    monkeypatch.setattr(shadow_intake, 'language_inheritance_enabled', lambda: inherit)
     original = Path(pcm(tmp_path, 1750000100, samples=16000))
     directory, copies = shadow_intake.copy_paths([str(original)])
     conversation_id = 'synthetic-conversation' if conversation_language else None
@@ -576,7 +581,7 @@ async def test_shadow_staging_keeps_an_unsupported_declaration_in_step_with_serv
     assert inputs == ['multi']
     assert context['stt_language'] == 'ja' and context['stt_language_evidence'] == 'audio_lid'
     # The rule is read only for an upload whose declaration is unsupported.
-    candidate = (conversation_language or user_language) == 'ja'
+    candidate = (user_language if conversation_language in (None, 'multi') else conversation_language) == 'ja'
     assert reads == ([('declared_unsupported_language_route', 'synthetic-owner')] if candidate else [])
 
 

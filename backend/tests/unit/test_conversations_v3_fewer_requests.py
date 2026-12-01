@@ -351,7 +351,7 @@ async def test_outlines_stored_by_the_old_path_are_matched_by_fingerprint_then_k
 
 
 @pytest.mark.asyncio
-async def test_changed_lines_get_the_same_prompt_and_fingerprint_either_way(builder, monkeypatch):
+async def test_with_nothing_stored_the_prompt_and_fingerprint_are_the_same_either_way(builder, monkeypatch):
     committed, prompts = builder
     monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': source()}, {}, []))
     switch(monkeypatch)
@@ -361,6 +361,38 @@ async def test_changed_lines_get_the_same_prompt_and_fingerprint_either_way(buil
     assert prompts[0] == prompts[1]
     old, new = (attempt[5] for attempt in committed)
     assert [row['fingerprint'] for row in old] == [row['fingerprint'] for row in new]
+
+
+@pytest.mark.asyncio
+async def test_changed_lines_miss_the_stored_outline_and_are_asked_about_as_the_baseline_asks(builder, monkeypatch):
+    committed, prompts = builder
+    reads, said, cache = [], ['speech for a synthetic plan'], []
+    monkeypatch.setattr(service.context, 'outline_sources', lambda *a: reads.append(1) or ({}, [], []))
+
+    def load(*a, **kw):
+        return {'r': source(transcript_segments=[{'text': said[0], 'start': 0, 'end': 10}])}, {}, list(cache)
+
+    monkeypatch.setattr(store, 'load', load)
+
+    async def pass_():
+        assert await service.reconcile('u') == 'committed'
+        return [dict(row) for row in committed[-1][5]]
+
+    switch(monkeypatch, ON_DEMAND)
+    cache[:] = first = await pass_()
+    assert (len(reads), len(prompts)) == (1, 1)
+    said[0] = 'speech for a synthetic plan and then for another one'
+    changed = await pass_()
+    # The stored outline is of other lines: it is not reused, the background is read and the model asked again.
+    assert (len(reads), len(prompts)) == (2, 2) and prompts[1] != prompts[0]
+    assert {row['lines_key'] for row in changed}.isdisjoint(row['lines_key'] for row in first)
+    assert {row['fingerprint'] for row in changed}.isdisjoint(row['fingerprint'] for row in first)
+    # The baseline, from the same stored outline and the same changed lines: the same prompt and fingerprint.
+    switch(monkeypatch)
+    cache[:] = [{k: v for k, v in row.items() if k != 'lines_key'} for row in first]
+    baseline = await pass_()
+    assert len(prompts) == 3 and prompts[2] == prompts[1]
+    assert [row['fingerprint'] for row in baseline] == [row['fingerprint'] for row in changed]
 
 
 @pytest.mark.asyncio

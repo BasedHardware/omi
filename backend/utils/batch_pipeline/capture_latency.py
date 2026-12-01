@@ -15,11 +15,13 @@ server admitted it: ``on_time`` (within the fresh bar, 10 minutes), ``late`` (up
 a phone or pendant that held its files and then sent them together). Capture-to-text cannot answer "how fast do we
 work through audio that arrived late", because for such audio it is almost all time spent on the device.
 
-``served`` says which class of the GPU queue the unit was served in: ``fresh``, ``recent`` or ``deep``, or
+``served`` says which queue class the unit's job row carries at the write: ``fresh``, ``recent`` or ``deep``, or
 ``promoted`` for a just-recorded upload that experiment ``fresh_class_for_new_audio`` put in the fresh ring
 while it stayed admitted as recent. A promoted unit whose promotion ended at a retry stays in ``promoted``, so
 its slow tail is not moved into the series it is compared with. Compare ``promoted`` with ``recent`` at
-``arrival="on_time"`` to read that experiment.
+``arrival="on_time"`` to read that experiment. The label is the row's class, not who transcribed the unit: a
+vendor-route unit, or one the vendor overflow pump moved out of the GPU queue, keeps it (a promoted unit a
+vendor transcribed still reads ``promoted``).
 
 Observation never fails the write it follows.
 """

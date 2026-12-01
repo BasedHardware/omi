@@ -891,6 +891,29 @@ async def test_declared_unsupported_language_of_a_profile_user_takes_the_vendor_
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('mode', ['draining', 'dark'])
+@pytest.mark.parametrize(
+    'user,conversation,declared',
+    [('ja', 'multi', 'ja'), ('ko-KR', 'auto', 'ko'), ('ja', 'xx', 'ja'), ('ja', None, 'ja'), ('en', 'ja', 'ja')],
+)
+async def test_a_kept_declaration_takes_the_vendor_route_with_language_inheritance_off(
+    monkeypatch, declared_route, mode, user, conversation, declared
+):
+    # The inheritance kill switch restores per-unit detection input ('multi'); it never decided the route. A
+    # conversation that holds 'multi', 'auto' or an unknown code must not hide the user's kept declaration.
+    monkeypatch.setenv('BATCH_PIPELINE_LANGUAGE_INHERITANCE_ENABLED', 'false')
+    declared_route.on = True
+    speaking(monkeypatch)
+    response, staged, probe = await upload(
+        monkeypatch, user_language=user, conversation_language=conversation, mode=mode, profile=MANDARIN_PROFILE
+    )
+    assert admitted(response, staged)
+    assert declared_route.routes == [declared]
+    assert probe.call_args.args[0] == 'multi'
+    assert declared_route.reads == [(DECLARED_ROUTE, 'synthetic-owner')]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('mode', ['draining', 'dark'])
 @pytest.mark.parametrize('user,conversation', [('ja', None), ('en', 'ja'), ('ko-KR', None), ('sr', None)])
 async def test_declared_unsupported_language_of_a_profile_user_is_multi_on_the_gpu_route_when_off(
     monkeypatch, declared_route, mode, user, conversation

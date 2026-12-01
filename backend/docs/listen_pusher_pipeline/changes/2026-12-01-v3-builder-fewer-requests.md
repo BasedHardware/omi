@@ -25,7 +25,11 @@ What the pass plans and commits is unchanged. Live builder only (not on-open, no
   (`PendingPage`), and `store.load` seeds from it when the page provably holds the rows its own query would
   return: the scan saw every pending row, or more rows than the load asks for. When the page holds no terminal
   marker, the fenced clear transaction (a read of the lease and of the deletion marker, no write) is not run; the
-  projection commit checks both before it writes anything.
+  projection commit checks both before it writes anything. The page is a plain read, as the query it replaces
+  is (neither runs in a transaction), taken a moment earlier in the same pass and used only by the pass's first
+  load. A recording that lands after it keeps its pending marker and is taken by the follow-up pass, as one
+  that lands after the baseline's query is; a row that changed after it is caught by the commit, which reads
+  every source row again in its transaction and compares revisions.
 - **Batched reads.** Source recording rows of a closure round and planned ids outside the closure
   (`store.adoptable`) are fetched with `get_all` instead of one read each. Same documents, same billing, fewer
   round trips, and the lease is held for less time.
@@ -38,20 +42,34 @@ where the baseline makes a single read. Parked passes are about one in twenty.
 The outline step read the account background (profile, bound people, the day's earlier titles: up to 53
 documents) before it could look anything up, because the background is part of the outline cache key. A stored
 outline now also carries `lines_key` (`context.lines_key`): a key of what was said alone, the stretch's lines
-and the conversation before it. A stretch is looked up by that key first.
+and the outline (title and summary line) of the stretch just before it in the same pass. A stretch is looked
+up by that key first.
 
 - Found by lines: the stored outline and its stored fingerprint are kept. No background read.
-- Not found and not ready for an outline: shown without one, as before. No background read.
-- Not found and ready: the background is read, the prompt and fingerprint are built exactly as before, the
-  attempt budget (`outline_attempt`) is unchanged.
+- Not found, and the pass has nothing to store for the stretch (it is not ready for an outline, the pass is
+  not on-open and no title preview applies): shown without an outline, as before. No background read, as long
+  as every stored row carries a `lines_key` (see below).
+- Not found otherwise (ready, on-open or under a title preview): the background is read, the prompt and
+  fingerprint are built and looked up exactly as before, the attempt budget (`outline_attempt`) is unchanged.
 
 `lines_key` is built only from inputs of the fingerprint, so an outline that would match by fingerprint always
-matches by lines. Rows stored by the old path have no `lines_key`; while any such row is stored, a miss by
-lines falls back to the fingerprint lookup, and the pass rewrites its rows with the key. The old path ignores
-the field, so switching back needs no cleanup.
+matches by lines. A stored row can lack the key: every row the old path stored, and a paid outline saved early
+(`store.save_outline`) by a pass that did not reach its commit. While any stored row lacks it, a miss by lines
+cannot rule out a match by fingerprint, so every miss reads the background and falls back to the fingerprint
+lookup, also for a stretch that is not ready: until then the pass reads what the old path reads. A row gains
+the key only when a pass stores that stretch's outline again, which it does for a stretch that is ready, on an
+on-open pass or when it reuses a stored title preview. A keyless row whose stretch is not stored again is
+dropped from the list or carried over as it is (partial passes, `outline_keep_stored`), exactly as the old path
+treats it. So the saving on misses starts for an account once its keyless rows have been rewritten or have
+left the list.
+The old path ignores the field, so switching back needs no cleanup.
 
-**Declared difference in outcome:** an outline whose lines are unchanged is kept when only the background
-changed (an earlier conversation renamed, the profile edited). Off, that stretch is asked about again.
+**Declared difference in outcome:** an outline is kept when the stretch's lines and the outline of the stretch
+just before it are unchanged and only the background changed (the profile edited, a bound person renamed, an
+earlier conversation of the day retitled). Off, that stretch is asked about again. The limit: when the outline
+just before a stretch changes, because that earlier stretch was asked about again and answered differently,
+the later stretch no longer matches by lines and is asked about again, on as off. A user's rename of a stored
+conversation changes only the background, not that outline.
 
 ## `tombstone_check_written_rows`
 
@@ -60,14 +78,16 @@ unwritten because they equal what is stored (`CONVERSATIONS_V3_SKIP_UNCHANGED_WR
 rows are unchanged first (`staged_row`, `stored_already` in `commit_projection`, every read still ahead of every
 write) and looks up only the rows it will write, plus absorbed, retired and settled ones as before. The write
 loop uses the same decision, so a row that is written was always looked up. New ids are always looked up, and so
-is an unchanged row whose multipart transcript parts the batch writes.
+is an unchanged row whose multipart transcript parts the batch writes. A planned row that the plan carries as
+deleted is skipped by the write loop in both paths; with the experiment on it is not looked up either.
 
-**Declared difference in outcome:** a pass that planned an unchanged conversation whose tombstone already
-exists commits its other rows instead of parking the owner on `target_deleted`. That state is a delete caught
-between its tombstone and the release of its claims. A delete that has released its claims
-(`store.release_claims`) is handled identically either way, and a tombstoned conversation that would change is
-refused in both. This touches the deletion guard: review with the owner of conversation deletion before
-admitting accounts.
+**Declared difference in outcome:** a pass that planned a conversation it does not write (unchanged, or
+carried as deleted) whose tombstone already exists commits its other rows instead of parking the owner on
+`target_deleted`. That state is a delete caught between its tombstone and the release of its claims. A delete
+that has released its claims (`store.release_claims`) is handled identically either way, and a tombstoned
+conversation that would change is refused in both. This touches the deletion guard, so the owner of
+conversation deletion reviews and agrees it before the first account is admitted: that agreement is the
+precondition of the first cohort in the flag's ramp.
 
 ## Evidence
 
@@ -82,19 +102,30 @@ admitting accounts.
   experiments on the whole chain (capture to Home) uses 10% fewer reads and 9% fewer writes for the same model
   calls. New scenario `fewer_requests_two_talks_and_late_sync` runs with the experiments on under a budget
   measured that way; `scenario compare --arms scenario/fixtures/arms/fewer_requests.json` compares any scenario
-  off against on.
+  off against on. A scenario has one budget for every arm, so in that compare the off arm fails this
+  scenario's read, write and no-op write budgets by design: compare reports an outcome difference for it (exit
+  1) while no conversation differs, and the two arms' counts are the saving.
 - `tests/unit/test_conversations_v3_fewer_requests.py`: each piece against the strict transaction fixture, and
   the old path when an experiment is off.
 
 ## Rollout and rollback
 
 All three are flag store rules read per account; a pass reads them once at its start. Switch an account either
-way between passes: no stored state depends on them except the ignored `lines_key`. Watch, per committed pass on
-admitted accounts: reads and writes by origin `http:/v1/conversations-v3/reconcile`, reads by caller
-`database.conversations_v3_context:earlier_titles` and `database.conversations_v3:_projection_snapshots`,
-`omi_conversations_v3_builder_commit_total` by outcome (first try share unchanged),
-`omi_conversations_v3_races_total{reason="lease_lost"}` (unchanged),
-`omi_conversations_v3_model_calls_total{kind="outline"}` (not higher) and
-`omi_conversations_v3_blocked_total{reason="target_deleted"}` (not higher).
+way between passes: no stored state depends on them except the ignored `lines_key`.
+
+What to watch. Every counter below grows with traffic and none carries an account label, so the admitted
+accounts cannot be picked out of them and a raw count says nothing. Read each as a share or as a rate per
+committed pass (`omi_conversations_v3_reconciles_total{outcome="committed"}`), over the whole fleet, against
+the same hours before the rule; the expected change scales with the admitted share of passes.
+
+- Per committed pass, expected to fall: reads and writes by origin `http:/v1/conversations-v3/reconcile`, reads
+  by caller `database.conversations_v3_context:earlier_titles` and
+  `database.conversations_v3:_projection_snapshots`.
+- Share, expected unchanged: `omi_conversations_v3_builder_commit_total` by outcome (first try share).
+- Per committed pass, expected not higher: `omi_conversations_v3_races_total{reason="lease_lost"}`,
+  `omi_conversations_v3_model_calls_total{kind="outline"}` and
+  `omi_conversations_v3_blocked_total{reason="target_deleted"}`.
+
+Old against new for one account, exactly, is what the emulator test above measures.
 
 See the [pipeline contract](../../listen_pusher_pipeline.mdx#recording-derived-conversations-v3).

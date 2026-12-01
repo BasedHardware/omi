@@ -224,6 +224,7 @@ BOOL_FIELDS = (
 )  # fmt: skip
 RECORDING_FIELDS = ('fast_finish', 'route', 'route_reason', 'lid_probes', 'gpu_refused')
 ROUTE_FIELDS = ('route', 'route_reason', 'lid_probes', 'gpu_refused')  # what STT routing decided (audio_file only)
+ROUTE_NAMES = ('parakeet', 'multilingual', 'mixed')  # stt_routing/routing.py PARAKEET, MULTILINGUAL, MIXED
 QUEUE_FIELDS = ('created', 'ran', 'retries', 'refused', 'dropped')
 QUEUE_LIMIT_KEYS = ('slots', 'min_backoff', 'max_backoff', 'max_attempts')
 _QUEUE_NAME = re.compile(r'^[a-z][a-z0-9-]{0,62}$')
@@ -691,9 +692,10 @@ def _check(raw: Any, where: str, labels: set[str], has_finish: bool, taps: int =
     if 'fast_finish' in fields and (not isinstance(fields['fast_finish'], str) or not fields['fast_finish']):
         raise ScenarioError(f'{where}.fast_finish: an outcome name, or "none"')
     if target_key == 'recording':
-        for key in ('route', 'route_reason'):
-            if key in fields and (not isinstance(fields[key], str) or not fields[key]):
-                raise ScenarioError(f'{where}.{key}: a route name or reason from stt_routing')
+        if 'route' in fields and fields['route'] not in ROUTE_NAMES:
+            raise ScenarioError(f'{where}.route: one of {ROUTE_NAMES}')
+        if 'route_reason' in fields and (not isinstance(fields['route_reason'], str) or not fields['route_reason']):
+            raise ScenarioError(f'{where}.route_reason: a route reason from stt_routing')
         if 'lid_probes' in fields:
             fields['lid_probes'] = _count(fields['lid_probes'], f'{where}.lid_probes')
         if 'gpu_refused' in fields and not isinstance(fields['gpu_refused'], bool):

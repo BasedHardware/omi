@@ -129,6 +129,9 @@ DEFAULT_FLAGS = {
     'STT_CAP_DISPATCH_ENFORCEMENT': 'false',
     # Synthetic owners have no subscription ledger; never consult real funding.
     'STT_CAP_OFFLINE_ENFORCEMENT': 'false',
+    # The local override of the per-account experiments: a value left in the shell or in CI must not turn
+    # one on in a run that did not ask for it. A scenario turns an experiment on through its own flags.
+    'OMI_RELIABILITY_EXPERIMENTS': '',
 }
 
 BACKFILL_SPEECH_SECONDS_PER_UID_DAY = 4 * 3600  # backend/AGENTS.md: four processed speech hours per UID/day

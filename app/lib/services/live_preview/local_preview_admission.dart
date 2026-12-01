@@ -186,6 +186,9 @@ class LocalPreviewAdmission {
   final List<HeldPendantFrame> _held = [];
   int get heldFramesForTesting => _held.length;
 
+  /// Frames are waiting for this socket's first answer.
+  bool get holdsFrames => _held.isNotEmpty;
+
   LivePreviewController? preview;
   bool admitted = false;
 
@@ -238,7 +241,13 @@ class LocalPreviewAdmission {
 
   void _report(LocalPreviewVerdictOutcome outcome) {
     final declaredAt = _socketDeclaredAt;
-    if (declaredAt == null) return; // Not a declaring socket, or already reported.
+    if (declaredAt == null) {
+      // Not a declaring socket, or already reported. A socket held only for its mode (awaitMode)
+      // counted its held frames too; they must not reach the next declaring socket's report.
+      _firstHeldAt = null;
+      _heldThisSocket = 0;
+      return;
+    }
     _socketDeclaredAt = null;
     final at = now();
     int ms(DateTime from) => at.difference(from).inMilliseconds.clamp(0, 1 << 31);

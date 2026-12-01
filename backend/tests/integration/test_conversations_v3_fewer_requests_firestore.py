@@ -75,6 +75,14 @@ def recording(rid, started, lines, **fields):
     }
 
 
+def live_start():
+    """Ninety seconds before the test creates the recording: a capture that is still running at the pass that
+    follows, however long after this module was imported the test runs. An instant at or after STARTED
+    compares as 'NOW', so this recording's times, and the times its conversation takes from them, are then
+    compared as 'NOW' in both accounts; its lines, pieces and every other field are compared by value."""
+    return datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=90)
+
+
 def more_speech(doc, lines):
     """The same recording with later lines landed: what a late batch unit or more live speech does to its row."""
     count = len(doc['transcript_segments']) + lines
@@ -315,8 +323,7 @@ async def test_a_day_of_recordings_ends_in_the_same_documents_for_fewer_requests
     await pair.step('an older recording lands late')
 
     # A capture that is still running: its conversation is open and grows with each pass.
-    live_at = STARTED - timedelta(seconds=90)
-    pair.put(recording('live', live_at, 4))
+    pair.put(recording('live', live_start(), 4))
     await pair.step('first speech of a running capture')
     for round_ in range(3):
         pair.patch('live', lambda doc: more_speech(doc, 2))
@@ -453,7 +460,7 @@ async def test_an_unchanged_conversation_with_a_tombstone_no_longer_parks_the_ac
 async def test_a_tombstoned_conversation_is_never_written(pair):
     """The guarantee tombstone_check_written_rows keeps: a pass that would change a tombstoned conversation
     is refused whole, exactly as in the baseline."""
-    pair.put(recording('live', STARTED - timedelta(seconds=90), 4))
+    pair.put(recording('live', live_start(), 4))
     await pair.step('first speech of a running capture')
     deleted = {arm: arm.conversation_of('live') for arm in pair.arms}
     for arm in pair.arms:

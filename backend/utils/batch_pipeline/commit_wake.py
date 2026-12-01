@@ -75,8 +75,12 @@ BUSY_RETRY_DELAYS = (0.5, 1.0, 2.0, 4.0)
 # twice the no-wake level with no wait and about a quarter above it with this one. The emulator locks
 # more coarsely than production does, so read that as a direction, not a size.
 SETTLE_SECONDS = 0.5
-# The owner claim was held: for the whole walk with the owner drain on, else for one row's assignment.
-BUSY_STOPS = frozenset({'claim_busy', 'blocked_assignment_claim_busy'})
+# The owner claim was held. With the owner drain on the walk takes it once for all its rows and stops as
+# ``claim_busy``. With the drain switched off it is taken per row: the assignment refuses with
+# ``ProjectionBlocked('projection assignment claim busy')`` and the walk names that stop from the message
+# (``projection_walk_stop.walk_block_stop``). The sweep's own block label for the same refusal,
+# ``assignment_claim_busy``, is never a walk stop.
+BUSY_STOPS = frozenset({'claim_busy', 'blocked_projection_assignment_claim_busy'})
 # Also the Firestore read origin of a wake's walk: ``task:batch_commit_wake``.
 TASK_NAME = 'batch_commit_wake'
 # Owners whose receipt time is kept for the start histogram; past this a wake still walks, untimed.

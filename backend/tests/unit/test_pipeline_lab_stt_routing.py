@@ -498,3 +498,35 @@ def test_compare_metric_counts_gpu_refusals_and_vendor_admissions(tmp_path):
     out = compare_metrics.stt_routing_metrics(Path(run))
     assert out['gpu_refused_recordings'] == 1 and out['vendor_at_admission_recordings'] == 1
     assert out['lid_probes'] == 2 and out['recordings'] == 3
+
+
+# --- A scenario's route expectation is checked when the scenario is loaded ---------------------------------------
+
+
+def _route_scenario(**fields):
+    fill = [{'fill': [0, 40], 'every': 4, 'words': 10}]
+    return {
+        'name': 'route_expectation',
+        'origins': [{'id': 'O'}],
+        'recordings': [
+            {'id': 'B', 'origin': 'O', 'session': 'S1', 'audio': [0, 40], 'transcript_at': 90, 'speech': fill}
+        ],
+        'expect': [{'label': 'routed', 'recording': 'B', **fields}],
+    }
+
+
+def test_a_scenario_route_expectation_names_one_of_the_routing_values():
+    from testing.pipeline_lab.scenario.spec import ROUTE_NAMES, ScenarioError, parse_scenario
+
+    # The parser is stdlib only, so it keeps its own copy of the three names; this pins the copy.
+    assert ROUTE_NAMES == (PARAKEET, MULTILINGUAL, routing.MIXED)
+    for name in ROUTE_NAMES:
+        check = parse_scenario(_route_scenario(route=name, route_reason='gpu:pinned')).checks[0]
+        assert check.fields == {'route': name, 'route_reason': 'gpu:pinned'}
+    # A misspelt or malformed route fails when the scenario is loaded, not as a run-time check mismatch.
+    for bad in ('vendor', 'Parakeet', 'multi', '', None, 3, ['parakeet']):
+        with pytest.raises(ScenarioError, match=r'expect\[0\]\.route: one of'):
+            parse_scenario(_route_scenario(route=bad))
+    for bad in ('', 3):
+        with pytest.raises(ScenarioError, match=r'expect\[0\]\.route_reason: a route reason'):
+            parse_scenario(_route_scenario(route_reason=bad))

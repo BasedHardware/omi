@@ -134,9 +134,12 @@ async def unsupported_declaration_kept(target: dict, user: dict, uid: str | None
 def declared_language(target: dict, user: dict, keep_unsupported: bool = False) -> str:
     """The conversation-or-user declaration; 'multi' for a multilingual-profile user, whose pin is not evidence.
 
-    ``keep_unsupported`` (``unsupported_declaration_kept``) restores the declaration for such a user."""
-    if pin_untrusted(user) and not keep_unsupported:
-        return 'multi'
+    ``keep_unsupported`` (``unsupported_declaration_kept``) restores the declaration for such a user: the one
+    that helper decided on (``declared_unsupported_language``), so a conversation language that declares nothing
+    ('multi', 'auto', an unknown code) cannot hide the user's, also with language inheritance switched off."""
+    if pin_untrusted(user):
+        kept = declared_unsupported_language(target, user) if keep_unsupported else None
+        return kept or 'multi'
     return normalized_stt_language(target.get('language') or user.get('language'))
 
 

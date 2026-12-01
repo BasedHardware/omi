@@ -342,8 +342,9 @@ def test_flag_off_is_main_for_every_declaration(inherit):
 async def test_flag_on_changes_only_an_unsupported_declaration_and_restores_the_rule_before_the_profile(
     monkeypatch, flag, inherit
 ):
-    # For the uploads it keeps, the answer is what main gives with the profile rule switched off (the rule
-    # before PR 26431); for every other upload it is main's answer with the rule on.
+    # For the uploads it keeps, the declaration is the kept one (declared_unsupported_language), whatever the
+    # inheritance switch says; for every other upload it is main's answer with the rule on. With inheritance on
+    # that is the language main routes by with the profile rule switched off (the rule before PR 26431).
     from config.batch_pipeline_language import (
         declared_language,
         declared_unsupported_language,
@@ -363,13 +364,31 @@ async def test_flag_on_changes_only_an_unsupported_declaration_and_restores_the_
                 assert got == main
                 continue
             changed += 1
-            assert pin_untrusted(user) and declared_unsupported_language(target, user)
-            with monkeypatch.context() as before:
-                before.setenv('BATCH_MULTILINGUAL_PROFILE_ROUTING_ENABLED', 'false')
-                assert got == (main_declared_language(target, user), main_inherited_language(target, user, inherit))
+            kept = declared_unsupported_language(target, user)
+            assert pin_untrusted(user) and kept
+            # One answer from both helpers: a conversation 'multi' or an unknown code never hides the user's
+            # declaration, with inheritance on or off.
+            assert got == (kept, kept if inherit else None)
             if inherit:
-                assert got[1] == declared_unsupported_language(target, user)
+                with monkeypatch.context() as before:
+                    before.setenv('BATCH_MULTILINGUAL_PROFILE_ROUTING_ENABLED', 'false')
+                    assert main_inherited_language(target, user, inherit) == kept
     assert changed
+
+
+@pytest.mark.parametrize('conversation, user_language, expected', [row for row in DECLARATIONS if row[2]])
+def test_a_kept_declaration_is_the_declared_language_whatever_the_conversation_holds(
+    conversation, user_language, expected
+):
+    # What unsupported_declaration_kept decided on is what intake routes by: a conversation language that
+    # declares nothing ('multi', 'auto', an unknown code) falls through to the user's, as in inherited_language.
+    from config.batch_pipeline_language import declared_language, profile_inherited_language
+
+    target, user = {'language': conversation}, profile_user(user_language)
+    assert declared_language(target, user, True) == expected
+    assert profile_inherited_language(target, user, True, True) == expected
+    assert profile_inherited_language(target, user, False, True) is None
+    assert declared_language(target, user) == 'multi'
 
 
 def test_serving_and_shadow_intake_share_the_helpers():

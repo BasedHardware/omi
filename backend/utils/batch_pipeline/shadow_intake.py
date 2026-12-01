@@ -10,6 +10,7 @@ import tempfile
 
 from config.batch_pipeline import Priority, priority_for, language_inheritance_enabled
 from config.batch_pipeline_language import (
+    declared_language,
     pin_untrusted,
     profile_inherited_language,
     unsupported_declaration_kept,
@@ -179,8 +180,8 @@ async def stage_upload(
         # Mirror serving intake: a multilingual-profile user's pin is neither the declaration nor inherited,
         # except (experiment declared_unsupported_language_route) a declared language Parakeet cannot serve.
         keep_unsupported = await unsupported_declaration_kept(target, user, uid)
-        untrusted = pin_untrusted(user) and not keep_unsupported
-        language = 'multi' if untrusted else target.get('language') or user.get('language') or ''
+        profile = declared_language(target, user, keep_unsupported) if pin_untrusted(user) else None
+        language = profile or target.get('language') or user.get('language') or ''
         prefs = user.get('transcription_preferences') or {}
         input_language = normalized_stt_language(user.get('language')) if prefs.get('single_language_mode') else 'multi'
         inherit = language_inheritance_enabled()

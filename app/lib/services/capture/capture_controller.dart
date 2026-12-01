@@ -2604,7 +2604,7 @@ class CaptureController extends ChangeNotifier
         // Send WS. A local-preview socket may hold the frame until its verdict.
         if (_socket?.state == SocketServiceState.connected &&
             !OnDeviceTranscriptionController.instance.shouldKeepAudioLocal) {
-          if (walAccepted && _withholdsSocketAudio) return; // one_capture_transport: the safety copy is its transport.
+          if (_keepsOffSocket(walAccepted)) return; // one_capture_transport: the safety copy is its transport.
           _localPreview.routePendant(
             HeldPendantFrame(
                 blePayload ?? source?.getSocketPayload(snapshot) ?? snapshot, positionedFrame, walAccepted, _now()),
@@ -2644,14 +2644,14 @@ class CaptureController extends ChangeNotifier
     final refusal = _localPreviewRefusal(codec, customStt: _socket?.customSttMode == true);
     if (refusal == null) return;
     _localPreview.preview?.clientRefused(refusal.wireName, midSession: true);
-    _localPreview.refuseForSocket(send: _sendPendantToSocket);
+    _localPreview.refuseForSocket(send: _sendRoutedPendant);
     _mobileStandardBatch?.dropLocalPreview();
   }
 
   void _checkLocalPreviewEngine() => _localPreview.refuseUnavailableEngine(
       sendControl: (reason) =>
           _socket?.sendText(jsonEncode({'type': 'local_preview_engine_unavailable', 'reason': reason.wireName})),
-      send: _sendPendantToSocket,
+      send: _sendRoutedPendant,
       dropLocalPreview: () => _mobileStandardBatch?.dropLocalPreview());
 
   /// The pendant sender while a transcription socket is still connected.
@@ -4475,7 +4475,7 @@ class CaptureController extends ChangeNotifier
 
     if (event is MessageServiceStatusEvent) {
       if (event.status == 'ready' || event.status == 'mobile_batch_admission') {
-        _socketMode.learn(event); // Before the held frames are settled below.
+        _learnSocketMode(event); // Before the held frames are settled below.
         // Local preview counts only on a socket that asked for it and with a
         // preview model installed; absent/false is today's cloud transcript.
         final localPreview = _localPreview.verdict(

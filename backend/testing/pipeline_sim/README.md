@@ -115,9 +115,10 @@ each hold a stock of day-old uploads, thirty owners keep uploading audio that is
 both together. The arms differ only in experiment `fresh_class_for_new_audio`. It reports the wait from
 admission to the first time a worker takes the unit, how many units of each group a worker reached, and the
 class each row ended with. The whole-fleet gate does not apply. `tests/unit/test_pipeline_sim_new_audio_wait.py`
-pins that the wait of new audio falls by more than ten times, that both arms serve the same number of units
-(the experiment reorders, it adds no capacity), and that promotion pauses when new audio alone exceeds the
-fleet.
+pins that the wait of new audio falls by more than ten times, that the two arms serve the same amount of work
+to within one worker pass (8 units; the experiment reorders, it adds no capacity), that promotion pauses when
+new audio alone exceeds the fleet, and that the off arm ignores an `OMI_RELIABILITY_EXPERIMENTS` value left in
+the environment (the simulator's default flags clear it; an arm turns an experiment on through its own flags).
 
 ## Owner-chain projection throughput (`projection-drain`)
 

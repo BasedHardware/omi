@@ -106,16 +106,26 @@ Set `CONVERSATIONS_V3_PASS_BUDGET=off` on backend-sync to roll back the pass bud
 Three per-account experiments (Omi flag store rules, default off) make the live builder pass read and write
 less without changing what it plans: `lean_builder_pass` (lease bookkeeping, pending rows read once, batched
 reads), `outline_context_on_demand` (the outline prompt's account background is read only when the model is
-asked) and `tombstone_check_written_rows` (the commit looks up tombstones only for rows it writes). Design,
-the two declared differences in outcome and the evidence:
+asked) and `tombstone_check_written_rows` (the commit looks up tombstones only for rows it writes, and for
+absorbed, retired and settled rows as before; a planned row it leaves unwritten is no longer looked up).
+Design, the two declared differences in outcome and the evidence:
 `backend/docs/listen_pusher_pipeline/changes/2026-12-01-v3-builder-fewer-requests.md`.
 
-- Admit accounts in that order. `tombstone_check_written_rows` changes the commit's deletion guard: agree it
-  with the owner of conversation deletion first.
-- Watch per committed pass on admitted accounts: reads and writes by origin
-  `http:/v1/conversations-v3/reconcile`, `omi_conversations_v3_builder_commit_total` by outcome,
-  `omi_conversations_v3_races_total{reason="lease_lost"}`, `omi_conversations_v3_model_calls_total{kind="outline"}`
-  and `omi_conversations_v3_blocked_total{reason="target_deleted"}`. None of the last four should rise.
+- Admit accounts in that order. `tombstone_check_written_rows` changes the commit's deletion guard: no account
+  is admitted to it, the internal cohort included, before the owner of conversation deletion has reviewed and
+  agreed it.
+- Watch shares and rates per committed pass, never raw counts. These counters grow with traffic and carry no
+  account label, so admitted accounts cannot be picked out: compare the whole fleet with the same hours before
+  the rule, and expect a change in proportion to the admitted share of passes. Per committed pass
+  (`omi_conversations_v3_reconciles_total{outcome="committed"}`): reads and writes by origin
+  `http:/v1/conversations-v3/reconcile` fall; `omi_conversations_v3_races_total{reason="lease_lost"}`,
+  `omi_conversations_v3_model_calls_total{kind="outline"}` and
+  `omi_conversations_v3_blocked_total{reason="target_deleted"}` are not higher. The outcome shares of
+  `omi_conversations_v3_builder_commit_total` stay as they were. For one account, old against new is measured
+  exactly by the emulator test below.
+- `outline_context_on_demand` saves the background read on a miss only once every stored outline of the
+  account carries `lines_key`; until its older rows are rewritten or leave the list, a miss reads the
+  background as before.
 - A lease lost mid-pass is found by the commit (or by the next lease-fenced write) instead of by the next
   renewal: the pass is answered `raced` as before, a little later.
 - Rollback: deactivate the rule. Stored outlines keep an ignored `lines_key` field until their next rewrite.

@@ -72,6 +72,21 @@ def make_receiver(host):
     return fake
 
 
+def provider_seam(monkeypatch, fake):
+    """Let ``_initialize_stt`` run on to the receiver's own provider open, and record that open."""
+    monkeypatch.setattr(receiver_module, 'attach_live_demand', lambda receiver: None)
+    monkeypatch.setattr(receiver_module, 'managed_chain_enabled', lambda host: True)
+    monkeypatch.setattr(receiver_module, 'record_live_connection', Mock())
+    fake.recovery = None
+    fake._build_stt_callbacks = lambda: ('parakeet callback', 'modulate callback', None)
+    fake._create_stt_socket = AsyncMock(return_value='provider stream')
+    fake._wrap_legacy_stt_socket = lambda raw, epoch: raw
+    fake._record_selected_epoch = Mock()
+    fake._serving_provider = lambda: 'soniox'
+    fake._monitor_stt_death = Mock(return_value=None)
+    fake.host.spawn = Mock()
+
+
 def test_the_experiment_is_registered_and_the_outcome_is_a_metric_label():
     assert EXPERIMENT in reliability_experiments.EXPERIMENTS
     assert reliability_experiments.ONE_CAPTURE_TRANSPORT_FLAG_KEY == EXPERIMENT
@@ -132,29 +147,24 @@ async def test_a_live_session_start_and_renewal(monkeypatch, on):
     monkeypatch.setattr(receiver_module, 'resolve_cloud_live_stt_mode', lambda: 'stream')
     fake = make_receiver(make_host())
     host = fake.host
-    opened = []
+    provider_seam(monkeypatch, fake)
 
+    assert await ListenReceiver._initialize_stt(fake)
     if on:
-        # The session is not deferred: it goes on to open its ordinary provider stream. Stop there.
-        class Reached(Exception):
-            pass
-
-        def reach(*args, **kwargs):
-            opened.append(True)
-            raise Reached()
-
-        fake.cap_admission = SimpleNamespace(refresh=AsyncMock(side_effect=reach))
-        with pytest.raises(Reached):
-            await ListenReceiver._initialize_stt(fake)
+        # Not deferred: the receiver opened its ordinary provider stream at start, once.
+        fake._create_stt_socket.assert_awaited_once()
+        assert fake._create_stt_socket.await_args.args == ('parakeet callback', 16000)
+        assert fake.stt_socket == 'provider stream'
         assert fake.cloud_live_suppressed is False
+        assert fake.cap_paused is False
     else:
-        assert await ListenReceiver._initialize_stt(fake)
+        # Deferred behind the grant: no provider stream until audio reaches the socket.
+        fake._create_stt_socket.assert_not_awaited()
         assert fake.cloud_live_suppressed is True
         assert fake._cloud_live_deferred_by == 'local_preview'
 
     assert host.server_batch_only is False
     assert host.local_preview_batch is (not on)
-    assert opened == ([True] if on else [])
 
     await ListenReceiver._handle_text(fake, RENEWAL)
     payload = host.asend_event.call_args.args[0].to_json()
@@ -193,17 +203,37 @@ async def test_a_batch_session_keeps_its_grant_and_the_renewal_names_the_mode_on
 
 @pytest.mark.asyncio
 async def test_the_rule_is_learned_before_admission_for_a_session_that_asks(monkeypatch):
-    warmed = []
+    events = []
 
     async def warm(uid):
-        warmed.append(uid)
+        events.append(('learn', uid))
+
+    read_rule = reliability_experiments.enabled
+
+    def enabled(name, uid=None):
+        if name == EXPERIMENT:
+            events.append(('read', uid))
+        return read_rule(name, uid)
+
+    admit = receiver_module.admit_local_preview
+
+    def admission(host):
+        events.append(('admit', host.request.uid))
+        return admit(host)
 
     monkeypatch.setattr(local_preview_module.reliability_experiments, 'warm', warm)
+    monkeypatch.setattr(local_preview_module.reliability_experiments, 'enabled', enabled)
+    monkeypatch.setattr(receiver_module, 'admit_local_preview', admission)
     monkeypatch.setattr(receiver_module, 'server_batch_suppresses_live', lambda host: True)
     monkeypatch.setattr(receiver_module, 'resolve_ondemand_config', lambda: SimpleNamespace(gate_enabled=False))
     asking = make_receiver(make_host())
     assert await ListenReceiver._initialize_stt(asking)
+    # Learned first, then admission, and admission is where the rule is read.
+    assert events == [('learn', 'owner'), ('admit', 'owner'), ('read', 'owner')]
+
+    events.clear()
     silent = make_receiver(make_host())
     silent.host.request = replace(silent.host.request, local_preview=False)
     assert await ListenReceiver._initialize_stt(silent)
-    assert warmed == ['owner']
+    # A session that does not ask is neither learned for nor read for.
+    assert events == [('admit', 'owner')]

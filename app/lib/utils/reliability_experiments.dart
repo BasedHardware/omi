@@ -130,8 +130,9 @@ class ReliabilityExperiments {
         'usual. Packets are held until the first answer so none reaches a batch-only connection first, and the '
         'safety copies of such a stretch are not tagged with the server\'s recording row. A packet the safety '
         'copy refused is still sent. A connection the server recognises live is unchanged. Off: every packet '
-        'the journal does not take is sent on the connection as well. Needs end_open_conversation for the same '
-        'account, or End does not close a conversation whose audio arrived only as files.',
+        'the journal does not take is sent on the connection as well. Does nothing unless end_open_conversation '
+        'is also on for the account: without it End does not close a conversation whose audio arrived only as '
+        'files.',
   };
 
   static Set<String> _selected = localSelectionAllowed ? parse(compileTimeValue) : const {};

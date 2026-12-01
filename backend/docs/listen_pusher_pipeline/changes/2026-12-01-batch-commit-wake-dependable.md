@@ -16,6 +16,12 @@ For admitted owners only:
   now tried again after 0.5, 1, 2 and 4 s, then left to the sweep. The waits are taken outside the
   coalescer's drain gate, so a waiting owner holds none of its four slots, and a wake that arrives during a
   wait is served by the retry (`utils/batch_pipeline/provider_drain.py` `retry_delays`, used only by the wake).
+  A busy claim reaches the wake as one of two walk stops (`commit_wake.BUSY_STOPS`): `claim_busy` when the
+  walk takes the claim once for all its rows (the owner drain on, as in production), and
+  `blocked_projection_assignment_claim_busy` when the owner drain is switched off and the claim is taken for
+  each row. Not covered: with the owner drain off and synchronous projection, a row that loses its claim ends
+  the walk as `not_advanced`, the same stop as an unfinished multi-part row; that walk is not retried and
+  the sweep writes the row.
 - **Half a second of settle before the walk** (`commit_wake.SETTLE_SECONDS`, was 0). The worker's drain loop
   makes one more commit attempt for the owner right after the commit it reported, then goes on to its next
   pull; a walk that starts in the same instant writes the owner's rows under those transactions. Wakes for
@@ -38,7 +44,9 @@ For every owner (they record, they change nothing):
   `ready_at`, to the speech written into the recording row. Observed with `capture_latency`, for the same
   units. `path` is what started the walk that wrote the row: `wake`, `provider` (vendor-route settle), `drain`
   (in-process owner drain), `sweep` (the periodic scan itself) or `other`. `cohort` is `on` when the rule
-  admits the owner.
+  admits the owner at the moment of the write. A vendor-route row settled while its `ready_at` stamp was
+  switched off is timed from the settle instant on its provider intent, the ready time the ordered merge
+  already uses for such rows.
 - A wake's walk reads under its own Firestore origin, `task:batch_commit_wake` (it shared
   `task:provider_owner_drain` with the vendor route), so its reads per unit are a query, not an estimate.
 
@@ -50,6 +58,28 @@ hours and 26 s at the peak (sampled job and result rows, 2026-11-30). The wake r
 shipped it could not be trusted to carry the work: a wake that lost the claim race was dropped, there was no
 count of wakes received or of what they did, and no series separated woken writes from swept ones. The sweep
 cannot be slowed until those numbers exist.
+
+## Reading the two cohorts
+
+`cohort` is the rule's answer when the text is written, not when the result was committed. The result row
+does not record whether its commit sent a wake, and adding that would mean a new stored field on every
+result row for the sake of a comparison; it was left out.
+
+- While the rule is unchanged the two moments give the same answer: admission depends only on the rule and
+  the owner.
+- After the rule is edited they can differ. A result committed before the edit and written after it is
+  counted in the cohort the owner has at the write. For an owner the edit admitted, such results appear as
+  `cohort="on"` on `path="sweep"` or `path="drain"` although no wake was sent for them, which reads as wakes
+  that were lost. This holds however long ago the result was committed: an admitted owner's old results that
+  waited behind a blocked head are counted the same way when they are finally written.
+- The worker and the serving backend each hold their own copy of the rule and refresh it every 15 to 60 s.
+  In that window one side can send a wake the other refuses, or send none for an owner the other already
+  admits.
+
+So compare `cohort="on"` with `cohort="off"`, and read the share of `path="wake"`, over a window that starts
+a few minutes after the last edit of the rule, and expect a tail of old results on `sweep` for newly
+admitted owners. The serving counters do not have this limit: `accepted` and the `walk_*` outcomes are
+counted when a wake arrives.
 
 ## Local load test
 

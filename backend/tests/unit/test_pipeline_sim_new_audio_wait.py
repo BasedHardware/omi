@@ -9,6 +9,7 @@ it adds no capacity.
 import pytest
 
 from testing.pipeline_sim import new_audio_wait
+from utils.batch_pipeline import fresh_class
 
 # A fleet of about 10 units a minute, new audio needing about 4, and a catch-up stock that outlasts the run.
 SMALL = dict(
@@ -31,6 +32,15 @@ def arms():
 @pytest.fixture(scope='module')
 def again():
     return new_audio_wait.compare(1, **SMALL)
+
+
+@pytest.fixture(scope='module')
+def off_under_a_shell_override():
+    tiny = dict(SMALL, talking_owners=4, catching_up_owners=4, uploads_per_catching_up_owner=5, horizon_seconds=300.0)
+    with pytest.MonkeyPatch.context() as patch:
+        # As left in a developer's shell or a CI job; the off arm asks for no experiment.
+        patch.setenv('OMI_RELIABILITY_EXPERIMENTS', new_audio_wait.EXPERIMENT)
+        return new_audio_wait.summarize(new_audio_wait.simulate(new_audio_wait.config(1, promoted=False, **tiny)))
 
 
 @pytest.fixture(scope='module')
@@ -86,9 +96,13 @@ def test_promotion_pauses_when_new_audio_alone_exceeds_the_fleet(overloaded):
     assert paused['promoted_wait_p90_seconds'] * 2 < unbounded['promoted_wait_p90_seconds']
 
 
-def test_the_default_pause_limit_is_the_products():
-    from utils.batch_pipeline import fresh_class
+def test_the_off_arm_ignores_an_experiment_override_left_in_the_environment(off_under_a_shell_override):
+    off = off_under_a_shell_override
+    assert off['new_units'] > 0 and off['promoted_uploads'] == 0
+    assert off['new_unit_classes'] == {'priority 1, admitted 1': off['new_units']}
 
+
+def test_the_default_pause_limit_is_the_products():
     assert new_audio_wait.config(1).fresh_class_pause_units == fresh_class.MAX_READY_UNITS
     assert new_audio_wait.config(1, promoted=True).flags == {'OMI_RELIABILITY_EXPERIMENTS': 'fresh_class_for_new_audio'}
     assert new_audio_wait.config(1).flags == {}
