@@ -20,6 +20,7 @@ No user content is read or printed; output is counts only.
 """
 
 from dataclasses import dataclass, field
+import functools
 import inspect
 import threading
 
@@ -190,26 +191,26 @@ PROJECTION = [
 ]
 
 
-def firestore_rows(store):
+def firestore_rows_page(store, owner_key: str, state: str, after, limit: int = ROW_PAGE) -> list:
     """Metadata-only owner walk on the existing (state, owner_key, capture_at, segment_id) index."""
+    query = (
+        store.client.collection(f'{store.namespace}_jobs')
+        .where('state', '==', state)
+        .where('owner_key', '==', owner_key)
+        .order_by('capture_at')
+        .order_by('segment_id')
+    )
+    if after is not None:
+        query = query.start_after({'capture_at': after[0], 'segment_id': after[1]})
+    out = []
+    for doc in query.select(PROJECTION).limit(max(1, min(limit, ROW_PAGE))).stream():
+        data = doc.to_dict() or {}
+        out.append((doc.id, [data.get('capture_at'), data.get('segment_id', doc.id)], data))
+    return out
 
-    def rows(owner_key, state, after, limit):
-        query = (
-            store.client.collection(f'{store.namespace}_jobs')
-            .where('state', '==', state)
-            .where('owner_key', '==', owner_key)
-            .order_by('capture_at')
-            .order_by('segment_id')
-        )
-        if after is not None:
-            query = query.start_after({'capture_at': after[0], 'segment_id': after[1]})
-        out = []
-        for doc in query.select(PROJECTION).limit(max(1, min(limit, ROW_PAGE))).stream():
-            data = doc.to_dict() or {}
-            out.append((doc.id, [data.get('capture_at'), data.get('segment_id', doc.id)], data))
-        return out
 
-    return rows
+def firestore_rows(store):
+    return functools.partial(firestore_rows_page, store)
 
 
 def firestore_owner_page(store, after: str | None, limit: int = OWNER_PAGE) -> list[tuple[str, str]]:

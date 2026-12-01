@@ -97,6 +97,14 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'Remove the migration after old retry stock is retired',
         'e35642c43b85be89615421ae50a40dc92ea4339e10489e6d4b17f2e1c0da414f',
     ),
+    'utils.batch_pipeline.allowance_repark.firestore_rows_page': _legacy(
+        'SCA-6157 one-time re-park walks each held owner once; the transaction fences every row',
+        100,
+        'operator-paced one-off owner walk',
+        'Delete the re-park tool after the 2026-12 pass completes',
+        'a4583a07c46edbd739462965bc6d40a7c01797b3d6a062bd5fd552a0a4f1b43b',
+        owner='omi-pipeline',
+    ),
     'database.batch_pipeline_delivered_share.delivered_share_page': _legacy(
         'Fixed healthy-age audit cohort with explicit truncation',
         5000,
