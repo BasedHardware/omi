@@ -95,6 +95,13 @@ INTENTIONAL_BUDGET_CHANGES = {
     # stayed cold. 30m fits the cold path; warm runs still finish in ~7m,
     # so budget_p50 stays 7.
     ("desktop-windows-ci.yml", "build-linux", "timeout-minutes"): "30",
+    # Backend emulator proofs: the 20-min ceiling sat on the measured path. On
+    # 2026-12-01 main's healthy runs took 18.4-19.5 min and branches were
+    # cancelled at the cap with every executed proof passing (jobs
+    # 142410267448 on #26875, which adds three proofs of about 70 s together,
+    # and an unrelated agent branch at 20.2 min). 30 restores headroom;
+    # budget_p50 is unchanged.
+    ("backend-emulator-proofs.yml", "emulator-proofs", "timeout-minutes"): "30",
 }
 
 
