@@ -28,6 +28,13 @@
       "description": "This change in German, Japanese and Arabic: the yearly charge leads on the card and the price line.",
       "captured_by": "agent",
       "source": "screencapture"
+    },
+    {
+      "file": "005-mobile-ios-trial-paywall-r2-contrast-date.png",
+      "platform": "mobile-ios",
+      "description": "Round 2: per-month line in the 4.5:1 grey; at the largest text the first charge date sits above the button (English Yearly and Monthly, Arabic default and largest text).",
+      "captured_by": "agent",
+      "source": "screencapture"
     }
   ]
 }
