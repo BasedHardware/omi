@@ -858,7 +858,7 @@ def test_lifecycle_writers_preserve_or_commit_multipart_processing(store, monkey
     fresh = conversations.decode_transcript_segments_verified(uid, manifest, True)
 
     def persist(title, segments=None):
-        payload = {'id': card.id, 'structured': {'title': title, 'overview': 'Synthetic summary'}}
+        payload = {'id': card.id, 'structured': {'title': 'Synthetic summary', 'overview': title}}
         if segments is not None:
             payload['transcript_segments'] = segments
         encoded = conversations.encode_conversation_for_write(uid, payload, 'enhanced', allow_offload=False)
@@ -913,7 +913,7 @@ def test_lifecycle_writers_preserve_or_commit_multipart_processing(store, monkey
         committed = card.get()
         after = committed.get('transcript_segments')
         row = conversations.prepare_conversation_for_read(committed.to_dict(), uid)
-        assert row['structured']['title'] == 'One speaker changed'
+        assert row['structured']['overview'] == 'One speaker changed'
         assert after['parts'][1:] == manifest['parts'][1:]
         assert after['tail'] == manifest['tail']
         assert after['parts'][0] != manifest['parts'][0]
