@@ -194,6 +194,8 @@ _FLAG_REASONS = (
     ('uses_custom_stt', 'custom_stt'),
 )
 SKIP_REASONS = (
+    'native_manual_stop',
+    'manual_end_marker_off',
     'mode_off',
     'already_started',
     'not_recording',

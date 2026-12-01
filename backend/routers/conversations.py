@@ -209,7 +209,7 @@ from utils.conversations import beta_client_marker
 from models.conversation import ConversationsLiveResponse
 from utils.conversations.v3 import audio as v3_audio, client_capability as v3_client_capability, summary as v3_summary
 from utils.conversations.v3 import live as v3_live, manual_cuts as v3_manual_cuts, policy as v3_policy
-from utils.conversations.v3 import summary_wake as v3_summary_wake
+from utils.conversations.v3 import metrics as v3_metrics, summary_wake as v3_summary_wake
 from utils.conversations.v3 import end_answer as v3_end_answer
 from utils.conversations.v3 import capture_device as v3_capture_device
 from utils.conversations.v3.finish import finish_live_window
@@ -3516,6 +3516,7 @@ async def wait_for_conversation_summary(
     # Experiment fast_end_feedback. For an account it is off for, the path answers as an unknown route does.
     await reliability_experiments.warm(uid)
     if not v3_summary_wake.enabled(uid):
+        v3_metrics.observe_summary_wait(until, 'off')
         raise HTTPException(status_code=404, detail='Not Found')
 
     def read_visible():
@@ -3531,9 +3532,12 @@ async def wait_for_conversation_summary(
 
     _, state = await v3_summary_wake.wait(uid, conversation_id, read, disconnected, until=until)
     response.headers['X-Omi-Summary-Wait'] = state
-    return await run_blocking(
+    detail = await run_blocking(
         db_executor, lambda: get_conversation_by_id(conversation_id, None, None, uid, False, None, None, None)
     )
+    # A summary wait can expire with an outline on the row. The header still describes the row.
+    v3_metrics.observe_summary_wait(until, 'timeout' if until == 'summary' and state == 'outline' else state)
+    return detail
 
 
 @router.get(
