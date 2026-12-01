@@ -30,6 +30,7 @@ from uuid import uuid4
 from google.cloud.firestore_v1 import FieldFilter
 
 from database import conversations_v3_processing as writers
+from database.conversation_effect_fence import ConversationEffectFenced, ConversationEffectSource
 from models.conversation import Conversation
 from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_finalization
 from utils import funded_processing
@@ -42,10 +43,15 @@ logger = logging.getLogger(__name__)
 RETRY = timedelta(minutes=5)
 
 
-def _extract(uid, row):
+def _extract(uid, cid, row):
+    writers.require_memory_source_active(uid, cid)
+    conversation = Conversation(**row)
+    effect_source = ConversationEffectSource(
+        cid, conversation.sync_content_revision, conversation.finalization_owner_epoch
+    )
     # The same usage scope the summary pass runs its derived effects under.
     with funded_processing.processing_usage_scope(uid):
-        extract_memories(uid, Conversation(**row))
+        extract_memories(uid, conversation, effect_source=effect_source)
 
 
 async def extract(uid, cid):
@@ -67,7 +73,10 @@ async def extract(uid, cid):
             return 'done'
         attempt, content_hash, row = claim
         try:
-            await run_blocking(postprocess_executor, _extract, uid, row)
+            await run_blocking(postprocess_executor, _extract, uid, cid, row)
+        except ConversationEffectFenced:
+            await run_blocking(db_executor, writers.finish_memory, uid, cid, attempt, content_hash, extracted=False)
+            return 'done'
         except Exception as error:
             # A cancelled task leaves its claim to expire (writers.MEMORY_CLAIM) instead of writing here.
             metrics.safe_metric(lambda: metrics.MEMORY_EXTRACTIONS.labels('retry').inc())
@@ -128,7 +137,7 @@ async def run_task(uid, cid):
 
 
 async def redrive_pending(client, now):
-    """Re-enqueue old, unclaimed markers even after the stage flag is deactivated."""
+    """Re-enqueue old, unclaimed markers for active sources, with the builder queue as a fallback."""
     stale_before = now - 2 * RETRY
     page_size = 1000
     query = (
@@ -167,20 +176,23 @@ async def redrive_pending(client, now):
             parts = snapshot.reference.path.split('/')
             if len(parts) != 4 or parts[0] != 'users':
                 continue
+            uid, cid = parts[1], parts[3]
             try:
-                created = await run_blocking(
+                await run_blocking(db_executor, writers.require_memory_source_active, uid, cid, firestore_client=client)
+                await run_blocking(
                     db_executor,
                     triggers.enqueue_memory,
-                    parts[1],
-                    parts[3],
+                    uid,
+                    cid,
                     row.get('v3_memory_hash'),
                     row.get('v3_memory_attempts', 0),
                     redrive=True,
                 )
-                if created:
-                    metrics.safe_metric(lambda: metrics.MEMORY_EXTRACTIONS.labels('redriven').inc())
+            except ConversationEffectFenced:
+                continue
             except Exception as error:
-                logger.warning('event=v3_memory_redrive outcome=retry exception_type=%s', type(error).__name__)
+                metrics.safe_metric(lambda: metrics.MEMORY_EXTRACTIONS.labels('redrive_failed').inc())
+                logger.warning('event=v3_memory_redrive outcome=failed exception_type=%s', type(error).__name__)
         if len(rows) < page_size:
             logger.info('event=v3_memory_redrive rows_scanned=%d', scanned)
             return

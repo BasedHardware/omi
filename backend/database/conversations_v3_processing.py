@@ -23,6 +23,11 @@ from database.conversations_v3_fence import PersistenceDecline
 from database.transcript_pointer import run_preloaded_transaction_with_contention_retry
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
+from database.conversation_effect_fence import (
+    ConversationEffectFenced,
+    require_active_account,
+    require_conversation_not_tombstoned,
+)
 from database.conversation_processing_result import cleared_native_visibility
 from models.finalization_owner import python_owns_finalization
 from utils.conversations.v3 import Conflict, policy
@@ -779,6 +784,13 @@ class _Claimed:
 CLAIMED = _Claimed()
 
 
+def require_memory_source_active(uid, cid, *, firestore_client=None, transaction=None):
+    """Apply the canonical deletion fences before starting work on an owed extraction."""
+    client = firestore_client or store.get_firestore_client()
+    require_active_account(transaction, client, uid)
+    require_conversation_not_tombstoned(transaction, client, uid, cid)
+
+
 def claim_memory(uid, cid, *, firestore_client=None):
     """Claim one owed memory extraction; returns ``(attempt, content hash, row)``, ``CLAIMED`` or None.
 
@@ -786,7 +798,8 @@ def claim_memory(uid, cid, *, firestore_client=None):
     conversation never waits for it. ``row`` is the decoded conversation the claim read: what the
     extraction reads. ``CLAIMED``: another worker holds a live claim. None: nothing to do now, because
     nothing is owed, or a summary rewrite is owed (the marker stays for that rewrite's settle), or the
-    row stopped qualifying or ran out of attempts, which drops the obligation.
+    row stopped qualifying or ran out of attempts, which drops the obligation. Deletion markers
+    also prevent a claim and leave the obligation untouched.
     """
     client = firestore_client or store.get_firestore_client()
     ref = store.user_conversations(client, uid).document(cid)
@@ -800,6 +813,10 @@ def claim_memory(uid, cid, *, firestore_client=None):
         if not snapshot.exists or not python_owns_finalization(row) or not row.get(MEMORY_PENDING_FIELD):
             return None
         if row.get('v3_process_pending'):
+            return None
+        try:
+            require_memory_source_active(uid, cid, firestore_client=client, transaction=tx)
+        except ConversationEffectFenced:
             return None
         now = datetime.now(timezone.utc)
         if not policy.memory_eligible(row):
