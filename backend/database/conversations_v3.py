@@ -36,7 +36,14 @@ from database.transcript_pointer import (
     run_preloaded_transaction_with_contention_retry,
 )
 from database import conversations, conversations_v3_leases as leases
-from database.conversations_v3_row_codec import CHECKED_ENCODING, encode_row, guard_staged, report_written
+from database.conversations_v3_row_codec import (
+    CHECKED_ENCODING,
+    DEFERRED_PARTS as _DEFERRED_PARTS,
+    decode_row,
+    encode_row,
+    guard_staged,
+    report_written,
+)
 from database import conversations_v3_commit_cost as commit_cost
 from database import conversations_v3_collisions as collisions
 from database.conversations_v3_finish_predecessors import attach as attach_finish_predecessors
@@ -178,62 +185,6 @@ def merge_donors_have_tasks(uid, donor_ids, *, firestore_client=None, transactio
         if next(iter(matches), None) is not None:
             return True
     return False
-
-
-_DEFERRED_PARTS = '_v3_deferred_multipart_snapshot'
-
-
-def decode_row(uid, snapshot, *, data=None, defer_multipart=False, replay=None) -> dict[str, Any] | None:
-    data = (snapshot.to_dict() or {}) if data is None else data
-    if not snapshot.exists:
-        return None
-    data.setdefault('id', snapshot.id)
-    # One token per stored field, taken before decoding: a lost commit names the fields that changed.
-    loaded_fields = collisions.fingerprint(data)
-    raw_transcript = data.get('transcript_segments')
-    multipart = transcript_multipart.is_multipart(raw_transcript)
-    if multipart and replay is not None:
-        segments = replay
-        data = {**data, 'transcript_segments': replay}
-    elif multipart and defer_multipart:
-        # Keep the captured row revision. The planner first determines
-        # whether the stored transcript can participate in this pass.
-        data = {key: value for key, value in data.items() if key != 'transcript_segments'}
-        segments = []
-    elif (
-        raw_transcript
-        and data.get('transcript_segments_compressed')
-        and (
-            isinstance(raw_transcript, bytes)
-            or (isinstance(raw_transcript, str) and data.get('data_protection_level') == 'enhanced')
-        )
-    ):
-        # Keep the authenticated, unrevealed JSON for the normal reader. Its timed sidecar and privacy
-        # filters must still run on the original segment fields. A strict read also reports rejected sidecars.
-        from utils.conversations.speaker_grouping_storage import FIELD, reveal_segments
-
-        segments = conversations.decode_transcript_segments_blob(uid, raw_transcript, True, require_decryption=True)
-        if any(isinstance(segment, dict) and FIELD in segment for segment in segments):
-            reveal_segments([dict(segment) if isinstance(segment, dict) else segment for segment in segments], uid)
-        data = {**data, 'transcript_segments': segments}
-    else:
-        segments = conversations.decode_transcript_segments_verified(
-            uid, raw_transcript or [], bool(data.get('transcript_segments_compressed'))
-        )
-    data = conversations.prepare_conversation_for_read(data, uid)
-    if data is None:
-        raise Conflict('recording_decode_unavailable')
-    # The strict decode only proves the stored transcript is readable. Projection reads the hydrated
-    # segments, which carry manual speaker corrections and the recurring-voice privacy filter.
-    if not isinstance(data.get('transcript_segments'), list):
-        data['transcript_segments'] = segments
-    if multipart:
-        data[transcript_multipart.PRIOR_FIELD] = raw_transcript
-        if defer_multipart:
-            data[_DEFERRED_PARTS] = snapshot
-    data['_v3_revision'] = snapshot.update_time
-    data[collisions.FIELDS_KEY] = loaded_fields
-    return data
 
 
 def _decode_builder_candidate(uid, snapshot, *, defer_multipart, raw=None):
