@@ -16134,18 +16134,8 @@ class AppLocalizationsTe extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'ఏటా $price వసూలు చేయబడుతుంది';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return '$percent% ఆదా చేయండి';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days రోజులు ఉచితం, ఆ తర్వాత నెలకు $perMonth, ఏడాదికి $price వసూలు';
   }
 
   @override
@@ -16219,4 +16209,9 @@ class AppLocalizationsTe extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => 'మీరు మాట్లాడేటప్పుడు మీ మాటలు కనిపించడాన్ని చూడండి.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'ఈరోజు ప్రారంభిస్తే, మొదటి ఛార్జ్ సుమారు $date';
+  }
 }

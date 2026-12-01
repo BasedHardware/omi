@@ -188,6 +188,11 @@ V3_OUTLINE_MARK = "You outline one stretch of a person's day"
 V3_SHORT_TASKS_MARK = 'Return JSON {"action_items": [...]}'
 _OUTLINE_LINE = re.compile(r'^\[L(\d+) \d\d:\d\d\] [^:]+: (.*)$', re.MULTILINE)
 TOPIC_SWITCH = 'switching topics'
+# Markers built from the scenario fill vocabulary (``scenario/spec.py`` FILL_WORDS; fill lines never repeat a
+# word back to back): ``hazel hazel`` starts a new conversation like ``switching topics``, ``tundra tundra``
+# starts a ``background`` entry (passive speech the wearer takes no part in).
+TOPIC_SWITCH_SYNTHETIC = 'hazel hazel'
+BACKGROUND_MARK = 'tundra tundra'
 
 
 def scripted_reply(prompt: str) -> Optional[str]:
@@ -195,12 +200,22 @@ def scripted_reply(prompt: str) -> Optional[str]:
 
     - the conversations-v3 outline (``utils/conversations/v3/outline.SYSTEM_PROMPT``): one
       conversation per stretch, plus a new one at every line containing ``switching topics``
-      (so tests can force a split), titled from the line's words;
+      or ``hazel hazel`` (so tests can force a split), and a ``background`` one at every line containing
+      ``tundra tundra``, titled from the line's words;
     - v3 short-clip tasks (``models.short_tasks``): ``{"action_items": []}``.
     """
     if V3_OUTLINE_MARK in prompt:
         lines = [(int(n), text) for n, text in _OUTLINE_LINE.findall(prompt)]
-        firsts = [1] + [n for n, text in lines if n > 1 and TOPIC_SWITCH in text.lower()]
+        firsts = [1] + [
+            n
+            for n, text in lines
+            if n > 1
+            and (
+                TOPIC_SWITCH in text.lower()
+                or TOPIC_SWITCH_SYNTHETIC in text.lower()
+                or BACKGROUND_MARK in text.lower()
+            )
+        ]
         conversations = []
         for first in firsts:
             text = next((t for n, t in lines if n == first), 'synthetic stretch')
@@ -210,7 +225,7 @@ def scripted_reply(prompt: str) -> Optional[str]:
                     'first_line': first,
                     'title': title,
                     'line': f'You talked about {title.lower()}.',
-                    'kind': 'conversation',
+                    'kind': 'background' if BACKGROUND_MARK in text.lower() else 'conversation',
                     'people': [],
                     'emoji': '🧪',
                     'sections': [{'first_line': first, 'title': title}],

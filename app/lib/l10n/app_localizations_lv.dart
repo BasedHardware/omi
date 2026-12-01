@@ -16103,18 +16103,8 @@ class AppLocalizationsLv extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Gada maksa: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Ietaupiet $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days dienas bez maksas, pēc tam $perMonth/mēn., gada maksa: $price';
   }
 
   @override
@@ -16188,4 +16178,9 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => 'Vērojiet, kā jūsu vārdi parādās, kamēr runājat.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Ja sāksiet šodien, pirmais maksājums ap $date';
+  }
 }

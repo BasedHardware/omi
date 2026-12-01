@@ -16093,18 +16093,8 @@ class AppLocalizationsBs extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Godišnja naplata: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Uštedite $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days dana besplatno, zatim $perMonth/mj., godišnja naplata $price';
   }
 
   @override
@@ -16178,4 +16168,9 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => 'Gledajte kako se vaše riječi pojavljuju dok govorite.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Ako počnete danas, prva naplata oko $date';
+  }
 }

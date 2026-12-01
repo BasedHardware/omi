@@ -164,13 +164,16 @@ def rotation_seconds() -> tuple[float, float]:
     return age, cap
 
 
-def manual_end_home_visible_enabled() -> bool:
-    return os.getenv('CONVERSATIONS_V3_MANUAL_END_HOME_VISIBLE', 'on').strip().lower() not in {
-        'off',
-        'false',
-        '0',
-        'no',
-    }
+def uncertain_background_min_words() -> int:
+    """Set to zero or ``off`` to restore stretch-based Home visibility."""
+    raw = os.getenv('CONVERSATIONS_V3_UNCERTAIN_BACKGROUND_MIN_WORDS', '150').strip().lower()
+    if raw in {'off', 'false', 'no'}:
+        return 0
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        logger.warning('invalid CONVERSATIONS_V3_UNCERTAIN_BACKGROUND_MIN_WORDS; using 150')
+        return 150
 
 
 def capture_continuity_enabled() -> bool:

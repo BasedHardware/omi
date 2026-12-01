@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -23,7 +26,7 @@ import 'package:omi/utils/platform/platform_manager.dart';
 /// "Try for a formatted zero amount" button that opens the shared Stripe checkout with a trial. Light canvas on
 /// purpose: it sits between the light onboarding steps. Prices come from the catalog.
 class TrialPaywallPage extends StatefulWidget {
-  const TrialPaywallPage({super.key, required this.source, this.offer, this.checkout, this.now});
+  const TrialPaywallPage({super.key, required this.source, this.offer, this.checkout, this.now, this.clock});
 
   /// Days before the first charge; the backend only honors it for a first-time subscriber.
   static const int trialDays = 7;
@@ -39,21 +42,51 @@ class TrialPaywallPage extends StatefulWidget {
   /// Test seam: the clock the timeline dates are computed from.
   final DateTime? now;
 
+  /// The time source when [now] is not pinned; tests move it across midnight.
+  @visibleForTesting
+  final Clock? clock;
+
   @override
   State<TrialPaywallPage> createState() => _TrialPaywallPageState();
 }
 
-class _TrialPaywallPageState extends State<TrialPaywallPage> {
+class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBindingObserver {
   final _slides = PageController(viewportFraction: 0.86);
   int _slide = 0;
   bool _yearly = true;
   bool _busy = false;
   bool _dismissed = false;
   bool _monthlyOffered = false;
+  Timer? _dayTimer;
+
+  Clock get _clock => widget.clock ?? clock;
+
+  /// The dates on the page are projections from today: redraw them when the local day changes.
+  void _scheduleDayChange() {
+    _dayTimer?.cancel();
+    if (widget.now != null) return;
+    final now = _clock.now();
+    final midnight = DateTime(now.year, now.month, now.day + 1);
+    _dayTimer = Timer(midnight.difference(now) + const Duration(seconds: 1), () {
+      if (!mounted) return;
+      setState(() {});
+      _scheduleDayChange();
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      setState(() {});
+      _scheduleDayChange();
+    }
+  }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _scheduleDayChange();
     PaywallPacing.markShown();
     if (widget.offer == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -66,6 +99,8 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
 
   @override
   void dispose() {
+    _dayTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     _slides.dispose();
     super.dispose();
   }
@@ -237,7 +272,7 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
         Navigator.of(context).pop(false);
       });
     }
-    final now = widget.now ?? DateTime.now();
+    final now = widget.now ?? _clock.now();
     final dateFormat = DateFormat.yMMMd(Localizations.localeOf(context).toString());
     String onDay(int days) => dateFormat.format(now.add(Duration(days: days)));
     final slides = _slideSpecs(l10n);
@@ -345,9 +380,9 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
                   (usage.playBilledPurchaser && selected?.trialDays == null);
               final currency = selected?.currency ?? 'usd';
               final zero = formatBillingPrice(0, currency);
-              // Stripe prices lead with a per-month amount so the two plans compare like for like; the
-              // yearly charge itself stays on the yearly card and in the terms above the button. Google
-              // Play readers see Play's own strings only, so nothing is computed next to them.
+              // App Review 3.1.2: the amount billed is the most prominent price. Yearly leads with the
+              // yearly charge; its per-month equivalent is the smaller line under it. Google Play readers
+              // see Play's own strings only, so nothing is computed next to them.
               final perMonth = !usage.playBilledPurchaser;
               final yearlySavingPercent = perMonth ? offer?.yearlySavingPercent : null;
               return Column(
@@ -469,16 +504,11 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
                                             _PlanCard(
                                               key: const Key('trial_paywall_yearly'),
                                               title: l10n.billingYearly,
-                                              price: perMonth
-                                                  ? l10n.paywallTrialPerMonth(yearly.formattedPerMonth)
-                                                  : yearly.formatted,
+                                              price: perMonth ? yearly.recurringLabel(context) : yearly.formatted,
                                               // Play gives no "per month" or "saving" string; computed
                                               // amounts are never shown next to Play's own prices.
-                                              wasPrice: monthly == null || !perMonth || yearlySavingPercent == null
-                                                  ? null
-                                                  : monthly.formattedPerMonth,
                                               footnote: perMonth
-                                                  ? l10n.paywallTrialBilledYearlyAt(yearly.formatted)
+                                                  ? l10n.paywallTrialPerMonth(yearly.formattedPerMonth)
                                                   : l10n.paywallTrialBilledYearly,
                                               saving: yearlySavingPercent == null
                                                   ? null
@@ -505,13 +535,33 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> {
                     offer: [
                       if (selected != null) ...[
                         Text(
-                          perMonth && selected.interval == 'year'
-                              ? l10n.paywallTrialYearlyTerms(trialDays, selected.formattedPerMonth, selected.formatted)
-                              : selected.trialLabel(context, trialDays),
+                          selected.trialLabel(context, trialDays),
                           key: const Key('trial_paywall_price_terms'),
                           textAlign: TextAlign.center,
                           style: OmiType.subhead.copyWith(color: _Paper.text, fontWeight: FontWeight.w600),
                         ),
+                        // The yearly per-month equivalent, smaller, under the charge. At accessibility sizes
+                        // the yearly card carries it so the price line and the button keep the first screen.
+                        if (perMonth && selected.interval == 'year' && !notesScroll) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            l10n.paywallTrialPerMonth(selected.formattedPerMonth),
+                            key: const Key('trial_paywall_price_per_month'),
+                            textAlign: TextAlign.center,
+                            style: _Paper.body(size: 12, color: _Paper.textSecondary),
+                          ),
+                        ],
+                        // At accessibility sizes the dated timeline scrolls away: the first charge's date stays
+                        // beside the button instead. It is an estimate for a trial started today (same trial
+                        // length as the line above), shown only while the reader can still start the trial.
+                        if (notesScroll && !playTrialUnknown && usage.subscription?.trialEligible == true) ...[
+                          Text(
+                            l10n.paywallTrialFirstChargeOn(onDay(trialDays)),
+                            key: const Key('trial_paywall_first_charge_date'),
+                            textAlign: TextAlign.center,
+                            style: _Paper.body(size: 12, color: _Paper.textSecondary, height: 1.2),
+                          ),
+                        ],
                         const SizedBox(height: 10),
                       ],
                       _Button(
@@ -621,9 +671,8 @@ class _Footer extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              ConstrainedBox(
-                // One row of legal links always fits under the button.
-                constraints: BoxConstraints(maxHeight: maxHeight - padding.vertical - 44),
+              // The legal links keep their own height; the offer takes the rest and scales down to fit it.
+              Flexible(
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   child: SizedBox(
@@ -632,7 +681,7 @@ class _Footer extends StatelessWidget {
                   ),
                 ),
               ),
-              Flexible(child: SingleChildScrollView(primary: false, child: legal)),
+              legal,
             ],
           ),
         ),
@@ -1228,13 +1277,11 @@ class _PlanCard extends StatelessWidget {
     required this.footnote,
     required this.selected,
     required this.onTap,
-    this.wasPrice,
     this.saving,
   });
 
   final String title;
   final String price;
-  final String? wasPrice;
   final String footnote;
   final String? saving;
   final bool selected;
@@ -1242,7 +1289,6 @@ class _PlanCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final wasPrice = this.wasPrice;
     final saving = this.saving;
     // At accessibility text sizes the plan name and each price stay on one line, scaled down to the card
     // if they must, instead of breaking mid-word or mid-number.
@@ -1282,24 +1328,17 @@ class _PlanCard extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 6),
-              Wrap(
-                crossAxisAlignment: WrapCrossAlignment.end,
-                spacing: 6,
-                children: [
-                  if (wasPrice != null)
-                    oneLine(Text(
-                      wasPrice,
-                      style: _Paper.label(size: 14, color: _Paper.textTertiary)
-                          .copyWith(decoration: TextDecoration.lineThrough),
-                    )),
-                  oneLine(Text(price, style: _Paper.label(size: 22, weight: FontWeight.w700))),
-                ],
+              // The price stays on one line at every size ("US\$269.91/year" is wider than a half card at 22).
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(price, maxLines: 1, style: _Paper.label(size: 22, weight: FontWeight.w700)),
               ),
               const SizedBox(height: 14),
               Text.rich(
                 TextSpan(children: [
-                  TextSpan(text: footnote, style: _Paper.body(size: 12, color: _Paper.textTertiary)),
-                  if (saving != null) TextSpan(text: ' · ', style: _Paper.body(size: 12, color: _Paper.textTertiary)),
+                  TextSpan(text: footnote, style: _Paper.body(size: 12, color: _Paper.textSecondary)),
+                  if (saving != null) TextSpan(text: ' · ', style: _Paper.body(size: 12, color: _Paper.textSecondary)),
                   if (saving != null)
                     TextSpan(
                         text: saving, style: _Paper.label(size: 12, color: _Paper.success, weight: FontWeight.w600)),

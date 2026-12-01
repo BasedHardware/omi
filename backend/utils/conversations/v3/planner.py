@@ -1,6 +1,11 @@
 """Boundary and late-speech policy for derived conversations."""
 
-from config.conversations_v3 import SPEECH_LANDED_FIELD, absorb_late_speech_enabled, transcript_size_cap_enabled
+from config.conversations_v3 import (
+    SPEECH_LANDED_FIELD,
+    absorb_late_speech_enabled,
+    transcript_size_cap_enabled,
+    uncertain_background_min_words,
+)
 from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
 from utils.conversations.v3 import metrics, policy, sync_repeats, visibility
@@ -571,6 +576,7 @@ def windows(
                     and entry.get('resumes_previous')
                     and not oversize
                     and not prior.get('manual_end')
+                    and not (candidate['manual_end'] and len(result) == first_result)
                     and prior['kind'] == candidate['kind']
                     and prior.get('people') == candidate.get('people')
                     and max(timedelta(0), part[0]['start'] - max(line['end'] for line in prior['lines'])) < silence_gap
@@ -677,7 +683,7 @@ def ending_cut(finished_at, cuts, silence_gap):
     return cut if cut is not None and cut - finished_at < silence_gap else None
 
 
-def build(uid, window, recordings, existing=None, *, allocated=None, manual_end_home_visible=True):
+def build(uid, window, recordings, existing=None, *, allocated=None):
     lines = window['lines']
     start, end = lines[0]['start'], max(line['end'] for line in lines)
     if existing and (not is_unlocked(existing) or window.get('_held_provisional')):
@@ -795,7 +801,8 @@ def build(uid, window, recordings, existing=None, *, allocated=None, manual_end_
         )
     )
     outline_kind = window.get('outline_kind', window['kind'])
-    words = window['_stretch_words'] if '_stretch_words' in window else word_count(segments)
+    own_words = word_count(segments)
+    words = window.get('_stretch_words', own_words)
     if (
         existing is not None
         and retained
@@ -813,7 +820,8 @@ def build(uid, window, recordings, existing=None, *, allocated=None, manual_end_
         words=words,
         finished=window['finished'] and not window.get('_title_preview'),
         manual_end=manual_end or keeps_native_visibility,
-        manual_end_home_visible=manual_end_home_visible and bool(legacy_manual_end),
+        own_words=own_words,
+        uncertain_background_min_words=uncertain_background_min_words(),
     )
     row: dict[str, Any] = {
         **(existing or {}),

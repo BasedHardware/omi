@@ -149,7 +149,9 @@ with ``--stt record-local`` or ``--stt record-vendor``. ``stt`` pins the cassett
 without it the run takes the best recorded cassette of the file (vendor, then local, then synthetic).
 
 Speech text must be synthetic. ``fill`` writes placeholder lines from a fixed word list; a line whose
-text contains ``switching topics`` makes the lab's fake outline start a new conversation there.
+text contains ``switching topics`` makes the lab's fake outline start a new conversation there; one
+containing ``tundra tundra`` starts a ``background`` entry (speech the wearer takes no part in), and
+``hazel hazel`` starts a new conversation (both use only fill words).
 
 The plan (``plan_events``) is what the runner feeds the v3 driver, earliest first:
 

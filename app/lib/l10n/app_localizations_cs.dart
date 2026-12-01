@@ -16068,18 +16068,8 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Roční platba: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Ušetřete $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days dnů zdarma, potom $perMonth/měs., roční platba $price';
   }
 
   @override
@@ -16152,4 +16142,9 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => 'Sledujte, jak se vaše slova objevují, když mluvíte.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Pokud začnete dnes, první platba kolem $date';
+  }
 }

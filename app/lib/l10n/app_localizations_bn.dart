@@ -16062,18 +16062,8 @@ class AppLocalizationsBn extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'বার্ষিক বিল: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return '$percent% সাশ্রয় করুন';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days দিন বিনামূল্যে, এরপর $perMonth/মাস, বার্ষিক বিল $price';
   }
 
   @override
@@ -16146,4 +16136,9 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => 'কথা বলার সময় আপনার শব্দগুলো দেখা দিতে দেখুন।';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'আজ শুরু করলে, প্রথম চার্জ আনুমানিক $date';
+  }
 }

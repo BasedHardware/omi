@@ -16073,18 +16073,8 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Được tính phí hằng năm là $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Tiết kiệm $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return 'Dùng miễn phí $days ngày, sau đó $perMonth/tháng, tính phí hằng năm là $price';
   }
 
   @override
@@ -16157,4 +16147,9 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => 'Xem các từ của bạn xuất hiện khi bạn nói.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Nếu bắt đầu hôm nay, thu phí lần đầu khoảng $date';
+  }
 }

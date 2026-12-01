@@ -16181,18 +16181,8 @@ class AppLocalizationsEl extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Ετήσια χρέωση: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Εξοικονομήστε $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days ημέρες δωρεάν, μετά $perMonth/μήνα, ετήσια χρέωση $price';
   }
 
   @override
@@ -16268,4 +16258,9 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => 'Δείτε τα λόγια σας να εμφανίζονται καθώς μιλάτε.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Αν ξεκινήσετε σήμερα, πρώτη χρέωση περίπου $date';
+  }
 }

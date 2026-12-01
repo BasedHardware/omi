@@ -4834,7 +4834,6 @@
     "permissionPrimingLocationCta": "Разрешить доступ к геопозиции",
     "pairingConnecting": "Подключение…",
     "consentPromiseEncrypted": "Шифрование при передаче и хранении.",
-    "paywallTrialYearlyTerms": "{days} дней бесплатно, затем {perMonth}/мес., списание раз в год: {price}",
     "deviceUploadingQueue": "Загружается {duration}",
     "voiceProfileRecordingInProgress": "Сейчас Omi записывает разговор. Сначала завершите его, а затем вернитесь, чтобы обучить Omi своему голосу.",
     "speakerClipStop": "Остановить фрагмент",
@@ -4859,7 +4858,6 @@
     "firstMemoryListeningPhone": "Слушаем через телефон",
     "pairingPickerClosed": "Окно сопряжения закрыто.",
     "syncCardNoNewRecordings": "Нет новых записей для синхронизации",
-    "paywallTrialBilledYearlyAt": "Списывается раз в год: {price}",
     "permissionPrimingLocationTitle": "Помните, где что происходило",
     "firstMemoryFreeTalkTitle": "Расскажите Omi о своей неделе",
     "localAudioKeepRecentConfirmTitle": "Оставить только записи за последние 7 дней?",
@@ -4912,5 +4910,6 @@
     "pairingHelpKeepClose": "Держите Omi рядом с телефоном, включив Bluetooth.",
     "pairingHelpRestart": "Выключите и снова включите Omi, затем попробуйте ещё раз.",
     "pairingHelpOtherDevices": "Используете другое устройство? Посмотреть все поддерживаемые устройства",
-    "livePreviewLiveTextReason": "Смотрите, как ваши слова появляются во время разговора."
+    "livePreviewLiveTextReason": "Смотрите, как ваши слова появляются во время разговора.",
+    "paywallTrialFirstChargeOn": "Если начать сегодня, первое списание около {date}"
 }

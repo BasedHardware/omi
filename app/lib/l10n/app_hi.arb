@@ -4799,7 +4799,6 @@
     "permissionPrimingLocationCta": "लोकेशन की अनुमति दें",
     "pairingConnecting": "कनेक्ट हो रहा है…",
     "consentPromiseEncrypted": "भेजते और सेव करते समय डेटा एन्क्रिप्टेड रहता है।",
-    "paywallTrialYearlyTerms": "{days} दिन मुफ़्त, फिर {perMonth}/माह, सालाना {price} का बिल",
     "deviceUploadingQueue": "{duration} अपलोड हो रहा है",
     "voiceProfileRecordingInProgress": "Omi अभी बातचीत रिकॉर्ड कर रहा है। पहले इसे खत्म करें, फिर Omi को अपनी आवाज़ सिखाने के लिए वापस आएँ।",
     "speakerClipStop": "क्लिप रोकें",
@@ -4824,7 +4823,6 @@
     "firstMemoryListeningPhone": "आपके फ़ोन से सुन रहा है",
     "pairingPickerClosed": "पेयरिंग विंडो बंद हो गई।",
     "syncCardNoNewRecordings": "सिंक करने के लिए कोई नई रिकॉर्डिंग नहीं",
-    "paywallTrialBilledYearlyAt": "सालाना {price} का बिल",
     "permissionPrimingLocationTitle": "याद रखें कि बातें कहाँ हुई थीं",
     "firstMemoryFreeTalkTitle": "Omi को अपने हफ़्ते के बारे में बताएँ",
     "localAudioKeepRecentConfirmTitle": "सिर्फ़ पिछले 7 दिन रखें?",
@@ -4877,5 +4875,6 @@
     "pairingHelpKeepClose": "Omi को अपने फ़ोन के ठीक पास रखें और Bluetooth चालू रखें।",
     "pairingHelpRestart": "Omi को बंद करके फिर चालू करें, फिर दोबारा कोशिश करें।",
     "pairingHelpOtherDevices": "दूसरा डिवाइस इस्तेमाल कर रहे हैं? सभी समर्थित डिवाइस देखें",
-    "livePreviewLiveTextReason": "बात करते समय अपने शब्दों को सामने आते देखें।"
+    "livePreviewLiveTextReason": "बात करते समय अपने शब्दों को सामने आते देखें।",
+    "paywallTrialFirstChargeOn": "आज शुरू करने पर, पहला शुल्क लगभग {date} को"
 }

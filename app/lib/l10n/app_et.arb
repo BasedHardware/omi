@@ -4799,7 +4799,6 @@
     "permissionPrimingLocationCta": "Luba asukoht",
     "pairingConnecting": "Ühendamine…",
     "consentPromiseEncrypted": "Krüpteeritud edastamisel ja salvestamisel.",
-    "paywallTrialYearlyTerms": "{days} päeva tasuta, seejärel {perMonth}/kuu, aastatasu {price}",
     "deviceUploadingQueue": "Laadimine: {duration}",
     "voiceProfileRecordingInProgress": "Omi salvestab praegu vestlust. Lõpeta see esmalt ja tule siis tagasi, et õpetada Omile oma häält.",
     "speakerClipStop": "Peata klipp",
@@ -4824,7 +4823,6 @@
     "firstMemoryListeningPhone": "Kuulab sinu telefoni kaudu",
     "pairingPickerClosed": "Sidumisaken suleti.",
     "syncCardNoNewRecordings": "Sünkroonimiseks pole uusi salvestisi",
-    "paywallTrialBilledYearlyAt": "Aastane tasu: {price}",
     "permissionPrimingLocationTitle": "Pea meeles, kus miski juhtus",
     "firstMemoryFreeTalkTitle": "Räägi Omile oma nädalast",
     "localAudioKeepRecentConfirmTitle": "Kas säilitada ainult viimased 7 päeva?",
@@ -4877,5 +4875,6 @@
     "pairingHelpKeepClose": "Hoidke Omi otse telefoni kõrval ja Bluetooth sisse lülitatuna.",
     "pairingHelpRestart": "Lülitage Omi välja ja uuesti sisse ning proovige siis veel kord.",
     "pairingHelpOtherDevices": "Kasutate muud seadet? Vaadake kõiki toetatud seadmeid",
-    "livePreviewLiveTextReason": "Vaadake, kuidas teie sõnad rääkimise ajal ilmuvad."
+    "livePreviewLiveTextReason": "Vaadake, kuidas teie sõnad rääkimise ajal ilmuvad.",
+    "paywallTrialFirstChargeOn": "Kui alustad täna, esimene makse umbes {date}"
 }

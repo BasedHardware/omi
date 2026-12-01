@@ -16124,18 +16124,8 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Годишно таксуване: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Спестете $percent%';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days дни безплатно, след това $perMonth/мес., годишно таксуване: $price';
   }
 
   @override
@@ -16210,4 +16200,9 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => 'Вижте как думите ви се появяват, докато говорите.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Ако започнете днес, първо плащане около $date';
+  }
 }

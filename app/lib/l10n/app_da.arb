@@ -4841,7 +4841,6 @@
     "permissionPrimingLocationCta": "Tillad placering",
     "pairingConnecting": "Opretter forbindelse…",
     "consentPromiseEncrypted": "Krypteret under overførsel og lagring.",
-    "paywallTrialYearlyTerms": "{days} dage gratis, derefter {perMonth}/md., faktureres årligt med {price}",
     "deviceUploadingQueue": "Uploader {duration}",
     "voiceProfileRecordingInProgress": "Omi optager en samtale lige nu. Afslut den først, og kom derefter tilbage for at lære Omi din stemme.",
     "speakerClipStop": "Stop klip",
@@ -4866,7 +4865,6 @@
     "firstMemoryListeningPhone": "Lytter via din telefon",
     "pairingPickerClosed": "Parringsvinduet blev lukket.",
     "syncCardNoNewRecordings": "Ingen nye optagelser at synkronisere",
-    "paywallTrialBilledYearlyAt": "Årlig betaling: {price}",
     "permissionPrimingLocationTitle": "Husk, hvor tingene skete",
     "firstMemoryFreeTalkTitle": "Fortæl Omi om din uge",
     "localAudioKeepRecentConfirmTitle": "Kun gemme de seneste 7 dage?",
@@ -4919,5 +4917,6 @@
     "pairingHelpKeepClose": "Hold Omi lige ved siden af din telefon, og slå Bluetooth til.",
     "pairingHelpRestart": "Sluk Omi, og tænd den igen. Prøv derefter igen.",
     "pairingHelpOtherDevices": "Bruger du en anden enhed? Se alle understøttede enheder",
-    "livePreviewLiveTextReason": "Se dine ord dukke op, mens du taler."
+    "livePreviewLiveTextReason": "Se dine ord dukke op, mens du taler.",
+    "paywallTrialFirstChargeOn": "Starter du i dag, første betaling omkring {date}"
 }

@@ -16128,18 +16128,8 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
-  String paywallTrialBilledYearlyAt(String price) {
-    return 'Éves díj: $price';
-  }
-
-  @override
   String paywallTrialSavePercent(int percent) {
     return 'Takaríts meg $percent%-ot';
-  }
-
-  @override
-  String paywallTrialYearlyTerms(int days, String perMonth, String price) {
-    return '$days nap ingyen, utána $perMonth/hó, éves díj: $price';
   }
 
   @override
@@ -16213,4 +16203,9 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get livePreviewLiveTextReason => 'Nézd, ahogy a szavaid megjelennek beszéd közben.';
+
+  @override
+  String paywallTrialFirstChargeOn(String date) {
+    return 'Ha ma kezded, az első terhelés kb. $date';
+  }
 }

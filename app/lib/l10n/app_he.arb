@@ -12307,7 +12307,6 @@
     "firstMemoryKeepTalking": "המשיכו לדבר…",
     "pairingPickerClosed": "חלון הצימוד נסגר.",
     "syncCardNoNewRecordings": "אין הקלטות חדשות לסנכרון",
-    "paywallTrialBilledYearlyAt": "חיוב שנתי של {price}",
     "localAudioKeepRecentConfirmTitle": "לשמור רק את 7 הימים האחרונים?",
     "pairingSetupFailed": "ההגדרה לא הושלמה. השאירו את המכשיר קרוב לטלפון ונסו שוב.",
     "consentPromiseOpenSource": "Omi הוא בקוד פתוח, כך שכל אחד יכול לבדוק מה הוא עושה.",
@@ -12334,7 +12333,6 @@
     "syncDetailsCouldNotUpload": "לא ניתן להעלות",
     "firstMemoryFreeTalkPhone": "פשוט דברו. כרגע Omi מקשיב דרך הטלפון.",
     "consentPromiseEncrypted": "המידע מוצפן בזמן העברה ובזמן אחסון.",
-    "paywallTrialYearlyTerms": "{days} ימים בחינם, ואז {perMonth}/חודש, בחיוב שנתי של {price}",
     "deviceUploadingQueue": "{duration} בהעלאה",
     "voiceProfileRecordingInProgress": "Omi מקליט שיחה כרגע. סיימו אותה קודם, ואז חזרו ללמד את Omi את הקול שלכם.",
     "speakerClipStop": "עצירת הקטע",
@@ -12383,5 +12381,6 @@
     "pairingHelpKeepClose": "החזק את Omi ממש ליד הטלפון שלך, כשה-Bluetooth מופעל.",
     "pairingHelpRestart": "כבה את Omi והפעל אותו שוב, ואז נסה שוב.",
     "pairingHelpOtherDevices": "משתמש במכשיר אחר? הצג את כל המכשירים הנתמכים",
-    "livePreviewLiveTextReason": "ראה את המילים שלך מופיעות תוך כדי דיבור."
+    "livePreviewLiveTextReason": "ראה את המילים שלך מופיעות תוך כדי דיבור.",
+    "paywallTrialFirstChargeOn": "אם תתחילו היום, החיוב הראשון בסביבות {date}"
 }

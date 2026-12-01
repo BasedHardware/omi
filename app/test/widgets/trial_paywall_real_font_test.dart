@@ -406,8 +406,17 @@ void main() {
       expect(monthly.top, yearly.top, reason: 'side by side');
       expect(monthly.right, lessThan(yearly.left));
       for (final key in const ['trial_paywall_monthly', 'trial_paywall_yearly']) {
-        expect(find.descendant(of: find.byKey(Key(key)), matching: find.byType(FittedBox)), findsNothing);
+        // Only the price may scale, so "US\$269.91/year" stays on one line in a half card.
+        final fitted = find.descendant(of: find.byKey(Key(key)), matching: find.byType(FittedBox));
+        expect(fitted, findsOneWidget);
+        expect(find.descendant(of: fitted, matching: find.textContaining(r'US$')), findsOneWidget);
       }
+      final billed =
+          find.descendant(of: find.byKey(const Key('trial_paywall_yearly')), matching: find.text(r'US$269.91/year'));
+      final laidOut =
+          tester.renderObject<RenderParagraph>(find.descendant(of: billed, matching: find.byType(RichText)));
+      expect(tester.getRect(billed).width / laidOut.size.width, greaterThan(0.75),
+          reason: 'the billed amount stays far above the 12 pt per-month line (0.79 on a 375 pt phone)');
       final hint = _rect(tester, 'trial_paywall_code_hint');
       expect(hint.top, greaterThan(_rect(tester, 'trial_paywall_cta').bottom), reason: 'notes pinned under the button');
       debugDefaultTargetPlatformOverride = null;

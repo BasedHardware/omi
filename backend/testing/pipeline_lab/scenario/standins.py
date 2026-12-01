@@ -151,7 +151,8 @@ def stand_in_notes(result: Mapping[str, Any]) -> list[dict[str, Any]]:
             'name': OUTLINE,
             'count': None,
             'text': "The outline and every other LLM answer came from the lab's fake gateway (one conversation "
-            'per stretch; a new one at "switching topics"); no model ran.',
+            'per stretch; a new one at each scripted topic marker; a background one at the scripted background '
+            'marker); no model ran.',
         }
     )
     return out
