@@ -1212,6 +1212,7 @@ final class PrivateCoachModelSelectionTests: XCTestCase {
         "decisions": [],
         "openQuestions": [],
       ]))
+    await http.enqueueJSON(json(["proposals": []]))
     let stopExtraction = await workspace.finishActiveSessionForExtraction(meetingId: meeting.id)?.value
     XCTAssertEqual(stopExtraction, .processed)
     XCTAssertEqual(workspace.pending.map(\.title), ["Share pricing sheet"])
@@ -1280,6 +1281,7 @@ final class PrivateCoachModelSelectionTests: XCTestCase {
         "session-model-a",  // live card
         "session-model-a",  // stop-session extraction (still pinned to session-model-a)
         "session-model-a",  // stop-session recap (still pinned to session-model-a)
+        "session-model-a",  // stop-session persona learning (still pinned to session-model-a)
         "later-model-b",  // watch gen1 pass 1
         "later-model-b",  // watch gen1 pass 2 (still pinned to later-model-b despite mid-watch change)
         "watcher-model-c",  // watch gen2 pass 3 (new watch run uses new selection)
@@ -1435,6 +1437,7 @@ final class PrivateCoachRecapTests: XCTestCase {
           ]
         ],
       ]),
+      json(["proposals": []]),
       // 3. Manual Regenerate overwrites the existing recap.
       json([
         "summary": "Regenerated recap: 15 percent discount cap confirmed; pricing deck due Friday.",
@@ -1538,6 +1541,7 @@ final class PrivateCoachRecapTests: XCTestCase {
         "decisions": [["text": "Cut the release branch today.", "citations": [s1.id]]],
         "openQuestions": [],
       ]))
+    await http.enqueueJSON(json(["proposals": []]))
     let state = await workspace.finishActiveSessionForExtraction(meetingId: meeting.id)?.value
     XCTAssertEqual(state, .processed)
     let savedRecap = try XCTUnwrap(workspace.recap(for: meeting.id))
@@ -2132,7 +2136,7 @@ final class PrivateCoachPersonaTests: XCTestCase {
         "decisions": [],
         "openQuestions": [],
       ]),
-      json(["items": []]),
+      json(["proposals": []]),
       json(["items": []]),
     ])
     let workspace = CoachWorkspace(store: store, model: model)
@@ -2183,5 +2187,326 @@ final class PrivateCoachPersonaTests: XCTestCase {
       now: now
     )
     XCTAssertTrue(chatPrompt.contains("Role: Platform Architect"))
+  }
+
+  func testPersonaLearningValidationApprovalConflictDismissalAndFailureRecovery() async throws {
+    let store = try self.store
+    let now = Date(timeIntervalSince1970: 1_750_020_000)
+
+    let emptyMeeting = try store.createMeeting(
+      style: .meeting, goal: "Silent check", examples: "", microphone: true, systemAudio: true, now: now
+    )
+    let emptyLearnerModel = ScriptedCoachModel([])
+    let emptyLearner = CoachPersonaLearner(model: emptyLearnerModel)
+    let skipped = try await emptyLearner.generate(
+      for: emptyMeeting,
+      segments: [],
+      basePersona: CoachPersona(),
+      now: now
+    )
+    XCTAssertEqual(skipped, [])
+    XCTAssertEqual(emptyLearnerModel.callCount, 0, "empty transcript must skip learning inference")
+
+    let otherMeeting = try store.createMeeting(
+      style: .meeting, goal: "Other", examples: "", microphone: true, systemAudio: true, now: now
+    )
+    let otherTurn = try store.insertSegment(
+      meetingId: otherMeeting.id,
+      id: "seg-other-meeting",
+      channel: .system,
+      start: 0,
+      end: 2,
+      text: "We switched our service mesh to Cilium in production.",
+      kind: .speech,
+      now: now
+    )
+
+    let meeting = try store.createMeeting(
+      style: .meeting, goal: "Infra retro", examples: "", microphone: true, systemAudio: true, now: now
+    )
+    let s1 = try store.insertSegment(
+      meetingId: meeting.id,
+      id: "seg-learn-1",
+      channel: .microphone,
+      start: 0,
+      end: 4,
+      text: "We migrated our cluster networking to Cilium and Argo CD, and I will update the runbook today.",
+      kind: .speech,
+      now: now
+    )
+    let s2 = try store.insertSegment(
+      meetingId: meeting.id,
+      id: "seg-learn-2",
+      channel: .system,
+      start: 5,
+      end: 9,
+      text: "Our Q3 goal is sub-5-minute Canary rollbacks across all regions.",
+      kind: .speech,
+      now: now.addingTimeInterval(5)
+    )
+    let gapTurn = try store.insertSegment(
+      meetingId: meeting.id,
+      id: "seg-gap",
+      channel: .system,
+      start: 9,
+      end: 10,
+      text: "Sub-second failover",
+      kind: .gap,
+      now: now.addingTimeInterval(6)
+    )
+
+    let initialPersona = CoachPersona(
+      role: "Senior SRE",
+      stack: "Kubernetes, Flannel",
+      responsibilities: "Cluster networking",
+      goals: "15-minute rollbacks"
+    )
+    let tooLongProposed = String(repeating: "z", count: CoachPersona.maxFieldCharacters + 1)
+    let http = SequencedCoachHTTPClient()
+    let workspace = CoachWorkspace(store: store, model: ScriptedCoachModel([]), httpClient: http)
+    XCTAssertTrue(workspace.setPersona(initialPersona, now: now))
+    workspace.setModelSettings(
+      CoachModelSettings(
+        provider: .localServer,
+        baseURL: "http://127.0.0.1:18095/v1",
+        modelName: "pinned-learn-model"
+      )
+    )
+    _ = workspace.makeCardEngine(
+      style: .meeting,
+      goal: "Infra retro",
+      examples: "",
+      model: workspace.resolveModel(),
+      provider: workspace.modelSettings.provider,
+      now: { now }
+    ) { _ in }
+    workspace.setModelSettings(
+      CoachModelSettings(
+        provider: .localServer,
+        baseURL: "http://127.0.0.1:18096/v1",
+        modelName: "later-unpinned-model"
+      )
+    )
+
+    await http.enqueueJSON(
+      json([
+        "items": [
+          [
+            "evidenceId": s1.id,
+            "quote": "I will update the runbook today.",
+            "title": "Update runbook",
+            "owner": "me",
+            "dueDate": "",
+            "duplicateOfId": "",
+          ]
+        ]
+      ])
+    )
+    await http.enqueueJSON(
+      json([
+        "summary": "Reviewed Cilium migration and Q3 rollback goals.",
+        "citations": [s1.id, s2.id],
+        "decisions": [],
+        "openQuestions": [],
+      ])
+    )
+    await http.enqueueJSON(
+      json([
+        "proposals": [
+          [
+            "field": "unknownField",
+            "proposedText": "Ignored unknown field",
+            "turnId": s1.id,
+            "quote": "We migrated our cluster networking to Cilium and Argo CD",
+          ],
+          [
+            "field": "role",
+            "proposedText": tooLongProposed,
+            "turnId": s1.id,
+            "quote": "We migrated our cluster networking to Cilium and Argo CD",
+          ],
+          [
+            "field": "role",
+            "proposedText": "Principal SRE",
+            "turnId": s1.id,
+            "quote": "This quote does not appear in turn 1",
+          ],
+          [
+            "field": "role",
+            "proposedText": "Principal SRE",
+            "turnId": otherTurn.id,
+            "quote": "We switched our service mesh to Cilium in production.",
+          ],
+          [
+            "field": "role",
+            "proposedText": "Principal SRE",
+            "turnId": gapTurn.id,
+            "quote": "Sub-second failover",
+          ],
+          [
+            "field": "stack",
+            "proposedText": "Kubernetes, Cilium, Argo CD",
+            "turnId": s1.id,
+            "quote": "We migrated our cluster networking to Cilium and Argo CD",
+          ],
+          [
+            "field": "stack",
+            "proposedText": "Second stack update in same run must be dropped",
+            "turnId": s1.id,
+            "quote": "We migrated our cluster networking to Cilium and Argo CD",
+          ],
+          [
+            "field": "goals",
+            "proposedText": "Sub-5-minute Canary rollbacks across all regions",
+            "turnId": s2.id,
+            "quote": "Our Q3 goal is sub-5-minute Canary rollbacks across all regions.",
+          ],
+          [
+            "field": "responsibilities",
+            "proposedText": "Cilium service mesh ownership",
+            "turnId": s1.id,
+            "quote": "We migrated our cluster networking to Cilium and Argo CD",
+          ],
+        ]
+      ])
+    )
+
+    let stopTask = try XCTUnwrap(workspace.finishActiveSessionForExtraction(meetingId: meeting.id))
+    let stopState = await stopTask.value
+    XCTAssertEqual(stopState, .processed)
+    let recordedCalls = await http.calls
+    XCTAssertEqual(
+      recordedCalls.map(\.model),
+      ["pinned-learn-model", "pinned-learn-model", "pinned-learn-model"]
+    )
+    XCTAssertEqual(workspace.persona, initialPersona, "proposals must stay pending until approved")
+    XCTAssertEqual(workspace.personaProposals.count, 3)
+    let stackProposal = try XCTUnwrap(workspace.personaProposals.first(where: { $0.field == .stack }))
+    let goalsProposal = try XCTUnwrap(workspace.personaProposals.first(where: { $0.field == .goals }))
+    let respProposal = try XCTUnwrap(workspace.personaProposals.first(where: { $0.field == .responsibilities }))
+    XCTAssertEqual(stackProposal.baseValue, "Kubernetes, Flannel")
+    XCTAssertEqual(stackProposal.proposedText, "Kubernetes, Cilium, Argo CD")
+    XCTAssertEqual(stackProposal.citationReference, CoachCitationReference(meetingId: meeting.id, turnId: s1.id))
+    XCTAssertEqual(stackProposal.state, .pending)
+
+    let approveStack = workspace.approvePersonaProposal(stackProposal.id, now: now.addingTimeInterval(10))
+    if case .approved(let updatedPersona, let updatedProposal) = approveStack {
+      XCTAssertEqual(updatedProposal.state, .approved)
+      XCTAssertEqual(updatedPersona.stack, "Kubernetes, Cilium, Argo CD")
+      XCTAssertEqual(updatedPersona.role, initialPersona.role)
+      XCTAssertEqual(updatedPersona.responsibilities, initialPersona.responsibilities)
+      XCTAssertEqual(updatedPersona.goals, initialPersona.goals)
+    } else {
+      XCTFail("Expected .approved for stack proposal, got \(String(describing: approveStack))")
+    }
+
+    let dismissGoals = workspace.dismissPersonaProposal(goalsProposal.id, now: now.addingTimeInterval(11))
+    if case .dismissed(let dismissedProposal) = dismissGoals {
+      XCTAssertEqual(dismissedProposal.state, .dismissed)
+    } else {
+      XCTFail("Expected .dismissed for goals proposal, got \(String(describing: dismissGoals))")
+    }
+    XCTAssertEqual(workspace.persona.goals, "15-minute rollbacks")
+
+    var manualEdit = workspace.persona
+    manualEdit.responsibilities = "Manual on-call rotation and incident command"
+    XCTAssertTrue(workspace.setPersona(manualEdit, now: now.addingTimeInterval(12)))
+
+    let staleResult = workspace.approvePersonaProposal(respProposal.id, now: now.addingTimeInterval(13))
+    if case .conflict(let currentValue, let conflictedProposal) = staleResult {
+      XCTAssertEqual(currentValue, "Manual on-call rotation and incident command")
+      XCTAssertEqual(conflictedProposal.id, respProposal.id)
+    } else {
+      XCTFail("Expected .conflict for stale responsibilities proposal, got \(String(describing: staleResult))")
+    }
+    XCTAssertNotNil(workspace.personaConflictsByProposalId[respProposal.id])
+    XCTAssertEqual(
+      workspace.persona.responsibilities,
+      "Manual on-call rotation and incident command",
+      "stale proposal approval must never overwrite manual edits"
+    )
+    XCTAssertEqual(
+      try store.persona().responsibilities,
+      "Manual on-call rotation and incident command"
+    )
+
+    try? opened?.close()
+    opened = try CoachStore(directory: directory)
+    let relaunched = CoachWorkspace(store: try self.store, model: ScriptedCoachModel([]))
+    XCTAssertEqual(relaunched.persona.stack, "Kubernetes, Cilium, Argo CD")
+    XCTAssertEqual(relaunched.persona.goals, "15-minute rollbacks")
+    XCTAssertEqual(relaunched.persona.responsibilities, "Manual on-call rotation and incident command")
+    let persistedProposals = try self.store.proposals()
+    XCTAssertEqual(
+      persistedProposals.first(where: { $0.id == stackProposal.id })?.state,
+      .approved
+    )
+    XCTAssertEqual(
+      persistedProposals.first(where: { $0.id == goalsProposal.id })?.state,
+      .dismissed
+    )
+    XCTAssertEqual(
+      persistedProposals.first(where: { $0.id == respProposal.id })?.state,
+      .pending
+    )
+
+    let m2 = try self.store.createMeeting(
+      style: .meeting, goal: "Failure check", examples: "", microphone: true, systemAudio: true, now: now
+    )
+    let m2Turn = try self.store.insertSegment(
+      meetingId: m2.id,
+      id: "seg-fail-1",
+      channel: .microphone,
+      start: 0,
+      end: 3,
+      text: "I will audit the IAM roles tomorrow.",
+      kind: .speech,
+      now: now
+    )
+    let failHTTP = SequencedCoachHTTPClient()
+    let failWorkspace = CoachWorkspace(store: try self.store, model: ScriptedCoachModel([]), httpClient: failHTTP)
+    failWorkspace.setModelSettings(
+      CoachModelSettings(
+        provider: .localServer,
+        baseURL: "http://127.0.0.1:18097/v1",
+        modelName: "fail-learn-model"
+      )
+    )
+    await failHTTP.enqueueJSON(
+      json([
+        "items": [
+          [
+            "evidenceId": m2Turn.id,
+            "quote": "I will audit the IAM roles tomorrow.",
+            "title": "Audit IAM roles",
+            "owner": "me",
+            "dueDate": "",
+            "duplicateOfId": "",
+          ]
+        ]
+      ])
+    )
+    await failHTTP.enqueueJSON(
+      json([
+        "summary": "Agreed to audit IAM roles tomorrow.",
+        "citations": [m2Turn.id],
+        "decisions": [],
+        "openQuestions": [],
+      ])
+    )
+    await failHTTP.enqueueError(URLError(.cannotConnectToHost))
+    let personaBeforeFailure = failWorkspace.persona
+    let failStop = try XCTUnwrap(failWorkspace.finishActiveSessionForExtraction(meetingId: m2.id))
+    let failStopState = await failStop.value
+    XCTAssertEqual(failStopState, .processed)
+    XCTAssertEqual(failWorkspace.persona, personaBeforeFailure)
+    XCTAssertTrue(failWorkspace.pending.map(\.title).contains("Audit IAM roles"))
+    XCTAssertEqual(failWorkspace.recap(for: m2.id)?.summary, "Agreed to audit IAM roles tomorrow.")
+    XCTAssertEqual(failWorkspace.notice, "Could not reach the local model server on this Mac.")
+    XCTAssertEqual(
+      try self.store.proposals().filter { $0.meetingId == m2.id },
+      [],
+      "provider failure during learning must write no proposals and preserve existing outputs"
+    )
   }
 }
