@@ -9,13 +9,14 @@ import 'package:omi/pages/home/widgets/recap_notification_sheet.dart';
 import 'package:omi/services/notifications/recap_notification_ask.dart';
 import 'package:omi/ui/ui.dart';
 
-import '../unit/notifications/recap_notification_ask_test.dart' show recap;
+import '../helpers/daily_summary_fixtures.dart';
 
 void main() {
   late List<(String, Map<String, dynamic>)> events;
   late int requests;
   late int settingsOpened;
   late bool allow;
+  late bool throwOnRequest;
   RecapNotificationOutcome? outcome;
 
   setUp(() {
@@ -23,6 +24,7 @@ void main() {
     requests = 0;
     settingsOpened = 0;
     allow = true;
+    throwOnRequest = false;
     outcome = null;
   });
 
@@ -42,10 +44,11 @@ void main() {
               onPressed: () async {
                 outcome = await showRecapNotificationSheet(
                   context,
-                  check: RecapNotificationCheck(recap: recap(), status: status),
+                  check: RecapNotificationCheck(recap: sampleRecap(), status: status),
                   track: (event, properties) => events.add((event, properties)),
                   request: () async {
                     requests++;
+                    if (throwOnRequest) throw Exception('plugin failed');
                     return allow;
                   },
                   openSettings: () async {
@@ -106,5 +109,25 @@ void main() {
     await tester.pumpAndSettle();
     expect(outcome, RecapNotificationOutcome.viewRecap);
     expect(requests, 0);
+  });
+
+  testWidgets('a failed system ask closes as denied instead of spinning forever', (tester) async {
+    throwOnRequest = true;
+    await pumpAsk(tester, OmiPermissionStatus.askable);
+    await tester.tap(find.byKey(const ValueKey('recap_notification_turn_on')));
+    await tester.pumpAndSettle();
+    expect(outcome, RecapNotificationOutcome.denied);
+    expect(find.text('Your daily recap is ready'), findsNothing);
+  });
+
+  testWidgets('a double tap on Not Now closes the sheet once and leaves the page under it', (tester) async {
+    await pumpAsk(tester, OmiPermissionStatus.askable);
+    final notNow = find.byKey(const ValueKey('recap_notification_not_now'));
+    await tester.tap(notNow);
+    await tester.tap(notNow, warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(outcome, RecapNotificationOutcome.notNow);
+    // The page that opened the sheet is still there.
+    expect(find.text('ask'), findsOneWidget);
   });
 }

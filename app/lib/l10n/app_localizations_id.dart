@@ -16254,7 +16254,7 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get recapNotifyBody =>
-      'Setiap malam, Omi merangkum hari Anda: momen penting, keputusan, dan tugas. Aktifkan notifikasi agar Anda mendapatkannya begitu siap.';
+      'Omi merangkum harimu: hal-hal penting, keputusan, dan tugas. Aktifkan notifikasi agar Anda menerima setiap rangkuman begitu siap.';
 
   @override
   String get recapNotifyAllow => 'Aktifkan notifikasi';

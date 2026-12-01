@@ -9,17 +9,7 @@ import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/services/notifications/recap_notification_ask.dart';
 import 'package:omi/ui/ui.dart';
 
-DailySummary recap() => DailySummary.fromJson({
-      'id': 's1',
-      'date': '2026-11-29',
-      'created_at': '2026-11-30T03:00:00Z',
-      'headline': 'A day of planning',
-      'overview': 'You planned the launch.',
-      'day_emoji': '🗓️',
-      'stats': <String, dynamic>{},
-      'highlights': <Object>[],
-      'action_items': <Object>[],
-    });
+import '../../helpers/daily_summary_fixtures.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -44,7 +34,7 @@ void main() {
     await SharedPreferencesUtil.init();
     SharedPreferencesUtil().uid = 'user-1';
     status = OmiPermissionStatus.askable;
-    latest = recap();
+    latest = sampleRecap();
     fail = false;
   });
 
@@ -59,7 +49,7 @@ void main() {
     final gate = ask();
     expect(await gate.check(), isNull);
     expect(gate.isDone, isFalse);
-    latest = recap();
+    latest = sampleRecap();
     expect(await gate.check(), isNotNull);
   });
 

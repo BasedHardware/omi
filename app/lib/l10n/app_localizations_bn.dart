@@ -16214,21 +16214,21 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String connectAiPromptSettingsHint(String destination) {
-    return 'যেকোনো সময় Settings › $destination থেকে সংযোগ করতে পারবেন।';
+    return 'যেকোনো সময় সেটিংস › $destination থেকে সংযোগ করতে পারবেন।';
   }
 
   @override
   String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor এবং আরও';
 
   @override
-  String get connectAiPromptGearHint => 'যেকোনো সময় Settings থেকে ChatGPT, Claude বা আপনার এজেন্টদের সংযোগ করুন।';
+  String get connectAiPromptGearHint => 'যেকোনো সময় সেটিংস থেকে ChatGPT, Claude বা আপনার এজেন্টদের সংযোগ করুন।';
 
   @override
   String get recapNotifyTitle => 'আপনার দৈনিক সারাংশ তৈরি';
 
   @override
   String get recapNotifyBody =>
-      'প্রতি সন্ধ্যায় Omi আপনার দিনের সারাংশ দেয়: উল্লেখযোগ্য ঘটনা, সিদ্ধান্ত ও কাজ। তৈরি হওয়ার সঙ্গে সঙ্গে পেতে বিজ্ঞপ্তি চালু করুন।';
+      'Omi আপনার দিনের সারাংশ দেয়: গুরুত্বপূর্ণ মুহূর্ত, সিদ্ধান্ত ও কাজ। প্রতিটি সারাংশ তৈরি হলেই পেতে বিজ্ঞপ্তি চালু করুন।';
 
   @override
   String get recapNotifyAllow => 'বিজ্ঞপ্তি চালু করুন';

@@ -16215,7 +16215,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get connectClaudeSubtitle =>
-      'Tardarás alrededor de un minuto. Añade Omi una sola vez en Claude y funcionará en tu teléfono y computadora.';
+      'Tarda alrededor de un minuto. Añade Omi una sola vez en Claude y funcionará en tu teléfono y ordenador.';
 
   @override
   String get connectClaudeStepCopy => 'Copiamos el enlace del servidor de Omi';
@@ -16286,7 +16286,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get recapNotifyBody =>
-      'Cada tarde, Omi resume tu día: los momentos destacados, las decisiones y las tareas. Activa las notificaciones para recibirlo en cuanto esté listo.';
+      'Omi resume tu día: lo más destacado, las decisiones y las tareas. Activa las notificaciones para recibir cada resumen en cuanto esté listo.';
 
   @override
   String get recapNotifyAllow => 'Activar notificaciones';

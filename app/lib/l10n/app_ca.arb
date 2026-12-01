@@ -4902,6 +4902,6 @@
     "connectAgentOtherAgentDetail": "Claude Code, Codex, Cursor i més",
     "connectAiPromptGearHint": "Connecta ChatGPT, Claude o els teus agents en qualsevol moment a Configuració.",
     "recapNotifyTitle": "El teu resum diari ja està a punt",
-    "recapNotifyBody": "Cada vespre, Omi resumeix el teu dia: els moments destacats, les decisions i les tasques. Activa les notificacions per rebre'l tan bon punt estigui a punt.",
+    "recapNotifyBody": "Omi resumeix el teu dia: els moments destacats, les decisions i les tasques. Activa les notificacions per rebre cada resum tan bon punt estigui llest.",
     "recapNotifyAllow": "Activa les notificacions"
 }

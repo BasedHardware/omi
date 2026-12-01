@@ -4937,6 +4937,6 @@
     "connectAgentOtherAgentDetail": "Claude Code, Codex, Cursor, dan lainnya",
     "connectAiPromptGearHint": "Hubungkan ChatGPT, Claude, atau agen Anda kapan saja di Pengaturan.",
     "recapNotifyTitle": "Rekap harian Anda siap",
-    "recapNotifyBody": "Setiap malam, Omi merangkum hari Anda: momen penting, keputusan, dan tugas. Aktifkan notifikasi agar Anda mendapatkannya begitu siap.",
+    "recapNotifyBody": "Omi merangkum harimu: hal-hal penting, keputusan, dan tugas. Aktifkan notifikasi agar Anda menerima setiap rangkuman begitu siap.",
     "recapNotifyAllow": "Aktifkan notifikasi"
 }

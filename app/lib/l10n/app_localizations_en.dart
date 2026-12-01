@@ -16215,7 +16215,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get recapNotifyBody =>
-      'Every evening, Omi recaps your day: the highlights, decisions, and tasks. Turn on notifications to get it the moment it\'s ready.';
+      'Omi recaps your day: the highlights, decisions, and tasks. Turn on notifications to get each recap the moment it\'s ready.';
 
   @override
   String get recapNotifyAllow => 'Turn On Notifications';

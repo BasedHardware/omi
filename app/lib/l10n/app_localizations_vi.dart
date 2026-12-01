@@ -16239,7 +16239,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get recapNotifyBody =>
-      'Mỗi tối, Omi tóm tắt một ngày của bạn: điểm nổi bật, quyết định và nhiệm vụ. Bật thông báo để nhận ngay khi bản tóm tắt sẵn sàng.';
+      'Omi tóm tắt ngày của bạn: những điểm nổi bật, quyết định và nhiệm vụ. Bật thông báo để nhận từng bản tóm tắt ngay khi sẵn sàng.';
 
   @override
   String get recapNotifyAllow => 'Bật thông báo';

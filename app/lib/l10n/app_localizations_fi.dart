@@ -16243,7 +16243,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get recapNotifyBody =>
-      'Joka ilta Omi kokoaa päivästäsi yhteenvedon: kohokohdat, päätökset ja tehtävät. Ota ilmoitukset käyttöön, niin saat yhteenvedon heti sen valmistuttua.';
+      'Omi kokoaa päivästäsi yhteenvedon: kohokohdat, päätökset ja tehtävät. Ota ilmoitukset käyttöön, niin saat jokaisen yhteenvedon heti, kun se on valmis.';
 
   @override
   String get recapNotifyAllow => 'Ota ilmoitukset käyttöön';

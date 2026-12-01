@@ -4902,6 +4902,6 @@
     "connectAgentOtherAgentDetail": "Claude Code, Codex, Cursor a další",
     "connectAiPromptGearHint": "ChatGPT, Claude nebo své agenty můžete připojit kdykoli v Nastavení.",
     "recapNotifyTitle": "Váš denní přehled je připraven",
-    "recapNotifyBody": "Omi každý večer shrne váš den: důležité momenty, rozhodnutí a úkoly. Zapněte oznámení a dostanete ho hned, jak bude připravený.",
+    "recapNotifyBody": "Omi shrnuje váš den: nejdůležitější okamžiky, rozhodnutí a úkoly. Zapněte si oznámení, abyste měli každé shrnutí k dispozici hned, jakmile bude připravené.",
     "recapNotifyAllow": "Zapnout oznámení"
 }

@@ -16274,7 +16274,7 @@ class AppLocalizationsHr extends AppLocalizations {
 
   @override
   String get recapNotifyBody =>
-      'Svake večeri Omi sažima tvoj dan: najvažnije trenutke, odluke i zadatke. Uključi obavijesti da ga dobiješ čim bude spreman.';
+      'Omi sažima tvoj dan: najvažnije trenutke, odluke i zadatke. Uključi obavijesti kako bi dobio svaki sažetak čim bude spreman.';
 
   @override
   String get recapNotifyAllow => 'Uključi obavijesti';

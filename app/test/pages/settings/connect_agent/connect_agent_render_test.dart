@@ -17,8 +17,8 @@ import 'package:omi/pages/settings/connect_agent/connect_ai_prompt_page.dart';
 import 'package:omi/services/notifications/recap_notification_ask.dart';
 import 'package:omi/ui/ui.dart';
 
+import '../../../helpers/daily_summary_fixtures.dart';
 import '../../../helpers/sfpro_font_fixtures.dart';
-import '../../../unit/notifications/recap_notification_ask_test.dart' show recap;
 import 'connect_agent_fixture.dart';
 
 /// Renders every Connect an Agent state on an iPhone-sized screen with the app's real fonts and
@@ -225,7 +225,7 @@ void main() {
             child: TextButton(
               onPressed: () => showRecapNotificationSheet(
                 context,
-                check: RecapNotificationCheck(recap: recap(), status: OmiPermissionStatus.askable),
+                check: RecapNotificationCheck(recap: sampleRecap(), status: OmiPermissionStatus.askable),
                 track: (_, __) {},
                 request: () async => true,
                 openSettings: () async => true,

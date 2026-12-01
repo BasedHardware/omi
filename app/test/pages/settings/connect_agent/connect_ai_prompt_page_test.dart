@@ -107,6 +107,29 @@ void main() {
     expect(titleOpacity(), 1);
   });
 
+  testWidgets('with something connected, the X closes like Done: no Settings callout', (tester) async {
+    final gear = GlobalKey();
+    await pumpHome(tester, FakeAgentBackend(chatGptConnected: true), gear: gear);
+    await tester.tap(find.byKey(const ValueKey('connect_ai_prompt_close')));
+    await settle(tester);
+    expect(outcome, ConnectAiPromptOutcome.connected);
+    expect(find.text('Connect ChatGPT, Claude, or your agents anytime in Settings.'), findsNothing);
+    expect(events.last.$2['outcome'], 'connected');
+  });
+
+  testWidgets('a double tap on Got It closes the callout once and leaves Home', (tester) async {
+    final gear = GlobalKey();
+    await pumpHome(tester, FakeAgentBackend(), gear: gear);
+    await tester.tap(find.byKey(const ValueKey('connect_ai_prompt_close')));
+    await settle(tester);
+    final gotIt = find.byKey(const ValueKey('settings_gear_hint_got_it'));
+    await tester.tap(gotIt);
+    await tester.tap(gotIt, warnIfMissed: false);
+    await settle(tester);
+    expect(find.text('present'), findsOneWidget);
+    expect(outcome, ConnectAiPromptOutcome.dismissed);
+  });
+
   testWidgets('once something is connected the footer is Done', (tester) async {
     await pumpHome(tester, FakeAgentBackend(claudeConnected: true));
     expect(find.text('Connected'), findsOneWidget);

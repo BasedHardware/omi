@@ -16242,7 +16242,7 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get recapNotifyBody =>
-      'दर संध्याकाळी Omi तुमच्या दिवसाचा आढावा देते: महत्त्वाचे क्षण, निर्णय आणि कार्ये. तयार होताच मिळवण्यासाठी सूचना सुरू करा.';
+      'Omi तुमच्या दिवसाचा आढावा घेते: ठळक गोष्टी, निर्णय आणि कार्ये. प्रत्येक आढावा तयार होताच मिळवण्यासाठी सूचना सुरू करा.';
 
   @override
   String get recapNotifyAllow => 'सूचना सुरू करा';

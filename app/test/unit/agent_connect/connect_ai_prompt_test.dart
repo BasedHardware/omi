@@ -122,7 +122,9 @@ void main() {
     expect(await prompt.shouldShow(onboardingLaunch: false), isFalse);
   });
 
-  test('release builds always wait 12 hours', () {
+  test('without a delay override the prompt waits 12 hours', () {
+    // Tests run without OMI_CONNECT_AI_PROMPT_DELAY_SECONDS; release builds ignore it entirely.
     expect(ConnectAiPrompt.defaultDelay, const Duration(hours: 12));
+    expect(ConnectAiPrompt.configuredDelay, ConnectAiPrompt.defaultDelay);
   });
 }

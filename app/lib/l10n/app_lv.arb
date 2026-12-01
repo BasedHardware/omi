@@ -4902,6 +4902,6 @@
     "connectAgentOtherAgentDetail": "Claude Code, Codex, Cursor un citi",
     "connectAiPromptGearHint": "Jebkurā laikā savienojiet ChatGPT, Claude vai savus aģentus sadaļā Iestatījumi.",
     "recapNotifyTitle": "Jūsu dienas kopsavilkums ir gatavs",
-    "recapNotifyBody": "Katru vakaru Omi apkopo jūsu dienu: svarīgākos notikumus, lēmumus un uzdevumus. Ieslēdziet paziņojumus, lai saņemtu to, tiklīdz tas ir gatavs.",
+    "recapNotifyBody": "Omi apkopo jūsu dienu: svarīgākos notikumus, lēmumus un uzdevumus. Ieslēdziet paziņojumus, lai saņemtu katru kopsavilkumu, tiklīdz tas ir gatavs.",
     "recapNotifyAllow": "Ieslēgt paziņojumus"
 }

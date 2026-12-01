@@ -148,6 +148,10 @@ class _ConnectAiPromptPageState extends State<ConnectAiPromptPage> with WidgetsB
     Navigator.of(context).pop(outcome);
   }
 
+  /// The X (or system back): with something connected it closes like Done, so no Settings hint.
+  ConnectAiPromptOutcome get _xOutcome =>
+      _anyConnected ? ConnectAiPromptOutcome.connected : ConnectAiPromptOutcome.dismissed;
+
   void _tapped(String option, {ComputerAgent? agent}) =>
       widget.track('Connect AI Prompt Option Tapped', {'option': option, if (agent != null) 'agent': agent.name});
 
@@ -193,7 +197,7 @@ class _ConnectAiPromptPageState extends State<ConnectAiPromptPage> with WidgetsB
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _close(ConnectAiPromptOutcome.dismissed);
+        if (!didPop) _close(_xOutcome);
       },
       child: Scaffold(
         appBar: AppBar(
@@ -206,7 +210,7 @@ class _ConnectAiPromptPageState extends State<ConnectAiPromptPage> with WidgetsB
           actions: [
             OmiCloseButton(
               key: const ValueKey('connect_ai_prompt_close'),
-              onPressed: () => _close(ConnectAiPromptOutcome.dismissed),
+              onPressed: () => _close(_xOutcome),
             ),
           ],
         ),

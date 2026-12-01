@@ -16319,7 +16319,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get recapNotifyBody =>
-      'Cada vespre, Omi resumeix el teu dia: els moments destacats, les decisions i les tasques. Activa les notificacions per rebre\'l tan bon punt estigui a punt.';
+      'Omi resumeix el teu dia: els moments destacats, les decisions i les tasques. Activa les notificacions per rebre cada resum tan bon punt estigui llest.';
 
   @override
   String get recapNotifyAllow => 'Activa les notificacions';

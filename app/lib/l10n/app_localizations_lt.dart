@@ -16263,7 +16263,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get recapNotifyBody =>
-      'Kiekvieną vakarą Omi apžvelgia jūsų dieną: svarbiausius įvykius, sprendimus ir užduotis. Įjunkite pranešimus, kad gautumėte ją vos paruoštą.';
+      'Omi apibendrina jūsų dieną: svarbiausi įvykiai, sprendimai ir užduotys. Įjunkite pranešimus, kad kiekvieną suvestinę gautumėte iškart, kai ji paruošta.';
 
   @override
   String get recapNotifyAllow => 'Įjungti pranešimus';

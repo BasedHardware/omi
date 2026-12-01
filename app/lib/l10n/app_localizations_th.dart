@@ -16158,7 +16158,7 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get recapNotifyBody =>
-      'ทุกเย็น Omi จะสรุปวันของคุณ ทั้งไฮไลต์ การตัดสินใจ และงานต่าง ๆ เปิดการแจ้งเตือนเพื่อรับสรุปทันทีที่พร้อม';
+      'Omi สรุปเรื่องราวในแต่ละวันของคุณ ทั้งไฮไลต์ การตัดสินใจ และงานต่าง ๆ เปิดการแจ้งเตือนเพื่อรับสรุปแต่ละครั้งทันทีที่พร้อม';
 
   @override
   String get recapNotifyAllow => 'เปิดการแจ้งเตือน';

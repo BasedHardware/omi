@@ -4902,6 +4902,6 @@
     "connectAgentOtherAgentDetail": "Claude Code وCodex وCursor والمزيد",
     "connectAiPromptGearHint": "اربط ChatGPT أو Claude أو وكلاءك في أي وقت من الإعدادات.",
     "recapNotifyTitle": "ملخصك اليومي جاهز",
-    "recapNotifyBody": "تلخّص Omi يومك كل مساء: أبرز الأحداث والقرارات والمهام. فعّل الإشعارات لتصلك فور جهوز الملخص.",
+    "recapNotifyBody": "يلخّص Omi يومك: أبرز اللحظات والقرارات والمهام. فعّل الإشعارات لتصلك كل خلاصة بمجرد أن تصبح جاهزة.",
     "recapNotifyAllow": "تفعيل الإشعارات"
 }

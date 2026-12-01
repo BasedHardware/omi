@@ -4902,6 +4902,6 @@
     "connectAgentOtherAgentDetail": "Claude Code, Codex, Cursor en meer",
     "connectAiPromptGearHint": "Koppel ChatGPT, Claude of je agents op elk moment via Instellingen.",
     "recapNotifyTitle": "Je dagelijkse overzicht is klaar",
-    "recapNotifyBody": "Elke avond vat Omi je dag samen: de hoogtepunten, beslissingen en taken. Schakel meldingen in om het overzicht te ontvangen zodra het klaar is.",
+    "recapNotifyBody": "Omi vat je dag samen: de hoogtepunten, beslissingen en taken. Zet meldingen aan om elke samenvatting te ontvangen zodra die klaar is.",
     "recapNotifyAllow": "Meldingen inschakelen"
 }

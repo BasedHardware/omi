@@ -4902,6 +4902,6 @@
     "connectAgentOtherAgentDetail": "Claude Code, Codex, Cursor ja muut",
     "connectAiPromptGearHint": "Yhdistä ChatGPT, Claude tai agenttisi milloin tahansa Asetuksissa.",
     "recapNotifyTitle": "Päivän yhteenveto on valmis",
-    "recapNotifyBody": "Joka ilta Omi kokoaa päivästäsi yhteenvedon: kohokohdat, päätökset ja tehtävät. Ota ilmoitukset käyttöön, niin saat yhteenvedon heti sen valmistuttua.",
+    "recapNotifyBody": "Omi kokoaa päivästäsi yhteenvedon: kohokohdat, päätökset ja tehtävät. Ota ilmoitukset käyttöön, niin saat jokaisen yhteenvedon heti, kun se on valmis.",
     "recapNotifyAllow": "Ota ilmoitukset käyttöön"
 }

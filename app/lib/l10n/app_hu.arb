@@ -4983,7 +4983,7 @@
     "connectClaudeStepAdd": "Illeszd be egy egyéni csatlakozóba",
     "connectClaudeStepAddBody": "A Claude megnyitja az „Egyéni csatlakozó hozzáadása” űrlapot. Nevezd el Ominak, majd illeszd be a hivatkozást.",
     "connectClaudeStepApprove": "Koppints a Hozzáadás, majd a Csatlakozás gombra, és jelentkezz be az Omiba",
-    "connectClaudeStepApproveBody": "Használd az ittivel azonos fiókot, majd térj vissza. A kapcsolatot automatikusan ellenőrizzük.",
+    "connectClaudeStepApproveBody": "Használd ugyanazt a fiókot, mint itt az Omiban, majd térj vissza. A kapcsolatot automatikusan ellenőrizzük.",
     "connectClaudeOpen": "Hivatkozás másolása és Claude megnyitása",
     "disconnectClaude": "Claude leválasztása",
     "disconnectClaudeQuestion": "Leválasztod a Claude-ot?",
@@ -4998,6 +4998,6 @@
     "connectAgentOtherAgentDetail": "Claude Code, Codex, Cursor és még sok más",
     "connectAiPromptGearHint": "Bármikor csatlakoztasd a ChatGPT-t, a Claude-ot vagy az ügynökeidet a Beállításokban.",
     "recapNotifyTitle": "Elkészült a napi összefoglalód",
-    "recapNotifyBody": "Az Omi minden este összefoglalja a napodat: a fontos pillanatokat, döntéseket és feladatokat. Kapcsold be az értesítéseket, hogy azonnal megkapd, amint elkészült.",
+    "recapNotifyBody": "Az Omi összefoglalja a napodat: a legfontosabb eseményeket, döntéseket és feladatokat. Kapcsold be az értesítéseket, hogy minden összefoglalót azonnal megkapj, amint elkészült.",
     "recapNotifyAllow": "Értesítések bekapcsolása"
 }

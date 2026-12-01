@@ -16321,7 +16321,7 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get recapNotifyBody =>
-      'Ogni sera, Omi riepiloga la tua giornata: momenti salienti, decisioni e attività. Attiva le notifiche per riceverlo appena è pronto.';
+      'Omi riassume la tua giornata: momenti salienti, decisioni e attività. Attiva le notifiche per ricevere ogni riepilogo appena è pronto.';
 
   @override
   String get recapNotifyAllow => 'Attiva notifiche';

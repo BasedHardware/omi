@@ -4902,6 +4902,6 @@
     "connectAgentOtherAgentDetail": "Claude Code, Codex, Cursor și altele",
     "connectAiPromptGearHint": "Conectează ChatGPT, Claude sau agenții tăi oricând din Setări.",
     "recapNotifyTitle": "Rezumatul tău zilnic este gata",
-    "recapNotifyBody": "În fiecare seară, Omi îți rezumă ziua: momentele importante, deciziile și sarcinile. Activează notificările ca să primești rezumatul imediat ce este gata.",
+    "recapNotifyBody": "Omi îți face rezumatul zilei: cele mai importante momente, decizii și sarcini. Activează notificările ca să primești fiecare rezumat imediat ce este gata.",
     "recapNotifyAllow": "Activează notificările"
 }

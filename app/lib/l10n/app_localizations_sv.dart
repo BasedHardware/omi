@@ -16243,7 +16243,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get recapNotifyBody =>
-      'Varje kväll sammanfattar Omi din dag: höjdpunkter, beslut och uppgifter. Aktivera aviseringar för att få den så snart den är klar.';
+      'Omi sammanfattar din dag: höjdpunkterna, beslut och uppgifter. Slå på notiser för att få varje sammanfattning så snart den är klar.';
 
   @override
   String get recapNotifyAllow => 'Aktivera aviseringar';

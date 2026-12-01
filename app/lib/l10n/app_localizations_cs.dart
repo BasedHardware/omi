@@ -16232,7 +16232,7 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get recapNotifyBody =>
-      'Omi každý večer shrne váš den: důležité momenty, rozhodnutí a úkoly. Zapněte oznámení a dostanete ho hned, jak bude připravený.';
+      'Omi shrnuje váš den: nejdůležitější okamžiky, rozhodnutí a úkoly. Zapněte si oznámení, abyste měli každé shrnutí k dispozici hned, jakmile bude připravené.';
 
   @override
   String get recapNotifyAllow => 'Zapnout oznámení';

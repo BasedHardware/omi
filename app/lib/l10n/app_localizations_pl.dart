@@ -16285,7 +16285,7 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get recapNotifyBody =>
-      'Każdego wieczoru Omi podsumowuje Twój dzień: najważniejsze wydarzenia, decyzje i zadania. Włącz powiadomienia, aby otrzymać je od razu po przygotowaniu.';
+      'Omi podsumowuje Twój dzień: najważniejsze wydarzenia, decyzje i zadania. Włącz powiadomienia, aby otrzymywać każde podsumowanie, gdy tylko będzie gotowe.';
 
   @override
   String get recapNotifyAllow => 'Włącz powiadomienia';

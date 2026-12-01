@@ -257,7 +257,6 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with TickerProvid
       return false;
     }
     SharedPreferencesUtil().onboardingCompleted = true;
-    SharedPreferencesUtil().permissionsCompleted = true;
     SharedPreferencesUtil().remove(_resumeKey);
     SignupOffers.clear(SharedPreferencesUtil().uid);
     // Home offers connecting ChatGPT, Claude or an agent once the first day has some data in it.

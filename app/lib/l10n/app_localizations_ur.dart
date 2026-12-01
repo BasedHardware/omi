@@ -16247,7 +16247,7 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get recapNotifyBody =>
-      'ہر شام Omi آپ کے دن کا خلاصہ پیش کرتا ہے: اہم باتیں، فیصلے اور کام۔ تیار ہوتے ہی حاصل کرنے کے لیے نوٹیفکیشنز آن کریں۔';
+      'Omi آپ کے دن کا خلاصہ پیش کرتا ہے: اہم لمحات، فیصلے اور کام۔ ہر خلاصہ تیار ہوتے ہی موصول کرنے کے لیے اطلاعات آن کریں۔';
 
   @override
   String get recapNotifyAllow => 'نوٹیفکیشنز آن کریں';

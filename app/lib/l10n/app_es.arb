@@ -4881,7 +4881,7 @@
     "pairingHelpOtherDevices": "¿Usas otro dispositivo? Ver todos los dispositivos compatibles",
     "connectAgentChatApps": "Apps de chat",
     "connectClaudeTitle": "Conectar Claude",
-    "connectClaudeSubtitle": "Tardarás alrededor de un minuto. Añade Omi una sola vez en Claude y funcionará en tu teléfono y computadora.",
+    "connectClaudeSubtitle": "Tarda alrededor de un minuto. Añade Omi una sola vez en Claude y funcionará en tu teléfono y ordenador.",
     "connectClaudeStepCopy": "Copiamos el enlace del servidor de Omi",
     "connectClaudeStepCopyBody": "Estará en el portapapeles cuando se abra Claude.",
     "connectClaudeStepAdd": "Pégalo en un conector personalizado",
@@ -4902,6 +4902,6 @@
     "connectAgentOtherAgentDetail": "Claude Code, Codex, Cursor y más",
     "connectAiPromptGearHint": "Conecta ChatGPT, Claude o tus agentes cuando quieras desde Configuración.",
     "recapNotifyTitle": "Tu resumen diario está listo",
-    "recapNotifyBody": "Cada tarde, Omi resume tu día: los momentos destacados, las decisiones y las tareas. Activa las notificaciones para recibirlo en cuanto esté listo.",
+    "recapNotifyBody": "Omi resume tu día: lo más destacado, las decisiones y las tareas. Activa las notificaciones para recibir cada resumen en cuanto esté listo.",
     "recapNotifyAllow": "Activar notificaciones"
 }

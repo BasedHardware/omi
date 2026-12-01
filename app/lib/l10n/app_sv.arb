@@ -4902,6 +4902,6 @@
     "connectAgentOtherAgentDetail": "Claude Code, Codex, Cursor med flera",
     "connectAiPromptGearHint": "Anslut ChatGPT, Claude eller dina agenter när som helst i Inställningar.",
     "recapNotifyTitle": "Din dagliga sammanfattning är klar",
-    "recapNotifyBody": "Varje kväll sammanfattar Omi din dag: höjdpunkter, beslut och uppgifter. Aktivera aviseringar för att få den så snart den är klar.",
+    "recapNotifyBody": "Omi sammanfattar din dag: höjdpunkterna, beslut och uppgifter. Slå på notiser för att få varje sammanfattning så snart den är klar.",
     "recapNotifyAllow": "Aktivera aviseringar"
 }

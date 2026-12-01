@@ -28599,10 +28599,10 @@ abstract class AppLocalizations {
   /// **'Your daily recap is ready'**
   String get recapNotifyTitle;
 
-  /// Body of the daily recap notification sheet: explains what the daily recap is and why to turn on notifications.
+  /// Body of the daily recap notification sheet: explains what the daily recap is and why to turn on notifications. The recap time is user-configurable, so no time of day is named. Use the same informal second person as the app's other strings.
   ///
   /// In en, this message translates to:
-  /// **'Every evening, Omi recaps your day: the highlights, decisions, and tasks. Turn on notifications to get it the moment it\'s ready.'**
+  /// **'Omi recaps your day: the highlights, decisions, and tasks. Turn on notifications to get each recap the moment it\'s ready.'**
   String get recapNotifyBody;
 
   /// Primary button on the daily recap sheet; shows the system notification permission prompt.

@@ -4900,8 +4900,8 @@
     "connectClaudeClientIdHint": "अगर Claude OAuth Client ID मांगे, तो {clientId} डालें और client secret खाली छोड़ दें।",
     "connectAiPromptSettingsHint": "आप कभी भी सेटिंग्स › {destination} में कनेक्ट कर सकते हैं।",
     "connectAgentOtherAgentDetail": "Claude Code, Codex, Cursor और बहुत कुछ",
-    "connectAiPromptGearHint": "Settings में कभी भी ChatGPT, Claude या अपने एजेंट कनेक्ट करें।",
+    "connectAiPromptGearHint": "सेटिंग्स में कभी भी ChatGPT, Claude या अपने एजेंट कनेक्ट करें।",
     "recapNotifyTitle": "आपका दैनिक सारांश तैयार है",
-    "recapNotifyBody": "हर शाम, Omi आपके दिन का सारांश देता है: खास बातें, फैसले और काम। तैयार होते ही पाने के लिए नोटिफ़िकेशन चालू करें।",
+    "recapNotifyBody": "Omi आपके दिन का सार बताता है: खास बातें, फैसले और काम। हर सारांश तैयार होते ही पाने के लिए नोटिफ़िकेशन चालू करें।",
     "recapNotifyAllow": "नोटिफ़िकेशन चालू करें"
 }

@@ -423,6 +423,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       ConnectAiPrompt.instance.releaseHold();
       _homePromptShownThisOpen = false;
       unawaited(_maybeOfferHomePrompts());
+      unawaited(_syncNotificationsTurnedOnElsewhere());
 
       // Reload convos
       if (mounted) {
@@ -501,9 +502,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       ),
     );
     SharedPreferencesUtil().onboardingCompleted = true;
-    if (!SharedPreferencesUtil().permissionsCompleted) {
-      SharedPreferencesUtil().permissionsCompleted = true;
-    }
     unawaited(OnboardingSyncRuntime.enqueue(completed: true));
 
     // A link the shell was opened with: select its tab now (parent), open its page after start-up.
@@ -662,11 +660,39 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
     });
   }
 
+  /// Notifications turned on in iOS Settings (the recap ask's Open Settings, or on their own) are
+  /// registered when the reader comes back, not only at the next cold start.
+  Future<void> _syncNotificationsTurnedOnElsewhere() async {
+    if (SharedPreferencesUtil().notificationsEnabled) return;
+    if (!await Permission.notification.isGranted) return;
+    SharedPreferencesUtil().notificationsEnabled = true;
+    NotificationService.instance.register();
+    NotificationService.instance.saveNotificationToken();
+  }
+
   /// One of Home's own one-time prompts (the daily-recap notification ask, Connect AI) already
   /// showed on this open; the other waits for a later one instead of following straight after.
   bool _homePromptShownThisOpen = false;
 
   bool _homeIsVisible() => mounted && (ModalRoute.of(context)?.isCurrent ?? false);
+
+  /// Home's route animation that runs while another page covers it. When it settles back to
+  /// dismissed, Home is on top again: a prompt that waited for Home ([_homeIsVisible]) can show now.
+  Animation<double>? _coveredBy;
+
+  void _onCoverChanged(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed) PromptQueue.instance.pump();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final covered = ModalRoute.of(context)?.secondaryAnimation;
+    if (!identical(covered, _coveredBy)) {
+      _coveredBy?.removeStatusListener(_onCoverChanged);
+      _coveredBy = covered?..addStatusListener(_onCoverChanged);
+    }
+  }
 
   Future<void> _maybeOfferHomePrompts() async {
     await Future.wait([_maybeAskRecapNotifications(), _maybeOfferConnectAi()]);
@@ -1222,6 +1248,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
 
   @override
   void dispose() {
+    _coveredBy?.removeStatusListener(_onCoverChanged);
     if (_homeForNewest?.onShowNewest == _showNewest) _homeForNewest?.onShowNewest = null;
     HomeNavigation.unregister(_openRoute);
     _promptGate.detach();

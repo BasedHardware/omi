@@ -14,6 +14,7 @@ import 'package:omi/services/notifications.dart';
 import 'package:omi/services/notifications/recap_notification_ask.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
 /// How the ask closed.
@@ -74,23 +75,37 @@ class RecapNotificationSheet extends StatefulWidget {
 
 class _RecapNotificationSheetState extends State<RecapNotificationSheet> {
   bool _asking = false;
+  bool _closed = false;
 
   bool get _blocked => widget.check.status == OmiPermissionStatus.blocked;
 
-  Future<void> _turnOn() async {
-    if (_asking) return;
-    setState(() => _asking = true);
-    final RecapNotificationOutcome outcome;
-    if (_blocked) {
-      await widget.openSettings();
-      outcome = RecapNotificationOutcome.openedSettings;
-    } else {
-      final allowed = await widget.request();
-      outcome = allowed ? RecapNotificationOutcome.allowed : RecapNotificationOutcome.denied;
-    }
-    if (!mounted) return;
-    if (outcome == RecapNotificationOutcome.allowed) OmiHaptics.selection();
+  /// The only way out: a second tap while the sheet is closing must not pop Home underneath it.
+  void _close(RecapNotificationOutcome outcome) {
+    if (_closed || !mounted) return;
+    _closed = true;
     Navigator.of(context).pop(outcome);
+  }
+
+  Future<void> _turnOn() async {
+    if (_asking || _closed) return;
+    setState(() => _asking = true);
+    RecapNotificationOutcome outcome;
+    try {
+      if (_blocked) {
+        await widget.openSettings();
+        outcome = RecapNotificationOutcome.openedSettings;
+      } else {
+        final allowed = await widget.request();
+        outcome = allowed ? RecapNotificationOutcome.allowed : RecapNotificationOutcome.denied;
+      }
+    } catch (e) {
+      // A failed ask never keeps the reader here: it closes like a refusal, and Settings still has
+      // the switch (as the onboarding permission steps do).
+      Logger.debug('Recap notification ask failed: $e');
+      outcome = RecapNotificationOutcome.denied;
+    }
+    if (outcome == RecapNotificationOutcome.allowed) OmiHaptics.selection();
+    _close(outcome);
   }
 
   @override
@@ -112,7 +127,7 @@ class _RecapNotificationSheetState extends State<RecapNotificationSheet> {
                 key: const ValueKey('recap_notification_preview'),
                 summary: recap,
                 dateLabel: recapDateLabel(context, recap.date),
-                onTap: () => Navigator.of(context).pop(RecapNotificationOutcome.viewRecap),
+                onTap: () => _close(RecapNotificationOutcome.viewRecap),
               ),
             ),
           ),
@@ -141,7 +156,7 @@ class _RecapNotificationSheetState extends State<RecapNotificationSheet> {
             key: const ValueKey('recap_notification_not_now'),
             label: l10n.notNow,
             expand: true,
-            onPressed: _asking ? null : () => Navigator.of(context).pop(RecapNotificationOutcome.notNow),
+            onPressed: _asking ? null : () => _close(RecapNotificationOutcome.notNow),
           ),
           const SizedBox(height: OmiSpacing.md),
         ],

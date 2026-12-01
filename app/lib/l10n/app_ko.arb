@@ -4902,6 +4902,6 @@
     "connectAgentOtherAgentDetail": "Claude Code, Codex, Cursor 등",
     "connectAiPromptGearHint": "설정에서 언제든지 ChatGPT, Claude 또는 에이전트를 연결할 수 있습니다.",
     "recapNotifyTitle": "오늘의 요약이 준비됐어요",
-    "recapNotifyBody": "매일 저녁 Omi가 하루의 주요 내용, 결정 사항, 작업을 요약해 드립니다. 준비되는 즉시 받으려면 알림을 켜세요.",
+    "recapNotifyBody": "Omi가 하루의 주요 내용, 결정 사항, 작업을 요약해 드려요. 요약이 준비되는 즉시 받으려면 알림을 켜세요.",
     "recapNotifyAllow": "알림 켜기"
 }

@@ -4902,6 +4902,6 @@
     "connectAgentOtherAgentDetail": "Claude Code, Codex, Cursor ja muud",
     "connectAiPromptGearHint": "Ühenda ChatGPT, Claude või oma agendid igal ajal seadetes.",
     "recapNotifyTitle": "Sinu päevaülevaade on valmis",
-    "recapNotifyBody": "Igal õhtul teeb Omi sinu päevast kokkuvõtte: tähtsamad hetked, otsused ja ülesanded. Lülita märguanded sisse, et saada ülevaade kohe, kui see valmis saab.",
+    "recapNotifyBody": "Omi teeb sinu päevast kokkuvõtte: olulisemad hetked, otsused ja ülesanded. Lülita teavitused sisse, et saada iga kokkuvõte kohe, kui see on valmis.",
     "recapNotifyAllow": "Lülita märguanded sisse"
 }

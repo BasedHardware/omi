@@ -134,7 +134,12 @@ class _ClaudeConnectSheetState extends State<ClaudeConnectSheet> {
               label: l10n.disconnectClaude,
               expand: true,
               isLoading: _disconnecting,
-              onPressed: _disconnecting ? null : _disconnect,
+              // Block-bodied: a Future-returning handler would spin while the confirm dialog is open.
+              onPressed: _disconnecting
+                  ? null
+                  : () {
+                      _disconnect();
+                    },
             ),
           ],
           const SizedBox(height: OmiSpacing.md),

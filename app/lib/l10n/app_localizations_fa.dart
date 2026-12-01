@@ -16229,7 +16229,7 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get recapNotifyBody =>
-      'Omi هر شب روزتان را خلاصه می‌کند: نکات برجسته، تصمیم‌ها و وظایف. اعلان‌ها را روشن کنید تا به‌محض آماده‌شدن، آن را دریافت کنید.';
+      'Omi خلاصه‌ای از روزتان را آماده می‌کند: نکات برجسته، تصمیم‌ها و وظایف. اعلان‌ها را روشن کنید تا هر خلاصه را به‌محض آماده‌شدن دریافت کنید.';
 
   @override
   String get recapNotifyAllow => 'روشن کردن اعلان‌ها';

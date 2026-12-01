@@ -4944,6 +4944,6 @@
     "connectAgentOtherAgentDetail": "Claude Code, Codex, Cursor og flere",
     "connectAiPromptGearHint": "Tilslut ChatGPT, Claude eller dine agenter når som helst under Indstillinger.",
     "recapNotifyTitle": "Din daglige opsummering er klar",
-    "recapNotifyBody": "Hver aften opsummerer Omi din dag: højdepunkterne, beslutningerne og opgaverne. Slå notifikationer til, så du får den, lige når den er klar.",
+    "recapNotifyBody": "Omi opsummerer din dag: højdepunkterne, beslutningerne og opgaverne. Slå notifikationer til, så du får hver opsummering, så snart den er klar.",
     "recapNotifyAllow": "Slå notifikationer til"
 }

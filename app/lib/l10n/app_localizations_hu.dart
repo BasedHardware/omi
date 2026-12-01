@@ -16245,7 +16245,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get connectClaudeStepApproveBody =>
-      'Használd az ittivel azonos fiókot, majd térj vissza. A kapcsolatot automatikusan ellenőrizzük.';
+      'Használd ugyanazt a fiókot, mint itt az Omiban, majd térj vissza. A kapcsolatot automatikusan ellenőrizzük.';
 
   @override
   String get connectClaudeOpen => 'Hivatkozás másolása és Claude megnyitása';
@@ -16298,7 +16298,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get recapNotifyBody =>
-      'Az Omi minden este összefoglalja a napodat: a fontos pillanatokat, döntéseket és feladatokat. Kapcsold be az értesítéseket, hogy azonnal megkapd, amint elkészült.';
+      'Az Omi összefoglalja a napodat: a legfontosabb eseményeket, döntéseket és feladatokat. Kapcsold be az értesítéseket, hogy minden összefoglalót azonnal megkapj, amint elkészült.';
 
   @override
   String get recapNotifyAllow => 'Értesítések bekapcsolása';

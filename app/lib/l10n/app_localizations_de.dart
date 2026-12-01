@@ -16361,7 +16361,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get recapNotifyBody =>
-      'Jeden Abend fasst Omi deinen Tag zusammen: die Höhepunkte, Entscheidungen und Aufgaben. Aktiviere Mitteilungen, um sie sofort nach der Fertigstellung zu erhalten.';
+      'Omi fasst deinen Tag zusammen: die Highlights, Entscheidungen und Aufgaben. Aktiviere Benachrichtigungen, um jede Zusammenfassung zu erhalten, sobald sie fertig ist.';
 
   @override
   String get recapNotifyAllow => 'Mitteilungen aktivieren';

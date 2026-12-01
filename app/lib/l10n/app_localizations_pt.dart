@@ -16270,7 +16270,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get recapNotifyBody =>
-      'Todas as noites, o Omi resume o seu dia: destaques, decisões e tarefas. Ative as notificações para receber o resumo assim que estiver pronto.';
+      'Omi resume seu dia: os destaques, decisões e tarefas. Ative as notificações para receber cada resumo assim que estiver pronto.';
 
   @override
   String get recapNotifyAllow => 'Ativar notificações';

@@ -16135,7 +16135,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get recapNotifyBody =>
-      'تلخّص Omi يومك كل مساء: أبرز الأحداث والقرارات والمهام. فعّل الإشعارات لتصلك فور جهوز الملخص.';
+      'يلخّص Omi يومك: أبرز اللحظات والقرارات والمهام. فعّل الإشعارات لتصلك كل خلاصة بمجرد أن تصبح جاهزة.';
 
   @override
   String get recapNotifyAllow => 'تفعيل الإشعارات';

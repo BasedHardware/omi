@@ -16278,7 +16278,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get recapNotifyBody =>
-      'Elke avond vat Omi je dag samen: de hoogtepunten, beslissingen en taken. Schakel meldingen in om het overzicht te ontvangen zodra het klaar is.';
+      'Omi vat je dag samen: de hoogtepunten, beslissingen en taken. Zet meldingen aan om elke samenvatting te ontvangen zodra die klaar is.';
 
   @override
   String get recapNotifyAllow => 'Meldingen inschakelen';

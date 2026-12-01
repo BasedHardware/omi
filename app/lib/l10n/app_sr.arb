@@ -12414,6 +12414,6 @@
     "connectAgentOtherAgentDetail": "Claude Code, Codex, Cursor и други",
     "connectAiPromptGearHint": "Повежи ChatGPT, Claude или своје агенте било када у Подешавањима.",
     "recapNotifyTitle": "Твој дневни преглед је спреман",
-    "recapNotifyBody": "Сваке вечери Omi сумира твој дан: најважније тренутке, одлуке и задатке. Укључи обавештења да би ти стигао чим буде спреман.",
+    "recapNotifyBody": "Omi даје резиме твог дана: најважнији тренуци, одлуке и задаци. Укључи обавештења да би добио сваки резиме чим буде спреман.",
     "recapNotifyAllow": "Укључи обавештења"
 }

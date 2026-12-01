@@ -15965,7 +15965,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get recapNotifyTitle => '每日回顾已准备好';
 
   @override
-  String get recapNotifyBody => '每天晚上，Omi 都会回顾你的一天：精彩时刻、决定和任务。开启通知，在回顾准备好后立即收到。';
+  String get recapNotifyBody => 'Omi 为你回顾一天：精彩时刻、决定和任务。开启通知，在每份回顾准备好时立即收到。';
 
   @override
   String get recapNotifyAllow => '开启通知';

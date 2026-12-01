@@ -4932,11 +4932,11 @@
     "connectAiPromptChatGptDetail": "Tek dokunuş",
     "connectAiPromptClaudeDetail": "Yaklaşık bir dakika",
     "connectAiPromptNoAiTools": "Yapay Zeka Araçları Kullanmıyorum",
-    "connectClaudeClientIdHint": "Claude bir OAuth Client ID isterse {clientId} değerini girin ve client secret alanını boş bırakın.",
+    "connectClaudeClientIdHint": "Claude bir OAuth Client ID isterse {clientId} değerini girin ve İstemci Gizli Anahtarı alanını boş bırakın.",
     "connectAiPromptSettingsHint": "İstediğiniz zaman Ayarlar › {destination} bölümünden bağlanabilirsiniz.",
     "connectAgentOtherAgentDetail": "Claude Code, Codex, Cursor ve daha fazlası",
     "connectAiPromptGearHint": "ChatGPT'yi, Claude'u veya ajanlarınızı istediğiniz zaman Ayarlar'dan bağlayın.",
     "recapNotifyTitle": "Günlük özetiniz hazır",
-    "recapNotifyBody": "Omi her akşam gününüzü özetler: öne çıkanlar, kararlar ve görevler. Hazır olur olmaz almak için bildirimleri açın.",
+    "recapNotifyBody": "Omi gününüzü özetler: öne çıkanlar, kararlar ve görevler. Her özeti hazır olur olmaz almak için bildirimleri açın.",
     "recapNotifyAllow": "Bildirimleri Aç"
 }

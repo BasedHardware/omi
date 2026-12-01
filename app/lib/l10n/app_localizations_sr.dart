@@ -16244,7 +16244,7 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get recapNotifyBody =>
-      'Сваке вечери Omi сумира твој дан: најважније тренутке, одлуке и задатке. Укључи обавештења да би ти стигао чим буде спреман.';
+      'Omi даје резиме твог дана: најважнији тренуци, одлуке и задаци. Укључи обавештења да би добио сваки резиме чим буде спреман.';
 
   @override
   String get recapNotifyAllow => 'Укључи обавештења';

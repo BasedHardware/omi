@@ -965,10 +965,6 @@ class SharedPreferencesUtil {
   bool get onboardingCompleted => getBool('onboardingCompleted');
   set onboardingCompleted(bool value) => saveBool('onboardingCompleted', value);
 
-  bool get permissionsCompleted => getBool('permissionsCompleted');
-
-  set permissionsCompleted(bool value) => saveBool('permissionsCompleted', value);
-
   bool get aiConsentGiven => getBool('aiConsentGiven');
 
   set aiConsentGiven(bool value) => saveBool('aiConsentGiven', value);

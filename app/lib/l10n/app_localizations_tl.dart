@@ -16372,7 +16372,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get recapNotifyBody =>
-      'Tuwing gabi, ibinubuod ng Omi ang araw mo: mga highlight, desisyon, at gawain. I-on ang mga notification para matanggap ito sa oras na handa na.';
+      'Binubuod ni Omi ang araw mo: mahahalagang pangyayari, desisyon, at gawain. I-on ang mga notification para matanggap ang bawat buod kapag handa na ito.';
 
   @override
   String get recapNotifyAllow => 'I-on ang mga Notification';

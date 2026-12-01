@@ -16229,7 +16229,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get recapNotifyBody =>
-      'Igal õhtul teeb Omi sinu päevast kokkuvõtte: tähtsamad hetked, otsused ja ülesanded. Lülita märguanded sisse, et saada ülevaade kohe, kui see valmis saab.';
+      'Omi teeb sinu päevast kokkuvõtte: olulisemad hetked, otsused ja ülesanded. Lülita teavitused sisse, et saada iga kokkuvõte kohe, kui see on valmis.';
 
   @override
   String get recapNotifyAllow => 'Lülita märguanded sisse';

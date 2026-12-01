@@ -4902,6 +4902,6 @@
     "connectAgentOtherAgentDetail": "Claude Code, Codex, Cursor und mehr",
     "connectAiPromptGearHint": "Verbinde ChatGPT, Claude oder deine Agenten jederzeit in den Einstellungen.",
     "recapNotifyTitle": "Deine Tageszusammenfassung ist fertig",
-    "recapNotifyBody": "Jeden Abend fasst Omi deinen Tag zusammen: die Höhepunkte, Entscheidungen und Aufgaben. Aktiviere Mitteilungen, um sie sofort nach der Fertigstellung zu erhalten.",
+    "recapNotifyBody": "Omi fasst deinen Tag zusammen: die Highlights, Entscheidungen und Aufgaben. Aktiviere Benachrichtigungen, um jede Zusammenfassung zu erhalten, sobald sie fertig ist.",
     "recapNotifyAllow": "Mitteilungen aktivieren"
 }

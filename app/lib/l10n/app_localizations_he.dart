@@ -16079,10 +16079,10 @@ class AppLocalizationsHe extends AppLocalizations {
   String get disconnectClaudeMessage => 'Claude לא יוכל יותר לקרוא את הזיכרונות, השיחות או המשימות שלך ב-Omi.';
 
   @override
-  String get connectAiPromptTitle => 'הוסיפו את Omi לכלי ה-AI שכבר משתמשים בו';
+  String get connectAiPromptTitle => 'הוסף את Omi לכלי ה-AI שאתה כבר משתמש בו';
 
   @override
-  String get connectAiPromptSubtitle => 'התחברו פעם אחת, ואז שאלו על השיחות, הזיכרונות והמשימות שלכם.';
+  String get connectAiPromptSubtitle => 'התחבר פעם אחת, ואז שאל על השיחות, הזיכרונות והמשימות שלך.';
 
   @override
   String get connectAiPromptChatGptDetail => 'בלחיצה אחת';
@@ -16114,7 +16114,7 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get recapNotifyBody =>
-      'בכל ערב, Omi מסכם את היום שלך: רגעים בולטים, החלטות ומשימות. הפעילו התראות כדי לקבל אותו מיד כשהוא מוכן.';
+      'Omi מסכם את היום שלך: הרגעים הבולטים, ההחלטות והמשימות. הפעל התראות כדי לקבל כל סיכום ברגע שהוא מוכן.';
 
   @override
   String get recapNotifyAllow => 'הפעלת התראות';

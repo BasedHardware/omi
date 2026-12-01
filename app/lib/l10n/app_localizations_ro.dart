@@ -16307,7 +16307,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get recapNotifyBody =>
-      'În fiecare seară, Omi îți rezumă ziua: momentele importante, deciziile și sarcinile. Activează notificările ca să primești rezumatul imediat ce este gata.';
+      'Omi îți face rezumatul zilei: cele mai importante momente, decizii și sarcini. Activează notificările ca să primești fiecare rezumat imediat ce este gata.';
 
   @override
   String get recapNotifyAllow => 'Activează notificările';

@@ -16225,7 +16225,7 @@ class AppLocalizationsDa extends AppLocalizations {
 
   @override
   String get recapNotifyBody =>
-      'Hver aften opsummerer Omi din dag: højdepunkterne, beslutningerne og opgaverne. Slå notifikationer til, så du får den, lige når den er klar.';
+      'Omi opsummerer din dag: højdepunkterne, beslutningerne og opgaverne. Slå notifikationer til, så du får hver opsummering, så snart den er klar.';
 
   @override
   String get recapNotifyAllow => 'Slå notifikationer til';

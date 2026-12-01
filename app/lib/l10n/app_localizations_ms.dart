@@ -16277,7 +16277,7 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get recapNotifyBody =>
-      'Setiap petang, Omi merumuskan hari anda: sorotan, keputusan dan tugas. Hidupkan pemberitahuan untuk menerimanya sebaik sahaja tersedia.';
+      'Omi merumuskan hari anda: sorotan, keputusan dan tugasan. Hidupkan pemberitahuan untuk menerima setiap ringkasan sebaik sahaja ia sedia.';
 
   @override
   String get recapNotifyAllow => 'Hidupkan Pemberitahuan';

@@ -16210,14 +16210,14 @@ class AppLocalizationsHi extends AppLocalizations {
   String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor और बहुत कुछ';
 
   @override
-  String get connectAiPromptGearHint => 'Settings में कभी भी ChatGPT, Claude या अपने एजेंट कनेक्ट करें।';
+  String get connectAiPromptGearHint => 'सेटिंग्स में कभी भी ChatGPT, Claude या अपने एजेंट कनेक्ट करें।';
 
   @override
   String get recapNotifyTitle => 'आपका दैनिक सारांश तैयार है';
 
   @override
   String get recapNotifyBody =>
-      'हर शाम, Omi आपके दिन का सारांश देता है: खास बातें, फैसले और काम। तैयार होते ही पाने के लिए नोटिफ़िकेशन चालू करें।';
+      'Omi आपके दिन का सार बताता है: खास बातें, फैसले और काम। हर सारांश तैयार होते ही पाने के लिए नोटिफ़िकेशन चालू करें।';
 
   @override
   String get recapNotifyAllow => 'नोटिफ़िकेशन चालू करें';

@@ -16226,7 +16226,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String connectClaudeClientIdHint(String clientId) {
-    return 'Claude bir OAuth Client ID isterse $clientId değerini girin ve client secret alanını boş bırakın.';
+    return 'Claude bir OAuth Client ID isterse $clientId değerini girin ve İstemci Gizli Anahtarı alanını boş bırakın.';
   }
 
   @override
@@ -16246,7 +16246,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get recapNotifyBody =>
-      'Omi her akşam gününüzü özetler: öne çıkanlar, kararlar ve görevler. Hazır olur olmaz almak için bildirimleri açın.';
+      'Omi gününüzü özetler: öne çıkanlar, kararlar ve görevler. Her özeti hazır olur olmaz almak için bildirimleri açın.';
 
   @override
   String get recapNotifyAllow => 'Bildirimleri Aç';

@@ -20022,9 +20022,9 @@
     "@recapNotifyTitle": {
         "description": "Title of a sheet on Home that shows the user's latest daily recap (an evening summary of their day) and asks to turn on notifications."
     },
-    "recapNotifyBody": "Every evening, Omi recaps your day: the highlights, decisions, and tasks. Turn on notifications to get it the moment it's ready.",
+    "recapNotifyBody": "Omi recaps your day: the highlights, decisions, and tasks. Turn on notifications to get each recap the moment it's ready.",
     "@recapNotifyBody": {
-        "description": "Body of the daily recap notification sheet: explains what the daily recap is and why to turn on notifications."
+        "description": "Body of the daily recap notification sheet: explains what the daily recap is and why to turn on notifications. The recap time is user-configurable, so no time of day is named. Use the same informal second person as the app's other strings."
     },
     "recapNotifyAllow": "Turn On Notifications",
     "@recapNotifyAllow": {

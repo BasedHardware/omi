@@ -1,5 +1,5 @@
 // A one-time callout that points at Home's Settings gear: the page around it dims, the gear stays
-// lit inside a ring, and a bubble under it says what lives there. Shown after someone closes the
+// lit inside a ring, and a card under it says what lives there. Shown after someone closes the
 // Connect AI page with the X, so they learn where to find it again.
 
 import 'dart:math' as math;
@@ -32,19 +32,34 @@ Future<bool> showSettingsGearHint(BuildContext context, {required GlobalKey anch
   return true;
 }
 
-class SettingsGearHint extends StatelessWidget {
+class SettingsGearHint extends StatefulWidget {
   const SettingsGearHint({super.key, required this.anchor, required this.message});
 
   /// The gear's rectangle in the overlay's coordinates.
   final Rect anchor;
   final String message;
 
+  @override
+  State<SettingsGearHint> createState() => _SettingsGearHintState();
+}
+
+class _SettingsGearHintState extends State<SettingsGearHint> {
   static const double _ringPadding = 6;
   static const double _bubbleMaxWidth = 280;
   static const double _arrowSize = 10;
 
+  bool _closed = false;
+
+  /// Got It and the scrim both close; a second tap while the hint fades must not pop Home.
+  void _close() {
+    if (_closed) return;
+    _closed = true;
+    Navigator.of(context).pop();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final anchor = widget.anchor;
     final l10n = context.l10n;
     final screen = MediaQuery.sizeOf(context);
     final hole = Rect.fromCircle(center: anchor.center, radius: anchor.longestSide / 2 + _ringPadding);
@@ -54,13 +69,12 @@ class SettingsGearHint extends StatelessWidget {
         .clamp(OmiSpacing.lg, screen.width - OmiSpacing.lg - bubbleWidth)
         .toDouble();
     final bubbleTop = hole.bottom + _arrowSize + OmiSpacing.xs;
-    final close = Navigator.of(context).pop;
     return Stack(
       children: [
         Positioned.fill(
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: close,
+            onTap: _close,
             // The scrim is dark in both appearances, so the ring is white in both.
             child: CustomPaint(painter: _ScrimPainter(hole: hole, ring: Colors.white)),
           ),
@@ -68,14 +82,15 @@ class SettingsGearHint extends StatelessWidget {
         Positioned(
           left: anchor.center.dx - _arrowSize,
           top: hole.bottom + OmiSpacing.xs,
-          child: CustomPaint(size: const Size(_arrowSize * 2, _arrowSize), painter: _ArrowPainter(OmiColors.accent)),
+          child: CustomPaint(size: const Size(_arrowSize * 2, _arrowSize), painter: _ArrowPainter(OmiColors.surface1)),
         ),
         Positioned(
           left: bubbleLeft,
           top: bubbleTop,
           width: bubbleWidth,
           child: Material(
-            color: OmiColors.accent,
+            // The page's card colour, so the standard text button reads on it in both appearances.
+            color: OmiColors.surface1,
             borderRadius: OmiRadius.lgAll,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.md, OmiSpacing.xs, OmiSpacing.xs),
@@ -88,20 +103,18 @@ class SettingsGearHint extends StatelessWidget {
                     child: Padding(
                       padding: const EdgeInsets.only(right: OmiSpacing.sm),
                       child: Text(
-                        message,
-                        style: OmiType.subhead.copyWith(color: OmiColors.onAccent, fontWeight: FontWeight.w500),
+                        widget.message,
+                        style: OmiType.subhead.copyWith(fontWeight: FontWeight.w500),
                       ),
                     ),
                   ),
                   Align(
                     alignment: Alignment.centerRight,
-                    child: OmiButton(
+                    child: OmiButton.tertiary(
                       key: const ValueKey('settings_gear_hint_got_it'),
                       label: l10n.gotIt,
                       size: OmiButtonSize.compact,
-                      // Text-only on the accent bubble.
-                      colors: OmiButtonColors(background: Colors.transparent, foreground: OmiColors.onAccent),
-                      onPressed: close,
+                      onPressed: _close,
                     ),
                   ),
                 ],

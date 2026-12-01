@@ -15998,7 +15998,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get recapNotifyTitle => '오늘의 요약이 준비됐어요';
 
   @override
-  String get recapNotifyBody => '매일 저녁 Omi가 하루의 주요 내용, 결정 사항, 작업을 요약해 드립니다. 준비되는 즉시 받으려면 알림을 켜세요.';
+  String get recapNotifyBody => 'Omi가 하루의 주요 내용, 결정 사항, 작업을 요약해 드려요. 요약이 준비되는 즉시 받으려면 알림을 켜세요.';
 
   @override
   String get recapNotifyAllow => '알림 켜기';

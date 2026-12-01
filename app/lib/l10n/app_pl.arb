@@ -4937,6 +4937,6 @@
     "connectAgentOtherAgentDetail": "Claude Code, Codex, Cursor i inne",
     "connectAiPromptGearHint": "Połącz ChatGPT, Claude lub swoje agenty w dowolnym momencie w Ustawieniach.",
     "recapNotifyTitle": "Twoje dzienne podsumowanie jest gotowe",
-    "recapNotifyBody": "Każdego wieczoru Omi podsumowuje Twój dzień: najważniejsze wydarzenia, decyzje i zadania. Włącz powiadomienia, aby otrzymać je od razu po przygotowaniu.",
+    "recapNotifyBody": "Omi podsumowuje Twój dzień: najważniejsze wydarzenia, decyzje i zadania. Włącz powiadomienia, aby otrzymywać każde podsumowanie, gdy tylko będzie gotowe.",
     "recapNotifyAllow": "Włącz powiadomienia"
 }

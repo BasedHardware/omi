@@ -4902,6 +4902,6 @@
     "connectAgentOtherAgentDetail": "Claude Code、Codex、Cursorなど",
     "connectAiPromptGearHint": "設定からいつでもChatGPT、Claude、その他のエージェントを連携できます。",
     "recapNotifyTitle": "今日のまとめができました",
-    "recapNotifyBody": "毎晩、Omiが一日のハイライトや決定事項、タスクをまとめます。通知をオンにすると、できた瞬間に受け取れます。",
+    "recapNotifyBody": "Omiが1日のハイライトや決定事項、タスクをまとめます。通知をオンにすると、まとめができ次第届きます。",
     "recapNotifyAllow": "通知をオンにする"
 }

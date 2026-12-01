@@ -4937,6 +4937,6 @@
     "connectAgentOtherAgentDetail": "Claude Code, Codex, Cursor e mais",
     "connectAiPromptGearHint": "Conecte o ChatGPT, o Claude ou os seus agentes a qualquer momento em Definições.",
     "recapNotifyTitle": "O seu resumo diário está pronto",
-    "recapNotifyBody": "Todas as noites, o Omi resume o seu dia: destaques, decisões e tarefas. Ative as notificações para receber o resumo assim que estiver pronto.",
+    "recapNotifyBody": "Omi resume seu dia: os destaques, decisões e tarefas. Ative as notificações para receber cada resumo assim que estiver pronto.",
     "recapNotifyAllow": "Ativar notificações"
 }

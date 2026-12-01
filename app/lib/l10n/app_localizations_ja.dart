@@ -15990,7 +15990,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get recapNotifyTitle => '今日のまとめができました';
 
   @override
-  String get recapNotifyBody => '毎晩、Omiが一日のハイライトや決定事項、タスクをまとめます。通知をオンにすると、できた瞬間に受け取れます。';
+  String get recapNotifyBody => 'Omiが1日のハイライトや決定事項、タスクをまとめます。通知をオンにすると、まとめができ次第届きます。';
 
   @override
   String get recapNotifyAllow => '通知をオンにする';

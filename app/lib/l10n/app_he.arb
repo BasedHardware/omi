@@ -12404,8 +12404,8 @@
     "disconnectClaude": "ניתוק Claude",
     "disconnectClaudeQuestion": "לנתק את Claude?",
     "disconnectClaudeMessage": "Claude לא יוכל יותר לקרוא את הזיכרונות, השיחות או המשימות שלך ב-Omi.",
-    "connectAiPromptTitle": "הוסיפו את Omi לכלי ה-AI שכבר משתמשים בו",
-    "connectAiPromptSubtitle": "התחברו פעם אחת, ואז שאלו על השיחות, הזיכרונות והמשימות שלכם.",
+    "connectAiPromptTitle": "הוסף את Omi לכלי ה-AI שאתה כבר משתמש בו",
+    "connectAiPromptSubtitle": "התחבר פעם אחת, ואז שאל על השיחות, הזיכרונות והמשימות שלך.",
     "connectAiPromptChatGptDetail": "בלחיצה אחת",
     "connectAiPromptClaudeDetail": "כדקה",
     "connectAiPromptNoAiTools": "אני לא משתמש/ת בכלי AI",
@@ -12414,6 +12414,6 @@
     "connectAgentOtherAgentDetail": "Claude Code, Codex, Cursor ועוד",
     "connectAiPromptGearHint": "אפשר לחבר את ChatGPT, את Claude או את הסוכנים שלך בכל עת דרך ההגדרות.",
     "recapNotifyTitle": "הסיכום היומי שלך מוכן",
-    "recapNotifyBody": "בכל ערב, Omi מסכם את היום שלך: רגעים בולטים, החלטות ומשימות. הפעילו התראות כדי לקבל אותו מיד כשהוא מוכן.",
+    "recapNotifyBody": "Omi מסכם את היום שלך: הרגעים הבולטים, ההחלטות והמשימות. הפעל התראות כדי לקבל כל סיכום ברגע שהוא מוכן.",
     "recapNotifyAllow": "הפעלת התראות"
 }
