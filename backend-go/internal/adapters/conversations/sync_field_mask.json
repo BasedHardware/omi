@@ -48,6 +48,7 @@
     "starred": false,
     "suggested_summarization_apps": [],
     "summary_covers_through": null,
+    "sync_relevance": null,
     "terminal_no_derived_effects": null,
     "tile_state": null,
     "title_locked": null,
@@ -89,7 +90,6 @@
     "source",
     "started_at",
     "sync_content_revision",
-    "sync_relevance",
     "updated_at"
   ],
   "transcript_storage_fields": [
