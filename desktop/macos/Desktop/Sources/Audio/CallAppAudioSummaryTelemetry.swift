@@ -85,8 +85,13 @@ struct MeetingDetectionEvidence: Sendable {
   let titlesReadable: Bool
   let processInputAPIAvailable: Bool
   let mode: String
+  /// The Only Meetings calendar + on-screen rule held on the confirming probe.
+  let calendarScreenMatched: Bool
 
-  init(snapshot: CallAudioSnapshot, mode: AssistantSettings.AudioRecordingMode, processInputAPIAvailable: Bool) {
+  init(
+    snapshot: CallAudioSnapshot, mode: AssistantSettings.AudioRecordingMode, processInputAPIAvailable: Bool,
+    calendarScreenMatched: Bool = false
+  ) {
     var bundles = MeetingCallObservation.nativeApps(snapshot: snapshot)
     let windows = MeetingCallObservation.liveBrowserWindows(
       snapshot: snapshot, processInputAPIAvailable: processInputAPIAvailable)
@@ -101,6 +106,7 @@ struct MeetingDetectionEvidence: Sendable {
     titlesReadable = snapshot.browserTitlesReadable
     self.processInputAPIAvailable = processInputAPIAvailable
     self.mode = mode.rawValue
+    self.calendarScreenMatched = calendarScreenMatched
   }
 
   var properties: [String: Any] {
@@ -108,6 +114,7 @@ struct MeetingDetectionEvidence: Sendable {
       "platform": "macos", "bundle_ids": bundleIDs, "browser_title_matched": titleMatched,
       "browser_titles_readable": titlesReadable, "process_input_api_available": processInputAPIAvailable,
       "recording_mode": mode, "confirmation_seconds": MeetingDetectionTiming.confirmationPeriod,
+      "calendar_screen_matched": calendarScreenMatched,
     ]
   }
 }

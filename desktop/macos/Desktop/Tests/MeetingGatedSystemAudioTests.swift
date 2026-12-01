@@ -51,14 +51,43 @@ import XCTest
     func testJoinedMeetCodeTitleCountsAsABrowserCall() {
       XCTAssertTrue(ConferencingApps.isBrowserCallTitle("Meet - amc-iajq-asx"))
       XCTAssertTrue(ConferencingApps.isBrowserCallTitle("Meet – amc-iajq-asx"))  // en dash
-      XCTAssertFalse(ConferencingApps.isBrowserCallTitle("Meet - notacode"))
       XCTAssertFalse(ConferencingApps.isBrowserCallTitle("Meeting notes - Acme"))
+      XCTAssertFalse(ConferencingApps.isBrowserCallTitle("Meet the team - Acme"))
+      XCTAssertFalse(ConferencingApps.isBrowserCallTitle("Notes - Meet - Acme"))
 
       // The keyword shapes must keep matching: this replaced an inline keyword loop.
       XCTAssertTrue(ConferencingApps.isBrowserCallTitle("Google Meet — Standup"))
       XCTAssertTrue(ConferencingApps.isBrowserCallTitle("https://meet.google.com/abc-defg"))
       XCTAssertTrue(ConferencingApps.isBrowserCallTitle("Teams - Microsoft Teams"))
       XCTAssertFalse(ConferencingApps.isBrowserCallTitle("GitHub - omi"))
+    }
+
+    /// SCA-6159: a Meet that belongs to a calendar event is titled with the event name, not the
+    /// bare code (incident 449565eb's Chrome window: "Meet - Omi feedback call: David / Tristan").
+    /// The code-only pattern missed it, so Only Meetings never confirmed that Chrome call.
+    func testNamedMeetTabTitleCountsAsABrowserCall() {
+      for title in [
+        "Meet - GCP // Omi Sync",
+        "Meet – Omi feedback call: David / Tristan",  // en dash
+        "Meet — Weekly Update 🔊",  // em dash
+        "Meet - Quick chat (Priya Natarajan) - Camera and microphone recording",
+        "Meet - notacode",
+      ] {
+        XCTAssertTrue(ConferencingApps.isBrowserCallTitle(title), title)
+      }
+      XCTAssertNil(
+        ConferencingApps.meetingCode(fromTitle: "Meet - GCP // Omi Sync"),
+        "a named Meet carries no code identity")
+
+      let snapshot = CallAudioSnapshot(
+        processes: [.init(bundleID: "com.google.chrome.helper", pid: 2, isRunningInput: true, isRunningOutput: true)],
+        defaultInputDeviceID: 1,
+        browserWindows: [.init(bundleID: "com.google.chrome", title: "Meet - GCP // Omi Sync")])
+      XCTAssertTrue(
+        MeetingCallObservation.isDetected(snapshot: snapshot, mode: .onlyMeetings, processInputAPIAvailable: true))
+      XCTAssertTrue(
+        MeetingCallObservation.isDetected(snapshot: snapshot, mode: .always, processInputAPIAvailable: true),
+        "Chrome holding the mic is corroborated by the named Meet window")
     }
 
     func testBrowserRequiresCallKeywordInTitle() {

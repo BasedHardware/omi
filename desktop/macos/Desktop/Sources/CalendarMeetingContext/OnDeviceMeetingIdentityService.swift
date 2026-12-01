@@ -386,7 +386,7 @@ enum OnDeviceMeetingIdentityExtractor {
   }
 
   /// A joined Meet tab is titled "Meet - <code>" or "Meet - <meeting name>".
-  private static let meetTabTitle = regex("(?i)^meet\\s*[-\u{2013}\u{2014}]\\s*\\S")
+  private static let meetTabTitle = regex(ConferencingApps.browserMeetTabTitlePattern)
   private static let unreadTitlePrefix = regex("^\\(\\d+\\)\\s*")
   private static let titleTrailingNoise = regex("[^\\w)]+$")
   private static let tileMessagingApps = ["telegram", "discord", "slack", "whatsapp"]
