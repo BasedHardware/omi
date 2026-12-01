@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"maps"
 	"testing"
 )
 
@@ -31,9 +32,7 @@ func TestSettledOutboxReceiptComparison(t *testing.T) {
 			t.Parallel()
 			receipt := func(fields map[string]any) *observation {
 				row := map[string]any{"dormant": true, "summary_seen": true}
-				for name, value := range fields {
-					row[name] = value
-				}
+				maps.Copy(row, fields)
 				return &observation{Derived: map[string]any{key: row}}
 			}
 			python, goRun := receipt(tc.py), receipt(tc.goRow)

@@ -16,9 +16,9 @@ func approvedSettledOutboxDifference(path string, python, goRun *observation) st
 		return ""
 	}
 	key := "sync_reprocess_outbox/" + id
-	pyReceipt, _ := python.Derived[key].(map[string]any)
-	goReceipt, _ := goRun.Derived[key].(map[string]any)
-	if !settledOutboxReceipt(pyReceipt) || !settledOutboxReceipt(goReceipt) {
+	pyReceipt, pyOK := python.Derived[key].(map[string]any)
+	goReceipt, goOK := goRun.Derived[key].(map[string]any)
+	if !pyOK || !goOK || !settledOutboxReceipt(pyReceipt) || !settledOutboxReceipt(goReceipt) {
 		return ""
 	}
 	py, pyPresent := pyReceipt[field]
