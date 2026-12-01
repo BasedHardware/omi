@@ -53,9 +53,15 @@ Release admission:
 python3 "$writer" inverse --admitted inverse-admission.json --journal shadow-percent-journal.json > inverse.ndjson
 ```
 
-The journal records completed inverse writes as well. If a later target fails
-before its inverse PATCH is sent, a fresh inverse preview will select only the
-remaining target. Keep the same journal for recovery.
+The journal records completed inverse writes. If primary is restored and T4
+is left in `inverseInFlight`, keep the same journal and generate a fresh inverse
+preview. It selects only T4 while its UID, generation, template hash and
+percent 0 still match the recorded post-forward state. Primary must match
+its post-inverse identity. The fresh server comparison and conditional PATCH
+are required again. An earlier inverse request and its retry cannot both
+apply because each tests resourceVersion and percent 0. If a write response
+was lost and the live state has already changed, reconcile it with the API
+audit before retrying.
 
 ## Serving verification
 

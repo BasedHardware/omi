@@ -138,7 +138,10 @@ def inverse_targets(journal, observed):
         record = journal["deployments"][name]
         actual = observed[name]
         phase = record["phase"]
-        if phase == "applied":
+        if phase in ("applied", "inverseInFlight"):
+            # An interrupted inverse can be retried while the post-forward state
+            # still matches. Even at the same resourceVersion, the old and new
+            # PATCH both test that version and percent 0, so only one can commit.
             require(same_template_version(actual, record["postForward"]), f"{name}: post-forward identity drift")
             selected.append(name)
         elif phase == "reverted":
