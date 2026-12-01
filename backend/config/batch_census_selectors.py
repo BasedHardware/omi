@@ -139,20 +139,6 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'Select explicitly recoverable due debt',
         '9fb189fd290b893b22a2aad89f5f8442d0b30467532ea2a98c4d8018d7e27951',
     ),
-    'database.conversations_v3._admitted_units': SelectorException(
-        'Conversations v3 builder',
-        'Not a recurring selector: one owner\'s units captured in the windows just before and after an older '
-        'device-sync stretch the builder holds (its own span excluded), read to see whether the next file of that '
-        'talk is still being transcribed or projected (#26927). The state filter only narrows the page; every row is '
-        'judged by its own fields',
-        16,
-        'only once a held stretch\'s landing deadline has passed and then at most once a minute (a stored look still '
-        'ahead skips the read), for at most 15 minutes after its first landing, for owners on '
-        'CONVERSATIONS_V3_SETTLE_OLDER_OWNERS; pages share the pass\'s 32-document SiblingReads allowance',
-        date(2027, 3, 1),
-        'Remove with the older-stretch settlement allowlist once a landing receipt carries the pending successor',
-        '7a6ddd4696fa0559bf7996cd05557d425a8058bd3508c399f73ecd95dedd0c17',
-    ),
     'database.batch_pipeline_quarantine_recovery.fresh_recovery_candidates': SelectorException(
         'Goal: Pipeline',
         'Lately admitted quarantines with no recovery intent; the lower bound on admission time keeps older '

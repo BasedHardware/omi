@@ -85,16 +85,13 @@ from config.conversations_v3 import (
 from utils.batch_pipeline import empty_transcription
 from utils.sync import capture_end
 from utils.conversations.v3.outline import (
-    AUDIO_FILE_MAX,
-    PENDING_UNIT,
-    SETTLE_CAP,
-    SETTLE_RECHECK,
     SETTLE_UNTIL,
     SUCCESSOR_HOLD,
     UNLOADED_PENDING_SIBLING,
     capture_span_without_transcript,
     device_sync_landing,
     instant,
+    settle_older_deadline,
     shifted,
 )
 from utils.conversations import terminal_settled
@@ -958,8 +955,10 @@ def _held_sync_clusters(recordings, now, silence_gap, lock_delay):
         start, end = capture_span_without_transcript(row, lock_delay)
         if start is None or end is None:
             continue
+        # Freshly landed old speech is held until the same deadline the plan uses (``settle_older_deadline``).
+        due = settle_older_deadline([row], end) if landed is not None else None
         if instant(row.get(policy.SETTLE_UNTIL_FIELD)) is not None or (
-            landed is not None and now - landed < lock_delay and landed - end >= lock_delay
+            due is not None and now < due and landed - end >= lock_delay
         ):
             seeds.append((device, start, end, row))
     clusters = []
@@ -1035,195 +1034,6 @@ def _pending_sibling(
     return None
 
 
-# A batch unit in one of these states was admitted and has not landed its transcript yet. A ``committed`` unit has
-# its transcript but still owes speech assignment until projection acknowledges it (``delivered_at``).
-PENDING_UNIT_STATES = frozenset(
-    ('ready', 'retry', 'leased', 'provider_pending', 'provider_running', 'result_ready', 'vendor_held')
-)
-# Committed units whose recovery settled them away from projection: they will never assign speech.
-SETTLED_RECOVERY_STATES = frozenset(('held', 'failed_held', 'cancelled'))
-# Each page asks for at most PENDING_UNIT_PAGE units, taken from the pass's SiblingReads allowance before it is sent
-# (shared with the held-sibling lookup and every load attempt of the pass), within SIBLING_QUERY_SECONDS.
-PENDING_UNIT_PAGE = 16
-# A unit starting this long before the held stretch can still reach it (device-sync files are minutes long).
-PENDING_UNIT_LOOKBACK = timedelta(minutes=30)
-# A unit acknowledged this recently whose speech the loaded recordings do not show yet landed after they were read.
-PENDING_UNIT_RACE = timedelta(minutes=2)
-
-
-def _unit_pending(unit):
-    state = unit.get('state')
-    return state in PENDING_UNIT_STATES or (
-        state == 'committed'
-        and unit.get('delivered_at') is None
-        and unit.get('recovery_state') not in SETTLED_RECOVERY_STATES
-    )
-
-
-def _unit_compatible(unit, row):
-    """Metadata equivalent of ``utils.sync.live_overlap.compatible_capture`` between a job and a held recording:
-    same source, known device and lock state, and both on the device clock (no receipt-clock or estimated-clock
-    run, which never prove adjacency)."""
-    binding = unit.get('projection_binding') or {}
-    device = binding.get('client_device_id')
-    return (
-        isinstance(device, str)
-        and device == row.get('client_device_id')
-        and (binding.get('source') or 'omi') == (row.get('source') or 'omi')
-        and bool(binding.get('is_locked')) == bool(row.get('is_locked'))
-        and unit.get('capture_time_trust') != 'untrusted'
-        and row.get('capture_time_trust') != 'untrusted'
-        and not row.get('sync_clock_run')
-    )
-
-
-def _unit_span(unit):
-    capture_at, seconds = unit.get('capture_at'), unit.get('duration_seconds')
-    if (
-        isinstance(capture_at, bool)
-        or not isinstance(capture_at, (int, float))
-        or not 0 < capture_at < 4e9
-        or isinstance(seconds, bool)
-        or not isinstance(seconds, (int, float))
-        or not 0 <= seconds <= AUDIO_FILE_MAX
-    ):
-        return None
-    start = instant(datetime.fromtimestamp(capture_at, timezone.utc))
-    end = shifted(start, timedelta(seconds=seconds))
-    return (start, end) if start is not None and end is not None else None
-
-
-def _admitted_units(client, uid, left, right, *, limit, timeout, after=None):
-    """The owner's admitted or committed batch units whose capture starts in ``[left, right)`` (epoch seconds), in
-    capture order from ``after`` (``(capture_at, segment_id)`` of the previous page's last unit): metadata only, on the
-    existing (state, owner_key, capture_at, segment_id) index."""
-    from utils.batch_pipeline.scheduler import owner_key
-    from utils.sync.stage import current_stage
-
-    stage = current_stage()
-    if stage not in ('prod', 'dev'):
-        return None
-    query = (
-        client.collection(f'batch_pipeline_{stage}_jobs')
-        .where(filter=FieldFilter('state', 'in', sorted((*PENDING_UNIT_STATES, 'committed'))))
-        .where(filter=FieldFilter('owner_key', '==', owner_key(uid)))
-        .where(filter=FieldFilter('capture_at', '>=', left))
-        .where(filter=FieldFilter('capture_at', '<', right))
-        .order_by('capture_at')
-        .order_by('segment_id')
-        .select(
-            [
-                'state',
-                'capture_at',
-                'segment_id',
-                'duration_seconds',
-                'delivered_at',
-                'recovery_state',
-                'capture_time_trust',
-                'projection_binding.client_device_id',
-                'projection_binding.source',
-                'projection_binding.is_locked',
-            ]
-        )
-    )
-    if after is not None:
-        query = query.start_after({'capture_at': after[0], 'segment_id': after[1]})
-    return [doc.to_dict() or {} for doc in query.limit(limit).stream(retry=FIRESTORE_NO_RETRY, timeout=timeout)]
-
-
-def _settle_look_due(rows, now, lock_delay):
-    """Whether a held stretch needs its pending-unit look in this pass: only once its landing deadline has passed and
-    no stored look is still ahead, so other wakes of the owner add no reads (one look a minute at most)."""
-    landings = [due for row in rows if (due := instant(row.get('v3_speech_landed_at'))) is not None]
-    deadline = shifted(max(landings), lock_delay) if landings else None
-    if deadline is None or now < deadline:
-        return False
-    return not any(
-        (look := instant(row.get(policy.SETTLE_RECHECK_FIELD))) is not None
-        and look == instant(row.get(policy.SETTLE_UNTIL_FIELD))
-        and look > now
-        for row in rows
-    )
-
-
-def _hold_for_pending_units(client, uid, recordings, *, budget, now, silence_gap, lock_delay):
-    """Mark a held device-sync stretch past its landing deadline with a compatible unit next to it in capture time (a
-    gap strictly below the silence gap, as grouping joins speech) whose speech is not on the loaded recordings
-    (``PENDING_UNIT``): the device already uploaded the next file of the talk and it is still being transcribed or
-    projected, or it was assigned after these recordings were read.
-
-    Each stretch reads the windows before and after its own capture span (its own landed units are not read), page
-    by page from the pass's ``SiblingReads`` allowance (documents and time, shared with every load attempt of the
-    pass). A lookup that fails, runs out of allowance or finds nothing marks nothing, so the stretch keeps its landing
-    deadline."""
-    if budget.failed:
-        return
-    try:
-        for _, left, right, rows in _held_sync_clusters(recordings, now, silence_gap, lock_delay):
-            if not _settle_look_due(rows, now, lock_delay):
-                continue
-            windows = (
-                (left - silence_gap - PENDING_UNIT_LOOKBACK, left - policy.CAPTURE_SKEW),
-                (right - policy.CAPTURE_SKEW, right + silence_gap),
-            )
-            if _pending_unit_in(client, uid, budget, windows, rows, left, right, now, silence_gap):
-                for row in rows:
-                    row[PENDING_UNIT] = True
-    except Exception as error:  # an optional lookup: the stretch keeps its landing deadline
-        budget.failed, budget.left = True, 0
-        logger.warning('event=v3_settle_pending_units outcome=unread exception_type=%s', type(error).__name__)
-        record_fallback(component='other', from_mode='load', to_mode='none', reason='other', outcome='degraded')
-
-
-def _pending_unit_in(client, uid, budget, windows, rows, left, right, now, silence_gap):
-    for low, high in windows:
-        after = None
-        while True:
-            if budget.deadline is None:
-                budget.deadline = time.monotonic() + SIBLING_SECONDS
-            remaining = budget.deadline - time.monotonic()
-            limit = min(PENDING_UNIT_PAGE, budget.left)
-            if limit <= 0 or remaining <= 0:
-                return False
-            budget.left -= limit
-            units = _admitted_units(
-                client,
-                uid,
-                low.timestamp(),
-                high.timestamp(),
-                limit=limit,
-                timeout=min(SIBLING_QUERY_SECONDS, remaining),
-                after=after,
-            )
-            if units is None:
-                budget.left += limit
-                return False
-            budget.left += limit - max(1, len(units))
-            for unit in units:
-                span = _unit_span(unit)
-                if span is None or not all(_unit_compatible(unit, row) for row in rows):
-                    continue
-                start, end = span
-                if max(start - right, left - end) >= silence_gap:
-                    continue
-                delivered = unit.get('delivered_at')
-                landed_unseen = (
-                    unit.get('state') == 'committed'
-                    and isinstance(delivered, (int, float))
-                    and not isinstance(delivered, bool)
-                    and 0 < delivered < 4e9
-                    and timedelta(0) <= now - datetime.fromtimestamp(delivered, timezone.utc) < PENDING_UNIT_RACE
-                    and not (start >= left - policy.CAPTURE_SKEW and end <= right + policy.CAPTURE_SKEW)
-                )
-                if _unit_pending(unit) or landed_unseen:
-                    return True
-            if len(units) < limit:
-                break
-            last = units[-1]
-            after = (last.get('capture_at'), last.get('segment_id'))
-    return False
-
-
 @transcript_multipart.bounded_read_attempt
 def load(
     uid,
@@ -1246,7 +1056,6 @@ def load(
     source rows of a closure round are fetched in one batched read instead of one read each. All three
     change how the same documents are fetched, never which."""
     client = firestore_client or get_firestore_client()
-    sibling_reads = sibling_reads or SiblingReads()
     defer_multipart = not conversation_id and multipart_transcript_write_enabled(uid)
     if account_deletion_blocks_user_work(uid):
         raise Conflict('account_deletion')
@@ -1311,22 +1120,12 @@ def load(
             recordings,
             unreadable,
             quarantined=quarantined,
-            budget=sibling_reads,
+            budget=sibling_reads or SiblingReads(),
             now=datetime.now(timezone.utc),
             silence_gap=silence_gap,
             lock_delay=lock_delay,
             margin=margin,
             skip_terminal=skip_terminal,
-        )
-    if recordings and not conversation_id and settle_older_enabled(uid):
-        _hold_for_pending_units(
-            client,
-            uid,
-            recordings,
-            budget=sibling_reads,
-            now=datetime.now(timezone.utc),
-            silence_gap=silence_gap,
-            lock_delay=lock_delay,
         )
     if recordings and not conversation_id:
         # Pending obligation order is not capture order (late sync can be older).
@@ -2374,13 +2173,9 @@ def commit_projection(
             if key == 'builder' and final and clear_pending and settle_older_enabled(uid):
                 # The settlement deadline an older stretch waits for is stored, so the wait survives a pass that
                 # no longer loads the newer speech; a planned or released source clears it.
-                for field, value in (
-                    (policy.SETTLE_UNTIL_FIELD, recording.get(SETTLE_UNTIL)),
-                    (policy.SETTLE_CAP_FIELD, recording.get(SETTLE_CAP)),
-                    (policy.SETTLE_RECHECK_FIELD, recording.get(SETTLE_RECHECK)),
-                ):
-                    if value != observed[rid].get(field):
-                        hold_patch[field] = value
+                deadline = recording.get(SETTLE_UNTIL)
+                if deadline != observed[rid].get(policy.SETTLE_UNTIL_FIELD):
+                    hold_patch[policy.SETTLE_UNTIL_FIELD] = deadline
             if rid in batch_moved or rid in moved:
                 # Merge onto the re-read document; never write the stale snapshot's view of a live source.
                 claims = [c for c in observed[rid].get('claims') or [] if c['conversation_id'] not in replaced]
@@ -2393,7 +2188,7 @@ def commit_projection(
                     claims.extend({'conversation_id': row['id'], **span} for span in spans)
                 # The new speech is still owed to the next pass; leave purge decisions to that pass.
                 update = {
-                    **(hold_patch if recording.get(SETTLE_UNTIL) is not None else {}),
+                    **(hold_patch if hold_patch.get(policy.SETTLE_UNTIL_FIELD) is not None else {}),
                     'claims': unique_claims(claims),
                     'v3_pending': True,
                     'v3_pending_since': observed[rid].get('v3_pending_since')
