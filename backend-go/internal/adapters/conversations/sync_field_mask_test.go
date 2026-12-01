@@ -2,6 +2,27 @@ package conversations
 
 import "testing"
 
+func TestSyncFieldMaskRelevance(t *testing.T) {
+	t.Parallel()
+	fields := make(map[string]any)
+	if err := stageSyncDefaults(fields, nil); err != nil {
+		t.Fatal(err)
+	}
+	if value, present := fields["sync_relevance"]; !present || value != nil {
+		t.Fatalf("expected explicit null sync_relevance, got %v (present: %v)", value, present)
+	}
+
+	for _, hint := range []any{nil, "keep", "review"} {
+		fields := make(map[string]any)
+		if err := stageSyncDefaults(fields, map[string]any{"sync_relevance": hint}); err != nil {
+			t.Fatal(err)
+		}
+		if _, changed := fields["sync_relevance"]; changed {
+			t.Errorf("staged an update over existing sync_relevance %v", hint)
+		}
+	}
+}
+
 func TestSyncFieldMaskAppOutputs(t *testing.T) {
 	t.Parallel()
 	fields := make(map[string]any)
