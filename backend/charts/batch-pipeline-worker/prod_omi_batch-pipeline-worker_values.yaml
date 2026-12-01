@@ -25,10 +25,11 @@ secretName: prod-omi-backend-secrets
 # overnight has to be bought from GCE.
 # The batch-pipeline-pool node minimum must match it (operator-managed,
 # docs/runbooks/batch-vendor-routing-capacity.md).
-# Ceiling 16 (David, 2026-11-16 16:41Z: backlog 25k ready at 8 pods; applied
-# live 16:50Z and persisted here so a worker Helm upgrade keeps it). The pool
-# maximum was 18 then and is 12 now (read 2026-12-01), so 16 is reachable only after
-# the pool maximum is raised again. replicaCount and autoscaling.minReplicas
+# Ceiling 12 (David, 2026-12-01): it matches the batch-pipeline-pool total
+# maximum of 12. The ceiling of 16 (David, 2026-11-16, when the pool maximum was
+# 18) left four workers Pending for good once the pool maximum became 12, and a
+# rollout that waits for every desired replica could never finish. Raise this
+# together with the pool maximum, never ahead of it. Rollback: 16. replicaCount and autoscaling.minReplicas
 # are one floor setting; change both with the matching node pool minimum (see
 # the capacity runbook). Rollback: floor 6 (values-only; the HPA then sheds one
 # worker per 10 minutes). OD-first placement stays unchanged.
@@ -36,7 +37,7 @@ replicaCount: 12
 autoscaling:
   enabled: true
   minReplicas: 12
-  maxReplicas: 16
+  maxReplicas: 12
   balancedPools:
     enabled: false
 # OD-first placement: the worker pins to the on-demand pool so the guaranteed
