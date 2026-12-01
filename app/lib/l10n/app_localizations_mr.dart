@@ -16100,11 +16100,6 @@ class AppLocalizationsMr extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'सेव्ह झाले. नवीन संभाषण सुरू झाले.';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · सर्वात जवळचे';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'म्यूट / अनम्यूट';
 
   @override

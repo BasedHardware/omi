@@ -16,11 +16,15 @@ import 'package:omi/providers/home_provider.dart';
 import 'package:omi/services/capture/capture_coordinator.dart';
 import 'package:omi/services/capture/capture_seams.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
+import 'package:omi/services/live_preview/live_preview_controller.dart';
+import 'package:omi/services/live_preview/live_preview_engine.dart';
+import 'package:omi/services/live_preview/live_preview_telemetry.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/enums.dart';
 
 import '../services/capture/capture_coordinator_test.dart' show environment;
+import '../support/live_preview_fakes.dart';
 
 // Opening the voice profile page from Home or Settings never stops, pauses or absorbs a recording
 // the reader already has running (it may be a meeting): the page does not start and says why.
@@ -112,6 +116,12 @@ class _Capture extends CaptureProvider {
   bool get isPendantBatchRecording => pendantBatch;
   @override
   DateTime? get liveTranscriptStartedAt => conversationStartedAt;
+
+  /// The phone's own speech recogniser, when a test gives it one.
+  LivePreviewController? preview;
+
+  @override
+  LivePreviewController? get livePreview => preview;
 
   @override
   Future<void> suspendBatchModeForOnboarding() async {
@@ -254,6 +264,54 @@ void main() {
       expect(await page.start(), ActivationStart.listening);
       expect(capture.calls, ['suspendBatch']);
       await page.cancel();
+    });
+  });
+
+  group("the phone's own recogniser shows the dictation word by word", () {
+    late FakeLivePreviewEngine engine;
+    late _Capture capture;
+
+    setUp(() {
+      engine = FakeLivePreviewEngine();
+      capture = _Capture(state: RecordingState.deviceRecord, source: 'omi')
+        ..preview = LivePreviewController(
+          engine: engine,
+          telemetry: LivePreviewTelemetry(emit: (_) {}),
+          platform: LivePreviewPlatform.ios,
+          osMajor: 26,
+        );
+    });
+
+    tearDown(() => capture.preview?.dispose());
+
+    test('its words show before the server sends any; leaving the page stops it', () async {
+      final page = _page(capture, expectDevice: true);
+      expect(await page.start(), ActivationStart.listening);
+      await pumpEventQueue();
+      expect(engine.startedLanguages, hasLength(1), reason: 'started without a server grant');
+      final now = DateTime.now();
+      engine.emit('old', 'from before the page', true,
+          startedAt: now.subtract(const Duration(seconds: 30)), endedAt: now.subtract(const Duration(seconds: 28)));
+      engine.emit('p1', 'hello I am working', false,
+          startedAt: now.add(const Duration(seconds: 1)), endedAt: now.add(const Duration(seconds: 2)));
+      await pumpEventQueue();
+      expect(page.liveText.value, 'hello I am working');
+      await page.cancel();
+      await pumpEventQueue();
+      expect(engine.stops, 1);
+      expect(capture.preview!.phase, LivePreviewPhase.inactive);
+    });
+
+    test("the server's words lead; the dictation is still matched on them alone", () async {
+      final page = _page(capture, expectDevice: true);
+      expect(await page.start(), ActivationStart.listening);
+      await pumpEventQueue();
+      capture.conversationStartedAt = DateTime.now();
+      capture.hear();
+      capture.notifyListeners();
+      expect(page.liveText.value, startsWith('Let us go through the quarterly numbers.'));
+      final result = await page.finish(timeout: const Duration(milliseconds: 10));
+      expect(result.transcript, 'Let us go through the quarterly numbers.');
     });
   });
 

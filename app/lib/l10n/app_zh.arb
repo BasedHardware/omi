@@ -4854,7 +4854,6 @@
     "firstMemoryFreeTalkDevice": "直接说就好。您的 Omi 已在收听，无需按任何按钮。",
     "deviceOnboardingSkipStep": "跳过此步骤",
     "playbackSkipForward": "前进 {seconds} 秒",
-    "accessoryPickerNearestName": "{name} · 最近",
     "voiceProfileNotesOnTheWay": "您的笔记即将显示在首页",
     "permissionPrimingNotificationsBody": "Omi 会发送对话摘要、任务提醒和来自您应用的回复。您可以随时在“设置”中更改此项。",
     "consentPromiseNoTraining": "我们的 AI 合作伙伴不会使用您的对话训练模型。",

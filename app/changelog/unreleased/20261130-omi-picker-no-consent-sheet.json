@@ -1,0 +1,4 @@
+{
+  "change": "Pairing your Omi no longer asks to find nearby accessories first, and offers the Omi held next to your phone.",
+  "platforms": ["ios"]
+}

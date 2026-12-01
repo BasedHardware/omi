@@ -4854,7 +4854,6 @@
     "firstMemoryFreeTalkDevice": "Puhu vain. Omi kuuntelee jo, eikä painikkeita tarvita.",
     "deviceOnboardingSkipStep": "Ohita tämä vaihe",
     "playbackSkipForward": "{seconds} sekuntia eteenpäin",
-    "accessoryPickerNearestName": "{name} · Lähin",
     "voiceProfileNotesOnTheWay": "Muistiinpanosi ovat matkalla etusivulle",
     "permissionPrimingNotificationsBody": "Omi lähettää keskusteluyhteenvetoja, tehtävämuistutuksia ja vastauksia sovelluksistasi. Voit muuttaa tätä milloin tahansa asetuksissa.",
     "consentPromiseNoTraining": "Tekoälykumppanimme eivät kouluta mallejaan keskusteluillasi.",

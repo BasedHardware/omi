@@ -16090,11 +16090,6 @@ class AppLocalizationsCs extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'Uloženo. Začala nová konverzace.';
 
   @override
-  String accessoryPickerNearestName(String name) {
-    return '$name · Nejbližší';
-  }
-
-  @override
   String get deviceOnboardingDoubleTapMute => 'Ztlumit / Zrušit ztlumení';
 
   @override
