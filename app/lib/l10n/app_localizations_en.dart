@@ -16122,6 +16122,89 @@ class AppLocalizationsEn extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Using another device? See all supported devices';
 
   @override
+  String get connectAgentChatApps => 'Chat Apps';
+
+  @override
+  String get connectClaudeTitle => 'Connect Claude';
+
+  @override
+  String get connectClaudeSubtitle =>
+      'Takes about a minute. You add Omi once in Claude, and it works on your phone and computer.';
+
+  @override
+  String get connectClaudeStepCopy => 'We copy Omi\'s server link';
+
+  @override
+  String get connectClaudeStepCopyBody => 'It\'s on your clipboard when Claude opens.';
+
+  @override
+  String get connectClaudeStepAdd => 'Paste it into a custom connector';
+
+  @override
+  String get connectClaudeStepAddBody => 'Claude opens to Add custom connector. Name it Omi and paste the link.';
+
+  @override
+  String get connectClaudeStepApprove => 'Tap Add, then Connect, and sign in to Omi';
+
+  @override
+  String get connectClaudeStepApproveBody =>
+      'Use the same account you use here, then come back. We check the connection automatically.';
+
+  @override
+  String get connectClaudeOpen => 'Copy Link and Open Claude';
+
+  @override
+  String get disconnectClaude => 'Disconnect Claude';
+
+  @override
+  String get disconnectClaudeQuestion => 'Disconnect Claude?';
+
+  @override
+  String get disconnectClaudeMessage =>
+      'Claude will no longer be able to read your Omi memories, conversations, or tasks.';
+
+  @override
+  String get connectAiPromptTitle => 'Bring Omi into the AI you already use';
+
+  @override
+  String get connectAiPromptSubtitle => 'Connect once, then ask about your conversations, memories, and tasks.';
+
+  @override
+  String get connectAiPromptChatGptDetail => 'One tap';
+
+  @override
+  String get connectAiPromptClaudeDetail => 'About a minute';
+
+  @override
+  String get connectAiPromptNoAiTools => 'I Don\'t Use AI Tools';
+
+  @override
+  String connectClaudeClientIdHint(String clientId) {
+    return 'If Claude asks for an OAuth Client ID, enter $clientId and leave the client secret blank.';
+  }
+
+  @override
+  String connectAiPromptSettingsHint(String destination) {
+    return 'You can connect anytime in Settings › $destination.';
+  }
+
+  @override
+  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor, and more';
+
+  @override
+  String get connectAiPromptGearHint => 'Connect ChatGPT, Claude, or your agents anytime in Settings.';
+
+  @override
+  String get recapNotifyTitle => 'Your daily recap is ready';
+
+  @override
+  String get recapNotifyBody =>
+      'Omi recaps your day: the highlights, decisions, and tasks. Turn on notifications to get each recap the moment it\'s ready.';
+
+  @override
+  String get recapNotifyAllow => 'Turn On Notifications';
+
+  @override
   String get livePreviewLiveTextReason => 'See your words appear as you talk.';
 
   @override

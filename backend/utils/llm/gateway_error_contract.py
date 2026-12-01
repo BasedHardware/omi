@@ -376,7 +376,8 @@ def retryable_provider_failure_http_exception(error: BaseException, *, route: st
     switch is off, so the caller re-raises the original error and genuine
     Omi-side bugs keep their loud 500.
     """
-    failure_class = retryable_provider_failure_class(error)
+    budget_cut = isinstance(error, RequestDeadlineExceeded)
+    failure_class = 'request_budget_exhausted' if budget_cut else retryable_provider_failure_class(error)
     if failure_class is None or not retryable_provider_failure_answer_enabled():
         return None
     record_retryable_processing_response(failure_class, route)
@@ -391,11 +392,7 @@ def retryable_provider_failure_http_exception(error: BaseException, *, route: st
     # Name the raise site so the route-level 503 hook logs one attributable
     # WARNING line; the tag is metadata only and the response is unchanged.
     return retryable_processing_response(
-        (
-            'request_budget_exhausted'
-            if isinstance(error, RequestDeadlineExceeded)
-            else 'conversation_processing_retryable'
-        ),
+        'request_budget_exhausted' if budget_cut else 'conversation_processing_retryable',
         failure_class=failure_class,
     )
 
@@ -414,7 +411,7 @@ def retryable_processing_response(raise_site: str, *, failure_class: str | None 
 def retryable_processing_response_failure_class(error: HTTPException) -> str | None:
     if not is_retryable_processing_http_exception(error):
         return None
-    default = 'timeout' if raise_site_of(error) == 'request_budget_exhausted' else 'other'
+    default = 'request_budget_exhausted' if raise_site_of(error) == 'request_budget_exhausted' else 'other'
     return getattr(error, 'omi_retryable_processing_failure_class', default)
 
 

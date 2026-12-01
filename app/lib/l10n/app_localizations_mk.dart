@@ -16211,6 +16211,90 @@ class AppLocalizationsMk extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Користите друг уред? Видете ги сите поддржани уреди';
 
   @override
+  String get connectAgentChatApps => 'Апликации за разговор';
+
+  @override
+  String get connectClaudeTitle => 'Поврзи Claude';
+
+  @override
+  String get connectClaudeSubtitle =>
+      'Трае околу една минута. Додајте го Omi во Claude еднаш и ќе работи на телефонот и компјутерот.';
+
+  @override
+  String get connectClaudeStepCopy => 'Ја копираме серверската врска на Omi';
+
+  @override
+  String get connectClaudeStepCopyBody => 'Врската ќе биде во таблата со исечоци кога ќе се отвори Claude.';
+
+  @override
+  String get connectClaudeStepAdd => 'Залепете ја во приспособен конектор';
+
+  @override
+  String get connectClaudeStepAddBody =>
+      'Во Claude ќе се отвори формуларот за додавање приспособен конектор. Наречете го Omi и залепете ја врската.';
+
+  @override
+  String get connectClaudeStepApprove => 'Допрете Додај, потоа Поврзи и најавете се во Omi';
+
+  @override
+  String get connectClaudeStepApproveBody =>
+      'Користете ја истата сметка како овде, па вратете се. Автоматски ќе ја провериме врската.';
+
+  @override
+  String get connectClaudeOpen => 'Копирај врска и отвори Claude';
+
+  @override
+  String get disconnectClaude => 'Исклучи го Claude';
+
+  @override
+  String get disconnectClaudeQuestion => 'Да го исклучите Claude?';
+
+  @override
+  String get disconnectClaudeMessage =>
+      'Claude повеќе нема да може да ги чита вашите Omi спомени, разговори или задачи.';
+
+  @override
+  String get connectAiPromptTitle => 'Внесете го Omi во AI што веќе го користите';
+
+  @override
+  String get connectAiPromptSubtitle => 'Поврзете еднаш, а потоа прашувајте за вашите разговори, спомени и задачи.';
+
+  @override
+  String get connectAiPromptChatGptDetail => 'Еден допир';
+
+  @override
+  String get connectAiPromptClaudeDetail => 'Околу една минута';
+
+  @override
+  String get connectAiPromptNoAiTools => 'Не користам AI алатки';
+
+  @override
+  String connectClaudeClientIdHint(String clientId) {
+    return 'Ако Claude побара OAuth Client ID, внесете $clientId и оставете го клиентскиот таен клуч празен.';
+  }
+
+  @override
+  String connectAiPromptSettingsHint(String destination) {
+    return 'Може да се поврзете во секое време во Поставки › $destination.';
+  }
+
+  @override
+  String get connectAgentOtherAgentDetail => 'Claude Code, Codex, Cursor и други';
+
+  @override
+  String get connectAiPromptGearHint => 'Поврзете ChatGPT, Claude или вашите агенти во Поставки во секое време.';
+
+  @override
+  String get recapNotifyTitle => 'Вашиот дневен преглед е подготвен';
+
+  @override
+  String get recapNotifyBody =>
+      'Omi го сумира вашиот ден: главните моменти, одлуки и задачи. Вклучете ги известувањата за да го добиете секое резиме веднаш штом ќе биде подготвено.';
+
+  @override
+  String get recapNotifyAllow => 'Вклучи известувања';
+
+  @override
   String get livePreviewLiveTextReason => 'Видете ги вашите зборови како се појавуваат додека зборувате.';
 
   @override

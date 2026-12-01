@@ -97,10 +97,11 @@ class WalListItem extends StatelessWidget {
     }
   }
 
-  Widget _trailing(BuildContext context, SyncProvider syncProvider, bool hasError) {
+  Widget _trailing(BuildContext context, SyncProvider syncProvider, bool hasError, {required bool showBar}) {
     final state = wal.syncDisplayState;
     if (state == WalSyncDisplayState.syncing) {
-      return const OmiSpinner(size: OmiSpinnerSize.small);
+      // The row's progress bar is the indicator when it shows; a spinner beside it repeats it.
+      return showBar ? const SizedBox.shrink() : const OmiSpinner(size: OmiSpinnerSize.small);
     }
     // Refusals recover through the daily policy, including stale error banners.
     // An explicit removal remains available in the full inventory.
@@ -213,7 +214,7 @@ class WalListItem extends StatelessWidget {
                         ),
                         const SizedBox(width: 10),
                         if (displayState != WalSyncDisplayState.outsideRecoveryWindow)
-                          _trailing(context, syncProvider, hasError),
+                          _trailing(context, syncProvider, hasError, showBar: showBar),
                       ],
                     ),
                     if (displayState == WalSyncDisplayState.outsideRecoveryWindow) ...[

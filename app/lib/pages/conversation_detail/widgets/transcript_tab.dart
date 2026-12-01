@@ -670,7 +670,9 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
         final inset = headerInset ? ConversationScrollingHeader.insetOf(context) : 0.0;
         final leading = <(String, Widget)>[
           if (inset > 0) ('page-header-inset', SizedBox(height: inset)),
-          if (provider.isReprocessingOpenConversation || provider.loadingRecordingTranscript)
+          // A reprocess shows in the activity strip under the tabs; this row is only for the recording
+          // transcript load, which has no other indicator.
+          if (provider.loadingRecordingTranscript)
             (
               'speaker-summary-updating',
               const Padding(
