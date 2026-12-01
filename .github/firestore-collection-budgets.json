@@ -37,7 +37,7 @@
       "reads_per_unit_budget": 1,
       "reads_per_day_budget": 288,
       "basis": "planning-bound",
-      "source": "backend/database/transcript_part_retirement.py and backend/deploy/scheduler/jobs.yaml: one checkpoint document read in a single transaction attempt, at most one committed checkpoint write, and 288 scheduled invocations per 24 hours before dispatch retries. Disabled runs incur zero checkpoint operations. Discovery and marker transaction reads use transcript_parts and accounting there is separate.",
+      "source": "backend/database/transcript_part_retirement.py and backend/deploy/scheduler/jobs.yaml: one checkpoint document read in a single transaction attempt, at most one committed checkpoint write, and 288 scheduled invocations per 24 hours before dispatch retries. Disabled runs incur zero checkpoint operations. Related transcript_parts operations are charged separately: discovery returns at most eight markers per invocation and has a one-read minimum plus any index-entry charges. Each marker attempt batches three document reads (marker, parent, account deletion fence). Each edit that supersedes sealed parts adds one marker read per transaction attempt and one marker write on commit; unchanged sealed parts and tail-only edits add neither. Edit volume depends on the enabled cohort and is measured before widening.",
       "reviewed": "2026-12-01"
     },
     {

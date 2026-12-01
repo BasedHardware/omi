@@ -742,14 +742,26 @@ def test_multipart_standard_storage_survives_protection_migration_and_final_pass
         full_rewrite = [
             segment.model_copy(update={'speaker_id': 7, 'speaker_label_source': 'auto'}) for segment in segments
         ]
-        with pytest.raises(transcript_multipart.InvalidMultipartTranscript, match='edit exceeds its write budget'):
-            conversations.promote_final_pass_if_current(
-                uid, card.id, full_rewrite, expected_updated_at=expected, clock_offset=0, firestore_client=client
-            )
+        assert not conversations.promote_final_pass_if_current(
+            uid, card.id, full_rewrite, expected_updated_at=expected, clock_offset=0, firestore_client=client
+        )
         assert card.get().update_time == migrated.update_time
         assert not parts.document(transcript_part_retirement.MARKER_ID).get().exists
 
         proposed = [full_rewrite[0], *segments[1:]]
+        monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', 'off')
+        assert not conversations.promote_final_pass_if_current(
+            uid, card.id, proposed, expected_updated_at=expected, clock_offset=0, firestore_client=client
+        )
+        assert (
+            conversations.update_conversation_segments(
+                uid, card.id, [segment.model_dump() for segment in proposed], firestore_client=client
+            )
+            is False
+        )
+        assert card.get().update_time == migrated.update_time
+        assert not parts.document(transcript_part_retirement.MARKER_ID).get().exists
+        monkeypatch.setenv('CONVERSATIONS_V3_MULTIPART_WRITES', 'on')
         assert conversations.promote_final_pass_if_current(
             uid, card.id, proposed, expected_updated_at=expected, clock_offset=0, firestore_client=client
         )

@@ -26,6 +26,8 @@ import zlib
 from cachetools import TTLCache
 
 from config import object_lake as config
+from google.api_core.exceptions import DeadlineExceeded
+
 from database import _client, transcript_multipart
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
 from utils import encryption
@@ -40,6 +42,10 @@ class TranscriptPointerError(Exception):
 
 class TranscriptPointerFetchError(TranscriptPointerError):
     """Retryable pointer IO failure; never interpret as empty speech."""
+
+
+class MultipartPointerReadExpired(TranscriptPointerFetchError):
+    """A multipart reader needs a fresh parent snapshot before retrying."""
 
 
 class TranscriptBlobAbsent(TranscriptPointerError):
@@ -250,6 +256,8 @@ def preload_pointer(uid, pointer) -> None:
             with transcript_multipart.use_read_deadline(deadline):
                 value = MultipartSegments(ref.decode(uid))
                 deadline.remaining()
+        except (transcript_multipart.MultipartReadExpired, DeadlineExceeded) as error:
+            raise MultipartPointerReadExpired('Multipart transcript read deadline expired') from error
         except (ValueError, TypeError, RecursionError, zlib.error) as error:
             raise TranscriptPointerFetchError('Multipart transcript could not be verified') from error
         _memo().decoded[_memo_key(uid, ref)] = _CachedMultipart(value, deadline)
@@ -277,7 +285,7 @@ def _check_multipart_read_deadline(ref) -> None:
             try:
                 deadline.remaining()
             except transcript_multipart.MultipartReadExpired as error:
-                raise TranscriptPointerFetchError('Multipart transcript read deadline expired') from error
+                raise MultipartPointerReadExpired('Multipart transcript read deadline expired') from error
 
 
 def resolve_pointer(uid: str, pointer: Mapping) -> list:
@@ -302,11 +310,11 @@ def resolve_pointer(uid: str, pointer: Mapping) -> list:
         raise type(value)(str(value)) from None
     if isinstance(value, _CachedMultipart) and value.deadline.expired():
         memo.decoded.pop(key, None)
-        raise TranscriptPointerFetchError('Multipart transcript read deadline expired')
+        raise MultipartPointerReadExpired('Multipart transcript read deadline expired')
     resolved = copy.deepcopy(value.value if isinstance(value, _CachedMultipart) else value)
     if isinstance(value, _CachedMultipart) and value.deadline.expired():
         memo.decoded.pop(key, None)
-        raise TranscriptPointerFetchError('Multipart transcript read deadline expired')
+        raise MultipartPointerReadExpired('Multipart transcript read deadline expired')
     _check_multipart_read_deadline(ref)
     return resolved
 

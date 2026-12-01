@@ -3169,6 +3169,30 @@ def get_mcp_conversations_by_id(
     ]
 
 
+def _read_export_conversation(doc, uid, deadline):
+    raw = doc.to_dict()
+    if not transcript_multipart.is_multipart((raw or {}).get('transcript_segments')):
+        return prepare_conversation_for_read(raw, uid)
+
+    try:
+        with transcript_multipart.use_read_deadline(deadline):
+            deadline.remaining()
+            prepared = prepare_conversation_for_read(raw, uid)
+            deadline.remaining()
+            return prepared
+    except (transcript_multipart.MultipartReadExpired, transcript_pointer.MultipartPointerReadExpired):
+        # An expired page snapshot cannot authorize another attempt. Refresh
+        # just this row and use its new lifetime; a second failure aborts export.
+        check_portability_read()
+        transcript_pointer.clear_memo()
+        deadline = transcript_multipart.ReadDeadline.start()
+        with transcript_multipart.use_read_deadline(deadline):
+            latest = doc.reference.get(timeout=deadline.remaining(), retry=None).to_dict()
+            prepared = prepare_conversation_for_read(latest, uid)
+            deadline.remaining()
+            return prepared
+
+
 def iter_all_conversations(
     uid: str, batch_size: int = 400, include_discarded: bool = True, *, include_recordings: bool = False
 ):
@@ -3182,26 +3206,18 @@ def iter_all_conversations(
         batch_ref = conversations_ref.limit(batch_size)
         if cursor is not None:
             batch_ref = batch_ref.start_after(cursor)
-        batch = []
         deadline = transcript_multipart.ReadDeadline.start()
         snapshots = list(iter_portability_guarded(batch_ref.stream()))
         for doc in snapshots:
             check_portability_read()
-            conv = doc.to_dict()
-            multipart = transcript_multipart.is_multipart((conv or {}).get('transcript_segments'))
-            with transcript_multipart.use_read_deadline(deadline):
-                conv = prepare_conversation_for_read(conv, uid)
+            conv = _read_export_conversation(doc, uid, deadline)
             if conv is None:
                 continue
             if not is_visible_conversation(
                 conv, include_discarded=include_discarded, include_recordings=include_recordings
             ):
                 continue
-            batch.append((conv, multipart))
-        for conv, multipart in batch:
-            if multipart:
-                check_portability_read()
-                deadline.remaining()
+            check_portability_read()
             yield conv
         if len(snapshots) < batch_size:
             break
@@ -5237,7 +5253,11 @@ def update_conversation_segments(
 
     try:
         result = run_preloaded_transactional(client, _write_segments)
-    except (transcript_pointer.TranscriptBlobAbsent, transcript_pointer.TranscriptShredded):
+    except (
+        transcript_pointer.TranscriptBlobAbsent,
+        transcript_pointer.TranscriptShredded,
+        transcript_multipart.InvalidMultipartTranscript,
+    ):
         return False
     if result is not False:
         invalidate_people_stats_cache(uid)
@@ -6078,7 +6098,11 @@ def promote_final_pass_if_current(
 
     try:
         written = run_preloaded_transactional(client, commit)
-    except (transcript_pointer.TranscriptBlobAbsent, transcript_pointer.TranscriptShredded):
+    except (
+        transcript_pointer.TranscriptBlobAbsent,
+        transcript_pointer.TranscriptShredded,
+        transcript_multipart.InvalidMultipartTranscript,
+    ):
         return False
     if written:
         invalidate_people_stats_cache(uid)
