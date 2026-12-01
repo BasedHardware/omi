@@ -14444,12 +14444,15 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'Добивте $days дена бесплатно';
+    return 'Пробајте го Omi Pro бесплатно $days дена';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days дена Omi Pro на наша сметка. Ќе ве потсетиме пред наплата. Откажете кога сакате.';
+  String get trialUpsellCardNote => 'Додајте картичка за да започнете. Денес не плаќате ништо.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'По $days дена почнува платениот план по цената подолу, освен ако не откажете претходно. Откажете во „Поставки > План и користење“.';
   }
 
   @override

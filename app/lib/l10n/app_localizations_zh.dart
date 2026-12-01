@@ -14155,12 +14155,15 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return '已升级为 $days 天免费';
+    return '免费试用 Omi Pro $days 天';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return 'Omi Pro 免费 $days 天。扣费前会提醒你。随时可取消。';
+  String get trialUpsellCardNote => '添加银行卡即可开始。今天无需付款。';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return '$days 天后，除非你提前取消，付费套餐将按下方价格开始。可在“设置 > 套餐与用量”中取消。';
   }
 
   @override

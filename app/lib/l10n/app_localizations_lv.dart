@@ -14413,12 +14413,15 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'Jums $days dienas bez maksas';
+    return 'Izmēģiniet Omi Pro bez maksas $days dienas';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days dienas Omi Pro uz mūsu rēķina. Atgādināsim pirms maksas. Atceliet jebkurā brīdī.';
+  String get trialUpsellCardNote => 'Lai sāktu, pievienojiet karti. Šodien jūs neko nemaksājat.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Pēc $days dienām sāksies maksas plāns par zemāk norādīto cenu, ja vien neatcelsiet iepriekš. Atcelt var sadaļā “Iestatījumi > Plāns un lietojums”.';
   }
 
   @override

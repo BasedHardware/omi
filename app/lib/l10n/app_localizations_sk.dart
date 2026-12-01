@@ -14376,12 +14376,15 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'Získali ste $days dní zadarmo';
+    return 'Vyskúšajte Omi Pro zadarmo na $days dní';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days dní Omi Pro na nás. Pripomenieme sa pred účtovaním. Zrušte kedykoľvek.';
+  String get trialUpsellCardNote => 'Na začiatok pridajte kartu. Dnes nič neplatíte.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Po $days dňoch sa začne platený plán za cenu nižšie, ak predtým nezrušíte. Zrušiť môžete v „Nastavenia > Plán a využitie“.';
   }
 
   @override

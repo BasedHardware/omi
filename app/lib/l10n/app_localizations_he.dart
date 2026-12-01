@@ -14276,12 +14276,15 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'שודרגת ל‑$days ימים חינם';
+    return 'נסו את Omi Pro בחינם ל‑$days ימים';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days ימים של Omi Pro עלינו. נזכיר לך לפני כל חיוב. ביטול בכל עת.';
+  String get trialUpsellCardNote => 'כדי להתחיל, הוסיפו כרטיס. היום לא תשלמו כלום.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'אחרי $days ימים התוכנית בתשלום מתחילה במחיר שלמטה, אלא אם תבטלו לפני כן. ביטול דרך הגדרות, ואז תוכנית ושימוש.';
   }
 
   @override

@@ -14393,12 +14393,15 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return '$days gün ücretsiz kazandın';
+    return 'Omi Pro\'yu $days gün ücretsiz dene';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days gün Omi Pro bizden. Ücret alınmadan önce hatırlatırız. İstediğin zaman iptal et.';
+  String get trialUpsellCardNote => 'Başlamak için bir kart ekle. Bugün hiçbir şey ödemezsin.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return '$days gün sonra, daha önce iptal etmezsen ücretli plan aşağıdaki fiyatla başlar. İptal için Ayarlar > Plan ve Kullanım.';
   }
 
   @override

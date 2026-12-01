@@ -14384,12 +14384,15 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'Sait $days päivää ilmaiseksi';
+    return 'Kokeile Omi Prota ilmaiseksi $days päivää';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days päivää Omi Prota meidän piikkiimme. Muistutamme ennen veloitusta. Peru milloin vain.';
+  String get trialUpsellCardNote => 'Lisää kortti aloittaaksesi. Tänään et maksa mitään.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return '$days päivän jälkeen maksullinen paketti alkaa alla olevalla hinnalla, ellet peru sitä ennen. Peru kohdassa Asetukset > Paketti ja käyttö.';
   }
 
   @override

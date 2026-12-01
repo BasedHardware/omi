@@ -14480,12 +14480,15 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'உங்களுக்கு $days நாள் இலவசம்';
+    return 'Omi Pro-வை $days நாள் இலவசமாக முயற்சிக்கவும்';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days நாள் Omi Pro எங்கள் செலவில். கட்டணத்திற்கு முன் நினைவூட்டுவோம். எப்போது வேண்டுமானாலும் ரத்து செய்யலாம்.';
+  String get trialUpsellCardNote => 'தொடங்க ஒரு கார்டைச் சேர்க்கவும். இன்று நீங்கள் எதுவும் செலுத்த வேண்டாம்.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return '$days நாட்களுக்குப் பிறகு, முன்பே ரத்து செய்யாவிட்டால் கீழே உள்ள விலையில் கட்டணத் திட்டம் தொடங்கும். அமைப்புகள் > திட்டம் & பயன்பாடு பகுதியில் ரத்து செய்யவும்.';
   }
 
   @override

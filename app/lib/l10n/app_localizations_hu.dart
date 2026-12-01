@@ -14437,12 +14437,15 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return '$days nap ingyen a tiéd';
+    return 'Próbáld ki az Omi Prót $days napig ingyen';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days nap Omi Pro, a mi vendégünk vagy. Terhelés előtt emlékeztetünk. Bármikor lemondható.';
+  String get trialUpsellCardNote => 'Az indításhoz adj meg egy kártyát. Ma nem fizetsz semmit.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return '$days nap után a fizetős előfizetés az alábbi áron indul, hacsak nem mondod le előtte. Lemondás: Beállítások > Előfizetés és használat.';
   }
 
   @override

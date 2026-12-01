@@ -14416,12 +14416,15 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'Anda dapat $days hari percuma';
+    return 'Cuba Omi Pro percuma selama $days hari';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days hari Omi Pro percuma daripada kami. Kami ingatkan sebelum dicaj. Batal bila-bila masa.';
+  String get trialUpsellCardNote => 'Tambah kad untuk bermula. Anda tidak membayar apa-apa hari ini.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Selepas $days hari, pelan berbayar anda bermula pada harga di bawah melainkan anda batal lebih awal. Batal di Tetapan > Pelan & Penggunaan.';
   }
 
   @override

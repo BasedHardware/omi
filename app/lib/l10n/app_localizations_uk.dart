@@ -14412,12 +14412,15 @@ class AppLocalizationsUk extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'Вам продовжили безкоштовний період до $days днів';
+    return 'Спробуйте Omi Pro безкоштовно $days днів';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days днів Omi Pro за наш рахунок. Нагадаємо перед списанням. Скасування будь-коли.';
+  String get trialUpsellCardNote => 'Щоб почати, додайте картку. Сьогодні ви нічого не платите.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Через $days днів почнеться платний план за ціною нижче, якщо ви не скасуєте раніше. Скасувати можна в «Налаштування > План та використання».';
   }
 
   @override

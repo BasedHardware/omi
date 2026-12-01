@@ -14380,12 +14380,15 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'Bạn được nâng lên $days ngày miễn phí';
+    return 'Dùng thử Omi Pro miễn phí $days ngày';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days ngày Omi Pro miễn phí. Chúng tôi sẽ nhắc trước khi tính phí. Hủy bất cứ lúc nào.';
+  String get trialUpsellCardNote => 'Thêm thẻ để bắt đầu. Hôm nay bạn không phải trả gì.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'Sau $days ngày, gói trả phí sẽ bắt đầu với giá bên dưới, trừ khi bạn hủy trước. Hủy trong Cài đặt > Gói & Mức sử dụng.';
   }
 
   @override

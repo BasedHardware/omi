@@ -25608,14 +25608,20 @@ abstract class AppLocalizations {
   /// Pocket onboarding arm: trialUpsellTitle
   ///
   /// In en, this message translates to:
-  /// **'You\'ve been upgraded to {days} days free'**
+  /// **'Try Omi Pro free for {days} days'**
   String trialUpsellTitle(int days);
 
-  /// Pocket onboarding arm: trialUpsellBody
+  /// 30-day trial offer sheet: card needed, nothing charged today. Scrolls with the title.
   ///
   /// In en, this message translates to:
-  /// **'{days} days of Omi Pro, on us. We\'ll remind you before anything is charged. Cancel anytime.'**
-  String trialUpsellBody(int days);
+  /// **'Add a card to start. You pay nothing today.'**
+  String get trialUpsellCardNote;
+
+  /// 30-day trial offer sheet: automatic paid renewal and where to cancel. Pinned directly above the price line and Claim button.
+  ///
+  /// In en, this message translates to:
+  /// **'After {days} days, your paid plan starts at the price below unless you cancel first. Cancel in Settings > Plan & Usage.'**
+  String trialUpsellRenewalTerms(int days);
 
   /// Pocket onboarding arm: trialUpsellClaim
   ///

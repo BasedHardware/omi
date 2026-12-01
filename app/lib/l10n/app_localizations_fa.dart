@@ -14377,12 +14377,15 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String trialUpsellTitle(int days) {
-    return 'به $days روز رایگان ارتقا یافتید';
+    return 'Omi Pro را $days روز رایگان امتحان کنید';
   }
 
   @override
-  String trialUpsellBody(int days) {
-    return '$days روز Omi Pro مهمان ما. قبل از هر پرداختی یادآوری می‌کنیم. هر زمان لغو کنید.';
+  String get trialUpsellCardNote => 'برای شروع یک کارت اضافه کنید. امروز چیزی پرداخت نمی‌کنید.';
+
+  @override
+  String trialUpsellRenewalTerms(int days) {
+    return 'بعد از $days روز طرح پولی شما با قیمت زیر شروع می‌شود، مگر اینکه قبل از آن لغو کنید. لغو از تنظیمات، سپس طرح و استفاده.';
   }
 
   @override
