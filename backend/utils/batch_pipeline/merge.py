@@ -5,6 +5,7 @@ import logging
 import math
 import threading
 import time
+from typing import TypeGuard
 
 from google.api_core.exceptions import Aborted, FailedPrecondition, GoogleAPICallError
 
@@ -170,7 +171,7 @@ def _fresh_pick(
     return None, None
 
 
-def _number(value) -> bool:
+def _number(value) -> TypeGuard[float]:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
@@ -360,14 +361,15 @@ class OrderedMerge:
 
     def _note_wait(self, owner_id: str, due_at: float | None) -> None:
         """Remember (or forget) when the owner's longest-waiting ready row has waited out the head wait."""
-        keep = due_at is not None and reliability_experiments.enabled(
+        timed = due_at is not None and reliability_experiments.enabled(
             reliability_experiments.MERGE_WAIT_TIMER_FLAG_KEY, owner_id
         )
+        kept = due_at if timed else None
         with self._wait_lock:
             self._wait_due.pop(owner_id, None)
-            if not keep:
+            if kept is None:
                 return
-            self._wait_due[owner_id] = due_at
+            self._wait_due[owner_id] = kept
             while len(self._wait_due) > WAIT_DUE_TRACKED:
                 self._wait_due.popitem(last=False)
 
