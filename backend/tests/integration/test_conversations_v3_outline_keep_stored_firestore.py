@@ -39,6 +39,7 @@ Run: FIRESTORE_EMULATOR_HOST=127.0.0.1:<port> GOOGLE_CLOUD_PROJECT=demo-outline-
 from collections import Counter
 from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 import hashlib
 import json
 import logging
@@ -356,11 +357,13 @@ def _difference(left, right):
     return {'off': left, 'on': right}
 
 
-def _documents(reference, prefix=''):
+def _documents(reference):
+    """Every document at any depth under ``reference``: one query per collection directly under it, which also
+    returns documents whose parent document does not exist."""
+    below = len(reference.path) + 1
     for collection in reference.collections():
-        for snapshot in collection.stream():
-            yield f'{prefix}{collection.id}/{snapshot.id}', collection.id, snapshot
-            yield from _documents(snapshot.reference, f'{prefix}{collection.id}/{snapshot.id}/')
+        for snapshot in collection.recursive().stream():
+            yield snapshot.reference.path[below:], snapshot.reference.parent.id, snapshot
 
 
 def view(account):
@@ -426,15 +429,24 @@ def view(account):
     return rows
 
 
+@lru_cache(maxsize=1)
+def _production_settings():
+    """Every v3 builder setting production's backend-sync service runs with (read once: the file is large)."""
+    profile, _ = overlay_from_runtime_env(RUNTIME_ENV, environment='prod', service='backend-sync')
+    return {
+        name: str(value)
+        for name, value in (profile.get('env') or {}).items()
+        if name.startswith('CONVERSATIONS_V3') and value != ''
+    }
+
+
 @pytest.fixture
 def world(monkeypatch, request):
     host = os.getenv('FIRESTORE_EMULATOR_HOST', '')
     if not host.startswith(('127.0.0.1:', 'localhost:')):
         pytest.skip('requires a loopback Firestore emulator')
-    profile, _ = overlay_from_runtime_env(RUNTIME_ENV, environment='prod', service='backend-sync')
-    for name, value in (profile.get('env') or {}).items():
-        if name.startswith('CONVERSATIONS_V3') and value != '':
-            monkeypatch.setenv(name, str(value))
+    for name, value in _production_settings().items():
+        monkeypatch.setenv(name, value)
     monkeypatch.setenv('CONVERSATIONS_V3_TASKS_URL', 'https://tasks.example.test')
     monkeypatch.setenv('SYNC_TASKS_PROJECT', 'demo-outline-keep-stored')
     monkeypatch.setenv('SYNC_TASKS_LOCATION', 'us-central1')
