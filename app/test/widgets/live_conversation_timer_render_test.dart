@@ -53,11 +53,12 @@ class _LocalCapture extends CaptureProvider {
   String? get verifiedLiveServerRecordingId => recordingId;
 }
 
-ServerConversation _conversation(DateTime start, {required bool live, required bool hasSegments}) =>
+ServerConversation _conversation(DateTime start,
+        {required bool live, required bool hasSegments, bool startKnown = true}) =>
     ServerConversation.fromJson({
       'id': 'synthetic-live',
       'created_at': start.toIso8601String(),
-      'started_at': start.toIso8601String(),
+      'started_at': startKnown ? start.toIso8601String() : null,
       'finished_at': start.add(const Duration(seconds: 5)).toIso8601String(),
       'source': 'omi',
       'status': live ? 'in_progress' : 'completed',
@@ -89,17 +90,19 @@ void main() {
     required bool local,
     required bool live,
     bool takeScreenshots = false,
+    bool startKnown = true,
   }) async {
     final originalNow = LiveRunningLength.now;
     LiveRunningLength.now = tester.binding.clock.now;
     addTearDown(() => LiveRunningLength.now = originalNow);
     final now = LiveRunningLength.now();
     final serverStart = now.subtract(const Duration(seconds: 12));
-    final home = _conversation(serverStart, live: live, hasSegments: false);
+    final home = _conversation(serverStart, live: live, hasSegments: !startKnown, startKnown: startKnown);
     final details = _conversation(
       live ? serverStart.subtract(const Duration(seconds: 4)) : serverStart,
       live: live,
       hasSegments: true,
+      startKnown: startKnown,
     );
     final capture = _LocalCapture(
       now.subtract(const Duration(minutes: 2, seconds: 39)),
@@ -174,9 +177,9 @@ void main() {
         expect(tester.widget<ConversationDetailChip>(find.byKey(_liveChip)).label, 'Live · $value');
       }
 
-      expectBoth(local ? '2m 39s' : '12s');
+      expectBoth(local || !startKnown ? '2m 39s' : '12s');
       await tester.pump(const Duration(seconds: 1));
-      expectBoth(local ? '2m 40s' : '13s');
+      expectBoth(local ? '2m 40s' : (startKnown ? '13s' : '2m 39s'));
       if (takeScreenshots) {
         await show([row]);
         await writeSurfaceRender(tester, '003-mobile-ios-home-live-timer');
@@ -199,6 +202,9 @@ void main() {
 
   testWidgets('another device uses the same server start on both surfaces',
       (tester) => exercise(tester, local: false, live: true));
+
+  testWidgets('a missing start falls back to the stored speech duration',
+      (tester) => exercise(tester, local: false, live: true, startKnown: false));
 
   testWidgets('completed conversations retain their stored duration rules',
       (tester) => exercise(tester, local: true, live: false));

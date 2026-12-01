@@ -165,7 +165,12 @@ class ConversationDetailHeader extends StatelessWidget {
       }
 
       if (ExperimentalDesign.of(context)) {
-        return LiveRunningLength.forConversation(context, conversation: conversation, builder: tag);
+        return LiveRunningLength.forConversation(
+          context,
+          conversation: conversation,
+          builder: (context, length) =>
+              tag(context, length.isEmpty ? conversationDurationLabel(conversation, context.l10n) : length),
+        );
       }
       return tag(context, conversationDurationLabel(conversation, context.l10n));
     }

@@ -29,7 +29,7 @@ class _FakeSource implements OnboardingPermissionsSource {
 }
 
 void main() {
-  test('Continue asks for every permission still missing, in row order, then moves on', () async {
+  test('Continue asks for every permission still missing, in row order', () async {
     final source = _FakeSource({
       OnboardingPermission.background: OmiPermissionStatus.askable,
       OnboardingPermission.location: OmiPermissionStatus.askable,
@@ -65,7 +65,7 @@ void main() {
     expect(source.requested, isEmpty);
   });
 
-  test('a failed ask still asks the rest and moves on', () async {
+  test('a failed ask still attempts the remaining permissions', () async {
     final source = _FakeSource(
       {
         OnboardingPermission.location: OmiPermissionStatus.askable,

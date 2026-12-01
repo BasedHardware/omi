@@ -801,9 +801,14 @@ class LiveEpisodePageState extends State<LiveEpisodePage> with SingleTickerProvi
                 // title would otherwise leave the tab content a sliver of the screen.
                 MediaQuery.withClampedTextScaling(
                   maxScaleFactor: 2,
-                  child: _header(context, episode, now, listening: listening),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _header(context, episode, now, listening: listening),
+                      _previewSetupRow(context),
+                    ],
+                  ),
                 ),
-                _previewSetupRow(context),
                 ConversationDetailTabs(controller: _tabs, onTap: (_) {}, showVisibility: false),
               ],
             ),

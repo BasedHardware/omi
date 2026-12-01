@@ -236,6 +236,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
   /// Pocket owns first-run onboarding after sign-in and consent.
   Future<void> _enterSteps() async {
     if (_enteringSteps) return;
+    if (_entryPage != null) _stepTelemetry.exit();
     setState(() => _enteringSteps = true);
     try {
       await _maybeShowSignupPaywall();

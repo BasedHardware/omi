@@ -183,7 +183,7 @@ latency by verdict and platform and the timeout-replay rate. No text,
 audio or locale leaves the phone. Preview-to-record disagreement is a follow-up:
 it needs an on-device span match against the batch record.
 
-### iOS live-text setup
+## iOS live-text setup
 
 An admitted iOS batch preview resolves an automatic language using the device
 preference, then an installed US English model. An explicit request prefers its

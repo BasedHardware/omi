@@ -1,3 +1,4 @@
 {
-  "change": "Improved iOS live-text setup and kept live timers in sync between Home and conversation detail when the experimental design is enabled."
+  "change": "Set up live text from the live conversation screen and manage Speech Recognition in Settings.",
+  "platforms": ["ios"]
 }

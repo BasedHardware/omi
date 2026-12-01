@@ -8,8 +8,8 @@ import 'package:omi/services/live_preview/live_preview_setup.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
-/// Mounted by the live page only for this device's local preview when no
-/// engine could start. Keep the native prompt scoped to the visible route.
+/// The live page sets [active] when this device's local preview needs setup.
+/// Keep the native prompt scoped to the visible route.
 class LivePreviewSetupRow extends StatefulWidget {
   const LivePreviewSetupRow({super.key, required this.active, this.setup});
 

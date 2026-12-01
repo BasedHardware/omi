@@ -83,7 +83,7 @@ enum LivePreviewSelection {
     }
 
     /// Deterministic candidates for the requested language. Exact region wins,
-    /// then the device region, then the remaining compatible locales.
+    /// then the device locale, then the remaining compatible locales.
     private static func preferredLocales(language: String, available: [String], device: String) -> [String] {
         let requested = Tag(isAutomatic(language) ? device : language)
         let deviceTag = Tag(device)

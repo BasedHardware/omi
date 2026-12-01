@@ -158,10 +158,8 @@ class _Waiting extends StatelessWidget {
   }
 }
 
-/// Admitted, but this phone has no on-device engine: a quiet line that says when
-/// words arrive and — only where the platform can deep-link to its speech
-/// settings (a denied speech permission is the one case both platforms
-/// can open) — the link that turns live text on.
+/// Explains when words will arrive if this phone has no on-device engine.
+/// On iOS, LivePreviewSetupRow handles speech-permission recovery.
 class _NoEngine extends StatelessWidget {
   const _NoEngine({this.reason});
 

@@ -16,7 +16,8 @@ class DeviceOnboardingProvider extends ChangeNotifier {
   static const int allSetStep = 5;
   static const int totalSteps = 6;
 
-  int currentStep = askQuestionStep;
+  // Zero is the intro analytics bucket. The first lesson starts at step one.
+  int currentStep = 0;
   bool isOnboardingActive = false;
 
   // Single press: ask a question.

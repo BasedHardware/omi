@@ -567,7 +567,7 @@ class PipelineActivationCapture implements ActivationCapture, VoiceSampleProgres
   Future<void> _stopPhone() async {
     if (!_phoneStarted) return;
     _phoneStarted = false;
-    // Cancellation still hands the pendant back even if stopping the phone fails.
+    // Continue cancellation to the batch-mode hand-back if stopping the phone fails.
     await _capture.stopStreamRecording(resumeHandedOffPendant: true).catchError((Object error) {
       Logger.warning('Voice enrollment could not stop phone capture: ${error.runtimeType}');
       return false;

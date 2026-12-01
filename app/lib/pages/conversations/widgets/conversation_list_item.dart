@@ -762,7 +762,12 @@ class _ConversationListItemState extends State<ConversationListItem> {
             }
 
             if (ExperimentalDesign.of(context)) {
-              return LiveRunningLength.forConversation(context, conversation: widget.conversation, builder: line);
+              return LiveRunningLength.forConversation(
+                context,
+                conversation: widget.conversation,
+                builder: (context, length) =>
+                    line(context, length.isEmpty ? _getConversationDuration(context) : length),
+              );
             }
             return line(context, _getConversationDuration(context));
           }),
