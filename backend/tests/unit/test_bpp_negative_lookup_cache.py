@@ -60,7 +60,7 @@ def test_unchanged_token_skips_only_not_found_and_rereads_token_per_decision(wor
     assert len(reads) == 5
     reads.clear()
     assert check(db) == 7
-    assert reads == [TOKEN, ('users', UID)]
+    assert reads == [TOKEN, MARKER, ('users', UID)]
     db.rows[CONVERSATION] = {'title': 'live'}
     db.rows[TOKEN]['memo_token'] = 'b' * 32
     reads.clear()
@@ -68,7 +68,7 @@ def test_unchanged_token_skips_only_not_found_and_rereads_token_per_decision(wor
     assert CONVERSATION in reads
     reads.clear()
     assert check(db) == 7
-    assert reads == [TOKEN, ('users', UID), CONVERSATION]  # positives never cached
+    assert reads == [TOKEN, MARKER, ('users', UID), CONVERSATION]  # positives never cached
 
 
 @pytest.mark.parametrize('writer', ['record_deletion', 'account_deletion', 'legal_hold', 'create', 'update'])
@@ -141,7 +141,7 @@ def test_ttl_expiry_and_lru_bound(world):
 
 @pytest.mark.parametrize(
     'collection,path',
-    [('account_deletions', MARKER), ('deleted_conversations', TOMBSTONE), ('conversations', CONVERSATION)],
+    [('deleted_conversations', TOMBSTONE), ('conversations', CONVERSATION)],
 )
 def test_shadow_compares_live_and_counts_bypass_mismatch_even_with_generation_memo(
     world, monkeypatch, collection, path
@@ -245,12 +245,12 @@ def test_failed_shadow_read_is_not_a_completed_comparison(world, monkeypatch):
     db, _, _, _ = world
     monkeypatch.setenv('FIRESTORE_READ_LEVERS', '{"privacy_negative_lookup_cache":100,"privacy_checks_shadow":100}')
     check(db)
-    hits = metrics.NEGATIVE_LOOKUPS.labels('account_deletions', 'shadow', 'hit')
+    hits = metrics.NEGATIVE_LOOKUPS.labels('deleted_conversations', 'shadow', 'hit')
     before = hits._value.get()
     original = StrictFirestoreDocument.get
 
     def fail(reference, **kwargs):
-        if reference.path == MARKER:
+        if reference.path == TOMBSTONE:
             raise RuntimeError('lookup unavailable')
         return original(reference, **kwargs)
 
@@ -283,8 +283,8 @@ def test_repeated_decision_in_same_transaction_rereads_token(world):
     for _ in range(2):
         privacy.assert_batch_write_allowed(db, tx, UID, conversation_ids=['source'])
     assert Counter(reads)[TOKEN] == 2
-    assert Counter(reads)[MARKER] == 1
-    assert len(reads) == 7
+    assert Counter(reads)[MARKER] == 2
+    assert len(reads) == 8
 
 
 def test_one_new_lever_replaces_wq12_and_off_preserves_existing_shadow(world, monkeypatch):

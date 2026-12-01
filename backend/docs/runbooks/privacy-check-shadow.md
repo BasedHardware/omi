@@ -104,8 +104,10 @@ retired key, including the worker's former 100% value.
 This is independent of `privacy_ttl60` and its Firestore kill document; it never
 touches Redis or seeds an older deletion-marker cache.
 
-Only real NOT_FOUND reads of `account_deletions/{uid}`, per-ID conversation
-tombstones and conversations can seed the process-local 50,000-entry LRU.
+Only real NOT_FOUND reads of per-ID conversation tombstones and conversations
+can seed the process-local 50,000-entry LRU. The live batch privacy walk reads
+`account_deletions/{uid}` directly because a legacy marker writer can commit
+without rotating the token.
 Entries expire at 60 seconds, measured before the authoritative read, and
 carry the client's plane, owner, exact document path and token/server revision.
 Every reuse requires an uncached token read in the same authorizing transaction.

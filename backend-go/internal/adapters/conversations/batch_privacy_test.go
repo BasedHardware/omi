@@ -53,10 +53,19 @@ func TestOrdinarySyncRotatesBatchPrivacyToken(t *testing.T) {
 }
 
 func TestOrdinarySyncRechecksTheBatchLaneBeforeWritingPrivacyDefaults(t *testing.T) {
-	t.Parallel()
+	for _, lane := range []string{"batch_live_v1", "batch_sync_v1"} {
+		t.Run(lane, func(t *testing.T) {
+			t.Parallel()
+			checkOrdinarySyncRefusesBatchLane(t, lane)
+		})
+	}
+}
+
+func checkOrdinarySyncRefusesBatchLane(t *testing.T, lane string) {
+	t.Helper()
 	b, s, g := open(t)
 	source := readFixture(t).Rows["enhanced_zlib"]
-	source["record_lane_owner"] = "batch_live_v1"
+	source["record_lane_owner"] = lane
 	delete(source, "private_cloud_sync_enabled")
 	ref := seed(t, b, "privacy-lane", source)
 	before, err := s.Load(t.Context(), g, ref)

@@ -796,7 +796,9 @@ def _assert_batch_write_allowed_live(
             )
         return live_read(reference)
 
-    marker = read(client.collection('account_deletions').document(uid), 'account_deletions')
+    # Legacy marker writers can commit without rotating the memo token.
+    # Enroll the marker itself in this transaction's conflict set.
+    marker = live_read(client.collection('account_deletions').document(uid))
     status = normalize_account_deletion_status(
         marker_exists=marker.exists, raw_status=(marker.to_dict() or {}).get('wipe_status')
     )
