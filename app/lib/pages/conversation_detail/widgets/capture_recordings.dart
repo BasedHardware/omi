@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'package:omi/pages/conversation_detail/capture_group_separation.dart';
@@ -123,7 +125,7 @@ class CaptureRecordingsSheet extends StatelessWidget {
   final List<CaptureRecording> recordings;
   final CaptureGroupSeparationController controller;
   final void Function(CaptureRecording recording) onOpen;
-  final void Function(CaptureRecording recording) onSeparate;
+  final Future<void> Function(CaptureRecording recording) onSeparate;
 
   @override
   Widget build(BuildContext context) {
@@ -229,7 +231,10 @@ class CaptureRecordingsSheet extends StatelessWidget {
             onPressed: controller.isBusy
                 ? null
                 : () {
-                    onSeparate(recording);
+                    final label = context.l10n.captureRecordingSeparate;
+                    unawaited(onSeparate(recording).catchError((Object error, StackTrace stack) {
+                      OmiButton.reportOnPressedError(error, stack, label: label);
+                    }));
                   },
           ),
         ),

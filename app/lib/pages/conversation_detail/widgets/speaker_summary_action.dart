@@ -19,8 +19,12 @@ class SpeakerSummaryAction extends StatelessWidget {
                   key: const ValueKey('speaker-summary-refresh'),
                   // Disabled while it runs; the activity strip under the tabs shows the progress.
                   onPressed: provider.loadingReprocessConversation ? null : () => provider.reprocessConversation(),
-                  icon: Icon(Icons.refresh, color: OmiColors.textSecondary),
-                  label: Text(context.l10n.updateSummaryWithNewNames, style: TextStyle(color: OmiColors.textPrimary)),
+                  icon: Icon(Icons.refresh,
+                      color: provider.loadingReprocessConversation ? OmiColors.textDisabled : OmiColors.textSecondary),
+                  label: Text(context.l10n.updateSummaryWithNewNames,
+                      style: TextStyle(
+                          color:
+                              provider.loadingReprocessConversation ? OmiColors.textDisabled : OmiColors.textPrimary)),
                 )),
       );
 }
