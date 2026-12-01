@@ -15,7 +15,7 @@ from utils.batch_pipeline.scheduler import Scheduler
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('decision', ['after_handoff', 'early_grant', 'early_revoked'])
+@pytest.mark.parametrize('decision', ['after_handoff', 'early_grant', 'early_revoked', 'delayed_cleanup'])
 async def test_waiting_flight_vad_runs_while_first_flight_waits_for_fresh_allowance(monkeypatch, decision):
     monkeypatch.setenv('BATCH_PIPELINE_DISPATCH_OVERLAP_ENABLED', 'true')
     monkeypatch.setenv('STT_CAP_OFFLINE_ENFORCEMENT', 'true')
@@ -25,6 +25,8 @@ async def test_waiting_flight_vad_runs_while_first_flight_waits_for_fresh_allowa
     second_vad = threading.Event()
     check_outstanding = threading.Event()
     answer_received = threading.Event()
+    in_cleanup = threading.Event()
+    leaf = threading.local()
     model_handoff = threading.Event()
     calls = Counter()
     model_calls = []
@@ -40,7 +42,9 @@ async def test_waiting_flight_vad_runs_while_first_flight_waits_for_fresh_allowa
         else:
             assert check_outstanding.wait(5)
             second_vad.set()
-            if decision != 'after_handoff':
+            if decision == 'delayed_cleanup':
+                assert in_cleanup.wait(5)
+            elif decision != 'after_handoff':
                 assert answer_received.wait(5)
         return [(0, len(samples) / 16000)]
 
@@ -68,6 +72,22 @@ async def test_waiting_flight_vad_runs_while_first_flight_waits_for_fresh_allowa
 
     monkeypatch.setattr(wrapped, 'run_prepared_vad', observe_overlap)
 
+    if decision == 'delayed_cleanup':
+        from utils.batch_pipeline import worker_metrics
+
+        record = worker_metrics.admission
+
+        def delayed_record(outcome):
+            if outcome == 'received' and getattr(leaf, 'delay_cleanup', False):
+                # The backend already returned. Delay completing its HTTP leaf
+                # until the borrowed GPU stage synchronizes and releases custody.
+                leaf.delay_cleanup = False
+                in_cleanup.set()
+                assert model_handoff.wait(5)
+            record(outcome)
+
+        monkeypatch.setattr(worker_metrics, 'admission', delayed_record)
+
     def authorize(leases):
         [lease] = leases
         segment = lease.item.segment_id
@@ -77,7 +97,8 @@ async def test_waiting_flight_vad_runs_while_first_flight_waits_for_fresh_allowa
             assert second_vad.wait(5)
             if decision == 'after_handoff':
                 assert model_handoff.wait(5)
-        if segment == 'first' and calls[segment] >= 3 and decision == 'early_revoked':
+            leaf.delay_cleanup = decision == 'delayed_cleanup'
+        if segment == 'first' and calls[segment] >= 3 and decision in ('early_revoked', 'delayed_cleanup'):
             return {'allowed': [], 'held_reason': {'first': 'allowance_exhausted'}}
         return {'allowed': [segment]}
 
@@ -90,7 +111,7 @@ async def test_waiting_flight_vad_runs_while_first_flight_waits_for_fresh_allowa
     assert await asyncio.wait_for(asyncio.gather(first, later), 12) == [1, 1]
     assert [s for s, _ in model_calls] == ['first', 'second']
     assert len({tid for _, tid in model_calls}) == 1
-    revoke_during_vad = decision == 'early_revoked'
+    revoke_during_vad = decision in ('early_revoked', 'delayed_cleanup')
     assert calls == {'first': 2 if decision == 'after_handoff' else 3, 'second': 2}
     assert words.calls == ([[2]] if revoke_during_vad else [[1], [2]])
     assert set(saved) == ({'second'} if revoke_during_vad else {'first', 'second'})
