@@ -2412,8 +2412,52 @@ def test_completed_account_intent_is_inert_if_account_is_restored(plane, monkeyp
     assert not intent.reference.get().exists and user.get().exists
 
 
+@pytest.fixture
+def workerd_queue(plane):
+    dsn = os.getenv('TEST_DATABASE_URL')
+    if not dsn:
+        pytest.skip('set TEST_DATABASE_URL to a disposable loopback Postgres server')
+
+    import psycopg
+    from psycopg import sql
+    from psycopg.conninfo import conninfo_to_dict
+
+    options = conninfo_to_dict(dsn)
+    if options.get('host') not in {'127.0.0.1', 'localhost', '::1'} or options.get('hostaddr') not in {
+        None, '127.0.0.1', '::1'
+    }:
+        pytest.fail('loopback Postgres required')
+    schema = sql.Identifier(f'wipe_replay_{uuid4().hex}')
+    migrations = Path(__file__).resolve().parents[3] / 'backend-go/internal/queue/migrations'
+    with psycopg.connect(dsn, autocommit=True, connect_timeout=3) as conn:
+        conn.execute(sql.SQL('CREATE SCHEMA {}').format(schema))
+        try:
+            conn.execute(sql.SQL('SET search_path TO {}').format(schema))
+            for migration in sorted(migrations.glob('*.sql')):
+                conn.execute(migration.read_text())
+
+            with conn.transaction():
+                for owner in (plane.uid, 'unrelated-owner'):
+                    assert conn.execute('SELECT queue_acquire_tenant(%s)', (owner,)).fetchone() == (True,)
+                    conn.execute('INSERT INTO queue_tenants (uid) VALUES (%s)', (owner,))
+                    conn.execute(
+                        '''
+                        INSERT INTO queue_jobs (
+                            job_key, uid, kind, format, subject, meta, order_at, order_sub_us,
+                            order_sort, state, step, ready_at, run_at
+                        ) VALUES (%s, %s, 'conversation_finalization', 1, 'retry-source', '{}',
+                                  now(), 0, '', 'ready', 'finalize', now(), now())
+                        ''',
+                        (owner, owner),
+                    )
+            yield conn
+        finally:
+            conn.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(schema))
+
+
 @pytest.mark.parametrize('commit_ack_lost', [False, True], ids=['pre-commit-crash', 'lost-commit-ack'])
-def test_account_wipe_fences_late_intake_mark_and_redefer(plane, monkeypatch, tmp_path, commit_ack_lost):
+@pytest.mark.parametrize('with_sql', [False, True], ids=['firestore', 'firestore-and-workerd-queue'])
+def test_account_wipe_fences_late_intake_mark_and_redefer(plane, monkeypatch, tmp_path, request, with_sql, commit_ack_lost):
     """Keep stale work in flight across the purge and its delayed sweep."""
     from google.cloud.firestore_v1.services.firestore import FirestoreClient
 
@@ -2422,6 +2466,7 @@ def test_account_wipe_fences_late_intake_mark_and_redefer(plane, monkeypatch, tm
     from utils.enrichment import outbox
     from utils.sync import go_finalization, late_audio, processing_hold
 
+    sql_queue = request.getfixturevalue('workerd_queue') if with_sql else None
     client, uid = plane.client, plane.uid
     user = client.collection('users').document(uid)
     marker = client.collection('account_deletions').document(uid)
@@ -2517,6 +2562,10 @@ def test_account_wipe_fences_late_intake_mark_and_redefer(plane, monkeypatch, tm
             retry = pool.submit(outbox.run, task.id, token, deferred_callback, now=600)
             assert retry_ready.wait(15)
             marker.set({'wipe_status': 'running'})
+            if sql_queue is not None:
+                # Use the same committed queue erase routine as Workerd while both
+                # Firestore writers are still paused.
+                assert sql_queue.execute('SELECT queue_erase_tenant(%s)', (uid,)).fetchone() == (False,)
             result = user_data_deletion.purge_user_subtree(uid, client, delete_collection_recursive)
             assert result['status'] == 'ok'
             marker.update({'wipe_status': 'completed'})
@@ -2549,4 +2598,8 @@ def test_account_wipe_fences_late_intake_mark_and_redefer(plane, monkeypatch, tm
         'outbox_bindings': sum((item.to_dict() or {}).get('uid') == uid for item in queue.stream()),
         'late_sweep_candidates': len(target_intents()),
     }
+    if sql_queue is not None:
+        assert sql_queue.execute('SELECT queue_acquire_tenant(%s)', (uid,)).fetchone() == (False,)
+        assert sql_queue.execute('SELECT uid FROM queue_tenants').fetchall() == [('unrelated-owner',)]
+        assert sql_queue.execute('SELECT uid FROM queue_jobs').fetchall() == [('unrelated-owner',)]
     assert not any(residue.values()), residue
