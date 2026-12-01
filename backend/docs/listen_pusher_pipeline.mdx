@@ -8094,8 +8094,9 @@ before spawning its pump processes, which become MPS clients and share the L4
 concurrently instead of time-slicing it. `BATCH_PIPELINE_MPS_ENABLED` (default
 on; `false` is the kill switch) and `BATCH_PIPELINE_MPS_CLIENT_MEMORY_LIMIT`
 (default unset = no cap; e.g. `7G` per client) are worker-only env. A missing
-control binary or failed start keeps time-slicing and records an `other`
-fallback (`mps_clients` to `cuda_time_slicing`). Outputs are unchanged. Rollback:
+control binary or failed start keeps two workers time-slicing and records the
+fallback in the supervisor startup log. With MPS enabled, three workers fail
+startup unless the supervisor confirms a valid memory cap. Outputs are unchanged. Rollback:
 `kubectl set env deploy/<worker> BATCH_PIPELINE_MPS_ENABLED=false`. Change note:
 [2026-12-01 batch worker MPS](./listen_pusher_pipeline/changes/2026-12-01-batch-worker-mps.md).
 

@@ -14,7 +14,7 @@
   - Memory: 4.73 GiB allocated per process on units up to 3600 s.
 - **Flags:**
   - `BATCH_PIPELINE_MPS_ENABLED`: default on, kill switch.
-  - `BATCH_PIPELINE_MPS_CLIENT_MEMORY_LIMIT`: default unset. Required before 3 processes.
+  - `BATCH_PIPELINE_MPS_CLIENT_MEMORY_LIMIT`: Optional for two workers. With MPS enabled, three workers fail startup unless the daemon confirms the cap.
 - **Rollout:** prod worker rolls are image-only and preserve live env, so the first image roll after merge turns MPS on at the current 2 processes. The merge is held for David's go on SCA-5987; Release owns the roll.
 - **Readback over ≥12 saturated hours:**
   - audio-h/GPU-h up about 6%;

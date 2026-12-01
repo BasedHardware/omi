@@ -9,7 +9,7 @@ outputs (data/run-2026-11-30-gpu-efficiency/sweepA-result.md in omi-workspace).
 
 The supervisor starts the daemon before it spawns the children and passes the
 pipe directory through their environment. Anything that stops the daemon from
-starting leaves the children on plain time-slicing, which is today's behaviour.
+starting leaves two workers on plain time-slicing. Three or more need a cap.
 Kill switch: BATCH_PIPELINE_MPS_ENABLED=false.
 
 Fault scope: a fatal GPU exception in one MPS client can end the other clients'
@@ -26,13 +26,11 @@ import subprocess
 import tempfile
 from typing import Callable, Iterator
 
-from utils.observability.fallback import record_fallback
-
 logger = logging.getLogger(__name__)
 
 MPS_ENABLED_ENV = 'BATCH_PIPELINE_MPS_ENABLED'
 # Optional per-client device memory cap, e.g. '7G' (MPS set_default_device_pinned_mem_limit).
-# Unset means no cap. Three processes need one so allocator caches cannot outgrow the device;
+# Optional for two processes. Three or more MPS clients require a cap;
 # a long-unit dev bench measured 4.73 GiB allocated per process with a 7G cap never reached.
 MPS_CLIENT_MEMORY_ENV = 'BATCH_PIPELINE_MPS_CLIENT_MEMORY_LIMIT'
 _MEMORY_LIMIT = re.compile(r'^[1-9][0-9]{0,4}[MG]$')
@@ -40,6 +38,7 @@ CONTROL = 'nvidia-cuda-mps-control'
 # GKE mounts the node driver's userspace tools here in GPU containers.
 DRIVER_BIN = '/usr/local/nvidia/bin'
 CONTROL_TIMEOUT_SECONDS = 30
+MPS_DIRECTORY_ENV = ('CUDA_MPS_PIPE_DIRECTORY', 'CUDA_MPS_LOG_DIRECTORY')
 
 
 def mps_enabled() -> bool:
@@ -47,21 +46,11 @@ def mps_enabled() -> bool:
     return os.getenv(MPS_ENABLED_ENV, 'true').strip().lower() not in {'false', '0', 'off', 'no'}
 
 
-def _time_slicing(cause: str) -> None:
-    """MPS was wanted but is unavailable: the pod keeps today's time-slicing."""
+def _unavailable(cause: str, require_limit: bool) -> None:
+    if require_limit:
+        raise RuntimeError(f'Batch worker requires a working MPS daemon and memory cap: {cause}')
+    # The supervisor exports children’s metrics only. Its startup log is the readback signal.
     logger.warning('event=batch_worker_mps outcome=unavailable reason=%s', cause)
-    try:
-        # The supervisor exposes no registry of its own; the structured fallback
-        # log line is the record, and readback checks every pod's startup event.
-        record_fallback(
-            component='other',
-            from_mode='mps_clients',
-            to_mode='cuda_time_slicing',
-            reason='initialization_failed',
-            outcome='degraded',
-        )
-    except Exception:
-        pass  # Observability cannot stop the pod from starting.
 
 
 @contextmanager
@@ -70,64 +59,73 @@ def mps_daemon(
     run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
     which: Callable[..., str | None] = shutil.which,
 ) -> Iterator[dict[str, str]]:
-    """Run one MPS control daemon for the pod; yield the env its clients need, or {} without MPS."""
+    """Run one MPS daemon and yield its client environment."""
     if processes < 2 or not mps_enabled():
         yield {}
         return
+
+    require_limit = processes >= 3
+    limit = os.getenv(MPS_CLIENT_MEMORY_ENV, '').strip().upper()
+    valid_limit = _MEMORY_LIMIT.fullmatch(limit) is not None
+    if require_limit and not valid_limit:
+        raise RuntimeError(f'{MPS_CLIENT_MEMORY_ENV} must contain a valid cap for {processes} MPS clients')
+
     binary = which(CONTROL) or which(CONTROL, path=DRIVER_BIN)
     if binary is None:
-        _time_slicing('no_control_binary')
+        _unavailable('no_control_binary', require_limit)
         yield {}
         return
+
     root = None
     try:
         root = tempfile.mkdtemp(prefix='omi-mps-')
-        env = {
-            'CUDA_MPS_PIPE_DIRECTORY': os.path.join(root, 'pipe'),
-            'CUDA_MPS_LOG_DIRECTORY': os.path.join(root, 'log'),
-        }
+        env: dict[str, str] = dict(zip(MPS_DIRECTORY_ENV, (os.path.join(root, 'pipe'), os.path.join(root, 'log'))))
         for path in env.values():
             os.makedirs(path, exist_ok=True)
     except OSError:
         if root is not None:
             shutil.rmtree(root, ignore_errors=True)
-        _time_slicing('pipe_directory_failed')
+        _unavailable('pipe_directory_failed', require_limit)
         yield {}
         return
+
     daemon_env = {**os.environ, **env}
-    try:
-        started = run([binary, '-d'], env=daemon_env, capture_output=True, timeout=CONTROL_TIMEOUT_SECONDS)
-        ok = started.returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        ok = False
-    if not ok:
-        _time_slicing('daemon_start_failed')
-        shutil.rmtree(root, ignore_errors=True)
-        yield {}
-        return
-    limit = os.getenv(MPS_CLIENT_MEMORY_ENV, '').strip().upper()
-    if limit and _MEMORY_LIMIT.match(limit):
+
+    def control(command: bytes | None = None) -> subprocess.CompletedProcess | None:
+        argv = [binary, '-d'] if command is None else [binary]
         try:
-            capped = run(
-                [binary],
-                input=f'set_default_device_pinned_mem_limit 0 {limit}\n'.encode(),
-                env=daemon_env,
-                capture_output=True,
-                timeout=CONTROL_TIMEOUT_SECONDS,
-            )
-            ok = capped.returncode == 0
+            return run(argv, input=command, env=daemon_env, capture_output=True, timeout=CONTROL_TIMEOUT_SECONDS)
         except (OSError, subprocess.SubprocessError):
-            ok = False
-        logger.info('event=batch_worker_mps_memory_limit limit=%s outcome=%s', limit, 'set' if ok else 'failed')
-    elif limit:
-        logger.warning('event=batch_worker_mps_memory_limit outcome=invalid')
-    logger.info('event=batch_worker_mps outcome=started processes=%d', processes)
+            return None
+
     try:
-        yield env
+        started = control()
+        if started is not None and started.returncode == 0:
+            if valid_limit:
+                capped = control(f'set_default_device_pinned_mem_limit 0 {limit}\n'.encode())
+                # The legacy command interface can print an error from the daemon.
+                # A successful set is silent; treat other replies as unconfirmed.
+                accepted = (
+                    capped is not None
+                    and capped.returncode == 0
+                    and not (capped.stdout or b'').strip()
+                    and not (capped.stderr or b'').strip()
+                )
+                logger.info(
+                    'event=batch_worker_mps_memory_limit limit=%s outcome=%s', limit, 'set' if accepted else 'failed'
+                )
+                if require_limit and not accepted:
+                    _unavailable('memory_limit_failed', require_limit)
+            elif limit:
+                logger.warning('event=batch_worker_mps_memory_limit outcome=invalid')
+            logger.info('event=batch_worker_mps outcome=started processes=%d', processes)
+            yield env
+            return
     finally:
-        # Children have drained and exited by now; quit lets the daemon release the device.
-        try:
-            run([binary], input=b'quit\n', env=daemon_env, capture_output=True, timeout=CONTROL_TIMEOUT_SECONDS)
-        except (OSError, subprocess.SubprocessError):
+        stopped = control(b'quit\n')
+        if stopped is None or stopped.returncode != 0:
             logger.warning('event=batch_worker_mps outcome=stop_failed')
         shutil.rmtree(root, ignore_errors=True)
+
+    _unavailable('daemon_start_failed', require_limit)
+    yield {}
