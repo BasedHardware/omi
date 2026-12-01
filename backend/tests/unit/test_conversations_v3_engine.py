@@ -10,6 +10,7 @@ import zlib
 
 import pytest
 
+from utils.conversations.v3 import silent_finish
 from utils.conversations.v3 import outline, planner
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD, FINISH_STAMP_FIELD, FINISH_WINDOW_FIELD
 
@@ -634,17 +635,17 @@ def test_validated_empty_finish_gets_one_visible_row_without_derived_work(native
     source = recording(**fields)
     source['transcript_segments'] = []
     inputs = {source['id']: source}
-    (row,) = planner.silent_finish_rows('u', inputs, {}, [])
+    (row,) = silent_finish.rows_for_sources('u', inputs, {}, [])
     assert row['manual_end'] and not row['home_hidden'] and row['terminal_no_derived_effects']
     assert row['transcript_segments'] == []
-    assert not planner.silent_finish_rows('u', inputs, {row['id']: row}, [])
+    assert not silent_finish.rows_for_sources('u', inputs, {row['id']: row}, [])
     for flags in (
         {'deleted': True},
         {'discarded': True},
         {'data_protection_level': 'private'},
         {'deleted_spans': [{}]},
     ):
-        assert not planner.silent_finish_rows('u', {source['id']: {**source, **flags}}, {}, [])
+        assert not silent_finish.rows_for_sources('u', {source['id']: {**source, **flags}}, {}, [])
 
 
 @pytest.mark.parametrize(

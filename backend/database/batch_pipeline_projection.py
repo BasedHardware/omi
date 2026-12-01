@@ -27,11 +27,8 @@ from config.record_audio import record_identity, require_record_audio_barrier
 from config.server_batch import manual_end_marker_enabled
 from utils.conversations.v3 import metrics as v3_metrics, triggers as v3_triggers
 from utils.conversations.v3.live import (
-    FINISH_FIELDS,
     FINISH_RECORDING_FIELD,
     FINISH_SOURCE_FIELDS,
-    FINISH_WINDOW_FIELD,
-    active,
 )
 from utils.batch_pipeline.empty_transcription import EMPTY_OUTCOMES
 from database.batch_pipeline_policy import load_stage_policy
@@ -1096,7 +1093,9 @@ class ProjectionStore:
                             recording_ref.get(transaction=transaction, field_paths=FINISH_SOURCE_FIELDS).to_dict() or {}
                         )
                     if silent or len(binding.segment_ids) > 1 or row.get(FINISH_RECORDING_FIELD):
-                        finish_update = self._v3_finish_update(transaction, collection, cid, row, silent, session, now)
+                        finish_update = native_finish.requested_finish_patch(
+                            transaction, collection, cid, row, silent, session, now
+                        )
                     if finish_update.get('v3_manual_end'):
                         finish_outcome = 'whole_record_consumed'
                     elif row.get('sync_merged_into'):
@@ -1344,54 +1343,6 @@ class ProjectionStore:
                 logger.info('event=batch_projection action=completion outcome=source_deleted')
             record_correctness('projection_completed', seconds=seconds)
         return result
-
-    def _v3_finish_update(self, transaction, collection, cid, row, silent, session, now):
-        window_id = row.get(FINISH_WINDOW_FIELD)
-        upload_revision = session.job.get('record_input_upload_revision')
-        if (
-            row.get(native_finish.NATIVE_MANUAL_STOP)
-            or not (window_id or row.get(FINISH_RECORDING_FIELD))
-            or not row.get('v3_manual_end_requested')
-            or row.get('v3_manual_end')
-            or any(row.get(k) for k in ('record_audio_partial', 'record_upload_failed', 'is_locked'))
-            or row.get('data_protection_level') == 'private'
-            or (upload_revision is not None and upload_revision != row.get('record_upload_revision'))
-        ):
-            return {}
-        if row.get('sync_merged_into'):
-            # A redirect proves custody, but the survivor may contain speech beyond this recording's cut.
-            return {'v3_manual_end_requested': False} if row.get(FINISH_RECORDING_FIELD) is True else {}
-        if (
-            row.get('deleted')
-            or not row.get('recording')
-            or row.get('status') != 'completed'
-            or not row.get('finished_at')
-        ):
-            return {}
-        clock = datetime.fromtimestamp(now, timezone.utc)
-        if silent and not window_id:
-            if row.get('discarded'):
-                return {'v3_manual_end_requested': False}
-        elif silent:
-            window = (
-                collection.document(window_id).get(transaction=transaction, field_paths=FINISH_FIELDS).to_dict() or {}
-            )
-            if (
-                row.get('discarded')
-                or not active([window], clock)
-                or window.get('is_locked')
-                or row['finished_at'] < (window.get('finished_at') or row['finished_at'])
-                or cid not in (window.get('v3_recording_ids') or ())
-            ):
-                return {'v3_manual_end_requested': False}
-        elif row.get('discarded') or not row.get('record_projection_revision'):
-            return {}
-        return {
-            'v3_manual_end': True,
-            'v3_pending': True,
-            'v3_pending_since': row.get('v3_pending_since') or clock,
-            **({'v3_manual_finish_empty': True} if silent else {}),
-        }
 
     def _visible(
         self, transaction, binding: ProjectionBinding, receipts, *, source_deleted=False, rows_out=None
