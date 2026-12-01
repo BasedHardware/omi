@@ -58,6 +58,7 @@ must bind to a write within that side's wipe window. A mismatch or duplicate
 stays visible. Post-wipe privacy memo tokens qualify independently of the
 pre-wipe token only when both sides rotate to fresh UUIDv4 tokens, retain the
 same schema, and leave matching blocked privacy state with evidence of a write.
+Go must stay within the paired Python privacy-document budget at both checkpoints.
 
 ## Go coordination stamps
 
@@ -114,7 +115,7 @@ IDs may differ only after each side binds them to its own write or queue job.
 | Home version fields and `home_feed_control.generation` | Compare a nonempty token literally when the observation proves that the same field on the same document retained its pre-run value. New tokens must be UUIDv4, absent from seeded values, unique on that side, and bound to their same-side Home receipt or preparation link. |
 | `memory_state/released_memory_changes_v1.token` | Require a fresh UUIDv4 value, absent from seeded values, unique on that side, and stored in the matching owner's state document. |
 | Goal event ID and path | Each event ID matches its path, parent goal and latest progress sequence; semantic payloads are compared after removing only the independently checked ID and timestamp. |
-| `batch_pipeline_privacy/{sha256(uid)}.memo_token` and `.memo_schema` | Both sides must have a fresh Python-format UUIDv4 hex token absent from seeded values, matching memo schema, generation/account_epoch/purging/blocked/memo_blocked equal to each side's seed and to the other side, and exactly one measured document write with zero reads and deletes per finalization. |
+| `batch_pipeline_privacy/{sha256(uid)}.memo_token` and `.memo_schema` | Both sides must have distinct, fresh Python-format UUIDv4 hex tokens absent from seeded values, matching memo schema, and generation/account_epoch/purging/blocked/memo_blocked equal to each side's seed and to the other side. Measured Go reads, writes and deletes must each be at most the paired Python count for the same privacy document. |
 
 `invalid_token_binding` rows include a per-slot `failure_reason` such as
 `prepared_source_version_mismatch` or `home_dirty_receipt_missing`. The reason contains no token

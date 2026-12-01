@@ -45,8 +45,12 @@ func batchPrivacyRun(token string) *observation {
 	}
 }
 
-func TestBatchPrivacyMemoRuleRequiresBoundRotationAndExactOperations(t *testing.T) {
+func TestBatchPrivacyMemoRuleRequiresBoundRotationAndPerDocumentBudget(t *testing.T) {
 	py, goRun := batchPrivacyRun(pyMemoToken), batchPrivacyRun(goMemoToken)
+	py.Cost.Firestore.BatchPrivacyDocumentReads = 1
+	goRun.Cost.Firestore.BatchPrivacyDocumentReads = 1
+	py.Cost.Firestore.BatchPrivacyDocumentWrites = 2
+	goRun.Cost.Firestore.BatchPrivacyDocumentWrites = 2
 	diffs := compareObservations(py, goRun)
 	if hasUnexplained(diffs) || !hasReason(diffs, "memo_token") {
 		t.Fatalf("valid memo rotation was not explained: %+v", diffs)
@@ -98,8 +102,15 @@ func TestBatchPrivacyMemoRuleRequiresBoundRotationAndExactOperations(t *testing.
 		},
 		{
 			name:   "extra target read",
-			mutate: func(py, _ *observation) { py.Cost.Firestore.BatchPrivacyDocumentReads = 1 },
-			path:   "/python/firestore_operations/batch_pipeline_privacy_document",
+			mutate: func(_, goRun *observation) { goRun.Cost.Firestore.BatchPrivacyDocumentReads = 1 },
+			path:   "/go/firestore_operations/batch_pipeline_privacy_document",
+		},
+		{
+			name: "same fresh token on both sides",
+			mutate: func(_, goRun *observation) {
+				goRun.BatchPrivacy.Final.Fields["memo_token"] = pyMemoToken
+			},
+			path: "/derived_documents/" + escapePointer(batchPrivacyDocumentPath("u")) + "/memo_token",
 		},
 		{
 			name:   "multiple target writes",
