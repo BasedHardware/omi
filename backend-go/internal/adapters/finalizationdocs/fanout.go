@@ -3,7 +3,6 @@ package finalizationdocs
 import (
 	"context"
 	"fmt"
-	"maps"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
@@ -77,6 +76,34 @@ func (s Store) ApplyAndClaimFanout(ctx context.Context, g queue.Guarded, claim f
 	return fanout, err
 }
 
+// SettleEmptyDiscard commits the folded discard and closes its job together.
+// Empty transcripts have no outbound effects to settle between those writes.
+func (s Store) SettleEmptyDiscard(ctx context.Context, g queue.Guarded, claim finalization.Claim,
+	apply func(*docstore.Tx, map[string]any) error,
+) (finalization.Fanout, error) {
+	if !s.SyncOnly || !claim.Intent.FoldedSync() {
+		return finalization.Fanout{}, finalization.ErrInvalid
+	}
+	var revision int64
+	err := s.withFoldedJob(ctx, g, claim, "fanout_apply", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
+		if !owns(job, claim) || field[string](job, "fanout_status") == completed {
+			return queue.ErrLease
+		}
+		row := bound().row
+		revision = field[int64](row, "sync_content_revision")
+		if err := apply(tx, row); err != nil {
+			return err
+		}
+		_, err := settleSyncFanout(tx, ref, job, claim, revision, false, now)
+		return err
+	})
+	if err != nil {
+		return finalization.Fanout{}, err
+	}
+	s.observeDiscardLedger(ctx, g, claim, revision)
+	return finalization.Fanout{State: finalization.FanoutSettled}, nil
+}
+
 func stageFanout(tx *docstore.Tx, ref jobTarget, job document, claim finalization.Claim, now time.Time, snapshot finalization.Conversation) (finalization.Fanout, error) {
 	key := fanoutKey(job, claim)
 	if err := ref.update(tx, document{
@@ -148,27 +175,33 @@ func (s Store) CompleteFanout(ctx context.Context, g queue.Guarded, claim finali
 		if field[string](job, "fanout_status") == completed {
 			return nil
 		}
-		patch := document{
-			"fanout_status": completed, "fanout_completed_at": now, "updated_at": now,
-			"go_delivery_dropped": dropped,
-		}
 		if !s.SyncOnly {
-			return ref.update(tx, patch)
+			return ref.update(tx, document{
+				"fanout_status": completed, "fanout_completed_at": now, "updated_at": now,
+				"go_delivery_dropped": dropped,
+			})
 		}
 		// Sync has already settled its reference effects receipt.
 		// Commit fanout and job closure together under this same live binding.
-		maps.Copy(job, patch)
-		job["fanout_key"] = fanoutKey(job, claim)
-		job["fanout_lease_epoch"] = field[int64](job, "lease_epoch")
-		job["go_fanout_sync_revision"] = field[int64](row, "sync_content_revision")
-		state = success(job)
+		var settleErr error
+		state, settleErr = settleSyncFanout(tx, ref, job, claim, field[int64](row, "sync_content_revision"), dropped, now)
 		noiseRevision = discardLedgerRevision(job, row)
-		return closeJob(tx, ref, job, state, "", now)
+		return settleErr
 	})
 	if err == nil {
 		s.observeDiscardLedger(ctx, g, claim, noiseRevision)
 	}
 	return state, err
+}
+
+func settleSyncFanout(tx *docstore.Tx, ref jobTarget, job document, claim finalization.Claim, revision int64, dropped bool, now time.Time) (finalization.TerminalState, error) {
+	job["fanout_status"], job["fanout_completed_at"] = completed, now
+	job["go_delivery_dropped"] = dropped
+	job["fanout_key"] = fanoutKey(job, claim)
+	job["fanout_lease_epoch"] = field[int64](job, "lease_epoch")
+	job["go_fanout_sync_revision"] = revision
+	state := success(job)
+	return state, closeJob(tx, ref, job, state, "", now)
 }
 
 func validateFanoutCompletion(job, row document, claim finalization.Claim, syncOnly bool) error {

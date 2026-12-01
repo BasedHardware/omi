@@ -101,6 +101,7 @@ const (
 	FanoutStale FanoutState = iota
 	FanoutAcquired
 	FanoutCommitted
+	FanoutSettled // The apply transaction also closed the job without derived effects.
 )
 
 // Fanout is a current document snapshot taken by the claim transaction.
