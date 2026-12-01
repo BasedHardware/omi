@@ -8446,19 +8446,14 @@ class AppLocalizationsTl extends AppLocalizations {
   String get ifYouCancel => 'Kung magcancel ka:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Hindi na may unlimited access sa pagtatapos ng iyong billing period.';
+  String get cancelConsequenceNoAccess => 'Limitado ang cloud transcription sa buwanang oras ng libreng plan.';
 
   @override
-  String get cancelConsequenceBattery => '7x higit pang battery usage (on-device processing)';
+  String get cancelConsequenceBattery =>
+      'Pagkatapos ng libreng cloud hours mo, puwede kang mag-transcribe sa suportadong phone.';
 
   @override
-  String get cancelConsequenceQuality => '30% mas mababang transcription quality (on-device models)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 segundo processing delay (on-device models)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Hindi makakagawa ng identify sa mga speakers.';
+  String get cancelConsequenceSpeakers => 'Hindi makikilala ang ibang tao sa kanilang boses.';
 
   @override
   String get confirmAndCancel => 'Kumpirmahin & Magcancel';

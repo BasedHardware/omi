@@ -8325,19 +8325,13 @@ class AppLocalizationsTh extends AppLocalizations {
   String get ifYouCancel => 'หากคุณยกเลิก:';
 
   @override
-  String get cancelConsequenceNoAccess => 'ไม่มีการเข้าถึงแบบไม่จำกัดเมื่อสิ้นสุดรอบการเรียกเก็บเงิน';
+  String get cancelConsequenceNoAccess => 'การถอดเสียงบนคลาวด์จำกัดตามชั่วโมงรายเดือนของแพ็กเกจฟรี';
 
   @override
-  String get cancelConsequenceBattery => 'ใช้แบตเตอรี่มากขึ้น 7 เท่า (ประมวลผลบนอุปกรณ์)';
+  String get cancelConsequenceBattery => 'หลังใช้ชั่วโมงคลาวด์ฟรีหมด คุณสามารถถอดเสียงบนโทรศัพท์ที่รองรับได้';
 
   @override
-  String get cancelConsequenceQuality => 'คุณภาพการถอดเสียงต่ำลง 30% (โมเดลบนอุปกรณ์)';
-
-  @override
-  String get cancelConsequenceDelay => 'หน่วงเวลาประมวลผล 5-7 วินาที (โมเดลบนอุปกรณ์)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'ไม่สามารถระบุผู้พูดได้';
+  String get cancelConsequenceSpeakers => 'ไม่สามารถจดจำคนอื่นจากเสียงได้';
 
   @override
   String get confirmAndCancel => 'ยืนยันและยกเลิก';

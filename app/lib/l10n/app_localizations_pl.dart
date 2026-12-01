@@ -8388,19 +8388,15 @@ class AppLocalizationsPl extends AppLocalizations {
   String get ifYouCancel => 'Jeśli anulujesz:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Brak nieograniczonego dostępu po zakończeniu okresu rozliczeniowego.';
+  String get cancelConsequenceNoAccess =>
+      'Transkrypcja w chmurze jest ograniczona do miesięcznych godzin darmowego planu.';
 
   @override
-  String get cancelConsequenceBattery => '7x większe zużycie baterii (przetwarzanie na urządzeniu)';
+  String get cancelConsequenceBattery =>
+      'Po wykorzystaniu darmowych godzin w chmurze możesz transkrybować na obsługiwanym telefonie.';
 
   @override
-  String get cancelConsequenceQuality => '30% niższa jakość transkrypcji (modele na urządzeniu)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 sekundowe opóźnienie przetwarzania (modele na urządzeniu)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Nie może identyfikować mówców.';
+  String get cancelConsequenceSpeakers => 'Nie rozpoznaje innych osób po głosie.';
 
   @override
   String get confirmAndCancel => 'Potwierdź i anuluj';

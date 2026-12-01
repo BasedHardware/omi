@@ -9962,23 +9962,15 @@
     "@ifYouCancel": {
         "description": "Header for consequences list"
     },
-    "cancelConsequenceNoAccess": "আপনার বিলিং সময়কাল শেষে আর সীমাহীন অ্যাক্সেস নেই।",
+    "cancelConsequenceNoAccess": "ক্লাউড ট্রান্সক্রিপশন ফ্রি প্ল্যানের মাসিক ঘণ্টার মধ্যে সীমিত।",
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "7x আরও ব্যাটারি ব্যবহার (অন-ডিভাইস প্রসেসিং)",
+    "cancelConsequenceBattery": "ফ্রি ক্লাউড ঘণ্টা শেষ হলে আপনি সমর্থিত ফোনে ট্রান্সক্রাইব করতে পারবেন।",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceQuality": "30% কম ট্রান্সক্রিপশন গুণমান (অন-ডিভাইস মডেল)",
-    "@cancelConsequenceQuality": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceDelay": "5-7 সেকেন্ড প্রক্রিয়াজাতকরণ বিলম্ব (অন-ডিভাইস মডেল)",
-    "@cancelConsequenceDelay": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceSpeakers": "স্পিকার সনাক্ত করতে পারে না।",
+    "cancelConsequenceSpeakers": "অন্যদের কণ্ঠস্বর দিয়ে চিনতে পারে না।",
     "@cancelConsequenceSpeakers": {
         "description": "Cancel consequence"
     },

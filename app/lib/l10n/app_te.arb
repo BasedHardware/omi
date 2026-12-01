@@ -9962,23 +9962,15 @@
     "@ifYouCancel": {
         "description": "Header for consequences list"
     },
-    "cancelConsequenceNoAccess": "మీ బిల్లింగ్ కాలం చివరిలో అన్‌లిమిటెడ్ ప్రవేశకు చేరుకోలేరు.",
+    "cancelConsequenceNoAccess": "క్లౌడ్ ట్రాన్స్‌క్రిప్షన్ ఉచిత ప్లాన్ నెలవారీ గంటలకే పరిమితం.",
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "7x మరిన్ని బ్యాటరీ ఉపయోగం (ఆన్-పరికరం ప్రక్రియ)",
+    "cancelConsequenceBattery": "ఉచిత క్లౌడ్ గంటల తర్వాత, మీరు మద్దతు ఉన్న ఫోన్‌లో ట్రాన్స్‌క్రైబ్ చేయవచ్చు.",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceQuality": "30% తక్కువ ట్రాన్‌స్క్రిప్షన్ గుణం (ఆన్-పరికరం నమూనాలు)",
-    "@cancelConsequenceQuality": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceDelay": "5-7 రెండవ ప్రక్రియ ఆలస్యం (ఆన్-పరికరం నమూనాలు)",
-    "@cancelConsequenceDelay": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceSpeakers": "స్పీకర్‌లను గుర్తించలేరు.",
+    "cancelConsequenceSpeakers": "ఇతరులను గొంతు ద్వారా గుర్తించలేదు.",
     "@cancelConsequenceSpeakers": {
         "description": "Cancel consequence"
     },

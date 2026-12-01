@@ -8372,19 +8372,14 @@ class AppLocalizationsVi extends AppLocalizations {
   String get ifYouCancel => 'Nếu bạn hủy:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Không còn truy cập không giới hạn khi kết thúc kỳ thanh toán.';
+  String get cancelConsequenceNoAccess => 'Chép lời trên đám mây bị giới hạn trong số giờ hằng tháng của gói miễn phí.';
 
   @override
-  String get cancelConsequenceBattery => 'Tiêu thụ pin gấp 7 lần (xử lý trên thiết bị)';
+  String get cancelConsequenceBattery =>
+      'Sau khi hết giờ đám mây miễn phí, bạn có thể chép lời trên điện thoại được hỗ trợ.';
 
   @override
-  String get cancelConsequenceQuality => 'Chất lượng phiên âm thấp hơn 30% (mô hình trên thiết bị)';
-
-  @override
-  String get cancelConsequenceDelay => 'Độ trễ xử lý 5-7 giây (mô hình trên thiết bị)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Không thể nhận dạng người nói.';
+  String get cancelConsequenceSpeakers => 'Không thể nhận ra người khác qua giọng nói.';
 
   @override
   String get confirmAndCancel => 'Xác nhận và hủy';

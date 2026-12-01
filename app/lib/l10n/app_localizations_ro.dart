@@ -8410,19 +8410,13 @@ class AppLocalizationsRo extends AppLocalizations {
   String get ifYouCancel => 'Dacă anulezi:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Nu vei mai avea acces nelimitat la sfârșitul perioadei de facturare.';
+  String get cancelConsequenceNoAccess => 'Transcrierea în cloud este limitată la orele lunare ale planului gratuit.';
 
   @override
-  String get cancelConsequenceBattery => '7x mai mult consum de baterie (procesare pe dispozitiv)';
+  String get cancelConsequenceBattery => 'După orele gratuite în cloud, poți transcrie pe un telefon compatibil.';
 
   @override
-  String get cancelConsequenceQuality => '30% calitate mai scăzută a transcrierii (modele pe dispozitiv)';
-
-  @override
-  String get cancelConsequenceDelay => 'Întârziere de procesare de 5-7 secunde (modele pe dispozitiv)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Nu poate identifica vorbitorii.';
+  String get cancelConsequenceSpeakers => 'Nu poate recunoaște alte persoane după voce.';
 
   @override
   String get confirmAndCancel => 'Confirmă și anulează';

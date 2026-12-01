@@ -9962,23 +9962,15 @@
     "@ifYouCancel": {
         "description": "Header for consequences list"
     },
-    "cancelConsequenceNoAccess": "ನಿಮ್ಮ ಬಿಲಿಂಗ್ ಅವಧಿ ಅಂತ್ಯದಲ್ಲಿ ಅನಿರ್ಬಂಧ ಪ್ರವೇಶವನ್ನು ನಿಲುವು ಹೋಗುತ್ತದೆ.",
+    "cancelConsequenceNoAccess": "ಕ್ಲೌಡ್ ಟ್ರಾನ್ಸ್‌ಕ್ರಿಪ್ಷನ್ ಉಚಿತ ಯೋಜನೆಯ ಮಾಸಿಕ ಗಂಟೆಗಳಿಗೆ ಸೀಮಿತವಾಗಿದೆ.",
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "7x ಹೆಚ್ಚು ಬ್ಯಾಟರಿ ಬಳಕೆ (ಸಾಧನ ವರ್ಷಾವರ್ತೆ)",
+    "cancelConsequenceBattery": "ಉಚಿತ ಕ್ಲೌಡ್ ಗಂಟೆಗಳ ನಂತರ, ನೀವು ಬೆಂಬಲಿತ ಫೋನ್‌ನಲ್ಲಿ ಟ್ರಾನ್ಸ್‌ಕ್ರೈಬ್ ಮಾಡಬಹುದು.",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceQuality": "30% ಕಡಿಮೆ ಪ್ರತಿಲೇಖನ ಗುಣಮಟ್ಟ (ಸಾಧನ ಮಾದೃಶ್ಯಗಳು)",
-    "@cancelConsequenceQuality": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceDelay": "5-7 ಮೆರುನುಗುವ ಪ್ರಕ್ರಿಯೆ ಅಯ್ಪಾಲ (ಸಾಧನ ಮಾದೃಶ್ಯಗಳು)",
-    "@cancelConsequenceDelay": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceSpeakers": "ಸಂವಾದಿಗಳು ಗುರುತಿಸಿಯಲು ಸಾಧ್ಯವಾಗದೆ.",
+    "cancelConsequenceSpeakers": "ಇತರರನ್ನು ಧ್ವನಿಯಿಂದ ಗುರುತಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ.",
     "@cancelConsequenceSpeakers": {
         "description": "Cancel consequence"
     },

@@ -8401,19 +8401,14 @@ class AppLocalizationsBg extends AppLocalizations {
   String get ifYouCancel => 'Ако отмените:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Няма да имате неограничен достъп след края на периода на фактуриране.';
+  String get cancelConsequenceNoAccess => 'Облачната транскрипция е ограничена до месечните часове на безплатния план.';
 
   @override
-  String get cancelConsequenceBattery => '7 пъти повече разход на батерия (обработка на устройството)';
+  String get cancelConsequenceBattery =>
+      'След безплатните облачни часове можете да транскрибирате на поддържан телефон.';
 
   @override
-  String get cancelConsequenceQuality => '30% по-ниско качество на транскрипция (модели на устройството)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 секунди забавяне при обработка (модели на устройството)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Не може да идентифицира говорители.';
+  String get cancelConsequenceSpeakers => 'Не може да разпознава други хора по гласа.';
 
   @override
   String get confirmAndCancel => 'Потвърди и отмени';

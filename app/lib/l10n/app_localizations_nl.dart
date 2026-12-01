@@ -8391,19 +8391,14 @@ class AppLocalizationsNl extends AppLocalizations {
   String get ifYouCancel => 'Als je annuleert:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Geen onbeperkte toegang meer aan het einde van je factureringsperiode.';
+  String get cancelConsequenceNoAccess =>
+      'Transcriptie in de cloud is beperkt tot de maandelijkse uren van het gratis abonnement.';
 
   @override
-  String get cancelConsequenceBattery => '7x meer batterijverbruik (verwerking op het apparaat)';
+  String get cancelConsequenceBattery => 'Na je gratis clouduren kun je transcriberen op een ondersteunde telefoon.';
 
   @override
-  String get cancelConsequenceQuality => '30% lagere transcriptiekwaliteit (modellen op het apparaat)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 seconden verwerkingsvertraging (modellen op het apparaat)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Kan sprekers niet identificeren.';
+  String get cancelConsequenceSpeakers => 'Kan andere mensen niet aan hun stem herkennen.';
 
   @override
   String get confirmAndCancel => 'Bevestigen en annuleren';

@@ -8392,19 +8392,15 @@ class AppLocalizationsBe extends AppLocalizations {
   String get ifYouCancel => 'Калі вы адменяеце:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Больш няма неабмежаванага доступу ў канцы вашага расчётнага перыяду.';
+  String get cancelConsequenceNoAccess =>
+      'Воблачная транскрыпцыя абмежаваная штомесячнымі гадзінамі бясплатнага плана.';
 
   @override
-  String get cancelConsequenceBattery => '7x больш ўжывання батарэі (апрацоўка на прыстасаванні)';
+  String get cancelConsequenceBattery =>
+      'Пасля бясплатных воблачных гадзін вы можаце рабіць транскрыпцыю на падтрымліваемым тэлефоне.';
 
   @override
-  String get cancelConsequenceQuality => 'На 30% ніжэйшая якасць трансляцыі (мадэлі на прыстасаванні)';
-
-  @override
-  String get cancelConsequenceDelay => 'Затрымка на 5-7 секунд (мадэлі на прыстасаванні)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Не можа ідэнтыфіцыраць спікерыў.';
+  String get cancelConsequenceSpeakers => 'Немагчыма пазнаваць іншых людзей па голасе.';
 
   @override
   String get confirmAndCancel => 'Апаўнаміць і адмяніць';

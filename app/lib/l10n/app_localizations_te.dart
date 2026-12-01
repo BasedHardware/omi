@@ -8420,19 +8420,13 @@ class AppLocalizationsTe extends AppLocalizations {
   String get ifYouCancel => 'మీరు రద్దు చేసినట్లయితే:';
 
   @override
-  String get cancelConsequenceNoAccess => 'మీ బిల్లింగ్ కాలం చివరిలో అన్‌లిమిటెడ్ ప్రవేశకు చేరుకోలేరు.';
+  String get cancelConsequenceNoAccess => 'క్లౌడ్ ట్రాన్స్‌క్రిప్షన్ ఉచిత ప్లాన్ నెలవారీ గంటలకే పరిమితం.';
 
   @override
-  String get cancelConsequenceBattery => '7x మరిన్ని బ్యాటరీ ఉపయోగం (ఆన్-పరికరం ప్రక్రియ)';
+  String get cancelConsequenceBattery => 'ఉచిత క్లౌడ్ గంటల తర్వాత, మీరు మద్దతు ఉన్న ఫోన్‌లో ట్రాన్స్‌క్రైబ్ చేయవచ్చు.';
 
   @override
-  String get cancelConsequenceQuality => '30% తక్కువ ట్రాన్‌స్క్రిప్షన్ గుణం (ఆన్-పరికరం నమూనాలు)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 రెండవ ప్రక్రియ ఆలస్యం (ఆన్-పరికరం నమూనాలు)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'స్పీకర్‌లను గుర్తించలేరు.';
+  String get cancelConsequenceSpeakers => 'ఇతరులను గొంతు ద్వారా గుర్తించలేదు.';
 
   @override
   String get confirmAndCancel => 'నిర్థారణ & రద్దు చేయండి';

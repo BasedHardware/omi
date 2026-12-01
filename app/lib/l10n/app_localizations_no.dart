@@ -8366,19 +8366,14 @@ class AppLocalizationsNo extends AppLocalizations {
   String get ifYouCancel => 'Hvis du avbestiller:';
 
   @override
-  String get cancelConsequenceNoAccess => 'Ikke lenger ubegrenset tilgang ved slutten av faktureringsperioden.';
+  String get cancelConsequenceNoAccess => 'Transkribering i skyen er begrenset til gratisplanens månedlige timer.';
 
   @override
-  String get cancelConsequenceBattery => '7x mer batteribruk (behandling på enheten)';
+  String get cancelConsequenceBattery =>
+      'Når de gratis skytimene er brukt opp, kan du transkribere på en støttet telefon.';
 
   @override
-  String get cancelConsequenceQuality => '30% lavere transkripsjonskvalitet (modeller på enheten)';
-
-  @override
-  String get cancelConsequenceDelay => '5-7 sekunders behandlingsforsinkelse (modeller på enheten)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'Kan ikke identifisere talere.';
+  String get cancelConsequenceSpeakers => 'Kan ikke kjenne igjen andre personer på stemmen.';
 
   @override
   String get confirmAndCancel => 'Bekreft og avbestill';

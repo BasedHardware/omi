@@ -8304,19 +8304,13 @@ class AppLocalizationsHe extends AppLocalizations {
   String get ifYouCancel => 'אם אתה מבטל:';
 
   @override
-  String get cancelConsequenceNoAccess => 'לא יהיה לך גישה unlimited בסוף תקופת החיוב שלך.';
+  String get cancelConsequenceNoAccess => 'תמלול בענן מוגבל לשעות החודשיות של התוכנית החינמית.';
 
   @override
-  String get cancelConsequenceBattery => '7x יותר שימוש בסוללה (עיבוד התקן)';
+  String get cancelConsequenceBattery => 'אחרי שעות הענן החינמיות, אפשר לתמלל בטלפון נתמך.';
 
   @override
-  String get cancelConsequenceQuality => '30% איכות תמלול נמוכה יותר (מודלים התקן)';
-
-  @override
-  String get cancelConsequenceDelay => 'עיכוב עיבוד של 5-7 שניות (מודלים התקן)';
-
-  @override
-  String get cancelConsequenceSpeakers => 'לא יכול לזהות דוברים.';
+  String get cancelConsequenceSpeakers => 'לא ניתן לזהות אנשים אחרים לפי הקול.';
 
   @override
   String get confirmAndCancel => 'אשר וביטול';

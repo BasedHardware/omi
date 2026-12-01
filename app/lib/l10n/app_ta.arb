@@ -9962,23 +9962,15 @@
     "@ifYouCancel": {
         "description": "Header for consequences list"
     },
-    "cancelConsequenceNoAccess": "உங்கள் பிள் கொணை முடிவிற்கு வரும் வரை unlimited அணுகலை நீங்கள் இனி பெறமாட்டீர்கள்.",
+    "cancelConsequenceNoAccess": "கிளவுட் டிரான்ஸ்கிரிப்ஷன் இலவச திட்டத்தின் மாதாந்திர மணிநேரங்களுக்கு மட்டுமே.",
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "7 மடங்கு அधिक பேட்டரி பயன்பாடு (சாதன செயல்பாட்டு)",
+    "cancelConsequenceBattery": "இலவச கிளவுட் மணிநேரங்களுக்குப் பிறகு, ஆதரிக்கப்படும் ஃபோனில் டிரான்ஸ்கிரைப் செய்யலாம்.",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceQuality": "30% குறைந்த மொழிபெயர்ப்பு தரம் (சாதன மாதிரிகள்)",
-    "@cancelConsequenceQuality": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceDelay": "5-7 விநாடி செயல்பாட்டு தாமதம் (சாதன மாதிரிகள்)",
-    "@cancelConsequenceDelay": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceSpeakers": "ஆவாஸ் பேசுபவர்களை அடையாளம் செய்ய முடியாது.",
+    "cancelConsequenceSpeakers": "மற்றவர்களைக் குரலால் அடையாளம் காண முடியாது.",
     "@cancelConsequenceSpeakers": {
         "description": "Cancel consequence"
     },

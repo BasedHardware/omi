@@ -9962,23 +9962,15 @@
     "@ifYouCancel": {
         "description": "Header for consequences list"
     },
-    "cancelConsequenceNoAccess": "آپ کے بلنگ دور کے آخر میں غیر محدود رسائی نہیں رہے گی۔",
+    "cancelConsequenceNoAccess": "کلاؤڈ ٹرانسکرپشن مفت پلان کے ماہانہ گھنٹوں تک محدود ہے۔",
     "@cancelConsequenceNoAccess": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceBattery": "7x زیادہ بیٹری کا استعمال (آن ڈیوائس پروسیسنگ)",
+    "cancelConsequenceBattery": "مفت کلاؤڈ گھنٹوں کے بعد، آپ معاون فون پر ٹرانسکرائب کر سکتے ہیں۔",
     "@cancelConsequenceBattery": {
         "description": "Cancel consequence"
     },
-    "cancelConsequenceQuality": "30% کم نقل کی معیار (آن ڈیوائس ماڈلز)",
-    "@cancelConsequenceQuality": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceDelay": "5-7 سیکنڈ کی پروسیسنگ میں تاخیر (آن ڈیوائس ماڈلز)",
-    "@cancelConsequenceDelay": {
-        "description": "Cancel consequence"
-    },
-    "cancelConsequenceSpeakers": "متحدثین کی نشاندہی نہیں کر سکتے۔",
+    "cancelConsequenceSpeakers": "دوسرے لوگوں کو آواز سے نہیں پہچان سکتا۔",
     "@cancelConsequenceSpeakers": {
         "description": "Cancel consequence"
     },
