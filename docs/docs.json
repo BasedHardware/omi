@@ -327,7 +327,25 @@
     { "source": "/doc/developer/Compile_firmware", "destination": "/doc/developer/firmware/Compile_firmware" },
     { "source": "/developer/backend/Backend_Setup", "destination": "/doc/developer/backend/Backend_Setup" },
     { "source": "/doc/developer/backend/StoringConversations", "destination": "/doc/how-omi-works/conversations-and-memories" },
-    { "source": "/doc/developer/backend/chat_system", "destination": "/doc/how-omi-works/chat" }
+    { "source": "/doc/developer/backend/chat_system", "destination": "/doc/how-omi-works/chat" },
+    { "source": "/docs/hardware/OpenGlass", "destination": "/doc/hardware/omiGlass" },
+    { "source": "/docs/more/OpenGlass", "destination": "/doc/hardware/omiGlass" },
+    { "source": "/docs/developer/apps/Introduction", "destination": "/doc/developer/apps/Introduction" },
+    { "source": "/docs/developer/apps/Integrations", "destination": "/doc/developer/apps/Integrations" },
+    { "source": "/docs/developer/sdk/python", "destination": "/doc/developer/sdk/python" },
+    { "source": "/developer/Contribution", "destination": "/doc/developer/Contribution" },
+    { "source": "/docs/hardware/DevKit1", "destination": "/doc/hardware/DevKit1" },
+    { "source": "/docs/hardware/DevKit2", "destination": "/doc/hardware/DevKit2" },
+    { "source": "/docs/assembly/Buying_Guide", "destination": "/doc/assembly/Buying_Guide" },
+    { "source": "/docs/assembly/Build_the_device", "destination": "/doc/assembly/Build_the_device" },
+    { "source": "/docs/get_started/Flash_device", "destination": "/doc/get_started/Flash_device" },
+    { "source": "/docs/get_started/introduction", "destination": "/doc/get_started/what-is-omi" },
+    { "source": "/docs/info/Disclaimer", "destination": "/doc/info/Disclaimer" },
+    { "source": "/info/Support", "destination": "/doc/info/Support" },
+    { "source": "/api-reference/conversations/create-conversation-from-transcript-segments", "destination": "/api-reference/endpoint/conversations/create-from-segments" },
+    { "source": "/api-reference/conversations/get-conversation", "destination": "/api-reference/endpoint/conversations/get" },
+    { "source": "/api-reference/api-keys/create-api-key", "destination": "/api-reference/endpoint/keys/create" },
+    { "source": "/api-reference/api-keys/revoke-api-key", "destination": "/api-reference/endpoint/keys/revoke" }
   ],
   "ai": {
     "llmsTxt": true
