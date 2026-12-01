@@ -9272,18 +9272,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get deviceTutorial => 'Cách sử dụng Omi';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'Nói vào Omi của bạn';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => 'Nói vài câu và xem chúng hiện ra theo thời gian thực';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Tuyệt vời!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Bắt đầu nói…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Hỏi Omi một câu';
 
   @override
@@ -16241,4 +16229,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get recapNotifyAllow => 'Bật thông báo';
+
+  @override
+  String get livePreviewLiveTextReason => 'Xem các từ của bạn xuất hiện khi bạn nói.';
 }

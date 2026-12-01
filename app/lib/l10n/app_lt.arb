@@ -2981,10 +2981,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Kaip naudoti Omi",
-    "deviceOnboardingTranscriptionTitle": "Kalbėkite į Omi",
-    "deviceOnboardingTranscriptionSubtitle": "Pasakykite kelis žodžius ir stebėkite, kaip jie atsiranda realiuoju laiku",
-    "deviceOnboardingGoodJob": "Šaunu!",
-    "deviceOnboardingStartSpeaking": "Pradėkite kalbėti…",
     "deviceOnboardingAskQuestionTitle": "Užduokite Omi klausimą",
     "deviceOnboardingAskQuestionSubtitle": "Vieną kartą paspauskite mygtuką, užduokite klausimą ir baigę paspauskite dar kartą",
     "deviceOnboardingProcessingQuestion": "Apdorojamas jūsų klausimas…",
@@ -4902,5 +4898,6 @@
     "connectAiPromptGearHint": "Nustatymuose bet kada prijunkite ChatGPT, Claude ar savo agentus.",
     "recapNotifyTitle": "Jūsų dienos apžvalga paruošta",
     "recapNotifyBody": "Omi apibendrina jūsų dieną: svarbiausi įvykiai, sprendimai ir užduotys. Įjunkite pranešimus, kad kiekvieną suvestinę gautumėte iškart, kai ji paruošta.",
-    "recapNotifyAllow": "Įjungti pranešimus"
+    "recapNotifyAllow": "Įjungti pranešimus",
+    "livePreviewLiveTextReason": "Stebėkite, kaip jūsų žodžiai pasirodo kalbant."
 }

@@ -2981,10 +2981,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Slik bruker du Omi",
-    "deviceOnboardingTranscriptionTitle": "Snakk til Omi",
-    "deviceOnboardingTranscriptionSubtitle": "Si noen ord og se dem dukke opp i sanntid",
-    "deviceOnboardingGoodJob": "Bra jobbet!",
-    "deviceOnboardingStartSpeaking": "Begynn å snakke…",
     "deviceOnboardingAskQuestionTitle": "Still Omi et spørsmål",
     "deviceOnboardingAskQuestionSubtitle": "Trykk på knappen én gang, still spørsmålet ditt, og trykk igjen når du er ferdig",
     "deviceOnboardingProcessingQuestion": "Behandler spørsmålet ditt…",
@@ -4902,5 +4898,6 @@
     "connectAiPromptGearHint": "Koble til ChatGPT, Claude eller agentene dine når som helst i Innstillinger.",
     "recapNotifyTitle": "Dagens oppsummering er klar",
     "recapNotifyBody": "Omi oppsummerer dagen din: høydepunkter, beslutninger og oppgaver. Slå på varsler for å få hver oppsummering så snart den er klar.",
-    "recapNotifyAllow": "Slå på varsler"
+    "recapNotifyAllow": "Slå på varsler",
+    "livePreviewLiveTextReason": "Se ordene dine dukke opp mens du snakker."
 }

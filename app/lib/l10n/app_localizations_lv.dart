@@ -9296,18 +9296,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String get deviceTutorial => 'Kā lietot Omi';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'Runā savā Omi';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => 'Pasaki dažus vārdus un vēro, kā tie parādās reāllaikā';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Lieliski!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Sāc runāt…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Uzdod Omi jautājumu';
 
   @override
@@ -16272,4 +16260,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get recapNotifyAllow => 'Ieslēgt paziņojumus';
+
+  @override
+  String get livePreviewLiveTextReason => 'Vērojiet, kā jūsu vārdi parādās, kamēr runājat.';
 }

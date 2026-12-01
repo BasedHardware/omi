@@ -10341,10 +10341,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Paano Gamitin ang Omi",
-    "deviceOnboardingTranscriptionTitle": "Magsalita sa Iyong Omi",
-    "deviceOnboardingTranscriptionSubtitle": "Magsabi ng ilang salita at panoorin itong lumitaw nang real-time",
-    "deviceOnboardingGoodJob": "Magaling!",
-    "deviceOnboardingStartSpeaking": "Magsimulang magsalita…",
     "deviceOnboardingAskQuestionTitle": "Magtanong sa Omi",
     "deviceOnboardingAskQuestionSubtitle": "Pindutin ang button nang isang beses, sabihin ang iyong tanong, pagkatapos ay pindutin muli kapag tapos na",
     "deviceOnboardingProcessingQuestion": "Pinoproseso ang iyong tanong…",
@@ -12408,5 +12404,6 @@
     "connectAiPromptGearHint": "Ikonekta ang ChatGPT, Claude, o ang mga agent mo anumang oras sa Mga Setting.",
     "recapNotifyTitle": "Handa na ang pang-araw-araw mong recap",
     "recapNotifyBody": "Binubuod ni Omi ang araw mo: mahahalagang pangyayari, desisyon, at gawain. I-on ang mga notification para matanggap ang bawat buod kapag handa na ito.",
-    "recapNotifyAllow": "I-on ang mga Notification"
+    "recapNotifyAllow": "I-on ang mga Notification",
+    "livePreviewLiveTextReason": "Kitang-kita ang iyong mga salita habang nagsasalita ka."
 }

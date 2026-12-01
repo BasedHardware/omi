@@ -3006,10 +3006,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Omi の使い方",
-    "deviceOnboardingTranscriptionTitle": "Omiに話しかけてみよう",
-    "deviceOnboardingTranscriptionSubtitle": "何か話して、リアルタイムで文字になる様子を見てみましょう",
-    "deviceOnboardingGoodJob": "いいですね！",
-    "deviceOnboardingStartSpeaking": "話してみてください…",
     "deviceOnboardingAskQuestionTitle": "Omiに質問してみよう",
     "deviceOnboardingAskQuestionSubtitle": "ボタンを1回押して質問を話し、終わったらもう一度押します",
     "deviceOnboardingProcessingQuestion": "質問を処理しています…",
@@ -4902,5 +4898,6 @@
     "connectAiPromptGearHint": "設定からいつでもChatGPT、Claude、その他のエージェントを連携できます。",
     "recapNotifyTitle": "今日のまとめができました",
     "recapNotifyBody": "Omiが1日のハイライトや決定事項、タスクをまとめます。通知をオンにすると、まとめができ次第届きます。",
-    "recapNotifyAllow": "通知をオンにする"
+    "recapNotifyAllow": "通知をオンにする",
+    "livePreviewLiveTextReason": "話すと、あなたの言葉がリアルタイムで表示されます。"
 }

@@ -2981,10 +2981,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Omi का उपयोग कैसे करें",
-    "deviceOnboardingTranscriptionTitle": "अपने Omi से बात करें",
-    "deviceOnboardingTranscriptionSubtitle": "कुछ शब्द बोलें और उन्हें रियल-टाइम में दिखते हुए देखें",
-    "deviceOnboardingGoodJob": "बहुत बढ़िया!",
-    "deviceOnboardingStartSpeaking": "बोलना शुरू करें…",
     "deviceOnboardingAskQuestionTitle": "Omi से कोई सवाल पूछें",
     "deviceOnboardingAskQuestionSubtitle": "बटन एक बार दबाएं, अपना सवाल बोलें, फिर हो जाने पर दोबारा दबाएं",
     "deviceOnboardingProcessingQuestion": "आपका सवाल प्रोसेस हो रहा है…",
@@ -4902,5 +4898,6 @@
     "connectAiPromptGearHint": "सेटिंग्स में कभी भी ChatGPT, Claude या अपने एजेंट कनेक्ट करें।",
     "recapNotifyTitle": "आपका दैनिक सारांश तैयार है",
     "recapNotifyBody": "Omi आपके दिन का सार बताता है: खास बातें, फैसले और काम। हर सारांश तैयार होते ही पाने के लिए नोटिफ़िकेशन चालू करें।",
-    "recapNotifyAllow": "नोटिफ़िकेशन चालू करें"
+    "recapNotifyAllow": "नोटिफ़िकेशन चालू करें",
+    "livePreviewLiveTextReason": "बात करते समय अपने शब्दों को सामने आते देखें।"
 }

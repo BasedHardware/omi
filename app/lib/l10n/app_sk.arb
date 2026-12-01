@@ -2981,10 +2981,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Ako používať Omi",
-    "deviceOnboardingTranscriptionTitle": "Hovorte do svojho Omi",
-    "deviceOnboardingTranscriptionSubtitle": "Povedzte pár slov a sledujte, ako sa zobrazia v reálnom čase",
-    "deviceOnboardingGoodJob": "Výborne!",
-    "deviceOnboardingStartSpeaking": "Začnite hovoriť…",
     "deviceOnboardingAskQuestionTitle": "Spýtajte sa Omi",
     "deviceOnboardingAskQuestionSubtitle": "Stlačte tlačidlo raz, položte otázku a po dokončení stlačte znova",
     "deviceOnboardingProcessingQuestion": "Spracúva sa vaša otázka…",
@@ -4902,5 +4898,6 @@
     "connectAiPromptGearHint": "ChatGPT, Claude alebo svojich agentov môžete pripojiť kedykoľvek v Nastaveniach.",
     "recapNotifyTitle": "Denné zhrnutie je pripravené",
     "recapNotifyBody": "Omi zhrnie tvoj deň: najdôležitejšie momenty, rozhodnutia a úlohy. Zapni si upozornenia, aby sa ti každé zhrnutie zobrazilo hneď, ako bude pripravené.",
-    "recapNotifyAllow": "Zapnúť upozornenia"
+    "recapNotifyAllow": "Zapnúť upozornenia",
+    "livePreviewLiveTextReason": "Pozerajte, ako sa vaše slová objavujú počas rozprávania."
 }

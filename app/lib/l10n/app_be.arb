@@ -10341,10 +10341,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Як карыстацца Omi",
-    "deviceOnboardingTranscriptionTitle": "Скажыце нешта свайму Omi",
-    "deviceOnboardingTranscriptionSubtitle": "Скажыце некалькі слоў і паглядзіце, як яны з'яўляюцца ў рэальным часе",
-    "deviceOnboardingGoodJob": "Выдатна!",
-    "deviceOnboardingStartSpeaking": "Пачніце гаварыць…",
     "deviceOnboardingAskQuestionTitle": "Задайце Omi пытанне",
     "deviceOnboardingAskQuestionSubtitle": "Націсніце кнопку адзін раз, задайце пытанне, а пасля скончыўшы націсніце зноў",
     "deviceOnboardingProcessingQuestion": "Апрацоўка вашага пытання…",
@@ -12408,5 +12404,6 @@
     "connectAiPromptGearHint": "Падключыце ChatGPT, Claude або сваіх агентаў у любы час у наладах.",
     "recapNotifyTitle": "Ваш штодзённы агляд гатовы",
     "recapNotifyBody": "Omi падсумоўвае ваш дзень: галоўныя моманты, рашэнні і задачы. Уключыце апавяшчэнні, каб атрымліваць кожную зводку адразу, як толькі яна будзе гатовая.",
-    "recapNotifyAllow": "Уключыць апавяшчэнні"
+    "recapNotifyAllow": "Уключыць апавяшчэнні",
+    "livePreviewLiveTextReason": "Глядзіце, як вашы словы з'яўляюцца падчас размовы."
 }

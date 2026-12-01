@@ -9135,18 +9135,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get deviceTutorial => 'Omi 사용법';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'Omi에 대고 말해보세요';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle => '몇 마디 말하면 실시간으로 텍스트가 나타나요';
-
-  @override
-  String get deviceOnboardingGoodJob => '잘했어요!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => '말해보세요…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Omi에게 질문하기';
 
   @override
@@ -15999,4 +15987,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get recapNotifyAllow => '알림 켜기';
+
+  @override
+  String get livePreviewLiveTextReason => '말하는 대로 내 말이 화면에 표시됩니다.';
 }

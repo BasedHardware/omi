@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/http/api/sync_upload_refusal.dart';
+import 'package:omi/services/wals/wal_coverage_waits.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -702,6 +703,60 @@ void main() {
 
       expect(sync.testWals.first.status, WalStatus.outsideRecoveryWindow);
       expect(sync.testWals.first.isSyncing, isFalse);
+    });
+
+    Future<void> persistCoverageWait(String name, {required bool recoveryDue}) async {
+      final prefs = SharedPreferencesUtil();
+      await prefs.saveString('uid', 'coverage-test-owner');
+      final waits = WalCoverageWaits(
+        () => DateTime.now().subtract(recoveryDue ? const Duration(days: 2) : Duration.zero),
+        (key) => prefs.getString(key),
+        prefs.saveString,
+      );
+      await waits.remember(
+          prefs.uid,
+          [
+            {'name': name, 'sha256': 'a' * 64}
+          ],
+          'test-bundle',
+          null,
+          1800);
+    }
+
+    test('an unresolved coverage WAL survives an exact single lookback refusal', () async {
+      const name = 'coverage_8000.bin';
+      final file = await writeAudio(name);
+      await persistCoverageWait(name, recoveryDue: true);
+      final wal = _makeWal(timerStart: 8000, filePath: name);
+      sync.testWals = [wal];
+
+      await sync.syncWal(wal: wal);
+
+      expect(uploadAttempts, [
+        [name]
+      ]);
+      expect(wal.status, WalStatus.miss);
+      expect(wal.isSyncing, isFalse);
+      expect(file.existsSync(), isTrue);
+    });
+
+    test('a bulk lookback refusal leaves an older unresolved coverage WAL pending', () async {
+      const name = 'coverage_8000.bin';
+      final file = await writeAudio(name);
+      await persistCoverageWait(name, recoveryDue: false);
+      await writeAudio('outside_8100.bin');
+      final protected = _makeWal(timerStart: 8000, filePath: name);
+      final rejected = _makeWal(timerStart: 8100, filePath: 'outside_8100.bin');
+      sync.testWals = [protected, rejected];
+
+      await sync.syncAll();
+
+      expect(uploadAttempts, [
+        ['outside_8100.bin']
+      ]);
+      expect(rejected.status, WalStatus.outsideRecoveryWindow);
+      expect(protected.status, WalStatus.miss);
+      expect(file.existsSync(), isTrue);
     });
 
     test('a mixed-age batch retires only what the rejection proves is too old', () async {

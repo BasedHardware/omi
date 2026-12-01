@@ -2981,10 +2981,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Omi 사용법",
-    "deviceOnboardingTranscriptionTitle": "Omi에 대고 말해보세요",
-    "deviceOnboardingTranscriptionSubtitle": "몇 마디 말하면 실시간으로 텍스트가 나타나요",
-    "deviceOnboardingGoodJob": "잘했어요!",
-    "deviceOnboardingStartSpeaking": "말해보세요…",
     "deviceOnboardingAskQuestionTitle": "Omi에게 질문하기",
     "deviceOnboardingAskQuestionSubtitle": "버튼을 한 번 누르고 질문한 뒤, 끝나면 다시 누르세요",
     "deviceOnboardingProcessingQuestion": "질문을 처리하는 중…",
@@ -4902,5 +4898,6 @@
     "connectAiPromptGearHint": "설정에서 언제든지 ChatGPT, Claude 또는 에이전트를 연결할 수 있습니다.",
     "recapNotifyTitle": "오늘의 요약이 준비됐어요",
     "recapNotifyBody": "Omi가 하루의 주요 내용, 결정 사항, 작업을 요약해 드려요. 요약이 준비되는 즉시 받으려면 알림을 켜세요.",
-    "recapNotifyAllow": "알림 켜기"
+    "recapNotifyAllow": "알림 켜기",
+    "livePreviewLiveTextReason": "말하는 대로 내 말이 화면에 표시됩니다."
 }

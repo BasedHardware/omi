@@ -37,6 +37,7 @@ FAST_END_FEEDBACK_FLAG_KEY = 'fast_end_feedback'
 END_BUTTON_BY_DEVICE_FLAG_KEY = 'end_button_by_device'
 INSTANT_LIVE_TEXT_FLAG_KEY = 'instant_live_text'
 COMMIT_WAKE_FLAG_KEY = 'commit_wake'
+RECOVERY_FRESH_DISPATCH_FLAG_KEY = 'recovery_fresh_dispatch'
 VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY = 'vendor_recognizer_on_opened_app'
 TITLE_AT_END_FLAG_KEY = 'title_at_end'
 LIVE_WORDS_CASCADE_FLAG_KEY = 'live_words_cascade'
@@ -120,6 +121,15 @@ EXPERIMENTS = {
         'owner. Off, the worker sends nothing, the endpoint accepts nothing and maintenance commits wait for '
         'the sweep.'
     ),
+    RECOVERY_FRESH_DISPATCH_FLAG_KEY: (
+        'A batch unit a GPU worker refused (a language Parakeet cannot serve, an empty answer) is handed to the '
+        'paid recovery recognizer within seconds: with BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS set, a pass '
+        'of its own on the serving backend (every 5 s, beside the recovery sweep) reads the units admitted inside '
+        'that window that still wait for a recovery intent, oldest first, and dispatches those of admitted '
+        'owners. The sweep of every quarantined unit in document order is unchanged and still reaches every '
+        'unit. Every fence of the recovery is unchanged (prepare, wake lease, the paid-once start). Off, or with '
+        'the window unset, a refused unit waits until the document-order sweep reaches its id.'
+    ),
     VENDOR_RECOGNIZER_ON_OPENED_APP_FLAG_KEY: (
         'WebSocket /v4/live-words exists (routers/listen/live_words.py): while the phone app is in front and '
         'capturing, it sends a copy of the audio there, the audio goes to Soniox and the words come back as '
@@ -162,8 +172,8 @@ EXPERIMENTS = {
         'session it recognises live (a language batch does not take, a profile mismatch, a capture it does not '
         'own) is refused with outcome live_session, keeps its ordinary provider stream from the first frame and '
         'gets no preview grant on renewal, so its audio does not also arrive as phone files through that grant. '
-        'The Standard grant an account holds through the mobile-standard-batch cohort or percent is unchanged: '
-        'a live session keeps it at start and on renewal. (2) mobile_batch_admission '
+        'The Standard cohort grant also requires a batch session at start and on renewal. '
+        '(2) mobile_batch_admission '
         'carries server_batch_only, true or false, on every renewal, so a phone can keep pendant audio off a '
         'batch-only socket and resume at once if the session turns live (the app half of this experiment). Off, '
         'the grant ignores how the session is transcribed and the renewal carries no session mode. The app half '
@@ -259,14 +269,17 @@ EXPERIMENTS = {
 
 _resolver: Callable[[str, str], bool] | None = None
 _warmer: Callable[[str], Awaitable[Any]] | None = None
+_rule_warmer: Callable[[str, str], Awaitable[Any]] | None = None
 
 
 def configure_resolver(
-    resolver: Callable[[str, str], bool] | None, warmer: Callable[[str], Awaitable[Any]] | None = None
+    resolver: Callable[[str, str], bool] | None,
+    warmer: Callable[[str], Awaitable[Any]] | None = None,
+    rule_warmer: Callable[[str, str], Awaitable[Any]] | None = None,
 ) -> None:
     """Bind the flag store read: ``resolver(key, uid)`` answers whether the rule admits the account."""
-    global _resolver, _warmer
-    _resolver, _warmer = resolver, warmer
+    global _resolver, _warmer, _rule_warmer
+    _resolver, _warmer, _rule_warmer = resolver, warmer, rule_warmer
 
 
 def selected() -> frozenset[str]:
@@ -297,11 +310,15 @@ def any_enabled(uid: str | None, *names: str) -> bool:
     return any([enabled(name, uid) for name in names])
 
 
-async def warm(uid: str | None) -> None:
+async def warm(uid: str | None, key: str | None = None) -> None:
     """Learn the account's rules off the event loop, so the checks that follow do not miss a first read."""
-    if uid and _warmer is not None and 'all' not in selected():
+    overrides = selected()
+    if uid and _warmer is not None and 'all' not in overrides and key not in overrides:
         try:
-            await _warmer(uid)
+            if key is not None and _rule_warmer is not None:
+                await _rule_warmer(uid, key)
+            else:
+                await _warmer(uid)
         except Exception:
             pass
 

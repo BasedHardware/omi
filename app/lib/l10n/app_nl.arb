@@ -2981,10 +2981,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Hoe je Omi gebruikt",
-    "deviceOnboardingTranscriptionTitle": "Spreek in je Omi",
-    "deviceOnboardingTranscriptionSubtitle": "Zeg een paar woorden en zie ze in realtime verschijnen",
-    "deviceOnboardingGoodJob": "Goed gedaan!",
-    "deviceOnboardingStartSpeaking": "Begin met praten…",
     "deviceOnboardingAskQuestionTitle": "Stel Omi een vraag",
     "deviceOnboardingAskQuestionSubtitle": "Druk eenmaal op de knop, stel je vraag en druk nogmaals als je klaar bent",
     "deviceOnboardingProcessingQuestion": "Je vraag wordt verwerkt…",
@@ -4902,5 +4898,6 @@
     "connectAiPromptGearHint": "Koppel ChatGPT, Claude of je agents op elk moment via Instellingen.",
     "recapNotifyTitle": "Je dagelijkse overzicht is klaar",
     "recapNotifyBody": "Omi vat je dag samen: de hoogtepunten, beslissingen en taken. Zet meldingen aan om elke samenvatting te ontvangen zodra die klaar is.",
-    "recapNotifyAllow": "Meldingen inschakelen"
+    "recapNotifyAllow": "Meldingen inschakelen",
+    "livePreviewLiveTextReason": "Zie je woorden verschijnen terwijl je praat."
 }

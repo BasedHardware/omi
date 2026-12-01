@@ -2972,10 +2972,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Com utilitzar l'Omi",
-    "deviceOnboardingTranscriptionTitle": "Parla a l'Omi",
-    "deviceOnboardingTranscriptionSubtitle": "Digues unes paraules i mira com apareixen en temps real",
-    "deviceOnboardingGoodJob": "Ben fet!",
-    "deviceOnboardingStartSpeaking": "Comença a parlar…",
     "deviceOnboardingAskQuestionTitle": "Fes una pregunta a l'Omi",
     "deviceOnboardingAskQuestionSubtitle": "Prem el botó una vegada, fes la pregunta i torna a prémer quan acabis",
     "deviceOnboardingProcessingQuestion": "S'està processant la pregunta…",
@@ -4902,5 +4898,6 @@
     "connectAiPromptGearHint": "Connecta ChatGPT, Claude o els teus agents en qualsevol moment a Configuració.",
     "recapNotifyTitle": "El teu resum diari ja està a punt",
     "recapNotifyBody": "Omi resumeix el teu dia: els moments destacats, les decisions i les tasques. Activa les notificacions per rebre cada resum tan bon punt estigui llest.",
-    "recapNotifyAllow": "Activa les notificacions"
+    "recapNotifyAllow": "Activa les notificacions",
+    "livePreviewLiveTextReason": "Mira com apareixen les teves paraules mentre parles."
 }

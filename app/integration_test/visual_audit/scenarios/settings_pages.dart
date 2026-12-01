@@ -13,7 +13,7 @@ import 'package:omi/backend/http/api/goals.dart';
 import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/pages/goals/goals_page.dart';
 import 'package:omi/providers/goals_provider.dart';
-import 'package:omi/pages/onboarding/variants/yinka/activation/activation_capture.dart';
+import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/pages/payments/payments_page.dart';
 import 'package:omi/pages/payments/stripe_connect_setup.dart';
 import 'package:omi/pages/settings/delete_account.dart';

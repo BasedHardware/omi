@@ -10341,10 +10341,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "نحوه استفاده از Omi",
-    "deviceOnboardingTranscriptionTitle": "با Omi خود صحبت کنید",
-    "deviceOnboardingTranscriptionSubtitle": "چند کلمه بگویید و ظاهر شدن آن‌ها را به‌صورت لحظه‌ای ببینید",
-    "deviceOnboardingGoodJob": "آفرین!",
-    "deviceOnboardingStartSpeaking": "شروع به صحبت کنید…",
     "deviceOnboardingAskQuestionTitle": "از Omi سؤالی بپرسید",
     "deviceOnboardingAskQuestionSubtitle": "یک‌بار دکمه را فشار دهید، سؤالتان را بگویید و پس از پایان دوباره فشار دهید",
     "deviceOnboardingProcessingQuestion": "در حال پردازش سؤال شما…",
@@ -12408,5 +12404,6 @@
     "connectAiPromptGearHint": "هر زمان می‌توانید ChatGPT، Claude یا ایجنت‌هایتان را در تنظیمات متصل کنید.",
     "recapNotifyTitle": "خلاصه روزانه‌تان آماده است",
     "recapNotifyBody": "Omi خلاصه‌ای از روزتان را آماده می‌کند: نکات برجسته، تصمیم‌ها و وظایف. اعلان‌ها را روشن کنید تا هر خلاصه را به‌محض آماده‌شدن دریافت کنید.",
-    "recapNotifyAllow": "روشن کردن اعلان‌ها"
+    "recapNotifyAllow": "روشن کردن اعلان‌ها",
+    "livePreviewLiveTextReason": "ببینید کلمات شما همزمان با صحبت کردن ظاهر می‌شوند."
 }

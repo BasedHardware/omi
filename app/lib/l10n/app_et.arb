@@ -2981,10 +2981,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Kuidas Omi't kasutada",
-    "deviceOnboardingTranscriptionTitle": "Räägi oma Omisse",
-    "deviceOnboardingTranscriptionSubtitle": "Ütle paar sõna ja vaata, kuidas need reaalajas ilmuvad",
-    "deviceOnboardingGoodJob": "Tubli!",
-    "deviceOnboardingStartSpeaking": "Hakka rääkima…",
     "deviceOnboardingAskQuestionTitle": "Esita Omile küsimus",
     "deviceOnboardingAskQuestionSubtitle": "Vajuta nuppu üks kord, esita küsimus ja vajuta lõpetamiseks uuesti",
     "deviceOnboardingProcessingQuestion": "Töötlen sinu küsimust…",
@@ -4902,5 +4898,6 @@
     "connectAiPromptGearHint": "Ühenda ChatGPT, Claude või oma agendid igal ajal seadetes.",
     "recapNotifyTitle": "Sinu päevaülevaade on valmis",
     "recapNotifyBody": "Omi teeb sinu päevast kokkuvõtte: olulisemad hetked, otsused ja ülesanded. Lülita teavitused sisse, et saada iga kokkuvõte kohe, kui see on valmis.",
-    "recapNotifyAllow": "Lülita märguanded sisse"
+    "recapNotifyAllow": "Lülita märguanded sisse",
+    "livePreviewLiveTextReason": "Vaadake, kuidas teie sõnad rääkimise ajal ilmuvad."
 }

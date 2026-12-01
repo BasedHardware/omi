@@ -10341,10 +10341,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Omi ని ఎలా ఉపయోగించాలి",
-    "deviceOnboardingTranscriptionTitle": "మీ Omiతో మాట్లాడండి",
-    "deviceOnboardingTranscriptionSubtitle": "కొన్ని మాటలు చెప్పి, అవి తక్షణమే కనిపించడం చూడండి",
-    "deviceOnboardingGoodJob": "శభాష్!",
-    "deviceOnboardingStartSpeaking": "మాట్లాడటం ప్రారంభించండి…",
     "deviceOnboardingAskQuestionTitle": "Omiని ఒక ప్రశ్న అడగండి",
     "deviceOnboardingAskQuestionSubtitle": "బటన్‌ను ఒకసారి నొక్కి, మీ ప్రశ్న అడిగి, పూర్తయ్యాక మళ్లీ నొక్కండి",
     "deviceOnboardingProcessingQuestion": "మీ ప్రశ్నను ప్రాసెస్ చేస్తోంది…",
@@ -12408,5 +12404,6 @@
     "connectAiPromptGearHint": "ChatGPT, Claude లేదా మీ ఏజెంట్‌లను ఎప్పుడైనా సెట్టింగ్‌లలో కనెక్ట్ చేయండి.",
     "recapNotifyTitle": "మీ రోజువారీ రీక్యాప్ సిద్ధంగా ఉంది",
     "recapNotifyBody": "Omi మీ రోజును సంగ్రహిస్తుంది: ముఖ్యాంశాలు, నిర్ణయాలు, పనులు. ప్రతి సంగ్రహం సిద్ధమైన వెంటనే పొందడానికి నోటిఫికేషన్‌లను ఆన్ చేయండి.",
-    "recapNotifyAllow": "నోటిఫికేషన్‌లను ఆన్ చేయండి"
+    "recapNotifyAllow": "నోటిఫికేషన్‌లను ఆన్ చేయండి",
+    "livePreviewLiveTextReason": "మీరు మాట్లాడేటప్పుడు మీ మాటలు కనిపించడాన్ని చూడండి."
 }

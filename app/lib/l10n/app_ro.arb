@@ -2981,10 +2981,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Cum să folosești Omi",
-    "deviceOnboardingTranscriptionTitle": "Vorbește în Omi",
-    "deviceOnboardingTranscriptionSubtitle": "Spune câteva cuvinte și privește-le cum apar în timp real",
-    "deviceOnboardingGoodJob": "Bravo!",
-    "deviceOnboardingStartSpeaking": "Începe să vorbești…",
     "deviceOnboardingAskQuestionTitle": "Pune-i o întrebare lui Omi",
     "deviceOnboardingAskQuestionSubtitle": "Apasă butonul o dată, rostește întrebarea, apoi apasă din nou când ai terminat",
     "deviceOnboardingProcessingQuestion": "Se procesează întrebarea ta…",
@@ -4902,5 +4898,6 @@
     "connectAiPromptGearHint": "Conectează ChatGPT, Claude sau agenții tăi oricând din Setări.",
     "recapNotifyTitle": "Rezumatul tău zilnic este gata",
     "recapNotifyBody": "Omi îți face rezumatul zilei: cele mai importante momente, decizii și sarcini. Activează notificările ca să primești fiecare rezumat imediat ce este gata.",
-    "recapNotifyAllow": "Activează notificările"
+    "recapNotifyAllow": "Activează notificările",
+    "livePreviewLiveTextReason": "Vezi cum apar cuvintele tale în timp ce vorbești."
 }

@@ -10341,10 +10341,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Kako koristiti Omi",
-    "deviceOnboardingTranscriptionTitle": "Govorite u svoj Omi",
-    "deviceOnboardingTranscriptionSubtitle": "Recite nekoliko riječi i gledajte kako se pojavljuju u stvarnom vremenu",
-    "deviceOnboardingGoodJob": "Odlično!",
-    "deviceOnboardingStartSpeaking": "Počnite govoriti…",
     "deviceOnboardingAskQuestionTitle": "Postavite Omiju pitanje",
     "deviceOnboardingAskQuestionSubtitle": "Jednom pritisnite gumb, izgovorite pitanje pa ponovno pritisnite kada završite",
     "deviceOnboardingProcessingQuestion": "Obrada pitanja…",
@@ -12408,5 +12404,6 @@
     "connectAiPromptGearHint": "Poveži ChatGPT, Claude ili svoje agente bilo kada u Postavkama.",
     "recapNotifyTitle": "Tvoj dnevni pregled je spreman",
     "recapNotifyBody": "Omi sažima tvoj dan: najvažnije trenutke, odluke i zadatke. Uključi obavijesti kako bi dobio svaki sažetak čim bude spreman.",
-    "recapNotifyAllow": "Uključi obavijesti"
+    "recapNotifyAllow": "Uključi obavijesti",
+    "livePreviewLiveTextReason": "Gledaj kako se tvoje riječi pojavljuju dok govoriš."
 }

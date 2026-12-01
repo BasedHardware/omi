@@ -10341,10 +10341,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Omi কীভাবে ব্যবহার করবেন",
-    "deviceOnboardingTranscriptionTitle": "আপনার Omi-তে কথা বলুন",
-    "deviceOnboardingTranscriptionSubtitle": "কয়েকটি শব্দ বলুন এবং রিয়েল-টাইমে সেগুলো ভেসে উঠতে দেখুন",
-    "deviceOnboardingGoodJob": "দারুণ!",
-    "deviceOnboardingStartSpeaking": "কথা বলা শুরু করুন…",
     "deviceOnboardingAskQuestionTitle": "Omi-কে একটি প্রশ্ন করুন",
     "deviceOnboardingAskQuestionSubtitle": "একবার বোতাম চাপুন, আপনার প্রশ্ন বলুন, তারপর শেষ হলে আবার চাপুন",
     "deviceOnboardingProcessingQuestion": "আপনার প্রশ্ন প্রসেস করা হচ্ছে…",
@@ -12408,5 +12404,6 @@
     "connectAiPromptGearHint": "যেকোনো সময় সেটিংস থেকে ChatGPT, Claude বা আপনার এজেন্টদের সংযোগ করুন।",
     "recapNotifyTitle": "আপনার দৈনিক সারাংশ তৈরি",
     "recapNotifyBody": "Omi আপনার দিনের সারাংশ দেয়: গুরুত্বপূর্ণ মুহূর্ত, সিদ্ধান্ত ও কাজ। প্রতিটি সারাংশ তৈরি হলেই পেতে বিজ্ঞপ্তি চালু করুন।",
-    "recapNotifyAllow": "বিজ্ঞপ্তি চালু করুন"
+    "recapNotifyAllow": "বিজ্ঞপ্তি চালু করুন",
+    "livePreviewLiveTextReason": "কথা বলার সময় আপনার শব্দগুলো দেখা দিতে দেখুন।"
 }

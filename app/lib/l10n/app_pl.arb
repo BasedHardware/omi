@@ -3016,10 +3016,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Jak korzystać z Omi",
-    "deviceOnboardingTranscriptionTitle": "Mów do Omi",
-    "deviceOnboardingTranscriptionSubtitle": "Powiedz kilka słów i zobacz, jak pojawiają się na żywo",
-    "deviceOnboardingGoodJob": "Świetna robota!",
-    "deviceOnboardingStartSpeaking": "Zacznij mówić…",
     "deviceOnboardingAskQuestionTitle": "Zadaj Omi pytanie",
     "deviceOnboardingAskQuestionSubtitle": "Naciśnij przycisk raz, zadaj pytanie, a po zakończeniu naciśnij ponownie",
     "deviceOnboardingProcessingQuestion": "Przetwarzanie pytania…",
@@ -4937,5 +4933,6 @@
     "connectAiPromptGearHint": "Połącz ChatGPT, Claude lub swoje agenty w dowolnym momencie w Ustawieniach.",
     "recapNotifyTitle": "Twoje dzienne podsumowanie jest gotowe",
     "recapNotifyBody": "Omi podsumowuje Twój dzień: najważniejsze wydarzenia, decyzje i zadania. Włącz powiadomienia, aby otrzymywać każde podsumowanie, gdy tylko będzie gotowe.",
-    "recapNotifyAllow": "Włącz powiadomienia"
+    "recapNotifyAllow": "Włącz powiadomienia",
+    "livePreviewLiveTextReason": "Zobacz, jak Twoje słowa pojawiają się, gdy mówisz."
 }

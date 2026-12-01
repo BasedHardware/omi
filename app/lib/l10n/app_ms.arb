@@ -2981,10 +2981,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Cara Menggunakan Omi",
-    "deviceOnboardingTranscriptionTitle": "Bercakap dengan Omi Anda",
-    "deviceOnboardingTranscriptionSubtitle": "Sebut beberapa patah perkataan dan lihat ia muncul secara langsung",
-    "deviceOnboardingGoodJob": "Syabas!",
-    "deviceOnboardingStartSpeaking": "Mula bercakap…",
     "deviceOnboardingAskQuestionTitle": "Tanya Omi Satu Soalan",
     "deviceOnboardingAskQuestionSubtitle": "Tekan butang sekali, sebut soalan anda, kemudian tekan sekali lagi apabila selesai",
     "deviceOnboardingProcessingQuestion": "Memproses soalan anda…",
@@ -4902,5 +4898,6 @@
     "connectAiPromptGearHint": "Sambungkan ChatGPT, Claude atau ejen anda pada bila-bila masa di Tetapan.",
     "recapNotifyTitle": "Ringkasan harian anda sedia",
     "recapNotifyBody": "Omi merumuskan hari anda: sorotan, keputusan dan tugasan. Hidupkan pemberitahuan untuk menerima setiap ringkasan sebaik sahaja ia sedia.",
-    "recapNotifyAllow": "Hidupkan Pemberitahuan"
+    "recapNotifyAllow": "Hidupkan Pemberitahuan",
+    "livePreviewLiveTextReason": "Lihat perkataan anda muncul semasa anda bercakap."
 }

@@ -11020,22 +11020,6 @@
     "@deviceTutorial": {
         "description": "Row label that opens the interactive Omi device tutorial (Settings and the connected-device page)"
     },
-    "deviceOnboardingTranscriptionTitle": "Speak into your Omi",
-    "@deviceOnboardingTranscriptionTitle": {
-        "description": "Tutorial step 1 title — prompts the user to speak into the Omi device for the live-transcription demo"
-    },
-    "deviceOnboardingTranscriptionSubtitle": "Say a few words and watch them appear in real-time",
-    "@deviceOnboardingTranscriptionSubtitle": {
-        "description": "Tutorial step 1 subtitle — explains that spoken words appear in real time"
-    },
-    "deviceOnboardingGoodJob": "Good job!",
-    "@deviceOnboardingGoodJob": {
-        "description": "Tutorial step 1 success message after the user speaks enough words"
-    },
-    "deviceOnboardingStartSpeaking": "Start speaking…",
-    "@deviceOnboardingStartSpeaking": {
-        "description": "Tutorial step 1 placeholder in the live transcript area before any speech is detected"
-    },
     "deviceOnboardingAskQuestionTitle": "Ask Omi a question",
     "@deviceOnboardingAskQuestionTitle": {
         "description": "Tutorial step 2 title — prompts the user to ask Omi a voice question with a single button press"
@@ -20025,5 +20009,9 @@
     "recapNotifyAllow": "Turn On Notifications",
     "@recapNotifyAllow": {
         "description": "Primary button on the daily recap sheet; shows the system notification permission prompt."
+    },
+    "livePreviewLiveTextReason": "See your words appear as you talk.",
+    "@livePreviewLiveTextReason": {
+        "description": "Live conversation page: one sentence under 'Turn on live text' when iOS Speech Recognition is turned off for Omi."
     }
 }

@@ -31,6 +31,7 @@ class _SocketMode {
       known = true;
     } else if (event.serverBatchOnly != null) {
       batchOnly = event.serverBatchOnly!;
+      known = true;
     }
   }
 }
@@ -42,6 +43,9 @@ extension _CaptureOneTransport on CaptureController {
 
   /// Pendant audio stays off the current socket (experiment on, and the server keeps it only for batch).
   bool get _withholdsSocketAudio => _oneCaptureTransport && _socketMode.batchOnly;
+
+  // Null keeps legacy visibility routing. An unknown connection must wait for its own grant and mode.
+  bool? get _journalBatchOnly => _oneCaptureTransport ? (_socketMode.known && _socketMode.batchOnly) : null;
 
   /// Until `ready` says how this socket is transcribed, its frames are held as a socket that asked for
   /// the preview is held, so none reaches a batch-only socket first.

@@ -30,11 +30,11 @@ explicit rollback of #25842’s capacity policy approved by the Pipeline owner.
 That rollback removes the six-node stockout protection.
 
 **Target bounds (2026-12-01, superseding the floor 6 of 2026-11-20):
-baseline/min 12, max 16, and a `batch-pipeline-pool` node minimum of 12.**
-Merging the chart applies nothing: they are live only once the HPA minimum is
+baseline/min 12, max 12 (David, 2026-12-01), and a `batch-pipeline-pool` node minimum of 12.**
+Merging the chart applies nothing: they are live only once the HPA bounds are
 patched (or a worker Helm roll applies the chart) and the operator has raised
 the pool minimum. Until then the live bounds are min 6 / max 16 and a pool
-minimum of 6. The floor is now sized for the weekday peak, not only for
+minimum of 6; Release patches the HPA maximum to 12 first. The floor is now sized for the weekday peak, not only for
 stockout insurance:
 
 - **Need.** The busiest hour of each normal weekday (16-30 Nov, 12:00-24:00Z)
@@ -50,9 +50,9 @@ stockout insurance:
   standing when it starts is what batch has until it ends.
 - **Why 12 and not more.** 12 is the pool's total maximum today. A floor above
   the pool maximum leaves the extra workers Pending for good, so raise the pool
-  maximum first. Until it is raised the HPA may ask for up to 16 but the pool
-  has no node for a 13th worker: the fleet is a fixed 12 and the ceiling of 16
-  is not reachable.
+  maximum first, then the HPA maximum with it. The HPA maximum is 12 to match
+  the pool (David, 2026-12-01): the earlier ceiling of 16 left four workers
+  Pending for good and blocked any rollout that waits for every desired replica.
 - **Cost and effect.** About 27% more worker node-hours than ran over 16-30 Nov.
   In a replay of those weekdays the mean wait for a lease in the peak window
   about halves against what really ran. It does not reach zero: the three
@@ -94,12 +94,12 @@ throughput before expansion; do not change the live bounds to clear a replay.
 
 Current operator checklist:
 
-1. Once the target bounds are applied: before a worker roll, confirm HPA min 12 / max 16, the pool's total minimum 12,
+1. Once the target bounds are applied: before a worker roll, confirm HPA min 12 / max 12, the pool's total minimum 12,
    the Deployment strategy RollingUpdate with `maxSurge: 0`, and at least 12 Ready
    on-demand L4 nodes. If workers are Pending on an L4 stockout, a roll still keeps
    its nodes, but prefer to wait: a hung drain holds that slot for up to 1500 s.
 2. Keep chart `replicaCount` and `autoscaling.minReplicas` at 12 together, with
-   `maxReplicas` 16, and keep the node minimum equal to the floor. Let Helm
+   `maxReplicas` 12 (the pool maximum), and keep the node minimum equal to the floor. Let Helm
    preserve the live replica count; never force it to the baseline during an outage.
 3. Use the current chart's scale-in policy. The older sizing, prices,
    recommendations and scale-in procedures below are dated evidence only.

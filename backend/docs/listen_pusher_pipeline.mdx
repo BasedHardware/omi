@@ -6719,9 +6719,13 @@ transcribes the session in batch (`server_batch_only`): a session it recognises
 live is refused with outcome `live_session`, opens its ordinary provider stream
 at once and gets no grant on renewal. `mobile_batch_admission` then also carries
 the boolean `server_batch_only` on every renewal, true or false; off, the field
-is absent there. A client running the same experiment sends no pendant audio on
-a socket whose latest `server_batch_only` is true. See the
-[change note](listen_pusher_pipeline/changes/2026-11-30-one-capture-transport.md).
+is absent there. A client with both this experiment and `end_open_conversation` enabled for the account sends no pendant audio on
+a socket whose latest `server_batch_only` is true when its journal or safety WAL has the frame.
+The Standard cohort grant also requires a batch session, at startup and on renewal.
+An eligible pendant journal then continues across transcript visibility changes. A live session
+keeps its main audio stream and uses its live transcript for display. See the
+[initial transport change](listen_pusher_pipeline/changes/2026-11-30-one-capture-transport.md) and
+[Standard grant follow-up](listen_pusher_pipeline/changes/2026-12-01-standard-grant-session-mode.md).
 
 Listen opens no cloud provider socket at session start. With
 `LISTEN_PREVIEW_BATCH_CUSTODY_ENABLED` (default on), the first decoded audio that
@@ -7511,6 +7515,22 @@ per unit instead of inheriting the pin. Batch inheritance never takes such a use
 supported pin, so this also holds for a conversation the record lane already gave
 to `batch_sync_v1`, which skips admission (`pin_untrusted`, same switch). Explicit `single_language_mode` and an existing owner win.
 False trusts the pin again (2026-11-26, changes note `2026-11-26-multilingual-profile-routing.md`).
+
+Per-conversation LID decision reuse (`BATCH_LANGUAGE_DECISION_REUSE_ENABLED`, default on): once a fresh
+intake probe for an upload with a conversation id is a confident vendor answer (`audio_lid` evidence only,
+at or above the audio-LID confidence floor) naming a language Parakeet does not serve, intake records that
+decision for the owner and conversation in `batch_pipeline_{stage}_language_decisions` for seven days
+(`expires_at`). The row carries `owner_key` and `conversation_id`, so account and conversation erasure
+delete it like the other batch rows, and it is written in one batch store transaction behind the standard
+batch write fence (`check_privacy`: the authorized owner privacy generation and the source conversations'
+tombstones), after re-reading the row: a purge that finished first refuses the write (`fenced`), and a live
+decision another upload committed first is kept, never overwritten. Both probe sites, the sampled
+pre-pass and the per-unit loop, read it at most once per upload and reuse a live record as the same
+`LanguageDecision` instead of probing, so the frozen `stt_language*` proof is identical to a fresh
+multilingual answer. A Parakeet-safe answer is never recorded or reused, and a stored decision the current
+floors would call safe is probed again. Read or write errors probe as before and never fail the upload.
+False restores per-unit probing with no reads or writes (2026-11-30, changes note
+`2026-11-30-lid-decision-reuse.md`).
 
 Batch self-LID evidence is bound to the authenticated item's owner, segment and
 versioned intake context. The worker requires nonempty job, content and source
@@ -8353,12 +8373,19 @@ serving reconciliation loop prepares the existing fenced recovery intent and
 queues a named HTTP task on `BATCH_PIPELINE_RECOVERY_TASKS_QUEUE` (falling back
 to `SYNC_TASKS_QUEUE` when unset), using `SYNC_TASKS_INVOKER_SA`. Production
 integration declares `batch-quarantine-recovery`; the existing backend deploy
-action provisions it before the integration revision, with 16 concurrent
+action reads its queue settings from the production ops file before the integration revision. It allows 64 concurrent
 dispatches, eight dispatches/second and five attempts. This keeps accepted-work
 recovery independent of legacy sync queue saturation without changing the paid
 intent or provider budget. Dev retains its existing queue. To roll back queue
 isolation, clear `BATCH_PIPELINE_RECOVERY_TASKS_QUEUE` on integration; keep
 request-based recovery enabled. Queued wakes in either queue remain fenced.
+The maintenance leader can also hand recently admitted, still-held units to the same recovery path
+oldest first. Set `BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS` (60 seconds to six hours) and
+admit the account to `recovery_fresh_dispatch` to enable this pass. The optional
+`BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS` must exceed the fresh window and may extend to
+the seven-day held expiry. It drains older work in batches of one eighth the configured dispatch size.
+Both windows default to off. The ordinary sweep keeps serving other units.
+
 The target is `BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE` (integration's own HTTPS
 origin, declared separately from the worker audience in dev and prod) plus
 `/v2/batch-pipeline/recover-quarantine`; the audience must be an HTTPS origin.

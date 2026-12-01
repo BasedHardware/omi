@@ -2981,10 +2981,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Näin käytät Omia",
-    "deviceOnboardingTranscriptionTitle": "Puhu Omi-laitteeseesi",
-    "deviceOnboardingTranscriptionSubtitle": "Sano muutama sana ja katso, miten ne ilmestyvät reaaliajassa",
-    "deviceOnboardingGoodJob": "Hienosti!",
-    "deviceOnboardingStartSpeaking": "Ala puhua…",
     "deviceOnboardingAskQuestionTitle": "Esitä Omille kysymys",
     "deviceOnboardingAskQuestionSubtitle": "Paina painiketta kerran, esitä kysymyksesi ja paina uudelleen, kun olet valmis",
     "deviceOnboardingProcessingQuestion": "Käsitellään kysymystäsi…",
@@ -4902,5 +4898,6 @@
     "connectAiPromptGearHint": "Yhdistä ChatGPT, Claude tai agenttisi milloin tahansa Asetuksissa.",
     "recapNotifyTitle": "Päivän yhteenveto on valmis",
     "recapNotifyBody": "Omi kokoaa päivästäsi yhteenvedon: kohokohdat, päätökset ja tehtävät. Ota ilmoitukset käyttöön, niin saat jokaisen yhteenvedon heti, kun se on valmis.",
-    "recapNotifyAllow": "Ota ilmoitukset käyttöön"
+    "recapNotifyAllow": "Ota ilmoitukset käyttöön",
+    "livePreviewLiveTextReason": "Katso sanasi ilmestyvän puhuessasi."
 }

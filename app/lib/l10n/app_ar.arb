@@ -2972,10 +2972,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "كيفية استخدام Omi",
-    "deviceOnboardingTranscriptionTitle": "تحدّث إلى Omi",
-    "deviceOnboardingTranscriptionSubtitle": "قل بضع كلمات وشاهدها تظهر في الوقت الفعلي",
-    "deviceOnboardingGoodJob": "أحسنت!",
-    "deviceOnboardingStartSpeaking": "ابدأ بالتحدّث…",
     "deviceOnboardingAskQuestionTitle": "اسأل Omi سؤالاً",
     "deviceOnboardingAskQuestionSubtitle": "اضغط الزر مرة واحدة، اطرح سؤالك، ثم اضغط مجدداً عند الانتهاء",
     "deviceOnboardingProcessingQuestion": "جارٍ معالجة سؤالك…",
@@ -4902,5 +4898,6 @@
     "connectAiPromptGearHint": "اربط ChatGPT أو Claude أو وكلاءك في أي وقت من الإعدادات.",
     "recapNotifyTitle": "ملخصك اليومي جاهز",
     "recapNotifyBody": "يلخّص Omi يومك: أبرز اللحظات والقرارات والمهام. فعّل الإشعارات لتصلك كل خلاصة بمجرد أن تصبح جاهزة.",
-    "recapNotifyAllow": "تفعيل الإشعارات"
+    "recapNotifyAllow": "تفعيل الإشعارات",
+    "livePreviewLiveTextReason": "شاهد كلماتك تظهر أثناء حديثك."
 }

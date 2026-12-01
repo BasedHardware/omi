@@ -9281,19 +9281,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get deviceTutorial => 'Omi Nasıl Kullanılır';
 
   @override
-  String get deviceOnboardingTranscriptionTitle => 'Omi\'nize Konuşun';
-
-  @override
-  String get deviceOnboardingTranscriptionSubtitle =>
-      'Birkaç kelime söyleyin ve gerçek zamanlı olarak göründüklerini izleyin';
-
-  @override
-  String get deviceOnboardingGoodJob => 'Aferin!';
-
-  @override
-  String get deviceOnboardingStartSpeaking => 'Konuşmaya başlayın…';
-
-  @override
   String get deviceOnboardingAskQuestionTitle => 'Omi\'ye Bir Soru Sorun';
 
   @override
@@ -16248,4 +16235,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get recapNotifyAllow => 'Bildirimleri Aç';
+
+  @override
+  String get livePreviewLiveTextReason => 'Konuşurken kelimelerinizin görünmesini izleyin.';
 }

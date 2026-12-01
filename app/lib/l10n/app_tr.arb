@@ -3016,10 +3016,6 @@
     "memoryProvenanceIphone": "iPhone",
     "memoryProvenanceAndroid": "Android",
     "deviceTutorial": "Omi Nasıl Kullanılır",
-    "deviceOnboardingTranscriptionTitle": "Omi'nize Konuşun",
-    "deviceOnboardingTranscriptionSubtitle": "Birkaç kelime söyleyin ve gerçek zamanlı olarak göründüklerini izleyin",
-    "deviceOnboardingGoodJob": "Aferin!",
-    "deviceOnboardingStartSpeaking": "Konuşmaya başlayın…",
     "deviceOnboardingAskQuestionTitle": "Omi'ye Bir Soru Sorun",
     "deviceOnboardingAskQuestionSubtitle": "Düğmeye bir kez basın, sorunuzu söyleyin, bitince tekrar basın",
     "deviceOnboardingProcessingQuestion": "Sorunuz işleniyor…",
@@ -4937,5 +4933,6 @@
     "connectAiPromptGearHint": "ChatGPT'yi, Claude'u veya ajanlarınızı istediğiniz zaman Ayarlar'dan bağlayın.",
     "recapNotifyTitle": "Günlük özetiniz hazır",
     "recapNotifyBody": "Omi gününüzü özetler: öne çıkanlar, kararlar ve görevler. Her özeti hazır olur olmaz almak için bildirimleri açın.",
-    "recapNotifyAllow": "Bildirimleri Aç"
+    "recapNotifyAllow": "Bildirimleri Aç",
+    "livePreviewLiveTextReason": "Konuşurken kelimelerinizin görünmesini izleyin."
 }
