@@ -1,8 +1,8 @@
 {
  "schema": 1,
  "measured_at": "2026-12-01",
- "ref": "f776ae6068f32d16b0b2feccdffd788aa26357e1",
- "dirty": true,
+ "ref": "83e73bd3b8333698b71393b9c38a382d4c112ea6",
+ "dirty": false,
  "how": "scenario run --trace-calls, then scenario reach (scenario/reach.py)",
  "common": [
   "backend/config/app_channel.py",
@@ -134,6 +134,7 @@
   "backend/utils/conversations/v3/planner.py",
   "backend/utils/conversations/v3/policy.py",
   "backend/utils/conversations/v3/service.py",
+  "backend/utils/conversations/v3/silent_finish.py",
   "backend/utils/conversations/v3/size_check.py",
   "backend/utils/conversations/v3/summary_wake.py",
   "backend/utils/conversations/v3/sync_repeats.py",
