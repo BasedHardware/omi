@@ -63,7 +63,9 @@ def test_live_ready_query(monkeypatch):
     assert (bound.field_path, bound.op_string, bound.value) == ('capture_at', '>=', now - 900 - 7200)
     untrusted_filter = measured.where.call_args_list[0].kwargs['filter']
     assert (untrusted_filter.field_path, untrusted_filter.op_string, untrusted_filter.value) == (
-        'capture_time_trust', '==', 'untrusted'
+        'capture_time_trust',
+        '==',
+        'untrusted',
     )
     for query in (due, measured):
         assert query.count.return_value.get.call_args.kwargs['transaction'] is transaction
@@ -92,7 +94,9 @@ def test_live_ready_gauges_disappear_after_failure_expiry_or_queue_lease_loss(mo
 
     def values():
         return [
-            registry.get_sample_value(f'omi_batch_pipeline_live_ready_{suffix}', dict(worker_release='test', namespace='ns'))
+            registry.get_sample_value(
+                f'omi_batch_pipeline_live_ready_{suffix}', dict(worker_release='test', namespace='ns')
+            )
             for suffix in ('units', 'oldest_age_seconds', 'unmeasured_units')
         ]
 
