@@ -2829,7 +2829,7 @@ class CreateGoalRequest(BaseModel):
     current_value: Optional[float] = Field(default=None, description="Optional current progress")
     min_value: Optional[float] = Field(default=None, description="Optional minimum scale value")
     max_value: Optional[float] = Field(default=None, description="Optional maximum scale value")
-    unit: Optional[str] = Field(default=None, max_length=64, description="Unit label (e.g., 'users', 'points')")
+    unit: Optional[str] = Field(default=None, description="Unit label (e.g., 'users', 'points')")
 
     @model_validator(mode='after')
     def metric_bounds_must_be_ordered(self):

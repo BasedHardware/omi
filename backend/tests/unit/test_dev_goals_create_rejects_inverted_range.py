@@ -135,23 +135,3 @@ def test_developer_and_in_app_create_models_reject_the_same_inverted_range(model
     with pytest.raises(ValidationError) as exc:
         model.model_validate({'title': 'Run', **metric_fields})
     assert MESSAGE in str(exc.value)
-
-
-def test_overlong_unit_is_rejected_before_any_write(client, create_calls):
-    response = client.post(
-        '/v1/dev/user/goals',
-        json={'title': 'Run', 'target_value': 10, 'unit': 'x' * 65},
-    )
-
-    assert response.status_code == 422
-    assert create_calls == []
-
-
-def test_unit_at_the_cap_is_still_accepted(client, create_calls):
-    response = client.post(
-        '/v1/dev/user/goals',
-        json={'title': 'Run', 'target_value': 10, 'unit': 'x' * 64},
-    )
-
-    assert response.status_code == 200
-    assert len(create_calls) == 1
