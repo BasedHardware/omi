@@ -74,6 +74,9 @@ func compareDocuments(diffs *[]difference, python, goRun *observation) {
 func applyComparisonRules(diffs []difference, python, goRun *observation, pythonTokens, goTokens map[string]int) {
 	for i := range diffs {
 		diff := &diffs[i]
+		if diff.Reason == "" {
+			diff.Reason = approvedSettledOutboxDifference(diff.Path, python, goRun)
+		}
 		switch diff.Kind {
 		case "different_value":
 			if diff.Reason == "" {
